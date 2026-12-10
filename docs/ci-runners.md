@@ -2,6 +2,31 @@
 
 > **Fleet route for Manaflow team members:** start at the hq [Fleet and CI: start here](https://github.com/manaflow-ai/cmuxterm-hq/blob/main/build-fleet/FLEET-AND-CI.md), then return here for CI runner selection, Xcode pins, repository variables, and the Blacksmith overflow switch. External contributors can use this file directly for the public CI policy and runner-selection contract.
 
+## Submit a test from your checkout
+
+From a Mac or Linux checkout, submit a Linux test against the commit at `HEAD`:
+
+```bash
+./scripts/submit-fleet-test -- true
+```
+
+Install GitHub CLI 2.87+ and run `gh auth login` with an account that has **Write**
+access to `manaflow-ai/cmux`. A repository administrator can grant that access.
+Python 3 and Git run locally. The command connects to GitHub with your own login.
+
+A fresh clone can submit immediately after sign-in. For your own changes, commit and
+push them to the repository first. The run uses the printed SHA and omits local edits.
+Commands and logs are visible on the public repository. Open the returned **run URL**
+for the log and test exit status. The local command
+exits when GitHub accepts the run.
+
+For example, from `webviews/`, run `../scripts/submit-fleet-test -- bun test`.
+The checkout command passes your working directory and arguments to Fast checks.
+It selects the Rust setup for `cargo` and the webviews setup for `bun` or `bunx`.
+Use `--setup playwright` before `--` for browser tests. Fleet runners reuse
+downloaded Rust and Bun dependencies across successful runs with matching lockfiles.
+The workflow selects a fleet runner and can use its configured overflow when busy.
+
 ## Rules that must never be broken
 
 - Nightlies never use Blacksmith (user decision 2026-10-19). Every
@@ -96,12 +121,12 @@ gh variable list --repo manaflow-ai/cmux
 
 | Variable | Used by | Intended steady state | Fallback baked into the workflow |
 | --- | --- | --- | --- |
-| `LINUX_RUNNER` | every Linux job (`ci.yml` web/typecheck/db, presence, cloud-vm, nightly/ios decide jobs, homebrew, tmux fuzz) A job that holds a GitHub App key reads it only through a bounded selector: `LINUX_RUNNER` when it names `blacksmith-4vcpu-ubuntu-2404`, `blacksmith-16vcpu-ubuntu-2404` or `blacksmith-32vcpu-ubuntu-2404`, else `blacksmith-4vcpu-ubuntu-2404`, so a 4 vCPU stall can move it and no value reaches a reused machine (`tests/test_ci_fork_runner_routing.py` tries every value). The same holds for every job that reads any secret (R2, Vercel, Cloudflare, Stack, Sentry, signing): it runs on a fixed ephemeral label or this selector | `blacksmith-4vcpu-ubuntu-2404` | `blacksmith-4vcpu-ubuntu-2404` |
-| `CI_TRUSTED_RUNNER` | jobs holding trusted tokens that must run on an ephemeral VM: the required `backend migrations applied` check and `web-complexity-trusted.yml` (`validate-cla-policy.rb` accepts this exact selector for the CLA checks too, with a runner guard step that admits only GitHub-hosted runners and Blacksmith VMs; `cla.yml` and `cla-policy-guard.yml` pin `ubuntu-24.04` until they move to it). Every reader accepts `blacksmith-2vcpu-ubuntu-2404` and `blacksmith-4vcpu-ubuntu-2404`; every reader except the CLA jobs (whose runner guard admits only GitHub-hosted and Blacksmith) also accepts the one-job GCP JIT label `cmux-gcp-secret-jit-x64` (one VM per job, deleted after it), and most also `blacksmith-8vcpu-ubuntu-2404`. Any other value, a persistent owned label included, falls back. The overflow switch never moves it off `cmux-gcp-secret-jit-x64`, which no Blacksmith outage stalls. No cmux job runs on GitHub-hosted runners, so never set it to `ubuntu-24.04`: `check_repo_variables.py` fails while any runner variable names a GitHub-hosted label | unset | `blacksmith-4vcpu-ubuntu-2404` (forks: `ubuntu-24.04`) |
-| `CI_REPAIR_SKIP_FLEET` | the jobs that shed or rescue the queue: `ci-stale-run-janitor.yml`, `ci-hosted-backlog-rescue.yml`, `ci-hosted-light-rescue.yml`, and the scheduled sweeps of `ci-cla-quota-rerun.yml` and `ci-owned-pool-rescue.yml` (their per-run passes keep their selector, so a backlog's events cannot fill the label). They take `cmux-fleet-linux-x64` first: our own cloud VMs that take one job each and are deleted (no service account; warm floor of 2 idle runners), so a key held there leaves with the VM, and they never share a queue with the hosted or Blacksmith pools they drain. A repair path on the pool it repairs cannot run when that pool starves (2026-11-19: about 28,700 queued jobs, the janitors queued among them). `1` restores each job's previous selector. It does not move a job already queued: after setting it, cancel the stalled run that holds the janitor's concurrency group and dispatch a fresh sweep. | unset (owned label first) | `cmux-fleet-linux-x64` (forks: `ubuntu-24.04`) |
-| `CI_QUEUE_JANITOR_ON_FLEET` | `ci-queue-janitor.yml`'s sweep. It runs on GitHub-hosted `ubuntu-24.04`, a label it does not judge: it judges the owned labels (`starved_labels.py`) and moves the Blacksmith pools, and a repair path must not wait on a pool it repairs (2026-11-20: one sweep waited 77 minutes to start). `1` moves it to `cmux-fleet-linux-x64` while hosted runners are busy. It names no Blacksmith label (`tests/test_ci_self_hosted_guard.sh` `check_queue_janitor_runs_off_the_pools_it_judges`). `ci-queue-janitor-watchdog.yml` watches the sweep's label from the other one (`cmux-fleet-linux-x64` while the sweep is hosted, `ubuntu-24.04` when the variable is 1) and opens "Runner label starved: <that label>" when no sweep has published a snapshot for 30 minutes; its text names this variable | unset (hosted) | `ubuntu-24.04` |
+| `LINUX_RUNNER` | no `runs-on:` line on main reads it (goal linux-pickers-gone; #66668 took the last Blacksmith picker off `ci.yml` changes, `ci-macos.yml` admission-placement and late-placement, `red-autofix.yml` tell-culprit, `auto-journey.yml` and `nightly-next-launch-smoke.yml`; `tests/test_ci_linux_runs_on_no_variable.py` keeps it that way). Still read by `cmux-tui.yml`'s matrix `runner` values (jobs on `${{ matrix.runner }}`) and the `linux_runner` input it passes to `cmux-tui-build-package.yml`, which the goal's counter does not see yet; the overflow probe and `ci-repo-variables.yml` report it. Credentialed Linux jobs name a fixed ephemeral label (`cmux-need-secret`, `cmux-need-secret-repair`) or, for PR-gate jobs, `blacksmith-4vcpu-ubuntu-2404` | `blacksmith-4vcpu-ubuntu-2404` | `blacksmith-4vcpu-ubuntu-2404` |
+| `CI_TRUSTED_RUNNER` | jobs holding trusted tokens that must run on an ephemeral VM: the required `backend migrations applied` check and `web-complexity-trusted.yml` (`validate-cla-policy.rb` accepts this exact selector for the CLA checks too, with a runner guard step that admits only GitHub-hosted runners and Blacksmith VMs; `cla.yml` and `cla-policy-guard.yml` pin `ubuntu-24.04` until they move to it). Every reader accepts `blacksmith-2vcpu-ubuntu-2404` and `blacksmith-4vcpu-ubuntu-2404`; every reader except the CLA jobs (whose runner guard admits only GitHub-hosted and Blacksmith) also accepts the one-job GCP JIT label `cmux-need-secret` (one VM per job, deleted after it), and most also `blacksmith-8vcpu-ubuntu-2404`. Any other value, a persistent owned label included, falls back. The overflow switch never moves it off `cmux-need-secret`, which no Blacksmith outage stalls. No cmux job runs on GitHub-hosted runners, so never set it to `ubuntu-24.04`: `check_repo_variables.py` fails while any runner variable names a GitHub-hosted label | unset | `blacksmith-4vcpu-ubuntu-2404` (forks: `ubuntu-24.04`) |
+| `CI_REPAIR_SKIP_FLEET` | no job on main: the repair and queue-shedding jobs name the one-job JIT label `cmux-need-secret-repair` literally (goal linux-pickers-gone, #66465), so no variable moves them; `ci-repo-variables.yml` still reports its value | unset | none: the label is a literal |
+| `CI_QUEUE_JANITOR_ON_FLEET` | no job on main (goal linux-pickers-gone): `ci-queue-janitor.yml`'s scheduled sweep names the one-job JIT label `cmux-need-secret-repair` literally, a label it does not judge (it judges the owned labels, `starved_labels.py`, and moves the Blacksmith pools; a repair path must not wait on a pool it repairs: 2026-11-20, one sweep waited 77 minutes to start). A dispatch with the boolean input `on_fleet` runs one sweep on `cmux-fleet-linux-x64` in its own concurrency group. `ci-queue-janitor-watchdog.yml` runs on `cmux-fleet-linux-x64`, watches `cmux-need-secret-repair`, and when no sweep has published a snapshot for 30 minutes opens "Runner label starved: cmux-need-secret-repair" and dispatches that `on_fleet` sweep itself (`dry_run=false`). It names no Blacksmith label (`tests/test_ci_self_hosted_guard.sh` `check_queue_janitor_runs_off_the_pools_it_judges`) | unset (retired) | none |
 | `LINUX_ARM64_RUNNER` | native ARM64 package entrypoint verification | unset, or a Blacksmith or owned ARM64 label; never a GitHub-hosted one such as `ubuntu-24.04-arm` | `blacksmith-4vcpu-ubuntu-2404-arm` (forks: `ubuntu-24.04-arm`) |
-| `CI_GATE_SKIP_FLEET` | the jobs behind main's required checks (`tests/test_ci_required_gate_label.py`): `backend-migrations.yml` (`plan`, the apply jobs and `gate`), the merge-group bridge `merge-group-policy-checks.yml`, and, once `validate-cla-policy.rb` admits it on main, `cla-policy-guard.yml` and `cla.yml`. They lead with the reserved one-job label `cmux-gcp-gate-jit-x64` (served only by the fleet reconciler's JIT VMs, ahead of every PR label, with runners kept warm), so a required check never queues behind the PR backlog (2026-11-20: #47869's required CLA policy guard jobs queued from 08:41Z on `ubuntu-24.04`). `1` skips the label and leaves the selector after it (`CI_TRUSTED_RUNNER`, or `LINUX_RUNNER` for the bridge) | unset (label first) | the selector after it |
+| `CI_GATE_SKIP_FLEET` | the jobs behind main's required checks (`tests/test_ci_required_gate_label.py`): `backend-migrations.yml` (`plan`, the apply jobs and `gate`) and, once `validate-cla-policy.rb` admits it on main, `cla-policy-guard.yml` and `cla.yml`. They lead with the reserved one-job label `cmux-need-gate` (served only by the fleet reconciler's JIT VMs, ahead of every PR label, with runners kept warm), so a required check never queues behind the PR backlog (2026-11-20: #47869's required CLA policy guard jobs queued from 08:41Z on `ubuntu-24.04`). `1` skips the label and leaves the selector after it (`CI_TRUSTED_RUNNER`). The merge-group bridge `merge-group-policy-checks.yml` no longer reads it: it echoes only, so it runs on `cmux-linux` like every own-branch Linux job | unset (label first) | the selector after it |
 | `MACOS_RUNNER_15` | the macOS 15 default: `macos-compile-admission`, non-PR `app-host-unit-tests`, nightly helper and test-cache jobs; never a job with a secret, which takes a fixed label | `blacksmith-6vcpu-macos-15` | `blacksmith-6vcpu-macos-15` |
 | `MACOS_RUNNER_PR` | **pull-request** macOS jobs in `ci-macos.yml` (the app-host shards and `tests-build-and-lag` follow `macos-compile-admission`), `terminal-hang-diagnostics.yml`, `ci.yml` (`claude-wrapper`) and `nightly.yml` (`refresh-test-compilation-cache`, only to pick its 12 vCPU sibling when it names `blacksmith-6vcpu-macos-26`; it holds `CI_CACHE_R2` and never runs on the variable's value) | unset (see "Lanes" below) | `blacksmith-6vcpu-macos-15` |
 | `MACOS_RUNNER_TESTS` | test-only lanes that pick their Xcode by SDK and sign nothing: `test-e2e.yml`, `test-macos-suite.yml`, `test-ios.yml` (`auto`) and the `iroh-v2.yml` client | unset (see "Lanes" below) | each lane's own variable or Blacksmith label: `blacksmith-6vcpu-macos-26` for `test-e2e.yml`, `blacksmith-6vcpu-macos-15` for `test-macos-suite.yml`, `MACOS_RUNNER_IOS` for `test-ios.yml` and `iroh-v2.yml` |
@@ -997,24 +1022,45 @@ nobody serves.
 
 | Pool | Members (first is preferred) |
 | --- | --- |
-| `linux` | Blacksmith 4 vCPU, Blacksmith 16 vCPU |
-| `linux_8` | Blacksmith 8, then 4, then 16 vCPU |
-| `linux_16` | Blacksmith 16, then 8, then 32 vCPU |
+| `linux` | Blacksmith 4 vCPU, Blacksmith 16 vCPU, then Namespace 4 and 16 vCPU |
+| `linux_8` | Blacksmith 8, then 4, then 16, then 32 vCPU, then Namespace 8, 4, 16 vCPU |
+| `linux_16` | Blacksmith 16, then 8, then 32 vCPU, then Namespace 16, 8 vCPU |
 | `linux_arm64` | Blacksmith 4 vCPU ARM64 |
 | `windows` | Blacksmith 4 vCPU Windows |
-| `macos_15` | Blacksmith macOS 15 |
+| `macos_15` | Blacksmith macOS 15, then 6 vCPU macOS 26 |
 | `macos_26` | Blacksmith macOS 26 (6, then 12 vCPU) |
 | `macos_26_large` | Blacksmith macOS 26 (12, then 6 vCPU) |
 | `provenance` | GitHub-hosted `ubuntu-24.04`: npm and PyPI provenance and artifact attestations accept only GitHub's OIDC |
 | `macos_intel` | GitHub-hosted `macos-15-intel`: Blacksmith has no Intel Mac (the dispatch-only compatibility leg) |
 
+Namespace is the second sponsor (Leo, 2026-12-06: "we should use more of these
+linux things we're sponsored now AND by blacksmith so we need to use more of
+them if possible"). Its x64 Ubuntu labels (`nscloud-ubuntu-24.04-amd64-<vCPU>x<GB>`,
+4 GB a vCPU like Blacksmith) follow each x64 Linux pool's Blacksmith members
+(`runner_pools.NAMESPACE_LINUX`). The overflow probe asks for every one of them
+(`cloud_overflow_switch.HEALTH_LABELS`), so a pool whose Blacksmith sizes all start
+nothing moves to the first Namespace size that does, and back once Blacksmith
+starts jobs again. They never decide Blacksmith overflow (`PROBE_LABELS`), and
+`ephemeral_only` pools do not list them yet.
+
+A Blacksmith macOS label that starts jobs but slowly is marked slow
+(`RUNNER_POOLS._slow`) once its oldest queued job has waited 20 min
+(`runner_pools.SLOW_SPILL_MINUTES`) in a fresh, complete janitor snapshot. Its
+pools spill to their next member while that member's oldest wait is under 10
+min, stay there while it is under 20 (Blacksmith's macOS sizes share one vCPU
+pool, so a busy 6 vCPU macOS 26 starves 12 vCPU), and come back once the slow
+label's oldest wait is under 10 min. With no fresh snapshot (a 403 read) the
+marks and spills keep their state. `swift-package-tests` names macOS 15
+itself, so it never spills.
+
 A pool may declare `min_vcpu`, the smallest size its jobs fit in (Blacksmith
-gives 4 GB per vCPU). When every member is dead the release valve offers only
-smaller sizes at or above it; with none live, the pool waits on its first
-member. `linux_16` and `linux_32` declare 8, and a pool led by 16 vCPU or more
+gives 4 GB per vCPU); no member may be below it. When every member is dead the
+pool waits on its first member: RUNNER_POOLS never names a label outside a
+pool's declared members (`runner_pools.allowed()`). `linux_16` and `linux_32` declare 8, and a pool led by 16 vCPU or more
 must declare one (`runner_pools.spec_problems()`). The tree build's raw
 variables `LINUX_BUILD_RUNNER` and `LINUX_RUNNER_DARWIN_CROSS` have the same
-floor (`RAW_LABEL_MIN_VCPU`). On 2026-11-18 the valve without a floor sent the
+floor (`RAW_LABEL_MIN_VCPU`) and move only to members of a pool that declares
+their label. On 2026-11-18 a release valve (since removed) sent the
 fat-LTO cmux-tui build to 4 and 2 vCPU, where rustc was killed out of memory,
 and no NEXT nightly could publish.
 
@@ -1138,8 +1184,8 @@ control jobs: a nightly's Linux cross-builds still wait for Blacksmith Linux
   read. That is the lever pulled by hand on 2026-09-29. A variable a signing
   job's `runs-on` reads is read from the workflows of `main` and
   `feat-cmux-next` (`scripts/ci/signing_runner_variables.py`; today
-  `LINUX_RUNNER` and `MACOS_RUNNER_26`; every job with a secret on `main` takes a fixed label, so `MACOS_RUNNER_15` is not one), and the switch
-  never writes a label other than `blacksmith-*` or `ubuntu-*` to one: such a
+  `CI_OVERFLOW_LINUX` on `main`, with `LINUX_RUNNER` and `MACOS_RUNNER_26` from `feat-cmux-next`; every job with a secret on `main` takes a fixed label, so `MACOS_RUNNER_15` is not one), and the switch
+  never writes a label other than `blacksmith-*`, `nscloud-ubuntu-*` or `ubuntu-*` to one: such a
   variable has no owned failover, an override naming a reused machine for one
   is refused, and a stalled probe never re-applies an older record's owned value
   to one (on 2026-10-28 that turned `signing-runner-variables` red on every

@@ -10,8 +10,8 @@ name: iOS App Review readiness
 # guideline lint, and the reviewer-path walk on iPhone, iPad and iPhone Duo.
 # The review-gate job dispatches that workflow on feat-cmux-next for the
 # feat-cmux-next head and takes its run's conclusion, as
-# ios-reliability-matrix.yml starts the matrix. It holds no secret: the gate
-# runs as feat-cmux-next's own run, and main's release key never reaches a
+# ios-reliability-matrix.yml starts the matrix. The dispatch uses an App token.
+# The gate runs as feat-cmux-next's own run, and main's release key never reaches a
 # workflow defined on another branch.
 #
 # A dispatched gate runs on refs/heads/feat-cmux-next, where its asc-validate
@@ -28,14 +28,26 @@ name: iOS App Review readiness
 # job ranks their JSON with the gate's report (app_review_gate.py report),
 # which blocks on every finding and on a check that left no result.
 #
-# No paths filter. One waiter at a time: a newer main push cancels the older
-# push run still waiting, and the newer run carries the verdict for the newest
-# feat-cmux-next (the gate judges feat-cmux-next's head, not the main commit,
-# so an older main push's wait answers the same question later). Until
+# No paths filter. One waiter at a time: the push run holding the group runs to
+# its verdict, and a newer main push waits pending behind it (no runner held);
+# a still newer push replaces that pending run, which ends cancelled, and the
+# pending run carries the verdict for the newest feat-cmux-next (the gate
+# judges feat-cmux-next's head, not the main commit). Until 2026-11-27 a newer
+# push cancelled the running waiter instead: main moves every few minutes and
+# a gate takes up to 2 h, so 34 of the 40 push runs to 11-27 00:11Z ended
+# cancelled, none passed, and the ios-app-store-live probe's readiness part
+# (no red on the last 10 main pushes) could never pass. Until
 # 2026-11-21 every main push held its own runner for up to 6 h polling the same
 # gate run: 28 waiters on 11-20 held 168 runner-hours and all timed out with no
 # verdict (CI 10x, T1; Leo, 2026-11-21 03:45Z: "clearly we need to be hitting a
 # 10x improvement in not running useless jobs"). A dispatch keeps its own group.
+#
+# The store-declarations job diffs ios/AppStoreReview/store-declarations.json (the age rating and App Privacy
+# answers, cmuxterm-hq#18638) against App Store Connect for cmux (com.cmux.app, ASC 6783338052) on every main
+# push: a declared age-rating field that differs, or an ASC field nobody declared, turns the run red with the
+# exact age-rating-patch attributes that fix it. App Privacy has no ASC API, so its step summary carries the
+# declared answers as the block to enter by hand. It needs main's ASC key (the `release` environment, which
+# deploys from main), reads only, and runs scripts/ci/ios_asc_ops.py from this main commit.
 
 on:
   push:
@@ -44,22 +56,54 @@ on:
 
 concurrency:
   group: ${{ github.event_name == 'push' && 'ios-app-review-readiness-push' || format('ios-app-review-readiness-{0}', github.run_id) }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  # Never cancel the running waiter: only the pending one is replaced (see the header).
+  cancel-in-progress: false
 
 permissions: {}
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  store-declarations:
+    name: Store declarations match App Store Connect
+    if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
+    timeout-minutes: 10
+    environment: release
+    steps:
+      - name: Checkout the script and the declarations
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci
+            ios/AppStoreReview/metadata
+
+      - name: Diff the declarations against App Store Connect
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_API_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
+          ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
+        run: |
+          set -euo pipefail
+          key_dir="$RUNNER_TEMP/asc"; mkdir -p "$key_dir"; chmod 700 "$key_dir"
+          trap 'rm -rf "$key_dir"' EXIT
+          printf '%s' "$ASC_API_KEY_P8_BASE64" | base64 --decode > "$key_dir/AuthKey.p8"
+          chmod 600 "$key_dir/AuthKey.p8"
+          ASC_PRIVATE_KEY_PATH="$key_dir/AuthKey.p8" python3 -I scripts/ci/ios_asc_ops.py declarations-check \
+            --app 6783338052
+
   review-gate:
     name: NEXT App Review gate
     if: github.repository == 'manaflow-ai/cmux'
     permissions:
       actions: write # dispatch and read ios-review-gate.yml
       contents: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # mints the bot App token: ephemeral, by literal
     # Gate runs have taken up to about 2 hours (the reviewer-path jobs and their
     # macOS queue), and a followed successor waits behind the run holding the
     # gate's group first, so up to about 4; past this the push run is red with
@@ -68,8 +112,51 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      - name: Checkout the gh rate-limit wait
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          path: .gh-budget-tooling
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/ci/gh_budget_wait.sh
+            scripts/ci/gh_budget_wait.cjs
+            scripts/ci/github_token_pace.py
+            scripts/ci/app_spend_mark.py
+            scripts/ci/job_deadline.sh
+          sparse-checkout-cone-mode: false
+
+      - name: Set the GitHub API wait deadline
+        run: bash .gh-budget-tooling/scripts/ci/job_deadline.sh --set 360
+
+      - name: Wait through GitHub API rate limits in this job's gh calls
+        run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install
+
+      # The job token shares the repository's per-hour Actions budget with every
+      # other workflow: 26 of the 90 failed push runs from 2026-11-19 to 11-26
+      # ended in this step on "API rate limit exceeded for installation" after
+      # all 5 tries (runs 45735xxx at 03:20Z, 45720515905), red with no verdict,
+      # so the ios-app-store-live probe's readiness part could not pass whatever
+      # the gate said. The cmux bot App's token has its own hour (cmux#55829,
+      # cmux#57719). Only this step uses it: an App token lasts an hour and the
+      # wait below can take up to 6, so the wait keeps the job token (it reads
+      # every 2 min and already retries a refused read).
+      - name: Mint the cmux bot App token
+        id: app-token
+        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-actions: write
+          permission-contents: read
+
       - name: Find or dispatch the gate for the feat-cmux-next head
         id: dispatch
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
         run: |
           set -euo pipefail
           # One refused read must not turn the push run red with no verdict (run
@@ -93,9 +180,12 @@ jobs:
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::could not resolve feat-cmux-next: $sha" >&2; exit 1; }
           # A main push does not change the code the gate judges, so pushes while
           # feat-cmux-next stays put share one gate run: the newest not-cancelled
-          # one this workflow dispatched for that SHA (github-actions[bot], lane
+          # one this workflow dispatched for that SHA (a bot actor, lane
           # appstore). A new dispatch per push would also let the gate's
           # concurrency group cancel a queued one, a red with no blocker found.
+          # actor.type Bot: a run this workflow dispatched with the cmux bot App
+          # token (above) or, when the App could not be minted, the job token;
+          # a person's dispatch (type User) is not taken as ours.
           # The repository's run list, matched on each run's workflow path: the
           # gate's file exists only on feat-cmux-next, not in this branch's
           # .github/workflows.
@@ -103,7 +193,7 @@ jobs:
           # dispatches a new one instead of turning the push run red with no
           # verdict (readiness run 45101415966: the list read failed 5 times).
           run_id="$(ghr "repos/$GITHUB_REPOSITORY/actions/runs?event=workflow_dispatch&branch=feat-cmux-next&head_sha=$sha&per_page=30" \
-            --jq '[.workflow_runs[] | select(.path == ".github/workflows/ios-review-gate.yml" and .actor.login == "github-actions[bot]" and .conclusion != "cancelled")][0].id // empty')" \
+            --jq '[.workflow_runs[] | select(.path == ".github/workflows/ios-review-gate.yml" and .actor.type == "Bot" and .conclusion != "cancelled")][0].id // empty')" \
             || { echo "::warning::could not list gate runs for $sha; dispatching one" >&2; run_id=""; }
           if [[ -z "$run_id" ]]; then
             # return_run_details: the reply names the run this dispatch made, so a
@@ -130,26 +220,84 @@ jobs:
       # 43622910673). A cancelled run was superseded: the wait follows the
       # newest live gate run this workflow dispatched after it, and carries
       # that run's verdict on the newer feat-cmux-next.
+      #
+      # A gate run can also end cancelled with no newer dispatch: the fleet's
+      # runner rescue cancels a run stuck on a dead runner and reruns it as a
+      # new attempt under the same id (gate run 46143301440: attempt 1
+      # cancelled 12:35Z, attempt 2 started 12:56:22Z and passed; readiness run
+      # 46142606751 read "cancelled" at 12:56:09Z and failed main). So a
+      # cancelled run with nothing newer is watched for CANCEL_GRACE_S for a
+      # rerun or a newer run. If none comes, this run reached no verdict: it
+      # cancels itself rather than fail, because a cancelled gate is no
+      # blocker found (tests/test_ios_readiness_gate_wait.py).
+      #
+      # A gate run can also sit queued and never start: gate run 46244977974
+      # stayed queued with no job from 08:56Z, and every later readiness run
+      # found it again (the lookup reuses the newest not-cancelled run for the
+      # SHA), polled it, and was cancelled at timeout-minutes after 6 h. So a
+      # run that stays queued for QUEUE_GRACE_S is cancelled, which takes it out
+      # of the lookup, and this run is a named red. 2.5 h: healthy gate runs
+      # have waited up to 59 min to start (46162600193), and a dispatch pending
+      # behind a running one in the shared concurrency group can wait a 2h12m
+      # run (46173875173). WAIT_BOUND_S ends the wait
+      # before timeout-minutes, so the runner never cuts it off with no verdict.
       - name: Wait for the gate's verdict
         env:
           RUN_ID: ${{ steps.dispatch.outputs.run_id }}
+          CANCEL_GRACE_S: "1800"
+          QUEUE_GRACE_S: "9000"
+          WAIT_BOUND_S: "20400"
         run: |
           set -uo pipefail
           run_id="$RUN_ID"
+          cancelled_since=""
+          queued_since=""
+          wait_end=$(( $(date +%s) + ${WAIT_BOUND_S:-20400} ))
           while :; do
             url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id"
+            if (( $(date +%s) >= wait_end )); then
+              echo "::error::the App Review gate run $url gave no verdict in ${WAIT_BOUND_S:-20400} s; this run stops before the job's timeout-minutes instead of being cancelled at it"
+              exit 1
+            fi
             state="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id" --jq '.status + " " + (.conclusion // "")')" \
               || { echo "::warning::could not read $url; retrying in 2 min"; sleep 120; continue; }
+            case "$state" in
+              queued* | waiting* | pending* | requested*)
+                now="$(date +%s)"
+                [[ -n "$queued_since" ]] || queued_since="$now"
+                if (( now - queued_since >= ${QUEUE_GRACE_S:-9000} )); then
+                  gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/cancel" >/dev/null \
+                    || echo "::warning::could not cancel the stuck gate run $run_id"
+                  echo "::error::the App Review gate run $url stayed ${state% } for ${QUEUE_GRACE_S:-9000} s without starting; cancelled it so the next readiness run dispatches a new gate run"
+                  exit 1
+                fi ;;
+              *) queued_since="" ;;
+            esac
             if [[ "$state" == "completed cancelled" ]]; then
               next="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?event=workflow_dispatch&branch=feat-cmux-next&per_page=50" \
-                --jq "[.workflow_runs[] | select(.path == \".github/workflows/ios-review-gate.yml\" and .actor.login == \"github-actions[bot]\" and .conclusion != \"cancelled\" and .id > $run_id)][0].id // empty")" \
+                --jq "[.workflow_runs[] | select(.path == \".github/workflows/ios-review-gate.yml\" and .actor.type == \"Bot\" and .conclusion != \"cancelled\" and .id > $run_id)][0].id // empty")" \
                 || { echo "::warning::could not list the gate's runs; retrying in 2 min"; sleep 120; continue; }
               if [[ "$next" =~ ^[0-9]+$ ]]; then
                 echo "Gate run $url was cancelled for a newer dispatch; following run $next"
                 run_id="$next"
+                cancelled_since=""
                 continue
               fi
+              now="$(date +%s)"
+              [[ -n "$cancelled_since" ]] || cancelled_since="$now"
+              if (( now - cancelled_since < ${CANCEL_GRACE_S:-1800} )); then
+                echo "Gate run $url is cancelled and nothing newer runs yet; waiting for a rerun or a newer run"
+                sleep 120
+                continue
+              fi
+              echo "::warning::the App Review gate run $url stayed cancelled for ${CANCEL_GRACE_S:-1800} s with no rerun or newer run: no verdict, so this run cancels itself instead of failing"
+              gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/cancel" >/dev/null \
+                || echo "::warning::could not cancel run $GITHUB_RUN_ID"
+              sleep 300
+              echo "::error::the App Review gate reached no verdict (cancelled): $url"
+              exit 1
             fi
+            cancelled_since=""
             case "$state" in
               "completed success") echo "The App Review gate passed: $url"; exit 0 ;;
               completed*) echo "::error::the App Review gate concluded ${state#completed }: $url"; exit 1 ;;
@@ -165,15 +313,15 @@ jobs:
     if: github.repository == 'manaflow-ai/cmux'
     permissions:
       contents: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS).overflow_linux_s || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     outputs:
       sha: ${{ steps.plan.outputs.sha }}
       version: ${{ steps.plan.outputs.version }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: feat-cmux-next
+          ref: refs/heads/feat-cmux-next
           persist-credentials: false
           sparse-checkout: |
             cmux-next-ios/project.yml
@@ -202,13 +350,13 @@ jobs:
       contents: read
     # It holds the App Store Connect key, so it takes an ephemeral Linux
     # machine, as ios-asc-ops.yml's key-holding job does; nothing here needs a Mac.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-4vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 20
     env:
       ASC_APP_ID: ${{ vars.IOS_APPSTORE_APP_ID }}
       ASC_VERSION: ${{ needs.plan.outputs.version }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
@@ -295,10 +443,10 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' }}
     permissions:
       contents: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false

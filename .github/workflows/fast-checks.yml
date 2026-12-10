@@ -28,7 +28,7 @@ on:
         default: ''
       setup:
         type: choice
-        options: [none, webviews, playwright, rust]
+        options: [none, webviews, playwright, rust, kernel-free]
         default: none
       timeout:
         description: Command deadline in seconds, at most 10800
@@ -46,8 +46,8 @@ permissions:
   contents: read
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   # A small picker starts on Blacksmith 2 vCPU, never GitHub-hosted (Leo,
@@ -59,8 +59,8 @@ jobs:
   # measured Blacksmith overflow set. The source snapshot and its arbitrary command never reach
   # this job, and the App token is not passed to the checks job.
   admit:
-    if: github.repository == 'manaflow-ai/cmux'
-    runs-on: ${{ contains(fromJSON('["blacksmith-8vcpu-ubuntu-2404"]'), inputs.runner) && inputs.runner || 'blacksmith-2vcpu-ubuntu-2404' }}
+    if: github.repository == 'manaflow-ai/cmux' && inputs.setup != 'kernel-free'
+    runs-on: ${{ inputs.runner == 'blacksmith-8vcpu-ubuntu-2404' && 'blacksmith-8vcpu-ubuntu-2404' || 'blacksmith-2vcpu-ubuntu-2404' }}
     permissions:
       contents: read
     outputs:
@@ -68,22 +68,40 @@ jobs:
     steps:
       # Fast-checks placement tooling is reviewed and pinned on feat-cmux-next;
       # main only carries this wiring and reads that exact helper revision:
-      # #34270's, which decides on one census read instead of polling 180 s.
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      # feat-cmux-next's at #52730, whose census reader takes the published
+      # runner document's runner_group_tallies (cmux-fleet-linux is too large
+      # for rows). #34270's pin read the fleet group live, 5 pages of 100 of
+      # its ~3,700 registrations, oldest first: no online runner in them, so
+      # every dispatch took Blacksmith while the fleet sat idle (run 46049698131).
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: 159a701991677b65aa48d11d54e1579d58f6b1cb
+          ref: d669e59a89f0e46438cadaad591323d66466a0ce
           path: .fast-checks-tools
           # Keep the admission checkout narrow, but include every helper the
           # pinned picker imports: the shared census client, its request counter
-          # (github_spend, imported at load since #34270's pin) and the warm
+          # (github_spend, imported at load since #34270's pin), its bounded HTTP
+          # client (deadline_http, imported at load since #52730) and the warm
           # routing modules it imports on the distance path.
           sparse-checkout: |
             scripts/ci/fast_checks_runner.py
             scripts/ci/pr_runner_pool.py
             scripts/ci/github_spend.py
+            scripts/ci/deadline_http.py
             scripts/ci/warm_distance.py
             scripts/ci/owned_warm_state.py
           sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Check out the App token spread action
+        # Why: .github/actions/app-token-spread (mint on both Apps, spend the fuller one).
+        if: vars.GLAEDA_ROUTE_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          path: .app-token-spread
+          sparse-checkout: .github/actions/app-token-spread
           persist-credentials: false
 
       - name: Mint routing read token
@@ -91,10 +109,12 @@ jobs:
         if: vars.GLAEDA_ROUTE_APP_ID != ''
         continue-on-error: true
         timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        uses: ./.app-token-spread/.github/actions/app-token-spread
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          route-app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          route-private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          bot-app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          bot-private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-administration: read
           permission-organization-self-hosted-runners: read
 
@@ -104,20 +124,28 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           ROUTE_TOKEN: ${{ steps.route-token.outputs.token }}
           REQUESTED_RUNNER: ${{ inputs.runner }}
+          # The complete runner census cmuxterm-hq's runner-state-publish.yml
+          # keeps fresh (every 240 s; the reader takes it up to 300 s old, else
+          # reads live as before): it tallies every fleet registration, so an
+          # online fleet runner is seen, with no runner API request. The
+          # repository variable FAST_CHECKS_LIVE_CENSUS=1 restores the live read.
+          CI_RUNNER_STATE: ${{ vars.FAST_CHECKS_LIVE_CENSUS != '1' && vars.CI_RUNNER_STATE || '' }}
         run: python3 .fast-checks-tools/scripts/ci/fast_checks_runner.py
 
   checks:
-    if: github.repository == 'manaflow-ai/cmux'
+    if: github.repository == 'manaflow-ai/cmux' && inputs.setup != 'kernel-free'
     needs: admit
     # The default is the shared fleet label.  The controller admits a live
     # member of that pool first; the lane-gh broker re-dispatches a queued run
     # after its three-minute no-start window with one of the measured
     # Blacksmith labels below.  Keeping that transition in the broker means a
-    # missing fleet runner never leaves this job pinned to an empty label, and
-    # it avoids trusting mutable repository variables for runner selection.
+    # missing fleet runner never leaves this job pinned to an empty label. An
+    # empty admit output (never set by a successful pick) falls back to the
+    # fleet label through the overflow switch: Blacksmith is retired here (Leo,
+    # 2026-11-29), and every cmux-linux fallback honors CI_OVERFLOW_LINUX.
     # inputs.runner is broker-controlled and limited to this allowlist so a
     # caller cannot inject an arbitrary runner label.
-    runs-on: ${{ needs.admit.outputs.runner || 'blacksmith-8vcpu-ubuntu-2404' }}
+    runs-on: ${{ needs.admit.outputs.runner || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 195
     defaults:
       run:
@@ -166,11 +194,20 @@ jobs:
 
       - name: Sanitize persistent checkout metadata
         working-directory: ${{ github.workspace }}
+        env:
+          CMUX_FAST_CHECKS_COLD_CHECKOUT: ${{ vars.CMUX_FAST_CHECKS_COLD_CHECKOUT }}
         run: |
           mkdir -p -- .fast-checks-checkout
           cd .fast-checks-checkout
           # Keep the sticky disk's Git object store for fetch speed, but never
           # trust metadata written by a prior command or source snapshot.
+          # The prior run's detached HEAD, read as text before Git runs here (Git runs only once
+          # the config below is our own). checkout leaves HEAD at the commit it checked out.
+          prior=""
+          if [[ -f .git/HEAD && ! -L .git/HEAD ]]; then
+            prior="$(head -c 41 .git/HEAD | tr -d '\n')"
+            [[ "$prior" =~ ^[0-9a-f]{40}$ ]] || prior=""
+          fi
           if [[ -L .git || ( -e .git && ! -d .git ) ]]; then
             rm -rf -- .git
           elif [[ -d .git ]]; then
@@ -181,6 +218,12 @@ jobs:
             else
               rm -rf .git/hooks .git/logs .git/refs
               rm -f .git/config .git/index .git/packed-refs .git/objects/info/alternates
+              # Git takes a directory for a repository only with refs/ and HEAD in it. Without them
+              # actions/checkout saw no repository, deleted the whole disk and fetched cold: every run
+              # sampled 2026-11-27 printed "fatal: --local can only be used inside a git repository"
+              # and spent 26 s fetching (ci-min-per-pr-14).
+              mkdir -p .git/refs/heads .git/refs/tags
+              printf 'ref: refs/heads/main\n' > .git/HEAD
               cat > .git/config <<'EOF'
           [core]
             repositoryformatversion = 0
@@ -192,10 +235,26 @@ jobs:
             url = https://github.com/manaflow-ai/cmux
             fetch = +refs/heads/*:refs/remotes/origin/*
           EOF
+              # An unborn HEAD (refs/heads/main) still failed checkout's `git reset --hard HEAD`
+              # ("ambiguous argument 'HEAD'"): checkout then deleted the disk and fetched cold
+              # anyway, 30-40 s of every run (run 46049698131: fetch 18:28:40 -> 18:29:14, after
+              # "Unable to clean or reset the repository"). Point HEAD at the prior commit when the
+              # store still has it, rebuild the index from that tree (no -u: files stay), and tag
+              # it, because a fetch offers only refs, never a bare HEAD, as haves: with the tag the
+              # fetch sends only what is new since the prior run. Set CMUX_FAST_CHECKS_COLD_CHECKOUT=1
+              # to keep the old cold checkout.
+              if [[ -n "$prior" && "${CMUX_FAST_CHECKS_COLD_CHECKOUT:-}" != 1 ]] \
+                && git cat-file -e "$prior^{commit}" 2>/dev/null \
+                && git read-tree "$prior" 2>/dev/null; then
+                printf '%s\n' "$prior" > .git/HEAD
+                git update-ref refs/tags/fast-checks-warm "$prior"
+              else
+                rm -f .git/index
+              fi
             fi
           fi
 
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ inputs.source_sha }}
           path: .fast-checks-checkout
@@ -232,6 +291,88 @@ jobs:
           path: ${{ runner.temp }}/fast-checks-cache
           commit: on-change
 
+      # Cargo rebuilds a workspace crate when a source file's mtime is newer than its last build, and the
+      # checkout writes every file fresh: run 46230667380 (2026-11-29) compiled all 339 workspace crates on a warm
+      # target, 9 min of a 10 min job, though third-party crates were fresh. The cache disk keeps each tracked
+      # file's blob and mtime as of the end of the last finished run; a file whose blob still matches gets that
+      # mtime back, any other file keeps its new one, so cargo rebuilds exactly what changed. The record is
+      # dropped before the command runs and written again only when it finishes, without files it modified,
+      # so a cancelled or edited run never leaves a stale pair. The record also holds a digest of the target dir's
+      # fingerprints, and a target that changed since (a build the record never saw) restores nothing: a restored
+      # mtime older than that build made cargo keep it, so run 46273103785 compiled acpmux against a cmux-journal
+      # without seal_compacted. Both steps run for every command, since a script can run cargo without naming it. vars.CMUX_FAST_CHECKS_MTIME_RESTORE=0 turns it off.
+      - name: Restore source mtimes for cargo
+        if: (vars.CMUX_FAST_CHECKS_MTIME_RESTORE || '1') != '0'
+        continue-on-error: true
+        env:
+          MTIME_RECORD: ${{ runner.temp }}/fast-checks-cache/source-mtimes.json
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, subprocess
+          record = pathlib.Path(os.environ['MTIME_RECORD'])
+          def target_state():
+              # Every cargo build rewrites its crates' fingerprint files, so this changes whenever anything built
+              # into the target dir, whichever step or command did it.
+              target = pathlib.Path(os.environ.get('CARGO_TARGET_DIR') or pathlib.Path(os.environ['RUNNER_TEMP'], 'fast-checks-cache', 'target'))
+              digest = hashlib.sha256()
+              for pattern in ('*/.fingerprint', '*/*/.fingerprint', '*/*/*/.fingerprint'):
+                  for top in sorted(target.glob(pattern)):
+                      for root, dirs, files in os.walk(top):
+                          dirs.sort()
+                          for name in sorted(files):
+                              path = os.path.join(root, name)
+                              try:
+                                  st = os.lstat(path)
+                              except OSError:
+                                  continue
+                              digest.update(f'{os.path.relpath(path, target)}\0{st.st_mtime_ns}\0{st.st_size}\n'.encode())
+              return digest.hexdigest()
+          try:
+              saved = json.loads(record.read_text())
+          except (OSError, ValueError):
+              saved = {}
+          record.unlink(missing_ok=True)
+          old = saved.get('files') if isinstance(saved, dict) else None
+          if not isinstance(old, dict) or saved.get('target') != target_state():
+              print('the target dir changed since the last record (or there is none): restoring no mtime')
+              old = {}
+          out = subprocess.run(['git', 'ls-files', '-s', '-z'], capture_output=True, check=True).stdout
+          restored = total = 0
+          for entry in out.split(b'\0'):
+              if not entry:
+                  continue
+              meta, path = entry.split(b'\t', 1)
+              mode, blob = meta.split()[:2]
+              if mode not in (b'100644', b'100755'):
+                  continue
+              total += 1
+              name = os.fsdecode(path)
+              prior = old.get(name) if isinstance(old, dict) else None
+              if isinstance(prior, list) and len(prior) == 2 and prior[0] == blob.decode() and isinstance(prior[1], int):
+                  try:
+                      os.utime(name, ns=(prior[1], prior[1]), follow_symlinks=False)
+                      restored += 1
+                  except OSError:
+                      pass
+          print(f'restored the last finished run\'s mtime on {restored} of {total} tracked files')
+          PY
+
+      # Owned runners clear runner.temp after each job. Keep downloaded dependencies
+      # across workers without granting the test access to any release cache secrets.
+      # The Playwright browsers (about 350 MB for chromium + webkit) ride along: without
+      # them every webviews/playwright run on a fleet runner downloaded them again. v2:
+      # a v1 key was saved without the browsers and, being a hit, would never be saved again.
+      - name: Restore fast-check dependencies on fleet runners
+        if: needs.admit.outputs.runner && !startsWith(needs.admit.outputs.runner, 'blacksmith-')
+        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ${{ runner.temp }}/fast-checks-cache/cargo/registry/cache
+            ${{ runner.temp }}/fast-checks-cache/bun
+            ${{ runner.temp }}/fast-checks-cache/browsers
+          key: fast-checks-deps-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.setup }}-${{ hashFiles('.fast-checks-checkout/**/Cargo.lock', '.fast-checks-checkout/**/bun.lock', '.fast-checks-checkout/**/bun.lockb') }}
+
       - name: Read repository Bun pin
         if: inputs.setup == 'webviews' || inputs.setup == 'playwright'
         id: bun-pin
@@ -249,6 +390,9 @@ jobs:
       - name: Set up Bun
         if: inputs.setup == 'webviews' || inputs.setup == 'playwright'
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        env:
+          # Why: a private HOME gives setup-bun its own ~/.bun/bin (tests/test_ci_setup_bun_private_home.py).
+          HOME: ${{ runner.temp }}/setup-bun-home
         with:
           bun-version: ${{ steps.bun-pin.outputs.version }}
 
@@ -290,31 +434,128 @@ jobs:
             (cd backend && bun install --frozen-lockfile)
           fi
 
+      # Both Playwright setups install through this helper. `playwright install --with-deps` ran
+      # an apt update and install as root (175 packages, 156 MB) on every run with no time
+      # limit: on 2026-12-08 the Ubuntu mirror stalled ("Ign:" every 20 s) and cmux#77485's two
+      # gallery captures (runs 48087996517, 48087997507) sat 10 min in "Install gallery
+      # dependencies and browsers" until they were cancelled; run 48084728928 sat 30+ min in
+      # "Prepare full webview tests" the same way. On a fleet runner without sudo the same
+      # command failed at once ("sudo: I'm sorry runner", run 48057965775) even when the host
+      # already had every library. The helper (1) downloads the browsers into the cached
+      # PLAYWRIGHT_BROWSERS_PATH under a time limit, (2) launches each browser and runs apt only
+      # when one cannot start, (3) bounds apt (Acquire timeouts, `timeout`, one retry that reuses
+      # the debs already fetched) and (4) on a runner without sudo names the missing libraries
+      # instead of a sudo prompt.
+      - name: Write the Playwright install helper
+        if: inputs.setup == 'webviews' || inputs.setup == 'playwright'
+        working-directory: ${{ github.workspace }}
+        run: |
+          cat > "$RUNNER_TEMP/playwright-ensure.sh" <<'HELPER'
+          #!/usr/bin/env bash
+          # playwright-ensure.sh DIR [--only-shell] BROWSER...
+          set -uo pipefail
+          dir=$1; shift
+          cd "$dir" || exit 2
+          flags=(); browsers=()
+          for arg in "$@"; do case $arg in --*) flags+=("$arg") ;; *) browsers+=("$arg") ;; esac; done
+          pw=./node_modules/.bin/playwright
+          [[ -x $pw ]] || { echo "setup: $dir has no node_modules/.bin/playwright" >&2; exit 2; }
+          # attempt LIMIT WHAT CMD...: run CMD under LIMIT seconds, once more if it fails.
+          attempt() {
+            local limit=$1 what=$2 try rc; shift 2
+            for try in 1 2; do
+              timeout --kill-after=15 "$limit" "$@" && return 0
+              rc=$?
+              echo "::warning title=Playwright setup::$what, attempt $try, exited $rc (124: past its ${limit}s limit)"
+            done
+            return 1
+          }
+          launch_check() {
+            timeout 90 node -e '
+              const pw = require("playwright");
+              (async () => {
+                let bad = 0;
+                for (const name of process.argv.slice(1)) {
+                  try { const b = await pw[name].launch({ headless: true }); await b.close(); }
+                  catch (e) { bad = 1; console.log(`${name} cannot launch: ${String((e && e.message) || e).split("\n").slice(0, 4).join(" | ")}`); }
+                }
+                process.exit(bad);
+              })();' "${browsers[@]}"
+          }
+          start=$SECONDS
+          attempt 150 "browser download (${browsers[*]})" "$pw" install "${flags[@]}" "${browsers[@]}" || {
+            echo "::error title=Playwright setup::could not download ${browsers[*]} into ${PLAYWRIGHT_BROWSERS_PATH:-the default path} in two 150 s tries"
+            exit 1
+          }
+          echo "browsers ready after $((SECONDS - start)) s in ${PLAYWRIGHT_BROWSERS_PATH:-the default path}"
+          if launch_check; then
+            echo "every browser launches: the host has its libraries, no apt"
+            exit 0
+          fi
+          if ! sudo -n true 2>/dev/null; then
+            echo "::error title=Playwright setup::[cmux-ci machine: apt-provision] runner ${RUNNER_NAME:-?} lacks the host libraries for ${browsers[*]} and has no sudo; provision them on its image (the list: playwright install-deps --dry-run ${browsers[*]})"
+            "$pw" install-deps --dry-run "${browsers[@]}" || true
+            exit 1
+          fi
+          printf 'Acquire::http::Timeout "15";\nAcquire::https::Timeout "15";\nAcquire::Retries "2";\n' \
+            | sudo -n tee /etc/apt/apt.conf.d/99cmux-acquire-timeouts >/dev/null || true
+          start=$SECONDS
+          # A stalled mirror is not retried as is: run 48094139211 timed out its first try with one
+          # "Ign:" package every 30 s from the runner's preset mirror, and its retry found the first
+          # apt still holding the dpkg lock: timeout(1) had signalled sudo, whose command runs in its
+          # own session. So timeout runs as root, inside sudo, where its process group holds apt, and
+          # the second try uses archive.ubuntu.com.
+          deps() { sudo -n env "PATH=$PATH" timeout --kill-after=15 210 "$pw" install-deps "${browsers[@]}"; }
+          if ! deps; then
+            echo "::warning title=Playwright setup::host library install (${browsers[*]}), attempt 1, past its 210 s limit or failed; retrying on archive.ubuntu.com"
+            for _ in $(seq 30); do pgrep -x apt-get >/dev/null || pgrep -x dpkg >/dev/null || break; sleep 1; done
+            sudo -n timeout 120 dpkg --configure -a || true
+            sudo -n sed -i -E -e 's#mirror\+file:[^ ]+#http://archive.ubuntu.com/ubuntu/#g' \
+              -e 's#https?://[a-z0-9.-]+\.ec2\.archive\.ubuntu\.com/ubuntu/?#http://archive.ubuntu.com/ubuntu/#g' \
+              /etc/apt/sources.list.d/*.sources /etc/apt/sources.list 2>/dev/null || true
+            deps || {
+              echo "::error title=Playwright setup::apt could not install the host libraries for ${browsers[*]} in two 210 s tries, the second on archive.ubuntu.com (a stalled package mirror shows as Ign: lines above)"
+              exit 1
+            }
+          fi
+          echo "host libraries installed in $((SECONDS - start)) s"
+          launch_check
+          HELPER
+          chmod +x "$RUNNER_TEMP/playwright-ensure.sh"
+
       - name: Prepare full webview tests
         if: inputs.setup == 'webviews'
+        # The bundles here only feed this run's webview tests; they never ship. A missing translation must not hide
+        # the webview verdict (cmux#58259: ~80 missing strings failed this step at 5c1d06c3, so no webview test ran).
+        # Strictness stays where it is a verdict of its own: pr-router's `compile preflight / web bundle build` and the
+        # nightly and release builds, which run gen-strings.mjs without this flag.
+        timeout-minutes: 20
+        env:
+          CMUX_STRINGS_BEST_EFFORT: "1"
         run: |
           if [[ -x scripts/cmux-next/build-web-bundles.sh ]]; then
             ./scripts/cmux-next/build-web-bundles.sh --force
           fi
           if [[ -x webviews/node_modules/.bin/playwright ]]; then
-            cd webviews
-            ./node_modules/.bin/playwright install --with-deps --only-shell chromium webkit
+            "$RUNNER_TEMP/playwright-ensure.sh" webviews --only-shell chromium webkit
           fi
 
       - name: Install gallery dependencies and browsers
         if: inputs.setup == 'playwright'
+        # Normally about a minute; the helper's own bounds total 12 min, this is the backstop.
+        timeout-minutes: 13
         run: |
           if [[ -f scripts/gallery-matrix/package.json ]]; then
             # Its dependencies were installed with the other script workspaces.
-            cd scripts/gallery-matrix
+            workspace=scripts/gallery-matrix
           else
-            cd webviews
-            if [[ ! -x node_modules/.bin/playwright ]]; then
+            workspace=webviews
+            if [[ ! -x webviews/node_modules/.bin/playwright ]]; then
               echo 'setup: playwright requires Playwright dependencies in the source snapshot.' >&2
               exit 2
             fi
           fi
-          bunx --no-install playwright install --with-deps chromium webkit
+          "$RUNNER_TEMP/playwright-ensure.sh" "$workspace" chromium webkit
           echo 'CMUX_GALLERY_IN_VM=1' >> "$GITHUB_ENV"
 
       # A script outside the checkout (a capture written to /tmp and run with bun) finds no
@@ -371,8 +612,7 @@ jobs:
             bash scripts/ci/init-submodule.sh ghostty-next
           fi
           echo "GHOSTTY_ZIG_SOURCE=$GHOSTTY_ZIG_SOURCE" >> "$GITHUB_ENV"
-          sudo apt-get update
-          sudo apt-get install -y clang libclang-dev pkg-config
+          bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
           ./scripts/install-zig-ci.sh
 
       - name: Set up pinned Rust
@@ -389,7 +629,7 @@ jobs:
       # The script comes from this workflow's own commit, never from the source snapshot.
       - name: Check out the SwiftPM artifact prefetch
         if: contains(inputs.command, 'swift')
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.sha }}
           path: .fast-checks-tools
@@ -414,12 +654,15 @@ jobs:
       # workflow's own commit, never from the source snapshot.
       - name: Check out the cargo workspace check
         if: contains(inputs.command, 'cargo')
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           ref: ${{ github.sha }}
           path: .fast-checks-cargo-tools
           persist-credentials: false
-          sparse-checkout: scripts/ci/cargo_package_workspace_check.py
+          sparse-checkout: |
+            scripts/ci/cargo_package_workspace_check.py
+            scripts/ci/cargo-mem-clamp.sh
+            scripts/ci/cargo-disk-room.py
           sparse-checkout-cone-mode: false
 
       # FAST_CHECKS_OUT is an empty directory the command may write files to (screenshots,
@@ -440,11 +683,18 @@ jobs:
           rm -rf -- "$FAST_CHECKS_OUT"
           mkdir -p -- "$FAST_CHECKS_OUT"
           python3 - <<'PY'
-          import json, os, pathlib, shlex, signal, subprocess, time
+          import hashlib, json, os, pathlib, shlex, signal, subprocess, sys, time
           root = pathlib.Path.cwd().resolve()
           directory = (root / os.environ['FAST_CHECKS_DIRECTORY']).resolve()
           directory.relative_to(root)
           command_text = os.environ['FAST_CHECKS_COMMAND']
+
+          def write_receipt(result):
+              result['command_sha256'] = hashlib.sha256(command_text.encode()).hexdigest()
+              receipt = json.dumps(result)
+              print('FAST_CHECKS_RECEIPT=' + receipt, flush=True)
+              pathlib.Path(os.environ['RUNNER_TEMP'], 'fast-checks.json').write_text(receipt)
+
           try:
               lexer = shlex.shlex(command_text, posix=True)
               lexer.whitespace_split = True
@@ -476,8 +726,7 @@ jobs:
                   exit_code=0,
               )
               print('::notice::display checks are advisory and skipped on the fast-checks gating path', flush=True)
-              print('FAST_CHECKS_RECEIPT=' + json.dumps(result), flush=True)
-              pathlib.Path(os.environ['RUNNER_TEMP'], 'fast-checks.json').write_text(json.dumps(result))
+              write_receipt(result)
               raise SystemExit(0)
           # cargo -p CRATE from a workspace that excludes CRATE: refused with the next step before it runs.
           cargo_check = pathlib.Path(os.environ.get('GITHUB_WORKSPACE', '/nonexistent'), '.fast-checks-cargo-tools', 'scripts', 'ci', 'cargo_package_workspace_check.py')
@@ -488,16 +737,123 @@ jobs:
                   result = dict(source_sha=actual, source_tree=tree, head_after=actual, command_started_at=time.time(),
                       command_seconds=0, exit_code=refused, refused='cargo-package-workspace',
                       run_id=os.environ['GITHUB_RUN_ID'], cpu_count=os.cpu_count())
-                  print('FAST_CHECKS_RECEIPT=' + json.dumps(result), flush=True)
-                  pathlib.Path(os.environ['RUNNER_TEMP'], 'fast-checks.json').write_text(json.dumps(result))
+                  write_receipt(result)
                   raise SystemExit(refused)
+          # Free the cargo target dir's disk before a command that builds: a slot's disk is small and an earlier job's
+          # debug target fills it. Prunes incremental state first, the whole target when that is not enough.
+          room = pathlib.Path(os.environ.get('GITHUB_WORKSPACE', '/nonexistent'), '.fast-checks-cargo-tools', 'scripts', 'ci', 'cargo-disk-room.py')
+          if sys.platform == 'linux' and room.is_file() and 'cargo' in command_text:
+              subprocess.run(['python3', str(room)], check=False)
           started_at = time.time()
           start = time.monotonic()
+          def child_env():
+              # tsc of webviews/ passes V8's default ~4 GB heap: size it from the runner's RAM (3/4, floor 4096 MB)
+              env = dict(os.environ)
+              opts = env.get('NODE_OPTIONS', '')
+              if 'max-old-space-size' not in opts:
+                  try:
+                      if sys.platform == 'darwin':
+                          mem = int(subprocess.check_output(['sysctl', '-n', 'hw.memsize'], text=True)) // 1048576
+                      else:
+                          mem = next(int(l.split()[1]) // 1024 for l in open('/proc/meminfo') if l.startswith('MemTotal:'))
+                  except Exception:
+                      mem = 0
+                  opts = (opts + ' ' if opts else '') + '--max-old-space-size=%d' % max(4096, mem * 3 // 4)
+              env['NODE_OPTIONS'] = opts
+              # A CARGO_BUILD_JOBS the command exports beats the pool's memory-sized cargo config; a `cargo` first on
+              # PATH lowers it to what the slot's memory holds (run 47659653256: four rustc in 8 GiB, SIGKILL).
+              clamp = pathlib.Path(os.environ.get('GITHUB_WORKSPACE', '/nonexistent'), '.fast-checks-cargo-tools', 'scripts', 'ci', 'cargo-mem-clamp.sh')
+              if sys.platform == 'linux' and clamp.is_file():
+                  shim = pathlib.Path(os.environ['RUNNER_TEMP'], 'cargo-mem-clamp-bin')
+                  shim.mkdir(exist_ok=True)
+                  link = shim / 'cargo'
+                  if not link.exists():
+                      link.symlink_to(clamp.resolve())
+                  env['PATH'] = str(shim) + os.pathsep + env.get('PATH', '')
+              # A debug build writes incremental state a cold CI build never reuses; it filled a slot's disk ("No space
+              # left on device", runs 47678376512 and 47680304968, at -j2). A command that sets it keeps its value.
+              env.setdefault('CARGO_INCREMENTAL', '0')
+              return env
+
+          # >>> test-exit witness
+          # A test run whose nonzero exit the command hides (`bun test x > log; echo "exit $?"; exit 0`, `| tail`, `|| true`)
+          # fails the run: a shim for each test runner, first on the command's PATH, records such an exit, and a command that
+          # exits 0 over one exits 1. A run inside a test run is the outer run's business (FAST_CHECKS_IN_TEST); a run whose
+          # failure is the point says so on that run: `FAST_CHECKS_EXPECT_FAIL=1 bun test x`. One text in cmuxterm-hq
+          # scripts/lib/fast_checks_fleet.py (TEST_WITNESS) and both repos' fast-checks.yml; docs/handbook/green-that-judged-nothing.md.
+          WITNESS_RUNNERS = ('bun', 'cargo', 'go', 'pytest', 'py.test', 'python', 'python3', 'swift', 'xcodebuild')
+          WITNESS_SHIM = r'''#!/bin/bash
+          name=__NAME__ self=__DIR__ real=
+          IFS=: read -r -a dirs <<< "$PATH"
+          for d in "${dirs[@]}"; do
+            [ "$d" = "$self" ] && continue
+            if [ -x "$d/$name" ] && [ ! -d "$d/$name" ]; then real="$d/$name"; break; fi
+          done
+          if [ -z "$real" ]; then echo "$name: command not found" >&2; exit 127; fi
+          run=
+          if [ -z "${FAST_CHECKS_IN_TEST:-}" ] && [ -n "${FAST_CHECKS_TEST_EXITS:-}" ]; then
+            case "$name" in
+              pytest|py.test) run=1 ;;
+              python|python3) prev=; for a in "$@"; do if [ "$prev" = -m ]; then case "$a" in pytest|unittest|unittest.*) run=1 ;; esac; break; fi; case "$a" in -*) prev=$a ;; *) break ;; esac; done ;;
+              xcodebuild) for a in "$@"; do [ "$a" = test ] && run=1; done ;;
+              *) for a in "$@"; do case "$a" in +*|-*) continue ;; esac; case "$name:$a" in bun:test|cargo:test|cargo:nextest|go:test|swift:test) run=1 ;; esac; break; done ;;
+            esac
+          fi
+          [ -n "$run" ] || exec "$real" "$@"
+          FAST_CHECKS_IN_TEST=1 "$real" "$@"
+          code=$?
+          said="$(printf '%s ' "$name" "$@" | tr '\n\t' '  ' | cut -c1-200)"
+          if [ "$code" != 0 ] && [ -n "${FAST_CHECKS_EXPECT_FAIL:-}" ]; then
+            echo "fast checks: expected failure: \`${said% }\` exited $code (FAST_CHECKS_EXPECT_FAIL=1)" >&2
+          elif [ "$code" != 0 ]; then
+            printf '%s\t%s\n' "$code" "${said% }" >> "$FAST_CHECKS_TEST_EXITS"
+          fi
+          exit "$code"
+          '''
+
+
+          def witness_env(env):
+              """ENV with the witness shims first on PATH, and the directory that holds them and their record."""
+              import shutil, tempfile
+              where = tempfile.mkdtemp(prefix='fast-checks-witness-')
+              shims = os.path.join(where, 'bin')
+              os.mkdir(shims)
+              for name in WITNESS_RUNNERS:
+                  if shutil.which(name, path=env.get('PATH')):
+                      path = os.path.join(shims, name)
+                      with open(path, 'w') as f:
+                          f.write(WITNESS_SHIM.replace('__NAME__', name).replace('__DIR__', shims))
+                      os.chmod(path, 0o755)
+              env = dict(env, PATH=shims + os.pathsep + env.get('PATH', ''),
+                         FAST_CHECKS_TEST_EXITS=os.path.join(where, 'test-exits'))
+              env.pop('FAST_CHECKS_IN_TEST', None)
+              env.pop('FAST_CHECKS_EXPECT_FAIL', None)
+              return env, where
+
+
+          def witness_verdict(code, where):
+              """The run's exit: CODE, or 1 when CODE is 0 and a test run inside it exited nonzero; and those runs."""
+              import shutil, sys
+              try:
+                  with open(os.path.join(where, 'test-exits')) as f:
+                      failed = [(line.rstrip('\n') + '\t').split('\t')[:2] for line in f if line.strip()]
+              except OSError:
+                  failed = []
+              shutil.rmtree(where, ignore_errors=True)
+              if code != 0 or not failed:
+                  return code, failed
+              for run_code, run in failed[:4]:
+                  print(f'fast checks: the test run `{run}` exited {run_code}, but the command exited 0 (an `exit 0`, `; echo`, '
+                        '`|| true` or `| tail` after it): this run fails. End the command on the test, or put '
+                        'FAST_CHECKS_EXPECT_FAIL=1 on a run whose failure is the point', file=sys.stderr, flush=True)
+              return 1, failed
+          # <<< test-exit witness
+          env, witness = witness_env(child_env())
           command = subprocess.Popen(
               ['timeout', '--signal=TERM', '--kill-after=30s',
                os.environ['FAST_CHECKS_TIMEOUT'] + 's', 'bash', '-c',
-               os.environ['FAST_CHECKS_COMMAND']],
-              cwd=directory, start_new_session=True)
+               command_text],
+              cwd=directory, env=env, start_new_session=True)
           command_pgid = command.pid
           try:
               code = command.wait()
@@ -509,13 +865,63 @@ jobs:
                   os.killpg(command_pgid, signal.SIGTERM)
               except ProcessLookupError:
                   pass
+          code, hidden_test_exits = witness_verdict(code, witness)
           after = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
           result = dict(source_sha=actual, source_tree=tree, head_after=after,
               command_started_at=started_at, command_seconds=round(time.monotonic() - start, 3), exit_code=code,
-              command_pgid=command_pgid, run_id=os.environ['GITHUB_RUN_ID'], cpu_count=os.cpu_count())
-          print('FAST_CHECKS_RECEIPT=' + json.dumps(result), flush=True)
-          pathlib.Path(os.environ['RUNNER_TEMP'], 'fast-checks.json').write_text(json.dumps(result))
+              hidden_test_exits=hidden_test_exits, command_pgid=command_pgid, run_id=os.environ['GITHUB_RUN_ID'], cpu_count=os.cpu_count())
+          write_receipt(result)
           raise SystemExit(code if actual == after else 2)
+          PY
+
+      # The other half of "Restore source mtimes for cargo": record each tracked file the command left unmodified.
+      - name: Record source mtimes for cargo
+        if: (success() || failure()) && (vars.CMUX_FAST_CHECKS_MTIME_RESTORE || '1') != '0'
+        continue-on-error: true
+        env:
+          MTIME_RECORD: ${{ runner.temp }}/fast-checks-cache/source-mtimes.json
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, subprocess
+          record = pathlib.Path(os.environ['MTIME_RECORD'])
+          def target_state():
+              # Every cargo build rewrites its crates' fingerprint files, so this changes whenever anything built
+              # into the target dir, whichever step or command did it.
+              target = pathlib.Path(os.environ.get('CARGO_TARGET_DIR') or pathlib.Path(os.environ['RUNNER_TEMP'], 'fast-checks-cache', 'target'))
+              digest = hashlib.sha256()
+              for pattern in ('*/.fingerprint', '*/*/.fingerprint', '*/*/*/.fingerprint'):
+                  for top in sorted(target.glob(pattern)):
+                      for root, dirs, files in os.walk(top):
+                          dirs.sort()
+                          for name in sorted(files):
+                              path = os.path.join(root, name)
+                              try:
+                                  st = os.lstat(path)
+                              except OSError:
+                                  continue
+                              digest.update(f'{os.path.relpath(path, target)}\0{st.st_mtime_ns}\0{st.st_size}\n'.encode())
+              return digest.hexdigest()
+          changed = subprocess.run(['git', 'diff', '--name-only', '-z', 'HEAD'], capture_output=True, check=True).stdout
+          changed = {os.fsdecode(p) for p in changed.split(b'\0') if p}
+          out = subprocess.run(['git', 'ls-files', '-s', '-z'], capture_output=True, check=True).stdout
+          keep = {}
+          for entry in out.split(b'\0'):
+              if not entry:
+                  continue
+              meta, path = entry.split(b'\t', 1)
+              mode, blob = meta.split()[:2]
+              name = os.fsdecode(path)
+              if mode not in (b'100644', b'100755') or name in changed:
+                  continue
+              try:
+                  keep[name] = [blob.decode(), os.lstat(name).st_mtime_ns]
+              except OSError:
+                  pass
+          part = record.with_suffix('.part')
+          part.write_text(json.dumps({'files': keep, 'target': target_state()}))
+          part.replace(record)
+          print(f'recorded {len(keep)} tracked file mtimes ({len(changed)} modified files left out)')
           PY
 
       # The checkout is mounted below the runner workspace, so the runner's
@@ -535,6 +941,278 @@ jobs:
             } > "$RUNNER_TEMP/fast-checks-checkout-holders.log" 2>&1 || true
             cat "$RUNNER_TEMP/fast-checks-checkout-holders.log"
           fi
+
+      - name: Save exact-source timing receipt
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fast-checks-receipt
+          path: ${{ runner.temp }}/fast-checks.json
+          if-no-files-found: ignore
+          retention-days: 3
+
+      - name: Save command output files
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fast-checks-output
+          path: ${{ runner.temp }}/fast-checks-out/
+          if-no-files-found: ignore
+          retention-days: 3
+
+  # setup kernel-free (cmux-ci test --setup kernel-free from a lane VM): the command runs on an owned Mac. The
+  # lane-gh broker always dispatches this file on main, so the Mac job lives here too, as on feat-cmux-next
+  # (cmux#56909: main lacked the choice, so every kernel-free dispatch was a 422).
+  checks-mac:
+    if: github.repository == 'manaflow-ai/cmux' && inputs.setup == 'kernel-free'
+    runs-on: ${{ vars.CI_OVERFLOW_MAC || 'cmux-mac' }}
+    permissions:
+      contents: read
+    timeout-minutes: 195
+    defaults:
+      run:
+        working-directory: .fast-checks-checkout
+    steps:
+      - name: Validate request
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          TESTED_SHA: ${{ inputs.tested_sha }}
+          COMMAND_TIMEOUT: ${{ inputs.timeout }}
+          RUNNER_OS_NAME: ${{ runner.os }}
+          CI_JOB: ${{ inputs.ci_job }}
+        working-directory: ${{ github.workspace }}
+        run: |
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ -z "$TESTED_SHA" || "$TESTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$COMMAND_TIMEOUT" =~ ^[0-9]{1,5}$ ]]
+          (( 10#$COMMAND_TIMEOUT >= 1 && 10#$COMMAND_TIMEOUT <= 10800 ))
+          [[ -z "$CI_JOB" || "$CI_JOB" =~ ^[0-9a-f]{32}$ ]]
+          [[ "$RUNNER_OS_NAME" == macOS ]] || { echo "setup kernel-free runs on an owned Mac, not $RUNNER_OS_NAME" >&2; exit 2; }
+          command -v python3 >/dev/null || { echo "python3 is required on the runner" >&2; exit 2; }
+          command -v git >/dev/null || { echo "git is required on the runner" >&2; exit 2; }
+
+      # The mini keeps this folder between jobs, and a command from one dispatch could leave Git objects or metadata
+      # that a later checkout would trust (Git does not re-hash a loose object it already has). Nothing a prior
+      # command or snapshot wrote is kept: the whole .git goes, as in the hq workflow's kernel-free route, and the
+      # checkout fetches the one snapshot commit afresh.
+      - name: Clear stale checkout metadata
+        timeout-minutes: 1
+        working-directory: ${{ github.workspace }}
+        run: |
+          mkdir -p -- .fast-checks-checkout
+          rm -rf -- .fast-checks-checkout/.git .fast-checks-tools/.git
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 10
+        with:
+          ref: ${{ inputs.source_sha }}
+          path: .fast-checks-checkout
+          persist-credentials: false
+          clean: true
+          submodules: false
+          fetch-depth: ${{ inputs.tested_sha && 2 || 1 }}
+
+      - name: Confirm the tested commit
+        if: inputs.tested_sha != ''
+        env:
+          TESTED_SHA: ${{ inputs.tested_sha }}
+        run: |
+          parents=$(git rev-list --parents -n 1 HEAD | cut -d' ' -f2-)
+          if [[ "$parents" != "$TESTED_SHA" ]]; then
+            echo "tested_sha $TESTED_SHA is not the snapshot's only parent ($parents)" >&2
+            exit 2
+          fi
+          if [[ "$(git rev-parse 'HEAD^{tree}')" != "$(git rev-parse "$TESTED_SHA^{tree}")" ]]; then
+            echo "the snapshot's tree differs from $TESTED_SHA's: it does not test that commit" >&2
+            exit 2
+          fi
+
+      # A SwiftPM command (cmux-ci test --setup kernel-free -- bash -c 'cd Packages/macOS/CmuxNext && swift test
+      # --filter X') failed on the mini before compiling: the mini's anonymous github.com requests get HTTP 403
+      # (git ls-remote and curl alike; actions/checkout, which authenticates, works), so SwiftPM could neither
+      # clone Sparkle nor download CCmuxAppFFI. As cmux-next.yml's Mac tiers do, the prefetch seeds each binary
+      # target into the mini's shared SwiftPM cache first; --resolve then checks out every pinned dependency
+      # into the package's .build with this job's read-only token in git's environment, so the command, which
+      # never sees the token, fetches nothing. The script comes from this workflow's commit, never the snapshot.
+      - name: Check out the SwiftPM artifact prefetch on the Mac
+        if: contains(inputs.command, 'swift')
+        timeout-minutes: 5
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          path: .fast-checks-tools
+          persist-credentials: false
+          sparse-checkout: scripts/ci/swiftpm_prefetch_binary_artifacts.py
+          sparse-checkout-cone-mode: false
+
+      - name: Prefetch SwiftPM dependencies on the Mac
+        if: contains(inputs.command, 'swift')
+        continue-on-error: true
+        timeout-minutes: 30
+        env:
+          FAST_CHECKS_COMMAND: ${{ inputs.command }}
+          FAST_CHECKS_DIRECTORY: ${{ inputs.directory }}
+          CMUX_SWIFTPM_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          auth="$(printf 'x-access-token:%s' "$CMUX_SWIFTPM_GITHUB_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::$auth"
+          i="${GIT_CONFIG_COUNT:-0}"
+          export "GIT_CONFIG_KEY_$i=http.https://github.com/.extraheader" "GIT_CONFIG_VALUE_$i=AUTHORIZATION: basic $auth"
+          export GIT_CONFIG_COUNT="$((i + 1))"
+          python3 "$GITHUB_WORKSPACE/.fast-checks-tools/scripts/ci/swiftpm_prefetch_binary_artifacts.py" --resolve \
+            --command "$FAST_CHECKS_COMMAND" --directory "$FAST_CHECKS_DIRECTORY"
+
+      # Same receipt as the Linux job. macOS has no GNU `timeout`, so Python keeps the deadline (exit 124, as
+      # `timeout` reports) and ends the command's own process group, never anything else on the mini.
+      - name: Run fast checks
+        env:
+          FAST_CHECKS_COMMAND: ${{ inputs.command }}
+          FAST_CHECKS_DIRECTORY: ${{ inputs.directory }}
+          FAST_CHECKS_TIMEOUT: ${{ inputs.timeout }}
+          FAST_CHECKS_SOURCE: ${{ inputs.source_sha }}
+          FAST_CHECKS_OUT: ${{ runner.temp }}/fast-checks-out
+        run: |
+          umask 022
+          rm -rf -- "$FAST_CHECKS_OUT"
+          mkdir -p -- "$FAST_CHECKS_OUT"
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, signal, subprocess, sys, time
+          root = pathlib.Path.cwd().resolve()
+          directory = (root / os.environ['FAST_CHECKS_DIRECTORY']).resolve()
+          directory.relative_to(root)
+          actual = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+          assert actual == os.environ['FAST_CHECKS_SOURCE'], (actual, os.environ['FAST_CHECKS_SOURCE'])
+          tree = subprocess.check_output(['git', 'rev-parse', 'HEAD^{tree}'], text=True).strip()
+          started_at = time.time()
+          start = time.monotonic()
+          command_text = os.environ['FAST_CHECKS_COMMAND']
+          def child_env():
+              # tsc of webviews/ passes V8's default ~4 GB heap: size it from the runner's RAM (3/4, floor 4096 MB)
+              env = dict(os.environ)
+              opts = env.get('NODE_OPTIONS', '')
+              if 'max-old-space-size' not in opts:
+                  try:
+                      if sys.platform == 'darwin':
+                          mem = int(subprocess.check_output(['sysctl', '-n', 'hw.memsize'], text=True)) // 1048576
+                      else:
+                          mem = next(int(l.split()[1]) // 1024 for l in open('/proc/meminfo') if l.startswith('MemTotal:'))
+                  except Exception:
+                      mem = 0
+                  opts = (opts + ' ' if opts else '') + '--max-old-space-size=%d' % max(4096, mem * 3 // 4)
+              env['NODE_OPTIONS'] = opts
+              return env
+
+          # >>> test-exit witness
+          # A test run whose nonzero exit the command hides (`bun test x > log; echo "exit $?"; exit 0`, `| tail`, `|| true`)
+          # fails the run: a shim for each test runner, first on the command's PATH, records such an exit, and a command that
+          # exits 0 over one exits 1. A run inside a test run is the outer run's business (FAST_CHECKS_IN_TEST); a run whose
+          # failure is the point says so on that run: `FAST_CHECKS_EXPECT_FAIL=1 bun test x`. One text in cmuxterm-hq
+          # scripts/lib/fast_checks_fleet.py (TEST_WITNESS) and both repos' fast-checks.yml; docs/handbook/green-that-judged-nothing.md.
+          WITNESS_RUNNERS = ('bun', 'cargo', 'go', 'pytest', 'py.test', 'python', 'python3', 'swift', 'xcodebuild')
+          WITNESS_SHIM = r'''#!/bin/bash
+          name=__NAME__ self=__DIR__ real=
+          IFS=: read -r -a dirs <<< "$PATH"
+          for d in "${dirs[@]}"; do
+            [ "$d" = "$self" ] && continue
+            if [ -x "$d/$name" ] && [ ! -d "$d/$name" ]; then real="$d/$name"; break; fi
+          done
+          if [ -z "$real" ]; then echo "$name: command not found" >&2; exit 127; fi
+          run=
+          if [ -z "${FAST_CHECKS_IN_TEST:-}" ] && [ -n "${FAST_CHECKS_TEST_EXITS:-}" ]; then
+            case "$name" in
+              pytest|py.test) run=1 ;;
+              python|python3) prev=; for a in "$@"; do if [ "$prev" = -m ]; then case "$a" in pytest|unittest|unittest.*) run=1 ;; esac; break; fi; case "$a" in -*) prev=$a ;; *) break ;; esac; done ;;
+              xcodebuild) for a in "$@"; do [ "$a" = test ] && run=1; done ;;
+              *) for a in "$@"; do case "$a" in +*|-*) continue ;; esac; case "$name:$a" in bun:test|cargo:test|cargo:nextest|go:test|swift:test) run=1 ;; esac; break; done ;;
+            esac
+          fi
+          [ -n "$run" ] || exec "$real" "$@"
+          FAST_CHECKS_IN_TEST=1 "$real" "$@"
+          code=$?
+          said="$(printf '%s ' "$name" "$@" | tr '\n\t' '  ' | cut -c1-200)"
+          if [ "$code" != 0 ] && [ -n "${FAST_CHECKS_EXPECT_FAIL:-}" ]; then
+            echo "fast checks: expected failure: \`${said% }\` exited $code (FAST_CHECKS_EXPECT_FAIL=1)" >&2
+          elif [ "$code" != 0 ]; then
+            printf '%s\t%s\n' "$code" "${said% }" >> "$FAST_CHECKS_TEST_EXITS"
+          fi
+          exit "$code"
+          '''
+
+
+          def witness_env(env):
+              """ENV with the witness shims first on PATH, and the directory that holds them and their record."""
+              import shutil, tempfile
+              where = tempfile.mkdtemp(prefix='fast-checks-witness-')
+              shims = os.path.join(where, 'bin')
+              os.mkdir(shims)
+              for name in WITNESS_RUNNERS:
+                  if shutil.which(name, path=env.get('PATH')):
+                      path = os.path.join(shims, name)
+                      with open(path, 'w') as f:
+                          f.write(WITNESS_SHIM.replace('__NAME__', name).replace('__DIR__', shims))
+                      os.chmod(path, 0o755)
+              env = dict(env, PATH=shims + os.pathsep + env.get('PATH', ''),
+                         FAST_CHECKS_TEST_EXITS=os.path.join(where, 'test-exits'))
+              env.pop('FAST_CHECKS_IN_TEST', None)
+              env.pop('FAST_CHECKS_EXPECT_FAIL', None)
+              return env, where
+
+
+          def witness_verdict(code, where):
+              """The run's exit: CODE, or 1 when CODE is 0 and a test run inside it exited nonzero; and those runs."""
+              import shutil, sys
+              try:
+                  with open(os.path.join(where, 'test-exits')) as f:
+                      failed = [(line.rstrip('\n') + '\t').split('\t')[:2] for line in f if line.strip()]
+              except OSError:
+                  failed = []
+              shutil.rmtree(where, ignore_errors=True)
+              if code != 0 or not failed:
+                  return code, failed
+              for run_code, run in failed[:4]:
+                  print(f'fast checks: the test run `{run}` exited {run_code}, but the command exited 0 (an `exit 0`, `; echo`, '
+                        '`|| true` or `| tail` after it): this run fails. End the command on the test, or put '
+                        'FAST_CHECKS_EXPECT_FAIL=1 on a run whose failure is the point', file=sys.stderr, flush=True)
+              return 1, failed
+          # <<< test-exit witness
+          env, witness = witness_env(child_env())
+          command = subprocess.Popen(['bash', '-c', command_text],
+                                     cwd=directory, env=env, start_new_session=True)
+          command_pgid = command.pid
+          timed_out = False
+          try:
+              code = command.wait(timeout=float(os.environ['FAST_CHECKS_TIMEOUT']))
+          except subprocess.TimeoutExpired:
+              timed_out = True
+              code = 124
+              try:
+                  os.killpg(command_pgid, signal.SIGTERM)
+              except ProcessLookupError:
+                  pass
+              try:
+                  command.wait(timeout=30)
+              except subprocess.TimeoutExpired:
+                  try:
+                      os.killpg(command_pgid, signal.SIGKILL)
+                  except ProcessLookupError:
+                      pass
+                  command.wait()
+          finally:
+              # The command owns this process group: reap what it left, nothing else.
+              try:
+                  os.killpg(command_pgid, signal.SIGTERM)
+              except ProcessLookupError:
+                  pass
+          code, hidden_test_exits = witness_verdict(code, witness)
+          after = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+          result = dict(source_sha=actual, source_tree=tree, head_after=after,
+              command_started_at=started_at, command_seconds=round(time.monotonic() - start, 3), exit_code=code,
+              hidden_test_exits=hidden_test_exits, timed_out=timed_out, command_pgid=command_pgid, run_id=os.environ['GITHUB_RUN_ID'], cpu_count=os.cpu_count(),
+              command_sha256=hashlib.sha256(command_text.encode()).hexdigest())
+          print('FAST_CHECKS_RECEIPT=' + json.dumps(result), flush=True)
+          pathlib.Path(os.environ['RUNNER_TEMP'], 'fast-checks.json').write_text(json.dumps(result))
+          raise SystemExit(code if actual == after else 2)
+          PY
 
       - name: Save exact-source timing receipt
         if: always()

@@ -3,6 +3,7 @@
 // Kept apart from service.ts so the cron modules can use them without an
 // import cycle.
 
+import { nextPlanId } from "../nextPlans";
 import { appleBillingPeriodForProduct } from "./config";
 import type { AppleIapDependencies } from "./service";
 import type { AppleIapStore, AppleSubscriptionRow, AppleSubscriptionWrite } from "./store";
@@ -18,6 +19,7 @@ export async function tokenOwner(token: string | null | undefined, store: AppleI
 export async function applyEntitlements(write: AppleSubscriptionWrite, deps: AppleIapDependencies): Promise<void> {
   await deps.applyEntitlement(write.current.userId);
   if (write.transferredFrom) await deps.applyEntitlement(write.transferredFrom);
+  await deps.guardDoubleBilling?.(write.current.userId);
 }
 
 /**
@@ -33,7 +35,8 @@ export async function captureEntitlementGranted(
 ): Promise<void> {
   if (!deps.activeEntitlement) return;
   try {
-    const granting = await deps.activeEntitlement(written.userId);
+    // A NEXT product's grant is the best NEXT subscription, a classic one's the best classic one.
+    const granting = await deps.activeEntitlement(written.userId, nextPlanId(written.planId) ? "next" : "classic");
     if (granting?.originalTransactionId !== written.originalTransactionId) return;
     await deps.captureEvent({
       event: "subscription_entitlement_granted",

@@ -90,6 +90,16 @@ class StarvedDetectionTests(unittest.TestCase):
         self.assertEqual(starved(queued, job(label="cmux-fleet-linux-x64", status="in_progress", created=30,
                                              started=20, runner="cmux-gha-runner-1116-1")), [])
 
+    def test_a_one_job_owned_linux_label_is_in_scope_by_pattern(self) -> None:
+        # Leo, 2026-12-08: "but we've literally been at gcp 0 for like days now". A job on a one-job owned Linux
+        # label (owned_linux_spill.one_job()) with no carrier pages after 10 min, a label added tomorrow included.
+        for label in ("cmux-need-secret", "cmux-need-gate", "cmux-need-brand-new-role"):
+            queued = job(label=label, created=11, name="gate")
+            self.assertEqual([entry["label"] for entry in starved(queued)], [label])
+            self.assertEqual(starved(queued, job(label=label, status="in_progress", created=30, started=20,
+                                                 runner="cherry-chi-1-el-1")), [])
+        self.assertEqual(starved(job(label="cmux-need-secret", created=5, name="gate")), [])
+
     def test_the_persistent_linux_pool_label_is_in_scope(self) -> None:
         # Same-repository jobs name cmux-linux (PR #47956); a pool that stops listening must alert too.
         queued = job(label="cmux-linux", created=780, name="web / react-doctor")
@@ -400,6 +410,19 @@ class CarrierTests(unittest.TestCase):
                          "full")
         self.assertEqual(self.state(both, gates(**{STD: gate_row(busy=3), "glaeda-ios-sim": gate_row(down=2)})),
                          "offline")
+
+    def test_a_missing_or_stale_reading_says_why_and_how_old(self) -> None:
+        # cmux#55737, #55844: the pages said "no fleet gate reading" while the janitor had refused one, and a stale
+        # reading named only a clock time with no day.
+        refused = starved_labels.carriers(SIDE, None, NOW, "CI_FLEET_GATES label 'x' is out of shape")
+        self.assertEqual(refused["state"], "unknown")
+        self.assertEqual(refused["why"],
+                         "the janitor could not read the fleet gates: CI_FLEET_GATES label 'x' is out of shape")
+        self.assertIn("no fleet gate reading (CI_FLEET_GATES)", starved_labels.carriers(SIDE, None, NOW)["why"])
+        stale = starved_labels.carriers(SIDE, gates(minutes_ago=4 * 24 * 60, **{SIDE: gate_row(busy=1)}), NOW)
+        self.assertEqual(stale["state"], "unknown")
+        self.assertIn(f"from {(NOW - dt.timedelta(days=4)).strftime('%Y-%m-%d %H:%M:%SZ')}, ", stale["why"])
+        self.assertIn(starved_labels.format_minutes(4 * 24 * 60) + " old, stale", stale["why"])
 
     def test_the_stale_bound_matches_the_janitors(self) -> None:
         text = (ROOT / "scripts/ci/queue_janitor.py").read_text(encoding="utf-8")

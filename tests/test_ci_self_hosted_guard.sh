@@ -61,17 +61,23 @@ run_check() {
 
 check_cla_guard_runner() {
   # The guard parses attacker-controlled YAML with a trusted token, so only an
-  # ephemeral runner may take it: GitHub-hosted ubuntu-24.04, or a one-job
-  # Blacksmith VM through the CI_TRUSTED_RUNNER selector. The selector cannot
-  # name a persistent machine (its allowlist lives in this base-branch file,
-  # and anything else falls back to Blacksmith). validate-cla-policy.rb holds
-  # the same exact allowlist and is the authority; this keeps it visible.
-  local hosted selector runs_on
+  # ephemeral runner may take it: GitHub-hosted ubuntu-24.04, a one-job
+  # Blacksmith VM through the CI_TRUSTED_RUNNER selector, or the required
+  # gates' one-job JIT label (cmux-need-gate; its VMs are named
+  # cmux-gha-runner-gt-*), which reads no variable (goal linux-pickers-gone).
+  # The selector cannot name a persistent machine (its allowlist lives in this
+  # base-branch file, and anything else falls back to Blacksmith).
+  # validate-cla-policy.rb holds the same exact allowlist and is the
+  # authority; this keeps it visible.
+  local hosted selector gate_jit runs_on
   hosted="    runs-on: ubuntu-24.04"
   selector="    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('[\"ubuntu-24.04\",\"blacksmith-2vcpu-ubuntu-2404\",\"blacksmith-4vcpu-ubuntu-2404\"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}"
+  gate_jit="    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-gate' }}"
+  # The gate's old name until the reviewed CLA policy PR moves the guard (validate-cla-policy.rb pins it).
+  gate_jit_old="    runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }}"
   runs_on="$(grep -E '^    runs-on:' "$CLA_GUARD_FILE" || true)"
-  if [[ "$runs_on" != "$hosted" && "$runs_on" != "$selector" ]]; then
-    echo "FAIL: cla-policy-guard.yml must use ubuntu-24.04 or the CI_TRUSTED_RUNNER ephemeral selector"
+  if [[ "$runs_on" != "$hosted" && "$runs_on" != "$selector" && "$runs_on" != "$gate_jit" && "$runs_on" != "$gate_jit_old" ]]; then
+    echo "FAIL: cla-policy-guard.yml must use ubuntu-24.04, the CI_TRUSTED_RUNNER ephemeral selector or the gate JIT label"
     exit 1
   fi
 
@@ -82,18 +88,24 @@ check_cla_guard_runner() {
 
   # A Blacksmith VM reports runner.environment 'self-hosted', so the selector
   # needs the guard step that also admits Blacksmith scale-set VM names.
-  local hosted_guard ephemeral_guard
+  # A gate JIT VM reports 'self-hosted' too; gate_jit_guard also admits its names.
+  # GCP CI is at zero (2026-12-04): the gate label's jobs run on owned one-job
+  # runners, named <box>-oc-<n> (containers) or <box>-el-<n> (elastic runners),
+  # each gone after its job, so the guard admits those infixes too.
+  local hosted_guard ephemeral_guard gate_jit_guard
   hosted_guard="        if: runner.environment != 'github-hosted'"
   ephemeral_guard="        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-')) || contains(runner.name, 'glaeda')"
+  gate_jit_guard="        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-') && !startsWith(runner.name, 'cmux-gha-runner-gt-') && !contains(runner.name, '-oc-') && !contains(runner.name, '-el-')) || contains(runner.name, 'glaeda')"
 
   # Blacksmith names a VM '<label>-<id>' (blacksmith-4vcpu-ubuntu-2404-56ere4cqq7ryjqvc;
   # before October 2026 '<label>-Runner-<hex>'). Read the prefixes and the
   # owned-host marker back out of the guard and check that it admits those
   # names and refuses owned glaeda hosts.
-  local prefixes marker case_line expected name admitted prefix
-  prefixes="$(grep -oE "startsWith\(runner\.name, '[^']+'\)" <<<"$ephemeral_guard" | sed -E "s/.*'([^']+)'.*/\1/")"
-  marker="$(sed -nE "s/.*contains\(runner\.name, '([^']+)'\).*/\1/p" <<<"$ephemeral_guard")"
-  if [[ -z "$prefixes" || -z "$marker" ]]; then
+  local prefixes infixes marker case_line expected name admitted prefix infix
+  prefixes="$(grep -oE "startsWith\(runner\.name, '[^']+'\)" <<<"$gate_jit_guard" | sed -E "s/.*'([^']+)'.*/\1/")"
+  infixes="$(grep -oE "!contains\(runner\.name, '[^']+'\)" <<<"$gate_jit_guard" | sed -E "s/.*'([^']+)'.*/\1/")"
+  marker="$(grep -oE "\|\| contains\(runner\.name, '[^']+'\)" <<<"$gate_jit_guard" | sed -E "s/.*'([^']+)'.*/\1/")"
+  if [[ -z "$prefixes" || -z "$infixes" || -z "$marker" ]]; then
     echo "FAIL: CLA runner guard must name Blacksmith prefixes and an owned-host marker"
     exit 1
   fi
@@ -104,7 +116,15 @@ check_cla_guard_runner() {
     'refuse cmuxs-mac-mini-5-glaeda-1' \
     'refuse blacksmith-4vcpu-ubuntu-2404-glaeda' \
     'refuse blacksmith-8vcpu-ubuntu-2404-56ere4cqq7ryjqvc' \
-    'refuse blacksmith-4vcpu-ubuntu-2404'; do
+    'refuse blacksmith-4vcpu-ubuntu-2404' \
+    'admit cmux-gha-runner-gt-7f3c2a91' \
+    'refuse cmux-gha-runner-gt-glaeda-1' \
+    'refuse cmux-gha-runner-7f3c2a91' \
+    'admit box-1-oc-7f3c2a91' \
+    'admit box-3-el-w8' \
+    'refuse box-3' \
+    'refuse box-3-pool-2' \
+    'refuse box-1-glaeda-oc-1'; do
     expected="${case_line%% *}"
     name="${case_line#* }"
     admitted=refuse
@@ -113,6 +133,11 @@ check_cla_guard_runner() {
         admitted=admit
       fi
     done <<<"$prefixes"
+    while IFS= read -r infix; do
+      if [[ "$name" == *"$infix"* ]]; then
+        admitted=admit
+      fi
+    done <<<"$infixes"
     if [[ "$name" == *"$marker"* ]]; then
       admitted=refuse
     fi
@@ -129,8 +154,12 @@ check_cla_guard_runner() {
     echo "FAIL: cla-policy-guard.yml must refuse a runner that is neither GitHub-hosted nor Blacksmith"
     exit 1
   fi
+  if [[ "$runs_on" == "$gate_jit" ]] && ! grep -Fqx "$gate_jit_guard" "$CLA_GUARD_FILE"; then
+    echo "FAIL: cla-policy-guard.yml must refuse a runner that is neither GitHub-hosted, Blacksmith, a gate JIT VM nor an owned one-job runner"
+    exit 1
+  fi
 
-  echo "PASS: CLA policy guard uses an ephemeral GitHub-hosted or Blacksmith runner"
+  echo "PASS: CLA policy guard uses an ephemeral GitHub-hosted, Blacksmith or gate JIT runner"
 }
 
 without_mac_grant_clause() {
@@ -309,7 +338,12 @@ allowed = {
     ("build", "owned-state", "Reuse this owned Mac's build state", ""),
     ("build", "prefer-seed", "Prefer a near seed over this owned Mac's DerivedData", ""),
     ("build", "owned-adopt", "Adopt this owned Mac's DerivedData", ""),
-    ("test", "parallel-product", "Read the compiled test product over parallel range requests", ""),
+    # A JavaScript action, so the transport has the Actions runtime token.
+    ("test", "parallel-product", "Read the compiled test product over parallel range requests",
+     "actions/github-script"),
+    # The first bounded stream: the next step retries it on a fresh stream
+    # without continue-on-error, so a second failure still fails the job.
+    ("test", "download-product", "Download the compiled test product", "./.github/actions/download-test-product"),
     # The git object seed: a miss leaves checkout to fetch everything, and a
     # checkout the seed breaks is retried without it by the next steps.
     ("build", None, "Restore git object seed", ""),
@@ -321,10 +355,11 @@ allowed = {
     ("runner", None, "Upload the persistent pool marker", "actions/upload-artifact"),
     # The sweeper's fixed-name marker: without it the run is only not watched.
     ("runner", None, "Upload the owned-pool watch marker", "actions/upload-artifact"),
-    # The routing App's token: without it the pool choice reads the janitor snapshot.
-    ("runner", "route-token", "Mint the owned-pool routing token", "actions/create-github-app-token"),
+    # The routing token (minted on both Apps, the fuller one spent): without it the pool
+    # choice reads the janitor snapshot.
+    ("runner", "route-token", "Mint the owned-pool routing token", "./.github/actions/app-token-spread"),
     ("runner", "route-token-repo", "Mint the routing token without the org permission",
-     "actions/create-github-app-token"),
+     "./.github/actions/app-token-spread"),
 }
 for job_id, job in document["jobs"].items():
     if "continue-on-error" in job:
@@ -1287,8 +1322,8 @@ check_queue_janitor_runs_off_the_pools_it_judges() {
   # busy pool would hold back the sweep that relieves it: on 2026-11-20 a
   # sweep waited 77 minutes to start. Its runs-on names no
   # Blacksmith label, and in manaflow-ai with no repository variable set it
-  # takes a label the janitor does not judge. The variable-set fallback may
-  # name a judged label: an operator picks it while that pool is not busy.
+  # takes a label the janitor does not judge. The input-set fallback (a
+  # dispatch with on_fleet, the watchdog's recovery) may name a judged label.
   python3 - "$ROOT_DIR" <<'PY'
 import pathlib, re, sys
 root = pathlib.Path(sys.argv[1])
@@ -1324,7 +1359,9 @@ for operand in operands:
     for condition in conditions:
         owner = re.fullmatch(r"github\.repository_owner != 'manaflow-ai'", condition)
         var = re.fullmatch(r"vars\.[A-Z0-9_]+ (==|!=) '[^']+'", condition)
-        if owner:
+        dispatch_input = re.fullmatch(r"inputs\.[a-z0-9_]+", condition)
+        if owner or dispatch_input:
+            # A scheduled sweep has no inputs, so an input condition is false by default.
             holds = False
         elif var:
             holds = holds and var.group(1) == "!="
@@ -1368,7 +1405,9 @@ check_no_github_hosted_runners() {
   #     the persistent Linux pool registers cmux-linux, cmux-fleet-linux-x64 and every
   #     blacksmith-{2,4,8,16,32}vcpu-ubuntu-2404 label (cmuxterm-hq linux-runner-pool
   #     pool.sh, hq#15393), so a fork's code takes the one ephemeral label outside that
-  #     set (#47956 review; tests/test_ci_fork_runner_routing.py POOL_REGISTERED_LABELS);
+  #     set (#47956 review; tests/test_ci_fork_runner_routing.py POOL_REGISTERED_LABELS).
+  #     The same branch may test `startsWith(github.event_name, 'pull_request')`, which
+  #     also covers pull_request_target's fork heads;
   #   - the same 'ubuntu-24.04' for a dispatch that runs a caller-chosen commit, which may be
   #     a fork's: `needs.resolve-ref.outputs.trusted_ref != 'true' && 'ubuntu-24.04'` (the
   #     ref is not a branch head of this repository) or `github.event_name ==
@@ -1380,8 +1419,8 @@ check_no_github_hosted_runners() {
   # scalar list items, dispatch defaults, and every *RUNNER* key (env mirrors
   # and inputs feed runs-on too).
   local hosted='(^|[^A-Za-z0-9_-])(ubuntu-(latest|slim|[0-9]{2}[.][0-9]{2}(-arm)?)|macos-(latest|[0-9]+(-intel|-large|-xlarge|-arm64)?)|windows-(latest|[0-9]{4}(-arm)?|11-arm))([^A-Za-z0-9_.-]|$)'
-  local fork_branch="(github[.]repository_owner != 'manaflow-ai' [&][&] ('[A-Za-z0-9._-]+'|matrix[.]hosted_runner)|github[.]event_name == 'pull_request' [&][&] github[.]event[.]pull_request[.]head[.]repo[.]full_name != github[.]repository( [&][&] !contains[(]fromJSON[(]inputs[.]owned_head_repos[)], github[.]event[.]pull_request[.]head[.]repo[.]full_name[)])? [&][&] 'ubuntu-24[.]04'|needs[.]resolve-ref[.]outputs[.]trusted_ref != 'true' [&][&] 'ubuntu-24[.]04'|github[.]event_name == 'workflow_dispatch' [&][&] inputs[.]ref != '' [&][&] 'ubuntu-24[.]04')"
-  local trusted_list='fromJSON[(]'"'"'[[]"ubuntu-24[.]04","blacksmith-2vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404"(,"blacksmith-8vcpu-ubuntu-2404")?(,"cmux-gcp-secret-jit-x64")?[]]'"'"'[)], vars[.]CI_TRUSTED_RUNNER'
+  local fork_branch="(github[.]repository_owner != 'manaflow-ai' [&][&] ('[A-Za-z0-9._-]+'|matrix[.]hosted_runner)|(github[.]event_name == 'pull_request'|startsWith[(]github[.]event_name, 'pull_request'[)]) [&][&] github[.]event[.]pull_request[.]head[.]repo[.]full_name != github[.]repository( [&][&] !contains[(]fromJSON[(]inputs[.]owned_head_repos[)], github[.]event[.]pull_request[.]head[.]repo[.]full_name[)])? [&][&] 'ubuntu-24[.]04'|needs[.]resolve-ref[.]outputs[.]trusted_ref != 'true' [&][&] 'ubuntu-24[.]04'|github[.]event_name == 'workflow_dispatch' [&][&] inputs[.]ref != '' [&][&] 'ubuntu-24[.]04')"
+  local trusted_list='fromJSON[(]'"'"'[[]"ubuntu-24[.]04","blacksmith-2vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404"(,"blacksmith-8vcpu-ubuntu-2404")?(,"cmux-need-secret")?[]]'"'"'[)], vars[.]CI_TRUSTED_RUNNER'
   # "<workflow>:<line content>" -> why it stays GitHub-hosted. Exact lines only.
   # This is the whole allowlist: every other Linux job takes a Blacksmith label
   # sized to the job (Leo, 2026-10-27: "just put it on blacksmith / 16vcpu
@@ -1396,7 +1435,10 @@ check_no_github_hosted_runners() {
   # onto another job is still a hosted label. The validator prints the exact
   # exception lines the scan below admits.
   local light_out
-  if ! light_out="$(python3 - "$ROOT_DIR" <<'PY_LIGHT'
+  # The program is read before the command substitution, not as a heredoc inside it:
+  # macOS /bin/bash 3.2 misparses a heredoc inside $(...) and refuses this whole file.
+  local light_py
+  IFS= read -r -d '' light_py <<'PY_LIGHT' || true
 import json, pathlib, re, sys, yaml
 root = pathlib.Path(sys.argv[1])
 declared = json.loads((root / ".github/runners.json").read_text()).get("hosted_light_jobs", {})
@@ -1479,7 +1521,7 @@ for key, entry in declared.items():
         fail(f"{key}: its runs-on line must appear once in {workflow_name}, found {len(exact)}")
     print(f"{workflow_name}:{exact[0]}")
 PY_LIGHT
-)"; then
+  if ! light_out="$(python3 -c "$light_py" "$ROOT_DIR")"; then
     printf '%s\n' "$light_out" | grep '^FAIL:' | cut -c1-260
     exit 1
   fi
@@ -1533,10 +1575,13 @@ PY_LIGHT
                "runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'windows-2025' || 'blacksmith-4vcpu-windows-2025' }}" \
                "runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('[\"ubuntu-24.04\",\"blacksmith-2vcpu-ubuntu-2404\",\"blacksmith-4vcpu-ubuntu-2404\"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}" \
                "runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('[\"ubuntu-24.04\",\"blacksmith-2vcpu-ubuntu-2404\",\"blacksmith-4vcpu-ubuntu-2404\",\"blacksmith-8vcpu-ubuntu-2404\"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}" \
-               "runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('[\"ubuntu-24.04\",\"blacksmith-2vcpu-ubuntu-2404\",\"blacksmith-4vcpu-ubuntu-2404\",\"blacksmith-8vcpu-ubuntu-2404\",\"cmux-gcp-secret-jit-x64\"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}" \
-               "runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('[\"ubuntu-24.04\",\"blacksmith-2vcpu-ubuntu-2404\",\"blacksmith-4vcpu-ubuntu-2404\",\"cmux-gcp-secret-jit-x64\"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}" \
+               "runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}" \
+               "runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}" \
+               "runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('[\"ubuntu-24.04\",\"blacksmith-2vcpu-ubuntu-2404\",\"blacksmith-4vcpu-ubuntu-2404\",\"blacksmith-8vcpu-ubuntu-2404\",\"cmux-need-secret\"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}" \
+               "runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('[\"ubuntu-24.04\",\"blacksmith-2vcpu-ubuntu-2404\",\"blacksmith-4vcpu-ubuntu-2404\",\"cmux-need-secret\"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}" \
                "runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}" \
                "runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && !contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name) && 'ubuntu-24.04' || 'cmux-linux' }}" \
+               "runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || startsWith(github.event_name, 'pull_request') && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-need-gate-control' }}" \
                '- blacksmith-6vcpu-macos-15' 'runs-on: blacksmith-4vcpu-ubuntu-2404-arm' '- warp-macos-15-arm64-6x'; do
     if printf '%s\n' "$probe" | sed -E "s/$fork_branch//g; s/$trusted_list//g" | grep -Eq "$hosted"; then
       echo "FAIL: GitHub-hosted runner guard self-test flagged an allowed runner: $probe"
@@ -1818,7 +1863,10 @@ check_no_self_hosted_fleet_runners() {
   # or allowing secrets onto the shared nightly pool. RC and forks keep their
   # existing cloud routes; untrusted workflow triggers cannot use this exception.
   local nightly_bootstrap_line
-  nightly_bootstrap_line="$(python3 - "$ROOT_DIR/.github/workflows/nightly.yml" <<'PYTHON'
+  # The program is read before the command substitution, not as a heredoc inside it:
+  # macOS /bin/bash 3.2 misparses a heredoc inside $(...) and refuses this whole file.
+  local nightly_bootstrap_py
+  IFS= read -r -d '' nightly_bootstrap_py <<'PYTHON' || true
 import json
 import re
 import sys
@@ -1856,11 +1904,23 @@ classic_mini = selector.replace(
     "'ubuntu-24.04' || vars.CI_CLASSIC_NIGHTLY_MINI != '' && github.ref == 'refs/heads/main' && "
     "vars.CI_CLASSIC_NIGHTLY_MINI || ", 1)
 # The nightly's reserved one-job label may take attempt 1 ahead of the vendor fallback (Leo, 2026-11-19,
-# ask-b3e8183722: "why isn't nightly getting priority then? on the linux things"). cmux-gcp-nightly-jit-x64 is an
+# ask-b3e8183722: "why isn't nightly getting priority then? on the linux things"). cmux-need-secret-nightly is an
 # ephemeral GCE runner, not a Mac fleet label; re-runs keep the Blacksmith fallback.
-jit_arm = "github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-2vcpu-ubuntu-2404' }}"
+jit_arm = "github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'blacksmith-2vcpu-ubuntu-2404' }}"
 accepted = [selector, classic_mini]
 accepted += [s.replace("'blacksmith-2vcpu-ubuntu-2404' }}", jit_arm) for s in accepted]
+# Main's decide runs on the same ephemeral JIT label on every attempt (the hourly :17 tick decides there, so it
+# never waits behind a Mac): the main arm names cmux-need-secret-nightly instead of the nightly slot.
+main_slot = ("github.ref == 'refs/heads/main' && "
+             "(startsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, 'glaeda-nightly-') && "
+             "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'glaeda-nightly-std-xcode-26.6') || ")
+accepted += [s.replace(main_slot, "github.ref == 'refs/heads/main' && 'cmux-need-secret-nightly' || ", 1)
+             for s in accepted if main_slot in s]
+# linux-pickers-gone (2026-11-29): the nightly-next bootstrap names the slot label it resolved to, so no variable
+# moves it; the bounded variable read is no longer accepted here.
+bounded = ("(startsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, 'glaeda-nightly-') && "
+           "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'glaeda-nightly-std-xcode-26.6')")
+accepted = [s.replace(bounded, "'glaeda-nightly-std-xcode-26.6'") for s in accepted]
 if job.get("runs-on") not in accepted or "environment" in job:
     sys.exit(0)
 if re.search(r"\bsecrets\b|create-github-app-token|\bprivate-key\b",
@@ -1881,7 +1941,7 @@ node = mapping(mapping(root["jobs"])["decide"])["runs-on"]
 if node.start_mark.line == node.end_mark.line:
     print(f"{path}:{node.start_mark.line + 1}:")
 PYTHON
-)" || return 1
+  nightly_bootstrap_line="$(python3 -c "$nightly_bootstrap_py" "$ROOT_DIR/.github/workflows/nightly.yml")" || return 1
   local hits="" line content content_without_allowed
   # Inspect runner-selection lines only: runs-on:, matrix `os:`, and scalar list
   # items (`  - <label>`, which covers dispatch runner dropdowns and multi-line

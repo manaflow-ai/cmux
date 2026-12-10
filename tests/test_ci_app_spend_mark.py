@@ -133,6 +133,9 @@ def named(all_steps: list[dict], name: str) -> dict:
 class Workflows(unittest.TestCase):
     # (workflow, job, script path in the job, floor argument or None)
     MARKED = [
+        ("cmux-next-chromium-currency.yml", "start", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
+        ("cmux-next-chromium-staleness.yml", "start", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
+        ("cloud-vm-image-roll-tick-dispatch.yml", "dispatch", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
         ("ci-cloud-overflow-probe.yml", "watch", "scripts/ci/app_spend_mark.py", "pass"),
         ("ci-hosted-backlog-rescue.yml", "backlog", "scripts/ci/app_spend_mark.py", "pass"),
         ("nightly-next-tick.yml", "unstick", ".tick-tooling/scripts/ci/app_spend_mark.py", "pass"),
@@ -144,7 +147,83 @@ class Workflows(unittest.TestCase):
         ("ci-compile-attribution.yml", "report", "scripts/ci/app_spend_mark.py", "pass"),
         ("ci-compile-attribution.yml", "fix", "scripts/ci/app_spend_mark.py", "pass"),
         ("ci-owned-pool-rescue.yml", "rescue", "scripts/ci/app_spend_mark.py", None),
+        ("ci-queue-janitor.yml", "sweep", "scripts/ci/app_spend_mark.py", None),
+        ("cmux-next-pair-e2e-reconnect-nightly.yml", "reconnect", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
+        ("cmux-next-ios-verify-auto.yml", "resume", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
+        ("nightly.yml", "promote-nightly-next", "scripts/ci/app_spend_mark.py", None),
+        ("cmux-next-tip-swift-suite-dispatch.yml", "dispatch", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
     ]
+
+    # Jobs that mint cmux-bot and do not yet print their spend. This list only shrinks: a new minting job is marked
+    # (start/end steps, an entry in MARKED), and marking one of these moves it from here to MARKED. Leo, 2026-11-18:
+    # "Make it count bash gh/curl and the cmux-repo workflows too: each minting workflow prints its spend from
+    # X-RateLimit headers, and they are summed."
+    UNMARKED = [
+        ("auto-resume-nightly-notarization.yml", "preflight"),
+        ("auto-resume-nightly-notarization.yml", "poll"),
+        ("auto-resume-nightly-notarization.yml", "wait-and-staple"),
+        ("auto-resume-nightly-notarization.yml", "poll-outer"),
+        ("auto-resume-nightly-notarization.yml", "staple-outer"),
+        ("auto-resume-nightly-notarization.yml", "poll-stapled"),
+        ("auto-resume-nightly-notarization.yml", "staple-stapled"),
+        ("ci-hosted-queue-rescue.yml", "rescue"),
+        ("ci-main-full-suite.yml", "dispatch"),
+        ("ci-main-full-suite.yml", "report"),
+        ("ci.yml", "changes"),
+        ("classic-api-guard.yml", "classic-api"),
+        ("classic-deploy-guard.yml", "guard"),
+        ("cloud-chat-proof-nightly-dispatch.yml", "proof"),
+        ("cloud-composer-journey.yml", "dispatch"),
+        ("cloud-vm-image-full-bake.yml", "dispatch"),
+        ("cmux-next-cef-publish.yml", "resolve"),
+        ("cmux-next-cef-publish.yml", "publish"),
+        ("cmux-next-ios-kit.yml", "start"),
+        ("cmux-next-perf-cron-dispatch.yml", "dispatch"),
+        ("cmux-next-post-merge-dispatch.yml", "tick"),
+        ("cmux-next-remote-browser-host-publish.yml", "publish"),
+        ("cmux-next-resource-budget-dispatch.yml", "dispatch"),
+        ("cmux-tui-release-delivery.yml", "delivery"),
+        ("cu-driver-eval-dispatch.yml", "dispatch"),
+        ("debug-labs-keys-dispatch.yml", "dispatch"),
+        ("dogfood-artifact-publish.yml", "capture-inputs"),
+        ("dogfood-artifact-publish.yml", "capture-report"),
+        ("executor-journey-nightly-dispatch.yml", "journey"),
+        ("first-user-journey-ios.yml", "start"),
+        ("first-user-journey-web-dispatch.yml", "dispatch"),
+        ("ios-app-review-readiness.yml", "review-gate"),
+        ("ios-reliability-matrix.yml", "start"),
+        ("machine-join-e2e.yml", "share"),
+        ("merge-freeze.yml", "check"),
+        ("merge-receipt.yml", "receipt"),
+        ("nightly-next-canary.yml", "failed"),
+        ("nightly-next-feed-watch.yml", "watch"),
+        ("nightly-next-health.yml", "start"),
+        ("nightly-next-launch-smoke.yml", "crashed"),
+        ("nightly-next-rollback-drill.yml", "start"),
+        ("pr-media.yml", "plan"),
+        ("pr-media.yml", "tour"),
+        ("required-checks-drift.yml", "reconcile"),
+        ("resume-nightly-notarization.yml", "resume"),
+        ("risk-tier.yml", "evidence"),
+        ("screen-stream-eval-dispatch.yml", "dispatch"),
+        ("stable-next.yml", "tick"),
+        ("triage-radar.yml", "refresh"),
+        ("stale-agent-prs.yml", "stale-agent-prs"),  # mints a cmux-ci read token only; no spend mark yet
+    ]
+    UNMARKED_CEILING = 50
+
+    def test_every_job_minting_cmux_bot_is_marked_or_on_the_shrinking_list(self) -> None:
+        minting = set()
+        for path in sorted(WORKFLOWS.glob("*.y*ml")):
+            for job, body in (yaml.safe_load(path.read_text()).get("jobs") or {}).items():
+                if any("CMUX_BOT_APP_ID" in str((step.get("with") or {}).get("app-id", "")) for step in body.get("steps") or []):
+                    minting.add((path.name, job))
+        marked = {(workflow, job) for workflow, job, _, _ in self.MARKED}
+        unmarked = set(self.UNMARKED)
+        self.assertEqual(sorted(minting - marked - unmarked), [], "mints cmux-bot without app_spend_mark start/end")
+        self.assertEqual(sorted(marked & unmarked), [], "marked now: drop it from UNMARKED")
+        self.assertEqual(sorted(unmarked - minting), [], "no longer mints: drop it from UNMARKED")
+        self.assertLessEqual(len(self.UNMARKED), self.UNMARKED_CEILING, "UNMARKED only shrinks")
 
     def test_every_marked_job_reads_its_pool_after_the_mint_and_at_the_end(self) -> None:
         for workflow, job, script, floor in self.MARKED:
@@ -156,7 +235,8 @@ class Workflows(unittest.TestCase):
                 self.assertEqual(start["id"], "app-spend")
                 self.assertEqual(start["run"], f"python3 {script} start {tag}" + (f" --floor {floor}" if floor else ""))
                 self.assertTrue(start["continue-on-error"] and end["continue-on-error"])
-                self.assertEqual(end["if"], "always()")
+                # always(), or always() plus the job's own skip (the janitor's fresh snapshot).
+                self.assertTrue(end["if"] == "always()" or end["if"].startswith("always() && "), end["if"])
                 mint = next(i for i, s in enumerate(all_steps) if s.get("id") in ("cmux-bot-token", "read-token"))
                 self.assertLess(mint, all_steps.index(start))
                 # The script is checked out before it runs.
@@ -196,7 +276,7 @@ class Workflows(unittest.TestCase):
                      "Re-run a cancelled nightly-next tip"):
             self.assertEqual(named(unstick, name)["if"], "steps.app-spend.outputs.low != 'true'")
         tooling = next(s for s in unstick if s.get("with", {}).get("path") == ".tick-tooling")
-        self.assertIn("scripts/ci/app_spend_mark.py", tooling["with"]["sparse-checkout"])
+        self.assertNotIn("sparse-checkout", tooling["with"])  # the whole tooling tree: scripts/ci/app_spend_mark.py is in it
 
     def test_below_the_floor_the_tick_request_sends_nothing_as_the_app(self) -> None:
         # The request job's whole gh traffic goes through the App wrapper, so below the floor it is
@@ -207,7 +287,7 @@ class Workflows(unittest.TestCase):
         names = [s.get("name") for s in request]
         self.assertLess(names.index("Read the cmux-bot budget before the tick"), names.index(install["name"]))
         tooling = next(s for s in request if s.get("with", {}).get("path") == ".tick-tooling")
-        self.assertIn("scripts/ci/app_spend_mark.py", tooling["with"]["sparse-checkout"])
+        self.assertNotIn("sparse-checkout", tooling["with"])  # the whole tooling tree: scripts/ci/app_spend_mark.py is in it
 
     def test_the_dev_dispatcher_reads_its_app_budget_and_falls_back_below_the_floor(self) -> None:
         all_steps = steps("cmux-next-dev-daily-dispatch.yml", "dispatch")

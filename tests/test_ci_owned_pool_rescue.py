@@ -12,6 +12,7 @@ import json
 import re
 import sys
 import tempfile
+import threading
 import types
 import unittest
 import unittest.mock
@@ -95,6 +96,8 @@ class FakeAPI:
         self.calls: list[str] = []
         self.cancelled_at: float | None = None
         self.cancel_attempt = 0
+        # Newer main full-suite dispatches that finished with a verdict (newer_main_verdicts()); none by default.
+        self.main_verdicts: list[int] = []
 
     def run(self, run_id):
         self.calls.append("run")
@@ -136,6 +139,10 @@ class FakeAPI:
     def branch_head(self, branch):
         self.calls.append(f"branch:{branch}")
         return self.head
+
+    def newer_main_verdicts(self, path, run_id):
+        self.calls.append("main-verdicts")
+        return list(self.main_verdicts)
 
     def cancel(self, run_id, before_send=None):
         if before_send is not None:
@@ -1192,6 +1199,7 @@ class Rescuing(unittest.TestCase):
     def test_a_push_during_the_cancel_is_not_overwritten(self):
         clock = Clock()
         api = FakeAPI(clock, persistent_run(), marker=True)
+        api.main_verdicts = [RUN_ID + 5]  # a newer main full suite already finished
         heads = iter([HEAD, "b" * 40])
         # Main's dispatch: a pull request's run at its open head is never cancelled (OPEN_HEAD_RULE).
         api.branch_head = lambda branch: next(heads)
@@ -2197,8 +2205,9 @@ class BlacksmithStall(unittest.TestCase):
         self.assertIn("blacksmith-6vcpu-macos-15", rescue.retry_labels(
             "jobs:\n  a:\n    strategy:\n      matrix:\n        pool: [blacksmith-6vcpu-macos-15]\n"
             "    runs-on: ${{ matrix.pool }}\n"))
+        # Its retry runner reads the macos_15 pool, which fails over to macOS 26 (.github/runners.json).
         self.assertEqual(rescue.retry_labels((ROOT / ".github/workflows/cmux-tui.yml").read_text()),
-                         {"blacksmith-6vcpu-macos-15"})
+                         {"blacksmith-6vcpu-macos-15", "blacksmith-6vcpu-macos-26"})
         # A retry route a picker job computes may be any picker label, whatever else the file names.
         for name in ("ci.yml", "test-e2e.yml", "test-ios.yml", "ios-screenshots.yml"):
             self.assertEqual(rescue.retry_labels((ROOT / ".github/workflows" / name).read_text()), every, name)
@@ -2390,6 +2399,7 @@ class BlacksmithStall(unittest.TestCase):
         api = FakeAPI(clock, persistent_run(), marker=True, head="b" * 40,
                       rerun_jobs=lambda seconds: [job("macos / tests", labels=[LIGHT])],
                       snapshot=blacksmith_snapshot(queued=40, running=0, oldest=30))
+        api.main_verdicts = [RUN_ID + 5]  # a newer main full suite already finished
         api.attempt = 2
         target = rescue.Target(run_id=RUN_ID, attempt=2, head_sha=HEAD, pr_number=0, main=True)
         result = rescue.follow(api, target, seconds=90, queue_rounds="0", now=clock.now, sleep=clock.sleep,
@@ -3276,6 +3286,7 @@ class SideLanes(unittest.TestCase):
                       steps=[{"name": "Run the guard tests", "conclusion": "failure"}])
         clock = Clock()
         api = FakeAPI(clock, lambda seconds: persistent_run()(seconds) + [failed], marker=True, head="b" * 40)
+        api.main_verdicts = [RUN_ID + 5]  # a newer main full suite already finished
         _, summary = run_main(api, clock, payload=main_event())
         self.assertIn("cancel", api.calls)
         self.assertNotIn("rerun", api.calls)
@@ -3563,6 +3574,47 @@ class SideLanes(unittest.TestCase):
         rescue.follow(api, target, seconds=90, queue_rounds="0", now=clock.now, sleep=clock.sleep,
                       log=lines.append)
         self.assertEqual(api.calls.count("rerun-failed"), 1, "\n".join(lines))
+
+    def test_a_hook_refusal_on_the_ci_v2_mac_label_is_rerun(self):
+        # Run 48239050150 (relay-tls.yml, workflow_dispatch on feat-cmux-next, 2026-12-09): diagnostic-presentation
+        # asked for CI v2's plain `cmux-mac` (no pool label) and glaeda's hook refused it in "Set up runner" on
+        # cmux38-glaeda-5 (JOB_DISK_PEAK_REFUSES: 80.0 GiB free, 91.2 needed). The sweeper found the failed run and
+        # stopped at "no job of the run asked for a persistent pool", so it stayed red at attempt 1.
+        steps = [{"name": "Set up job", "conclusion": "success"},
+                 {"name": "Set up runner", "conclusion": "failure"},
+                 {"name": "Run actions/checkout", "conclusion": "skipped"},
+                 {"name": "Complete runner", "conclusion": "success"},
+                 {"name": "Complete job", "conclusion": "success"}]
+        keychain = job("System-keychain", status="completed", labels=["macos-15"], runner="gh")
+        keychain.update(conclusion="success", started_at=stamp(0), completed_at=stamp(120),
+                        steps=[{"name": "Set up job", "conclusion": "success"}])
+        target = rescue.target_from_event(side_event(event="workflow_dispatch", pull_requests=[]),
+                                          "manaflow-ai/cmux")
+        for labels in (("cmux-mac",), ("cmux-mac", "xcode-26.6"), ("cmux-48239050150-1-mac",)):
+            refusal = refused_job("diagnostic-presentation", seconds=36, steps=steps, labels=labels)
+            self.assertTrue(rescue.refused(refusal), labels)
+            self.assertEqual(rescue.refusal_route(refusal), labels[0])
+            # CI v2's scheduler owns the label's queue: no queue or stall rescue counts it as an owned pool.
+            self.assertIsNone(rescue.job_pool(refusal))
+            clock = Clock()
+            api = FakeAPI(clock, lambda seconds, refusal=refusal: [refusal, keychain],
+                          finished=lambda seconds: True, conclusion="failure", rerun_jobs=lambda seconds: [])
+            lines: list[str] = []
+            outcome = rescue.follow(api, target, seconds=90, queue_rounds="0", now=clock.now, sleep=clock.sleep,
+                                    log=lines.append)
+            self.assertEqual(api.calls.count("rerun-failed"), 1, "\n".join(lines) + f"\n{outcome}")
+            self.assertTrue(any(f"refused by {labels[0]}" in line for line in lines), "\n".join(lines))
+        # A job on the label that ran its own steps and failed is still the code's, and a passed job is no refusal.
+        red = refused_job("diagnostic-presentation", seconds=600, labels=("cmux-mac",), steps=[
+            {"name": "Set up job", "conclusion": "success"}, {"name": "Set up runner", "conclusion": "success"},
+            {"name": "Verify", "conclusion": "failure"}])
+        self.assertFalse(rescue.refused(red))
+        clock = Clock()
+        api = FakeAPI(clock, lambda seconds: [red, keychain], finished=lambda seconds: True, conclusion="failure")
+        rescue.follow(api, target, seconds=90, queue_rounds="0", now=clock.now, sleep=clock.sleep,
+                      log=lambda text: None)
+        self.assertNotIn("rerun-failed", api.calls)
+        self.assertNotIn("rerun", api.calls)
 
     def test_a_refused_side_job_is_rerun(self):
         def jobs(seconds):
@@ -4207,6 +4259,29 @@ class Nightly(unittest.TestCase):
         result = rescue.rescue(api, target, now=clock.now, sleep=clock.sleep, log=lambda _: None)
         self.assertIn("started delivery work", result)
         self.assertNotIn("cancel", api.calls)
+
+    def test_a_dispatched_watch_ends_at_started_delivery_work(self):
+        """Run 47712602602 held a runner 61 minutes answering "started delivery work is never cancelled" every 45 s.
+        A dispatched watch ends at that answer; an adopted (sweeper) watch still watches on to the run's end."""
+        def jobs(_seconds):
+            return [job("runner", status="completed", runner="linux"),
+                    {**job("tip-dmg-build", status="completed", runner="mini"), "conclusion": "success"},
+                    job("verify", status="queued", labels=["glaeda-side-std-xcode-26.6"],
+                        created=-(rescue.OWNED_REPLACE_SECONDS + 600))]
+
+        for dispatched in (True, False):
+            with self.subTest(dispatched=dispatched):
+                clock = Clock()
+                api = NightlyAPI(clock, jobs)
+                target = rescue.Target(RUN_ID, 1, HEAD, 0, e2e=True, path=DEV_DAILY, event="workflow_dispatch",
+                                       dispatched=dispatched)
+                self.assertTrue(rescue.rescue(api, target, now=clock.now, sleep=clock.sleep,
+                                              log=lambda _: None).startswith(rescue.NIGHTLY_BUSY))
+                self.assertEqual(rescue.delivery_hold_ends_watch(
+                    target, f"{rescue.NIGHTLY_BUSY} (verify); {rescue.DELIVERY_KEPT}"), dispatched)
+                self.assertFalse(rescue.delivery_hold_ends_watch(target, rescue.NIGHTLY_NEVER_CANCELLED))
+                self.assertFalse(rescue.delivery_hold_ends_watch(target, f"{rescue.NIGHTLY_BUSY} (verify)"))
+                self.assertNotIn("cancel", api.calls)
 
     """nightly.yml's app build takes the trusted owned pool on attempt 1 of main's push and schedule runs."""
 
@@ -5322,6 +5397,7 @@ class MainDispatch(unittest.TestCase):
         # dispatcher start the new HEAD when it completes.
         clock = Clock()
         api = FakeAPI(clock, persistent_run(), marker=True, head="b" * 40)
+        api.main_verdicts = [RUN_ID + 5]  # a newer main full suite already finished
         _, summary = run_main(api, clock, payload=main_event())
         self.assertIn("cancel", api.calls)
         self.assertNotIn("rerun", api.calls)
@@ -5330,6 +5406,7 @@ class MainDispatch(unittest.TestCase):
         # Main moving during the cancel: cancelled, and its completion dispatches the new HEAD.
         clock = Clock()
         api = FakeAPI(clock, persistent_run(), marker=True)
+        api.main_verdicts = [RUN_ID + 5]  # a newer main full suite already finished
         heads = iter([HEAD, "b" * 40])
         api.branch_head = lambda branch: next(heads)
         _, summary = run_main(api, clock, payload=main_event())
@@ -5386,18 +5463,67 @@ class MainDispatch(unittest.TestCase):
         clock = Clock()
         api = FakeAPI(clock, persistent_run(), marker=True, head="b" * 40,
                       rerun_jobs=lambda seconds: [job("macos / tests", labels=[LIGHT])])
+        api.main_verdicts = [RUN_ID + 5]  # a newer main full suite already finished
         api.attempt = 2
         target = rescue.Target(run_id=RUN_ID, attempt=2, head_sha=HEAD, pr_number=0, main=True)
         result = rescue.rescue(api, target, now=clock.now, sleep=clock.sleep, log=lambda _: None,
                                failed_only=True)
-        self.assertEqual(result, f"cancelled run {RUN_ID}, not re-run: main has moved on, and "
-                                 "ci-main-full-suite.yml dispatches its new HEAD once this run completes")
+        self.assertEqual(result, f"cancelled run {RUN_ID}, not re-run: main has moved on, and a newer "
+                                 f"full-suite run on it ({RUN_ID + 5}) already finished with a verdict")
         self.assertNotIn("rerun-failed", api.calls)
+
+    def test_a_stuck_main_run_is_re_run_when_main_moved_but_has_no_newer_verdict(self):
+        # Detector for 2026-12-09: main moves all day, and cancelling its stuck full suite without a re-run
+        # whenever it did left main with no finished full suite for hours (coordinator: "Main runs are the
+        # verdict"). Each dispatch has its own concurrency group, so the re-run queues behind nothing.
+        clock = Clock()
+        api = FakeAPI(clock, persistent_run(), marker=True, head="b" * 40)
+        _, summary = run_main(api, clock, payload=main_event())
+        self.assertIn("main-verdicts", api.calls)
+        self.assertIn("cancel", api.calls)
+        self.assertIn("rerun", api.calls)
+        self.assertNotIn("not re-run", summary)
+        # A later attempt stuck the same way re-runs its failed jobs too.
+        clock = Clock()
+        api = FakeAPI(clock, persistent_run(), marker=True, head="b" * 40,
+                      rerun_jobs=lambda seconds: [job("macos / tests", labels=[LIGHT])])
+        api.attempt = 2
+        target = rescue.Target(run_id=RUN_ID, attempt=2, head_sha=HEAD, pr_number=0, main=True)
+        result = rescue.rescue(api, target, now=clock.now, sleep=clock.sleep, log=lambda _: None,
+                               failed_only=True)
+        self.assertNotIn("not re-run", result)
+        self.assertIn("rerun-failed", api.calls)
+
+    def test_only_a_finished_non_cancelled_newer_main_dispatch_counts_as_a_verdict(self):
+        runs = [{"id": RUN_ID - 1, "event": "workflow_dispatch", "status": "completed", "conclusion": "success"},
+                {"id": RUN_ID + 1, "event": "workflow_dispatch", "status": "completed", "conclusion": "cancelled"},
+                {"id": RUN_ID + 2, "event": "workflow_dispatch", "status": "in_progress", "conclusion": None},
+                {"id": RUN_ID + 3, "event": "push", "status": "completed", "conclusion": "success"},
+                {"id": RUN_ID + 4, "event": "workflow_dispatch", "status": "completed", "conclusion": "failure"},
+                {"id": RUN_ID + 5, "event": "workflow_dispatch", "status": "completed", "conclusion": "success"}]
+        api = rescue.GitHub("token", "manaflow-ai/cmux")
+        paths = []
+        api.request = lambda method, path, *rest, **kw: paths.append(path) or {"workflow_runs": runs}
+        self.assertEqual(api.newer_main_verdicts(".github/workflows/ci.yml", RUN_ID), [RUN_ID + 4, RUN_ID + 5])
+        self.assertEqual(paths, ["/actions/workflows/ci.yml/runs?branch=main&event=workflow_dispatch"
+                                 "&status=completed&per_page=20"])
+
+    def test_cmux_browser_never_cancels_a_main_run_it_is_called_by(self):
+        # ci.yml calls cmux-browser.yml, whose group inherits github.ref: on main every full suite and every
+        # browser push shared one group and cancelled each other's browser job ("higher priority waiting
+        # request for cmux-browser-refs/heads/main"). On main the group is per run.
+        text = (ROOT / ".github/workflows/cmux-browser.yml").read_text()
+        block = text.split("\nconcurrency:\n", 1)[1].split("\n\n", 1)[0]
+        group = next(line.split(":", 1)[1].strip() for line in block.splitlines()
+                     if line.strip().startswith("group:"))
+        self.assertIn("github.run_id", group)
+        self.assertIn("github.ref == 'refs/heads/main'", group)
 
     def test_a_moved_main_run_someone_re_ran_is_not_cancelled(self):
         clock = Clock()
         api = FakeAPI(clock, persistent_run(), marker=True, head="b" * 40,
                       rerun_jobs=lambda seconds: [job("macos / tests", labels=[BLACKSMITH])])
+        api.main_verdicts = [RUN_ID + 5]  # a newer main full suite already finished
         api.attempt = 2
         target = rescue.Target(run_id=RUN_ID, attempt=1, head_sha=HEAD, pr_number=0, main=True)
         result = rescue.rescue(api, target, now=clock.now, sleep=clock.sleep, log=lambda _: None)
@@ -5408,6 +5534,7 @@ class MainDispatch(unittest.TestCase):
         clock = Clock()
         api = FakeAPI(clock, persistent_run(), marker=True, head="b" * 40,
                       rerun_jobs=lambda seconds: [job("macos / tests", labels=[BLACKSMITH])])
+        api.main_verdicts = [RUN_ID + 5]  # a newer main full suite already finished
         api.run = lambda run_id: {}
         target = rescue.Target(run_id=RUN_ID, attempt=1, head_sha=HEAD, pr_number=0, main=True)
         result = rescue.rescue(api, target, now=clock.now, sleep=clock.sleep, log=lambda _: None)
@@ -6989,7 +7116,7 @@ class NightlySigningStall(unittest.TestCase):
         # And the workflow no longer wakes a job per nightly.
         text = (ROOT / ".github/workflows/ci-owned-pool-rescue.yml").read_text()
         self.assertNotIn("- Nightly macOS build", text)
-        self.assertIn("NIGHTLY_MAIN_WATCHED: ${{ startsWith(vars.CI_SEED_TRUSTED_POOL, 'glaeda-trusted-') && "
+        self.assertIn("NIGHTLY_MAIN_WATCHED: ${{ (startsWith(vars.CI_SEED_TRUSTED_POOL, 'glaeda-trusted-') || startsWith(vars.CI_SEED_TRUSTED_POOL, 'mac-trusted-')) && "
                       "startsWith(vars.CI_NIGHTLY_TRUSTED_RUNNER, 'glaeda-runner-') }}", text)
 
     def test_a_later_attempt_never_cancels_started_work_and_stops_at_the_last_attempt(self):
@@ -7374,7 +7501,8 @@ class Workflow(unittest.TestCase):
         self.assertEqual(job["permissions"], {"actions": "write", "contents": "read", "id-token": "write",
                                               "pull-requests": "read"})
         checkout = job["steps"][0]
-        self.assertEqual(checkout["with"], {"ref": "main", "persist-credentials": False})
+        # A full ref (#56905): a bare "main" made checkout fetch every feat-cmux-next-* branch.
+        self.assertEqual(checkout["with"], {"ref": "refs/heads/main", "persist-credentials": False})
 
     def test_runs_when_dispatched_or_for_a_screenshots_or_dev_daily_run(self):
         triggers = self.doc[True]
@@ -7408,8 +7536,8 @@ class Workflow(unittest.TestCase):
                      "(github.event.workflow_run.path != '.github/workflows/ios-screenshots.yml' && "
                      "contains(fromJSON('[\"pull_request\",\"push\",\"schedule\",\"workflow_dispatch\"]'), "
                      "github.event.workflow_run.event) && "
-                     "(startsWith(vars.CI_SIDE_LANE_RUNNER, 'glaeda-side-') || "
-                     "startsWith(vars.CI_LIGHT_LANE_RUNNER, 'glaeda-side-')) || "
+                     "(startsWith(vars.CI_SIDE_LANE_RUNNER, 'glaeda-side-') || vars.CI_SIDE_LANE_RUNNER == 'mac-std' || vars.CI_SIDE_LANE_RUNNER == 'mac-light' || "
+                     "startsWith(vars.CI_LIGHT_LANE_RUNNER, 'glaeda-side-') || vars.CI_LIGHT_LANE_RUNNER == 'mac-std' || vars.CI_LIGHT_LANE_RUNNER == 'mac-light') || "
                      "github.event.workflow_run.path == '.github/workflows/ios-screenshots.yml' && "
                      "github.event.workflow_run.event == 'workflow_dispatch' || "
                      "github.event.workflow_run.path == '.github/workflows/cmux-next-dev-daily.yml' && "
@@ -7482,11 +7610,11 @@ class Workflow(unittest.TestCase):
     def test_polls_from_an_ephemeral_runner(self):
         # Never from an owned pool it may rescue, and never only from
         # GitHub-hosted: a GitHub billing block must not stop the rescue. Every
-        # event leads with the repair one-job JIT label, off the pools it
-        # rescues from, and the ephemeral selector follows it.
+        # event takes the reserved queue one-job JIT label (what its switches
+        # resolved to, written out), off the pools it rescues from.
         self.assertEqual(
             self.doc["jobs"]["rescue"]["runs-on"],
-            '${{ github.repository_owner != \'manaflow-ai\' && \'ubuntu-24.04\' || vars.CI_QUEUE_RESERVED == \'1\' && \'cmux-gcp-queue-jit-x64\' || vars.CI_REPAIR_SKIP_FLEET != \'1\' && \'cmux-gcp-repair-jit-x64\' || contains(fromJSON(\'["blacksmith-2vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404","blacksmith-8vcpu-ubuntu-2404","cmux-gcp-secret-jit-x64"]\'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || \'blacksmith-4vcpu-ubuntu-2404\' }}',
+            "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-gate-queue' }}",
         )
 
     def test_marker_steps_never_fail_the_changes_job(self):
@@ -7519,7 +7647,14 @@ class Workflow(unittest.TestCase):
                 self.assertIn("github.run_attempt == 1", upload["if"], path)
 
     def test_job_timeout_covers_the_watch_and_the_cancel_wait(self):
-        timeout = self.doc["jobs"]["rescue"]["timeout-minutes"] * 60
+        # The sweeper gets 345 minutes, a single watch 195: no Blacksmith runner is held past the
+        # job's own bound (2026-11-18, the org vCPU cap starved every size).
+        sweeper = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.run_id)"
+        self.assertEqual(self.doc["jobs"]["rescue"]["timeout-minutes"], f"${{{{ {sweeper} && 345 || 195 }}}}")
+        self.assertIn(sweeper, self.doc["concurrency"]["group"])
+        timeout, single = 345 * 60, 195 * 60
+        self.assertEqual(rescue.RESCUE_JOB_LIFETIME_SECONDS, timeout)
+        self.assertEqual(single, rescue.JOB_TIMEOUT_SECONDS)
         self.assertGreaterEqual(timeout, rescue.JOB_TIMEOUT_SECONDS)
         # A sweeper adopts runs, then gives a rescue under way its grace, within a hosted job's 6 hours.
         self.assertLessEqual(rescue.SWEEP_SECONDS + rescue.RESCUE_GRACE_SECONDS,
@@ -8750,6 +8885,29 @@ class OpenHeadPlacementRerun(unittest.TestCase):
                                            snap, START), "")
         young = job("cmux-next generated files", labels=[SIDE_STD], created=-(rescue.LIGHT_MOVE_SECONDS - 1))
         self.assertEqual(rescue.light_wait(target, young, SIDE_STD, snap, START), "")
+
+    def test_a_leo_ask_pull_request_is_placed_again_after_the_priority_wait_not_the_owned_one(self):
+        _, _, target = self.world(self.shape())
+        job_at = lambda seconds: job("cmux-next fast tier", labels=[SIDE_STD], created=-seconds)
+        ten = job_at(rescue.PRIORITY_REPLACE_SECONDS)
+        self.assertFalse(rescue.long_owned_wait(target, ten, SIDE_STD, START), "an ordinary pull request waits 20 min")
+        asked = dataclasses.replace(target, priority=True)
+        self.assertTrue(rescue.long_owned_wait(asked, ten, SIDE_STD, START))
+        self.assertFalse(rescue.long_owned_wait(asked, job_at(rescue.PRIORITY_REPLACE_SECONDS - 1), SIDE_STD, START))
+        self.assertFalse(rescue.long_owned_wait(asked, ten, BLACKSMITH, START), "only an owned label is replaced")
+        for label in ("mac-std", "mac-light", "mac-gui"):
+            self.assertTrue(rescue.long_owned_wait(asked, ten, label, START), "a version-free label is owned too")
+            self.assertFalse(rescue.long_owned_wait(target, ten, label, START))
+        self.assertFalse(rescue.long_owned_wait(asked, ten, "mac-xl", START), "no label glaeda gives")
+        self.assertLess(rescue.PRIORITY_REPLACE_SECONDS, rescue.OWNED_REPLACE_SECONDS)
+
+    def test_priority_pull_reads_the_leo_ask_label_only(self):
+        self.assertTrue(rescue.priority_pull({"labels": [{"name": "x"}, {"name": rescue.PRIORITY_LABEL}]}))
+        self.assertFalse(rescue.priority_pull({"labels": [{"name": "x"}]}))
+        self.assertTrue(rescue.priority_pull({"body": "x\nLeo-ask: ask-0123456789\n"}))
+        self.assertFalse(rescue.priority_pull({"body": "Leo-Ask-Trace: ask-0123456789"}))
+        self.assertFalse(rescue.priority_pull({}))
+        self.assertFalse(rescue.priority_pull(None))
 
     def test_long_owned_wait_is_only_for_owned_labels_on_placed_attempts(self):
         _, _, target = self.world(self.shape())
@@ -10253,6 +10411,18 @@ class StallMove(unittest.TestCase):
         self.assertEqual(count, 1, logs)
         self.assertIn(f"workflow:{rescue.CMUX_NEXT_WORKFLOW_PATH}@{HEAD}", api.calls)
         self.assertEqual(starts[0][0].event, "workflow_dispatch")
+        # A head after cmux#45176 cut the clause: its placement reads the dispatch as its pull request's run.
+        placement = ("    env:\n      CMUX_NEXT_PULL_DISPATCH: ${{ github.event_name == 'workflow_dispatch' && 'true' || '' }}\n"
+                     "      CI_BLACKSMITH_MACOS: ${{ vars.CI_BLACKSMITH_MACOS }}\n")
+        logs = []
+        count, starts = scan(dispatch_api(placement), logs)
+        self.assertEqual(count, 1, logs)
+        # A head after cmux#45176 without the placement flag: its bot re-run keeps the side lane, so it is left.
+        cut = ("(vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER || vars.MACOS_RUNNER_26 || "
+               "fromJSON(vars.RUNNER_POOLS).macos_26)")
+        logs = []
+        self.assertEqual(scan(dispatch_api(cut), logs), (0, []))
+        self.assertTrue(any("leaves it" in line for line in logs), logs)
         # The head before the clause: its bot re-run still takes CI_SIDE_LANE_RUNNER.
         old = ("(vars.CI_BLACKSMITH_MACOS != 'pr-rescue' || github.event_name != 'pull_request' || "
                "github.run_attempt < 2) && vars.CI_BLACKSMITH_MACOS != 'on' && vars.CI_SIDE_LANE_RUNNER")
@@ -10359,6 +10529,113 @@ class StallMove(unittest.TestCase):
                                     log=lambda text: None, sweep_seconds=12 * 60, tick_seconds=60, wait=clock.sleep)
         self.assertEqual(moved, [(9, 3, ["cmux-next generated files"])])
         self.assertEqual(outcomes.get(f"{rescue.STALL_MOVE}: re-ran the failed jobs of run 9"), 1)
+
+
+DISK_FULL_LOG = (ROOT / "tests/fixtures/rescue-disk-full-fast-tier.log").read_text(encoding="utf-8")
+
+
+def disk_full_fast_tier(job_id=777, labels=(SIDE,)):
+    """cmux run 43119216549's fast tier (2026-11-11): taken by an owned mini, built for 13 minutes, and its link
+    of CmuxNextPackageTests stopped at `ld: write() failed, errno=28 (No space left on device)`."""
+    found = job("cmux-next fast tier", status="completed", labels=labels, created=0, runner="mini-1-glaeda-3")
+    found.update(id=job_id, conclusion="failure", started_at=stamp(0), completed_at=stamp(13 * 60 + 3),
+                 steps=[{"name": "Set up job", "conclusion": "success"},
+                        {"name": "Set up runner", "conclusion": "success"},
+                        {"name": "Run the fast tier", "conclusion": "failure"},
+                        {"name": "Complete job", "conclusion": "success"}])
+    return found
+
+
+class LogReadingAPI(FakeAPI):
+    """A FakeAPI whose jobs() goes through the real client's disk-full marking, with job logs from `logs`."""
+
+    def __init__(self, *args, logs, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.logs, self.log_reads = logs, []
+        self._lock, self._disk_full = threading.Lock(), {}
+
+    def _read_log_lines(self, job_id):
+        self.log_reads.append(job_id)
+        text = self.logs.get(job_id)
+        return None if text is None else text.splitlines(keepends=True)
+
+    mark_disk_full = rescue.GitHub.mark_disk_full
+    disk_full_evidence = rescue.GitHub.disk_full_evidence
+
+    def jobs(self, run_id, attempt):
+        return [self.mark_disk_full(found) for found in super().jobs(run_id, attempt)]
+
+
+class DiskFull(unittest.TestCase):
+    """A job a mini's full disk failed is the runner's: re-run on another runner, never left red as the code's."""
+
+    def test_the_link_that_ran_out_of_disk_is_found_in_its_failed_step(self):
+        self.assertIn("errno=28 (No space left on device)",
+                      rescue.disk_full(DISK_FULL_LOG.splitlines(keepends=True)))
+
+    def test_a_full_disk_outside_the_failed_step_is_not_the_cause(self):
+        # A cache save that warns about the disk in a step that passed proves nothing (classify_failures.py).
+        text = DISK_FULL_LOG.replace("##[error]Process completed with exit code 1.", "done")
+        self.assertEqual(rescue.disk_full(text.splitlines(keepends=True)), "")
+        # Nor a script that only spells the message.
+        echoed = ("##[group]Run echo 'No space left on device'\n"
+                  "\x1b[36;1mecho 'No space left on device'\x1b[0m\n##[endgroup]\nok\n"
+                  "##[error]Process completed with exit code 1.\n")
+        self.assertEqual(rescue.disk_full([echoed]), "")
+
+    def test_a_job_that_ran_out_of_disk_counts_as_refused(self):
+        found = disk_full_fast_tier()
+        self.assertFalse(rescue.refused(found))  # 13 minutes in, past its setup: the code's, by metadata alone
+        clock = Clock()
+        api = LogReadingAPI(clock, lambda seconds: [found], logs={777: DISK_FULL_LOG})
+        marked = api.jobs(RUN_ID, 1)[0]
+        self.assertTrue(rescue.refused(marked))
+        self.assertIn("No space left on device", marked[rescue.DISK_FULL])
+        self.assertEqual(rescue.decided_failures([marked]), [])
+        look = rescue.assess([marked], now=clock.now(), budget_seconds=600)
+        self.assertEqual(look.action, "refused")
+        self.assertIn("ran out of disk on " + SIDE, look.reason)
+        # A finished job's log is read once, whatever the number of looks.
+        api.jobs(RUN_ID, 1)
+        self.assertEqual(api.log_reads, [777])
+
+    def test_only_a_failed_owned_job_past_its_setup_has_its_log_read(self):
+        passed = dict(disk_full_fast_tier(job_id=1), conclusion="success")
+        hosted = disk_full_fast_tier(job_id=2, labels=(BLACKSMITH,))
+        hook = refused_job("cmux-next fast tier", labels=(SIDE,))
+        hook["id"] = 3
+        clock = Clock()
+        api = LogReadingAPI(clock, lambda seconds: [passed, hosted, hook],
+                            logs={1: DISK_FULL_LOG, 2: DISK_FULL_LOG, 3: DISK_FULL_LOG})
+        jobs = api.jobs(RUN_ID, 1)
+        self.assertEqual(api.log_reads, [])
+        self.assertFalse(any(found.get(rescue.DISK_FULL) for found in jobs))
+
+    def test_a_code_failure_stays_the_codes(self):
+        code = DISK_FULL_LOG.replace("ld: write() failed, errno=28 (No space left on device)",
+                                     "Sources/App.swift:3:1: error: cannot find 'x' in scope")
+        clock = Clock()
+        api = LogReadingAPI(clock, lambda seconds: [disk_full_fast_tier()], logs={777: code})
+        found = api.jobs(RUN_ID, 1)[0]
+        self.assertFalse(rescue.refused(found))
+        self.assertEqual(rescue.decided_failures([found]), ["cmux-next fast tier"])
+
+    def test_the_sweeper_reruns_a_side_run_whose_fast_tier_ran_out_of_disk(self):
+        # The incident: the failed cmux-next run the sweeper lists once it ends. Before, it stopped at
+        # "the run finished" and the pull request stayed red until a person re-ran it.
+        run = dict(side_event(path=rescue.CMUX_NEXT_WORKFLOW_PATH, status="completed",
+                              conclusion="failure")["workflow_run"])
+        target = rescue.sweep_target(run, "manaflow-ai/cmux", late=False)
+        clock = Clock()
+        api = LogReadingAPI(clock, lambda seconds: [disk_full_fast_tier()], logs={777: DISK_FULL_LOG},
+                            finished=lambda seconds: True, conclusion="failure", rerun_jobs=lambda seconds: [])
+        lines: list[str] = []
+        outcome = rescue.follow(api, target, seconds=90, queue_rounds="0", now=clock.now, sleep=clock.sleep,
+                                log=lines.append)
+        log = "\n".join(lines)
+        self.assertEqual(api.calls.count("rerun-failed"), 1, outcome + "\n" + log)
+        self.assertNotIn("cancel", api.calls)
+        self.assertIn("ran out of disk", log)
 
 
 def gates_snapshot(seconds, labels, *, gates_age=0):
@@ -10809,6 +11086,64 @@ class ReleasedWatch(unittest.TestCase):
             raise urllib.error.URLError("down")
         calls, _ = self.sweep(api, follow, ticks=20)
         self.assertEqual(len(calls), 1)
+
+
+class VersionFreeLabels(unittest.TestCase):
+    """glaeda's version-free owned labels (mac-std, mac-light, mac-gui, ...) are watched like the glaeda- ones."""
+
+    FREE = ("mac-std", "mac-light", "mac-gui", "mac-gateway", "mac-sim", "mac-trusted-std", "mac-trusted-gui",
+            "mac-nightly", "mac-nightly-xl", "mac-dev", "mac-dev-light", "mac-fast")
+    NOT = ("mac", "mac-xl", "mac-std-xcode-26.6", "mac-trusted", "mac-trusted-signing", "mac-ios-sim", "macos-26",
+           "blacksmith-6vcpu-macos-26", "mac-runner-cmux9")
+
+    def test_a_job_on_a_version_free_label_is_an_owned_job(self):
+        for label in self.FREE:
+            self.assertEqual(rescue.job_pool({"labels": ["self-hosted", label]}), label)
+            self.assertEqual(rescue.owned_mac({"labels": [label]}), label)
+            self.assertTrue(rescue.owned_mac_label(label), label)
+        for label in self.NOT:
+            self.assertIsNone(rescue.job_pool({"labels": [label]}), label)
+            self.assertIsNone(rescue.owned_mac({"labels": [label]}), label)
+            self.assertFalse(rescue.owned_mac_label(label), label)
+        self.assertFalse(rescue.owned_mac_label(None))
+
+    def test_the_versioned_labels_are_owned_as_before(self):
+        for label in (MINI, "glaeda-side-std-xcode-26.6", "glaeda-trusted-std-xcode-26.6",
+                      "glaeda-root-trusted-std-xcode-26.6", "glaeda-session-std-xcode-26.6", "glaeda-dev-std-xcode-26.6"):
+            self.assertEqual(rescue.job_pool({"labels": [label]}), label)
+            self.assertEqual(rescue.owned_mac({"labels": [label]}), label)
+
+    def test_the_trusted_and_dev_shapes_take_both_namings(self):
+        for label in ("glaeda-trusted-std-xcode-26.6", "glaeda-root-trusted-light-xcode-27.2", "mac-trusted-std",
+                      "mac-trusted-light", "mac-trusted-xl", "mac-trusted-gui"):
+            self.assertTrue(rescue.TRUSTED_LABEL.fullmatch(label), label)
+        for label in ("mac-trusted", "mac-trusted-nightly", "mac-trusted-signing", "mac-std", "mac-trusted-std-x",
+                      "glaeda-trusted", "glaeda-std-xcode-26.6"):
+            self.assertIsNone(rescue.TRUSTED_LABEL.fullmatch(label), label)
+        for label in ("glaeda-dev-std-xcode-26.6", "glaeda-aws-dev-light-xcode-26", "mac-dev", "mac-dev-xl", "mac-dev-light"):
+            self.assertTrue(rescue.DEV_LABEL.fullmatch(label), label)
+            self.assertEqual(rescue.started_dev_compile([{"status": "in_progress", "runner_name": "r", "labels": [label]}]),
+                             label)
+        for label in ("mac-dev-std", "mac-fast", "mac-std", "mac-nightly", "glaeda-fast-std-xcode-26.6"):
+            self.assertIsNone(rescue.DEV_LABEL.fullmatch(label), label)
+            self.assertIsNone(rescue.started_dev_compile([{"status": "in_progress", "runner_name": "r",
+                                                           "labels": [label]}]), label)
+
+    def test_the_roster_counts_version_free_labels_beside_the_versioned(self):
+        roster = rescue.runner_roster(runner_state([("cmux11-glaeda", SIDE), ("cmux11-glaeda-2", "mac-std"),
+                                                    ("cmux12-glaeda", "mac-std"), ("cmux9-glaeda", "mac-gui"),
+                                                    ("bs-1", "blacksmith-6vcpu-macos-26")]))
+        self.assertEqual(set(roster), {SIDE, "mac-std", "mac-gui"})
+        self.assertEqual(sum(roster["mac-std"].values()), 2)
+        self.assertEqual(sum(roster[SIDE].values()), 1)
+
+    def test_a_stall_never_moves_to_or_from_a_label_that_names_no_xcode(self):
+        self.assertEqual(rescue.owned_compatible("glaeda-std-xcode-26.6", "glaeda-side-std-xcode-26.6"), "")
+        self.assertIn("not glaeda-std-xcode-26.6's class and Xcode",
+                      rescue.owned_compatible("glaeda-std-xcode-26.6", "glaeda-side-std-xcode-27.2"))
+        for source, destination in (("mac-std", "glaeda-side-std-xcode-26.6"), ("glaeda-std-xcode-26.6", "mac-std"),
+                                    ("mac-std", "mac-light"), ("mac-std", "mac-std"), ("mac-gui", "mac-std")):
+            self.assertIn("names no Xcode", rescue.owned_compatible(source, destination), (source, destination))
 
 
 if __name__ == "__main__":

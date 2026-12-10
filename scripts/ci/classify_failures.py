@@ -59,7 +59,9 @@ failures; system and cache `error:` noise dropped), and each gets an owner:
 The comment's first line is the verdict in those words. A pull request that
 merged before its CI finished still gets the comment (fix forward on main).
 A green run whose macOS jobs never ran, on a pull request that changes the
-app, says so instead of "passes". The comment records the head it speaks for:
+app, says so instead of "passes". A green CI run says "passes" only when every other
+check run and commit status on the head is green too (head_checks): #50275's comment said
+"CI passes on 800f012d13" while cmux-next/compile was red on that head six times. The comment records the head it speaks for:
 when CI starts on a newer head (workflow_run `requested`) or an older head's
 run completes, a comment about another head is rewritten to "pending".
 """
@@ -78,9 +80,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from github_job_log import log_sections  # noqa: E402
 from guard_attribution import (  # noqa: E402
-    ANSI,
-    TIMESTAMP,
     GitHub,
     Writer,
     cap,
@@ -151,6 +152,14 @@ SIGNATURES = (
     sig("no-console-user", MACHINE,
         r"^No logged-in console user on this runner, and the GUI test command run in the current bootstrap exited ",
         "the runner has no logged-in console user for GUI tests"),
+    # Homebrew's own refusal and brew-ensure.sh's marker both mean the runner
+    # could not provision a package. A real test failure later still wins.
+    sig("homebrew-prefix-unwritable", MACHINE,
+        r"^(?:Error: )?The following directories are not writable by your user:",
+        "the Mac's Homebrew prefix is not writable by the runner user", yields_to_code=True),
+    sig("brew-provision-failed", MACHINE, r"^\[cmux-ci machine: brew-provision\]",
+        "the Mac is missing a package the tests need and Homebrew could not install it",
+        yields_to_code=True),
     # The CLI and the package framework it links came from different builds:
     # the runner staged products from another job. Compiled together, they match.
     sig("mixed-products", MACHINE, r"dyld\[\d+\]: Symbol not found: ",
@@ -187,40 +196,6 @@ SIGNATURES = (
     sig("unittest-failure", CODE, r"^(?:FAIL|ERROR): test\w* \(", "a Python test failed"),
     sig("bun-test-failure", CODE, r"^\(fail\) ", "a web test failed"),
 )
-
-
-def log_sections(text: str) -> list[tuple[str, bool, list[str]]]:
-    """The log's steps as (command, failed, output lines), without timestamps, colors or echoed scripts.
-
-    A step starts with `##[group]Run <command>`, and GitHub prints its script
-    (colored), or an action's `with:` inputs, inside that group, so a signature
-    spelled in a script (an `echo "::error::..."` branch never taken) must not
-    count. A group a step prints itself may also be titled "Run ..."; its first
-    line is output, not script, and it stays. A step failed when it printed an
-    `##[error]` line. The command is what follows `Run ` (`actions/download-artifact@<sha>`
-    for an action), "" before the first step.
-    """
-    steps: list[tuple[str, bool, list[str]]] = [("", False, [])]
-    raw_lines = text.splitlines()
-    in_header = False
-    for index, raw in enumerate(raw_lines):
-        line = ANSI.sub("", TIMESTAMP.sub("", raw.lstrip("\ufeff")))
-        if line.startswith("##[group]Run "):
-            following = raw_lines[index + 1] if index + 1 < len(raw_lines) else ""
-            following_text = TIMESTAMP.sub("", following)
-            if "\x1b[36;1m" in following or following_text.startswith("with:"):
-                steps.append((line.removeprefix("##[group]Run ").strip(), False, []))
-                in_header = True
-                continue
-        if in_header:
-            if line.startswith("##[endgroup]"):
-                in_header = False
-            continue
-        command, failed, lines = steps[-1]
-        if line.startswith("##[error]"):
-            steps[-1] = (command, True, lines)
-        lines.append(line.removeprefix("##[error]"))
-    return steps
 
 
 def log_steps(text: str) -> list[tuple[bool, list[str]]]:
@@ -549,6 +524,49 @@ def macos_blocked(jobs: Iterable[Mapping], base: str = "") -> str:
         found[STATIC_CHECKS_JOB] = "success"
     return ", ".join(f"`{name}` {found.get(name, 'missing')}" for name in MACOS_PREREQUISITES
                      if found.get(name) != "success")
+
+
+# Check run conclusions and commit status states that are red; anything else completed is green.
+RED_CHECKS = frozenset({"failure", "timed_out", "startup_failure", "action_required", "cancelled", "stale"})
+RED_STATUSES = frozenset({"failure", "error"})
+# This workflow's own job: it is running while it reads the head's checks.
+OWN_CHECKS = frozenset({"Attribute"})
+MAX_CHECK_PAGES = 5
+
+
+def head_checks(gh: GitHub, sha: str) -> dict[str, list[str]]:
+    """The head's other checks that are not green: {"red": names, "running": names}. CI (ci.yml) is one
+    workflow of many; a green ci.yml run said nothing about cmux-next/compile, the macOS app build or
+    any other check on the same head (#50275: "CI passes on 800f012d13" over six red compiles).
+    Check runs (the latest per name) and commit statuses (the latest per context) both count."""
+    red: set[str] = set()
+    running: set[str] = set()
+    seen: set[str] = set()
+    for page in range(1, MAX_CHECK_PAGES + 1):
+        body = gh.get(f"repos/{gh.repo}/commits/{sha}/check-runs?filter=latest&per_page=100&page={page}") or {}
+        runs = list(body.get("check_runs") or [])  # type: ignore[union-attr]
+        for check in runs:
+            name = str(check.get("name") or "")
+            if not name or name in OWN_CHECKS or name in seen:
+                continue
+            seen.add(name)
+            if check.get("status") != "completed":
+                running.add(name)
+            elif check.get("conclusion") in RED_CHECKS:
+                red.add(name)
+        if len(runs) < 100:
+            break
+    combined = gh.get(f"repos/{gh.repo}/commits/{sha}/status?per_page=100") or {}
+    for status in combined.get("statuses") or []:  # type: ignore[union-attr]
+        context = str(status.get("context") or "")
+        if not context or context in seen:
+            continue
+        seen.add(context)
+        if status.get("state") in RED_STATUSES:
+            red.add(context)
+        elif status.get("state") == "pending":
+            running.add(context)
+    return {"red": sorted(red), "running": sorted(running)}
 
 
 def classify_run(gh: GitHub, run: Mapping) -> dict:
@@ -894,12 +912,30 @@ def listed(items: list[Mapping], why: bool = True) -> str:
     return ", ".join(texts) + (f" and {rest} more" if rest > 0 else "")
 
 
+def names(items: list[str], limit: int = 5) -> str:
+    shown = ", ".join(code(item, 80) for item in items[:limit])
+    return shown + (f" and {len(items) - limit} more" if len(items) > limit else "")
+
+
+def success_state(report: Mapping) -> str:
+    """A green CI run's state: passes only when the macOS jobs ran and every other check is green."""
+    others = report.get("other_checks") or {}
+    if others.get("red"):
+        return "failed"
+    return "unverified" if report.get("macos_skipped") or others.get("running") else "passes"
+
+
 def verdict_line(report: Mapping, rerun: bool, rerun_line: str) -> str:
     """The comment's first line: whose failure it is, in plain words."""
     sha = (report.get("head_sha") or "")[:10]
     if report.get("conclusion") == "success":
         if report.get("macos_skipped"):
             return f"**Not verified:** {MACOS_SKIPPED} on `{sha}`; ci-status is green without them."
+        others = report.get("other_checks") or {}
+        if others.get("red"):
+            return f"**Other checks red:** CI (ci.yml) is green on `{sha}`, but {names(others['red'])} failed."
+        if others.get("running"):
+            return f"**Not verified:** CI (ci.yml) is green on `{sha}`; {names(others['running'])} still running."
         return f"**Passes:** CI passes on `{sha}`."
     jobs = report["jobs"]
     failures = [f for job in jobs if job["verdict"] != MACHINE for f in job.get("failures") or []]
@@ -991,11 +1027,17 @@ def render_comment(report: Mapping, rerun: str, reran: bool = False) -> str:
     sha = (report.get("head_sha") or "")[:10]
     run = f"[run {report['run_id']} attempt {report['attempt']}]({report.get('run_url')})"
     jobs = report["jobs"]
-    state = ("unverified" if report.get("macos_skipped") else "passes") if report.get("conclusion") == "success" \
+    state = success_state(report) if report.get("conclusion") == "success" \
         else "stopped" if report.get("conclusion") == "cancelled" else "failed"
     out = [MARKER, head_marker(str(report.get("head_sha") or ""), state), verdict_line(report, reran, rerun), ""]
     if report.get("conclusion") == "success":
-        out.append(f"CI passes on `{sha}` ({run}).")
+        others = report.get("other_checks") or {}
+        out.append(f"CI (ci.yml) is green on `{sha}` ({run})." if others.get("red") or others.get("running")
+                   else f"CI passes on `{sha}` ({run}).")
+        if others.get("red"):
+            out.append(f"Red on the same head: {names(others['red'], 20)}. Fix or re-run those before merging.")
+        if others.get("running"):
+            out.append(f"Still running on the same head: {names(others['running'], 20)}.")
         if report.get("macos_skipped"):
             out.append(f"{MACOS_SKIPPED}: {report.get('macos_blocked')} (the `macos` job needs both to succeed). "
                        "Re-run CI once they pass, before merging.")
@@ -1178,6 +1220,13 @@ def act(gh: GitHub, writer: Writer, run: Mapping, report: dict) -> dict:
             print(f"::warning::could not record failures in issue {SEEN_ISSUE}: {code(error)}", flush=True)
     if report.get("macos_blocked"):
         report["macos_skipped"] = touches_app(files or safe_pr_files(gh, pr))
+    if report.get("conclusion") == "success":
+        try:
+            report["other_checks"] = head_checks(gh, str(report.get("head_sha") or ""))
+        except RuntimeError as error:
+            # Unread is not green: say so rather than "passes".
+            print(f"::warning::the head's other checks unreadable: {code(error)}", file=sys.stderr)
+            report["other_checks"] = {"red": [], "running": ["(the head's other checks could not be read)"]}
     rerun, line = False, ""
     if report.get("conclusion") != "success":
         rerun, line = rerun_decision(report, lambda: gh.run(int(report["run_id"])))
@@ -1202,7 +1251,8 @@ def act(gh: GitHub, writer: Writer, run: Mapping, report: dict) -> dict:
     # A green run says so only where a failure was reported before; a green run whose macOS jobs
     # never ran says that even where nothing was reported, since it looks green. A machine-only
     # failure that is being re-run asks nothing of the author, so it posts no new comment either.
-    quiet = report.get("conclusion") == "success" and not report.get("macos_skipped") or rerun
+    quiet = report.get("conclusion") == "success" and not report.get("macos_skipped") \
+        and not (report.get("other_checks") or {}).get("red") or rerun
     if current is not None or not quiet:
         upsert_comment(writer, gh.repo, pr, MARKER, body, existing, section="attribution")
     return {"pr": pr, "rerun": rerun, "line": line}
@@ -1226,6 +1276,38 @@ def bare_report(run: Mapping) -> dict:
     return {"run_id": int(run["id"]), "attempt": int(run.get("run_attempt") or 1),
             "run_url": run.get("html_url"), "head_sha": run.get("head_sha"),
             "conclusion": run.get("conclusion"), "jobs": [], "macos_ran": False, "macos_blocked": ""}
+
+
+def gate(gh: GitHub | None, run: Mapping) -> tuple[bool, str]:
+    """Whether `act` could write anything for this run, read on the job's own GITHUB_TOKEN: no App key, so the
+    gate job runs on the warm Linux pool and `attribute` (which holds the cmux-bot key and so runs on a one-job
+    secret JIT VM) is started only when it could. Most sampled attribute runs said "skipped: nothing reported on
+    this pull request": a green run into NEXT_BASE whose pull request has no comment of this bot's (act()'s reports_only_where_commented branch, green_next_report()).
+
+    Only that case says False, decided by the same rule act() uses (a comment by pr_status.BOTS holding MARKER),
+    with one comments read (gh.comments, as act() makes). Anything else, or anything unread, says True."""
+    if run.get("conclusion") != "success":
+        return True, f"concluded {run.get('conclusion')}: attribute reads the failures"
+    repo = gh.repo if gh else os.environ.get("GITHUB_REPOSITORY", "")
+    base = run_base(run, repo)
+    if base != NEXT_BASE:
+        return True, f"base {base or '(none)'}, not {NEXT_BASE}: attribute reads the jobs (the macOS jobs may not have run)"
+    # The event's own pull request only (pr_number's REST lookup is attribute's to make).
+    pr = next((int(p["number"]) for p in run.get("pull_requests") or []
+               if str(((p.get("base") or {}).get("repo") or {}).get("url", "")).lower().endswith(f"/repos/{repo.lower()}")),
+              None)
+    if not pr:
+        return True, "no pull request in the event: attribute looks it up"
+    if gh is None:
+        return True, "no token: attribute reads the comments"
+    try:
+        comments = gh.comments(pr)
+    except Exception as error:  # noqa: BLE001 - any failure to read means attribute decides
+        return True, f"#{pr}'s comments unreadable ({code(error)}): attribute reads them"
+    if any(MARKER in str(c.get("body") or "") and (c.get("user") or {}).get("login") in pr_status.BOTS
+           for c in comments):
+        return True, f"#{pr} has this bot's comment: attribute updates it"
+    return False, f"green into {NEXT_BASE} and #{pr} has no comment of this bot's ({len(comments)} comments)"
 
 
 def act_requested(gh: GitHub, writer: Writer, run: Mapping) -> dict:
@@ -1269,6 +1351,7 @@ def main(argv: list[str]) -> int:
     classify.add_argument("--run-id", type=int)
     classify.add_argument("--log", action="append", default=[],
                           help="classify these saved job logs instead of a run (repeatable)")
+    sub.add_parser("gate", help="whether act could write anything for the workflow_run event (GITHUB_OUTPUT need=)")
     run_act = sub.add_parser("act", help="classify, then write the summary and PR comment and re-run machine failures")
     run_act.add_argument("--run-id", type=int, help="default: the workflow_run event")
     run_act.add_argument("--dry-run", action="store_true", help="print the writes instead of making them")
@@ -1282,6 +1365,17 @@ def main(argv: list[str]) -> int:
     # READ_TOKEN (an App's, with its own budget) makes the reads; writes, the re-run above all,
     # stay on GH_TOKEN (guard_attribution.GitHub).
     gh = GitHub(args.repo, token, read_token=os.environ.get("READ_TOKEN") or "") if token else None
+    if args.command == "gate":
+        try:
+            need, why = gate(gh, load_run(None, None))
+        except (SystemExit, Exception) as error:  # noqa: BLE001 - the gate never fails: attribute decides
+            need, why = True, f"could not read the event ({code(error)})"
+        output = os.environ.get("GITHUB_OUTPUT")
+        if output:
+            with open(output, "a", encoding="utf-8") as handle:
+                handle.write(f"need={'true' if need else 'false'}\n")
+        print(f"need={'true' if need else 'false'}: {why}", flush=True)
+        return 0
     run = load_run(gh, args.run_id)
     if gh is None:
         raise SystemExit("set GH_TOKEN")

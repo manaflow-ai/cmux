@@ -10,12 +10,15 @@ name: "CLA Assistant"
 # status from github-actions[bot] in this repository needs no signature.
 #
 # Reads that GITHUB_TOKEN's shared budget refuses ("API rate limit exceeded
-# for installation", #42487 on 2026-11-13) are sent once more on a read-only
-# manaflow-glaeda-route App token (CLA_READ_TOKEN, contents and pull-requests
-# read, this repository only), as cla-policy-guard.yml reads. Writes never use
-# it: comments and ledger commits stay github-actions[bot], the identity the
-# action's marker-comment check trusts. A skipped or failed mint leaves only
-# GITHUB_TOKEN, as before.
+# for installation", #42487 on 2026-11-13) go to CLA_READ_TOKEN: CLA's own
+# read-only quota-goblin-9006 token (secret CLA_READ_TOKEN, this repository
+# only), then a read-only manaflow-glaeda-route App token (contents and
+# pull-requests read), tried in that order. Writes never use them: comments and
+# ledger commits stay github-actions[bot], the identity the action's
+# marker-comment check trusts. When every token is spent (#57196 on
+# 2026-11-25, "Could not retrieve repository contents. Status: 429"), the
+# action waits for GitHub's retry-after or x-ratelimit-reset, up to 420 s of
+# the 10 minute job, instead of failing.
 on:
   issue_comment:
     types: [created]
@@ -43,11 +46,11 @@ jobs:
       )
     # A fork pull request, or a comment on one, runs this job with a write
     # token. Neither event says whether the head is a fork, so the job must
-    # run on a VM that is destroyed after one job. CI_TRUSTED_RUNNER can pick
-    # only GitHub-hosted ubuntu-24.04 or a Blacksmith Ubuntu VM, never an
-    # owned host, so either provider can carry this check while the other is
-    # down. validate-cla-policy.rb pins these exact bytes.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('["ubuntu-24.04","blacksmith-2vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }} # ephemeral-required: write token on fork pull requests
+    # run on a VM that is destroyed after one job: the required gates'
+    # reserved one-job JIT label, which reads no repository variable and
+    # names no owned host; a fork's own copy gets GitHub-hosted.
+    # validate-cla-policy.rb pins these exact bytes.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }} # ephemeral-required: write token on fork pull requests
     timeout-minutes: 10
     # One run at a time per pull request so two signature events cannot write
     # the ledger from different snapshots. Independent pull requests proceed.
@@ -66,17 +69,24 @@ jobs:
       # Read the trusted merge status on catch-up merge commits.
       statuses: read
     steps:
-      # Blacksmith reports itself as self-hosted. Refuse any runner that is
-      # neither GitHub-hosted nor a Blacksmith VM for the labels above.
-      - name: Require GitHub-hosted or Blacksmith runner
-        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-')) || contains(runner.name, 'glaeda')
+      # Gate JIT VMs and the owned one-job runners report self-hosted. The
+      # owned ones (<box>-oc-<n> containers, <box>-el-<n> elastic runners)
+      # take one job and are gone after it. Refuse any other runner, and any
+      # persistent owned host (glaeda).
+      - name: Require GitHub-hosted, Blacksmith, gate JIT or one-job container runner
+        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-') && !startsWith(runner.name, 'cmux-gha-runner-gt-') && !contains(runner.name, '-oc-') && !contains(runner.name, '-el-')) || contains(runner.name, 'glaeda')
         run: |
           set -euo pipefail
-          echo "::error::CLA policy requires a GitHub-hosted or Blacksmith runner"
+          echo "::error::CLA policy requires a GitHub-hosted, Blacksmith, gate JIT or one-job container runner"
           exit 1
+      # A fork head's run (and a comment, whose head the event does not name)
+      # mints only on a GitHub-hosted runner: no App token on a box we own for
+      # an outsider's event (Leo: "For these approvals, I mostly want to just
+      # make sure no outsiders can somehow hijack the things"). A skipped mint
+      # leaves GITHUB_TOKEN, as before.
       - name: Mint the glaeda-route read token
         id: glaeda-token
-        if: vars.GLAEDA_ROUTE_APP_ID != ''
+        if: vars.GLAEDA_ROUTE_APP_ID != '' && (runner.environment == 'github-hosted' || github.event.pull_request.head.repo.full_name == github.repository)
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -92,10 +102,10 @@ jobs:
           skip-token-revoke: true
       - name: "CLA Assistant"
         id: cla
-        uses: manaflow-ai/cla-github-action@0e326dccffce7a67ee8ed2bf6e78edea34167ab0
+        uses: manaflow-ai/cla-github-action@3b78ca23b6d5da6243e24b0b57baf5dca6ad9085
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CLA_READ_TOKEN: ${{ steps.glaeda-token.outputs.token }}
+          CLA_READ_TOKEN: ${{ secrets.CLA_READ_TOKEN }},${{ steps.glaeda-token.outputs.token }}
         with:
           path-to-signatures: 'signatures/version2/cla.json'
           path-to-document: 'https://github.com/manaflow-ai/cmux/blob/main/CLA.md'
@@ -106,8 +116,11 @@ jobs:
           custom-pr-sign-comment: 'I have read the CLA Document v2.2 and I hereby sign the CLA'
           lock-pullrequest-aftermerge: 'false'
           # Numeric GitHub IDs of maintainers who never sign, as opener or as
-          # commit author: @lawrencecchen, @austinywang, @azooz2003-bit.
-          allowlist-ids: '54008264,38676809,67667005'
+          # commit author: @lawrencecchen, @austinywang, @azooz2003-bit, and
+          # 358218193, cmux-agents-lander[bot], whose merge-main-into-head
+          # commits the land queue makes before it lands a PR (cmux#77193 on
+          # 2026-12-08 went red on CLA for that commit alone).
+          allowlist-ids: '54008264,38676809,67667005,358218193'
           # pr-catch-up.yml's merge commits, vouched for by a status that
           # only a token with statuses write in this repository can post.
           # 41898282 is github-actions[bot], the Actions token that posts it.

@@ -22,6 +22,15 @@ builds alongside a running one instead of waiting behind it"):
   (workflow_run on Nightly macOS build), which promotes the newest tip then, so
   a burst of landings still becomes one build of the newest tip and no build is
   ever cancelled. --window-minutes now only spaces starts when a run list lags.
+- even cadence (--cadence-minutes, CADENCE_MINUTES): a promotion that would start a
+  build waits until the newest start is that old, whatever is building, so starts
+  are at least one cadence apart and the start that is due takes the newest
+  buildable commit, coalescing every landing in between (newest push wins). A gap
+  already longer than the cadence promotes at once. Before it, "nothing is
+  building" promoted at once however young the newest start was: two starts a
+  minute apart on 2026-11-25 (01:03/01:04Z, 04:03/04:04Z) and 25 starts under 10
+  minutes apart in 48 h (Leo, 2026-11-25, ask-f1544451a4: "at least evenly space
+  them out a bit instead of nothing for 3 hours then 3 at once?").
 
 "Building" means holding the push group (nightly_next_feed_watch.holds_push_group: a
 push or the loop's retry dispatch; run_holds_group): a run whose nightly-next-one ran
@@ -61,6 +70,23 @@ picks don't see the same free Mac. A cap of 1 restores the one-slot admission ru
 notarization serializes execution only when both jobs use the legacy shared group. The holder test reads jobs by
 name (nightly-next-one), so it covers both the legacy and per-host groups.
 
+The overlap rule (Leo, 2026-12-08 23:10Z: "OVERLAP NOW"; _decide_overlap). With two or more slots and a newer
+buildable commit waiting, a landing starts its run while earlier runs still build: only started builds (nightly-next-one
+running, not yet notarizing) count against the slots; a run in set-up or whose nightly-next-one still waits for its
+signer has started nothing and holds no slot (a newer run on the same signer's group may supersede that queued job,
+never a started one); a repeat build (a second open run of a head, or a run of a head already published) holds no slot,
+so a newer commit goes ahead of it; no signer stagger, and starts are at most OVERLAP_SPACING_MINUTES apart instead of
+the cadence. A split-jobs run still holds, and one slot keeps every rule above unchanged. Before it, on 2026-12-08 a
+landing waited p50 30 / p90 85 min with an earlier run in flight before its own run was created.
+
+A refused promotion of a commit that diverges from nightly-next's head (finished without success, and neither
+commit contains the other in the tick's checkout: git_diverged) is no start: main's promote job refused it ("is not
+an ancestor of ... (compare status diverged); nothing promoted") and started no build. On 2026-12-02 the tick
+requested 5a182f9b and 30f11258, commits on a line that does not hold nightly-next; each refusal read as "a build
+started 30 s ago" and held the next tick too (14:24-14:58Z). One still running counts: decideNewest can promote a
+request it evicted instead (promote-nightly-next.mjs), and so can one that finished green. The promote job's own
+tick gap (tickGapWait) still spaces two moves of nightly-next.
+
 A dispatch for one commit (a person, or the feed watch's starvation guard) never
 reaches this rule: the tick runs it only when its `sha` input is empty.
 
@@ -80,8 +106,14 @@ may wait at the push slot, and a promotion would get GitHub to cancel its pendin
 read, promotes, with a warning: the promotion ignores a request that does not
 move nightly-next forward.
 
-usage: nightly_next_rolling.py --repo OWNER/NAME --tip SHA [--window-minutes 10] [--slots N]
-Writes go=true|false and reason=... to $GITHUB_OUTPUT when it is set.
+The fast pass (nightly_fast_pass.py; Leo, 2026-11-25: "when can we get the next nightly. like just the fast
+pass way to go"): when everything between nightly-next's head and the tip is a safe fix (a few small commits,
+none on the release surface, CI, build or dependency files; the diff read from this checkout, the
+surface from main's .github/release-surface.txt), the even cadence is
+FAST_PASS_CADENCE_MINUTES (5) instead of 10. Nothing else changes: a running build still holds the next start.
+
+usage: nightly_next_rolling.py --repo OWNER/NAME --tip SHA [--window-minutes 10] [--cadence-minutes 20] [--slots N]
+Writes go=true|false, fast_pass=true|false and reason=... to $GITHUB_OUTPUT when it is set.
 """
 from __future__ import annotations
 
@@ -91,6 +123,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import urllib.parse
@@ -100,12 +133,28 @@ _spec = importlib.util.spec_from_file_location("nightly_next_feed_watch", HERE /
 watch = importlib.util.module_from_spec(_spec)
 sys.modules.setdefault("nightly_next_feed_watch", watch)
 _spec.loader.exec_module(watch)
+_fast_spec = importlib.util.spec_from_file_location("nightly_fast_pass", HERE / "nightly_fast_pass.py")
+fast_pass_rule = importlib.util.module_from_spec(_fast_spec)
+sys.modules.setdefault("nightly_fast_pass", fast_pass_rule)
+_fast_spec.loader.exec_module(fast_pass_rule)
 
 WINDOW_MINUTES = 10.0
+# The even cadence: no build starts within this many minutes of the newest start (a push run's creation, or a
+# promotion that may still start one). Replaying the 97 nightly-next push starts of 2026-11-23 12:00Z to
+# 2026-11-25 12:00Z: 25 starts came under 10 min after the one before (13 under 5); with 20 none comes under 20,
+# the median gap goes 25.1 -> 29.0 min, and the newest commit a start takes waits at most 19.6 min more (p50 0).
+# 20 then cost a landing up to 20 min of an idle wait before its build started: 2026-11-29 22:35-23:59Z, four
+# landings waited 12-21 min with the slot free, and a 20-30 min build left no landing inside the 30 min goal
+# (ask-f1544451a4, Leo: "within 30 minutes should be too"). 10 still spaces starts (none under 10 min apart) and
+# caps that wait at 10 min. The tick's 5-minute cron runs the start that falls due.
+# vars.NIGHTLY_NEXT_CADENCE_MINUTES overrides it; 0 is the rule before it.
+CADENCE_MINUTES = 10.0
 # A promotion run is created, decides and moves nightly-next in a few minutes;
 # one older than this that has not finished is stuck, not about to start a build.
 PROMOTION_MINUTES = 15.0
 PROMOTION_TITLE = "Promote nightly-next to"
+# nightly.yml's run-name for a promotion: the requested commit, behind its "dry-run:" and "tick:" prefixes.
+PROMOTION_SHA = re.compile(r"^Promote nightly-next to (?:(?:dry-run|tick):)*([0-9a-fA-F]{40})$")
 # A nightly run outlives its timeouts by less than this; an older one is not building.
 RUN_LOOKBACK = dt.timedelta(hours=3)
 # oldest_after's answer when the gap to the tip cannot be read.
@@ -125,6 +174,9 @@ LEAVE_SLOT_STEP = "Leave the build slot to a newer nightly-next push"
 ONE_JOB = "nightly-next-one"
 LEAVE_ONE_STEP = "Leave the push slot to a newer nightly-next push"
 LEAVE_STEPS = {RESOLVE_JOB: LEAVE_SLOT_STEP, ONE_JOB: LEAVE_ONE_STEP}
+# The signer visit once nightly-next-one's notarize, DMG and publish run off the signer (feat-cmux-next's
+# nightly-next-sign-app). It holds the signer's push group and ends when signing ends, so it is the run's slot job.
+SIGN_JOB = "nightly-next-sign-app"
 # nightly-next-one's steps from which its run is finishing: feat-cmux-next's nightly-next-one asks this tick in the first,
 # just before the second, so the next run's promotion, preflight, decide and resolve run during the holder's notarize
 # and publish instead of after it (4.7 min, 21:38:45 to 21:43:25; push runs 43634178843, 43642011551, 43644053566
@@ -134,13 +186,28 @@ FINISH_STEPS = ("Ask main's nightly-next tick at notarization", "Notarize app ti
 # How many loop runs may hold a slot at once (NIGHTLY_NEXT_SLOTS; the tick passes vars.NIGHTLY_NEXT_SLOTS). 1 is the
 # one-slot rule and the rollback; 2 is one build per signer Mac (design hq#17011).
 SLOTS = 1
-MAX_SLOTS = 2
+# Up to one per signer Mac in the runner census (nightly_next_signer_pick.py takes every host carrying the signer
+# label); 2026-12-06 three were online (cmux30, cmux32, ultra1) while the cap held two builds at once.
+MAX_SLOTS = 4
 # With 2 slots, the second start waits until the first has run SIGNER_STAGGER_MINUTES, half the measured build (run
 # 44907462015: 33.6 min from run start to nightly-next-one's end): two builds started together finish together, and a
 # landing just after them waits for both. Replaying the 809 feat-cmux-next landings of 2026-11-20 15:00Z to 2026-11-21
 # 15:00Z with that build: p95 merge-to-feed 66.2 min on one slot, 58.1 on two started at once, 50.1 on two half a
 # build apart.
 SIGNER_STAGGER_MINUTES = 16.0
+# The build those halves are of; with N slots the next start waits a build over N (16 min at 2, ~10.7 at 3), so N
+# builds finish evenly apart instead of the third waiting the two-slot stagger.
+SIGNER_BUILD_MINUTES = 2 * SIGNER_STAGGER_MINUTES
+# The overlap rule's spacing (Leo, 2026-12-08: "OVERLAP NOW"): with two or more slots and a newer buildable commit
+# waiting, a start waits at most this long after the newest one, not the one-slot cadence. It stays above
+# PROMOTION_RACE_MINUTES so two signer picks never read the same free Mac. On 2026-12-08 3fc62c3a passed its golden
+# compile at 10:03Z and started at 10:40Z while repeat builds of 29ebc387 held the slots and the cadence ran.
+OVERLAP_SPACING_MINUTES = 3.0
+
+
+def signer_stagger(slots: int) -> float:
+    """Minutes after the newest start before another may start beside a running build: one build over `slots`."""
+    return round(SIGNER_BUILD_MINUTES / max(2, slots), 1)
 
 
 def leaving_slot(jobs: list[dict]) -> bool:
@@ -153,6 +220,13 @@ def leaving_slot(jobs: list[dict]) -> bool:
     others = [job for job in jobs if job.get("name") not in leaving and (job.get("status") in ("in_progress", "waiting")
               or job.get("status") in ("queued", "pending", "requested") and job.get("runner_name"))]
     return bool(leaving) and not others
+
+
+def slot_job(jobs: list[dict]) -> dict | None:
+    """The job that holds a signer slot: the signer visit (SIGN_JOB) when the run has one, else nightly-next-one.
+    Leo, 2026-12-08: signer Macs do nothing but sign, so a run's slot frees when its signing ends."""
+    sign = next((job for job in jobs if job.get("name") == SIGN_JOB and job.get("conclusion") != "skipped"), None)
+    return sign or next((job for job in jobs if job.get("name") == ONE_JOB), None)
 
 
 def finishing(jobs: list[dict]) -> bool:
@@ -235,31 +309,108 @@ def youngest_start(now: dt.datetime, starts: list[dict], promotions: list[dict],
     return min(ages) if ages else None
 
 
+def refused_as_diverged(run: dict, head: str, diverged) -> bool:
+    """Whether a promotion run finished without success and asked for a commit that diverges from nightly-next's
+    head: main's promote job refused it and it started no build. Running, or green (decideNewest may have promoted
+    a request it evicted), it is a start. Any doubt (no commit in its title, an unread ancestry) is False, so the
+    promotion counts as a start, as before."""
+    if run.get("status") != "completed" or run.get("conclusion") == "success":
+        return False
+    match = PROMOTION_SHA.match(str(run.get("display_title") or "").strip())
+    if not match:
+        return False
+    try:
+        return bool(diverged(head, match.group(1).lower()))
+    except Exception:  # noqa: BLE001 - an unread ancestry keeps the promotion as a start
+        return False
+
+
+def git_diverged(head: str, sha: str) -> bool:
+    """Whether nightly-next's head and `sha` diverge in the tick's checkout: both there, and neither an ancestor of
+    the other. A shallow checkout whose cut lies between them answers False (the cut can hide a path from one to the
+    other), as does any failed read: the promotion then counts as a start."""
+    def git(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", *args], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+
+    try:
+        if head.lower() == sha.lower():
+            return False
+        # --is-ancestor exits 1 for "no", and something else for a commit it cannot read.
+        if git("merge-base", "--is-ancestor", head, sha).returncode != 1:
+            return False
+        if git("merge-base", "--is-ancestor", sha, head).returncode != 1:
+            return False
+        if git("rev-parse", "--is-shallow-repository").stdout.strip() != "false":
+            where = git("rev-parse", "--path-format=absolute", "--git-path", "shallow")
+            if where.returncode != 0 or not where.stdout.strip():
+                return False
+            path = Path(where.stdout.strip())
+            cut = set(path.read_text(encoding="utf-8").split()) if path.is_file() else set()
+            between = git("rev-list", f"{head}...{sha}")
+            if between.returncode != 0 or cut & set(between.stdout.split()):
+                return False
+        return True
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+
+
+def cadence_wait(since_start: float | None, cadence_minutes: float) -> str:
+    """Why a promotion waits for the even cadence, "" when the newest start is a cadence old (or there is none)."""
+    if since_start is None or not cadence_minutes or since_start >= cadence_minutes:
+        return ""
+    return (f"the newest build started {since_start:.0f} of {cadence_minutes:g} min ago (even cadence); the next start, "
+            f"for the newest buildable commit, is due in {cadence_minutes - since_start:.0f} min")
+
+
 def retry_of(run: dict, head: str) -> bool:
     """Whether a run is the loop's retry dispatch ('Retry nightly-next (N of 2)') of `head`."""
     return (run.get("event") == "workflow_dispatch" and bool(watch.RETRY_TITLE.match(str(run.get("display_title") or "")))
             and (run.get("head_sha") or "").lower() == head.lower())
 
 
+def superseded_pending(run: dict, jobs: list[dict], published) -> bool:
+    """Whether an open push run holds nothing because its head is already in the feed and its nightly-next-one
+    never started: queued or pending with no runner. A promotion can then only get that pending job replaced,
+    and it would build a commit another run already published. 2026-11-30: push run 46511828638 of 0df778f
+    waited at nightly-next-one pinned to cmux15 from 21:02Z with no runner while dispatch run 46513535192
+    published 0df778f at 21:08Z; every tick read it as building ("every one of 2 slots is taken") and
+    nightly-next stood still for over an hour with 112 commits waiting (tick 46523052191)."""
+    if (run.get("head_sha") or "").lower() not in published:
+        return False
+    one = next((job for job in jobs if job.get("name") == ONE_JOB), None)
+    return (one is not None and one.get("status") in ("queued", "pending", "requested")
+            and not one.get("runner_name"))
+
+
 def decide(now: dt.datetime, *, head: str, head_runs: list[dict], jobs_of,
            promotions: list[dict], oldest_waiting,
            window_minutes: float = WINDOW_MINUTES,
            promotion_minutes: float = PROMOTION_MINUTES,
-           starts: list[dict] | None = None, slots: int = SLOTS) -> tuple[bool, str]:
-    """(promote now, why). head: nightly-next's commit; head_runs: nightly.yml runs on nightly-next
+           starts: list[dict] | None = None, slots: int = SLOTS,
+           cadence_minutes: float = CADENCE_MINUTES,
+           published: frozenset[str] | set[str] = frozenset(),
+           diverged=None) -> tuple[bool, str]:
+    """(promote now, why). published: heads (lowercase) a completed nightly-next run of any event already
+    published (superseded_pending). head: nightly-next's commit; head_runs: nightly.yml runs on nightly-next
     for it; promotions: recent nightly.yml workflow_dispatch runs on main; oldest_waiting: the
     oldest feat-cmux-next commit after head and when it landed, None when nothing waits, or
-    UNKNOWN (oldest_after); starts: recent nightly.yml push runs on nightly-next (any commit).
+    UNKNOWN (oldest_after); starts: recent nightly.yml push runs on nightly-next (any commit);
+    diverged(head, sha): True when sha and head diverge for sure (main passes git_diverged). A promotion of
+    such a commit that finished without success was refused by main's promote job and is no start (module
+    docstring).
 
     No new build starts while a nightly-next push run builds (they share one concurrency group,
     so it could only get the run waiting there cancelled); the next start is the newest
     buildable commit (the request walks from the tip). Measuring the window only from landing
     let every tick after a cmux-tui tree stall promote again (2026-10-29 04:25-04:30: three
     starts in four minutes, five builds in flight on contended runners); now the newest start
-    must be a window old too. A started build is never cancelled."""
+    must be a window old too. A started build is never cancelled. Every promotion also waits for
+    the even cadence (cadence_wait), so starts are at least `cadence_minutes` apart."""
     slots = slots_from(slots)
     if not head:
         return True, "nightly-next is unreadable; asking as before"
+    if diverged is not None:
+        promotions = [run for run in promotions if not refused_as_diverged(run, head, diverged)]
     every_open = {run.get("id") for run in [*head_runs, *(starts or [])]
                   if run.get("status") != "completed" and watch.holds_push_group(run)}
     timed_starts = [run for run in starts or [] if oldest_waiting is None or not retry_of(run, head)]
@@ -292,10 +443,36 @@ def decide(now: dt.datetime, *, head: str, head_runs: list[dict], jobs_of,
                 pass
             open_runs.append(run)
         busy_count = 0
+        jobs_by_id: dict = {}
+
+        def jobs_once(run: dict) -> list[dict]:
+            if run.get("id") not in jobs_by_id:
+                jobs_by_id[run.get("id")] = jobs_of(run)
+            return jobs_by_id[run.get("id")]
+
+        def only_open_holder(retry: dict) -> bool:
+            """Whether no other open loop run holds the push group. A run whose nightly-next-one left the slot
+            (or finished) keeps running its tail but holds nothing: 2026-11-29, push run 46214298365 of b9665b95
+            left the slot at 02:25 and ran on to 02:33; tick 46215681987 at 02:27 counted two open runs, so it
+            did not skip the head's retry 46215755555 (in resolve), read it as building and promoted nothing.
+            That retry then left the slot too, and no nightly built from 02:25 to 02:55."""
+            if len(every_open) == 1:
+                return True
+            others = [run for run in open_runs if run is not retry]
+            if len(others) + 1 < len(every_open):
+                # An open run outside RUN_LOOKBACK is not read here: keep the old answer.
+                return False
+            return not any(watch.run_holds_group(run, jobs_once(run), now) and not leaving_slot(jobs_once(run))
+                           for run in others)
+
+        if slots > 1 and oldest_waiting is not None:
+            return _decide_overlap(now, open_runs, jobs_once, published, slots, since_start, cadence_minutes, head)
         for run in open_runs:
-            jobs = jobs_of(run)
-            if (oldest_waiting is not None and len(every_open) == 1 and retry_of(run, head)
-                    and not retry_may_be_replaced(jobs)):
+            jobs = jobs_once(run)
+            if oldest_waiting is not None and superseded_pending(run, jobs, published):
+                continue
+            if (oldest_waiting is not None and retry_of(run, head)
+                    and not retry_may_be_replaced(jobs) and only_open_holder(run)):
                 skipped_retry = True
                 continue
             # A finishing holder lets ONE run be promoted: only while no more loop runs are open than there are
@@ -319,12 +496,18 @@ def decide(now: dt.datetime, *, head: str, head_runs: list[dict], jobs_of,
             # answer (and reason) as one slot gives.
             building = (f"nightly-next run {busy_run.get('html_url', busy_run.get('id'))} is building "
                         f"{(busy_run.get('head_sha') or head)[:12]}")
-        elif busy_count and not building and since_start is not None and since_start < SIGNER_STAGGER_MINUTES:
+        elif busy_count and not building and since_start is not None and since_start < signer_stagger(slots):
             return False, (f"{busy_count} of {slots} nightly-next slots busy, and the newest build started "
-                           f"{since_start:.0f} of {SIGNER_STAGGER_MINUTES:g} min ago; the next starts half a build "
-                           "after it, so the two finish apart")
+                           f"{since_start:.0f} of {signer_stagger(slots):g} min ago; the next starts 1/{slots} of a "
+                           "build after it, so the builds finish apart")
         elif busy_count and not building:
+            due = cadence_wait(since_start, cadence_minutes)
+            if due:
+                return False, f"{busy_count} of {slots} nightly-next slots busy, and {due}"
             return True, f"{busy_count} of {slots} nightly-next slots busy; promoting the newest buildable commit now"
+    due = cadence_wait(since_start, cadence_minutes) if not building and oldest_waiting is not None else ""
+    if due:
+        return False, f"nothing holds the slot, but {due}"
     if not building and skipped_retry:
         return True, (f"the open run is a retry of nightly-next's head {head[:12]} and a newer commit waits; ignoring "
                       "the retry and promoting the newest buildable commit now")
@@ -340,6 +523,69 @@ def decide(now: dt.datetime, *, head: str, head_runs: list[dict], jobs_of,
                        "could get a pending run replaced. A build's finish ticks again and promotes the newest tip")
     return False, (f"{building}; nightly-next pushes share one concurrency group, so a promotion now would get "
                    "the run waiting on it cancelled. Its finish ticks again and promotes the newest tip")
+
+
+def split_jobs(jobs: list[dict]) -> bool:
+    """Whether a run builds with the split jobs (its nightly-next-one skipped): those share the workflow-level push
+    group, so a run beside it would only wait; the overlap rule keeps the old hold for it."""
+    one = next((job for job in jobs if job.get("name") == ONE_JOB), None)
+    return one is not None and one.get("status") == "completed" and one.get("conclusion") == "skipped"
+
+
+def repeat_builds(open_runs: list[dict], published) -> set:
+    """Ids of open loop runs that build a commit already in the feed, or one an older open loop run builds too (a
+    loop retry or a fill-idle candidate beside the first run of the same head). A retry after a failure has no older
+    open run of its head, so it is no repeat."""
+    seen, repeats = set(), set()
+    for run in sorted(open_runs, key=lambda r: (str(r.get("created_at") or ""), r.get("id") or 0)):
+        sha = (run.get("head_sha") or "").lower()
+        if sha in published or sha in seen:
+            repeats.add(run.get("id"))
+        seen.add(sha)
+    return repeats
+
+
+def _decide_overlap(now, open_runs, jobs_once, published, slots, since_start, cadence_minutes, head) -> tuple[bool, str]:
+    """The overlap rule (Leo, 2026-12-08: "OVERLAP NOW"), with two or more slots and a newer commit waiting: a newer
+    buildable commit starts its run while earlier ones still build. Only builds that have started count against the
+    slots (nightly-next-one running and not yet finishing). A run still in set-up, or whose nightly-next-one waits for
+    its signer, holds no slot: it has started nothing, and when the newer run takes the same signer's group GitHub may
+    replace that pending job, a queued older build superseded by a newer one (a started job is never cancelled:
+    cancel-in-progress stays false and nothing here cancels). A repeat build (repeat_builds) holds no slot either, so
+    a newer commit goes ahead of a second build of a head that is building or published. Spacing is OVERLAP_SPACING
+    at most, not the one-slot cadence, and no signer stagger."""
+    repeats = repeat_builds(open_runs, published)
+    building, waiting_runs, repeat_runs = [], 0, 0
+    for run in open_runs:
+        jobs = jobs_once(run)
+        if not watch.run_holds_group(run, jobs, now) or leaving_slot(jobs) or superseded_pending(run, jobs, published):
+            continue
+        if split_jobs(jobs):
+            return False, (f"nightly-next run {run.get('html_url', run.get('id'))} builds with the split jobs, which "
+                           "share one push group; a promotion now would only wait behind it")
+        if run.get("id") in repeats:
+            repeat_runs += 1
+            continue
+        one = slot_job(jobs)
+        if one is None or one.get("status") != "in_progress":
+            waiting_runs += 1
+            continue
+        if one.get("name") == ONE_JOB and finishing(jobs):
+            continue
+        building.append(run)
+    spacing = min(cadence_minutes, OVERLAP_SPACING_MINUTES) if cadence_minutes else 0
+    note = "".join([f", {waiting_runs} not started" if waiting_runs else "",
+                    f", {repeat_runs} repeat build(s) yield" if repeat_runs else ""])
+    if len(building) >= slots:
+        newest = building[-1]
+        return False, (f"every one of {slots} slots is building (newest: nightly-next run "
+                       f"{newest.get('html_url', newest.get('id'))} of {(newest.get('head_sha') or head)[:12]}){note}; "
+                       "a build's end ticks again and promotes the newest tip")
+    due = cadence_wait(since_start, spacing)
+    if due:
+        return False, f"{len(building)} of {slots} nightly-next slots building{note}, and {due}"
+    return True, (f"{len(building)} of {slots} nightly-next slots building{note}; promoting the newest buildable "
+                  "commit now beside them (overlap)")
 
 
 def oldest_after(api, repo: str, head: str, tip: str):
@@ -434,30 +680,102 @@ class GhRefused(subprocess.CalledProcessError):
         return f"gh api {self.cmd[-1]} exited {self.returncode}: {self.stderr}"
 
 
-def gh_api(path: str, env=None, run=subprocess.run):
-    """One `gh api` GET with the job's token. Refused, it goes out once more on SPARE_READ_TOKEN (a read-only
-    App token with a budget of its own, the tick's), so a dry job token does not cost the tick its answer: ticks
-    45118875109 and 45119653528 (2026-11-23 05:39 and 05:44Z) could not list the running builds while both
-    builds' nightly-next-one had ended, and the promotion waited until 05:52. A refusal carries gh's own words."""
-    env = os.environ if env is None else env
+# GitHub's secondary limit (a 403 whose page links the Terms of Service) refuses every token for a while. Its docs
+# ask for at least a minute before a retry; the tick waits that once per run, so the serialized tick group is held
+# at most this long.
+SECONDARY_WAIT_SECONDS = 60.0
+SECONDARY_MARKERS = ("secondary rate limit", "terms of service", "abuse detection")
+_secondary_waited = False
+
+
+def secondary_limited(said: str) -> bool:
+    lowered = (said or "").lower()
+    return any(marker in lowered for marker in SECONDARY_MARKERS)
+
+
+def public_get(path: str):
+    """One unauthenticated GET of the public REST API. Its budget is the runner address's, apart from every
+    token's, so a refusal that dried the job's token and the spare one does not cost the tick its answer."""
+    import urllib.request
+    request = urllib.request.Request(f"https://api.github.com/{path}", headers={
+        "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28",
+        "User-Agent": "nightly-next-rolling-rule"})
+    with urllib.request.urlopen(request, timeout=20) as answer:  # noqa: S310 - a fixed https host
+        return json.loads(answer.read().decode("utf-8"))
+
+
+# A bound on each gh api read: a read that hangs is a refused read (and goes on to the next token and the
+# no-token read), never a tick that never decides.
+GH_API_SECONDS = 60
+
+
+def _read_on_tokens(path: str, env, run):
+    """(answer, None) from the first token that reads `path`, else (None, (exit code, gh's last words))."""
     tokens = [None, env["SPARE_READ_TOKEN"]] if env.get("SPARE_READ_TOKEN") else [None]
+    refused = (1, "")
     for index, token in enumerate(tokens):
         child = None if token is None else {**env, "GH_TOKEN": token}
-        done = run(["gh", "api", path], capture_output=True, text=True, env=child)
+        try:
+            done = run(["gh", "api", path], capture_output=True, text=True, env=child, timeout=GH_API_SECONDS)
+        except subprocess.TimeoutExpired:
+            done = subprocess.CompletedProcess(["gh", "api", path], 124, "", f"gh api took more than {GH_API_SECONDS} s")
         if done.returncode == 0:
             if index:
                 print(f"gh api {path.split('?')[0]}: the job's token was refused; read on the spare token")
-            return json.loads(done.stdout)
-        said = " ".join((done.stderr or "").split())[-300:]
+            return json.loads(done.stdout), None
+        refused = (done.returncode, " ".join((done.stderr or "").split())[-300:])
         if index + 1 < len(tokens):
-            print(f"gh api {path.split('?')[0]} was refused ({said}); reading it on the spare token")
-            continue
-        raise GhRefused(done.returncode, ["gh", "api", path], done.stdout, said)
+            print(f"gh api {path.split('?')[0]} was refused ({refused[1]}); reading it on the spare token")
+    return None, refused
+
+
+def gh_api(path: str, env=None, run=subprocess.run, anonymous=None, sleep=None):
+    """One `gh api` GET with the job's token. Refused, it goes out once more on SPARE_READ_TOKEN (a read-only
+    App token with a budget of its own, the tick's), so a dry job token does not cost the tick its answer: ticks
+    45118875109 and 45119653528 (2026-11-23 05:39 and 05:44Z) could not list the running builds while both
+    builds' nightly-next-one had ended, and the promotion waited until 05:52.
+
+    Refused there too, it goes out once with no token through `anonymous` (main passes public_get; the
+    repository is public), whose budget is the runner address's. When gh's last words are GitHub's secondary
+    limit, `sleep` (main passes time.sleep) waits SECONDARY_WAIT_SECONDS, once per process, and the reads go out
+    one more time. Ticks 45700034320 to 45706304238 (2026-11-25 18:12 to 21:43Z) all waited on "could not read
+    the running builds", a secondary-limit 403 on both tokens, and nightly-next sat at 4755643e for 3.5 h.
+    A refusal carries gh's own words."""
+    global _secondary_waited
+    env = os.environ if env is None else env
+    short = path.split('?')[0]
+    for _attempt in range(2):
+        answer, refused = _read_on_tokens(path, env, run)
+        if refused is None:
+            return answer
+        code, said = refused
+        if anonymous is not None:
+            try:
+                answer = anonymous(path)
+            except Exception as error:  # noqa: BLE001 - the refusal below names the tokens' words
+                print(f"gh api {short}: the tokens were refused ({said}); the read with no token failed too ({error!r})")
+            else:
+                print(f"gh api {short}: the tokens were refused ({said}); read with no token")
+                return answer
+        if sleep is None or _secondary_waited or not secondary_limited(said):
+            break
+        _secondary_waited = True
+        wait = float(env.get("ROLLING_SECONDARY_WAIT_SECONDS") or SECONDARY_WAIT_SECONDS)
+        print(f"gh api {short}: GitHub's secondary limit ({said}); waiting {wait:g} s once, then reading again")
+        sleep(wait)
+    raise GhRefused(code, ["gh", "api", path], "", said)
+
+
+def production_api(path: str):
+    """gh_api as the tick runs it: both tokens, then no token, then one secondary-limit wait."""
+    import time
+    return gh_api(path, anonymous=public_get, sleep=time.sleep)
 
 
 def evaluate(now: dt.datetime, repo: str, tip: str, api=gh_api,
              window_minutes: float = WINDOW_MINUTES, ls_remote=None, local_gap=None,
-             slots: int = SLOTS) -> tuple[bool, str]:
+             slots: int = SLOTS, cadence_minutes: float = CADENCE_MINUTES,
+             fast_pass=None, diverged=None) -> tuple[bool, str]:
     """Read the head with `ls_remote` (main passes git ls-remote) and then the API, the rest
     through the API (the job's token), and decide. The gap to the tip comes from `local_gap`
     (main passes git_oldest_after, the tick's checkout) when it can answer, else the compare API.
@@ -494,12 +812,39 @@ def evaluate(now: dt.datetime, repo: str, tip: str, api=gh_api,
             print(f"{error}; reading the gap to the tip through the compare API")
     if local == (None,):
         return False, f"nightly-next ({head[:12]}) already has the tip {tip[:12]}; nothing waits to be promoted"
+    # The fast pass: a safe fix waits a shorter even cadence; everything else below is unchanged.
+    cadence_minutes, prefix = _fast_cadence(head, tip, local, fast_pass, cadence_minutes)
+    go, reason = _evaluate_runs(now, repo, tip, head, local, api, window_minutes, slots, cadence_minutes, diverged)
+    return go, prefix + reason
+
+
+def _fast_cadence(head: str, tip: str, local, fast_pass, cadence_minutes: float) -> tuple[float, str]:
+    """The cadence for this gap, and a reason prefix when the fast pass shortens it. Only a gap this
+    checkout holds is classified (local is not None); anything else keeps the cadence."""
+    if fast_pass is None or local is None:
+        return cadence_minutes, ""
+    try:
+        verdict = fast_pass(head, tip)
+    except Exception as error:  # noqa: BLE001 - the fast pass only ever shortens a wait
+        print(f"fast pass: no: could not classify {head[:12]}..{tip[:12]} ({error!r})")
+        return cadence_minutes, ""
+    print(f"fast pass: {'yes' if verdict.fast else 'no'}: {verdict.reason}")
+    if not verdict.fast:
+        return cadence_minutes, ""
+    return min(cadence_minutes, fast_pass_rule.FAST_PASS_CADENCE_MINUTES), f"fast pass ({verdict.reason}); "
+
+
+def _evaluate_runs(now, repo, tip, head, local, api, window_minutes, slots, cadence_minutes,
+                   diverged=None) -> tuple[bool, str]:
+    """evaluate's reads of the running builds and its decision, once nightly-next's head is known."""
     try:
         base = f"repos/{repo}/actions/workflows/nightly.yml/runs?"
         # One listing of nightly-next's recent runs, kept to the push group's (pushes and the loop's
         # retry dispatches, watch.holds_push_group): its head's runs, and the newest start.
-        recent = [run for run in api(base + urllib.parse.urlencode(
-            {"branch": "nightly-next", "per_page": 50}))["workflow_runs"] if watch.holds_push_group(run)]
+        listed = api(base + urllib.parse.urlencode({"branch": "nightly-next", "per_page": 50}))["workflow_runs"]
+        recent = [run for run in listed if watch.holds_push_group(run)]
+        published = {(run.get("head_sha") or "").lower() for run in listed
+                     if run.get("status") == "completed" and run.get("conclusion") == "success"} - {""}
     except Exception as error:  # noqa: BLE001
         why = (f"could not read the running builds ({error!r}); a nightly-next push run created in the last "
                f"{RUN_LOOKBACK.total_seconds() / 3600:g} h can't be ruled out, and a promotion while one waits at the push "
@@ -522,13 +867,18 @@ def evaluate(now: dt.datetime, repo: str, tip: str, api=gh_api,
 
         return decide(now, head=head, head_runs=head_runs, jobs_of=jobs_of, promotions=promotions,
                       oldest_waiting=gap(), window_minutes=window_minutes,
-                      starts=recent, slots=slots)
+                      starts=recent, slots=slots, cadence_minutes=cadence_minutes, published=published,
+                      diverged=diverged)
     except Exception as error:  # noqa: BLE001
         if since_start is not None and since_start < window_minutes:
             print(f"::warning title=nightly-next rolling rule::could not read the running builds ({error!r}); "
                   f"a build started {since_start:.0f} min ago, so waiting")
             return False, (f"could not read the running builds ({error!r}); the newest build started "
                            f"{since_start:.0f} of {window_minutes:g} min ago, so waiting")
+        due = cadence_wait(since_start, cadence_minutes)
+        if due:
+            print(f"::warning title=nightly-next rolling rule::could not read the running builds ({error!r}); {due}")
+            return False, f"could not read the running builds ({error!r}); {due}"
         live = may_wait_at_slot(now, recent)
         if live:
             why = (f"could not read the running builds ({error!r}); {live}, and a promotion now would get it "
@@ -544,17 +894,27 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--repo", required=True)
     parser.add_argument("--tip", required=True, help="the feat-cmux-next commit the tick checked out")
     parser.add_argument("--window-minutes", type=float, default=WINDOW_MINUTES)
+    parser.add_argument("--cadence-minutes", type=float,
+                        default=float(os.environ.get("NIGHTLY_NEXT_CADENCE_MINUTES") or CADENCE_MINUTES),
+                        help="minimum minutes between build starts (default $NIGHTLY_NEXT_CADENCE_MINUTES, else 20; 0 is off)")
     parser.add_argument("--slots", default=os.environ.get("NIGHTLY_NEXT_SLOTS", ""),
-                        help="signer slots (1 or 2; default $NIGHTLY_NEXT_SLOTS, else 1)")
+                        help="signer slots (1 to 4; default $NIGHTLY_NEXT_SLOTS, else 1)")
+    parser.add_argument("--now", default="", help="the clock the rule decides at, ISO 8601 (default the real one)")
     args = parser.parse_args(argv)
     slots = slots_from(args.slots)
-    go, reason = evaluate(dt.datetime.now(dt.timezone.utc), args.repo, args.tip, window_minutes=args.window_minutes,
-                          ls_remote=watch.ls_remote_sha, local_gap=git_oldest_after, slots=slots)
+    now = (dt.datetime.fromisoformat(args.now.replace("Z", "+00:00")) if args.now
+           else dt.datetime.now(dt.timezone.utc))
+    go, reason = evaluate(now, args.repo, args.tip, api=production_api,
+                          window_minutes=args.window_minutes,
+                          ls_remote=watch.ls_remote_sha, local_gap=git_oldest_after, slots=slots,
+                          cadence_minutes=args.cadence_minutes, fast_pass=fast_pass_rule.evaluate,
+                          diverged=git_diverged)
     print(f"rolling rule: {'promote' if go else 'wait'}: {reason}")
     output = os.environ.get("GITHUB_OUTPUT")
     if output:
+        fast = "true" if reason.startswith("fast pass (") else "false"
         with open(output, "a", encoding="utf-8") as handle:
-            handle.write(f"go={'true' if go else 'false'}\nreason={reason}\n")
+            handle.write(f"go={'true' if go else 'false'}\nfast_pass={fast}\nreason={reason}\n")
     return 0
 
 

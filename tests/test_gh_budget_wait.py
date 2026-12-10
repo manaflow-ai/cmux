@@ -74,6 +74,8 @@ class Harness:
             "GITHUB_PATH": str(self.github_path),
             "FAKE_STATE": str(self.state),
             "GH_BUDGET_WAIT_MAX_SECONDS": "2",
+            "GH_BUDGET_WAIT_SPREAD_SECONDS": "0",
+            "GH_TOKEN_PACE_PY": str(base / "no-pace.py"),
             **env,
         }
         installed = subprocess.run(["bash", str(SCRIPT), "--install"], env=self.env,
@@ -164,6 +166,19 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(log.count("refused:"), 1)  # once per job
         self.assertIn("::notice title=GitHub API refusal::", result.stderr)
 
+    def test_every_rate_refusal_writes_one_counted_line(self) -> None:
+        # 2026-11-29: refused calls an hour were only inferred; one gh-refused line per refused try counts them.
+        h = self.harness(refusals=2, GH_BUDGET_WAIT_MAX_SECONDS="3", GH_TOKEN="ghs_example",
+                         GITHUB_WORKFLOW="Risk tier", GITHUB_JOB="label",
+                         FAKE_ERROR="gh: You have exceeded a secondary rate limit (HTTP 403)")
+        result = h.gh("api", "repos/o/r/pulls/1/files")  # refused twice; the job's 3 s of waiting is spent by then
+        lines = [line.split("\t") for line in result.stderr.splitlines() if line.startswith("gh-refused\t")]
+        self.assertEqual(len(lines), 2, result.stderr)
+        self.assertEqual([f[2:6] for f in lines], [["Risk tier", "label", "403", "secondary"]] * 2)
+        self.assertTrue(lines[0][6].startswith("gh api repos/o/r/pulls/1/files [gh tok="), lines[0])
+        self.assertNotIn("ghs_example", result.stderr)
+        self.assertEqual(len((h.runner_temp / "gh-budget-wait" / "refused.log").read_text().splitlines()), 2)
+
     def test_a_429_counts(self) -> None:
         h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="1", FAKE_ERROR="HTTP 429: Too Many Requests")
         result = h.gh("api", "x")
@@ -177,8 +192,43 @@ class WrapperTests(unittest.TestCase):
         result = h.gh("api", "repos/o/r/releases/tags/v9")
         self.assertEqual(result.returncode, 4)
         self.assertIn("HTTP 404", result.stderr)
-        self.assertEqual(h.calls(), ["call api repos/o/r/releases/tags/v9"])
+        # One free /rate_limit read checks the budget is not exhausted; the call is not tried again.
+        self.assertEqual(h.calls(), ["call api repos/o/r/releases/tags/v9", "rate_limit"])
         self.assertEqual(h.waited(), 0)
+
+    def test_a_refusal_reported_as_another_error_waits_for_the_reset(self) -> None:
+        # gh release view runs a REST and a GraphQL lookup and, when both fail, says "release not
+        # found": a rate-limited REST lookup failed Storage maintenance at once (run 46240257631).
+        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="900", RESET_IN="100",
+                         FAKE_ERROR="release not found")
+        fake_sleep = Path(h.env["PATH"].split(":")[0]) / "sleep"
+        fake_sleep.write_text('#!/bin/bash\necho "$1" >> "$FAKE_STATE/slept"\n')
+        fake_sleep.chmod(0o755)
+        result = h.gh("release", "view", "nightly")
+        self.assertEqual(result.returncode, 0, result)
+        self.assertEqual(result.stdout, "ok release view nightly\n")
+        self.assertEqual(h.calls().count("call release view nightly"), 2)
+        slept = int((h.state / "slept").read_text())
+        self.assertTrue(100 <= slept <= 106, slept)
+
+    def test_a_masked_refusal_past_the_cap_fails_naming_the_budget(self) -> None:
+        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="900", RESET_IN="3000",
+                         FAKE_ERROR="release not found")
+        result = h.gh("release", "view", "nightly")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(h.calls().count("call release view nightly"), 1)
+        self.assertIn("release not found", result.stderr)
+        self.assertIn("failed while the API budget was exhausted", result.stderr)
+        self.assertIn("past this job's 900s left to wait", result.stderr)
+        self.assertIn("::error title=GitHub API::", result.stderr)
+
+    def test_a_missing_release_with_budget_left_fails_at_once(self) -> None:
+        h = self.harness(FAKE_FAIL="release not found")
+        result = h.gh("release", "view", "nightly")
+        self.assertEqual(result.returncode, 4)
+        self.assertEqual(h.calls().count("call release view nightly"), 1)
+        self.assertEqual(h.waited(), 0)
+        self.assertNotIn("::error", result.stderr)
 
     def test_the_job_total_bounds_every_wait(self) -> None:
         h = self.harness(refusals=5, GH_BUDGET_WAIT_MAX_SECONDS="1")
@@ -287,6 +337,33 @@ class WrapperTests(unittest.TestCase):
         self.assertIn("past this job's 900s left to wait", result.stderr)
         self.assertIn("::error title=GitHub API::", result.stderr)
 
+    def test_a_reset_past_the_jobs_end_fails_at_once_naming_the_reset(self) -> None:
+        # JOB_END_EPOCH (the job's timeout-minutes): a reset the runner would cancel the job before is
+        # not slept toward (cmux#66762, #67021, #67174 ended cancelled with no verdict that way).
+        import time as _time
+        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="3600", RESET_IN="1200",
+                         JOB_END_EPOCH=str(int(_time.time()) + 600))
+        fake_sleep = Path(h.env["PATH"].split(":")[0]) / "sleep"
+        fake_sleep.write_text('#!/bin/bash\necho "$1" >> "$FAKE_STATE/slept"\n')
+        fake_sleep.chmod(0o755)
+        result = h.gh("api", "repos/o/r/contents/x")
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse((h.state / "slept").exists())
+        self.assertEqual(h.waited(), 0)
+        self.assertIn("rate-limited until", result.stderr)
+        self.assertIn("JOB_END_EPOCH=", result.stderr)
+        self.assertIn("::error title=GitHub API::", result.stderr)
+
+    def test_a_reset_before_the_jobs_end_is_waited_for(self) -> None:
+        import time as _time
+        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="3600", RESET_IN="100",
+                         JOB_END_EPOCH=str(int(_time.time()) + 600))
+        fake_sleep = Path(h.env["PATH"].split(":")[0]) / "sleep"
+        fake_sleep.write_text('#!/bin/bash\necho "$1" >> "$FAKE_STATE/slept"\n')
+        fake_sleep.chmod(0o755)
+        self.assertEqual(h.gh("api", "x").returncode, 0)
+        self.assertTrue((h.state / "slept").exists())
+
     def test_a_reset_within_the_cap_is_waited_for(self) -> None:
         h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="900", RESET_IN="100")
         fake_sleep = Path(h.env["PATH"].split(":")[0]) / "sleep"
@@ -296,6 +373,23 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result)
         slept = int((h.state / "slept").read_text())
         self.assertTrue(100 <= slept <= 106, slept)
+
+    def test_waiters_released_at_one_reset_wake_spread_then_ask_the_pace(self) -> None:
+        # 2026-11-29: the hour from 03:55:26Z spent 2,659 calls in 5 minutes (run 46219794657).
+        h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="900", RESET_IN="100",
+                         GH_BUDGET_WAIT_SPREAD_SECONDS="300")
+        fake_pace = h.runner_temp / "pace.py"
+        fake_pace.write_text("import sys\nprint('job-token-pace: gh-budget-wait at=1 used=9 allowed=8 ahead=1 waited=7')\n")
+        h.env["GH_TOKEN_PACE_PY"] = str(fake_pace)
+        fake_sleep = Path(h.env["PATH"].split(":")[0]) / "sleep"
+        fake_sleep.write_text('#!/bin/bash\necho "$1" >> "$FAKE_STATE/slept"\n')
+        fake_sleep.chmod(0o755)
+        result = h.gh("api", "x")
+        self.assertEqual(result.returncode, 0, result)
+        slept = int((h.state / "slept").read_text().split()[0])
+        self.assertTrue(105 <= slept <= 405, slept)
+        self.assertIn("job-token-pace: gh-budget-wait", result.stderr)
+        self.assertEqual(h.waited(), slept + 7)
 
     def test_a_loud_failure_with_merged_streams_goes_to_the_summary(self) -> None:
         # billing-nightly.yml's storekit step reads `$(gh api ... 2>&1)`: no annotation in its data.
@@ -315,8 +409,10 @@ class WrapperTests(unittest.TestCase):
         github_env = h.runner_temp / "github_env"
         h.env["GITHUB_ENV"] = str(github_env)
         subprocess.run(["bash", str(SCRIPT), "--install"], env=h.env, capture_output=True, text=True, check=True)
-        line = github_env.read_text().strip()
+        line, pace = github_env.read_text().strip().splitlines()
         self.assertEqual(line, f"GH_BUDGET_WAIT_JS={h.runner_temp}/gh-budget-wait/gh_budget_wait.cjs")
+        self.assertEqual(pace, f"GH_TOKEN_PACE_PY={h.runner_temp}/gh-budget-wait/github_token_pace.py")
+        self.assertTrue(Path(pace.split("=", 1)[1]).is_file())
         self.assertEqual(Path(line.split("=", 1)[1]).read_text(), JS.read_text())
 
     def test_install_without_gh_is_a_warning(self) -> None:
@@ -349,13 +445,18 @@ class TickTests(unittest.TestCase):
         tooling = steps[names.index("Checkout the gh rate-limit wait")]
         self.assertEqual(tooling["with"]["ref"], "${{ github.sha }}")
         self.assertEqual(tooling["with"]["path"], ".tick-tooling")
-        self.assertIn("scripts/ci/gh_budget_wait.sh", tooling["with"]["sparse-checkout"].split())
+        self.assertNotIn("sparse-checkout", tooling["with"])  # the whole tooling tree, no promisor fetch
         install = names.index("Wait through GitHub API rate limits in this job's gh calls")
         self.assertEqual(steps[install]["run"].strip(), "bash .tick-tooling/scripts/ci/gh_budget_wait.sh --install")
         for i, step in enumerate(steps):
             if "GH_TOKEN" in step.get("env", {}):
                 self.assertGreater(i, install, step.get("name"))
-        self.assertGreaterEqual(int(job["timeout-minutes"]), 15 + 60)
+        # The request step's waits are capped below its own bound, and the job outlasts that
+        # bound plus the rest of the tick (15 minutes): a tick holds the one tick group for
+        # minutes, not the hour of waits it once could (2026-11-26, the feed stood 3 hours).
+        request = steps[names.index("Request nightly-next promotion on main")]
+        self.assertLessEqual(int(request["env"]["GH_BUDGET_WAIT_MAX_SECONDS"]), int(request["timeout-minutes"]) * 60 // 2)
+        self.assertGreaterEqual(int(job["timeout-minutes"]), 15 + int(request["timeout-minutes"]))
 
 
 class AutoResumeTests(unittest.TestCase):
@@ -366,13 +467,29 @@ class AutoResumeTests(unittest.TestCase):
         doc = yaml.safe_load(AUTO_RESUME.read_text(encoding="utf-8"))
         for name in ("publish", "republish-deltas"):
             job = doc["jobs"][name]
-            self.assertEqual(job["env"]["CMUX_RELEASE_RATE_LIMIT_SECONDS"], "1800", name)
+            # A whole core window: a 1800 s cap gave up 40 s before the reset (11-25, run 45690985851).
+            self.assertEqual(job["env"]["CMUX_RELEASE_RATE_LIMIT_SECONDS"], "3600", name)
             steps = job["steps"]
             runs = [step.get("run", "") for step in steps]
             install = runs.index("bash scripts/ci/gh_budget_wait.sh --install")
-            self.assertTrue(steps[install - 1].get("uses", "").startswith("actions/checkout@"), name)
+            # The release App wrapper goes on PATH first (the budget wait wraps it), right after the
+            # App token is minted, right after the checkout that brings both scripts.
+            self.assertEqual(runs[install - 1], "bash scripts/ci/gh_app_token.sh --install", name)
+            app_env = steps[install - 1]["env"]
+            self.assertEqual(app_env["GH_APP_TOKEN"], "${{ steps.gh-app-token.outputs.token }}", name)
+            self.assertEqual(app_env["GH_FALLBACK_TOKEN"], "${{ github.token }}", name)
+            mint = steps[install - 2]
+            self.assertEqual(mint.get("id"), "gh-app-token", name)
+            self.assertTrue(mint.get("uses", "").startswith("actions/create-github-app-token@"), name)
+            self.assertTrue(mint.get("continue-on-error"), name)  # a failed mint falls back to github.token
+            self.assertTrue(steps[install - 3].get("uses", "").startswith("actions/checkout@"), name)
             publisher = next(i for i, run in enumerate(runs) if "publish-release-assets.py" in run)
             self.assertLess(install, publisher, name)
+            # Every publisher call spends the release App's quota first, not the shared github.token's.
+            for step in steps:
+                if "publish-release-assets.py" in step.get("run", ""):
+                    self.assertEqual(step["env"].get("GH_APP_TOKEN"), "${{ steps.gh-app-token.outputs.token }}",
+                                     f"{name}: {step.get('name')}")
             # No step timeout shorter than the publisher's 30 minutes plus the wrapper's hour.
             self.assertGreaterEqual(int(steps[publisher].get("timeout-minutes", 360)), 30, name)
             self.assertGreaterEqual(int(job.get("timeout-minutes", 360)), 120, name)

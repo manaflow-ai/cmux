@@ -558,7 +558,8 @@ def state_from(*, jobs: int, env: Mapping[str, str], fork: bool, runners: Sequen
     counts = {label: {"running": count(label, "running"), "queued": count(label, "queued"),
                       "reserved": count(label, "reserved_queued"),
                       "stalled": stalled(count(label, "queued"), count(label, "running"),
-                                         count(label, "oldest_queued_minutes"), age) or label in gone,
+                                         count(label, "oldest_queued_minutes"), age) or label in gone
+                                         or large_backed_up(label, count(label, "queued")),
                       "waited": count(label, "oldest_queued_minutes") + age if count(label, "queued") else 0.0}
               for label in BLACKSMITH}
     blacksmith = tuple(Pool(label, CAPACITY[label], **counts[label],
@@ -581,6 +582,19 @@ def snapshot_age(snapshot: Mapping[str, Any] | None) -> float:
     if generated.tzinfo is None:
         return 0.0
     return max(0.0, (dt.datetime.now(dt.timezone.utc) - generated).total_seconds() / 60)
+
+
+# One job queued on the 12vcpu label already means it has no idle host: it is served by one Blacksmith macOS host
+# (single-host-fallbacks.json), the capacity above is a count the picker assumes, not one the vendor grants.
+# 2026-11-29: compile admission 141274494514 (run 46239994547) waited 19.6 min there while a 6vcpu job of the same
+# run started in 49 s; on main, dispatch runs 46248694244 and 46247451453 queued there 56+ min (no start in 110 min).
+LARGE_BACKED_UP_QUEUED = 1
+
+
+def large_backed_up(label: str, queued: int) -> bool:
+    """Whether `label` is the 12vcpu one and has a queued job: no room for a new run, a last resort only (the pool is
+    routed around, never switched off: an all-backed-up snapshot still picks it, as for any stalled label)."""
+    return label == BLACKSMITH[0] and queued >= LARGE_BACKED_UP_QUEUED
 
 
 def blacksmith_stalled(queued: int, waited: float) -> bool:
@@ -789,7 +803,12 @@ def write_outputs(choice: Choice, jobs: int, path: str | None = None,
                 owned_jobs.append(lane)
     values.update(runner=choice.label, xcode_app=choice.xcode_app,
                   retry_runner=choice.retry_label if choice.owned and choice.retry_label else choice.label,
-                  shard_runner=choice.label,
+                  # ci-macos.yml's shards read pr_shard_runner before pr_gui_runner, so on a pool with a gui
+                  # label this stays empty: there the shards take the gui label, one runner per mini, and wait
+                  # in GitHub's queue for a mini whose gui token is free. On the pool label (60 slots, up to 11
+                  # runners a mini) main's run 45238525234 put shards 3, 6 and 7 on one mini together: shard 3
+                  # waited out take-gui's 1800 s behind shard 7, and none of its tests ran.
+                  shard_runner="" if gui else choice.label,
                   persistent="true" if choice.owned else "false", jobs=str(jobs),
                   placed=str(jobs if choice.owned else 0),
                   owned_jobs=f" {' '.join(owned_jobs)} " if owned_jobs else "",

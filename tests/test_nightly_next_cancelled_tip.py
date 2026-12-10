@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import stat
+import re
 import subprocess
 import sys
 import tempfile
@@ -23,6 +24,12 @@ TIP = "e22f93846f54d679fb95dea965" + "0" * 14
 # read fail. A check run's annotations are $NOTES (a JSON list); NOTES_FAIL makes that read fail. Re-runs (gh run rerun, POST .../jobs/N/rerun) are logged with the wrapper's retry setting.
 FAKE_GIT = f"""#!/bin/bash
 [ "$1" = ls-remote ] && printf '%s\\trefs/heads/nightly-next\\n' "{TIP}"
+"""
+# curl prints $MANIFEST (the tip's cmux-tui client manifest) or fails like a 404 when it is unset.
+FAKE_CURL = """#!/bin/bash
+echo "curl ${@: -1}" >> "$LOG"
+[ -n "${MANIFEST:-}" ] || exit 22
+printf '%s' "$MANIFEST"
 """
 FAKE_GH = """#!/bin/bash
 echo "$*" >> "$LOG"
@@ -56,6 +63,16 @@ PICKER = {"id": 901, "name": "pick-nightly-build-runner", "status": "completed",
           "runner_name": "gh", "labels": ["ubuntu-latest"], "started_at": "2026-10-27T10:00:30Z"}
 
 
+def waited(step="Bundle the cmux-tui client", name="nightly-next-one"):
+    return {"id": 9, "name": name, "status": "completed", "conclusion": "failure", "runner_name": "mac-1",
+            "labels": ["self-hosted"], "started_at": "2026-12-01T13:17:00Z",
+            "steps": [{"name": "Check out", "conclusion": "success"}, {"name": step, "conclusion": "failure"}]}
+
+
+def manifest(commit: str = TIP, sha256: str = "ab" * 32) -> str:
+    return json.dumps({"commit": commit, "binaries": {"cmux-tui-aarch64-apple-darwin": sha256}})
+
+
 def workflow(overwrite: bool = True) -> str:
     upload = {"uses": "actions/upload-artifact@v7", "with": {"name": "cmux-next-source-archive",
                                                             **({"overwrite": True} if overwrite else {})}}
@@ -73,7 +90,7 @@ class CancelledTip(unittest.TestCase):
         bin_dir = Path(tmp.name) / "bin"
         bin_dir.mkdir()
         # The script's python3 is this test's, which has PyYAML.
-        for name, body in (("git", FAKE_GIT), ("gh", FAKE_GH), ("python3", f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')):
+        for name, body in (("git", FAKE_GIT), ("gh", FAKE_GH), ("curl", FAKE_CURL), ("python3", f'#!/bin/bash\nexec "{sys.executable}" "$@"\n')):
             path = bin_dir / name
             path.write_text(body)
             path.chmod(path.stat().st_mode | stat.S_IEXEC)
@@ -204,6 +221,71 @@ class CancelledTip(unittest.TestCase):
                 self.assertEqual(calls[-2:], ["run rerun 40989498281 --failed -R o/r", "attempts=1"])
                 self.assertNotIn("failed to compile", result.stdout)
 
+    def test_a_tip_that_failed_waiting_for_a_client_published_since_is_re_run(self):
+        # Run 46654549333 (f0fd1fc7): the wait ran out, the artifacts re-run published 50 minutes later.
+        result, calls = self.run_script("46654549333 completed failure 1\n", NOW="completed failure 1",
+                                        JOBS=page(PICKER, waited()), MANIFEST=manifest())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"curl https://files.cmux.com/cmux-tui/{TIP}/manifest.json", calls)
+        self.assertEqual(calls[-2:], ["run rerun 46654549333 --failed -R o/r", "attempts=1"])
+        self.assertIn("the client is published now", result.stdout)
+        self.assertIn("ended failure (attempt 1); re-ran its failed and cancelled jobs", result.stdout)
+
+    def test_a_failed_tip_whose_client_is_not_published_is_re_run_on_the_fallback(self):
+        # RFD 0021 option 4: a tree miss takes the fallback in the re-run rather than leaving the tip unbuilt.
+        cases = {"no manifest": {}, "another commit's": {"MANIFEST": manifest(commit="0" * 40)},
+                 "no Mac client": {"MANIFEST": manifest(sha256="")}, "not JSON": {"MANIFEST": "<html>"}}
+        for case, env in cases.items():
+            with self.subTest(case):
+                result, calls = self.run_script("46654549333 completed failure 1\n", NOW="completed failure 1",
+                                                JOBS=page(PICKER, waited()), **env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(calls[-2:], ["run rerun 46654549333 --failed -R o/r", "attempts=1"])
+                self.assertIn("the re-run takes the tree-miss fallback", result.stdout)
+
+    def test_a_retry_that_yielded_does_not_hide_its_failed_push_sibling(self):
+        # 2026-12-09: retry 48414249604 yielded to push run 48409134344 and ended success; the push run then failed.
+        runs = "48414249604 completed success 1 workflow_dispatch\n48409134344 completed failure 1 push\n"
+        result, calls = self.run_script(runs, NOW="completed failure 1", JOBS=page(PICKER, waited()))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("event=push", calls[0])
+        self.assertEqual(calls[-2:], ["run rerun 48409134344 --failed -R o/r", "attempts=1"])
+
+    def test_a_building_loop_retry_of_the_tip_is_left_alone(self):
+        runs = "48422758720 in_progress - 1 workflow_dispatch\n48409134344 completed failure 1 push\n"
+        result, calls = self.run_script(runs, NOW="completed failure 1", JOBS=page(PICKER, waited()))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("is building", result.stdout)
+
+    def test_only_loop_retries_is_no_push_run(self):
+        result, calls = self.run_script("48414249604 completed success 1 workflow_dispatch\n")
+        self.assertEqual((result.returncode, len(calls)), (0, 1))
+        self.assertIn("no nightly run yet", result.stdout)
+
+    def test_a_tip_that_failed_elsewhere_is_left_alone(self):
+        # Only the client wait is retried: any other failed step, or jobs that cannot be read, builds nothing.
+        cases = {"another step": dict(JOBS=page(PICKER, waited(step="Sign the app"))), "no jobs": {},
+                 "unreadable jobs": dict(JOBS=page(PICKER, waited()), JOBS_FAIL="1")}
+        for case, env in cases.items():
+            with self.subTest(case):
+                result, calls = self.run_script("46654549333 completed failure 1\n", NOW="completed failure 1",
+                                                MANIFEST=manifest(), **env)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(any(call.startswith(("run rerun", "curl")) or "-X POST" in call for call in calls), calls)
+                self.assertIn("newest run 46654549333 ended failure", result.stdout)
+
+    def test_a_failed_tip_is_bounded_and_never_re_run_stale_or_compile_red(self):
+        result, calls = self.run_script("46654549333 completed failure 3\n", ATTEMPT="3", NOW="completed failure 3",
+                                        JOBS=page(PICKER, waited()), MANIFEST=manifest())
+        self.assertFalse(any(call.startswith("run rerun") for call in calls), calls)
+        self.assertIn("ended failure on attempt 3 of 3; not re-run again", result.stdout)
+        # A rescue or another tick re-ran it while this one read.
+        result, calls = self.run_script("46654549333 completed failure 1\n", NOW="in_progress - 2",
+                                        JOBS=page(PICKER, waited()), MANIFEST=manifest())
+        self.assertFalse(any(call.startswith("run rerun") for call in calls), calls)
+        self.assertIn("not re-run", result.stdout)
+
     def test_a_building_tip_is_left_alone(self):
         result, calls = self.run_script("41 in_progress - 2\n40340830337 completed cancelled 1\n")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -214,7 +296,9 @@ class CancelledTip(unittest.TestCase):
         for conclusion in ("success", "failure"):
             result, calls = self.run_script(f"40340830337 completed {conclusion} 1\n")
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(len(calls), 1, conclusion)
+            # A failed run's jobs are read (did it fail waiting for the client?); nothing is ever sent.
+            self.assertEqual(len(calls), 1 if conclusion == "success" else 2, conclusion)
+            self.assertFalse(any(call.startswith(("run rerun", "curl")) or "-X POST" in call for call in calls), calls)
 
     def test_attempts_are_bounded(self):
         result, calls = self.run_script("40340830337 completed cancelled 3\n")
@@ -233,12 +317,11 @@ class CancelledTip(unittest.TestCase):
         steps = job["steps"]
         tooling = next(step for step in steps if step.get("with", {}).get("path") == ".tick-tooling")
         self.assertEqual(tooling["with"]["ref"], "${{ github.sha }}")
-        sparse = tooling["with"]["sparse-checkout"].split()
-        self.assertIn("scripts/ci/nightly_next_cancelled_tip.sh", sparse)
-        # nightly_repick.py and every scripts/ci module it imports.
-        for name in ("nightly_repick.py", "nightly_compile_red.py", "owned_pool_rescue.py", "owned_pool_sources.py", "pr_runner_pool.py",
-                     "simple_pool_picker.py", "ui_tests_dispatch.py"):
-            self.assertIn(f"scripts/ci/{name}", sparse)
+        # The whole tree at depth 1: a sparse checkout is a blob:none promisor clone whose lazy
+        # blob fetch stalled a tick's checkout on 2026-11-26 ("could not fetch ... from promisor remote").
+        self.assertNotIn("sparse-checkout", tooling["with"])
+        self.assertNotIn("filter", tooling["with"])
+        self.assertEqual(tooling["with"]["fetch-depth"], 1)
         names = [step.get("name") for step in steps]
         check = steps[names.index("Re-run a cancelled nightly-next tip")]
         self.assertTrue(check["continue-on-error"])
@@ -253,28 +336,26 @@ class CancelledTip(unittest.TestCase):
         request = [step.get("name") for step in yaml.safe_load(TICK.read_text())["jobs"]["request"]["steps"]]
         self.assertNotIn("Re-run a cancelled nightly-next tip", request)
 
-    def test_every_tick_sparse_checkout_imports_with_only_its_listed_files(self):
-        # cmux#34233: delivery_workflows.py was missing, so nightly_compile_red.py and nightly_repick.py
-        # failed at import in CI, and the script's `|| red=""` / `|| picker=""` hid it.
-        jobs = yaml.safe_load(TICK.read_text())["jobs"]
-        lists = [(name, step["with"]["sparse-checkout"].split()) for name, job in jobs.items()
-                 for step in job.get("steps", []) if "sparse-checkout" in step.get("with", {})]
-        self.assertTrue(lists)
-        for name, files in lists:
-            with self.subTest(job=name), tempfile.TemporaryDirectory() as tmp:
-                for path in files:
-                    target = Path(tmp) / path
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes((ROOT / path).read_bytes())
-                for path in files:
-                    if not path.endswith(".py"):
-                        continue
-                    module = Path(path).stem
-                    result = subprocess.run(
-                        [sys.executable, "-I", "-c",
-                         f"import sys; sys.path.insert(0, {str(Path(tmp) / 'scripts' / 'ci')!r}); import {module}"],
-                        capture_output=True, text=True, timeout=60, cwd=tmp)
-                    self.assertEqual(result.returncode, 0, f"{name}: {path}: {result.stderr[-400:]}")
+    def test_every_tick_tooling_script_imports_from_the_whole_tooling_tree(self):
+        # cmux#34233: delivery_workflows.py was missing from a sparse list, so nightly_compile_red.py
+        # and nightly_repick.py failed at import in CI, and the script's `|| red=""` / `|| picker=""`
+        # hid it. The tooling checkouts carry the whole tree now (a sparse one is a promisor clone
+        # whose lazy fetch stalled a tick on 2026-11-26), so no list can miss a module; every script
+        # a tick step runs from .tick-tooling still has to import with only scripts/ci on its path.
+        text = TICK.read_text()
+        jobs = yaml.safe_load(text)["jobs"]
+        sparse = [name for name, job in jobs.items()
+                  for step in job.get("steps", []) if "sparse-checkout" in step.get("with", {})]
+        self.assertEqual(sparse, [])
+        modules = sorted(set(re.findall(r"\.tick-tooling/scripts/ci/(\w+)\.py", text)))
+        self.assertIn("nightly_next_stuck_run", modules)
+        for module in modules:
+            with self.subTest(module=module):
+                result = subprocess.run(
+                    [sys.executable, "-I", "-c",
+                     f"import sys; sys.path.insert(0, {str(ROOT / 'scripts' / 'ci')!r}); import {module}"],
+                    capture_output=True, text=True, timeout=60, cwd=ROOT)
+                self.assertEqual(result.returncode, 0, f"{module}: {result.stderr[-400:]}")
 
 if __name__ == "__main__":
     unittest.main()

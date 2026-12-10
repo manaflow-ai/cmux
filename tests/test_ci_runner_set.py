@@ -13,9 +13,9 @@ matrix value. A label picked by a condition (`vars.CI_CLOUD_OVERFLOW_SAVED && 'a
 passed in as a dispatch input is still a label written down: on 2026-10-30 Fast checks named
 `blacksmith-32vcpu-ubuntu-2404` that way and only a re-dispatch could move it.
 
-PINNED lists the jobs that still fail the rule on main, each with why it moves in its own PR (most
-are signing jobs, which must name an ephemeral label literally). It only shrinks: a job not in it
-fails, and an entry whose job no longer fails (or no longer exists) fails too, so it is removed.
+PINNED lists jobs with a documented reason to use a literal label. Signing jobs that require an
+ephemeral label keep an explicit pin. Stale entries fail the test and must be removed as jobs move
+to a pool.
 """
 
 from __future__ import annotations
@@ -38,32 +38,96 @@ LIVE = re.compile(r"^(?:vars|needs|matrix)\.|^fromJSON\(.*\b(?:vars|needs|matrix
 INPUT = re.compile(r"^inputs\.[A-Za-z0-9_-]+$")
 # The persistent Linux pool's label (cmux-linux): a runner group, not one size, so naming it
 # literally is reading the pool. Only this exact label; any other literal still fails.
-POOL_LABELS = frozenset({"'cmux-linux'"})
-POOL_READ = re.compile(r"fromJSON\(\s*vars\.RUNNER_POOLS\s*\)\.([A-Za-z0-9_]+)")
+# cmux-lane-host-linux is the owned lane-host pool, also a runner group (#70563 moved ci-guards' light jobs to it).
+# cmux-lane-host-rollup is its one-idle-slot reserve for needs-only rollup jobs (ci-status, macos-status; cmux-infra
+# lane_host_runners.py ROLLUP_LABEL). Leo, 2026-12-05: "never accept these waits at face value": ci-status waited an hour
+# behind the heavy jobs on the pool they share.
+POOL_LABELS = frozenset({"'cmux-linux'", "'cmux-lane-host-linux'", "'cmux-lane-host-rollup'"})
+# fromJSON(vars.RUNNER_POOLS).pool, or a cmux-need-* trait label read by name: fromJSON(vars.RUNNER_POOLS || '{}')['cmux-need-4c'].
+# `_dead`, `_updated` and the other underscore keys are the writer's records, not pools.
+POOL_READ = re.compile(r"fromJSON\(\s*vars\.RUNNER_POOLS\s*(?:\|\|\s*'\{\}'\s*)?\)(?:\.([A-Za-z0-9][A-Za-z0-9_]*)|\['(cmux-need-[a-z0-9-]+)'\])")
 
 # workflow file -> (why it is not on a pool yet, its jobs that still name only literals)
 PINNED: dict[str, tuple[str, set[str]]] = {
+    'rfd0135-gates.yml': ('one acpmux lib rustc outgrows a shared Linux slot, so each gate takes the one-job high-memory VM label (owned-pool-unfit, #73949; linux-pickers-gone)',
+     {'gates'}),
+    'classic-pr-build.yml': ('the build-fleet gateway written out as its unified label, mac-gateway (frozen-label, cmux#54437; linux-pickers-gone)',
+     {'app-compile-fleet'}),
+    'fleet-compile-check.yml': ('the build-fleet gateway written out as its unified label, mac-gateway (frozen-label, cmux#54437; linux-pickers-gone)',
+     {'compile-check'}),
+    'rfd0135-gates.yml': ('one acpmux rustc outgrows a shared Linux slot even at CARGO_BUILD_JOBS=1 (owned-pool-unfit, #73949): each gate takes a one-job high-memory VM',
+     {'gates'}),
+    'cla.yml': ('pull_request_target CLA jobs on the required gates\' one-job JIT label: the validator pins these bytes, so no variable may move the runner (linux-pickers-gone)',
+     {'CLAAssistant'}),
+    'cla-policy-guard.yml': ('pull_request_target CLA jobs on the required gates\' one-job JIT label: the validator pins these bytes, so no variable may move the runner (linux-pickers-gone)',
+     {'validate'}),
+    'cdn-bills-read.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'read'}),
+    'cloud-probe-team-grant.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'grant'}),
+    'phone-sim-rig-grant.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'grant'}),
+    'cmux-next-chromium-currency.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'start'}),
+    'cmux-next-chromium-staleness.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'start'}),
+    'cmux-next-pair-e2e-reconnect-nightly.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'reconnect'}),
+    'cmux-next-ios-verify-auto.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'resume'}),
+    'machine-join-e2e.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'share'}),
+    'pr-media-privacy.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'scan'}),
+    'base-red-fix-approve.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'approve'}),
+    'red-autofix.yml': ('secret-bearing jobs on the one-job secret or repair JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'fix', 'land-fix', 'land-revert', 'open-fix', 'revert', 'tell-culprit', 'triage'}),
+    'ci.yml': ('credentialed PR-gate and repair jobs on the warm Blacksmith 4 vCPU literal: secret jobs may not read a variable-movable runner, and a one-job JIT VM would add 1-2 min to every PR gate (test_ci_secret_jobs_secret_jit PR_GATE_JOBS; linux-pickers-gone)',
+     {'changes'}),
+    'ci-macos.yml': ('credentialed PR-gate and repair jobs on the warm Blacksmith 4 vCPU literal: secret jobs may not read a variable-movable runner, and a one-job JIT VM would add 1-2 min to every PR gate (test_ci_secret_jobs_secret_jit PR_GATE_JOBS; linux-pickers-gone)',
+     {'admission-placement', 'late-placement'}),
+    'cmux-next-post-merge-dispatch.yml': ('repair jobs on the one-job repair JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'tick'}),
+    'cmux-next-tip-swift-suite-dispatch.yml': ('tip suite dispatcher holds the cmux-bot App key: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'dispatch'}),
+    'cmux-tui-channel-heal.yml': ('repair jobs on the one-job repair JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'heal'}),
+    'ci-main-full-suite.yml': ('trusted nightly jobs on the one-job nightly JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'dispatch'}),
+    'cmux-next-ios-kit.yml': ('trusted nightly jobs on the one-job nightly JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'start'}),
+    'first-user-journey-ios.yml': ('trusted nightly jobs on the one-job nightly JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'start'}),
+    'ios-reliability-matrix.yml': ('trusted nightly jobs on the one-job nightly JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'start'}),
+    'nightly-next-canary.yml': ('trusted nightly jobs on the one-job nightly JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'failed'}),
+    'nightly-next-health.yml': ('trusted nightly jobs on the one-job nightly JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'start'}),
+    'nightly-next-launch-smoke.yml': ('trusted nightly jobs on the one-job nightly JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'crashed'}),
+    'stable-next.yml': ('trusted nightly jobs on the one-job nightly JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'tick'}),
     'fast-checks.yml': ('the admission picker is a light read-only job on Blacksmith 2 vCPU; checks use its live fleet output',
      {'admit'}),
-    'web-complexity-trusted.yml': ('reads untrusted pull request source: only the one-job cmux-gcp-pr-control-jit-x64, never a pool a variable can move',
+    'web-complexity-trusted.yml': ('reads untrusted pull request source: only the one-job cmux-need-gate-control, never a pool a variable can move',
      {'complexity'}),
     'auto-resume-nightly-notarization.yml': ('nightly signing and notarization: an ephemeral label the signing rule checks literally',
-     {'poll', 'wait-and-staple', 'poll-outer', 'staple-outer', 'poll-stapled', 'staple-stapled', 'verify-stapled', 'publish', 'generate-deltas', 'republish-deltas'}),
+     {'preflight', 'poll', 'wait-and-staple', 'poll-outer', 'staple-outer', 'poll-stapled', 'staple-stapled', 'verify-stapled', 'publish', 'generate-deltas', 'republish-deltas'}),
     'cmux-next-pr-autofix-push.yml': ('holds the PR autofix App key (contents write): the fork-routing App-key rule forbids a variable-movable runner',
      {'push'}),
-    'cloud-journey-prod.yml': ('holds the production journey environment secrets: the fork-routing secret rule forbids a variable-movable runner',
-     {'journey', 'preclaim'}),
+    'feature-flag-review-drift.yml': ('report holds App keys (spare issue tokens, cmux#55872): the fork-routing secret rule forbids a variable-movable runner',
+     {'report'}),
+    'ui-proof-stale-sweep.yml': ('posts cmux/ui-proof with the CI pool tokens (secrets): the fork-routing secret rule forbids a variable-movable runner',
+     {'sweep'}),
     'billing-nightly.yml': ('holds the App Store In-App Purchase key and health token: the fork-routing secret rule forbids a variable-movable runner',
-     {'apple-delivery', 'apple-api', 'apple-post-release', 'alert'}),
-    'cloud-claude-matrix.yml': ('holds the production journey environment secrets: the fork-routing secret rule forbids a variable-movable runner',
-     {'matrix'}),
-    'build-ghosttykit.yml': ('not yet on a pool; moves in its own PR',
-     {'build-ghosttykit'}),
-    'ci-queue-janitor.yml': ('the queue repair job must not depend on the pools it repairs: the one-job cmux-gcp-repair-jit-x64, '
-                             'or cmux-fleet-linux-x64 when CI_QUEUE_JANITOR_ON_FLEET=1 (check_queue_janitor_runs_off_the_pools_it_judges)',
+     {'alert', 'apple-api', 'apple-delivery', 'apple-post-release'}),
+    'ci-queue-janitor.yml': ('the queue repair job must not depend on the pools it repairs: the one-job cmux-need-secret-repair, '
+                             'or cmux-fleet-linux-x64 for a dispatch with on_fleet (check_queue_janitor_runs_off_the_pools_it_judges)',
      {'sweep'}),
     'ci-queue-janitor-watchdog.yml': ("watches the sweep's label from off it: cmux-fleet-linux-x64 while the sweep is on "
-                                      'cmux-gcp-repair-jit-x64, cmux-gcp-repair-jit-x64 when CI_QUEUE_JANITOR_ON_FLEET=1 (test_ci_janitor_watchdog_route)',
+                                      'cmux-need-secret-repair, and dispatches the fleet sweep when it is stale (test_ci_janitor_watchdog_route)',
      {'watch'}),
     'cmux-next-cua-helper-dev-sign.yml': ('DEV Computer Use helper signing: an ephemeral label the signing rule checks literally',
      {'sign'}),
@@ -79,40 +143,35 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'publish'}),
     'ios-appstore-upload.yml': ('App Store upload with signing keys',
      {'upload', 'set-testflight-notes', 'assign-internal'}),
-    'ios-app-review-readiness.yml': ('app-store-connect holds the App Store Connect API key (release environment), as ios-asc-ops.yml op does: the fork-routing secret rule forbids a variable-movable runner',
-     {'app-store-connect'}),
+    'ios-app-review-readiness.yml': ('app-store-connect and store-declarations hold the App Store Connect API key (release environment), as ios-asc-ops.yml op does, and review-gate mints the bot App token: the fork-routing secret rule forbids a variable-movable runner',
+     {'app-store-connect', 'store-declarations', 'review-gate'}),
+    'cloud-mvp-nightly-readback.yml': ('holds the production agent Stack sign-in pair: the fork-routing secret rule forbids a variable-movable runner',
+     {'readback'}),
+    'ios-asc-subscription-records.yml': ('holds the App Store Connect API key (release environment), as ios-asc-ops.yml op does: the fork-routing secret rule forbids a variable-movable runner',
+     {'records'}),
     'ios-asc-ops.yml': ('holds the App Store Connect API key (release environment): the fork-routing secret rule forbids a variable-movable runner',
      {'op'}),
-    'ios-e2e.yml': ('not yet on a pool; moves in its own PR',
-     {'mac-ios-e2e'}),
     'ios-screenshots.yml': ('App Store upload with signing keys',
      {'app-store-upload'}),
-    'ios-streamed-validate.yml': ('not yet on a pool; moves in its own PR',
-     {'validate'}),
-    'iroh-release-gate.yml': ('not yet on a pool; moves in its own PR',
-     {'simulator-e2e'}),
     'stable-next-rollback.yml': ('holds the stable feed R2 token: an ephemeral label the secret-runner rule (test_ci_fork_runner_routing) checks literally',
      {'rollback'}),
+    'cloud-mvp-nightly-readback.yml': ('signs the production agent Stack account in: an ephemeral Mac the paid-queue pin (PAID_ONLY_JOBS) checks literally',
+     {'readback'}),
     'nightly-next-rollback.yml': ('not yet on a pool; moves in its own PR',
      {'rollback'}),
     'nightly-next-rollback-drill.yml': ('publish and receipt hold the feed\'s R2 token: an ephemeral label the secret rule checks literally',
-     {'publish', 'receipt'}),
+     {'start', 'publish', 'receipt'}),
     'nightly-next-train.yml': ('not yet on a pool; moves in its own PR',
      {'drive'}),
     'nightly-next-verdict.yml': ('not yet on a pool; moves in its own PR',
      {'write'}),
-    'nightly-sign.yml': ('nightly signing admission: an ephemeral label the signing rule checks literally',
-     {'admit'}),
     'web-complexity-trusted.yml': ('reads untrusted pull_request_target source: hosted ubuntu-24.04 is the one ephemeral Linux label outside the persistent pool',
      {'complexity'}),
-    'nightly-tag-permission-probe.yml': ('not yet on a pool; moves in its own PR',
-     {'probe'}),
-    'nightly.yml': ('NEXT nightly: never moved mid-train here; its runner change is its own PR',
-     {'promote-nightly-next', 'await-release-surface-ack', 'promote-nightly-next-acked', 'refresh-compilation-cache', 'build-nightly-ghostty-cli-helper', 'pick-nightly-app-runner', 'pick-classic-prepare-runner', 'publish-nightly'}),
-    'pr-media-privacy.yml': ('not yet on a pool; moves in its own PR',
-     {'scan'}),
+    'nightly.yml': ('NEXT nightly: never moved mid-train here; its runner change is its own PR. decide-main holds the '
+                    'read App key: the fork-routing secret rule forbids a variable-movable runner',
+     {'promote-nightly-next', 'publish-nightly', 'promote-nightly-next-acked', 'decide-main'}),
     'rcodesign-parity-proof.yml': ('signing parity proof: an ephemeral label the signing rule checks literally',
-     {'prep', 'sign-codesign', 'sign-rcodesign', 'notarize-app', 'dmg', 'notarize-dmg', 'gatekeeper', 'gatekeeper-reference', 'sparkle'}),
+     {'notarize-dmg', 'notarize-app', 'sparkle', 'prep', 'sign-rcodesign', 'sign-codesign'}),
     'relay-publish-npm.yml': ('GitHub OIDC provenance: moves to fromJSON(vars.RUNNER_POOLS).provenance',
      {'publish'}),
     'release.yml': ('release signing: an ephemeral label the signing rule checks literally',
@@ -120,26 +179,131 @@ PINNED: dict[str, tuple[str, set[str]]] = {
     'repair-nightly-appcast-content-types.yml': ('not yet on a pool; moves in its own PR',
      {'repair'}),
     'repair-v0-64-25-helper-rpaths.yml': ('release repair that re-signs: an ephemeral label the signing rule checks literally',
-     {'verify-shipped', 'repair'}),
+     {'repair'}),
     'resume-nightly-notarization.yml': ('nightly signing and notarization: an ephemeral label the signing rule checks literally',
      {'resume', 'verify-stapled'}),
     'sdk-bootstrap-npm.yml': ('GitHub OIDC provenance: moves to fromJSON(vars.RUNNER_POOLS).provenance',
      {'publish'}),
     'sdk-bootstrap-pypi.yml': ('GitHub OIDC trusted publishing: moves to fromJSON(vars.RUNNER_POOLS).provenance',
      {'publish'}),
-    'sdk-release-cut.yml': ('GitHub OIDC provenance: moves to fromJSON(vars.RUNNER_POOLS).provenance',
-     {'publish-npm', 'verify-stable-provenance', 'publish-crate-sdk', 'publish-crate-sidebar', 'publish-python-wheel', 'publish-python-sdist'}),
-    'seed-swiftpm-manifests.yml': ('not yet on a pool; moves in its own PR',
-     {'seed'}),
-    'signing-keychain-macos.yml': ('signing keychain import: an ephemeral label the signing rule checks literally',
-     {'real-import'}),
-    'test-feed-reply-providers.yml': ('not yet on a pool; moves in its own PR',
-     {'verify'}),
+    'sdk-release-cut.yml': ('tag revalidation and creation use the one-job secret JIT label for the protected SDK release environment; '
+                            'GitHub OIDC provenance jobs move to fromJSON(vars.RUNNER_POOLS).provenance',
+     {'revalidate-tags', 'cut-tags', 'publish-npm', 'verify-stable-provenance', 'publish-crate-sdk', 'publish-crate-sidebar',
+      'publish-python-wheel', 'publish-python-sdist'}),
     'tui-publish-pypi.yml': ('GitHub OIDC trusted publishing: moves to fromJSON(vars.RUNNER_POOLS).provenance',
      {'publish'}),
     'tui-publish-npm.yml': ('GitHub OIDC provenance: moves to fromJSON(vars.RUNNER_POOLS).provenance',
      {'publish'}),
+    'ios-streamed-validate.yml': ('not yet on a pool; moves in its own PR',
+     {'validate'}),
+    'iroh-release-gate.yml': ('not yet on a pool; moves in its own PR',
+     {'simulator-e2e'}),
+    'nightly-sign.yml': ('nightly signing admission: an ephemeral label the signing rule checks literally',
+     {'admit'}),
 }
+
+
+# Jobs whose picker was written out as the label it resolved to (2026-11-24, Leo: "one label (`runs-on: cmux-linux`)
+# for every own-branch Linux job, with the pickers (...) deleted now, not after a soak"). Each is a credentialed
+# job (a write token, an App key, a secret), a reserved one-job JIT label's or a nightly pin, so it names that
+# ephemeral label literally, not cmux-linux or a variable (cmux#49325's convention). Merged into PINNED below.
+WRITTEN_OUT_WHY = ("its picker was written out as the ephemeral label it resolved to on 2026-11-24: a credentialed, "
+                   "reserved or nightly job (cmux#49325's convention)")
+WRITTEN_OUT: dict[str, set[str]] = {
+    'auto-triage.yml': {'backfill', 'triage'},
+    'backend-migrations.yml': {'apply-production', 'apply-staging', 'gate', 'plan'},
+    'ci-artifact-canary.yml': {'canary'},
+    'ci-cla-quota-rerun.yml': {'cla-quota-rerun'},
+    'ci-cloud-overflow-probe.yml': {'watch'},
+    'ci-compile-attribution.yml': {'analyze', 'fix', 'report'},
+    'ci-failure-attribution.yml': {'attribute'},
+    'ci-guard-attribution.yml': {'analyze', 'report'},
+    'ci-health-report.yml': {'report'},
+    'ci-hosted-backlog-rescue.yml': {'backlog'},
+    'ci-hosted-light-rescue.yml': {'rescue'},
+    'ci-hosted-queue-rescue.yml': {'rescue'},
+    'ci-main-full-suite.yml': {'report'},
+    'ci-manual-dispatch-guard.yml': {'guard'},
+    'ci-owned-pool-rescue.yml': {'rescue'},
+    'ci-shed-superseded-runs.yml': {'shed'},
+    'ci-stale-run-janitor.yml': {'janitor'},
+    'ci-token-budget-sampler.yml': {'sample'},
+    'ci-ui-tests.yml': {'dispatch'},
+    'classic-api-guard.yml': {'classic-api'},
+    'classic-deploy-guard.yml': {'guard'},
+    'cloud-capture-provision.yml': {'provision'},
+    'cloud-chat-proof-nightly-dispatch.yml': {'proof'},
+    'cloud-claude-matrix.yml': {'matrix'},
+    'cloud-composer-journey.yml': {'dispatch'},
+    'cloud-journey-prod.yml': {'journey', 'preclaim'},
+    'cloud-machine-rollout-step.yml': {'step'},
+    'cloud-vm-env-audit.yml': {'audit'},
+    'cloud-vm-image-contract.yml': {'promote'},
+    'cloud-vm-image-full-bake.yml': {'dispatch'},
+    'cloud-vm-image-reachability.yml': {'reachable'},
+    'cloud-vm-image-roll-tick-dispatch.yml': {'dispatch'},
+    'cloud-vm-migrate.yml': {'migrate-production', 'migrate-staging'},
+    'cloud-vm-smoke-sweep.yml': {'sweep'},
+    'cmux-browser.yml': {'host-tests'},
+    'cmux-next-cef-publish.yml': {'publish', 'resolve'},
+    'cmux-next-cua-driver-sdk-publish.yml': {'publish'},
+    'cmux-next-cua-helper-dev-sign.yml': {'pin-pr', 'publish', 'sdk'},
+    'cmux-next-cua-helper-publish.yml': {'publish'},
+    'cmux-next-dev-daily-dispatch.yml': {'dispatch'},
+    'cmux-next-dev-daily.yml': {'runner', 'tip'},
+    'cmux-next-perf-cron-dispatch.yml': {'dispatch'},
+    'cmux-next-remote-browser-host-publish.yml': {'cef', 'publish'},
+    'cmux-next-resource-budget-dispatch.yml': {'dispatch'},
+    'cmux-next-web-pieces.yml': {'switch'},
+    'cmux-tui-artifacts.yml': {'publish'},
+    'cmux-tui-release-delivery.yml': {'delivery'},
+    'contributor-welcome.yml': {'welcome'},
+    'cu-driver-eval-dispatch.yml': {'dispatch'},
+    'debug-labs-keys-dispatch.yml': {'dispatch'},
+    'docs-deploy-reusable.yml': {'deploy'},
+    'dogfood-artifact-publish.yml': {'capture-inputs', 'capture-report', 'publish'},
+    'executor-journey-nightly-dispatch.yml': {'journey'},
+    'feature-flag-review-drift.yml': {'report'},
+    'first-user-journey-web-dispatch.yml': {'dispatch'},
+    'fleet-artifact-cdn.yml': {'deploy'},
+    'ios-asc-subscription-records.yml': {'records'},
+    'ios-e2e.yml': {'backend'},
+    'iroh-release-gate.yml': {'runner'},
+    'iroh-v2.yml': {'deploy-development'},
+    'labels-sync.yml': {'apply'},
+    'language-boundaries.yml': {'language-boundaries'},
+    'merge-freeze.yml': {'check', 'expire'},
+    'merge-group-fail-fast.yml': {'watch'},
+    'merge-receipt.yml': {'receipt'},
+    'namespace-autofix.yml': {'autofix'},
+    'nightly-next-feed-watch.yml': {'watch'},
+    'nightly-next-tick.yml': {'request', 'unstick'},
+    'nightly-next-train.yml': {'pick-train-runner'},
+    'nightly-tag-permission-probe.yml': {'probe'},
+    'nightly.yml': {'await-release-surface-ack', 'decide', 'pick-classic-prepare-runner', 'pick-classic-sign-runner',
+                    'pick-nightly-app-runner', 'report-nightly-failure', 'resolve-nightly-cmux-tui-client'},
+    'pr-media.yml': {'plan', 'publish', 'tour'},
+    'pr-media-ready.yml': {'dispatch'},
+    'pr-status.yml': {'line'},
+    'presence.yml': {'deploy'},
+    'published-in.yml': {'published-in'},
+    'storage-maintenance.yml': {'r2-binaries', 'r2-cache', 'r2-census-binaries', 'r2-census-cef', 'r2-census-ci-cache'},
+    'required-checks-drift.yml': {'reconcile'},
+    'resolve-runners.yml': {'resolve'},
+    'risk-tier.yml': {'evidence'},
+    'screen-stream-eval-dispatch.yml': {'dispatch'},
+    'sdk-bootstrap-crates.yml': {'publish-sdk', 'publish-sidebar'},
+    'stale-agent-prs.yml': {'stale-agent-prs'},
+    'test-e2e.yml': {'runner'},
+    'test-ios.yml': {'ios-simulator-cache-seed', 'runner'},
+    'thunderdome-label.yml': {'backfill', 'label'},
+    'triage-radar.yml': {'refresh'},
+    'update-homebrew.yml': {'update-cask'},
+    'vercel-auth-health.yml': {'check'},
+    'vercel-staging-env-apply.yml': {'apply'},
+}
+for _path, _names in WRITTEN_OUT.items():
+    PINNED.setdefault(_path, (WRITTEN_OUT_WHY, set()))[1].update(_names)
 
 
 def split_top(expression: str, operator: str) -> list[str]:
@@ -250,7 +414,12 @@ class WorkflowTests(unittest.TestCase):
         runs_on = {(path, name): value for path, name, value in jobs()}[("fast-checks.yml", "checks")]
         self.assertIn("needs.admit.outputs.runner", runs_on)
         self.assertNotIn("RUNNER_POOLS", runs_on)
-        self.assertIn("blacksmith-8vcpu-ubuntu-2404", runs_on)
+        self.assertIn("cmux-linux", runs_on)
+
+    def test_sdk_tag_revalidation_uses_the_tag_cut_runner(self) -> None:
+        path = WORKFLOWS / "sdk-release-cut.yml"
+        sdk_jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
+        self.assertEqual(sdk_jobs["revalidate-tags"]["runs-on"], sdk_jobs["cut-tags"]["runs-on"])
 
     def test_no_job_names_only_literal_labels(self) -> None:
         pinned = {(path, job) for path, (_, names) in PINNED.items() for job in names}
@@ -264,13 +433,25 @@ class WorkflowTests(unittest.TestCase):
     def test_every_pool_read_names_a_declared_pool(self) -> None:
         pools = set(json.loads(RUNNERS.read_text(encoding="utf-8"))["pools"]) - {"$comment"}
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
-            for pool in POOL_READ.findall(path.read_text(encoding="utf-8")):
+            for pool in (dotted or named for dotted, named in POOL_READ.findall(path.read_text(encoding="utf-8"))):
                 with self.subTest(workflow=path.name, pool=pool):
                     self.assertIn(pool, pools)
 
     def test_every_pinned_entry_says_why(self) -> None:
         for path, (why, names) in PINNED.items():
             self.assertTrue(why.strip() and names, path)
+
+
+class RollupJobsRideTheRollupLabel(unittest.TestCase):
+    """A needs-only rollup never queues behind heavy jobs: ci-status and macos-status end on cmux-lane-host-rollup."""
+
+    def test_ci_status_and_macos_status(self):
+        root = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+        for fname, job in (("ci.yml", "ci-status"), ("ci-macos.yml", "macos-status")):
+            text = (root / fname).read_text()
+            body = text[text.index(f"\n  {job}:\n"):]
+            line = next(l for l in body.splitlines() if l.strip().startswith("runs-on:"))
+            self.assertTrue(line.rstrip().endswith("|| \x27cmux-lane-host-rollup\x27 }}"), (fname, job, line))
 
 
 if __name__ == "__main__":
