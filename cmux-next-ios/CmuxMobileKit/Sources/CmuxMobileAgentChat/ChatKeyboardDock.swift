@@ -1700,7 +1700,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// finger stay where they are drawn, and the picture of the rows left goes.
     private func endTopSwap() {
         topCoverLeaving = false
-        if let moving = scrollView.layer.presentation(), scrollView.layer.animation(forKey: Self.topSwapKey) != nil {
+        // The animation is asked for first: this runs at every drag start and jump, and the presentation
+        // layer is only worth making while a top swap is moving.
+        if scrollView.layer.animation(forKey: Self.topSwapKey) != nil, let moving = scrollView.layer.presentation() {
             let short = -moving.sublayerTransform.m42
             scrollView.layer.removeAnimation(forKey: Self.topSwapKey)
             if short > 0.5 {

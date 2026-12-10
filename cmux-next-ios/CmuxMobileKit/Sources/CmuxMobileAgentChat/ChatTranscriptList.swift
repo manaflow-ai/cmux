@@ -873,6 +873,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         guard store !== self.store else { return }
         topJump = nil
         firstPageAsked = false
+        swapsThisOpen = nil
         seekLands = false
         layout.room = (0, 0)
         self.store.hidden(by: self)
@@ -1062,8 +1063,15 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private var firstPageAsked = false
     static let firstPageDelay: Duration = .milliseconds(1500)
 
+    /// Whether the jump to top reads the first page ahead, asked once per open: this runs at every
+    /// layout the list lands, and the answer reads the process environment and the defaults.
+    private var swapsThisOpen: Bool?
+
     private func readFirstPageAheadOnce() {
-        guard ChatJumpTop.swaps, !firstPageAsked, steady != nil, source.pagesHistory, loaded, store.earlierOnMac else { return }
+        guard !firstPageAsked, steady != nil, source.pagesHistory, loaded, store.earlierOnMac else { return }
+        let swaps = swapsThisOpen ?? ChatJumpTop.swaps
+        swapsThisOpen = swaps
+        guard swaps else { return }
         #if DEBUG
         // The bench's jump before the first page is read: `CMUX_MOBILE_CHAT_BENCH_NO_FIRST_PAGE_AHEAD=1`.
         if ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_NO_FIRST_PAGE_AHEAD"] == "1" { return }
