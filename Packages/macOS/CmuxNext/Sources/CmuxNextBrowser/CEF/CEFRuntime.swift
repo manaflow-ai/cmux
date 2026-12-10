@@ -311,8 +311,8 @@ final class CEFRuntime {
         self.earlyLoad = earlyLoad
     }
 
-    /// Prepares cmux's own Safe Storage item before `CefInitialize` (``CEFKeychainMigration``): never a prompt, and
-    /// nothing at all in a build on the mock keychain or with memory-only stores.
+    /// Prepares cmux's own Safe Storage item and its "v10" data before `CefInitialize` (``CEFKeyTagMigration``): never
+    /// a prompt, and nothing at all in a build on the mock keychain or with memory-only stores.
     private func beginKeychainStep(environment: [String: String]) -> Task<CEFKeychainMigration.Outcome?, Never> {
         let bundle = Bundle.main.bundleIdentifier
         let item = CEFKeychainItem.forApplication(bundleIdentifier: bundle)
@@ -321,7 +321,7 @@ final class CEFRuntime {
         let loginKeychain = stores.loginKeychain
         let task = Task.detached(priority: .userInitiated) { () -> CEFKeychainMigration.Outcome? in
             guard !mock, let loginKeychain else { return nil }
-            return CEFKeychainMigration.prepare(item: item, profileRoot: root, keychain: CEFLoginKeychainAccess(loginKeychain: loginKeychain))
+            return CEFKeyTagMigration.prepareKeychain(item: item, root: root, keychain: CEFLoginKeychainAccess(loginKeychain: loginKeychain))
         }
         keychainTask = task
         return task
