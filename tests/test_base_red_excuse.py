@@ -3798,7 +3798,7 @@ class WorkflowRedStatusesHaveAReader(unittest.TestCase):
 
     def test_each_reader_rule_is_one_status_job_reads(self):
         _, _, jobs = self.scan()
-        source = inspect.getsource(excuse.status_job)
+        source = inspect.getsource(inspect.unwrap(excuse.status_job))
         for context, rule in self.READERS.items():
             with self.subTest(context=context):
                 if rule == self.SAME_TREE:
@@ -14439,6 +14439,26 @@ class UnplacedLogsAreComparedWhole(unittest.TestCase):
         head = base + ["✘ Test reconnectsAfterSleep() failed after 2.100 seconds with 1 issue."]
         with self.assertRaisesRegex(excuse.Refused, "its failing tests are not .*more on this head: .*reconnectsAfterSleep"):
             self.judge(UnplacedGitHub(UNPLACED_KIT, UNPLACED_KIT_STEP, head, base))
+
+    def test_identical_errors_do_not_hide_a_head_only_failing_test(self):
+        error = "##[error]the assertion failed"
+        head = [error, "not ok 1 - head-only test"]
+        base = [error, "not ok 1 - base test"]
+        with self.assertRaisesRegex(excuse.Refused, "more on this head: head-only test"):
+            self.judge(UnplacedGitHub(UNPLACED_KIT, UNPLACED_KIT_STEP, head, base))
+
+    def test_same_failing_test_names_ignore_different_error_text(self):
+        head = ["##[error]head assertion text", "not ok 1 - shared test"]
+        base = ["##[error]base assertion text", "not ok 1 - shared test"]
+        self.assertIn("excused", self.judge(UnplacedGitHub(UNPLACED_KIT, UNPLACED_KIT_STEP, head, base)))
+
+    def test_tap_not_ok_names_the_failing_test(self):
+        found = excuse.unplaced_signature(
+            failed_job(1, 10, HEAD, UNPLACED_KIT, UNPLACED_KIT_STEP),
+            unplaced_log(UNPLACED_KIT, UNPLACED_KIT_STEP, "not ok 7 - preserves TAP names"),
+        )
+        self.assertEqual(found.tests, {"preserves TAP names": 1})
+        self.assertTrue(found.ran_tests)
 
     def test_review_41129_f1_a_ratchet_row_counts_in_the_whole_comparison(self):
         # #41129's review at c15725ea: the ratchet's summary error is the same at any count, so 693 at the head was
