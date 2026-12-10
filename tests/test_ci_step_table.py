@@ -4232,7 +4232,11 @@ class BaseLinuxShards(unittest.TestCase):
         self.assertIn("CMUX_NEXT_BASE_LINUX_COALESCE", coalesce["with"]["no_coalesce"])
 
         linux = wf["jobs"]["linux"]
-        self.assertEqual(linux["needs"], "coalesce")
+        # ci-infra-overlay lays cmux-infra's scripts/ci copy before the job reads it (RFD 0284 step 2, #78543); it
+        # gates nothing, so coalesce stays the one job that decides whether the window runs.
+        needs = [linux["needs"]] if isinstance(linux["needs"], str) else linux["needs"]
+        self.assertIn("coalesce", needs)
+        self.assertLessEqual(set(needs), {"coalesce", "ci-infra-overlay"}, needs)
         self.assertIn("needs.coalesce.outputs.run != 'false'", linux["if"])
 
         record = wf["jobs"]["record"]
