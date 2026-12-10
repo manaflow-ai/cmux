@@ -97,16 +97,22 @@ extension SidebarDocStore {
     }
 
     /// Pin (`pinned`) or Unpin `items`. With `sameTurn` (a person's press, the window it was made in), the change shows
-    /// in the turn of the press, as a create's placement does: the mirror already holds it, so the document is shown
-    /// again and that window's rows pass runs now. Without it the mark and the row's move waited for the document's
-    /// follower, then the observed rows pass, then the render: each a later turn. The daemon's answer still confirms
-    /// the change or takes it back. Nil `sameTurn` (automation) keeps the follower's pace.
+    /// as soon as the document's projection is made: the mirror already holds it, so the projection starts off the main
+    /// actor now, and when it is in, the document is shown again and that window's rows pass runs. Without it the mark
+    /// and the row's move waited for the document's follower, then the observed rows pass, then the render: each a later
+    /// turn. Made in the press's turn, the projection of a long sidebar stopped every frame until the change drew. The
+    /// daemon's answer still confirms the change or takes it back. Nil `sameTurn` (automation) keeps the follower's pace.
     public func setPinned(_ items: [String], pinned: Bool, title: String, showingNowIn sameTurn: SidebarSameTurn?,
                           live: @autoclosure () -> [SidebarDocWorkspaceRef]) {
         pinned ? pin(items, title: title) : unpin(items, title: title)
         guard let sameTurn, !items.isEmpty else { return }
-        reshow(live: live())
-        sameTurn.syncNow(rows: true)
+        let live = live()
+        // task-owner: one Pin or Unpin's show; ends when its projection is in (a closed window's turn is gone: weak)
+        Task { [weak self, weak sameTurn] in
+            guard let self else { return }
+            await self.reshowOffMain(live: live)
+            sameTurn?.syncNow(rows: true)
+        }
     }
 
     /// Reprojects the accepted create placement before the next display pass. Only `shown` and its adopts: the live
