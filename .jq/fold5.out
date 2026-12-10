@@ -6,3 +6,7 @@ cmux-ci test (fleet): base 5d8f80ceffd8 as 730 tree part(s) (731 MiB; 0 put --pu
 cmux-ci test (fleet): source 1b79d82a16ff7b004e0214578a55d290ff18adb9 (9 MiB in 1 part(s) past 730 shared base part(s)) uploaded; submitting to the Linux pool
 cmux-ci test (fleet): client source prep 20.8 s (the commit's objects past base 730 part(s)), upload 4.6 s; the worker's phases (input_restore): cmux-ci status JOB
 cmux-ci test (fleet): job 24cb3c37c82ef1018832aa5c (route fleet-linux-pool); log: cmux-ci log 24cb3c37c82ef1018832aa5c
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 60 s (bound 240 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): job 24cb3c37c82ef1018832aa5c is leased on cmux-linux-pool-1210-071432-9d2516cd after 60 s; waiting for its verdict
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 60 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 120 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
