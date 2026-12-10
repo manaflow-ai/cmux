@@ -17,7 +17,19 @@ import CmuxNextHomeModel
 import CmuxNextImportCards
 import CmuxNextOnboarding
 import CmuxNextSettings
+import Observation
 import os
+
+/// Lives with the app so closing onboarding does not hide an import in progress.
+@MainActor @Observable
+final class ClassicImportActivity {
+    enum Stage: Equatable {
+        case preparing
+        case restoring(Double)
+    }
+
+    var stage: Stage?
+}
 
 /// Owns the tool window (Import from Browser, Computer Use setup), the
 /// browser-data import offer, the default-app registry and the imported
@@ -68,6 +80,7 @@ final class OnboardingService {
     var classicChatPlan: (@MainActor (AgentPaneAdopt, String?) async throws -> AcpmuxChatOpenPlan?)?
     /// The toast `workspace.importClassic` or the launch migration showed last.
     var classicImportNotice: String?
+    let classicImportActivity = ClassicImportActivity()
     /// Whether launch runs the classic migration; nil decides by build (shipping builds only).
     var classicMigrationAtLaunch: Bool?
     /// Answers the migration preview; nil presents the native cmux dialog.
