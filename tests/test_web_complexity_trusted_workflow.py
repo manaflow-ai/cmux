@@ -211,7 +211,7 @@ EXPECTED_CHECKS = [{'env': {'SCOPE_MODE': "${{ steps.selected_scope.outputs.mode
   'working-directory': 'trusted/web'},
  {'env': {'BEFORE_SHA': '${{ github.event.before }}', 'HEAD_SHA': '${{ github.sha }}'},
   'if': "github.event_name == 'push' || github.event_name == 'workflow_dispatch'",
-  'name': 'Check main push with trusted policy',
+  'name': 'Check main push or dispatch with trusted policy',
   'run': 'set -euo pipefail\n'
          'if [ -n "${BEFORE_SHA:-}" ] && [ "$BEFORE_SHA" != '
          '"0000000000000000000000000000000000000000" ]; then\n'
