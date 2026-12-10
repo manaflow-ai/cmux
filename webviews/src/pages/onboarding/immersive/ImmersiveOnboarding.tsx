@@ -194,7 +194,6 @@ export interface ImmersivePayload {
   featureFlags?: {
     pricingWall: boolean;
     mobileQR: boolean;
-    cloud: boolean;
     mobileQRURL?: string;
   };
   activeStages?: Array<{ stageIndex: number; label: string }>;
