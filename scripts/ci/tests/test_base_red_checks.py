@@ -3,12 +3,14 @@ import json
 import pathlib
 import sys
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 # Imported by name, never loaded by path: one module object per file (the script module load check).
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 import base_red_checks as module  # noqa: E402
+import base_red_excuse as excuse  # noqa: E402
 
 
 class BaseRedChecksTests(unittest.TestCase):
@@ -145,6 +147,25 @@ class BaseRedChecksTests(unittest.TestCase):
                 module.base_reds("manaflow-ai/cmux", "before", "https://api.github.com", "token")
         finally:
             module.api = original
+
+
+class GuardGroupPerStepTests(unittest.TestCase):
+    def test_base_and_flaky_only_replay_is_checked_against_base(self):
+        step = excuse.GUARD_GROUP_STEP
+        job = {"steps": [{"name": step, "conclusion": "failure"}]}
+        base_run = {"id": 42}
+        base_job = {"conclusion": "failure"}
+        head = object()
+        replay = {"new": set(), "unknown": set(), "tip": set(),
+                  "base": {"checks are red on base"}, "flaky": set()}
+        with mock.patch.object(excuse, "view_text", return_value="guard log"), \
+                mock.patch.object(excuse, "guard_red_steps", side_effect=[replay]), \
+                mock.patch.object(excuse, "guard_group_report", return_value={
+                    "new": set(), "unknown": set(), "tip": set(),
+                    "base": {"checks are red on base"}, "flaky": set()}), \
+                mock.patch.object(excuse, "tested_sha", return_value="a" * 40):
+            got = excuse.guard_group("repo", "main", "guard", job, head, base_run, base_job, object())
+        self.assertIn("checks are red on base", got)
 
 if __name__ == "__main__":
     unittest.main()
