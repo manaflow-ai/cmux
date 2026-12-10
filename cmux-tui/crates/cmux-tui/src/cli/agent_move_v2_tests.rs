@@ -158,3 +158,18 @@ fn signed_out_and_no_team_still_say_signed_out_at_once() {
         assert_eq!(error["retryable"], false);
     }
 }
+
+#[test]
+fn the_bridge_gets_the_minted_token_and_nothing_else_of_the_answer() {
+    let answer = json!({"access_token": "t", "expires_in": 600, "team": "team_a",
+                        "api_origin": "https://cmux.example", "user": {"email": "a@b.c"}});
+    let seed: Value = serde_json::from_str(&token_seed(&answer).unwrap()).unwrap();
+    assert_eq!(
+        seed,
+        json!({"access_token": "t", "expires_in": 600, "team": "team_a",
+               "api_origin": "https://cmux.example"})
+    );
+    assert_eq!(token_seed(&json!({"access_token": " "})), None);
+    assert_eq!(token_seed(&json!({"error": "not_signed_in"})), None);
+    assert!(DROPPED_ENV.contains(&"CMUX_CLOUD_V2_TOKEN_SEED"));
+}
