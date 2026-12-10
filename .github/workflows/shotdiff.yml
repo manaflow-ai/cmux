@@ -86,6 +86,7 @@ jobs:
           [[ "$got" == "$want" ]] || { echo "::error::changed renders: got $got, want $want"; exit 1; }
           ls "$RUNNER_TEMP/shotdiff-changed/diff/web/settings.png" "$RUNNER_TEMP/shotdiff-changed/diff/web/settings-swiftshader.png"
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
