@@ -130,10 +130,12 @@ class PickTest(unittest.TestCase):
     def test_digests_past_the_deadline_are_passed_over_not_waited_for(self):
         import time
         fetch = Fetcher({nightly(dig(2)): manifest(sha(2), dig(2))})
+        deadline = time.monotonic() + 5
         def digest_of(commit):
-            time.sleep(0.2)
+            if commit == sha(2):  # the walk reaches the deadline while computing this one
+                time.sleep(max(0.0, deadline - time.monotonic()) + 0.05)
             return dig(int(commit, 16))
-        chosen, passed = pointer.pick([sha(3), sha(2), sha(1)], digest_of, fetch, deadline=time.monotonic() + 0.3)
+        chosen, passed = pointer.pick([sha(3), sha(2), sha(1)], digest_of, fetch, deadline=deadline)
         self.assertEqual(chosen["commit"], sha(2))
         self.assertEqual(passed, [{"commit": sha(3), "digest": dig(3), "why": "no notarized build"}])
         self.assertNotIn(pointer.COMMIT_STORE.format(commit=sha(1)), fetch.urls)
