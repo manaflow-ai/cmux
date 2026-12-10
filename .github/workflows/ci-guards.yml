@@ -1075,6 +1075,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_scheduled_workflows_ci_stable_read.py
 
+      - name: Validate the classic sign-runner picks run beside the build
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_nightly_job_dependencies.py
+
       - name: Validate the nightly-next tick re-runs a cancelled tip
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_nightly_next_cancelled_tip.py
