@@ -16,6 +16,7 @@ from unittest.mock import patch
 import yaml
 # workflow_jobs and job_lists_routing are beside this file: `python3 -I` puts no script folder on sys.path.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import job_lists_routing  # noqa: E402
 import workflow_jobs  # noqa: E402
 from job_lists_routing import (  # noqa: E402
     NIGHTLY,
@@ -276,10 +277,15 @@ UNRESOLVED_NAME_EXEMPT.update({
 TRUSTED_RUNNER_EXTRA_JOBS: dict[tuple[str, str], str] = {}
 # Parser-regression anchors: a derivation that loses these has stopped reading the workflows.
 TRUSTED_RUNNER_ANCHORS = {("backend-migrations.yml", "gate")}
+# A workflow that comes back for a retired required context on the trusted route: the fixtures below split it or
+# move it, so the guard has a required context to check on a branch whose ruleset requires none.
+CLA_COMES_BACK = {"cla-policy-guard.yml": (
+    "on:\n  pull_request:\njobs:\n  cla-policy-guard:\n    name: CLA policy guard\n"
+    f"    runs-on: {TRUSTED_RUNNER_EXPRESSION}\n    steps:\n      - run: true\n")}
 
 
 def trusted_runner_jobs(texts: dict[str, str]) -> set[tuple[str, str]]:
-    return ((merge_gating_jobs(texts, required_checks(), UNRESOLVED_NAME_EXEMPT) - set(TRUSTED_RUNNER_EXEMPT))
+    return ((merge_gating_jobs(texts, required_checks(texts), UNRESOLVED_NAME_EXEMPT) - set(TRUSTED_RUNNER_EXEMPT))
             | set(TRUSTED_RUNNER_EXTRA_JOBS))
 
 
@@ -1726,18 +1732,44 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         for path in sorted(WORKFLOWS.glob("*.y*ml")):
             errors.extend(workflow_run_gate_errors(path.name, path.read_text(encoding="utf-8")))
         self.assertEqual(errors, [], "\n" + "\n".join(errors))
+    def test_the_required_set_is_per_branch(self) -> None:
+        """Each branch's routing guard reads its own required set, kept in git (no API call in the test)."""
+        by_branch = job_lists_routing.required_checks_by_branch()
+        self.assertEqual(by_branch["feat-cmux-next"], ())
+        # main still requires all four; this fails if any of them goes missing from the mirror.
+        self.assertLessEqual({"CLA Assistant", "CLA policy guard", "backend migrations applied", "web / Web status"},
+                             set(by_branch["main"]))
+        self.assertIn(job_lists_routing.THIS_BRANCH, by_branch)
+        # A main context a job here still reports stays required here; one whose reporter is gone does not.
+        reporter = "on: pull_request\njobs:\n  cla:\n    name: CLA Assistant\n    runs-on: ubuntu-24.04\n    steps: []\n"
+        texts = dict(workflow_texts())
+        self.assertNotIn("CLA Assistant", required_checks(texts))
+        texts["cla.yml"] = reporter
+        self.assertIn("CLA Assistant", required_checks(texts))
+        # Retired contexts are main's, and no job in this tree reports one.
+        retired = job_lists_routing.RETIRED_REQUIRED[job_lists_routing.THIS_BRANCH]
+        self.assertLessEqual(set(retired), set(by_branch["main"]))
+        self.assertEqual([c for c in retired if job_lists_routing.reports(workflow_texts(), c)], [])
+        # A context this branch's ruleset does not require, and that never left, is not a merge gate here.
+        self.assertEqual(required_checks(), ())
+        self.assertEqual(set(job_lists_routing.RETIRED_REQUIRED), set(by_branch))
+
     def test_merge_gating_checks_route_through_the_trusted_runner(self) -> None:
         """A GitHub Actions outage must not stop every merge; Blacksmith carries them."""
         texts = workflow_texts()
-        derived = trusted_runner_jobs(texts)
-        self.assertLessEqual(TRUSTED_RUNNER_ANCHORS, derived)
+        # The parser anchors read main's set: this branch's ruleset may require nothing, and a derivation that
+        # loses them has stopped reading the workflows either way.
+        self.assertLessEqual(TRUSTED_RUNNER_ANCHORS, merge_gating_jobs(
+            texts, job_lists_routing.main_required_checks(), UNRESOLVED_NAME_EXEMPT))
         gating = merge_gating_jobs(texts, required_checks(), UNRESOLVED_NAME_EXEMPT)
         for context in required_checks():
             with self.subTest(context=context):
                 self.assertTrue(merge_gating_jobs(texts, [context], set(unresolved_name_jobs(texts, [context]))),
                                 f"no job reports {context!r}")
-        # Each unresolved-name exemption still names a job that could match only through an unresolved part.
-        self.assertLessEqual(set(UNRESOLVED_NAME_EXEMPT), unresolved_name_jobs(texts, required_checks()))
+        # Each unresolved-name exemption still names a job that could match one of main's contexts only through an
+        # unresolved part (main's set: a retired context that comes back here makes the exemption count again).
+        self.assertLessEqual(set(UNRESOLVED_NAME_EXEMPT),
+                             unresolved_name_jobs(texts, job_lists_routing.main_required_checks()))
         self.assertTrue(all(reason.strip() for reason in UNRESOLVED_NAME_EXEMPT.values()))
         # An exemption or extra that names no merge-gating job, or a job that is gone, is stale.
         self.assertLessEqual(set(TRUSTED_RUNNER_EXEMPT), gating)
@@ -1746,11 +1778,11 @@ class ForkRunnerRoutingTests(unittest.TestCase):
 
     def test_a_new_merge_gating_job_off_the_trusted_runner_fails(self) -> None:
         """The #36559 class: a required check split into a new job that nobody lists."""
-        texts = workflow_texts()
+        texts = {**workflow_texts(), **CLA_COMES_BACK}
         fixture = (
             "on:\n  pull_request:\njobs:\n"
             "  build-fixture:\n    runs-on: ${{ vars.LINUX_RUNNER }}\n    steps:\n      - run: true\n"
-            "  gate-fixture:\n    name: backend migrations applied\n    needs: build-fixture\n"
+            "  gate-fixture:\n    name: CLA policy guard\n    needs: build-fixture\n"
             f"    runs-on: {TRUSTED_RUNNER_EXPRESSION}\n    steps:\n      - run: true\n"
         )
         errors = trusted_runner_route_errors({**texts, "fixture.yml": fixture})
@@ -1761,9 +1793,9 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         """Codex: `name: ${{ 'CLA policy guard' }}` was compared as written, so a required check moved to
         ubuntu-24.04 passed. workflow_jobs.name_values reads literal expressions, and a name nothing resolves
         counts as gating, so the guard checks it."""
-        texts = workflow_texts()
-        for name, expression in (("literal-gate-fixture", "${{ 'backend migrations applied' }}"),
-                                 ("branch-gate-fixture", "${{ inputs.x && 'backend migrations applied' || 'other' }}"),
+        texts = {**workflow_texts(), **CLA_COMES_BACK}
+        for name, expression in (("literal-gate-fixture", "${{ 'CLA policy guard' }}"),
+                                 ("branch-gate-fixture", "${{ inputs.x && 'CLA policy guard' || 'other' }}"),
                                  ("input-gate-fixture", "${{ inputs.check }}")):
             with self.subTest(job=name):
                 fixture = (f"on:\n  pull_request:\njobs:\n  {name}:\n    name: \"{expression}\"\n"
@@ -1772,9 +1804,9 @@ class ForkRunnerRoutingTests(unittest.TestCase):
                 self.assertEqual(set(errors), {("fixture.yml", name)})
 
     def test_a_merge_gating_job_named_by_an_expression_on_the_trusted_route_stays_green(self) -> None:
-        texts = workflow_texts()
+        texts = {**workflow_texts(), **CLA_COMES_BACK}
         fixture = ("on:\n  pull_request:\njobs:\n  literal-gate-fixture:\n"
-                   "    name: \"${{ 'backend migrations applied' }}\"\n"
+                   "    name: \"${{ 'CLA policy guard' }}\"\n"
                    f"    runs-on: {TRUSTED_RUNNER_EXPRESSION}\n    steps:\n      - run: true\n")
         self.assertIn(("fixture.yml", "literal-gate-fixture"), trusted_runner_jobs({**texts, "fixture.yml": fixture}))
         self.assertEqual(trusted_runner_route_errors({**texts, "fixture.yml": fixture}), {})
@@ -1799,12 +1831,12 @@ class ForkRunnerRoutingTests(unittest.TestCase):
     def test_a_merge_gating_job_whose_header_carries_a_comment_is_checked(self) -> None:
         """`  gate-x: # note` is a job to GitHub; it must be route-checked, not reported missing or
         folded into the job above it."""
-        texts = workflow_texts()
+        texts = {**workflow_texts(), **CLA_COMES_BACK}
         fixture = (
             "on:\n  pull_request:\njobs:\n"
             "  build-fixture: # split out of gate-fixture\n    runs-on: ${{ vars.LINUX_RUNNER }}\n"
             "    steps:\n      - run: echo \"${{ secrets['SENTRY_AUTH_TOKEN'] }}\"\n"
-            "  gate-fixture: # the required context\n    name: backend migrations applied\n"
+            "  gate-fixture: # the required context\n    name: CLA policy guard\n"
             f"    needs: build-fixture\n    runs-on: {TRUSTED_RUNNER_EXPRESSION}\n    steps:\n      - run: true\n"
         )
         errors = trusted_runner_route_errors({**texts, "fixture.yml": fixture})
@@ -1812,10 +1844,10 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         self.assertIn("runs-on is not the trusted selector", errors[("fixture.yml", "build-fixture")])
 
     def test_a_listed_merge_gating_job_on_the_trusted_route_stays_green(self) -> None:
-        texts = workflow_texts()
+        texts = {**workflow_texts(), **CLA_COMES_BACK}
         fixture = (
             "on:\n  pull_request:\njobs:\n"
-            "  gate-fixture: # the required context\n    name: backend migrations applied\n"
+            "  gate-fixture: # the required context\n    name: CLA policy guard\n"
             f"    runs-on: {TRUSTED_RUNNER_EXPRESSION}\n    steps:\n      - run: true\n"
         )
         self.assertIn(("fixture.yml", "gate-fixture"), trusted_runner_jobs({**texts, "fixture.yml": fixture}))
