@@ -482,7 +482,7 @@ describe("after sign-in native handoff", () => {
   });
 
   test("the manual return page is the styled connected page and never opens the token link by itself", async () => {
-    handoffCookie = "different-nonce";
+    confirmCookie = "different-nonce";
     const response = await GET(signInRequest("cmux://auth-callback?cmux_auth_state=state-123", "handoff-nonce"));
     const html = await response.text();
     expect(html).toContain('data-app="cmux"');
