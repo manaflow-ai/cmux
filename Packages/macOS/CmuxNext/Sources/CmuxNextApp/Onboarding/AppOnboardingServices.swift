@@ -137,7 +137,7 @@ extension OnboardingService: ImmersiveOnboardingAppAdapter {
     func paneHandle(id: String) -> PaneID? { paneController(id: id)?.pane.handle }
     func hasAgentChatView(forTabID tabID: String) -> Bool { services.agentTabs.existingView(tabID) != nil }
     func ensureAgentChatView(forTabID tabID: String) { _ = services.agentTabs.view(for: tabID) }
-    func mountedPaneIDs() -> [String] { activeOnboardingController()?.content?.panes.values.map(\.pane.id) ?? [] }
+    func mountedPaneIDs() -> [String] { (activeOnboardingController()?.content?.panes.values.sorted { let a = $0.view.convert($0.view.bounds, to: nil), b = $1.view.convert($1.view.bounds, to: nil); return abs(a.minX - b.minX) > 1 ? a.minX < b.minX : (abs(a.maxY - b.maxY) > 1 ? a.maxY > b.maxY : $0.pane.id < $1.pane.id) }.map(\.pane.id)) ?? [] }
     func beginInstantCloseWorkspaces(_ ids: [String]) { for (owner, group) in Dictionary(grouping: ids, by: { services.windows.registry.value.owner(of: $0) ?? activeOnboardingController()?.state.id }) { _ = InstantClose.begin(group, in: owner, windows: services.windows) } }
     func reconcileWindowMembership() { services.windows.reconcileMembership() }
     var ownsDedicatedOnboardingWindow: Bool { immersiveDedicatedWindowID != nil }
@@ -182,7 +182,7 @@ extension OnboardingService: ImmersiveOnboardingAppAdapter {
     func selectWorkspace(_ id: String) { guard let c = activeOnboardingController() else { return }; c.state.showWorkspace(id, keepsCreation: false, keepsPage: false); services.windows.select(id, in: c.state); c.showWorkspace(requested: id) }
     func mountedWorkspaceID() -> String? { activeOnboardingController()?.content?.workspace.id }
     func focusedOrFirstPaneID() -> String? { (activeOnboardingController()?.focusedPane ?? activeOnboardingController()?.content?.panes.values.first)?.pane.id }
-    func agentChatPaneID() -> String? { activeOnboardingController()?.content?.panes.values.first { $0.currentTabKey.flatMap { services.agentTabs.existingView($0) } != nil }?.pane.id }
+    func agentChatPaneID() -> String? { guard let panes = activeOnboardingController()?.content?.panes.values else { return nil }; let ordered = panes.sorted { let a = $0.view.convert($0.view.bounds, to: nil), b = $1.view.convert($1.view.bounds, to: nil); return abs(a.minX - b.minX) > 1 ? a.minX < b.minX : $0.pane.id < $1.pane.id }; return (ordered.first { $0.currentTabKey.map { !services.agentTabs.isNewTabPage($0) && services.agentTabs.existingView($0) != nil } == true } ?? ordered.first { $0.currentTabKey.flatMap { services.agentTabs.existingView($0) } != nil })?.pane.id }
     func focusPane(_ paneID: String, refreshAttention: Bool) { activeOnboardingController()?.content?.focus.send(.focusPane(paneID, source: .intent)); if refreshAttention { activeOnboardingController()?.content?.refreshAttention() } }
     func promoteCurrentNewTabToChat() { guard let c = activeOnboardingController(), let k = (c.focusedPane ?? c.content?.panes.values.first)?.currentTabKey, services.agentTabs.isNewTabPage(k) else { return }; services.agentTabs.promoteNewTabToChat(k) }
     private func targetPane(_ paneID: String?) -> PaneController? { if let paneID { return paneController(id: paneID) }; return activeOnboardingController()?.focusedPane ?? activeOnboardingController()?.content?.panes.values.first }
