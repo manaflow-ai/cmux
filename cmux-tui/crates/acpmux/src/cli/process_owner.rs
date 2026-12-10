@@ -29,8 +29,8 @@ use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 
 use crate::agent_host::{self, Liveness, tree};
-use crate::cli::output::print_json;
 use crate::client::Client;
+use crate::output::print_json;
 use crate::rpc::method;
 
 /// The environment names the owner is read from.
@@ -378,7 +378,7 @@ pub(crate) async fn session_status(client: Option<&Client>, id: &str) -> Option<
     let client = client?;
     match client.request(method::MUX_INFO, json!({"sessionId": id})).await {
         Ok(v) => v.get("status").and_then(Value::as_str).map(str::to_owned),
-        Err(e) if crate::cli::process_census::refused_as_no_session(&e) => Some("gone".to_owned()),
+        Err(e) if crate::process_census::refused_as_no_session(&e) => Some("gone".to_owned()),
         Err(_) => None,
     }
 }
