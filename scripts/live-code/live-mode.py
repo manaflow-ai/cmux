@@ -1174,14 +1174,26 @@ def watch(args):
     except (OSError, ValueError):
         pass
     pid_file.write_text(f"{os.getpid()}\n")
-    state = read_state(root)
+    started = time.monotonic()
+    while time.monotonic() - started < WATCH_MAX_S:
+        try:
+            with SwapLock(root):
+                state = read_state(root)
+                tree = Path(state.get("tree") or args.tree)
+                seen = load_sources(root / "watch-baseline.json") or swift_sources(tree)
+            break
+        except Refused:
+            # A start/adopt publishes state and baseline under this lock. Stay alive until
+            # both belong to the same adoption; its detached child may yield to our PID.
+            time.sleep(POLL_S)
+    else:
+        pid_file.unlink(missing_ok=True)
+        return 0
     generation = watch_generation(state)
     tree, entry = Path(state.get("tree") or args.tree), Path(state.get("entry") or "")
-    seen = load_sources(root / "watch-baseline.json") or swift_sources(tree)
     # Files whose last patch did not compile: they wait for the stop build until a save compiles.
     refused = {f for f in state.get("waiting") or [] if in_patched_module(f)}
     built_tree, last_save = None, time.monotonic()
-    started = time.monotonic()
     folder = state_folder(state)
     folder.mkdir(parents=True, exist_ok=True)
     # The build's command, read from its log once now, so the first save goes straight to the compile.
@@ -1196,7 +1208,12 @@ def watch(args):
         if heard is None:
             heard, paths = events.wait(pending.wait_s())
         pending.settle()
-        state = read_state(root)
+        try:
+            with SwapLock(root):
+                state = read_state(root)
+        except Refused:
+            time.sleep(POLL_S)
+            continue  # retain the event until adoption finishes
         app = state.get("app")
         if state.get("mode") != "live" or not app or not Path(app).exists() or binary_id(app) != state.get("binary"):
             break
