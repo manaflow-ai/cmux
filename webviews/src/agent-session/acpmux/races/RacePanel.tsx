@@ -52,7 +52,7 @@ export function RacePanel({
       });
     };
     const unsubscribe = client.watchRaces((race) => {
-      liveRevisions.set(race.id, (liveRevisions.get(race.id) ?? 0) + 1);
+      if (race.parent === parent) liveRevisions.set(race.id, (liveRevisions.get(race.id) ?? 0) + 1);
       merge([race]);
     });
     const fetchRevisions = new Map(liveRevisions);
