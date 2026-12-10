@@ -229,6 +229,16 @@ class InstallGhMergeGreenTests(unittest.TestCase):
         self.assertIn("origin is not github.com/manaflow-ai/cmux", result.stderr)
         self.assertFalse((self.bin / "gh-merge-green").exists())
 
+    def test_accepts_the_github_origin_when_git_rewrites_it_to_a_local_mirror(self):
+        # A git cache (url.<mirror>.insteadOf https://github.com/) rewrites what `git remote get-url` prints; the
+        # configured origin is still GitHub's, and the updater refused it for days, pinning a Dec 8 snapshot.
+        del self.env["GH_MERGE_GREEN_INSTALL_ANY_ORIGIN"]
+        with open(self.env["GIT_CONFIG_GLOBAL"], "a") as config:
+            config.write(f'[url "{self.origin.as_uri()}"]\n\tinsteadOf = https://github.com/manaflow-ai/cmux.git\n')
+        self.run_ok("git", "remote", "set-url", "origin", "https://github.com/manaflow-ai/cmux.git", cwd=self.clone)
+        self.assert_ok(self.install())
+        self.assertEqual(self.gh_merge_green("x").stdout.strip(), "v1 x")
+
     def test_refuses_a_main_commit_without_the_launcher(self):
         self.run_ok("git", "rm", "--quiet", LAUNCHER, cwd=self.clone)
         self.run_ok("git", "commit", "--quiet", "-m", "no launcher", cwd=self.clone)
