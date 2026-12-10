@@ -88,7 +88,7 @@ def read_census(env: dict) -> tuple[dict | None, str | None]:
     """decode(), plus one self-check: this job runs on a runner, so a census that lists that runner (RUNNER_NAME) as
     anything but online is not a picture of now, and says nothing either way (the same as a stale one).
     2026-12-10 run 48450814012: the 01:41Z census listed every glaeda-nightly-only-m4pro runner offline, the preflight
-    ran on one of them (cmux7s-mac-mini-glaeda-nightly-only-3) at 01:46Z and failed the run as if none were online."""
+    ran on one of them at 01:46Z and failed the run as if none were online."""
     doc, why = decode(env.get("CI_RUNNER_STATE"))
     if doc is None:
         return None, why
