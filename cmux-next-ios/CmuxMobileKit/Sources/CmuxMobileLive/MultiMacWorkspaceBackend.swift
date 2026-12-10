@@ -56,6 +56,16 @@ public final class MultiMacWorkspaceBackend: WorkspaceCreationBackend, Workspace
     public func unavailableTabKinds(on macID: String) -> [(kind: NewTabKind, reason: String)] {
         on(macID)?.unavailableTabKinds(on: macID) ?? []
     }
+    /// Asked from a (+) tap that made nothing: a Mac whose link is not up is dialed now, as a
+    /// surface of it opening is (`openSurface`), so "Reconnecting…" is what happens.
+    public func newTabBlock(on macID: String) -> NewTabBlock? {
+        guard let backend = on(macID) else { return .notConnected }
+        let block = backend.newTabBlock(on: macID)
+        guard let block, block != .signedOut, block != .loading else { return block }
+        coordinator?.openSurface(macID: macID)
+        // The link that idled closed is dialing now.
+        return block == .notConnected && coordinator?.session(macID: macID) != nil ? .reconnecting : block
+    }
     public func agentCatalog(on macID: String) async throws -> AgentCatalog { try await backend(macID).agentCatalog(on: macID) }
     public func sendTask(_ task: AgentTask, in workspace: Workspace, failed: @escaping @MainActor (TaskDeliveryFailure) -> Void) throws {
         try backend(workspace.macID).sendTask(task, in: workspace, failed: failed)

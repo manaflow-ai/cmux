@@ -325,6 +325,7 @@ struct DemoDriver {
         case "live-terminal": await liveTerminal()
         case "review-terminal": await reviewTerminal()
         case _ where Self.shellOpenNames.contains(name): await shellOpen(name)
+        case _ where Self.windowHomeNames.contains(name): await windowHome(name)
         case _ where Self.closedUnderYouNames.contains(name): await closedUnderYou(name)
         case _ where Self.navRouteNames.contains(name): await navRoute(name)
         case _ where Self.edgeSwipeNames.contains(name): await edgeSwipe(name)
@@ -461,6 +462,7 @@ struct DemoDriver {
         case _ where Self.updatingToastNames.contains(name): await updatingToast(name)
         case _ where Self.macStartingNames.contains(name): await macStarting(name)
         case _ where Self.offlineReasonNames.contains(name): await offlineReasons(name)
+        case _ where Self.pairingLaunchNames.contains(name): await pairingLaunch(name)
         default: break
         }
     }
