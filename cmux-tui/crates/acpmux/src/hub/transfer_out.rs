@@ -799,6 +799,7 @@ impl Hub {
             } else {
                 super::auto_resume::Cut::Move
             };
+            self.note_stop_cause(session, super::stop_cause::StopCause::Moved);
             carried = self.cut_turn_to_move(session, &running, how).await;
         }
         let carried = carried.as_deref();

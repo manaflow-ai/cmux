@@ -16,6 +16,7 @@ mod agent_message;
 mod agent_move;
 #[cfg(unix)]
 mod agent_move_cloud;
+#[cfg(unix)]
 mod agent_move_v2;
 #[cfg(unix)]
 mod agent_names;
@@ -332,7 +333,9 @@ mod machine_link;
 mod machine_list_reads;
 #[cfg(unix)]
 mod machine_preview;
+#[cfg(unix)]
 mod machine_request;
+#[cfg(unix)]
 mod machine_resize;
 #[cfg(unix)]
 mod mobile_pair_requests;

@@ -404,6 +404,9 @@ pub struct Session {
     /// The turn whose agent acpmux ended because it went on working after Stop (`cancel.rs`):
     /// that turn's prompt, failing as its process ends, answers as the forced cancel.
     pub(super) stop_restart: StdMutex<Option<String>>,
+    /// Who asked to stop the running turn, by its turn id (`stop_cause.rs`): its cancelled
+    /// `turn_result` names it as `stopCause`, so the chat says "You stopped" only for the person.
+    pub(super) stop_cause: StdMutex<Option<(String, super::stop_cause::StopCause)>>,
     /// The generation of the agent a Stop ended that way: what it still had in flight is
     /// not the next turn's (`permissions.rs` inbound loop). 0: none.
     pub(super) stopped_agent: AtomicU64,

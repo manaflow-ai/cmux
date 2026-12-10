@@ -21,6 +21,8 @@
 //!   An `acp.trust.set`
 //!   for a peer's session names the peer's folder: it goes on to that peer
 //!   unchanged, and the peer's own guard checks the folder there.
+//! - The owner's phone and peer daemon: an `acp.trust.set` that trusts `/`, a folder above home,
+//!   or home without `homeConfirmed`, is refused (`home_rule.rs`); the Web keeps the roots refusal.
 //! - A session method acpmux does not handle itself is not passed to the
 //!   harness (`requests.rs` catch-all), so no harness extension method can
 //!   take caller params that spawn or read. LocalApp may pass
@@ -103,6 +105,7 @@ mod folder_path;
 use folder_path::canonical_dir;
 pub(crate) use folder_path::fs_spelling;
 pub(super) mod hint;
+mod home_rule;
 pub(super) mod owner_phone_app;
 mod peer_folder;
 pub(super) use hint::POLICY_REFUSED;
@@ -716,6 +719,10 @@ async fn check_inner(
                 None => return Err(cwd_refused(cwd).await),
             };
             if let Some(canonical) = canonical {
+                // A trust answer meets the Mac's home folder rule before the roots (`home_rule.rs`).
+                if m == method::ACP_TRUST_SET && home_rule::before_roots(origin, auth, params) {
+                    home_rule::check(hub, origin, auth, params, &canonical).await?;
+                }
                 // The owner's own daemon asking for itself (no Web client or paired device
                 // behind it) may also start in a git checkout outside the roots, or in a
                 // folder of its home its chooser picked (`owner_home_folder`).
@@ -877,12 +884,14 @@ fn names_a_peers_session(hub: &crate::hub::Hub, params: &Value) -> bool {
 }
 
 /// The folder an `acp.trust.set` from a connection that is not the unix socket records on this
-/// daemon: one `check` made canonical (inside a root for a Web or Peer connection), or none.
-/// `check` passes a peer's folder on unchecked for the peer to judge; if that peer's session is
-/// gone before the forward, the set lands here and is refused rather than recorded unchecked.
+/// daemon: one `check` made canonical (inside a root for a Web or Peer connection, and within the
+/// home folder rule), or none. `check` passes a peer's folder on unchecked for the peer to judge;
+/// if that peer's session is gone before the forward, the set lands here and is refused rather
+/// than recorded unchecked.
 pub(super) async fn local_trust_folder(
     hub: &std::sync::Arc<crate::hub::Hub>,
     origin: super::Origin,
+    auth: super::ConnAuth,
     params: &Value,
 ) -> Result<(), RpcError> {
     let Some(cwd) = params.get("cwd").filter(|v| !v.is_null()) else { return Ok(()) };
@@ -890,6 +899,7 @@ pub(super) async fn local_trust_folder(
     if canonical_dir(cwd).await.as_deref() != Some(cwd) {
         return Err(folder_refused("cwd"));
     }
+    home_rule::check(hub, origin, auth, params, cwd).await?;
     if origin.web_class()
         && !web_roots(hub).await.iter().any(|root| Path::new(cwd).starts_with(root))
     {
