@@ -17,8 +17,19 @@
 //!
 //! One QP step changes a frame's size by about 12% (+6 QP halves it), and the band between
 //! [`UNDER`] and [`OVER`] is about 2.7 steps wide, so at the target it holds instead of hunting.
-//! A frame's own floor (the guard's, a keyframe's) is never clamped by this ceiling: the
-//! caller lifts the ceiling to the floor for that frame, so a large change still fits.
+//!
+//! The encoder takes a QP ceiling only when its session starts: MaxAllowedFrameQP set on a
+//! running session is accepted (status 0) and then ignored, and so are MinAllowedFrameQP,
+//! AverageBitRate and DataRateLimits, before or after a forced keyframe (loopback churn at
+//! 1080p60: a ceiling of 20 set at frame 30 left every frame at about 180 KB, while the same
+//! ceiling set before the first frame made them about 2.7 MB). So a new ceiling is applied by
+//! starting a new session ([`SpendCeiling::due`], [`SpendCeiling::rebuilt`]), which costs a
+//! keyframe. To keep that rare:
+//!
+//! - A changed ceiling waits until [`MIN_GAP`] frames have passed since the last new session.
+//! - While a change waits, no window is measured: those frames ran under the old ceiling.
+//! - The first [`SETTLE`] frames of a session are not measured: the encoder spends several
+//!   times its steady size on them (1.2-1.4 MB against 180 KB on churn) before settling.
 
 /// Frames per decision.
 pub const WINDOW: u32 = 8;
@@ -27,17 +38,26 @@ pub const UNDER: f64 = 0.8;
 /// Over this share of the budget, the ceiling goes up.
 pub const OVER: f64 = 1.1;
 /// The ceiling's first value from none. The churn scene's default rate is about 27 times under
-/// QP 8's, so the encoder's own choice there is in the low 30s; from here two steps a window
-/// reach a 150 Mbps budget in about a second.
+/// QP 8's, so the encoder's own choice there is in the low 30s; from here two steps a new session
+/// reach a 150 Mbps budget in a few seconds.
 pub const START: u8 = 30;
 /// The lowest ceiling: below QP 8 a frame's size grows faster than its quality.
 pub const LOWEST: u8 = 8;
+/// Frames of a new session that are not measured.
+pub const SETTLE: u32 = 16;
+/// Frames between two new sessions for a changed ceiling: about a second at 60 fps.
+pub const MIN_GAP: u32 = 60;
 
 /// The spend ceiling's state. Pure: the encoder feeds it each frame's size, budget and
 /// whether the frame encoded slower than one frame interval.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SpendCeiling {
+    /// The ceiling decided on.
     ceiling: Option<u8>,
+    /// The ceiling the session was started with.
+    on_session: Option<u8>,
+    /// Frames observed since the session started.
+    since_session: u32,
     frames: u32,
     bytes: u64,
     budget: u64,
@@ -45,12 +65,34 @@ pub struct SpendCeiling {
 }
 
 impl SpendCeiling {
-    /// The ceiling for the next frame, `None` when there is none.
+    /// The ceiling decided on, `None` when there is none.
     pub fn ceiling(&self) -> Option<u8> {
         self.ceiling
     }
 
-    /// Forgets everything: a new session starts with no ceiling.
+    /// The ceiling the session was started with: the one in effect.
+    pub fn on_session(&self) -> Option<u8> {
+        self.on_session
+    }
+
+    /// A changed ceiling is waiting and [`MIN_GAP`] frames have passed since the last new
+    /// session: start one now.
+    pub fn due(&self) -> bool {
+        self.ceiling != self.on_session && self.since_session >= MIN_GAP
+    }
+
+    /// A new session started with [`Self::ceiling`]: it is in effect, and the window starts
+    /// over after [`SETTLE`] frames.
+    pub fn rebuilt(&mut self) {
+        self.on_session = self.ceiling;
+        self.since_session = 0;
+        self.frames = 0;
+        self.bytes = 0;
+        self.budget = 0;
+        self.slow = 0;
+    }
+
+    /// Forgets everything: the next session starts with no ceiling.
     pub fn reset(&mut self) {
         *self = Self::default();
     }
@@ -58,6 +100,10 @@ impl SpendCeiling {
     /// One encoded frame: its `bytes`, its frame `budget` in bytes, and whether it took longer
     /// than one frame interval to encode. Returns whether the ceiling changed.
     pub fn observe(&mut self, bytes: usize, budget: usize, slow: bool) -> bool {
+        self.since_session = self.since_session.saturating_add(1);
+        if self.since_session <= SETTLE || self.ceiling != self.on_session {
+            return false;
+        }
         self.frames += 1;
         self.bytes += bytes as u64;
         self.budget += budget.max(1) as u64;
