@@ -217,6 +217,7 @@ public final class RemoteLayerPaneSession {
 
     /// Sends a state message (geometry, appearance, focus, activation).
     func sendState(_ message: RemoteLayerMessage) {
+        if case .geometry = message { pictures.forget() }
         guard helloSent else {
             sendHelloIfReady()
             return

@@ -294,22 +294,42 @@ extension RemoteLayerPaneView {
             view.subviews.forEach(collect)
         }
         if let content = window.contentView { collect(content) }
+        let shown = panes.map { (rect: $0.convert($0.bounds, to: nil), shown: $0.convert($0.visibleRect, to: nil)) }
+        // Every pane at once, so helpers that do not answer cost one timeout, not one each. A hung helper cannot draw a
+        // picture; the screen shows its last frame, dimmed.
+        let sessions = panes.map { $0.session?.phase == .running ? $0.session : nil }
+        let asks = sessions.enumerated().map { index, session in
+            // task-owner: awaited just below, in pane order; inherits this main-actor method's isolation
+            Task { shown[index].shown.isEmpty ? nil : await session?.picture() }
+        }
+        var images: [CGImage?] = []
+        for ask in asks { images.append(await ask.value) }
+        let holes = WindowOverlayHost.inWindowOverlayRects(of: window)
         var result: (layers: [WindowImageLayer], pages: Int, failed: Int) = ([], 0, 0)
-        for pane in panes {
-            let rect = pane.convert(pane.bounds, to: nil)
-            let shown = pane.convert(pane.visibleRect, to: nil)
-            guard shown.width > 0, shown.height > 0 else { continue }
-            // A hung helper cannot draw a picture; the screen shows its last frame, dimmed.
-            let image = pane.session?.phase == .running ? await pane.session?.picture() : nil
+        for (index, frame) in shown.enumerated() where !frame.shown.isEmpty {
             result.pages += 1
-            guard let image else {
+            guard let image = images[index] else {
                 result.failed += 1
-                result.layers.append(.notCaptured(shown))
+                result.layers += Self.rects(frame.shown, minus: holes).map { .notCaptured($0) }  // a dialog's card stays
                 continue
             }
-            result.layers.append(.page(image, rect, holes: WindowOverlayHost.inWindowOverlayRects(of: window),
-                                       clip: WindowImageClip(CGPath(rect: shown, transform: nil))))
+            result.layers.append(.page(image, frame.rect, holes: holes, clip: WindowImageClip(CGPath(rect: frame.shown, transform: nil))))
         }
         return result
+    }
+    /// `rect` without `holes`, as rects that do not overlap.
+    static func rects(_ rect: NSRect, minus holes: [NSRect]) -> [NSRect] {
+        holes.reduce([rect]) { pieces, hole in
+            pieces.flatMap { piece -> [NSRect] in
+                let cut = piece.intersection(hole)
+                guard !cut.isEmpty else { return [piece] }
+                return [
+                    NSRect(x: piece.minX, y: piece.minY, width: piece.width, height: cut.minY - piece.minY),
+                    NSRect(x: piece.minX, y: cut.maxY, width: piece.width, height: piece.maxY - cut.maxY),
+                    NSRect(x: piece.minX, y: cut.minY, width: cut.minX - piece.minX, height: cut.height),
+                    NSRect(x: cut.maxX, y: cut.minY, width: piece.maxX - cut.maxX, height: cut.height),
+                ].filter { $0.width > 0 && $0.height > 0 }
+            }
+        }
     }
 }

@@ -259,6 +259,7 @@ struct RemoteLayerPaneSessionTests {
         try await Self.until { lastRequest() != nil }
         helper.send(.picture(.init(id: try #require(lastRequest()), png: "not base64 png", scale: 1)))
         #expect(await broken == nil)
+        session.sendState(.geometry(try #require(session.view.hello()).geometry))  // a resize: the next one asks again
         // An answer for an id nobody asked: ignored; the asked one times out; its late answer changes nothing.
         async let timedOut = session.picture(timeout: .seconds(2))
         try await Self.until { (lastRequest() ?? 0) >= 2 }
@@ -277,16 +278,40 @@ struct RemoteLayerPaneSessionTests {
     @Test func screenshotsInQuickSuccessionShareOnePicture() async throws {
         let launcher = StandInLauncher()
         let (session, helper, window) = try await Self.running(launcher)
+        func requests() -> [UInt64] {
+            helper.messages.compactMap { if case .snapshot(let request) = $0 { request.id } else { nil } }
+        }
+        // Two screenshots at once share one request.
         async let first = session.picture()
-        try await Self.until { helper.messages.contains { $0.type == "snapshot" } }
-        guard case .snapshot(let request)? = helper.messages.last(where: { $0.type == "snapshot" }) else { return }
-        helper.send(.picture(.init(id: request.id, png: Self.tinyPNG, scale: 1)))
+        async let second = session.picture()
+        try await Self.until { !requests().isEmpty }
+        await Task.yield()
+        helper.send(.picture(.init(id: try #require(requests().last), png: Self.tinyPNG, scale: 1)))
         #expect(await first != nil)
+        #expect(await second != nil)
+        #expect(requests().count == 1)
         // A window recording asks several times a second: within the reuse window the helper is not asked again.
-        let second = await session.picture()
-        #expect(second != nil)
-        #expect(helper.messages.filter { $0.type == "snapshot" }.count == 1)
+        #expect(await session.picture() != nil)
+        #expect(requests().count == 1)
+        // After a resize the old picture no longer fits: the helper is asked.
+        session.sendState(.geometry(try #require(session.view.hello()).geometry))
+        async let third = session.picture()
+        try await Self.until { requests().count == 2 }
+        helper.send(.picture(.init(id: try #require(requests().last), png: Self.tinyPNG, scale: 1)))
+        #expect(await third != nil)
         window.close()
+    }
+
+    @Test func stripesLeaveADialogsCardUncovered() {
+        let pane = NSRect(x: 0, y: 0, width: 100, height: 100)
+        let card = NSRect(x: 40, y: 40, width: 20, height: 20)
+        let pieces = RemoteLayerPaneView.rects(pane, minus: [card, NSRect(x: 500, y: 500, width: 10, height: 10)])
+        #expect(pieces.allSatisfy { $0.intersection(card).isEmpty })
+        let area: CGFloat = pieces.reduce(0) { $0 + $1.width * $1.height }
+        #expect(area == 9_600)
+        #expect(RemoteLayerPaneView.rects(pane, minus: [pane]).isEmpty)
+        let untouched: [NSRect] = RemoteLayerPaneView.rects(pane, minus: [])
+        #expect(untouched == [pane])
     }
 
     @Test func closingThePaneEndsAWaitingScreenshot() async throws {

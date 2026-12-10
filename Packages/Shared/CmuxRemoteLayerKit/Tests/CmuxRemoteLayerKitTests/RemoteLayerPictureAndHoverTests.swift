@@ -100,3 +100,28 @@ struct RemoteLayerHoverTests {
         #expect(first.updates == before + 2)
     }
 }
+
+@Suite("Tracking loops")
+@MainActor
+struct RemoteLayerTrackingLoopTests {
+    /// One pass of the main run loop in `mode`, held open by a timer so it does not return at once.
+    static func pass(_ mode: RunLoop.Mode) {
+        let timer = Timer(timeInterval: 0.001, repeats: false) { _ in }
+        RunLoop.main.add(timer, forMode: mode)
+        _ = RunLoop.main.run(mode: mode, before: Date(timeIntervalSinceNow: 0.05))
+        timer.invalidate()
+    }
+
+    @Test("a menu's many passes are one start and one end")
+    func oneStartOneEnd() {
+        var changes: [Bool] = []
+        let loops = RemoteLayerTrackingLoops { changes.append($0) }
+        for _ in 0..<5 { Self.pass(.eventTracking) }  // one pass per event while the menu is open
+        #expect(changes == [true])
+        Self.pass(.default)  // the menu closed: the run loop is back in its default mode
+        #expect(changes == [true, false])
+        Self.pass(.default)
+        #expect(changes == [true, false])
+        withExtendedLifetime(loops) {}
+    }
+}
