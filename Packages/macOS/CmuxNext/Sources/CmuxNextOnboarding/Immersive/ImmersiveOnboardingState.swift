@@ -222,8 +222,8 @@ public final class ImmersiveOnboardingState {
     public var agentIcons: [String: NSImage] = [:]
     public var appIcon: NSImage
     public var computerUseIcon: NSImage?
-    /// Incremented whenever the Splash Bezel Bounce animation should replay from frame 0.
     public var splashReplayNonce: Int = 0
+    public private(set) var isSplashGetStartedVisible = false
     public var tourStatusHint: String?
     public var classicImport: ImmersiveClassicImportState { get { classicImportRunner.state } set { classicImportRunner.state = newValue } }
 
@@ -446,6 +446,7 @@ public final class ImmersiveOnboardingState {
         deferredWarmTask = nil
 
         isExpandingFromSplash = false
+        isSplashGetStartedVisible = false
         isAgentsInlineSignInActive = false
         completedShortcuts = []
         nudgeMessage = nil
@@ -615,17 +616,10 @@ public final class ImmersiveOnboardingState {
         sound.play(.interact)
     }
 
-    public func notifySplashIntroMounted() {
-        onSplashIntroMounted?()
-    }
-
-    public func notifySplashTypingFinished() {
-        onSplashTypingFinished?()
-    }
-
-    public func notifySplashSettled() {
-        onSplashSettled?()
-    }
+    public func notifySplashIntroMounted() { onSplashIntroMounted?() }
+    public func notifySplashTypingFinished() { onSplashTypingFinished?() }
+    public func notifySplashGetStartedVisible() { isSplashGetStartedVisible = true }
+    public func notifySplashSettled() { isSplashGetStartedVisible = true; onSplashSettled?() }
 
     /// Warms post-Splash models and Beat 1 background workspaces once Splash finishes settling
     /// (zero CPU/MainActor contention during Splash cursor blinks, typing, and domino break).
@@ -659,7 +653,7 @@ public final class ImmersiveOnboardingState {
         splashPreviewTask?.cancel()
         splashPreviewTask = nil
         isExpandingFromSplash = true
-        sound.play(.stepForward)
+        sound.play(.tourBeat1)
         // Simultaneously optically zooms the REAL cmux `NSWindow` from `splashRect` -> `showcaseAppRect`
         // at 120fps while Splash chrome dissolves cleanly out; `completeSplashExpansion()` is invoked
         // directly from the `CADisplayLink` completion tick for a zero-gap landing into Beat 1.
@@ -680,12 +674,12 @@ public final class ImmersiveOnboardingState {
         guard stage == .splash, isExpandingFromSplash else { return }
         expansionTask?.cancel()
         isExpandingFromSplash = false
+        isSplashGetStartedVisible = false
         stage = .tour
         tourBeat = .chat
         tourBeatInteractiveComplete = false
         tourStatusHint = nil
         nudgeMessage = nil
-        sound.play(.tourBeat1)
         recordStageTransition(to: .tour, isStart: false); onStageChange?(.tour, .chat)
 
         expansionTask = Task { [weak self] in
@@ -698,10 +692,7 @@ public final class ImmersiveOnboardingState {
             self.tourTask = Task { [weak self] in
                 guard let self, !Task.isCancelled, self.stage == .tour, self.tourBeat == .chat else { return }
                 await self.host?.runRealNewWorkspaceAndBeat1(
-                    onCommandN: { [weak self] in
-                        guard let self, self.stage == .tour, self.tourBeat == .chat else { return }
-                        self.sound.play(.interact)
-                    },
+                    onCommandN: {},
                     onKeystroke: { [weak self] in
                         self?.sound.play(.keystroke)
                     },
@@ -765,6 +756,7 @@ public final class ImmersiveOnboardingState {
         tourTask?.cancel(); tourTask = nil
         stagePrepTask?.cancel(); stagePrepTask = nil
         isExpandingFromSplash = false
+        isSplashGetStartedVisible = false
         tourStatusHint = nil
         nudgeMessage = nil
         tourBeatInteractiveComplete = false
@@ -826,6 +818,7 @@ public final class ImmersiveOnboardingState {
         }
 
         if target == .splash {
+            isSplashGetStartedVisible = false
             splashReplayNonce += 1
             splashPreviewStartedForCurrentLaunch = true
             startSplashLivePreviewCapture()
@@ -843,6 +836,7 @@ public final class ImmersiveOnboardingState {
     /// incomplete required action, fires a tactile shake + flash nudge instead of advancing.
     public func advance(respectGate: Bool = true) {
         if stage == .splash {
+            if respectGate, !isSplashGetStartedVisible { return }
             beginTourFromSplash()
             return
         }
@@ -959,6 +953,7 @@ public final class ImmersiveOnboardingState {
         stagePrepTask?.cancel()
         stagePrepTask = nil
         isExpandingFromSplash = false
+        isSplashGetStartedVisible = false
         tourBeatInteractiveComplete = false
         tourStatusHint = nil
         nudgeMessage = nil
@@ -993,6 +988,7 @@ public final class ImmersiveOnboardingState {
         stagePrepTask?.cancel()
         stagePrepTask = nil
         isExpandingFromSplash = false
+        isSplashGetStartedVisible = false
         isAgentsInlineSignInActive = false
         completedShortcuts = []
         tourBeatInteractiveComplete = false
