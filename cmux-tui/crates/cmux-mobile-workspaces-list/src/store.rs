@@ -34,6 +34,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::disk::{self, DiskWriter, Record};
+use crate::display::{self, DisplayEntry, MacSlot, Presentation, SequenceOptions};
 use crate::frames::{Frame, Frames, Indexed};
 use crate::order::{self, Entry, Folds, LiveRow, MacOrder};
 use crate::plan::{Interner, Plan, PlanRow, PlanSection, RowKey, RowKind, SectionKey, SectionKind};
@@ -277,121 +278,81 @@ impl Inner {
         Plan { version: self.plan_version, sections: self.sections(&orders, values) }
     }
 
-    /// The sections over `orders`, each Mac's order.
+    /// The sections over `orders`, each Mac's order: the display sequence
+    /// ([`display::display_sequence`], the one place the order is decided),
+    /// its shown entries keyed and split into sections.
     fn sections(
         &mut self,
         orders: &HashMap<String, MacOrder>,
         values: &HashMap<RowKey, RowValue>,
     ) -> Vec<PlanSection> {
-        // (mac rank, place) -> row, for Needs You; (pin place, mac rank) for Pinned.
-        let mut needs: Vec<((usize, usize), PlanRow)> = Vec::new();
-        let mut pinned: Vec<((usize, usize), PlanRow)> = Vec::new();
-        let mut workspaces: Vec<PlanRow> = Vec::new();
         let macs = self.macs.clone();
-        for (rank, info) in macs.iter().enumerate() {
-            if info.state == MacState::Offline
-                || self.view.scope.as_ref().is_some_and(|scope| *scope != info.mac)
-            {
+        let slots: Vec<MacSlot<'_>> = macs
+            .iter()
+            .filter(|info| {
+                info.state != MacState::Offline
+                    && self.view.scope.as_ref().is_none_or(|scope| *scope == info.mac)
+            })
+            .filter_map(|info| {
+                Some(MacSlot {
+                    mac: info.mac.as_str(),
+                    order: orders.get(&info.mac)?,
+                    live: info.state == MacState::Live,
+                })
+            })
+            .collect();
+        let options = SequenceOptions {
+            presentation: Presentation::NeedsYou,
+            other_sections_shown: self.view.other_sections_shown,
+        };
+        let interner = &self.interner;
+        let mut needs_you = |mac: &str, id: &str| {
+            interner
+                .get(&row_id(mac, id))
+                .and_then(|key| values.get(&RowKey(key)))
+                .is_some_and(|value| value.needs_you)
+        };
+        let sequence = display::display_sequence(&slots, options, &mut needs_you);
+        let mut sections: Vec<PlanSection> = Vec::new();
+        let mut current: Option<(SectionKind, Vec<PlanRow>)> = None;
+        for entry in sequence {
+            if !entry.shown() {
                 continue;
             }
-            let Some(order) = orders.get(&info.mac) else { continue };
-            let mac: Arc<str> = Arc::from(info.mac.as_str());
-            let live = info.state == MacState::Live;
-            let needs_you = |this: &mut Inner, id: &Arc<str>| -> Option<PlanRow> {
-                let row = this.intern_row(
-                    &row_id(&mac, id),
-                    RowKind::Workspace { mac: mac.clone(), workspace: id.clone() },
-                    0,
-                );
-                (live && values.get(&row.key).is_some_and(|v| v.needs_you)).then_some(row)
+            let row = match &entry {
+                DisplayEntry::Title { section } => {
+                    if let Some((kind, rows)) = current.take() {
+                        sections.push(self.section(kind, rows));
+                    }
+                    current = Some((*section, Vec::new()));
+                    self.title(*section)
+                }
+                DisplayEntry::Group { mac, group, name, depth, folded, members, .. } => self
+                    .intern_row(
+                        &group_id(mac, group),
+                        RowKind::GroupHeader {
+                            mac: Arc::from(mac.as_str()),
+                            group: Arc::from(group.as_str()),
+                            name: Arc::from(name.as_str()),
+                            folded: *folded,
+                            members: *members,
+                        },
+                        *depth,
+                    ),
+                DisplayEntry::Workspace { mac, workspace, depth, .. } => self.intern_row(
+                    &row_id(mac, workspace),
+                    RowKind::Workspace {
+                        mac: Arc::from(mac.as_str()),
+                        workspace: Arc::from(workspace.as_str()),
+                    },
+                    *depth,
+                ),
             };
-            for (place, id) in order.pinned.iter().enumerate() {
-                match needs_you(self, id) {
-                    // After the Mac's machine rows, as the app's sidebar index puts a pinned row.
-                    Some(row) => needs.push(((rank, order.rows.len() + place), row)),
-                    None => {
-                        let row = self.intern_row(
-                            &row_id(&mac, id),
-                            RowKind::Workspace { mac: mac.clone(), workspace: id.clone() },
-                            0,
-                        );
-                        pinned.push(((place, rank), row));
-                    }
-                }
-            }
-            // Entry index -> the header's index in `workspaces` (shown headers only).
-            let mut header_at: HashMap<usize, usize> = HashMap::new();
-            let mut counts: HashMap<usize, u32> = HashMap::new();
-            for (index, entry) in order.rows.iter().enumerate() {
-                match entry {
-                    Entry::Group { item, name, depth, folded, hidden, .. } => {
-                        if *hidden {
-                            continue;
-                        }
-                        header_at.insert(index, workspaces.len());
-                        let row = self.intern_row(
-                            &group_id(&mac, item),
-                            RowKind::GroupHeader {
-                                mac: mac.clone(),
-                                group: item.clone(),
-                                name: name.clone(),
-                                folded: *folded,
-                                members: 0,
-                            },
-                            *depth,
-                        );
-                        workspaces.push(row);
-                    }
-                    Entry::Workspace { id, depth, hidden, group } => {
-                        if let Some(row) = needs_you(self, id) {
-                            needs.push(((rank, index), row));
-                            continue;
-                        }
-                        if let Some(group) = group {
-                            *counts.entry(*group).or_default() += 1;
-                        }
-                        if !hidden {
-                            let row = self.intern_row(
-                                &row_id(&mac, id),
-                                RowKind::Workspace { mac: mac.clone(), workspace: id.clone() },
-                                *depth,
-                            );
-                            workspaces.push(row);
-                        }
-                    }
-                }
-            }
-            for (entry, count) in counts {
-                if let Some(&at) = header_at.get(&entry)
-                    && let Some(RowKind::GroupHeader { members, .. }) =
-                        workspaces.get_mut(at).map(|r| &mut r.kind)
-                {
-                    *members = count;
-                }
-            }
+            // A sidebar with no title above it is the Workspaces section.
+            current.get_or_insert_with(|| (SectionKind::Workspaces, Vec::new())).1.push(row);
         }
-        needs.sort_by_key(|(place, _)| *place);
-        pinned.sort_by_key(|(place, _)| *place);
-        let mut sections = Vec::new();
-        let has_needs = !needs.is_empty();
-        let has_pinned = !pinned.is_empty();
-        if has_needs {
-            let mut rows = vec![self.title(SectionKind::NeedsYou)];
-            rows.extend(needs.into_iter().map(|(_, row)| row));
-            sections.push(self.section(SectionKind::NeedsYou, rows));
-        }
-        if has_pinned {
-            let mut rows = vec![self.title(SectionKind::Pinned)];
-            rows.extend(pinned.into_iter().map(|(_, row)| row));
-            sections.push(self.section(SectionKind::Pinned, rows));
-        }
-        if !workspaces.is_empty() {
-            let mut rows = Vec::with_capacity(workspaces.len() + 1);
-            if has_needs || has_pinned || self.view.other_sections_shown {
-                rows.push(self.title(SectionKind::Workspaces));
-            }
-            rows.extend(workspaces);
-            sections.push(self.section(SectionKind::Workspaces, rows));
+        if let Some((kind, rows)) = current {
+            sections.push(self.section(kind, rows));
         }
         sections
     }

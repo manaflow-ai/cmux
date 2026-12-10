@@ -19,7 +19,8 @@ pub struct SectionKey(pub u64);
 
 /// What a section is. The plan's sections come in this order, each only
 /// when it has a row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SectionKind {
     /// The rows that need you, from every live Mac.
     NeedsYou,

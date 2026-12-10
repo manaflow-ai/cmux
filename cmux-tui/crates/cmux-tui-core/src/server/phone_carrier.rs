@@ -20,6 +20,8 @@ const COMMANDS: &[&str] = &[
     "identify",
     "set-client-info",
     "list-workspaces",
+    "list-display-open",
+    "list-display-want",
     "create-workspace",
     "new-conversation-tab",
     "close-surface",

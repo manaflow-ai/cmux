@@ -46,13 +46,15 @@ use crate::resource::ResourceOperation;
 /// target: reads of the whole session, the connection's own settings, and
 /// creating a new workspace or group. Any other command that names no target
 /// is refused while the current workspace is incognito (fail closed).
-const NO_CURRENT_TARGET: [&str; 36] = [
+const NO_CURRENT_TARGET: [&str; 38] = [
     "identify",
     "ping",
     "server-stats",
     "set-client-info",
     "list-clients",
     "list-workspaces",
+    "list-display-open",
+    "list-display-want",
     "list-workspace-groups",
     "list-tab-groups",
     "list-saved-tab-groups",

@@ -40,6 +40,9 @@ ghostty-vt.workspace = true
 cmux-terminal-find.workspace = true
 cmux-tui-cdp.workspace = true
 cmux-layout-reducer.workspace = true
+# The Workspaces list's display sequence and its pages and deltas (`list-display-open`): the
+# one place the phone's list order is decided, on the Mac.
+cmux-mobile-workspaces-list.workspace = true
 # The tab a pane selects after a close (close_focus::tab), the app's own rule.
 cmux-focus-core.workspace = true
 # The daemon checks URLs with the URL parser (`url`); the app links the crate without it.

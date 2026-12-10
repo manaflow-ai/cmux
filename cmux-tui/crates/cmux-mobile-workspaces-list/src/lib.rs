@@ -6,6 +6,10 @@
 //! - [`store`]: each Mac's sidebar document mirror (the Mac's own engine,
 //!   `cmux_layout_reducer::sidebar_doc::mirror`), its live workspaces and
 //!   their values under versions, the phone's group folds, and the plan.
+//! - [`display`]: the display sequence, the one place the list's order is
+//!   decided (the Mac's daemon cuts its snapshot from it, the store plans from it).
+//! - [`paged`]: the list in pages from one snapshot, the slim row, the
+//!   Mac's anchor deltas and the phone's side that applies them as given.
 //! - [`order`]: one Mac's rows in its sidebar's order, from the document
 //!   with the Mac's view and projection.
 //! - [`plan`]: what the list shows: Needs You, Pinned and the Macs' rows,
@@ -19,8 +23,10 @@
 
 pub mod diff;
 pub mod disk;
+pub mod display;
 pub mod frames;
 pub mod order;
+pub mod paged;
 pub mod plan;
 pub mod store;
 pub mod value;
