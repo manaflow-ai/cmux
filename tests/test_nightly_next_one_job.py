@@ -62,6 +62,15 @@ def workflow() -> dict:
     return yaml.safe_load(inline_scripts(WORKFLOW.read_text(encoding="utf-8")))
 
 
+def run_body(step: dict) -> str:
+    """The step's shell: its run, or the nightly-steps script it calls (#79079 moved inline bodies there)."""
+    run = str(step.get("run") or "")
+    prefix = "bash scripts/ci/nightly-steps/"
+    if run.startswith(prefix) and run.endswith(".sh") and " " not in run[len(prefix):]:
+        return (ROOT / run[len("bash "):]).read_text(encoding="utf-8")
+    return run
+
+
 def one_line(value) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip()
 
@@ -379,7 +388,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
         hand = next(step for step in one_steps if step.get("name") == "Hand the deltas job its inputs")
         self.assertEqual(hand.get("id"), "deltas-inputs")
         for name in ("build", "dmg", "dmg_release", "appcast", "min_system"):
-            self.assertIn(f'echo "{name}=', hand.get("run", ""))
+            self.assertIn(f'echo "{name}=', run_body(hand))
         job = jobs["nightly-next-deltas"]
         self.assertIn("nightly-next-one", job.get("needs") or [])
         self.assertIn("needs.nightly-next-one.outputs.feed_written == 'true'", one_line(job.get("if")))
@@ -414,9 +423,9 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertLess(sdk, stray)
         self.assertIn("refuse_stray_processes.py", steps[stray].get("run", ""))
         secrets = [i for i, b in enumerate(blobs) if "secrets." in b]
-        # The pinned CI-infra bootstrap runs twice before publication; the hold above keeps both
-        # secret-backed bootstrap steps behind the whole-Mac claim as well.
-        self.assertEqual(secrets, [3, 5, read_r2, build, upload])
+        # The pinned CI-infra bootstrap no longer reads a secret (#79215 fetches it with the job token or
+        # codeload), so only the R2 read, the deltas build and the upload carry secrets, all behind the hold.
+        self.assertEqual(secrets, [read_r2, build, upload])
         self.assertEqual(
             set(re.findall(r"secrets\.([A-Za-z0-9_]+)", blobs[read_r2])),
             {"NIGHTLY_NEXT_R2_ACCESS_KEY_ID", "NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY", "NIGHTLY_NEXT_R2_ACCOUNT_ID"},
@@ -581,7 +590,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertEqual(steps[mark]["env"]["KEY"], key)
         split = workflow()["jobs"]["build-nightly-ghostty-cli-helper"]["steps"]
         for install_steps in (steps, split):
-            install = next(s for s in install_steps if s.get("name") == "Install Zig")["run"]
+            install = run_body(next(s for s in install_steps if s.get("name") == "Install Zig"))
             cache = 'export ZIG_TARBALL_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/cmux/zig-tarballs"'
             self.assertLess(install.index(cache), install.index("./scripts/install-zig-ci.sh"))
         self.assertGreater(int(self.job["env"]["ZIG_DOWNLOAD_BUDGET_SECONDS"]), 480)
