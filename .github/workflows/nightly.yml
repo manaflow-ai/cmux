@@ -2187,6 +2187,12 @@ jobs:
         if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
         run: bash scripts/ci/nightly-steps/app-report-chromium-engine.sh
 
+      # An RC ships Intel and Apple silicon builds; each needs its Chromium engine slice (the fetch and the thin
+      # bundle only warn). scripts/cmux-next/require-cef-archs.sh; release.yml runs the same check.
+      - name: Require the Chromium engine for every RC architecture
+        if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT && needs.decide.outputs.track == 'rc'
+        run: bash scripts/cmux-next/require-cef-archs.sh build-universal/Build/Products/Release/cmux.app "$NIGHTLY_COMPILE_ARCHS"
+
       - name: Upload dSYMs to Sentry
         if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.build_only != 'true' && needs.decide.outputs.track != 'nightly-next'
         continue-on-error: true
@@ -6849,7 +6855,10 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
-        run: bash scripts/ci/nightly-steps/inline-25-adopt-the-nightly-build-source.sh
+        # .publish-tooling: on a self-hosted runner the build tree reaches the workspace root only at the warm
+        # checkout below; a bare scripts/ path here exits 127. nightly-sim lint:
+        # script-before-checkout.
+        run: bash .publish-tooling/scripts/ci/nightly-steps/inline-25-adopt-the-nightly-build-source.sh
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-nightly-next-one-mint-the-release-app-token-for-the-warm-che.md
       - name: Mint the release App token for the warm checkout
         id: warm-fetch-token
@@ -7074,6 +7083,15 @@ jobs:
           PREPARED_APP_ARTIFACT: cmux-nightly-prepared-app-shadow-${{ github.run_id }}
           NIGHTLY_SHOULD_PUBLISH: "true"
         run: bash scripts/ci/nightly-steps/prepare-record-app-digest.sh
+      # Why: .github/actions/nightly-sign-shadow/action.yml (RFD 0265: the fleet's sign workers sign a copy)
+      - name: Sign a copy on the fleet's sign workers (shadow)
+        if: vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: ./.github/actions/nightly-sign-shadow
+        with:
+          controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
+          ref: ${{ github.sha }}
       - name: Upload unsigned app for signer shadow
         if: vars.NIGHTLY_SIGNER_SHADOW == 'on' && !env.LEFT_SLOT
         id: signer-shadow-upload
