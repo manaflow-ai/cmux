@@ -173,7 +173,7 @@ EXPECTED_CHECKS = [{'env': {'SCOPE_MODE': "${{ steps.selected_scope.outputs.mode
           'SELECTED_COUNT': '${{ steps.selected_scope.outputs.selected_count }}',
           'MERGE_REPO': '${{ steps.merge.outputs.repo }}',
           'MERGE_TREE': '${{ steps.merge.outputs.tree }}'},
-  'if': "github.event_name != 'push' && steps.scope.outputs.run == 'true'",
+  'if': "github.event_name != 'push' && github.event_name != 'workflow_dispatch' && steps.scope.outputs.run == 'true'",
   'name': 'Check pull-request or merge-group source with trusted policy',
   'run': 'set -euo pipefail\n'
          'checker=(\n'
@@ -210,7 +210,7 @@ EXPECTED_CHECKS = [{'env': {'SCOPE_MODE': "${{ steps.selected_scope.outputs.mode
          'esac\n',
   'working-directory': 'trusted/web'},
  {'env': {'BEFORE_SHA': '${{ github.event.before }}', 'HEAD_SHA': '${{ github.sha }}'},
-  'if': "github.event_name == 'push'",
+  'if': "github.event_name == 'push' || github.event_name == 'workflow_dispatch'",
   'name': 'Check main push with trusted policy',
   'run': 'set -euo pipefail\n'
          'if [ -n "${BEFORE_SHA:-}" ] && [ "$BEFORE_SHA" != '
@@ -1050,7 +1050,7 @@ def main() -> int:
         for step in job["steps"]
         if step.get("name") == "Checkout trusted policy revision"
     )
-    expected_fetch_depth = "${{ github.event_name != 'push' && 1 || 0 }}"
+    expected_fetch_depth = "${{ github.event_name != 'push' && github.event_name != 'workflow_dispatch' && 1 || 0 }}"
     if trusted_checkout.get("with", {}).get("fetch-depth") != expected_fetch_depth:
         print(
             "FAIL: trusted policy checkout must stay shallow on PR/merge-group runs "
@@ -1079,7 +1079,7 @@ def main() -> int:
         "Install trusted web tooling",
         "Create empty trusted Bun config",
     }
-    expected_if = "github.event_name == 'push' || steps.scope.outputs.run == 'true'"
+    expected_if = "github.event_name == 'push' || github.event_name == 'workflow_dispatch' || steps.scope.outputs.run == 'true'"
     for step in steps:
         if step.get("name") in expensive and step.get("if") != expected_if:
             print(f"FAIL: {step['name']} must be skipped for complexity-irrelevant PRs")
