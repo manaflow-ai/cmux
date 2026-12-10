@@ -15,3 +15,51 @@ cmux-ci test (fleet): still waiting on `cmux-ci wait` after 180 s (bound 4680 s;
 cmux-ci test (fleet): still waiting on `cmux-ci wait` after 240 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
 cmux-ci test (fleet): still waiting on `cmux-ci wait` after 300 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
 cmux-ci test (fleet): still waiting on `cmux-ci wait` after 360 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 420 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 480 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 541 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 601 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 661 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 721 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+      at <anonymous> (/srv/cmux-ci/work/jobs/4ba010f49222d719e1db87c2/src/webviews/test/chat-flow-shift-budget-browser.test.ts:754:74)
+(fail) chromium > background: the transcript and the composer stay inside the flow's shift budget [6646.14ms]
+flow-shift webkit send send: stray 0px composer 0px cls 0 
+flow-shift webkit send reply: stray 0px composer 0px cls 0 
+flow-shift webkit send turn ends: stray 0px composer 0px cls 0 
+PROBE webkit send tanstack
+132 stundefined shundefined chundefined thTopundefined||thHundefined live- dockundefined@undefined 
+2632 st0.0 sh732 ch732 thTop0px|none|thH32 live- dock88@672.0 
+4182 st2145.0 sh2877 ch732 thTop0px|none|thH32 live- dock88@672.0 worked-user-73@513.3h40t assistant-78@553.3h23t summary-86@584.0h32t
+4919 st2709.0 sh3441 ch732 thTop0px|none|thH32 live198.8 dock88@672.0 local-ffd20d03@84.0h43t worked-local-f@158.8h40t thinking-live@198.8h32t
+5355 st2710.0 sh3442 ch732 thTop0px|none|thH32 live228.5 dock88@672.0 worked-local-f@157.8h40t assistant-90@197.8h23t thinking-live@228.5h32t
+5994 st2710.0 sh3442 ch732 thTop0px|none|thH32 live228.5 dock88@672.0 worked-local-f@157.8h40t assistant-90@197.8h58t thinking-live@228.5h32t
+6010 st2709.0 sh3441 ch732 thTop0px|none|thH32 live264.3 dock88@672.0 worked-local-f@158.8h40t assistant-90@198.8h58t thinking-live@264.3h32t
+6058 st2709.0 sh3441 ch732 thTop0px|none|thH32 live264.3 dock88@672.0 worked-local-f@158.8h40t assistant-90@198.8h92t thinking-live@264.3h32t
+6075 st2709.0 sh3441 ch732 thTop0px|none|thH32 live299.0 dock88@672.0 worked-local-f@158.8h40t assistant-90@198.8h92t thinking-live@299.0h32t
+6167 st2709.0 sh3441 ch732 thTop0px|none|thH32 live299.0 dock88@672.0 worked-local-f@158.8h40t assistant-90@198.8h162t thinking-live@299.0h32t
+6179 st2710.0 sh3442 ch732 thTop0px|none|thH32 live367.5 dock88@672.0 worked-local-f@157.8h40t assistant-90@197.8h162t thinking-live@367.5h32t
+6777 st2710.0 sh3442 ch732 thTop0px|none|thH32 live- dock88@672.0 worked-local-f@157.8h40t assistant-90@197.8h162t summary-119@367.5h32t
+(pass) webkit > send: the transcript and the composer stay inside the flow's shift budget [7950.88ms]
+flow-shift webkit background send: stray 0px composer 0px cls 0 
+flow-shift webkit background background starts: stray 0px composer 0px cls 0 
+flow-shift webkit background reply: stray 0px composer 0px cls 0 
+flow-shift webkit background turn ends: stray 0px composer 0px cls 0 
+flow-shift webkit background background ends: stray 0px composer 0px cls 0 
+PROBE webkit background tanstack
+18 stundefined shundefined chundefined thTopundefined||thHundefined live- dockundefined@undefined 
+2512 st0.0 sh732 ch732 thTop0px|none|thH32 live- dock88@672.0 
+2753 st2494.0 sh3226 ch732 thTop0px|none|thH32 live- dock88@672.0 worked-user-88@373.8h40t assistant-90@413.8h162t summary-119@583.5h32t
+3367 st3057.0 sh3789 ch732 thTop0px|none|thH32 live199.3 dock88@672.0 local-9c24b0c1@84.5h43t worked-local-9@159.3h40t thinking-live@199.3h32t
+5196 st3058.0 sh3790 ch732 thTop0px|none|thH32 live229.0 dock88@672.0 worked-local-9@158.3h40t assistant-125@198.3h23t thinking-live@229.0h32t
+5749 st3058.0 sh3790 ch732 thTop0px|none|thH32 live- dock88@672.0 worked-local-9@158.3h40t assistant-125@198.3h23t summary-133@229.0h32t
+(pass) webkit > background: the transcript and the composer stay inside the flow's shift budget [6651.63ms]
+ 2 pass
+ 17 filtered out
+ 2 fail
+ 12 expect() calls
+Ran 4 tests across 1 file. [78.24s]
+CMUX_CI_FLEET_RECEIPT={"source_sha": "e7841eb5afb3f50fe44e2f3fa483ca4ffb0d653b", "head_after": "e7841eb5afb3f50fe44e2f3fa483ca4ffb0d653b", "exit_code": 1, "timed_out": false, "command_sha256": "0c65418a2e4e83422c9b708f108252fbba513a898635398be9029e28468d4e67", "tree_sha": "e75883314095738c8247ab11c9a3f3ef1b8e2054"}
+command failed: exit status 1
+job 4ba010f49222d719e1db87c2 failed: exit status 1
+Full log: /Users/cmux/.cache/cmux-ci-fleet/4ba010f49222d719e1db87c2.log (3645 lines)
+cmux-ci test: FAILURE route=fleet-linux-pool source=e7841eb5afb3f50fe44e2f3fa483ca4ffb0d653b job=4ba010f49222d719e1db87c2 exit=1: the command exited 1

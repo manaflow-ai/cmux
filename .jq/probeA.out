@@ -14,3 +14,19 @@ cmux-ci test (fleet): still waiting on `cmux-ci wait` after 120 s (bound 4680 s;
 cmux-ci test (fleet): still waiting on `cmux-ci wait` after 180 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
 cmux-ci test (fleet): still waiting on `cmux-ci wait` after 241 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
 cmux-ci test (fleet): still waiting on `cmux-ci wait` after 301 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 361 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 421 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 481 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 541 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 601 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 661 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+(pass) webkit > background: the transcript and the composer stay inside the flow's shift budget [6801.42ms]
+ 4 pass
+ 17 filtered out
+ 0 fail
+ 12 expect() calls
+Ran 4 tests across 1 file. [78.45s]
+CMUX_CI_FLEET_RECEIPT={"source_sha": "e7841eb5afb3f50fe44e2f3fa483ca4ffb0d653b", "head_after": "e7841eb5afb3f50fe44e2f3fa483ca4ffb0d653b", "exit_code": 0, "timed_out": false, "command_sha256": "1f9ce5392c796114333b58d2f3404db98719099b4dd6c0f45063997e052d73a6", "tree_sha": "e75883314095738c8247ab11c9a3f3ef1b8e2054"}
+job 1c6c218aa50d0de3ad82d3bf done
+Full log: /Users/cmux/.cache/cmux-ci-fleet/1c6c218aa50d0de3ad82d3bf.log (1842 lines)
+cmux-ci test: SUCCESS route=fleet-linux-pool source=e7841eb5afb3f50fe44e2f3fa483ca4ffb0d653b job=1c6c218aa50d0de3ad82d3bf exit=0: the command exited 0
