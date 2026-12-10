@@ -17,7 +17,6 @@ import type { SignIn } from "./signIn";
 import { useChatAccounts } from "./chatAccounts";
 import { useModelMenuAccountRow, useModelMenuSearchField } from "./chatDisplay";
 import { useClaudeConnectFlow } from "./useClaudeConnectFlow";
-import { CLAUDE_CONNECT_BRAND, CODEX_CONNECT_BRAND } from "./claudeConnect";
 import { CloudServedContext } from "./cloudServed";
 import type { QuickMenuExtras } from "./QuickModelMenu";
 import { sessionModels } from "./modelCatalog";
@@ -85,6 +84,7 @@ import {
   withCloudSwitchEntries,
   withLocalCmuxEntry,
   withIncludedEntries,
+  cloudV2ForkTarget,
   type IncludedOffer,
 } from "./cloudV2Inference";
 
@@ -93,6 +93,7 @@ const NO_INCLUDED: readonly IncludedOffer[] = [];
 import { cloudPickerEntries, cloudServedEntries, openCloudSettings, pickerOnCloud } from "./cloudPickerEntries";
 import {
   cloudV2Agent,
+  cloudV2InheritedForkMode,
   cloudV2ModelId,
   cloudV2ModelName,
   cloudV2On,
@@ -347,15 +348,27 @@ export function ComposerPickers({
   // Every chat's menu is the one shared picker of all harnesses and models (cmux#55750: "it should be the same picker here so i can fork to a different agent as well"). A started chat that can fork holds another harness's pick for its next message (`forks`); one that cannot (no session, no daemon forks, Quick Composer) switches in place. No menu narrows to its own harness.
   // On Cloud (cmux#51731) the picker lists the machine's agents, none of this Mac's profiles (cloudPickerEntries.ts); a started Cloud chat that cannot fork opens a new Cloud chat on the pick (`cloudSwitch`).
   const sessionId = summary?.sessionId;
-  // A started Cloud v2 chat never forks in place (its thread is the machine's): a pick of another entry opens a new
-  // Cloud chat on it (`cloudSwitch`).
+  // A started Cloud v2 chat forks as a local one does (cmux#76325): a pick of another entry is held, and the next
+  // message forks the chat onto the bridge on that pick (cloudV2ForkTarget), on the chat's machine with its
+  // conversation, in this pane. Only one that cannot fork opens a new Cloud chat on the pick (`cloudSwitch`).
   const v2Chat = isCloudV2Chat(summary);
-  const forks = locked && fork === true && !!sessionId && !v2Chat;
+  const forks = locked && fork === true && !!sessionId;
   // The chat's held pick of another harness's model (forkHold.ts): its next message runs there.
   const held = useHeldFork(forks ? sessionId : undefined);
   // The harness that pick starts, when it is not this chat's own: the access chip lists and names its
   // modes, never this session's (harnessAccess.ts).
-  const forkTarget = held && held.harness !== summary?.harness ? held.harness : undefined;
+  // A Cloud chat's fork (`held.target`, cmux#76325) on the same agent keeps the chat's own mode chip;
+  // switching to another agent (`claude` <-> `codex`) shows the target agent's modes.
+  const heldCloudAgent = held?.target ? cloudV2Agent(held.target.model) : undefined;
+  const forkTarget = held
+    ? held.target
+      ? heldCloudAgent && heldCloudAgent !== v2Agent
+        ? heldCloudAgent
+        : undefined
+      : held.harness !== summary?.harness
+        ? held.harness
+        : undefined
+    : undefined;
   // The new-chat mode memory this chat's picks write (newChatMode.ts, pane/modeBucket.ts): one bucket
   // read and written, per harness.
   const modeBucketHere = modeBucket(snapshot);
@@ -414,14 +427,15 @@ export function ComposerPickers({
       includedAccount,
     );
   // A started Cloud v2 chat lists them too, around its own entry (Austin 2026-12-06: "we should be able to fork to
-  // other models and stuff for the cloud stuff"): a pick of another entry opens a new Cloud chat on it.
+  // other models and stuff for the cloud stuff"): a pick of another entry is held to fork in place (or opens a new
+  // Cloud chat when the session cannot fork).
   // On This Mac (whether or not Cloud v2 is enabled), the cmux models endpoint reads as the cmux entry under Antigravity, over OpenCode.
   const localCmuxEntries = (entries: typeof allEntries) =>
     withLocalCmuxEntry(entries, includedAccount, includedAll, includedNote);
   const pickerEntries = v2
     ? onCloud && !v2Chat
       ? cloudNewEntries(included)
-      : v2Chat && cloudSwitch
+      : v2Chat && locked
         ? withCloudSwitchEntries(
             v2Entries,
             cloudNewEntries(includedAll),
@@ -713,7 +727,14 @@ export function ComposerPickers({
   // (forkHold.ts; Leo 2026-11-06: "it should only need to necessarily fork when you enter a
   // message on that new model"). Leaving the chat, closing the composer, or losing the fork drops
   // the held pick (review of #37196, F2).
-  const forkTargets = forks ? switchTargets(snapshot.catalog, summary?.harness) : [];
+  // A Cloud v2 chat's targets are its picker's other entries whose agent Cloud v2 runs.
+  const v2ForkTo = (entry: string, model?: string) =>
+    cloudV2ForkTarget(includedAll, entry, model, (id) => allEntries.find((item) => item.id === id)?.family);
+  const forkTargets = !forks
+    ? []
+    : v2Chat
+      ? switchTargets(pickerEntries, summary?.harness).filter((entry) => v2ForkTo(entry.id) !== undefined)
+      : switchTargets(snapshot.catalog, summary?.harness);
   // One set per target list, so the menus' lists are not rebuilt every render.
   const targetsKey = forkTargets.map((target) => target.id).join("\u0000");
   const targetSet = useMemo(() => new Set(targetsKey ? targetsKey.split("\u0000") : []), [targetsKey]);
@@ -728,23 +749,40 @@ export function ComposerPickers({
     const canHoldSameHarness = picked.harness === harness && sessionDroppedModel(picked.model, summary?.configOptions);
     if (!forks || !sessionId || (!canHoldSameHarness && !forkTargets.some((target) => target.id === picked.harness)))
       return;
-    rememberChoice({ harness: picked.harness, ...(picked.model ? { model: picked.model } : {}) });
+    // A Cloud chat's pick is no pick for this Mac's next chat (as `cloudSwitch` leaves it).
+    const target = v2Chat ? v2ForkTo(picked.harness, picked.model) : undefined;
+    if (!target) rememberChoice({ harness: picked.harness, ...(picked.model ? { model: picked.model } : {}) });
+    // A shared-data included model asks first, as a new Cloud chat's pick of it does (pickIncludedCombo).
+    const offer = v2Chat ? includedPick(includedAll, picked.harness, picked.model).offer : undefined;
+    if (includedNeedsConsent(cloudInference.get(), offer)) void cloudInference.askConsent();
     // The fork starts in the mode last picked for a new chat on that harness, as a new chat there
     // does; a pick on the access chip while it is held replaces it (`pickForkMode`). Another harness's
-    // mode never carries: the pick's harness keeps one only if that harness lists it.
-    const keptMode =
-      picked.harness === held?.harness
+    // mode never carries: the pick's harness keeps one only if that harness lists it. A Cloud v2 fork
+    // inherits its parent chat's permission level (`bridge.ts` `forkModeForAgent`) unless the person
+    // explicitly picks a mode on the Mode chip while held — never silently escalating from newChatMode.
+    const targetAgent = target ? cloudV2Agent(target.model) : undefined;
+    const forkModeHarness = target
+      ? targetAgent && targetAgent !== v2Agent
+        ? targetAgent
+        : undefined
+      : picked.harness;
+    const keptMode = !forkModeHarness
+      ? undefined
+      : picked.harness === held?.harness
         ? held.mode
-        : harnessAccess(picked.harness, snapshot.catalog, harnessProfiles, {
-            remembered: modeBucketHere ? newChatModeFor(modeBucketHere, picked.harness) : undefined,
-          })?.current;
+        : target
+          ? undefined
+          : harnessAccess(forkModeHarness, snapshot.catalog, harnessProfiles, {
+              remembered: modeBucketHere ? newChatModeFor(modeBucketHere, forkModeHarness) : undefined,
+            })?.current;
     holdFork({
       sessionId,
       harness: picked.harness,
+      ...(target ? { target } : {}),
       ...(keptMode && picked.harness !== harness ? { mode: keptMode } : {}),
       ...(picked.model ? { model: picked.model } : {}),
       ...(picked.effort ? { effort: picked.effort } : {}),
-      ...(picked.fast ? { fast: true } : {}),
+      ...(picked.fast && !target ? { fast: true } : {}),
       ...(picked.name ? { name: picked.name } : {}),
     });
   };
@@ -1358,35 +1396,41 @@ export function ComposerPickers({
     asksStart || startsCloud || cloudAttached,
   );
   const rememberedStartId = modeBucketHere ? newChatModeFor(modeBucketHere, chipHarness) : undefined;
-  // A held fork starts on this Mac's acpmux in its start mode (or its Cloud start mode on a Cloud
-  // chat) unless a mode is held with it or remembered for that harness (harnessAccess.ts).
+  // A held fork starts on this Mac's acpmux in its start mode unless a mode is held with it or
+  // remembered for that harness (harnessAccess.ts). A cross-agent Cloud v2 fork inherits its parent
+  // chat's permission level (`cloudV2InheritedForkMode`) so the chip matches `bridge.ts` without
+  // silently escalating.
   const forkEntry = forkTarget ? snapshot.catalog.find((entry) => entry.id === forkTarget) : undefined;
   const forkCloudAgent =
-    forkTarget && modeBucketHere === "cloud" ? cloudStartAgent(forkEntry?.family, forkTarget) : undefined;
+    forkTarget && !v2Chat && modeBucketHere === "cloud" ? cloudStartAgent(forkEntry?.family, forkTarget) : undefined;
   const forkStart = useStartMode(
     forkCloudAgent ? forkCloudAgent.harness : forkTarget,
     folder ?? summary?.cwd,
-    forkTarget !== undefined && (modeBucketHere === "local" || modeBucketHere === "cloud"),
+    forkTarget !== undefined && !v2Chat && (modeBucketHere === "local" || modeBucketHere === "cloud"),
   );
   const forkCloudDefault =
     forkCloudAgent && forkStart !== undefined
       ? cloudStartMode(forkCloudAgent.family, forkCloudAgent.harness, forkStart)
       : undefined;
+  const v2ForkInherited =
+    v2Chat && forkTarget ? cloudV2InheritedForkMode(summary?.modes?.currentModeId, forkTarget) : undefined;
   const forkAccess = forkTarget
     ? harnessAccess(forkTarget, snapshot.catalog, harnessProfiles, {
         picked: held?.mode,
-        remembered: modeBucketHere ? newChatModeFor(modeBucketHere, forkTarget) : undefined,
-        start: forkCloudAgent
-          ? forkCloudDefault
-            ? { modeId: forkCloudDefault.id, name: forkCloudDefault.name }
-            : undefined
-          : forkStart,
+        remembered: !v2Chat && modeBucketHere ? newChatModeFor(modeBucketHere, forkTarget) : undefined,
+        start: v2Chat
+          ? v2ForkInherited
+          : forkCloudAgent
+            ? forkCloudDefault
+              ? { modeId: forkCloudDefault.id, name: forkCloudDefault.name }
+              : undefined
+            : forkStart,
         fullAccessWarning: t(PICKER_LABELS.fullAccessWarning),
       })
     : undefined;
   // A pick on that chip is held with the fork, and is the harness's last pick for a new chat.
   const pickForkMode = (modeId: string) => {
-    if (!sessionId || !forkTarget || !holdForkMode(sessionId, forkTarget, modeId)) return;
+    if (!sessionId || !forkTarget || !held || !holdForkMode(sessionId, held.harness, modeId)) return;
     if (modeBucketHere) rememberNewChatMode(modeBucketHere, forkTarget, modeId);
   };
   // This Mac's start mode names only a chat this Mac starts; for a Cloud start it is the level.
@@ -1776,7 +1820,11 @@ export function ComposerPickers({
 
   // A held pick of another harness's model: the chip names it with its effort (typed, else the
   // model's default) and a fork mark (ModelPicker), as the next message runs it.
-  const heldEntry = held ? allEntries.find((entry) => entry.id === held.harness) : undefined;
+  // A Cloud v2 chat's entries (an included model's provider) are its picker's, not acpmux's.
+  const heldEntry = held
+    ? (allEntries.find((entry) => entry.id === held.harness) ??
+      pickerEntries.find((entry) => entry.id === held.harness))
+    : undefined;
   const heldCatalog = held
     ? pickerCatalog?.harnesses.find((entry) => (entry.acpmuxHarness ?? entry.id) === held.harness)
     : undefined;
@@ -1787,7 +1835,11 @@ export function ComposerPickers({
       ? (heldRow?.name ?? heldListed?.name ?? modelIdName(held.model, t))
       : (held.name ?? heldEntry?.name ?? held.harness)
     : undefined;
-  const heldEffort = held?.effort ?? (held?.model ? heldRow?.defaultEffort : undefined);
+  const heldEffort =
+    held?.effort ??
+    (held?.model
+      ? (heldRow?.defaultEffort ?? (heldListed as { defaultEffort?: string } | undefined)?.defaultEffort)
+      : undefined);
   const heldEffortKey = heldEffort ? LEVEL_KEYS[heldEffort] : undefined;
   const heldDetail = heldEffortKey ? t(heldEffortKey) : undefined;
   const pickerFork: ModelPickerProps["fork"] = forks
@@ -1814,7 +1866,12 @@ export function ComposerPickers({
     ? (v2Chip?.mark ?? cloudV2Agent(shown))
     : chipHarness;
   const chipFace = held
-    ? faceFor(held.model, heldName ?? held.harness, held.harness, heldDetail ? { detail: heldDetail } : {})
+    ? faceFor(
+        held.model,
+        heldName ?? held.harness,
+        heldEntry?.mark ?? held.harness,
+        heldDetail ? { detail: heldDetail } : {},
+      )
     : faceFor(named.id, modelName ?? t(PICKER_LABELS.model), chipMark, {
         ...(quickDetail ? { detail: quickDetail } : {}),
         ...(quickShort ? { detailShort: quickShort } : {}),
@@ -1891,7 +1948,10 @@ export function ComposerPickers({
           {...(onCloud ? { addAgentLabel: t("composer.cloudSetUpMore") } : {})}
           onSetUpPick={setUpPick}
           harnessFixed={forks}
-          {...(signIn ? { signedOut: pickableSignedOut(signIn.signedOut, summary), onLogIn: signIn.logIn } : {})}
+          // On Cloud this Mac's sign-in is irrelevant: the machine uses a Cloud-serving connection.
+          {...(!onCloud && !v2Chat && signIn
+            ? { signedOut: pickableSignedOut(signIn.signedOut, summary), onLogIn: signIn.logIn }
+            : {})}
           {...(claudeConnect.row ? { claudeConnect: claudeConnect.row } : {})}
           {...(fastMode && (!reasoningMenu || (fastOffered && !held && !switching))
             ? { fastMode: { ...fastMode, lastOnValue: fastMode.lastOnValue ?? rememberedFastValue } }

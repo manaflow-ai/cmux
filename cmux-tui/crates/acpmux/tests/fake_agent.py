@@ -84,6 +84,10 @@ have.
 FAKE_FORK_DEFAULTS=1: session/fork answers with the harness's default model and effort
 (configOptions), not the forked session's, as Codex does.
 
+FAKE_FORK_MODELS=<id,id>: session/fork answers with these models (ACP `models`) for the
+new session, as the Cloud v2 bridge lists every agent's models for a fork that has no thread
+yet while its started chat (FAKE_MODELS) lists only its own agent's.
+
 FAKE_FORK_ERROR=1: the agent offers session/fork but answers it with a bare "Internal
 error", as Claude's ACP adapter does for a chat with no turn.
 
@@ -2779,7 +2783,30 @@ def main():
             elif m == "session/set_model" and params.get("modelId") == os.environ.get("FAKE_REFUSE_ID"):
                 send({"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "model not available"}})
             elif m == "session/set_model":
-                send({"jsonrpc": "2.0", "id": rid, "result": {}})
+                reply = {}
+                if os.environ.get("FAKE_SET_MODEL_STATE") == "1":
+                    picked_id = params.get("modelId") or ""
+                    if picked_id.startswith("codex/"):
+                        reply = {
+                            "modes": {
+                                "currentModeId": "default",
+                                "availableModes": [
+                                    {"id": "default", "name": "Ask"},
+                                    {"id": "bypassPermissions", "name": "Full access"},
+                                ],
+                            },
+                            "configOptions": [
+                                {
+                                    "id": "effort",
+                                    "name": "Reasoning",
+                                    "category": "thought_level",
+                                    "type": "select",
+                                    "currentValue": "medium",
+                                    "options": [{"value": v, "name": v} for v in ("low", "medium", "high", "xhigh")],
+                                }
+                            ],
+                        }
+                send({"jsonrpc": "2.0", "id": rid, "result": reply})
                 if claude_like:
                     update(sid, {"sessionUpdate": "config_option_update", "configOptions": options})
             elif params.get("configId") == "model" and claude_like:
@@ -3119,6 +3146,9 @@ def main():
                      "options": [{"value": v, "name": v} for v in ("low", "medium", "high")]},
                     {"id": "model", "name": "Model", "category": "model", "type": "select", "currentValue": "default",
                      "options": [{"value": v, "name": n} for v, n in CLAUDE_MODELS]}]
+            if os.environ.get("FAKE_FORK_MODELS"):
+                ids = os.environ["FAKE_FORK_MODELS"].split(",")
+                result["models"] = {"currentModelId": ids[0], "availableModels": [{"modelId": i, "name": i} for i in ids]}
             if os.environ.get("FAKE_FORK_DELAY_MS"):
                 reply = {"jsonrpc": "2.0", "id": rid, "result": result}
                 threading.Timer(int(os.environ["FAKE_FORK_DELAY_MS"]) / 1000, send, args=(reply,)).start()

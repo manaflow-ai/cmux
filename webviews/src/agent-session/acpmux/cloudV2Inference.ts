@@ -11,6 +11,7 @@ import { CLOUD_INCLUDED_KEPT_KEY, keepCloudIncluded, keptCloudIncluded } from ".
 import { CLOUD_INFERENCE_OPTION, consentView, type ConsentPort, type InferenceTiers } from "./inferenceConsent";
 import type { StringKey } from "./i18n";
 import { providerMarkId } from "../shared/harnessIcons";
+import { CLOUD_V2_HARNESS, cloudV2Model } from "./cloudV2";
 
 const record = (value: unknown): Record<string, unknown> | undefined =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
@@ -145,6 +146,22 @@ export function includedPick(
   return { harness: offer.agent, model: offer.model, offer };
 }
 
+/// What a started Cloud v2 chat forks onto for a pick of another entry in its picker (cmux#76325): the bridge,
+/// on `<agent>/<model>` (cloudV2Model). The fork stays on the chat's machine with its conversation, and its first
+/// message runs on the pick, in the same pane, as a local chat's switch does (forkHold.ts). An included entry's
+/// pick is the agent that runs it (includedPick). Undefined for an agent Cloud v2 does not run. `family` names an
+/// entry's harness family (`claude-sr` is `claude`).
+export function cloudV2ForkTarget(
+  offers: readonly IncludedOffer[],
+  entry: string,
+  model: string | undefined,
+  family: (harness: string) => string | undefined,
+): { harness: string; model: string } | undefined {
+  const to = includedPick(offers, entry, model);
+  const bridged = cloudV2Model(to.harness, family(to.harness), to.model);
+  return bridged ? { harness: CLOUD_V2_HARNESS, model: bridged } : undefined;
+}
+
 /// The row's second line: the plan covers it, and which data tier it runs in.
 export const includedNoteKey = (tier: "zdr" | "retained"): StringKey =>
   tier === "retained" ? "cloudIncluded.noteShared" : "cloudIncluded.noteZdr";
@@ -227,7 +244,8 @@ export function withIncludedEntries<M extends PickerModel, E extends PickerEntry
 /// entry (`own`, the bridge's, with the models its thread can run) standing where its agent's would. A chat on one
 /// of the plan's included models (`agent`/`model` name an offer) is that provider's: its own entry takes the
 /// provider's name and mark and keeps only the included models its thread lists, and the agent that runs it is
-/// listed like any other. Every other entry's pick opens a new Cloud chat (ComposerPickers `cloudSwitch`).
+/// listed like any other. Every other entry's pick is held to fork in place (or opens a new Cloud chat when the
+/// session cannot fork, ComposerPickers `cloudSwitch`).
 export function withCloudSwitchEntries<M extends PickerModel, E extends PickerEntry<M>>(
   own: readonly E[],
   fresh: readonly E[],

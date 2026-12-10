@@ -80,7 +80,11 @@ const OPUS = "claude/claude-opus-5-5";
 
 /// The composer's chips for a chat on the Cloud v2 bridge, as acpmux lists the bridge: a harness named
 /// "Cloud V2" beside the person's agents. `summary` is the chat's; `sessions` the pane's listed rows.
-async function mountBridgeChat(summary: Record<string, unknown> | undefined, more: Record<string, unknown> = {}) {
+async function mountBridgeChat(
+  summary: Record<string, unknown> | undefined,
+  more: Record<string, unknown> = {},
+  props: Record<string, unknown> = {},
+) {
   const { createRoot } = await import("react-dom/client");
   const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
   const { ComposerPickers } = await import("../src/agent-session/acpmux/ComposerPickers");
@@ -130,6 +134,7 @@ async function mountBridgeChat(summary: Record<string, unknown> | undefined, mor
         onHarness={() => undefined}
         showPlan={false}
         harnessesListed
+        {...props}
       />
     );
   }
@@ -263,9 +268,314 @@ test("a running bridge chat's model menu is its agent's: no bridge mark or name,
       (node) => `${node.getAttribute("title") ?? ""} ${node.getAttribute("aria-label") ?? ""}`,
     ),
   ].join("\n");
-  expect(text).toContain("Opus 5.5");
-  expect(text).toContain("Fable 5.2");
-  expect(text).not.toContain("Codex");
+  const modelList = open!.querySelector('[role="listbox"]')?.textContent ?? "";
+  expect(modelList).toContain("Opus 5.5");
+  expect(modelList).toContain("Fable 5.2");
+  expect(modelList).not.toContain("Codex");
   expect(text).not.toContain("Cloud V2");
   expect(text).not.toMatch(/\bCV\b/);
+});
+
+const DEEPSEEK = "deepseek-ai/deepseek-v41-flash-1017";
+
+// The person's screenshot (cmux#76325): a started Cloud chat on the plan's included DeepSeek V4.1 Flash picked Claude
+// Code's Fable 5.2, and the chat did not switch: the pick opened a new Cloud chat in another tab, with none of the
+// conversation. As on this Mac, the pick is held, and the next message forks the chat onto it in this pane: on the
+// bridge (the fork stays on the chat's machine with its conversation), running `claude/claude-fable-5-2`.
+test("a started Cloud chat's pick of another model is held, and its next message forks the chat onto it", async () => {
+  const { cloudInference } = await import("../src/agent-session/acpmux/cloudV2Inference");
+  const { heldFork, sendHeldFork, clearHeldFork } = await import("../src/agent-session/acpmux/forkHold");
+  const { takeNativePosts } = await import("../src/agent-session/acpmux/native");
+  cloudInference.hear({
+    "cmux.cloud": {
+      inference: {
+        state: "included",
+        tier: "zdr",
+        default: { agent: "claude", model: DEEPSEEK, tier: "zdr", consent_needed: false },
+        offer: [
+          {
+            id: `included:${DEEPSEEK}`,
+            agent: "claude",
+            model: DEEPSEEK,
+            name: "DeepSeek V4.1 Flash",
+            provider: "Particle",
+            tier: "zdr",
+            rank: 1,
+          },
+        ],
+      },
+    },
+  });
+  await mountBridgeChat(
+    {
+      sessionId: "s-switch",
+      model: `claude/${DEEPSEEK}`,
+      turnCount: 1,
+      models: [{ id: `claude/${DEEPSEEK}`, name: "DeepSeek V4.1 Flash" }],
+      configOptions: [
+        {
+          id: "effort",
+          name: "Effort",
+          category: "thought_level",
+          currentValue: "low",
+          options: ["low", "medium", "high"].map((value) => ({ value, name: value })),
+        },
+      ],
+    },
+    { canFork: true, canHandoff: true },
+    { fork: true },
+  );
+  takeNativePosts();
+  try {
+    await click(host.querySelector<HTMLButtonElement>('button[data-menu="Model"]')!);
+    const tab = [...(menu()?.querySelectorAll<HTMLElement>('.acpmux-cols-rail [role="tab"]') ?? [])].find(
+      (item) => item.getAttribute("aria-label") === "Claude Code",
+    );
+    expect(tab).toBeDefined();
+    await click(tab!);
+    const fable = [...(menu()?.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]') ?? [])].find((row) =>
+      /^(Claude )?Fable 5\.2$/.test(row.querySelector(".acpmux-cols-name")?.textContent ?? ""),
+    );
+    expect(fable).toBeDefined();
+    await click(fable!);
+    // Held for the next message, on the bridge: no new Cloud chat, nothing sent yet.
+    const held = heldFork("s-switch");
+    expect(held?.target).toEqual({ harness: "cloud-v2", model: "claude/claude-fable-5-2" });
+    expect(takeNativePosts()["action.run"]).toBeUndefined();
+    expect(chip()).toContain("Fable 5.2");
+    expect(chip()).toContain("Your next message forks this chat");
+    neverBridge();
+    // The send forks onto it in this pane (`chat.switchModel`), on the bridge and the picked model.
+    const forks: Record<string, unknown>[] = [];
+    await act(async () => {
+      await sendHeldFork("s-switch", {
+        fork: async (params) => {
+          forks.push(params);
+          return "s-fork";
+        },
+      });
+    });
+    expect(forks).toHaveLength(1);
+    expect(forks[0]).toMatchObject({ harness: "cloud-v2", model: "claude/claude-fable-5-2" });
+  } finally {
+    act(() => clearHeldFork("s-switch"));
+    act(() => cloudInference.resetForTests());
+  }
+});
+
+const KIMI_SHARED = "moonshotai/kimi-k3.1-pro";
+
+test("a started Cloud chat switches and forks across Claude, Codex, and included models, with consent and target modes", async () => {
+  const { cloudInference } = await import("../src/agent-session/acpmux/cloudV2Inference");
+  const { heldFork, sendHeldFork, clearHeldFork } = await import("../src/agent-session/acpmux/forkHold");
+  const { rememberNewChatMode, resetNewChatModesForTests } = await import("../src/agent-session/acpmux/newChatMode");
+  const { takeNativePosts } = await import("../src/agent-session/acpmux/native");
+  cloudInference.hear({
+    "cmux.cloud": {
+      inference: {
+        state: "included",
+        tier: "zdr",
+        default: { agent: "claude", model: DEEPSEEK, tier: "zdr", consent_needed: false },
+        offer: [
+          {
+            id: `included:${DEEPSEEK}`,
+            agent: "claude",
+            model: DEEPSEEK,
+            name: "DeepSeek V4.1 Flash",
+            provider: "Particle",
+            tier: "zdr",
+            rank: 1,
+            efforts: ["low", "medium", "high"],
+            default_effort: "medium",
+          },
+          {
+            id: `included:${KIMI_SHARED}`,
+            agent: "claude",
+            model: KIMI_SHARED,
+            name: "Kimi K3.1 Pro",
+            provider: "Particle",
+            tier: "retained",
+            rank: 2,
+          },
+        ],
+        retention: {
+          available: true,
+          providers: ["Particle"],
+          models: [{ id: KIMI_SHARED, name: "Kimi K3.1 Pro" }],
+          consented_at: null,
+          team_required: false,
+          team_enabled: false,
+          can_manage_team: false,
+          active: false,
+          quota: [],
+          retained_multiplier: 5,
+        },
+      },
+    },
+  });
+
+  // Even if the person previously remembered full access for Codex new chats on Cloud, a fork of an asking
+  // parent Cloud chat must NOT silently escalate to Full access, and this Mac's local CLI sign-out state must
+  // NEVER dim or block picking Claude/Codex in a started Cloud chat.
+  rememberNewChatMode("cloud", "codex", "agent-full-access");
+  const localLogIns: string[] = [];
+
+  // 1. Started Claude Cloud chat (in asking `auto` mode) -> Codex (cross-agent) and -> included DeepSeek + shared-data Kimi (consent).
+  await mountBridgeChat(
+    {
+      sessionId: "s-claude-cloud",
+      model: OPUS,
+      turnCount: 2,
+      models: [{ id: OPUS, name: "Opus 5.5" }],
+      modes: {
+        currentModeId: "auto",
+        availableModes: [
+          { id: "auto", name: "Auto" },
+          { id: "default", name: "Manual" },
+          { id: "bypassPermissions", name: "Bypass permissions" },
+        ],
+      },
+    },
+    { canFork: true, canHandoff: true },
+    {
+      fork: true,
+      signIn: {
+        signedOut: { claude: "claude", codex: "codex" },
+        logIn: (harness: string) => localLogIns.push(harness),
+      },
+    },
+  );
+  takeNativePosts();
+  try {
+    await click(host.querySelector<HTMLButtonElement>('button[data-menu="Model"]')!);
+    const codexTab = [...(menu()?.querySelectorAll<HTMLElement>('.acpmux-cols-rail [role="tab"]') ?? [])].find(
+      (item) => item.getAttribute("aria-label") === "Codex",
+    );
+    expect(codexTab).toBeDefined();
+    await click(codexTab!);
+    const codexOption = menu()?.querySelector<HTMLElement>('[role="listbox"] [role="option"]');
+    expect(codexOption).not.toBeNull();
+    await click(codexOption!);
+    expect(localLogIns).toEqual([]);
+    const heldCodex = heldFork("s-claude-cloud");
+    expect(heldCodex?.target?.harness).toBe("cloud-v2");
+    expect(heldCodex?.target?.model?.startsWith("codex/")).toBe(true);
+    expect(heldCodex?.mode).toBeUndefined();
+    expect(heldCodex?.fast).toBeUndefined();
+    expect(takeNativePosts()["action.run"]).toBeUndefined();
+    // Cross-agent Cloud fork switches the Mode chip to the target agent's modes (Codex's) at the parent's
+    // permission level ("Ask for approval", never silently escalating to "Full access"), and picking a mode holds it.
+    const modeBtn = host.querySelector<HTMLButtonElement>("button.acpmux-access-trigger");
+    expect(modeBtn).not.toBeNull();
+    expect(modeBtn?.textContent ?? "").toContain("Ask for approval");
+    await click(modeBtn!);
+    const fullAccessRow = [
+      ...dom.window.document.querySelectorAll<HTMLElement>('[role="menuitemradio"], [role="option"]'),
+    ].find((row) => /Full access/i.test(row.textContent ?? ""));
+    expect(fullAccessRow).toBeDefined();
+    await click(fullAccessRow!);
+    expect(heldFork("s-claude-cloud")?.mode).toBe("agent-full-access");
+    const sentCodex: Record<string, unknown>[] = [];
+    await act(async () => {
+      await sendHeldFork("s-claude-cloud", {
+        fork: async (params) => {
+          sentCodex.push(params);
+          return "s-fork-codex";
+        },
+      });
+    });
+    expect(sentCodex).toHaveLength(1);
+    expect(sentCodex[0]).toMatchObject({ harness: "cloud-v2", mode: "agent-full-access" });
+    expect(sentCodex[0]?.fast).toBeUndefined();
+    expect(String(sentCodex[0]?.model)).toMatch(/^codex\//);
+
+    // Picking an included ZDR model from a Claude login chat holds `cloud-v2` + `claude/<offer.model>` and its effort.
+    if (!menu()) await click(host.querySelector<HTMLButtonElement>('button[data-menu="Model"]')!);
+    const cmuxTab = [...(menu()?.querySelectorAll<HTMLElement>('.acpmux-cols-rail [role="tab"]') ?? [])].find(
+      (item) => item.getAttribute("aria-label") === "cmux",
+    );
+    expect(cmuxTab).toBeDefined();
+    await click(cmuxTab!);
+    const deepseekRow = [...(menu()?.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]') ?? [])].find(
+      (row) => /DeepSeek V4\.1 Flash/.test(row.querySelector(".acpmux-cols-name")?.textContent ?? ""),
+    );
+    expect(deepseekRow).toBeDefined();
+    await click(deepseekRow!);
+    expect(heldFork("s-claude-cloud")?.target).toEqual({ harness: "cloud-v2", model: `claude/${DEEPSEEK}` });
+    expect(chip()).toContain("DeepSeek V4.1 Flash");
+    expect(host.querySelector('[data-menu="Model"]')?.textContent ?? "").toContain("Medium");
+    expect(cloudInference.consent()).toBeUndefined();
+
+    // Picking a shared-data included model opens the consent ask while holding the fork.
+    // The column picker stays open after a model pick (QuickModelColumns), so only re-open if closed.
+    if (!menu()) await click(host.querySelector<HTMLButtonElement>('button[data-menu="Model"]')!);
+    const cmuxTab2 = [...(menu()?.querySelectorAll<HTMLElement>('.acpmux-cols-rail [role="tab"]') ?? [])].find(
+      (item) => item.getAttribute("aria-label") === "cmux",
+    );
+    expect(cmuxTab2).toBeDefined();
+    await click(cmuxTab2!);
+    const kimiRow = [...(menu()?.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]') ?? [])].find((row) =>
+      /Kimi K3\.1 Pro/.test(row.querySelector(".acpmux-cols-name")?.textContent ?? ""),
+    );
+    expect(kimiRow).toBeDefined();
+    await click(kimiRow!);
+    expect(heldFork("s-claude-cloud")?.target).toEqual({ harness: "cloud-v2", model: `claude/${KIMI_SHARED}` });
+    expect(cloudInference.consent()).toBeDefined();
+    act(() => {
+      cloudInference.closeConsent();
+      clearHeldFork("s-claude-cloud");
+    });
+
+    // 2. Started Codex Cloud chat (in `agent-full-access`) -> cmux included DeepSeek (cross-agent onto `claude`):
+    // Mode chip inherits "Bypass permissions" (matching bridge.ts `forkModeForAgent`), and picking Manual holds it.
+    act(() => root?.unmount());
+    host.replaceChildren();
+    await mountBridgeChat(
+      {
+        sessionId: "s-codex-cloud",
+        model: "codex/gpt-5.6",
+        turnCount: 1,
+        models: [{ id: "codex/gpt-5.6", name: "GPT-5.6" }],
+        modes: {
+          currentModeId: "agent-full-access",
+          availableModes: [
+            { id: "agent", name: "Ask for approval" },
+            { id: "agent-full-access", name: "Full access" },
+          ],
+        },
+      },
+      { canFork: true, canHandoff: true },
+      { fork: true },
+    );
+    await click(host.querySelector<HTMLButtonElement>('button[data-menu="Model"]')!);
+    const cmuxFromCodex = [...(menu()?.querySelectorAll<HTMLElement>('.acpmux-cols-rail [role="tab"]') ?? [])].find(
+      (item) => item.getAttribute("aria-label") === "cmux",
+    );
+    expect(cmuxFromCodex).toBeDefined();
+    await click(cmuxFromCodex!);
+    const deepseekFromCodex = [
+      ...(menu()?.querySelectorAll<HTMLElement>('[role="listbox"] [role="option"]') ?? []),
+    ].find((row) => /DeepSeek V4\.1 Flash/.test(row.querySelector(".acpmux-cols-name")?.textContent ?? ""));
+    expect(deepseekFromCodex).toBeDefined();
+    await click(deepseekFromCodex!);
+    expect(heldFork("s-codex-cloud")?.target).toEqual({ harness: "cloud-v2", model: `claude/${DEEPSEEK}` });
+    const claudeModeBtn = host.querySelector<HTMLButtonElement>("button.acpmux-access-trigger");
+    expect(claudeModeBtn).not.toBeNull();
+    expect(claudeModeBtn?.textContent ?? "").toContain("Bypass permissions");
+    await click(claudeModeBtn!);
+    const manualRow = [
+      ...dom.window.document.querySelectorAll<HTMLElement>('[role="menuitemradio"], [role="option"]'),
+    ].find((row) => /Manual/i.test(row.textContent ?? ""));
+    expect(manualRow).toBeDefined();
+    await click(manualRow!);
+    expect(heldFork("s-codex-cloud")?.mode).toBe("default");
+    neverBridge();
+  } finally {
+    act(() => {
+      clearHeldFork("s-claude-cloud");
+      clearHeldFork("s-codex-cloud");
+      cloudInference.resetForTests();
+      resetNewChatModesForTests();
+    });
+  }
 });

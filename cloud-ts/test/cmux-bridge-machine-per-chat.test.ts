@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import { CloudClient } from "@cloud-ts/client";
 import type { ChatEvent } from "@cloud-ts/protocol";
-import { forkTranscript } from "../apps/cmux-bridge/src/bridge.ts";
+import { forkModeForAgent, forkTranscript, normalizeModeForAgent } from "../apps/cmux-bridge/src/bridge.ts";
 import { type Json, RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
 import { callTool } from "../packages/client/src/mcp.ts";
 import { Ops } from "../packages/client/src/ops.ts";
@@ -171,6 +171,111 @@ test("a fork of a Cloud chat stays on its parent's machine, in its folder, and i
   expect(machineOf(fresh.ran)).not.toBe(machine);
   expect(live(cold).length).toBe(before + 1);
   b2.stop();
+});
+
+test("a fork switching agent or model carries a compatible mode, drops stale effort, and runs on the parent's machine", async () => {
+  const b = bridge(cold, "fork-switch");
+  try {
+    await b.peer.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
+    const draft = await b.peer.request<{ sessionId: string }>("session/new", { cwd: "/tmp", mcpServers: [] });
+    await b.peer.request("session/set_mode", { sessionId: draft.sessionId, modeId: "auto" });
+    await b.peer.request("session/set_config_option", { sessionId: draft.sessionId, configId: "effort", value: "max" });
+    const parent = await b.peer.request<Ran>("session/prompt", {
+      sessionId: draft.sessionId,
+      prompt: [{ type: "text", text: "Reply with exactly: PARENT-CONTEXT" }],
+    });
+    const machine = machineOf(parent);
+
+    // Fork and switch to another agent + model: mode is canonicalized (never left on Claude-only `auto`),
+    // stale `max` effort is dropped, and the answer reports the new model/modes/configOptions.
+    const fork = await b.peer.request<{ sessionId: string }>("session/fork", {
+      sessionId: draft.sessionId,
+      cwd: "/tmp",
+      mcpServers: [],
+    });
+    const switched = await b.peer.request<{
+      models?: { currentModelId?: string };
+      modes?: { currentModeId?: string };
+      configOptions?: { id: string; currentValue?: string }[];
+    }>("session/set_model", { sessionId: fork.sessionId, modelId: "codex/gpt-5.6" });
+    expect(switched.models?.currentModelId).toBe("codex/gpt-5.6");
+    expect(switched.modes?.currentModeId).toBe("default");
+    expect(switched.configOptions?.find((o) => o.id === "effort")?.currentValue).not.toBe("max");
+
+    // Local Codex mode ids (`agent`, `agent-full-access`, `auto-review`, `ask`) canonicalize cleanly so
+    // Cloud machines running either codex-acp 0.x or 2.x resolve them without aborting thread start.
+    const codexFull = await b.peer.request<{ modes?: { currentModeId?: string } }>("session/set_mode", {
+      sessionId: fork.sessionId,
+      modeId: "agent-full-access",
+    });
+    expect(codexFull.modes?.currentModeId).toBe("bypassPermissions");
+    const codexAsk = await b.peer.request<{ modes?: { currentModeId?: string } }>("session/set_mode", {
+      sessionId: fork.sessionId,
+      modeId: "agent",
+    });
+    expect(codexAsk.modes?.currentModeId).toBe("default");
+
+    // Synthetic composer-held `fast-mode` is rejected cleanly before start rather than poisoning `s.config`.
+    await expect(
+      b.peer.request("session/set_config_option", { sessionId: fork.sessionId, configId: "fast-mode", value: "on" }),
+    ).rejects.toThrow(/no such setting/);
+
+    // Switching to Claude with a full release id also sets the new agent/model cleanly.
+    const claudeSwitched = await b.peer.request<{
+      models?: { currentModelId?: string };
+      modes?: { currentModeId?: string };
+    }>("session/set_model", { sessionId: fork.sessionId, modelId: "claude/claude-fable-5-2" });
+    expect(claudeSwitched.models?.currentModelId).toBe("claude/claude-fable-5-2");
+    expect(claudeSwitched.modes?.currentModeId).toBe("default");
+
+    // Same-agent model change directly on a fresh fork (without switching agents first) drops the parent's
+    // `max` effort and starts on the parent's machine with its conversation.
+    const sameAgentFork = await b.peer.request<{ sessionId: string }>("session/fork", {
+      sessionId: draft.sessionId,
+      cwd: "/tmp",
+      mcpServers: [],
+    });
+    await b.peer.request("session/set_model", { sessionId: sameAgentFork.sessionId, modelId: "echo/custom-model" });
+    const ran = await b.peer.request<Ran>("session/prompt", {
+      sessionId: sameAgentFork.sessionId,
+      prompt: [{ type: "text", text: "follow up" }],
+    });
+    expect(ran.stopReason).toBe("end_turn");
+    expect(machineOf(ran)).toBe(machine);
+    const forkThread = cold.control.getThread(String(cloud(ran).threadId))!;
+    expect(cold.control.getThread(String(cloud(parent).threadId))!.effort).toBe("max");
+    expect(forkThread.model).toBe("custom-model");
+    expect(forkThread.effort ?? null).toBeNull();
+    const events = cold.store.events(forkThread.id).map((e) => e.ev);
+    const said = events.filter((e): e is Extract<ChatEvent, { t: "text" }> => e.t === "text").map((e) => e.text).join("");
+    expect(said).toContain("PARENT-CONTEXT");
+  } finally {
+    b.stop();
+  }
+
+  // Explicit mode normalization keeps native agent modes (`claude` `auto`, `codex` `read-only`) and
+  // canonicalizes local Codex/Gemini/composer aliases.
+  expect(normalizeModeForAgent("auto", "claude")).toBe("auto");
+  expect(normalizeModeForAgent("read-only", "codex")).toBe("read-only");
+  expect(normalizeModeForAgent("agent", "codex")).toBe("default");
+  expect(normalizeModeForAgent("auto-review", "codex")).toBe("default");
+  expect(normalizeModeForAgent("ask", "codex")).toBe("default");
+  expect(normalizeModeForAgent("agent-full-access", "codex")).toBe("bypassPermissions");
+  expect(normalizeModeForAgent("full-access", "codex")).toBe("bypassPermissions");
+  expect(normalizeModeForAgent("workspace-write", "codex")).toBe("acceptEdits");
+
+  // Mode canonicalization across Cloud agents never escalates asking modes and never sends unknown harness modes.
+  expect(forkModeForAgent("bypassPermissions", "codex")).toBe("bypassPermissions");
+  expect(forkModeForAgent("agent-full-access", "claude")).toBe("bypassPermissions");
+  expect(forkModeForAgent("full-access", "claude")).toBe("bypassPermissions");
+  expect(forkModeForAgent("auto", "codex")).toBe("default");
+  expect(forkModeForAgent("agent", "claude")).toBe("default");
+  expect(forkModeForAgent("workspace-write", "claude")).toBe("acceptEdits");
+  expect(forkModeForAgent("plan", "codex")).toBe("plan");
+  expect(forkModeForAgent("bypassPermissions", "pi")).toBe("default");
+  expect(forkModeForAgent("bypassPermissions", "opencode")).toBe("default");
+  expect(forkModeForAgent("plan", "opencode")).toBe("plan");
+  expect(forkModeForAgent("bypassPermissions", "gemini")).toBe("bypassPermissions");
 });
 
 test("the fork's conversation names who said what, keeps the newest when long, and is nothing for an empty chat", () => {
