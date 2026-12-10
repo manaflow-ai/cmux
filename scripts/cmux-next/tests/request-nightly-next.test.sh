@@ -1438,6 +1438,11 @@ RUN_ID=401 request --sha "$ffi_plan" --release-compile-green
   || fail "exact source plan should request a build:" "$out" "$(cat "$TMP/gh.log")"
 RUN_ID=402 NIGHTLY_NEXT_FFI_SOURCE_PLAN=0 request --sha "$ffi_plan" --release-compile-green
 [[ "$status" == 0 ]] && ! dispatched "$ffi_plan" || fail "disabled source plan must preserve release-only policy:" "$out"
+echo fail > "$TMP/precheck/$ffi_plan"
+RUN_ID=403 request --sha "$ffi_plan" --release-compile-green
+[[ "$status" == 0 ]] && ! dispatched "$ffi_plan" && grep -q "precheck red" <<<"$out" \
+  || fail "a source plan must not bypass a known-red fleet compile:" "$out"
+rm -f "$TMP/precheck/$ffi_plan"
 # The tick walks the first-parent commits newest first (nightly-next-tick.yml): the older one whose pin is
 # current is promotable.
 git_q -C "$src" checkout -q --detach "$ffi_current"
