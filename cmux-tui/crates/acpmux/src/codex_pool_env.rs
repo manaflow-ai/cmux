@@ -23,7 +23,7 @@ const WORKSPACE_ENV: &str = "CMUX_WORKSPACE_ID";
 /// with its nonce) would end the server under every other chat. In the thread half each chat's
 /// commands carry that chat's own nonce and workspace, and the server none.
 pub fn chats_own(name: &str) -> bool {
-    name == WORKSPACE_ENV || crate::daemon::STARTER_SESSION_MARKS.contains(&name)
+    name == WORKSPACE_ENV || crate::starter_session_marks::STARTER_SESSION_MARKS.contains(&name)
 }
 
 /// The env names `after` sets that `before` does not, or sets to another value: the per-chat

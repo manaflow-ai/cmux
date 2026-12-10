@@ -78,6 +78,8 @@ public final class SettingsApplier {
         if design.hoverCardsEnabled != snapshot.hoverCards.enabled { design.hoverCardsEnabled = snapshot.hoverCards.enabled }
         let pageDeveloperTools = AppPageDevToolsSetting().value(in: snapshot.root)
         if design.pageDeveloperTools != pageDeveloperTools { design.pageDeveloperTools = pageDeveloperTools }
+        let pointAtElementInMenus = PointAtElementMenusSetting().value(in: snapshot.root)
+        if design.pointAtElementInMenus != pointAtElementInMenus { design.pointAtElementInMenus = pointAtElementInMenus }
         let dragReorderHaptics = DragReorderHapticsSetting().value(in: snapshot.root)
         if design.dragReorderHaptics != dragReorderHaptics { design.dragReorderHaptics = dragReorderHaptics }
         if design.colorTransition != snapshot.colorTransition.transition { design.colorTransition = snapshot.colorTransition.transition }

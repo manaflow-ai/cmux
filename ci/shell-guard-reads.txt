@@ -256,7 +256,6 @@ scripts/ci/nightly_version.py
 scripts/ci/notarize-nightly-dmg.sh
 scripts/ci/one_linux_label.py
 scripts/ci/oops/isolate.py
-scripts/ci/owned_pool_rescue.py
 scripts/ci/png_opaque.py
 scripts/ci/poll-notary-submission.py
 scripts/ci/poll-outer-notarizations.sh
@@ -578,6 +577,7 @@ tests/test_ci_release_build_timeout.sh
 tests/test_ci_release_dmg_lzma.sh
 tests/test_ci_release_helper_archs.py
 tests/test_ci_release_ios_screenshots_decoupled.sh
+tests/test_ci_release_ref_guard.sh
 tests/test_ci_release_sdk_lane.sh
 tests/test_ci_resolve_cmux_tui_client_commit.sh
 tests/test_ci_runs_on_live_set.py
