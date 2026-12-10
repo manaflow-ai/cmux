@@ -65,6 +65,8 @@ GATEWAY_MAC = frozenset({
     "cmux-next-sidebar-bench.yml#bench-fleet",
     "cmux-next-split-table.yml#measure-fleet",
     "cmux-next-ui-shells.yml#build-fleet",
+    # #77487: shoots the UI gallery on a display Mac, one fleet step and a wait, the same shape as build-fleet.
+    "cmux-next-ui-shells.yml#gallery-shots-fleet",
     "cmux-next-tip-test-compile.yml#compile-fleet",
     "cmux-tui-artifacts.yml#compile-check-fleet",
     "cmux-next-ios-verify-auto.yml#verify-fleet",  # #63833 put it on the pool after #64245 moved the rest
