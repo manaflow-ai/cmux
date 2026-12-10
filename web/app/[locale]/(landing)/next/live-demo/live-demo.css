@@ -994,7 +994,9 @@
 }
 
 /* Bottom composer: the agent pane's floating box (48 px, 16 px radius, no ring) and its footer of
-   28 px pill buttons, 14 px below it and 18 px above the pane's bottom edge. */
+   28 px pill buttons, measured off a 2x capture of the real app: the footer's center sits 18 px
+   below the box, the shield lines up under the box's + (15 px in), and the model name ends 8 px
+   inside the box's right edge. */
 .cmux-demo .cm-chat-composer-wrap {
   flex: none;
   padding: 0 16px 18px;
@@ -1065,12 +1067,13 @@
 
 .cmux-demo .cm-chat-foot {
   height: 28px;
-  margin-top: 14px;
-  padding: 0 10px 0 15px;
+  margin-top: 4px;
+  /* The pill buttons' own 8 px padding brings their content to 15 px / 8 px in. */
+  padding: 0 0 0 7px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 13px;
+  font-size: 14px;
   line-height: 18px;
 }
 
@@ -1105,7 +1108,7 @@
 .cmux-demo .cm-foot-right {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 7px;
 }
 
 .cmux-demo .cm-mp-anchor {
@@ -8021,4 +8024,29 @@
 /* The shell takes focus on click so ⌘D / ⌘K reach it (live-demo.tsx). */
 .cmux-demo-shell:focus {
   outline: none;
+}
+
+/* /next: the deck's buttons and chapters share one text box (size, weight
+   and line height) so "Done" and "Replay tour" sit on the chapters'
+   baseline. */
+.cm-tour-ctl,
+.dark .cm-tour-ctl,
+.cm-tour-ctl.primary,
+.dark .cm-tour-ctl.primary,
+.cm-tour-ch,
+.dark .cm-tour-ch {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+}
+
+.cm-tour-ctl > span,
+.cm-tour-ch-lbl {
+  line-height: 1;
+}
+
+.cm-tour-ctl svg {
+  flex: none;
 }

@@ -72,41 +72,15 @@ describe("nightly download pages", () => {
     expect(html).not.toContain("cmux-nightly-macos.dmg");
   });
 
-  test("/next showcases render live component scenes with visible feature points instead of MP4 videos", () => {
+  test("/next is the tour, the demo cards, then the FAQ and the home page's Community list", () => {
     const html = render(NextNightlyPage, "en");
     expect(html).not.toContain("<video");
-
-    const { chief, use, sessions } = enMessages.next.landing.showcases;
-    // Five varied chapters: Chief, Groups/Screens, Diff Viewer, Browser/Computer Switcher, Linked Chats.
-    for (const label of [chief.label, use.browserLabel, use.computerLabel, sessions.label]) {
-      expect(html).toContain(`aria-label="${withNextEditionName(label)}"`);
-    }
-    expect(html).toContain(`>${chief.title}</h3>`);
-    expect(html).toContain(">Tab groups, screens, and rings</h3>");
-    expect(html).toContain(">See what changed</h3>");
-    expect(html).toContain(`>${use.title}</h3>`);
-    expect(html).toContain(`>${sessions.title}</h3>`);
-
-    // Concentrated real-app component keyframes render directly in SSR HTML.
-    for (const token of [
-      "Native Chief popover",
-      "release notes",
-      "Edited 2 files",
-      "The terminal built for coding agents",
-      "Calculator: 9 + 10",
-      "Schema Audit",
-      "Gemini 4 Neon",
-    ]) {
-      expect(html).toContain(token);
-    }
-
-    // All feature points render directly without collapsed details toggles.
-    expect(html).not.toContain("next-showcase-details");
-    for (const demo of [chief, sessions]) {
-      for (const point of Object.values(demo.points)) {
-        expect(html).toContain(`>${point.title.replace(/'/g, "&#x27;")}<`);
-      }
-    }
+    const cardsAt = html.indexOf('class="next-card');
+    const faqAt = html.indexOf('id="faq"');
+    const communityAt = html.indexOf('data-dev="community"');
+    expect(cardsAt).toBeGreaterThan(-1);
+    expect(faqAt).toBeGreaterThan(cardsAt);
+    expect(communityAt).toBeGreaterThan(faqAt);
   });
 
   test("/nightly keeps downloading the classic cmux NIGHTLY DMG", () => {
@@ -126,20 +100,17 @@ describe("nightly download pages", () => {
       expect(html).toContain('href="/api/download/next"');
       expect(html).toContain("https://github.com/manaflow-ai/cmux/issues");
       if (locale !== "en") {
-        expect(html).toContain(`>${page.landing.showcases.chief.title.replace(/'/g, "&#x27;")}</h3>`);
-        expect(page.landing.showcases.chief.body).not.toBe(enMessages.next.landing.showcases.chief.body);
+        expect(html).toContain(`>${page.landing.faqTitle}<`);
         expect(page.description).not.toBe(enMessages.next.description);
         expect(page.download).not.toBe(enMessages.next.download);
       }
     }
   });
 
-  test("/next leads with the pitch, then the demos, and ends with the FAQ", () => {
+  test("/next leads with the pitch, then the FAQ", () => {
     const html = render(NextNightlyPage, "en");
     const landing = enMessages.next.landing;
     const order = [
-      landing.showcases.chief.title,
-      landing.showcases.sessions.title,
       landing.faqTitle,
     ].map((title) => html.indexOf(`>${title}<`));
     expect(order.every((index) => index > -1)).toBe(true);

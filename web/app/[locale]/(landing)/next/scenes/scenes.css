@@ -2222,3 +2222,341 @@
 .cmux-demo .mc-gs-stack .cm-pane-body {
   position: relative;
 }
+
+/* An agent TUI in a Ghostty pane: its transcript, then its input line. */
+.cmux-demo .mc-gs-tui {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.cmux-demo .mc-gs-tui .cm-term-lines {
+  flex: 1;
+  min-height: 0;
+}
+
+.cmux-demo .mc-gs-tui-input {
+  margin: 0 10px 10px;
+  padding: 6px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 6px;
+  font: 12px/16px var(--font-mono, ui-monospace, monospace);
+  color: rgba(255, 255, 255, 0.85);
+}
+
+.cmux-demo .mc-gs-tui-hint {
+  color: rgba(255, 255, 255, 0.38);
+}
+
+/* cmux's notifications panel, over the top right of the window. */
+.cmux-demo.mc-gs-host .cm-window.mc-gs-real-win {
+  position: relative;
+}
+
+.cmux-demo .mc-gs-notes {
+  position: absolute;
+  top: 44px;
+  right: 14px;
+  z-index: 5;
+  width: 300px;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(36, 38, 44, 0.92);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.18),
+    0 18px 40px -12px rgba(0, 0, 0, 0.7);
+  animation: mc-gs-notes-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.cmux-demo .mc-gs-notes-head {
+  padding: 4px 8px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.6);
+}
+
+.cmux-demo .mc-gs-note {
+  display: flex;
+  gap: 10px;
+  padding: 8px;
+  border-radius: 9px;
+  animation: mc-gs-note-in 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.cmux-demo .mc-gs-note:first-of-type {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.cmux-demo .mc-gs-note-ic {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.cmux-demo .mc-gs-note-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.cmux-demo .mc-gs-note-top {
+  display: flex;
+  justify-content: space-between;
+  color: #fff;
+}
+
+.cmux-demo .mc-gs-note-top > span {
+  color: rgba(255, 255, 255, 0.45);
+}
+
+.cmux-demo .mc-gs-note-ws {
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.cmux-demo .mc-gs-note-body {
+  color: rgba(255, 255, 255, 0.82);
+}
+
+@keyframes mc-gs-notes-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.97);
+  }
+}
+
+@keyframes mc-gs-note-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmux-demo .mc-gs-notes,
+  .cmux-demo .mc-gs-note {
+    animation: none;
+  }
+}
+
+/* The three demo cards under the tour: one row, small, with room around it. */
+.next-card-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+@media (min-width: 720px) {
+  .next-card-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.next-card-row .next-card-media {
+  aspect-ratio: 4 / 3;
+}
+
+.next-card-row .next-card {
+  border-radius: 14px;
+}
+
+.next-card-row .next-card-caption {
+  padding: 12px 14px 14px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  letter-spacing: -0.01em;
+}
+
+/* Chrome: the browser split, extensions menu and passkey sheet. */
+.next-card-crop.is-chrome {
+  top: 7%;
+  left: -28%;
+  width: 128%;
+}
+
+/* Computer Use / Browser Use: the panoramic scenes, cropped to the action. */
+.next-card-crop.is-use {
+  top: 6%;
+  left: -6%;
+  width: 118%;
+}
+
+.next-use-card .next-card-media {
+  position: relative;
+}
+
+.next-use-seg {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  z-index: 2;
+  transform: translateX(-50%);
+  backdrop-filter: blur(12px);
+  background: rgba(20, 20, 24, 0.7);
+}
+
+.next-use-seg .next-seg-btn {
+  white-space: nowrap;
+  height: 24px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.cmux-demo.mc-chr-host {
+  left: 20px;
+  top: 20px;
+}
+
+.cmux-demo.mc-chr-host .cm-window.mc-chr-win {
+  width: 780px;
+  height: 600px;
+  overflow: hidden;
+}
+
+.cmux-demo .mc-chr-chat {
+  flex: 0 0 290px;
+}
+
+.cmux-demo .mc-chr-browser {
+  position: relative;
+}
+
+.mc-chr-menu {
+  position: absolute;
+  top: 78px;
+  right: 14px;
+  z-index: 5;
+  width: 250px;
+  padding: 8px;
+  border-radius: 12px;
+  background: #24262b;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.1),
+    0 18px 40px rgba(0, 0, 0, 0.55);
+  color: #e4e7eb;
+  font-size: 13px;
+  animation: cm-attention-in 220ms ease-out both;
+}
+
+.mc-chr-menu-head {
+  padding: 4px 8px 8px;
+  font-weight: 600;
+}
+
+.mc-chr-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  padding: 0 8px;
+  border-radius: 8px;
+}
+
+.mc-chr-menu-row:first-of-type {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.mc-chr-ext {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.mc-chr-menu-foot {
+  margin-top: 6px;
+  padding: 8px 8px 2px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  color: #9ba0a8;
+}
+
+.mc-chr-signin {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  height: 100%;
+  padding-top: 70px;
+  background: #0d1117;
+  color: #e6edf3;
+}
+
+.mc-chr-signin-title {
+  margin-bottom: 6px;
+  font-size: 20px;
+  font-weight: 300;
+}
+
+.mc-chr-signin-field {
+  width: 260px;
+  height: 34px;
+  border-radius: 6px;
+  background: #010409;
+  box-shadow: inset 0 0 0 1px #30363d;
+}
+
+.mc-chr-signin-btn {
+  display: grid;
+  place-items: center;
+  width: 260px;
+  height: 34px;
+  border-radius: 6px;
+  background: #21262d;
+  box-shadow: inset 0 0 0 1px #30363d;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.mc-chr-sheet {
+  position: absolute;
+  top: 110px;
+  left: 50%;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 280px;
+  padding: 20px 20px 16px;
+  border-radius: 14px;
+  transform: translateX(-50%);
+  background: rgba(42, 44, 50, 0.96);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
+    0 24px 60px rgba(0, 0, 0, 0.6);
+  color: #f1f2f4;
+  text-align: center;
+  animation: cm-attention-in 240ms ease-out both;
+}
+
+.mc-chr-sheet-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.mc-chr-sheet-body {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: #b4b8bf;
+}
+
+.mc-chr-touchid {
+  margin-top: 16px;
+  color: #ff5a6e;
+}
+
+.mc-chr-sheet-hint {
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: #9ba0a8;
+}

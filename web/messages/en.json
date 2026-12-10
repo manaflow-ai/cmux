@@ -5431,6 +5431,7 @@
       },
       "faqTitle": "FAQ",
       "faqMore": "More questions",
+      "communityMore": "More from the community",
       "faq": {
         "whatIs": {
           "q": "What is cmux?",

@@ -440,7 +440,7 @@
   }
 }
 
-/* Full-bleed painterly wash dissolving softly into the page on all four sides */
+/* The tour window on the plain page. */
 .next-hero-stage {
   position: relative;
   overflow: visible;
@@ -457,68 +457,6 @@
   .next-hero-stage {
     padding: 44px 64px 68px;
   }
-}
-
-.next-hero-art {
-  position: absolute;
-  left: 50%;
-  top: -36px;
-  bottom: -24px;
-  width: min(104rem, 100vw);
-  transform: translateX(-50%);
-  z-index: 0;
-  background: var(--next-wall) var(--next-wall-pos) / cover no-repeat;
-  opacity: 0.9;
-  transition: background-image 300ms ease-out;
-  /* Soft 4-edge atmospheric dissolve: zero hard box corners or container edges */
-  -webkit-mask-image:
-    linear-gradient(
-      to bottom,
-      rgba(0, 0, 0, 0) 0%,
-      rgba(0, 0, 0, 0.22) 9%,
-      rgba(0, 0, 0, 0.78) 20%,
-      #000 30%,
-      #000 72%,
-      rgba(0, 0, 0, 0.65) 84%,
-      rgba(0, 0, 0, 0) 100%
-    ),
-    linear-gradient(
-      to right,
-      rgba(0, 0, 0, 0) 0%,
-      rgba(0, 0, 0, 0.42) 8%,
-      #000 19%,
-      #000 81%,
-      rgba(0, 0, 0, 0.42) 92%,
-      rgba(0, 0, 0, 0) 100%
-    );
-  -webkit-mask-composite: source-in;
-  mask-image:
-    linear-gradient(
-      to bottom,
-      rgba(0, 0, 0, 0) 0%,
-      rgba(0, 0, 0, 0.22) 9%,
-      rgba(0, 0, 0, 0.78) 20%,
-      #000 30%,
-      #000 72%,
-      rgba(0, 0, 0, 0.65) 84%,
-      rgba(0, 0, 0, 0) 100%
-    ),
-    linear-gradient(
-      to right,
-      rgba(0, 0, 0, 0) 0%,
-      rgba(0, 0, 0, 0.42) 8%,
-      #000 19%,
-      #000 81%,
-      rgba(0, 0, 0, 0.42) 92%,
-      rgba(0, 0, 0, 0) 100%
-    );
-  mask-composite: intersect;
-  pointer-events: none;
-}
-
-.dark .next-hero-art {
-  opacity: 0.76;
-  filter: brightness(0.72) contrast(1.06) saturate(0.92);
 }
 
 .next-hero-window-wrap {
@@ -630,36 +568,9 @@
   background: #131317;
 }
 
-/* /next closing call to action: a cloud study behind the headline and the
-   Download button, darkened just enough for white text. */
+/* /next closing call to action: plain page background, just the headline
+   and the Download button. */
 .next-cta {
-  background:
-    linear-gradient(180deg, rgba(10, 14, 22, 0.18), rgba(10, 14, 22, 0.42)),
-    url("/next/live/dahl-cloud-study.avif") center 40% / cover no-repeat;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  background: none;
 }
 
-.next-cta h2 {
-  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.35);
-}
-
-/* Light page: a dark painting dissolving into white reads as grey haze, so
-   the hero's painting becomes a framed panel with real edges (like the demo
-   desktops) and the tour hint reads light on it. */
-:root:not(.dark) .next-hero-art {
-  top: 0;
-  bottom: 0;
-  width: min(84rem, calc(100vw - 3rem));
-  border-radius: 20px;
-  opacity: 1;
-  -webkit-mask-image: none;
-  mask-image: none;
-  box-shadow:
-    0 0 0 1px rgba(0, 0, 0, 0.06),
-    0 30px 70px -34px rgba(0, 0, 0, 0.45);
-}
-
-:root:not(.dark) .next-hero-stage .cm-tour-hint {
-  color: rgba(255, 255, 255, 0.82);
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.55);
-}

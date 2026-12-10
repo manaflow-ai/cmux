@@ -8,9 +8,9 @@ type Mode = "browser" | "computer";
 
 
 /**
- * Interactive full-width chapter for Browser Use and Computer Use.
- * Keeps both scenes in the DOM for zero layout shift and full SSR coverage while
- * running one focal view at a time at panoramic width.
+ * The Browser Use and Computer Use card: both scenes stay in the DOM (no
+ * layout shift, both in the SSR HTML) and one plays at a time, handing over
+ * when it ends, until a visitor picks one.
  */
 export function UseAgentSwitcher({
   title,
@@ -42,86 +42,52 @@ export function UseAgentSwitcher({
   };
 
   return (
-    <section className="next-ch next-ch-switcher">
-      <div className="next-ch-switch-head">
-        <div className="next-ch-copy">
-          <h3 className="next-ch-title">{title}</h3>
-          <p className="next-ch-body">{body}</p>
+    <article className="next-card next-use-card">
+      <div className="next-card-media is-whole">
+        <div className="next-card-crop is-use">
+          <div className="next-switch-stage">
+            <div
+              className={`next-switch-panel${active === "browser" ? " is-active" : ""}`}
+              aria-hidden={active !== "browser"}
+              inert={active !== "browser"}
+            >
+              <BrowserUseScene
+                key={active === "browser" ? turn : -1}
+                label={browserLabel}
+                onEnd={active === "browser" ? next : undefined}
+              />
+            </div>
+            <div
+              className={`next-switch-panel is-overlay${active === "computer" ? " is-active" : ""}`}
+              aria-hidden={active !== "computer"}
+              inert={active !== "computer"}
+            >
+              <ComputerUseScene
+                key={active === "computer" ? turn : -1}
+                label={computerLabel}
+                onEnd={active === "computer" ? next : undefined}
+              />
+            </div>
+          </div>
         </div>
-
-        <div className="next-seg-wrap" role="tablist" aria-label="Agent control mode">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={active === "computer"}
-            className={`next-seg-btn${active === "computer" ? " is-active" : ""}`}
-            onClick={() => pick("computer")}
-          >
-            Computer Use
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={active === "browser"}
-            className={`next-seg-btn${active === "browser" ? " is-active" : ""}`}
-            onClick={() => pick("browser")}
-          >
-            Browser Use
-          </button>
-        </div>
-      </div>
-
-      <div className="next-switch-stage">
-        <div
-          className={`next-switch-panel${active === "browser" ? " is-active" : ""}`}
-          aria-hidden={active !== "browser"}
-          inert={active !== "browser"}
-        >
-          <BrowserUseScene
-            key={active === "browser" ? turn : -1}
-            label={browserLabel}
-            onEnd={active === "browser" ? next : undefined}
-          />
-        </div>
-        <div
-          className={`next-switch-panel is-overlay${active === "computer" ? " is-active" : ""}`}
-          aria-hidden={active !== "computer"}
-          inert={active !== "computer"}
-        >
-          <ComputerUseScene
-            key={active === "computer" ? turn : -1}
-            label={computerLabel}
-            onEnd={active === "computer" ? next : undefined}
-          />
+        <div className="next-seg-wrap next-use-seg" role="tablist" aria-label="Agent control mode">
+          {(["computer", "browser"] as const).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              role="tab"
+              aria-selected={active === mode}
+              className={`next-seg-btn${active === mode ? " is-active" : ""}`}
+              onClick={() => pick(mode)}
+            >
+              {mode === "computer" ? "Computer Use" : "Browser Use"}
+            </button>
+          ))}
         </div>
       </div>
-
-      <div className="next-switch-captions">
-        <button
-          type="button"
-          className={`next-switch-cap${active === "computer" ? " is-active" : ""}`}
-          onClick={() => pick("computer")}
-        >
-          <span className="next-switch-cap-title">Computer Use</span>
-          <span className="next-switch-cap-body">
-            Mention <code>@Computer Use</code> and it opens your Mac apps and clicks for you, in the
-            background, without moving your cursor.
-          </span>
-        </button>
-
-        <button
-          type="button"
-          className={`next-switch-cap${active === "browser" ? " is-active" : ""}`}
-          onClick={() => pick("browser")}
-        >
-          <span className="next-switch-cap-title">Browser Use</span>
-          <span className="next-switch-cap-body">
-            Mention <code>@Browser Use</code> and it opens a site in a browser split beside the
-            chat, finds the link and clicks through.
-          </span>
-        </button>
-      </div>
-
-    </section>
+      <p className="next-card-caption">
+        <strong>{title}</strong> {body}
+      </p>
+    </article>
   );
 }

@@ -1,5 +1,6 @@
 import { withNextEditionName } from "@/app/lib/next-edition";
-import { CMUX_SCENES } from "./scenes/scene-registry";
+import { ChromeScene } from "./scenes/scene-chrome";
+import { GroupsScreensScene } from "./scenes/scene-groups-screens";
 import { UseAgentSwitcher } from "./scenes/use-agent-switcher";
 import "./scenes/scenes.css";
 
@@ -22,110 +23,56 @@ export type NextDemosCopy = {
   sessions: DemoCopy;
 };
 
-function ChapterPoints({
-  points,
-  columns = 1,
-}: {
-  points: Point[];
-  columns?: 1 | 2 | 3 | 4;
-}) {
-  if (points.length === 0) return null;
-  return (
-    <ul className={`next-ch-points is-cols-${columns}`}>
-      {points.map((point) => (
-        <li key={point.title}>
-          <strong>{point.title}</strong>
-          <span>{point.body}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 /**
- * Five spaced, varied architectural chapters built from real cmux NEXT UI components:
- * 1. Centered flagship (Chief), first
- * 2-3. A pair of cropped cards (Tab groups, screens, and rings; See what changed)
- * 4. Interactive full-width switcher stage (Browser Use / Computer Use)
- * 5. Split-header wide closer (Linked chats)
+ * Three small cards under the tour, each a close crop of a scene built from
+ * the real cmux NEXT components over a one-line caption: notification rings
+ * and the sidebar, Chrome extensions and passkeys, and Computer Use /
+ * Browser Use.
  */
 export function NextDemos({ copy }: { copy: NextDemosCopy }) {
-  const { split, chief, use, sessions } = copy;
+  const { use } = copy;
   const name = withNextEditionName;
-  const ChiefComponent = CMUX_SCENES.chief.Component;
-  const GroupsScreensComponent = CMUX_SCENES["groups-screens"].Component;
-  const DiffViewerComponent = CMUX_SCENES["diff-viewer"].Component;
-  const LinkedChatsComponent = CMUX_SCENES["linked-chats"].Component;
 
   return (
-    <div className="next-chapters">
-      {/* Centered editorial flagship */}
-      <section className="next-ch next-ch-centered">
-        <div className="next-ch-centered-head">
-          <h3 className="next-ch-title is-display">{chief.title}</h3>
-          <p className="next-ch-body">{chief.body}</p>
+    <section className="next-card-row">
+      <article className="next-card">
+        <div className="next-card-media is-whole">
+          <div className="next-card-crop is-groups">
+            <GroupsScreensScene
+              label={name(
+                "cmux NEXT: a finished build rings its pane and its workspace moves to the top of the sidebar",
+              )}
+            />
+          </div>
         </div>
-        {/* Chief built from the real cmux NEXT components: you hand it a
-            task, it follows what it remembers about you, starts Claude in a
-            workspace of its own and links to it. */}
-        <ChiefComponent label={name(chief.label)} />
-        <ChapterPoints points={Object.values(chief.points)} columns={4} />
-      </section>
+        <p className="next-card-caption">
+          <strong>Know which agent is done.</strong> A ring on the pane, a dot on its workspace, and
+          it moves to the top.
+        </p>
+      </article>
 
-      {/* Opening chapter: agents that use your computer and browser */}
+      <article className="next-card">
+        <div className="next-card-media is-whole">
+          <div className="next-card-crop is-chrome">
+            <ChromeScene
+              label={name(
+                "cmux NEXT browser split with Chrome extensions, signing in to GitHub with a passkey for Browser Use",
+              )}
+            />
+          </div>
+        </div>
+        <p className="next-card-caption">
+          <strong>Your Chrome, inside.</strong> Extensions and passkeys work in every browser tab,
+          for you and your agents.
+        </p>
+      </article>
+
       <UseAgentSwitcher
-        title={use.title}
-        body={use.body}
+        title="Agents that use your Mac."
+        body="Mention @Computer Use or @Browser Use and it clicks for you, in the background."
         browserLabel={name(use.browserLabel)}
         computerLabel={name(use.computerLabel)}
       />
-
-      {/* Chapters 2 and 3: a pair of cards, each a close crop of its scene
-          over a one-line caption, so neither window fills the page. */}
-      <section className="next-ch next-ch-divided next-card-pair">
-        <article className="next-card">
-          <div className="next-card-media is-whole">
-            <div className="next-card-crop is-groups">
-              <GroupsScreensComponent
-                label={name(
-                  "cmux NEXT: a finished build rings its pane and its workspace moves to the top of the sidebar",
-                )}
-              />
-            </div>
-          </div>
-          <p className="next-card-caption">
-            <strong>Know which agent is done.</strong> The pane that finished lights up with a ring,
-            and its workspace gets a dot and moves to the top of the sidebar.
-          </p>
-        </article>
-        <article className="next-card">
-          <div className="next-card-media">
-            <div className="next-card-crop is-diff">
-              <DiffViewerComponent
-                label={name(
-                  "cmux NEXT agent chat with an Edited files card beside Changes showing the last turn's diff",
-                )}
-              />
-            </div>
-          </div>
-          <p className="next-card-caption">
-            <strong>See what changed.</strong> Every turn ends with the files it edited. Read the
-            diff beside the chat, undo the turn or open a PR.
-          </p>
-        </article>
-      </section>
-
-      {/* Chapter 5: Split-header wide closer */}
-      <section className="next-ch next-ch-bookend next-ch-divided">
-        <div className="next-ch-bookend-head">
-          <h3 className="next-ch-title is-display">{sessions.title}</h3>
-          <div className="next-ch-bookend-right">
-            <p className="next-ch-body">{sessions.body}</p>
-          </div>
-        </div>
-        <LinkedChatsComponent label={name(sessions.label)} />
-        <ChapterPoints points={Object.values(sessions.points)} columns={3} />
-      </section>
-    </div>
+    </section>
   );
 }

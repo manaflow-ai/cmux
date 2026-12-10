@@ -13,6 +13,7 @@ import { buildAlternates, openGraphDefaults, twitterSummary } from "@/i18n/seo";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
 import { DownloadButton } from "@/app/[locale]/components/download-button";
 import { GitHubButton } from "@/app/[locale]/components/github-button";
+import { CommunitySection } from "@/app/[locale]/components/community-section";
 import { CyclingTagline } from "./cycling-tagline";
 import {
   ClaudeMark,
@@ -270,7 +271,7 @@ export default function NextLandingPage() {
         {/* English cycles the blank in "The open-source ___ multiplexer for
             agentic work." through the c-words; other locales keep the static
             tagline until they have their own word list. */}
-        <h1 className="mb-4 text-[24px] font-medium leading-snug tracking-[-0.02em] text-foreground sm:text-[30px]">
+        <h1 className="mb-4 text-[22px] font-medium leading-snug tracking-[-0.02em] text-foreground sm:text-[26px]">
           {locale === "en" ? (
             <CyclingTagline
               as="span"
@@ -285,7 +286,7 @@ export default function NextLandingPage() {
         </h1>
         <HeroSubtitle
           subtitle={t("landing.subtitle")}
-          className="text-[17px] leading-[1.75] text-muted text-pretty sm:text-[19px]"
+          className="text-[15px] leading-[1.7] text-muted text-pretty sm:text-[17px]"
         />
 
         <div style={{ marginTop: 21, marginBottom: 10 }}>{downloads("next-hero")}</div>
@@ -297,10 +298,8 @@ export default function NextLandingPage() {
           </Link>
         </p>
 
-        {/* The interactive cmux NEXT tour (#78178) floats over a softly feathered
-            painterly wash that dissolves into the page canvas on all four edges. */}
+        {/* The interactive cmux NEXT tour (#78178), on the plain page. */}
         <div className="next-hero-stage relative left-1/2 mt-6 w-screen -translate-x-1/2">
-          <div className="next-hero-art" aria-hidden="true" />
           <div className="next-hero-window-wrap">
             <LiveDemo label={withNextEditionName(t("landing.heroAlt"))} />
             <noscript>
@@ -333,12 +332,17 @@ export default function NextLandingPage() {
           </details>
         </section>
 
-        {/* Closing call to action on a painted sky, as wide as the demos. */}
+        <CommunitySection
+          className="mb-10 max-w-2xl pt-8"
+          fold={{ shown: 6, label: t("landing.communityMore") }}
+        />
+
+        {/* Closing call to action: the headline and Download, no painting. */}
         <section
           id="download"
           className="next-cta relative left-1/2 mt-16 flex w-[min(84rem,100vw_-_3rem)] -translate-x-1/2 flex-col items-center justify-center gap-7 overflow-hidden rounded-[14px] px-6 py-24 text-center sm:py-32"
         >
-          <h2 className="relative text-[28px] font-semibold tracking-[-0.03em] text-white text-balance sm:text-[40px]">
+          <h2 className="relative text-[28px] font-semibold tracking-[-0.03em] text-foreground text-balance sm:text-[40px]">
             {t("landing.ctaTitle")}
           </h2>
           <div className="relative">
