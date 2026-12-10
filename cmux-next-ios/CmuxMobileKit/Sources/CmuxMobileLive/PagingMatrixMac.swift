@@ -622,6 +622,8 @@ public final class PagingMatrixRun {
     /// Binds the fake Mac: the setup asks for the first page, and the read goes on from there.
     public func start() async {
         WorkspaceSync.notePages(true, macID: macID)
+        // A long list read before: the setup asks for one screen of rows first, as the app does from its second read.
+        WorkspaceSync.noteLong(snapshots, macID: macID)
         midWatch = Task { @MainActor [weak self] in
             // The last look that was not clean yet: kept if the hold ends before the list matches.
             var last: Mid?

@@ -474,7 +474,7 @@ public final class WorkspaceSync {
             return
         }
         let prepared = await Self.prepare(channel, deviceID: deviceID, deviceName: deviceName, pages: Self.listsFirstPage(macID),
-                                          known: Self.pagedBefore(macID))
+                                          known: Self.pagedBefore(macID), screenful: Self.asksScreenful(macID))
         guard connectionSerial == serial, !Task.isCancelled else {
             prepared.replies.cancel()
             await prepared.client.close()
@@ -543,7 +543,7 @@ public final class WorkspaceSync {
     /// the rest are read (`firstList`). A tree that fits the page comes whole, as before.
     public nonisolated static func prepare(
         _ channel: any LinkChannel, deviceID: String, deviceName: String, pages: Bool = false, known: Bool? = nil,
-        authorizationTimeout: Duration = LinkPairing.authorizationTimeout,
+        screenful: Bool = false, authorizationTimeout: Duration = LinkPairing.authorizationTimeout,
         replyTimeout: Duration = DaemonClient.defaultDeadline
     ) async -> Prepared {
         // The list's channel is opened with `DeflatedMessage.channelArgs` (LiveCoordinator+Links).
@@ -556,7 +556,7 @@ public final class WorkspaceSync {
                 ("identify", [:]),
                 ("subscribe", ["tree_events": "deltas"]),
                 ("list-agents", [:]),
-                ("list-workspaces", pages ? Self.firstPageParams(known: known ?? true) : [:]),
+                ("list-workspaces", pages ? Self.firstPageParams(known: known ?? true, screenful: screenful) : [:]),
             ], deadline: authorizationTimeout + replyTimeout)
             // This eager batch can be held behind auth's human approval. Only
             // setup gets that grace; subsequent daemon reads keep their normal bound.
@@ -717,6 +717,10 @@ public final class WorkspaceSync {
             progressiveLive = false
             initializingCatchUp = false
             await updateTask?.value
+            // (How the next setup asks for this Mac's first page: `asksScreenful`.)
+            let long: Bool = (Self.total(snapshot) ?? 0) > Self.progressiveRows
+                && daemonCapabilities?.contains(Self.snapshotCapability) == true
+            Self.noteLong(long, macID: macID)
             if wasProgressive {
                 let summary: String = await projection.progressiveSummary
                 Self.listLog.notice("workspaces list: progressive read over keeps_rows=\(keepsRows, privacy: .public) broken=\(self.progressiveBroken, privacy: .public) \(summary, privacy: .public)")
@@ -1512,6 +1516,7 @@ public final class WorkspaceSync {
     nonisolated static func forgetAllPages() {
         UserDefaults.standard.removeObject(forKey: pagedMacsKey)
         UserDefaults.standard.removeObject(forKey: unpagedMacsKey)
+        UserDefaults.standard.removeObject(forKey: longMacsKey)
     }
 
     /// Whether the next setup with `macID` asks for the list's first page: unless its daemon did
@@ -1531,9 +1536,39 @@ public final class WorkspaceSync {
         UserDefaults.standard.stringArray(forKey: pagedMacsKey)?.contains(macID) == true
     }
 
-    /// The setup's `list-workspaces` for its first page.
-    nonisolated static func firstPageParams(known: Bool) -> [String: Any] {
-        known ? ["known": [String: Any](), "limit": wholeListPageLimit] : ["limit": wholeListPageLimit]
+    /// The setup's `list-workspaces` for its first page. `screenful`: a Mac whose list was long
+    /// the last time it was read, and cut from a snapshot (``asksScreenful(_:)``): the first page
+    /// is the snapshot's own first page and holds one screen of rows, so the first rows are on
+    /// screen, and live, after about a tenth of the bytes of a 64 KiB page. Measured over the
+    /// link of a bad day (0.13 Mbit/s, 1.5 s round trips), from the dial: 5.7 s for a first page
+    /// of 1.8 KB, 6.3 s for 9 KB, 9 s for 18 KB, 13.2 s for a 64 KiB page. The read goes on from
+    /// that page with pages of the usual size (`rowsPerRequest`).
+    nonisolated static func firstPageParams(known: Bool, screenful: Bool = false) -> [String: Any] {
+        var fields: [String: Any] = ["limit": screenful ? firstScreenRows : wholeListPageLimit]
+        if known { fields["known"] = [String: Any]() }
+        if screenful { fields["snapshot"] = true }
+        return fields
+    }
+
+    /// Rows of the first page of a long list: one screen of them (a row is about 50 pt, a screen about 12).
+    nonisolated static let firstScreenRows = 12
+    nonisolated static let longMacsKey = "cmuxMobile.workspaces.longMacs"
+
+    /// Whether the setup asks `macID` for one screen of rows first: its list was long (over
+    /// `progressiveRows`) and cut from a snapshot the last time it was read whole, and the
+    /// progressive read is on. A Mac not read yet, a short list and an older Mac are asked as before.
+    nonisolated static func asksScreenful(_ macID: String) -> Bool {
+        progressiveEnabled && UserDefaults.standard.stringArray(forKey: longMacsKey)?.contains(macID) == true
+    }
+
+    nonisolated static func noteLong(_ long: Bool, macID: String) {
+        note(macID, in: longMacsKey, long)
+    }
+
+    /// How many workspaces a whole list's reply holds (its `total`, or its rows).
+    nonisolated static func total(_ snapshot: Data) -> Int? {
+        guard let page = Page(snapshot) else { return nil }
+        return page.total ?? page.workspaces.count
     }
 
     nonisolated static func notePages(_ pages: Bool, macID: String) {

@@ -307,7 +307,10 @@ extension WorkspaceSync {
             }
             // Several pages on their way at once, when the snapshot's first page says how many rows
             // there are and how many a page holds (``snapshotPages(...)``).
-            let perPage: Int = start.workspaces.count
+            // A first page of one screen of rows (`firstScreenRows`) says how large a row is, not how
+            // many a page holds: a 64 KiB page holds its rows scaled by the bytes it took.
+            let listed: Int = start.workspaces.count
+            let perPage: Int = max(listed, listed * 65_536 / max(start.raw.count, 1))
             if window > 1, let total = start.total, let from = last.next, perPage > 0, from < total {
                 let read = SnapshotRead(macID: macID, snapshot: snapshot, start: start, from: from, total: total,
                                         rowsPerRequest: max(1, perPage * 3 / 4), window: window, rows: rows,
