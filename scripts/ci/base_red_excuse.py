@@ -2192,9 +2192,18 @@ def failed_view(job: dict, log: str, *, step_names, base: bool) -> "FailedView |
         keep = (FAILED,) if base or named is not None else (FAILED, ERRORED)
         vouched = (rollup_vouched(steps, owned) if base else named) | gate_vouched(steps, owned, step_names) \
             if keep == (FAILED,) else frozenset()
+        # A head ERRORED section of a strict step (its workflow step has no continue-on-error, _step_headers) whose
+        # jobs-API conclusion is success is a step that passed and printed a live `##[error]`: a test's fixture
+        # output, never the head's red, and never the base's evidence either. 2026-12-10: cmux-infra#4281's guards
+        # shard was red for 'wired cmux workflows carry the live-ref step' alone, as every main run since 08:54Z
+        # was, and was refused with "errors not on main" for the lines its passing test_live_ref_steps.py step
+        # printed ("5 cmux tree step(s) lack the live-ref step ... /tmp/.../nightly.yml").
+        passed = frozenset() if base else passed_strict(steps, step_names)
         sections: list[tuple[int, str, list[str]]] = []
         for line, k, status in owned:
             if status not in keep and not (status == ERRORED and k in vouched):
+                continue
+            if status == ERRORED and k in passed:
                 continue
             if not sections or sections[-1][0] != k:
                 sections.append((k, status, []))
@@ -2202,6 +2211,19 @@ def failed_view(job: dict, log: str, *, step_names, base: bool) -> "FailedView |
         joined_sections += [(k + len(joined_steps), status, lines) for k, status, lines in sections]
         joined_steps += steps
     return FailedView(job, base, joined_steps, joined_sections)
+
+
+def passed_strict(steps: list[dict], step_names) -> frozenset[int]:
+    """The indexes in STEPS of the steps that passed for certain: a jobs-API conclusion of success, and a workflow
+    step with no continue-on-error (STEP_NAMES' headers, _step_headers' STRICT). Such a step's `##[error]` lines are
+    output it printed and passed with (a guard's test printing the refusal it checks for), never a red. An unread
+    workflow (no headers) proves none."""
+    headers = getattr(step_names, "headers", None)
+    if not isinstance(headers, dict):
+        return frozenset()
+    return frozenset(k for k, step in enumerate(steps)
+                     if step.get("conclusion") == "success"
+                     and (header := headers.get(step.get("number"))) is not None and header[2] is True)
 
 
 def gate_vouched(steps: list[dict], owned: list[tuple[str, int | None, str]], step_names) -> frozenset[int]:
