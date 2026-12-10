@@ -76,50 +76,52 @@ class LinuxPoolWarmTest(unittest.TestCase):
         self.assertIn("steps.r2-cargo-strip.outputs.target-path", named("Save the cargo build to R2")["with"]["path"])
 
     def test_dependency_snapshot_preserves_the_complete_persistent_target(self):
-        with tempfile.TemporaryDirectory() as folder:
-            repo = Path(folder)
-            target = repo / "persistent" / "target"
-            profile = target / "groups/1/x86_64-unknown-linux-musl/release"
-            for path in (".fingerprint/workspace-123/lib.json", "deps/libworkspace-123.rlib",
-                         "deps/libdependency-123.rlib", "incremental/session/object.o"):
-                dest = profile / path
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_text(path)
-            (repo / "cmux-tui").mkdir()
-            (repo / "cmux-tui/target").symlink_to(target, target_is_directory=True)
-            script = repo / "scripts/ci/cargo_target_strip.py"
-            script.parent.mkdir(parents=True)
-            shutil.copyfile(ROOT / "scripts/ci/cargo_target_strip.py", script)
-            metadata = json.dumps({"packages": [{"name": "workspace", "targets": []}]})
-            command = repo / "bin/cargo"
-            command.parent.mkdir()
-            command.write_text("#!/bin/sh\ncat <<'METADATA'\n" + metadata + "\nMETADATA\n")
-            command.chmod(0o755)
-            temp = repo / "temp"
-            temp.mkdir()
-            registry = repo / "registry"
-            registry.mkdir()
-            output = repo / "output"
-            subprocess.run(
-                ["bash", "-euo", "pipefail", "-c", named("Strip the workspace's own output before the R2 save")["run"]],
-                cwd=repo,
-                env={**os.environ, "PATH": str(command.parent) + os.pathsep + os.environ["PATH"],
-                     "POOL_DISK": str(target.parent), "RUNNER_TEMP": str(temp),
-                     "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(repo / "summary"),
-                     "REGISTRY": str(registry)},
-                check=True, capture_output=True, text=True,
-            )
-            snapshot = Path(output.read_text().strip().split("=", 1)[1])
-            relative = profile.relative_to(target)
-            self.assertTrue((profile / "deps/libworkspace-123.rlib").is_file())
-            self.assertTrue((profile / ".fingerprint/workspace-123/lib.json").is_file())
-            self.assertTrue((profile / "incremental/session/object.o").is_file())
-            self.assertFalse((snapshot / relative / "deps/libworkspace-123.rlib").exists())
-            self.assertFalse((snapshot / relative / "incremental").exists())
-            dependency = Path("deps/libdependency-123.rlib")
-            self.assertTrue((snapshot / relative / dependency).is_file())
-            self.assertEqual((snapshot / relative / dependency).stat().st_ino,
-                             (profile / dependency).stat().st_ino)
+        for pool in ("", "/persistent/slot/target"):
+            with self.subTest(pool=pool):
+                with tempfile.TemporaryDirectory() as folder:
+                    repo = Path(folder)
+                    target = repo / "persistent" / "target"
+                    profile = target / "groups/1/x86_64-unknown-linux-musl/release"
+                    for path in (".fingerprint/workspace-123/lib.json", "deps/libworkspace-123.rlib",
+                                 "deps/libdependency-123.rlib", "incremental/session/object.o"):
+                        dest = profile / path
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        dest.write_text(path)
+                    (repo / "cmux-tui").mkdir()
+                    (repo / "cmux-tui/target").symlink_to(target, target_is_directory=True)
+                    script = repo / "scripts/ci/cargo_target_strip.py"
+                    script.parent.mkdir(parents=True)
+                    shutil.copyfile(ROOT / "scripts/ci/cargo_target_strip.py", script)
+                    metadata = json.dumps({"packages": [{"name": "workspace", "targets": []}]})
+                    command = repo / "bin/cargo"
+                    command.parent.mkdir()
+                    command.write_text("#!/bin/sh\ncat <<'METADATA'\n" + metadata + "\nMETADATA\n")
+                    command.chmod(0o755)
+                    temp = repo / "temp"
+                    temp.mkdir()
+                    registry = repo / "registry"
+                    registry.mkdir()
+                    output = repo / "output"
+                    subprocess.run(
+                        ["bash", "-euo", "pipefail", "-c", named("Strip the workspace's own output before the R2 save")["run"]],
+                        cwd=repo,
+                        env={**os.environ, "PATH": str(command.parent) + os.pathsep + os.environ["PATH"],
+                             "POOL_DISK": pool, "RUNNER_TEMP": str(temp),
+                             "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(repo / "summary"),
+                             "REGISTRY": str(registry)},
+                        check=True, capture_output=True, text=True,
+                    )
+                    snapshot = Path(output.read_text().strip().split("=", 1)[1])
+                    relative = profile.relative_to(target)
+                    self.assertTrue((profile / "deps/libworkspace-123.rlib").is_file())
+                    self.assertTrue((profile / ".fingerprint/workspace-123/lib.json").is_file())
+                    self.assertTrue((profile / "incremental/session/object.o").is_file())
+                    self.assertFalse((snapshot / relative / "deps/libworkspace-123.rlib").exists())
+                    self.assertFalse((snapshot / relative / "incremental").exists())
+                    dependency = Path("deps/libdependency-123.rlib")
+                    self.assertTrue((snapshot / relative / dependency).is_file())
+                    self.assertEqual((snapshot / relative / dependency).stat().st_ino,
+                                     (profile / dependency).stat().st_ino)
 
     def test_lifecycle_preserves_staging_and_final_consumers(self):
         names = [step.get("name") for step in STEPS]
