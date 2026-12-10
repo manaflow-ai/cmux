@@ -66,6 +66,8 @@ jobs:
     if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: Is a fast-tier seed due
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
+    # cmux-linux controller admission uses the job-container field as its route marker; empty means no image is pulled.
+    container: ${{ '' }}
     timeout-minutes: 5
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     permissions:
@@ -183,6 +185,8 @@ jobs:
       group: cmux-next-ghostty-next-gitdir-${{ github.ref }}
       cancel-in-progress: false
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
+    # cmux-linux controller admission uses the job-container field as its route marker; empty means no image is pulled.
+    container: ${{ '' }}
     timeout-minutes: 20
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     permissions:
@@ -259,6 +263,8 @@ jobs:
       group: cmux-next-toolchains-${{ github.ref }}
       cancel-in-progress: false
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
+    # cmux-linux controller admission uses the job-container field as its route marker; empty means no image is pulled.
+    container: ${{ '' }}
     timeout-minutes: 30
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     permissions:
@@ -299,6 +305,8 @@ jobs:
       group: cmux-next-playwright-apt-${{ github.ref }}
       cancel-in-progress: false
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
+    # cmux-linux controller admission uses the job-container field as its route marker; empty means no image is pulled.
+    container: ${{ '' }}
     timeout-minutes: 15
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     permissions:

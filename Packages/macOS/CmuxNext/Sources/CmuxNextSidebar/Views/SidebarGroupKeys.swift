@@ -54,7 +54,12 @@ import AppKit
             return tab(forward: true)
         case .upArrow?, .downArrow?:
             let stops = stops
-            let current = currentStop
+            // The active workspace a collapsed group hides is no stop of its own: the walk goes on from its group's
+            // header, the stop that stands for it, so Up and Down step from the group's place (not the list's ends).
+            let current = currentStop.map { stop -> Stop in
+                guard case let .workspace(id) = stop, !stops.contains(stop), let group = model.collapsedGroup(of: id) else { return stop }
+                return .group(group)
+            }
             guard let current, let index = stops.firstIndex(of: current) else {
                 setFocus(nil)
                 return false

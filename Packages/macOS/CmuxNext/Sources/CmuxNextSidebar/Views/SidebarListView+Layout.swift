@@ -15,6 +15,7 @@ extension SidebarListViewComponents {
         defer { Signposter.stall.end(.stallSidebarRows, signpost) }
         guard beginReload(animated: animated, adopt: adopt, fromModel: fromModel) else { return } // the gesture; a Pin's halves (+PinFlight)
         reloads &+= 1
+        staleHeldDrag() // a change that waited under a held drag: the drag's geometry and drop are read again below
         holdsModelChange = false // this reload shows the model as it is now
         // One loose row added (a create): spliced in, its row cached; nothing else is listed again (SIDEBAR INSERT 2).
         let spliced = spliceInsertion()
