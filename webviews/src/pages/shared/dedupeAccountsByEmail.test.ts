@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { dedupeAccountsByEmail, normalizeAccountEmail, planTierRank } from "./dedupeAccountsByEmail";
+import { accountKindOfPlan, dedupeAccountsByEmail, normalizeAccountEmail, planTierRank } from "./dedupeAccountsByEmail";
 
 describe("dedupeAccountsByEmail", () => {
   test("normalizes valid emails and rejects non-emails", () => {
@@ -149,5 +149,23 @@ describe("dedupeAccountsByEmail", () => {
     expect(planTierRank("max")).toBeGreaterThan(planTierRank("pro"));
     expect(planTierRank("plus")).toBeGreaterThan(planTierRank("free"));
     expect(planTierRank("free")).toBeGreaterThan(planTierRank(null));
+  });
+  test("keeps a personal and an org account of one email apart", () => {
+    const groups = dedupeAccountsByEmail([
+      { item: { id: "codex-login" }, scope: "codex", email: "a@x.com", signedIn: true, plan: "plus" },
+      { item: { id: "codex-2" }, scope: "codex", email: "a@x.com", signedIn: true, plan: "team" },
+      { item: { id: "codex-3" }, scope: "codex", email: "A@x.com", signedIn: false },
+      { item: { id: "codex-4" }, scope: "codex", email: "a@x.com", signedIn: true, plan: "pro" },
+    ]);
+    expect(groups.map((g) => g.members.map((m) => m.id))).toEqual([["codex-login", "codex-4", "codex-3"], ["codex-2"]]);
+    expect(groups.map((g) => g.bestPlan)).toEqual(["plus", "team"]);
+  });
+
+  test("names the account kind of a plan", () => {
+    expect(accountKindOfPlan("max_20x")).toBe("personal");
+    expect(accountKindOfPlan("Plus")).toBe("personal");
+    expect(accountKindOfPlan("team")).toBe("team");
+    expect(accountKindOfPlan("enterprise")).toBe("enterprise");
+    expect(accountKindOfPlan("  ")).toBeNull();
   });
 });

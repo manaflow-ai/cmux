@@ -407,12 +407,35 @@ fn duplicate_email_account_matches_normalized_signed_in_rows_in_same_family() {
         signed_out,
     ];
     assert_eq!(
-        duplicate_email_account("claude", Some("  alice@example.com "), &rows).as_deref(),
+        duplicate_email_account("claude", Some("  alice@example.com "), None, &rows).as_deref(),
         Some("claude-login")
     );
-    assert_eq!(duplicate_email_account("claude", Some("bob@example.com"), &rows), None);
-    assert_eq!(duplicate_email_account("claude", Some("same@cmux.dev"), &rows), None);
-    assert_eq!(duplicate_email_account("claude", Some("   "), &rows), None);
+    assert_eq!(duplicate_email_account("claude", Some("bob@example.com"), None, &rows), None);
+    assert_eq!(duplicate_email_account("claude", Some("same@cmux.dev"), None, &rows), None);
+    assert_eq!(duplicate_email_account("claude", Some("   "), None, &rows), None);
+}
+
+#[test]
+fn duplicate_email_account_keeps_an_org_account_of_one_email() {
+    let mut plus = signed("codex-login", "codex", Some("alice@example.com"), true);
+    plus["plan"] = json!("plus");
+    let rows = [plus];
+    assert_eq!(
+        duplicate_email_account("codex", Some("alice@example.com"), Some("Plus"), &rows).as_deref(),
+        Some("codex-login")
+    );
+    assert_eq!(
+        duplicate_email_account("codex", Some("alice@example.com"), Some("pro"), &rows).as_deref(),
+        Some("codex-login")
+    );
+    assert_eq!(
+        duplicate_email_account("codex", Some("alice@example.com"), Some("team"), &rows),
+        None
+    );
+    assert_eq!(
+        duplicate_email_account("codex", Some("alice@example.com"), None, &rows).as_deref(),
+        Some("codex-login")
+    );
 }
 
 #[test]

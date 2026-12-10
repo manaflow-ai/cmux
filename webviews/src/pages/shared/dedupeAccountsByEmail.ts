@@ -123,8 +123,41 @@ function pickBestPlan<T>(entries: readonly RankedEntry<T>[]): string | null {
 }
 
 /**
- * Merges entries sharing the same `(scope, normalizedEmail)` into a single ranked group,
- * preserving first-appearance visual order across distinct accounts.
+ * Which account of an email a plan names: "personal" for every personal plan (one email has one
+ * personal account, and its plan can read differently in two sources), else the org plan itself.
+ * Null when the entry names no plan.
+ */
+export function accountKindOfPlan(plan: string | null | undefined): string | null {
+  const norm = plan?.trim().toLowerCase() ?? "";
+  if (!norm) return null;
+  const org = ["enterprise", "business", "team", "edu"].find((kind) => norm.includes(kind));
+  return org ?? "personal";
+}
+
+/**
+ * One email can hold more than one account (a personal ChatGPT Plus and a Team workspace, a
+ * Claude Pro and a Team org). Entries of one email whose known account kinds differ stay separate
+ * rows; an entry with no plan joins the first one.
+ */
+function splitByAccountKind<T, S extends { kind: "group"; email: string; entries: RankedEntry<T>[] }>(
+  slot: S | { kind: "singleton"; entry: RankedEntry<T> },
+): Array<S | { kind: "singleton"; entry: RankedEntry<T> }> {
+  if (slot.kind === "singleton") return [slot];
+  const kindOf = (e: RankedEntry<T>) => accountKindOfPlan(e.input.plan);
+  const kinds = [...new Set(slot.entries.map(kindOf).filter((k): k is string => k !== null))];
+  if (kinds.length <= 1) return [slot];
+  return kinds.map((kind, i) => ({
+    ...slot,
+    entries: slot.entries.filter((e) => {
+      const own = kindOf(e);
+      return own === kind || (own === null && i === 0);
+    }),
+  }));
+}
+
+/**
+ * Merges entries sharing the same `(scope, normalizedEmail)` and account kind into a single ranked
+ * group, preserving first-appearance visual order across distinct accounts.
  */
 export function dedupeAccountsByEmail<T>(entries: readonly AccountDedupeInput<T>[]): MergedAccountGroup<T>[] {
   type Slot =
@@ -152,7 +185,7 @@ export function dedupeAccountsByEmail<T>(entries: readonly AccountDedupeInput<T>
     }
   });
 
-  return slots.map((slot) => {
+  return slots.flatMap(splitByAccountKind).map((slot) => {
     if (slot.kind === "singleton") {
       const { input } = slot.entry;
       return {

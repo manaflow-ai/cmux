@@ -357,19 +357,37 @@ fn normalized_email(email: Option<&str>) -> Option<String> {
     email.map(str::trim).filter(|e| !e.is_empty()).map(str::to_ascii_lowercase)
 }
 
-/// If another signed-in account in `family` already carries the same normalized email, return its id.
+/// Which account of an email a plan names: "personal" for every personal plan (one email has one
+/// personal account), else the org plan (team, enterprise, business, edu). None: no plan.
+fn account_kind(plan: Option<&str>) -> Option<String> {
+    let plan = normalized_email(plan)?;
+    let org = ["enterprise", "business", "team", "edu"].into_iter().find(|k| plan.contains(k));
+    Some(org.unwrap_or("personal").to_owned())
+}
+
+/// If another signed-in account in `family` is the same login (same normalized email, and the
+/// same account kind when both name a plan), return its id. One email can hold more than one
+/// account (a personal ChatGPT Plus and a Team workspace, a Claude Pro and a Team org): both can
+/// be added.
 fn duplicate_email_account(
     family: &str,
     new_email: Option<&str>,
+    new_plan: Option<&str>,
     listed: &[Value],
 ) -> Option<String> {
     let needle = normalized_email(new_email)?;
+    let new_kind = account_kind(new_plan);
     listed.iter().find_map(|row| {
         if field(row, "family") != Some(family) || !flag(row, "signedIn") {
             return None;
         }
         let existing = normalized_email(field(row, "email"))?;
-        (existing == needle).then(|| field(row, "id").unwrap_or_default().to_owned())
+        let kinds_differ = matches!(
+            (&new_kind, account_kind(field(row, "plan"))),
+            (Some(a), Some(b)) if *a != b
+        );
+        (existing == needle && !kinds_differ)
+            .then(|| field(row, "id").unwrap_or_default().to_owned())
     })
 }
 
@@ -698,17 +716,21 @@ async fn finish(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
             let family = add.file.families.first().cloned().unwrap_or_default();
             let add_agent = p.agent;
             let add_home = add.home.clone();
-            let new_email = tokio::task::spawn_blocking(move || match add_agent {
-                Agent::Codex => super::accounts::codex_login(&add_home).email,
-                Agent::Claude => super::accounts::claude_login(Some(&add_home)).email,
-                _ => None,
+            let new_login = tokio::task::spawn_blocking(move || match add_agent {
+                Agent::Codex => super::accounts::codex_login(&add_home),
+                Agent::Claude => super::accounts::claude_login(Some(&add_home)),
+                _ => super::accounts::Login::default(),
             })
             .await
             .map_err(|e| RpcError::internal(e.to_string()))?;
+            let new_email = new_login.email;
             let listed = accounts(hub).await?;
-            if let Some(existing_id) =
-                duplicate_email_account(&family, new_email.as_deref(), &listed)
-            {
+            if let Some(existing_id) = duplicate_email_account(
+                &family,
+                new_email.as_deref(),
+                new_login.plan.as_deref(),
+                &listed,
+            ) {
                 if let Ok(cli) = cli(hub, p.agent).await {
                     let _ = login::sign_out_in(&cli, p.agent, Some(&add.home)).await;
                 }
