@@ -1,3 +1,4 @@
+import CmuxNotifications
 import Foundation
 
 /// Shares one semantic snapshot among this window's sidebar mounts.

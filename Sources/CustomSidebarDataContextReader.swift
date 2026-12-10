@@ -38,4 +38,3 @@ struct CustomSidebarDataContextReader<Content: View>: View {
         ))
     }
 }
-

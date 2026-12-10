@@ -8,4 +8,3 @@ extension Notification.Name {
     static let customSidebarAgentServiceDidChange =
         Notification.Name("cmux.customSidebarAgentServiceDidChange")
 }
-

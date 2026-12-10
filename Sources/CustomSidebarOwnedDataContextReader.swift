@@ -1,3 +1,4 @@
+import CmuxNotifications
 import SwiftUI
 
 @MainActor
@@ -18,4 +19,3 @@ struct CustomSidebarOwnedDataContextReader<Content: View>: View {
 
     var body: some View { content(store) }
 }
-
