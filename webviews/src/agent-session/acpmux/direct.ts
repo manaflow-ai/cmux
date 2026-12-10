@@ -394,6 +394,7 @@ import {
   queuedInbox,
   recordImages,
   attachedImages,
+  queuedInlineParts,
   deliveryTiming,
   DELIVERY_RANK,
   deliveryHop,
@@ -474,6 +475,7 @@ export {
   queuedMessage,
   queuedInbox,
   attachedImages,
+  queuedInlineParts,
   deliveryTiming,
   deliveryHop,
   mergeQueue,
@@ -7690,9 +7692,12 @@ export class AcpmuxDirectClient {
     if (session.sessionId === this.selectedSessionId) {
       this.retryOwedLagRead();
       // Changes are complete summaries; an older daemon omitting composerStatus means no status items.
+      // acpmux leaves `capacityWait` out of a row without a wait: its absence ends the wait (the
+      // continuation's model answered), never the old wait kept until the turn ends.
       this.summary = {
         ...this.summary,
         ...session,
+        capacityWait: session.capacityWait,
         composerStatus: readComposerStatus(session.composerStatus),
         loopEpisode: session.loopEpisode ?? null,
       };
@@ -13049,7 +13054,7 @@ export class AcpmuxDirectClient {
         attachedImages(attachments),
         undefined,
         undefined,
-        inline?.parts,
+        queuedInlineParts(shown, inline?.parts),
       );
       this.queue = [...this.queue.filter((each) => each.id !== promptId), entry];
       this.aheadDrawn.set(promptId, entry);
@@ -13338,7 +13343,16 @@ export class AcpmuxDirectClient {
     if (waits) {
       this.queue = [
         ...this.queue.filter((entry) => entry.id !== promptId),
-        queuedEntry(promptId, text, false, true, attachedImages(attachments), undefined, undefined, inline?.parts),
+        queuedEntry(
+          promptId,
+          text,
+          false,
+          true,
+          attachedImages(attachments),
+          undefined,
+          undefined,
+          queuedInlineParts(attachments, inline?.parts),
+        ),
       ];
       // Queued Retry drops its bubble.
       this.rows.delete(rowId);
