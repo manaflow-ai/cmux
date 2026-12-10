@@ -54,9 +54,6 @@ SHARED_NIGHTLY_GROUPS = {
     # Reserves one build source in R2 (nightly_next_signer_admission.py) and builds nothing; its group is keyed
     # by the source sha with queue: max, so two runs of one sha admit it in turn and none is replaced.
     "admit-nightly-next-source": "nightly-next-source-admission-",
-    # The source admission job only admits a build sha (queue: max, one group per sha) and builds nothing:
-    # a newer run queued behind it for the same sha waits its turn.
-    "admit-nightly-next-source": "nightly-next-source-admission-",
 }
 
 
