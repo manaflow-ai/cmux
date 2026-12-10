@@ -191,7 +191,7 @@ final class WorkspacesPagingMatrixRig {
                                   point: cell.point,
                                   pageDelay: environment["CMUX_MOBILE_PAGING_DELAY"].flatMap(Double.init) ?? 0.03,
                                   holdAfterBatch: environment["CMUX_MOBILE_PAGING_HOLD"].flatMap(Double.init) ?? 0,
-                                  batchDelay: tour ? 2.5 : 0, quiet: tour)
+                                  batchDelay: tour ? 2 : 0, quiet: tour)
         if tour {
             // The test's clock: the read starts at the second it named, and the list stays after it.
             tourRun = run
