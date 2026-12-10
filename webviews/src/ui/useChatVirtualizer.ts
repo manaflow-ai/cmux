@@ -128,15 +128,11 @@ class StableKeyHolder {
   }
 }
 
-/// Whether a row's size change moves the scroll offset by the same amount, so the rows in view stay still.
-/// virtual-core's default compensates a first measurement whose row starts above the offset, but a re-measurement
-/// only while the reader is not scrolling up. Scrolling up a chat of tool calls is when rows above the view re-measure
-/// most (a tool body, highlight or fold drawn after the row's first frame), so with the default each one moved every
-/// row in view by its delta, against the wheel: the hitch Leo described from Lucas's screen (2026-12-10, "a lot of tool
-/// calls in the transcript e.g. from gemini and scrolling up will cause hitches up and down a little bit"). Here a
-/// re-measured row wholly above the offset is compensated in every direction. The write goes through the library's
-/// own adjustment, which WebKit wheels and iOS gestures already hold as an offset until a write is safe, so momentum
-/// is not interrupted. A row that spans the top edge is left to the default rule: its growth is below the anchor.
+/// Whether a row's size change moves the scroll offset by the same amount, compensating a re-measured row wholly above
+/// the offset in every direction (virtual-core's default skips that while the reader scrolls up). Only the scroll-up
+/// bench runs it (`__cmuxResizeRule = "anchor"`): the probe saw no re-measure above the view while scrolling up an
+/// agy-shaped chat (0 to 1 per run), and 6 paired runs gave the same reversal and stall frames with it as without, so
+/// the app keeps virtual-core's own rule. Kept for the A/B the bench reruns.
 export function adjustsScrollOnResize(
   item: Pick<VirtualItem, "key" | "start" | "size">,
   scrollOffset: number,
@@ -145,8 +141,54 @@ export function adjustsScrollOnResize(
   return firstMeasure ? item.start < scrollOffset : item.start + item.size <= scrollOffset;
 }
 
-export function resizeMovesScroll(item: VirtualItem, _delta: number, instance: Virtualizer<HTMLDivElement, Element>): boolean {
-  return adjustsScrollOnResize(item, instance.getScrollOffset(), !instance.itemSizeCache.has(item.key));
+/// The scroll-up bench's resize probe: with `globalThis.__cmuxResizeTrace` set to an array before the list mounts, each
+/// size change pushes what the row was (first measure or a re-measure, where it sat against the offset), the scroll
+/// direction, and whether the offset moved with it. The rule is virtual-core's own, or `adjustsScrollOnResize` under
+/// `__cmuxResizeRule = "anchor"`. Never installed in the app: a custom rule turns off virtual-core's batched resize path
+/// (`canShiftFromPendingResizes`).
+export type ResizeTraceEntry = {
+  at: number;
+  index: number;
+  first: boolean;
+  start: number;
+  size: number;
+  delta: number;
+  offset: number;
+  view: number;
+  backward: boolean;
+  adjusted: boolean;
+};
+type ResizeProbe = { __cmuxResizeTrace?: ResizeTraceEntry[]; __cmuxResizeRule?: "anchor" };
+
+export function resizeMovesScroll(
+  item: VirtualItem,
+  delta: number,
+  instance: Virtualizer<HTMLDivElement, Element>,
+): boolean {
+  const offset = instance.scrollOffset ?? 0;
+  const first = !instance.itemSizeCache.has(item.key);
+  const probe = globalThis as ResizeProbe;
+  const adjusted =
+    probe.__cmuxResizeRule === "anchor"
+      ? adjustsScrollOnResize(item, offset, first)
+      : first
+        ? item.start < offset
+        : item.start + item.size <= offset && instance.scrollDirection !== "backward";
+  const trace = probe.__cmuxResizeTrace;
+  if (trace && trace.length < 50_000)
+    trace.push({
+      at: performance.now(),
+      index: item.index,
+      first,
+      start: item.start,
+      size: item.size,
+      delta,
+      offset,
+      view: instance.scrollRect?.height ?? 0,
+      backward: instance.scrollDirection === "backward",
+      adjusted,
+    });
+  return adjusted;
 }
 
 /**
@@ -159,6 +201,9 @@ export function resizeMovesScroll(item: VirtualItem, _delta: number, instance: V
  */
 export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtualizerHandle {
   const syncOffsetRef = useRef<((offset: number) => void) | null>(null);
+  const readOffsetRef = useRef<((offset: number) => void) | null>(null);
+  // One offset read per ResizeObserver batch (`measureElement` below), cleared after the batch's task.
+  const offsetReadRef = useRef(false);
   const fallbackRectRef = useRef<Rect | undefined>(options.initialRect);
   const onProgrammaticWriteRef = useRef(options.onProgrammaticWrite);
   useLayoutEffect(() => {
@@ -172,7 +217,22 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     getScrollElement: options.getScrollElement,
     estimateSize: options.estimateSize,
     getItemKey,
-    measureElement: options.measureElement,
+    // A size change above the offset is corrected by writing `scrollOffset + delta`, and `scrollOffset` is what the last
+    // scroll event said. A wheel step moves `scrollTop` at once but its scroll event comes in the next frame, after
+    // this frame's ResizeObserver batch, so a row first measured in the frame the wheel moved was corrected from the
+    // offset before the step: the write undid the step and the rows in view held still for that frame (the scroll-up
+    // bench's probe, 2026-12-10: `writes anchor: 300` for a 228 px row and a 72 px wheel; one wheel frame in five at
+    // 520 px). Before the batch's first measurement the element's offset is read in, as its scroll event would.
+    measureElement: (element, _entry, instance) => {
+      if (!offsetReadRef.current) {
+        offsetReadRef.current = true;
+        queueMicrotask(() => (offsetReadRef.current = false));
+        const el = instance.scrollElement;
+        const last = (instance as unknown as { _lastElementOffset?: number })._lastElementOffset;
+        if (el && last !== undefined && Math.abs(el.scrollTop - last) > 0.5) readOffsetRef.current?.(el.scrollTop);
+      }
+      return options.measureElement(element);
+    },
     anchorTo: "end",
     followOnAppend: options.followOnAppend,
     scrollEndThreshold: options.scrollEndThreshold,
@@ -193,9 +253,11 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       }),
     observeElementOffset: (instance, cb) => {
       syncOffsetRef.current = (offset: number) => cb(offset, false);
+      readOffsetRef.current = (offset: number) => cb(offset, true);
       const cleanup = observeElementOffset(instance, cb);
       return () => {
         syncOffsetRef.current = null;
+        readOffsetRef.current = null;
         cleanup?.();
       };
     },
@@ -212,10 +274,11 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
     },
   });
 
-  // virtual-core reads the size-change rule from the instance, not from its options. `remeasureMounted` swaps it
-  // out and back while it runs.
+  // The scroll-up bench's probe (`resizeMovesScroll`): virtual-core reads the size-change rule from the instance, not
+  // from its options. `remeasureMounted` swaps it out and back while it runs. The app installs none.
   useLayoutEffect(() => {
-    virtualizer.shouldAdjustScrollPositionOnItemSizeChange = resizeMovesScroll;
+    if ((globalThis as ResizeProbe).__cmuxResizeTrace)
+      virtualizer.shouldAdjustScrollPositionOnItemSizeChange = resizeMovesScroll;
   }, [virtualizer]);
 
   // Bound `itemSizeCache` to live row keys so long-running chats that shed older records never
