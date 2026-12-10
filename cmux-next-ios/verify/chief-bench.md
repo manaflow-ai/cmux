@@ -285,16 +285,28 @@ The first four are the flow `chief-scroll-indicator-whole-conversation`.
 
 ### The models tried
 
-| Model | The bar's place | Result |
-|---|---|---|
-| `held` | The system's: the place in the rows held | Moves with every page and trim |
-| `mean` | Messages above the screen × the mean height of the rows held (the Workspaces list's way) | The mean changes when rows come and go: a few points at every page |
-| `heights` | Every message's measured height, kept; unmeasured ones at an estimate | Right while in the window; a row measured as the first of its page is taller than among its neighbours, so pages leave small steps |
-| `extent` | The content as if the unseen rows were laid out at their kept heights (what a spacer above and below the window would give the system's indicator) | As `heights`, and a spacer cannot hold the content still while it is corrected |
-| `anchored` (drawn) | Each message has one weight for the session, fixed when first met (measured in the window, else the earlier run's, else an estimate); the place is the weight above the screen over the weight outside it; a row first measured at the top of a page is weighed again when its neighbours land | Holds |
+Largest move of the bar's top across a change of the window alone (`trim-*`, `page-*-known`), in points,
+on one simulator run (iPhone 17 Pro, iOS 27.2); the bar may move 0.5.
 
-Numbers from one run are in the pull request that added this; `knob_table`-style output is in each
-result's `knob` object.
+| Model | The bar's place | 6,000 messages, 3,000 up and back | 20,000 messages, 10,000 up and back | Relaunch over kept history | The same, heights not kept |
+|---|---|---|---|---|---|
+| `held` | The system's: the place in the rows held | 49.80 | 55.41 | 199.60 | 199.60 |
+| `mean` | Messages outside the window × the mean height of the rows held (the Workspaces list's way) | 3.49 | 1.52 | 4.86 | 4.86 |
+| `heights` | Every measured height as it is now; the rest at the running mean | 0.10 | 0.01 | 4.54 | 4.54 |
+| `extent` | The system's place over content padded above and below the window, the padding changed by exactly what leaves and comes back (a spacer's arithmetic) | 0.12 | 0.26 | 0.09 | 0.09 |
+| `anchored` (drawn) | Each message has one weight for the session, fixed when first met (measured in the window, else the earlier run's, else an estimate set once); the place is the weight above the screen over the weight outside it; a row first measured at the top of a page is weighed again when its neighbours land | 0.08 | 0.02 | 0.03 | 0.16 |
+
+`mean` moves because the mean changes whenever rows come and go; `heights` because its estimate for
+what it has not measured keeps moving. `extent` holds as still as `anchored`, but its padding carries
+every estimate's error with it: 2,000 of 2,200 kept messages up on a relaunch, its bar came no higher
+than 111 pt of the track where every other model's reached 55 to 58 pt, and at the first message the
+padding is not zero. It
+was measured as arithmetic only; drawing it means changing the content's height under the reader at
+every page and trim. `anchored` is exact at both ends, and changes no layout.
+
+While nothing scrolls, every model's bar is still (0.000 pt), and none ever moved against a scroll.
+`anchored`'s step in a real scroll frame differs from the step its travel gives by at most 0.001 pt
+where heights were measured and 0.21 pt over history that weighs the estimate.
 
 ### What the system's bar does (measured frame by frame on iOS 27.2)
 
