@@ -770,6 +770,11 @@ class InfraLookTest(unittest.TestCase):
                     # The app's own RPC answer may say it too: only cmux-ci's line is the fleet's.
                     'flow: flow share step 2 (open): {"error": "the controller is restarting"}',
                     "the controller is restarting",
+                    # Inside an app RPC answer even cmux-ci's and the controller's exact lines are the app's: no
+                    # controller outage reaches a step's answer, only a shot's LookError does.
+                    'flow: flow share step 2 (open): {"error": "cmux-ci: controller unavailable, no verdict (infra)"}',
+                    '{"error": "cmux-ci: the controller is restarting; trying again"}',
+                    '{"error": "the step could not be queued within 30m0s: HTTP 503"}',
                     "step 9f2 failed (exit 1): step share: text 'Agents' not found"):
             with self.subTest(why=why):
                 self.assertEqual(u.infra_reason(why), "")
@@ -817,10 +822,16 @@ class InfraLookTest(unittest.TestCase):
                 self.assertEqual(proof_record.problems(rec), [])
                 self.assertTrue(u.record_infra([rec]))
                 self.assertEqual(self.gate(rec)[0], "pending")
-        # A product step's failure beside the refused shot is still the change's.
-        rec = self.receipt({"errors": [], "steps": [{"name": "shot", "ok": False, "answer": answer},
-                                                    {"name": "open", "ok": False, "answer": "text 'Agents' not found"}]})
-        self.assertEqual(self.gate(rec)[0], "failure")
+        # A product step's failure beside the refused shot is still the change's. The look's only error is the
+        # refused shot, so the look itself is infra and the step's own class alone decides the gate.
+        for product in ("text 'Agents' not found", json.dumps({"error": "cmux-ci: controller unavailable"})):
+            with self.subTest(product=product):
+                rec = self.receipt({"errors": [f"flow: flow share step 1 (shot): {answer}"],
+                                    "steps": [{"name": "shot", "ok": False, "answer": answer},
+                                              {"name": "open", "ok": False, "answer": product}]})
+                self.assertEqual(rec["runs"][0]["result"], "error")
+                self.assertEqual([r["result"] for r in rec["runs"][1:]], ["error", "fail"])
+                self.assertEqual(self.gate(rec)[0], "failure")
         self.assertEqual(self.gate(self.receipt({"errors": ["flow: flow share: its steps never ran on the copy"]}))[0],
                          "failure")
 
