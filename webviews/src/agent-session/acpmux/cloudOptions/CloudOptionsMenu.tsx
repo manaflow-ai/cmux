@@ -105,7 +105,9 @@ export function CloudOptionsMenu({
   const defaultSize = useDefaultCloudSize();
   const sizeValue = cloudSizeCompact(isCloudSize(value.size) ? value.size : defaultSize);
 
-  const envScopeKey = `${value.environment ?? ""}|${cwd ?? ""}|${repo ?? ""}`;
+  const selectedTeam = teams.find((team) => team.id === value.team && !team.active)?.id;
+  const activeTeam = teams.find((team) => team.active)?.id;
+  const envScopeKey = JSON.stringify([selectedTeam ?? activeTeam, value.environment, cwd, repo]);
   const [envLookup, setEnvLookup] = useState<{
     key: string;
     matched: CloudEnvironment | null;
@@ -120,11 +122,11 @@ export function CloudOptionsMenu({
     if (!open || locked) return;
     const mine = ++envReadSeq.current;
     const scopeKey = envScopeKey;
-    void call("cloud.environment.list", {})
+    void call("cloud.environment.list", selectedTeam ? { team: selectedTeam } : {})
       .then((list) => {
         if (mine !== envReadSeq.current) return;
         const environments = Array.isArray(list) ? (list as CloudEnvironment[]) : [];
-        publishCloudEnvironments(environments);
+        if (!selectedTeam) publishCloudEnvironments(environments);
         const matched = matchingFolderEnvironment(environments, cwd, repo) ?? null;
         const active = quickEnvironment(environments, value.environment, cwd, repo) ?? null;
         setEnvLookup({ key: scopeKey, matched, active });
@@ -132,7 +134,10 @@ export function CloudOptionsMenu({
       .catch(() => {
         if (mine === envReadSeq.current) setEnvLookup({ key: scopeKey, matched: null, active: null });
       });
-  }, [call, cwd, envScopeKey, locked, open, repo, value.environment]);
+    return () => {
+      ++envReadSeq.current;
+    };
+  }, [call, cwd, envScopeKey, locked, open, repo, selectedTeam, value.environment]);
 
   // The app's own Open Settings on the named page (`action.run` openSettings, on the person's click in the pane: a
   // pick in the popup panel counts too, AgentPaneView+Popup). A script-made `<scheme>://settings/…` link is only the
@@ -181,6 +186,7 @@ export function CloudOptionsMenu({
     );
     setNetworkSaving(true);
     void call("cloud.environment.update", {
+      ...(selectedTeam ? { team: selectedTeam } : {}),
       id: previous.id,
       patch: { network: nextNetwork },
     })

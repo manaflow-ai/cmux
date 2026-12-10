@@ -36,6 +36,7 @@ import {
   runCloudMachine,
   useCloudMachines,
   useCloudSignedIn,
+  useCloudTeams,
   withCloudMachines,
   withCloudSleep,
   type CloudMachine,
@@ -89,6 +90,8 @@ import { useLocationOpener, useLocationPopover } from "./locationPopover";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
 import { focusAfterEscape } from "../../ui/escapeFocus";
 import { CloudOptionsMenu } from "./cloudOptions/CloudOptionsMenu";
+import type { CloudOptionsState } from "./cloudOptions/types";
+import { AUTO_ENVIRONMENT } from "./cloudEnvironmentChoice";
 import type { RunModeRows } from "./sandboxRun";
 import { machineLoadWarning, type MachineResources } from "./machineResources";
 import { useComposerSettings } from "./composerSettings";
@@ -402,7 +405,8 @@ export function ComposerContext({
       newChat,
     );
     // cmux Cloud off by release flag: no Cloud machine is a choice; the one a started chat runs on still names it.
-    if (!cloudOn) return listed.filter((row) => row.kind !== "cloud" || (!newChat && row.id === computerId(summaryPlace)));
+    if (!cloudOn)
+      return listed.filter((row) => row.kind !== "cloud" || (!newChat && row.id === computerId(summaryPlace)));
     if (!newChat) return listed;
     const detail = t(CONTEXT_LABELS.cloud);
     return withCloudMachines(listed, shownMachines, peers, computerId(summaryPlace)).map((row) =>
@@ -730,6 +734,13 @@ export function ComposerContext({
   const autoLook = runMode?.auto?.look ?? AUTO_LOOK;
   // The Cloud options chip: a new chat bound for Cloud, picked or by Auto with its Cloud leg (cloudOptions/).
   const cloudOptionsShown = !started && (cloudPicked || (autoPicked && runMode?.auto?.cloud === true));
+  const teams = useCloudTeams();
+  const options = runMode?.cloudOptions;
+  const environmentTeam = teams.find((team) => team.id === options?.value.team) ?? teams.find((team) => team.active);
+  const pickCloudOptions = (patch: Partial<CloudOptionsState>) => {
+    const switchingTeam = "team" in patch && patch.team !== options?.value.team;
+    options?.onChange(switchingTeam ? { ...patch, environment: undefined } : patch);
+  };
   const newChats = started && onNewChat !== undefined;
   // What the folder chip opens (folderlessCloud.ts `folderMenu`): a Cloud chat running on its machine never lists this Mac's folders or Add folder…; a label while its start is out.
   const folderOpens = folderMenu({
@@ -1266,6 +1277,20 @@ export function ComposerContext({
                   ? {
                       github,
                       cloudFolders,
+                      environments:
+                        cloudOptionsShown && composerSettings.cloudEnvironments && options && environmentTeam
+                          ? {
+                              team: environmentTeam.id,
+                              teams,
+                              current: options.value.environment ?? AUTO_ENVIRONMENT,
+                              onPick: (environment) => pickCloudOptions({ environment }),
+                              onPickTeam: (id) =>
+                                pickCloudOptions({
+                                  team: teams.find((team) => team.id === id)?.active ? undefined : id,
+                                  snapshot: undefined,
+                                }),
+                            }
+                          : undefined,
                       onCloudFolder: pickCloudFolder,
                       onEmpty: chooseNoFolder,
                     }
@@ -1468,6 +1493,7 @@ export function ComposerContext({
             // This Mac's folder or GitHub repo going to Cloud: the Environment variables popover shows and matches it.
             <CloudOptionsMenu
               {...runMode.cloudOptions}
+              onChange={pickCloudOptions}
               cwd={localOnCloud ? pickedFolder : undefined}
               repo={currentGitHub}
             />
