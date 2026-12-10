@@ -201,10 +201,18 @@ struct ChiefComposerFieldSurfaceTests {
         controller.view.layoutIfNeeded()
         let composer = controller.composer
         composer.layoutIfNeeded()
-        CATransaction.flush()
+        settle()
         try #require(composer.layer.presentation() != nil && composer.fieldGlass.contentView.layer.presentation() != nil,
                      "the composer's layers have a presentation")
         return (controller, window, composer)
+    }
+
+    /// Commits what changed and lets a frame go by: a presentation read right after a flush that added
+    /// an animation can still be the one from before it.
+    @MainActor
+    private func settle() {
+        CATransaction.flush()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
     }
 
     @MainActor
@@ -259,7 +267,7 @@ struct ChiefComposerFieldSurfaceTests {
         defer { close(controller, window) }
         let rest = overGlass(composer)
         grow(composer, by: 7.8)
-        CATransaction.flush()
+        settle()
         #expect(composer.followGlassEdges(), "a grown glass stands out")
         expectSame(overGlass(composer), grown(rest, by: 7.8), "grown 7.8 pt")
 
@@ -268,7 +276,7 @@ struct ChiefComposerFieldSurfaceTests {
             composer.layoutIfNeeded()
         }
         let laidOut = overGlass(composer)
-        CATransaction.flush()
+        settle()
         _ = composer.followGlassEdges()
         expectSame(overGlass(composer), laidOut, "grown, in a layout animation")
     }
@@ -285,7 +293,7 @@ struct ChiefComposerFieldSurfaceTests {
             composer.layoutIfNeeded()
         }
         let laidOut = overGlass(composer)
-        CATransaction.flush()
+        settle()
         let content = composer.fieldGlass.contentView
         let moving = try #require(content.layer.presentation()), root = try #require(composer.layer.presentation())
         let shownTop = moving.convert(moving.bounds, to: root).minY
@@ -307,13 +315,13 @@ struct ChiefComposerFieldSurfaceTests {
         controller.view.layoutIfNeeded()
         composer.layoutIfNeeded()
         removeAnimations(composer)
-        CATransaction.flush()
+        settle()
         grow(composer, by: 7.8)
-        CATransaction.flush()
+        settle()
         _ = composer.followGlassEdges()
         composer.removeAttachment(id: photo.id)
         let laidOut = overGlass(composer)
-        CATransaction.flush()
+        settle()
         let content = composer.fieldGlass.contentView
         let moving = try #require(content.layer.presentation()), root = try #require(composer.layer.presentation())
         let label = composer.placeholder.layer
@@ -336,9 +344,9 @@ struct ChiefComposerFieldSurfaceTests {
         let taller = overGlass(composer)
         composer.frame.size.height -= 30
         composer.layoutIfNeeded()
-        CATransaction.flush()
+        settle()
         grow(composer, by: 7.8)
-        CATransaction.flush()
+        settle()
         composer.glassFollow.start()
         #expect(composer.followGlassEdges(), "a grown glass stands out")
         composer.frame.size.height += 30
@@ -358,7 +366,7 @@ struct ChiefComposerFieldSurfaceTests {
         nudge.toValue = -0.004
         nudge.duration = 100
         composer.fieldGlass.contentView.layer.add(nudge, forKey: "nudge")
-        CATransaction.flush()
+        settle()
         #expect(!composer.followGlassEdges(), "0.004 pt from rest is rest")
         #expect(overGlass(composer) == rest, "the views over the glass are a hair off rest: \(overGlass(composer)) for \(rest)")
     }
