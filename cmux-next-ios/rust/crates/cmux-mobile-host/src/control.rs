@@ -315,6 +315,13 @@ pub fn drops() -> broadcast::Receiver<String> {
     DROPS.get_or_init(|| broadcast::channel(16).0).subscribe()
 }
 
+/// The app removed `phone_device_id` (Settings > Devices > Remove): its folder grant goes, and
+/// every link of it ends ([`drops`], `host.rs` `close_on_removal`).
+fn drop_phone(phone_device_id: &str) {
+    crate::folders::forget_phone(phone_device_id);
+    let _ = DROPS.get_or_init(|| broadcast::channel(16).0).send(phone_device_id.to_lowercase());
+}
+
 /// Whether this process runs supervised (`CMUX_MOBILE_CONTROL=stdio`).
 pub fn enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var("CMUX_MOBILE_CONTROL").is_ok_and(|v| v.trim() == "stdio"))
@@ -731,12 +738,7 @@ pub fn spawn_stdin_reader() -> Supplied {
                 Some(Inbound::CloudLinks { request, paid, desktops, links }) => {
                     resolve_cloud_links(request, paid, desktops, links);
                 }
-                Some(Inbound::DropPhone { phone_device_id }) => {
-                    // A removed phone loses its folder grant with its links.
-                    crate::folders::forget_phone(&phone_device_id);
-                    let _ =
-                        DROPS.get_or_init(|| broadcast::channel(16).0).send(phone_device_id.to_lowercase());
-                }
+                Some(Inbound::DropPhone { phone_device_id }) => drop_phone(&phone_device_id),
                 Some(Inbound::Browser { request, addr, secret }) => {
                     broker.answer(request, Ok((addr, secret)));
                 }
@@ -790,6 +792,12 @@ pub fn path_name(path: cmux_mobile_link::dial::LinkPath) -> &'static str {
 
 fn is_phone(kind: &crate::peer::PeerKind) -> bool {
     *kind == crate::peer::PeerKind::Phone
+}
+
+/// [`drop_phone`]'s notice to the phone's links, without its folder-grant store (a test's).
+#[cfg(test)]
+pub(crate) fn drop_phone_for_test(phone_device_id: &str) {
+    let _ = DROPS.get_or_init(|| broadcast::channel(16).0).send(phone_device_id.to_lowercase());
 }
 
 #[cfg(test)]

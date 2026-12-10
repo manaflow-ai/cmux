@@ -21,8 +21,8 @@ public final class WorkspaceSync {
         }
     }
     public private(set) var identity: String?
-    /// What the Mac's daemon itself serves (its `identify` `capabilities` on this line), nil until
-    /// the line's setup answered. The daemon's own features (`agent-session-start-app-tab-v1`)
+    /// What the Mac's daemon itself serves (its `identify` `capabilities` on this line, empty for a
+    /// daemon whose answer lists none), nil until the line's setup answered and was read. The daemon's own features (`agent-session-start-app-tab-v1`)
     /// are listed here, never in the Mac host's `version` list (`AppStore.macCapabilities`).
     @ObservationIgnored public private(set) var daemonCapabilities: Set<String>?
     public private(set) var lastError: String? {
@@ -1450,7 +1450,14 @@ public final class WorkspaceSync {
             }
         }
         let identity = identify.map { "\($0["app"] as? String ?? "cmux-tui") \($0["version"] as? String ?? "") protocol \($0["protocol"] as? Int ?? 0)" }
-        let listed = identify?["capabilities"] as? [String]
+        // A daemon whose readable answer lists none serves none of them: an empty set. An answer
+        // that can't be read (no object, a list that isn't one of names) says nothing of what it
+        // serves: nil, as before the setup answered (``daemonCapabilities``).
+        let listed: [String]? = switch identify?["capabilities"] {
+        case nil: identify == nil ? nil : []
+        case let names as [String]: names
+        default: nil
+        }
         let capabilities = listed ?? []
         return (identity, listed.map(Set.init), agents, capabilities.contains(Self.knownCapability),
                 capabilities.contains(Self.pagesCapability))
