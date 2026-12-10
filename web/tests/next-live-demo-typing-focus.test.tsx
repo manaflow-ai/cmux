@@ -16,7 +16,7 @@ import { mayTakeTypingFocus } from "../app/[locale]/(landing)/next/live-demo/typ
 const noop = () => {};
 const model = MODEL_CATALOG[0];
 
-function newTab(tourInput: string | null = null) {
+function newTab(tourInput: string | null = null, tourPlaying = false) {
   return renderToStaticMarkup(
     <NewTabPane
       embedded
@@ -27,6 +27,7 @@ function newTab(tourInput: string | null = null) {
       fastMode={false}
       permissionMode={PERMISSION_MODES[0]}
       modelPickerOpen={false}
+      tourPlaying={tourPlaying}
       tourInput={tourInput}
       onCycleProject={noop}
       onCycleMachine={noop}
@@ -41,7 +42,7 @@ function newTab(tourInput: string | null = null) {
   );
 }
 
-function modelPicker(forcedProvider: "claude" | null = null) {
+function modelPicker(forcedProvider: "claude" | null = null, tourPlaying = false) {
   return renderToStaticMarkup(
     <ModelPickerPopover
       open
@@ -49,6 +50,7 @@ function modelPicker(forcedProvider: "claude" | null = null) {
       reasoning={REASONING_LEVELS[0]}
       fastMode={false}
       forcedProvider={forcedProvider}
+      tourPlaying={tourPlaying}
       onSelectModel={noop}
       onSelectReasoning={noop}
       onToggleFast={noop}
@@ -77,6 +79,17 @@ describe("/next live demo composers draw a caret only where typed keys go", () =
 
   test("the tour's model picker keeps its caret and leaves focus alone", () => {
     const html = modelPicker("claude");
+    expect(html).toContain("nt-amber-caret");
+    expect(html).not.toMatch(/autofocus/i);
+  });
+
+  // The tour opens a New Tab and the model picker before it types or picks a provider.
+  test("a New Tab the tour opens, before it types, is the tour's: it keeps its caret", () => {
+    expect(newTab(null, true)).toContain("nt-amber-caret");
+  });
+
+  test("a model picker the tour opens, before it picks a provider, leaves focus alone", () => {
+    const html = modelPicker(null, true);
     expect(html).toContain("nt-amber-caret");
     expect(html).not.toMatch(/autofocus/i);
   });

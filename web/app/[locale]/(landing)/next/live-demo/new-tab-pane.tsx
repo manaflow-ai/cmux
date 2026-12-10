@@ -24,6 +24,8 @@ type Props = {
   fastMode: boolean;
   permissionMode: PermissionMode;
   modelPickerOpen: boolean;
+  /** The demo tour is playing; it types into the composer itself and keeps the visitor's focus. */
+  tourPlaying?: boolean;
   tourInput?: string | null;
   tourOmnibarOpen?: boolean;
   tourOmnibarInput?: string | null;
@@ -269,6 +271,7 @@ export function NewTabPane({
   fastMode,
   permissionMode,
   modelPickerOpen,
+  tourPlaying = false,
   tourInput = null,
   tourOmnibarOpen = false,
   tourOmnibarInput = null,
@@ -289,7 +292,10 @@ export function NewTabPane({
   const [localOmniOpen, setLocalOmniOpen] = useState(false);
   const [composerFocused, setComposerFocused] = useState(false);
   const composerRef = useRef<HTMLInputElement>(null);
-  const tourDriven = tourInput !== null;
+  const tourDriven = tourPlaying || tourInput !== null;
+  const modelButtonRef = useRef<HTMLButtonElement>(null);
+  // Decided once, when the New Tab opens: the tour opens New Tabs too, before it types anything.
+  const focusOnOpenRef = useRef(!tourDriven);
 
   const input = tourInput !== null ? tourInput : localInput;
   const omniValue = tourOmnibarInput !== null ? tourOmnibarInput : localUrlInput;
@@ -305,9 +311,9 @@ export function NewTabPane({
   // A New Tab opens with its composer taking the keyboard, as in cmux, so the caret it shows is
   // where typed keys go. The tour types for itself and keeps the visitor's focus where it is.
   useEffect(() => {
-    if (tourDriven || !mayTakeTypingFocus(document.activeElement)) return;
+    if (!focusOnOpenRef.current || !mayTakeTypingFocus(document.activeElement)) return;
     composerRef.current?.focus({ preventScroll: true });
-  }, [tourDriven]);
+  }, []);
 
   const navigateOmni = (url: string) => {
     setLocalOmniOpen(false);
@@ -398,6 +404,7 @@ export function NewTabPane({
               <div className="cm-nt-bar-right">
                 <div className="cm-mp-anchor">
                   <button
+                    ref={modelButtonRef}
                     type="button"
                     className={`cm-nt-model-btn${modelPickerOpen ? " active" : ""}`}
                     data-tour="nt-model-btn"
@@ -415,6 +422,8 @@ export function NewTabPane({
                     fastMode={fastMode}
                     placement="below"
                     forcedProvider={tourProvider}
+                    tourPlaying={tourPlaying}
+                    triggerRef={modelButtonRef}
                     onSelectModel={onSelectModel}
                     onSelectReasoning={onSelectReasoning}
                     onToggleFast={onToggleFast}
