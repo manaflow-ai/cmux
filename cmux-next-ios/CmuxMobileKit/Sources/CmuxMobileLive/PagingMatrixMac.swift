@@ -526,7 +526,7 @@ public final class PagingMatrixRun {
         /// until that page comes).
         public var short = 0
         public var ghosts = 0
-        /// Milliseconds from the batch to the look: the batch's rows were on screen by then (the look waits out pages on their way, so this is an upper bound).
+        /// Milliseconds from the batch to the first look at which the list matched the Mac (or to the last look, when it never did).
         public var afterMs = 0
         public var duplicates = 0
         /// Rows of the pages read that the Mac still had and the list did not show.
@@ -537,7 +537,6 @@ public final class PagingMatrixRun {
     }
     /// Nil when the read ended before it could be looked at.
     public private(set) var mid: Mid?
-    private var shownAfter: Double?
     private var midWatch: Task<Void, Never>?
 
     public init(store: AppStore, macID: String, count: Int, snapshots: Bool, change: PagingMatrix.Change,
@@ -578,21 +577,33 @@ public final class PagingMatrixRun {
     public func start() async {
         WorkspaceSync.notePages(true, macID: macID)
         midWatch = Task { @MainActor [weak self] in
+            // The last look that was not clean yet: kept if the hold ends before the list matches.
+            var last: Mid?
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(40))
                 guard let self, self.mid == nil else { return }
                 // Once the phone has had the batch's events, has none waiting, and no page is on its
-                // way (one that just went may not be drawn yet).
-                guard let fired = await self.mac.firedAt, Date().timeIntervalSince(fired) > 0.3, self.sync.backlog == 0 else { continue }
+                // way (the Mac holds the pages back for a while after the batch: `holdAfterBatch`).
+                guard let fired = await self.mac.firedAt, Date().timeIntervalSince(fired) > 0.3 else { continue }
+                guard await self.mac.steady() else {
+                    // The hold is over: what the last look saw stands.
+                    if let last { self.mid = last }
+                    if last != nil { return }
+                    continue
+                }
+                guard self.sync.backlog == 0, !self.sync.publicationPending else { continue }
                 await self.sync.waitForUpdates()
-                guard await self.mac.steady(), self.sync.backlog == 0, !self.sync.publicationPending else { continue }
+                guard self.sync.backlog == 0, !self.sync.publicationPending else { continue }
                 let truth = await self.mac.truth()
-                guard !truth.over, self.sync.backlog == 0, !self.sync.publicationPending else { continue }
-                self.shownAfter = Date().timeIntervalSince(fired)
                 var mid = self.look(truth.rows, known: truth.known, ghosts: truth.ghosts)
-                mid.afterMs = Int((self.shownAfter ?? 0) * 1000)
-                self.mid = mid
-                return
+                mid.afterMs = Int(Date().timeIntervalSince(fired) * 1000)
+                // Rows of a page that came just before the batch may still be on their way to the
+                // screen: looked at again until the list matches (`afterMs` is how long that took).
+                if mid.clean {
+                    self.mid = mid
+                    return
+                }
+                last = mid
             }
         }
         await sync.bind(mac, macID: macID, owner: MockMacLink())
