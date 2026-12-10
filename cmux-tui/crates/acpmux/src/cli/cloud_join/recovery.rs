@@ -63,7 +63,7 @@ fn set_aside_copied_pending(current: Option<&str>) -> Result<bool> {
         // The node key beside it is the original box's too: recorded before anything here
         // could join with it or replace the record that would show the copy (the key in place
         // now: the caller holds the join lock, under which alone it is replaced).
-        crate::cli::mesh_node_key::record_copied_key(&state_dir()).map_err(store_error_from)?;
+        crate::mesh_node_key::record_copied_key(&state_dir()).map_err(store_error_from)?;
         crate::home_fs::rename(state_dir().join(FILE), state_dir().join(COPIED))
             .map_err(store_error_from)?;
         sync_ancestors(&state_dir()).map_err(store_error_from)?;
@@ -501,7 +501,7 @@ fn new_pending(
     // A node key recorded as copied from another machine is never proposed: it is replaced
     // first, as the daemon's start does, under the same join lock the caller holds (a pending
     // join set aside, or a leave, may have left it with no record to settle).
-    crate::cli::mesh_node_key::replace_copied_at(&state_dir()).map_err(store_error_from)?;
+    crate::mesh_node_key::replace_copied_at(&state_dir()).map_err(store_error_from)?;
     let p = Pending {
         version: 1,
         credential: format!(

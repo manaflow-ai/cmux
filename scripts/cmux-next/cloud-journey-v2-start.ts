@@ -90,6 +90,17 @@ export async function v2CreateThread(call: V2Call, req: Record<string, unknown>)
   return t as V2Thread;
 }
 
+/**
+ * The claimed thread with its machine ready: the POST's own answer when it already says so (a ready standby is placed
+ * before POST /v1/threads answers: run 48254714492's server marks read machine_ready 101 ms into a 579 ms POST), else
+ * read until it does. `readback` says which: the GET it skips was 350 ms of that run's first-text clock.
+ */
+export async function v2ClaimReady(call: V2Call, claim: V2Thread, o: { budgetMs: number; pollMs?: number; now?: () => number; pause?: (ms: number) => Promise<void> }): Promise<{ thread: V2Thread; readback: boolean }> {
+  const ready = (t: V2Thread) => Boolean(t.machineId) && t.marks?.machine_ready !== undefined;
+  if (ready(claim)) return { thread: claim, readback: false };
+  return { thread: await v2WaitThread(call, claim.id, ready, o), readback: true };
+}
+
 /** Reads the thread until `done` holds; an errored thread, or the bound, ends it. */
 export async function v2WaitThread(call: V2Call, id: string, done: (t: V2Thread) => boolean, o: { budgetMs: number; pollMs?: number; now?: () => number; pause?: (ms: number) => Promise<void> }): Promise<V2Thread> {
   const now = o.now ?? Date.now;
@@ -172,18 +183,27 @@ export async function v2Delete(call: V2Call, threads: string[], machine: string 
 /**
  * The first-text marks of a v2 start, on the journey's clock (ms since the first thread's POST went out): the server's
  * marks are ms since it received each thread's POST, so a mark of thread two is placed at its own POST's send.
+ *
+ * The clock stops from the claim (`claimed`: the claimed thread read back with machine_ready) to thread two's POST
+ * (`startSent`): in that gap the journey writes its own model stub onto the machine through v2 exec (5054 ms in run
+ * 48236763459), a step a user's start never has. The gap is answered as stub_ms, so the full wall time is
+ * first_text + stub_ms. Everything else stays in: the claim POST, the wait for machine_ready, thread two's POST, the
+ * session start and the first text.
  */
-export function v2FirstTextMarks(o: { created: number; claim: V2Marks; stubbed: number; startSent: number; startAnswered: number; chat: V2Marks }): { marks: Record<string, number>; first_token: number | null } {
+export function v2FirstTextMarks(o: { created: number; claim: V2Marks; claimed: number; stubbed: number; startSent: number; startAnswered: number; chat: V2Marks }): { marks: Record<string, number>; first_token: number | null; stub_ms: number } {
+  const stub_ms = Math.max(0, o.startSent - o.claimed);
+  const at = (ms: number) => Math.round(ms - stub_ms);
   const marks: Record<string, number> = { create: 0, created: o.created };
   if (o.claim.machine_ready !== undefined) marks.running = Math.round(o.claim.machine_ready);
-  marks.stub_ready = o.stubbed;
-  marks.session_start = o.startSent;
-  marks.send = o.startSent;
-  marks.sent = o.startAnswered;
-  if (o.chat.session_ready !== undefined) marks.session_ready = Math.round(o.startSent + o.chat.session_ready);
-  if (o.chat.first_text !== undefined) marks.first_text = Math.round(o.startSent + o.chat.first_text);
+  // The stub is ready when the clock starts again: on the clock it takes no time.
+  marks.stub_ready = Math.round(o.claimed);
+  marks.session_start = at(o.startSent);
+  marks.send = at(o.startSent);
+  marks.sent = at(o.startAnswered);
+  if (o.chat.session_ready !== undefined) marks.session_ready = at(o.startSent + o.chat.session_ready);
+  if (o.chat.first_text !== undefined) marks.first_text = at(o.startSent + o.chat.first_text);
   const first_token = o.chat.first_text !== undefined && o.chat.prompt_sent !== undefined ? Math.round(o.chat.first_text - o.chat.prompt_sent) : null;
-  return { marks, first_token };
+  return { marks, first_token, stub_ms };
 }
 
 /**
