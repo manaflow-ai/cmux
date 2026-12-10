@@ -547,7 +547,10 @@ core.setOutput('notary_test', notaryTest ? 'true' : 'false');
 core.setOutput('notary_test_browser_data', browserDataOut ? 'true' : 'false');
 core.setOutput('no_publish', notaryPaused || notaryTest ? 'true' : 'false');
 // NIGHTLY_NEXT_ONE_JOB=on: nightly-next-one builds, signs, notarizes and publishes in one job on one Mac (Leo, 2026-11-12).
-const oneJob = isNextRef && (context.eventName === 'push' || Boolean(process.env.LOOP_RETRY)) && track === 'nightly-next' && shouldPublish && !notaryPaused && !notaryTest && !continueOnly && !unsignedResume && !republish && !fastBuild && process.env.NIGHTLY_NEXT_ONE_JOB === 'on';
+// A plain manual dispatch of nightly-next takes the one-Mac path too, once the workflow's gates read one_job
+// (always, no switch): no source, signed app, DMG or daemon goes between Macs through GitHub (Leo, 2026-12-10).
+const oneJobDispatch = context.eventName === 'workflow_dispatch';
+const oneJob = isNextRef && (context.eventName === 'push' || Boolean(process.env.LOOP_RETRY) || oneJobDispatch) && track === 'nightly-next' && shouldPublish && !notaryPaused && !notaryTest && !continueOnly && !unsignedResume && !republish && !fastBuild && process.env.NIGHTLY_NEXT_ONE_JOB === 'on';
 core.setOutput('one_job', oneJob ? 'true' : 'false');
 if (notaryTest) {
   core.notice(`cx-f58x notary test (${notaryProbe ? 'production-identity probe, ' : ''}import ${importVariant}): one app notary submission, nothing published.`);

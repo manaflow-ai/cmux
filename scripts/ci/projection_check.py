@@ -163,11 +163,6 @@ def has_binding(answer, binding: str) -> bool:
     return False
 
 
-def config_file(env: dict) -> Path:
-    named = env.get("CMUX_NEXT_CONFIG_FILE")
-    return Path(named) if named else Path(env["HOME"]) / ".config" / "cmux" / "cmux-next.json"
-
-
 def write_config(path: Path, edit) -> None:
     try:
         data = json.loads(path.read_text())
@@ -188,6 +183,11 @@ def check(args) -> int:
     result: dict = {"budget_ms": args.budget_ms, "steps": {}}
     out = Path(args.out) if args.out else Path("/tmp/l10")
     out.mkdir(parents=True, exist_ok=True)
+
+    def prepare_home(env):
+        smoke.login_keychain(env)
+        # Give the app and probe the same file within this run's private home.
+        env["CMUX_NEXT_CONFIG_FILE"] = str(Path(env["HOME"]) / "cmux-next.json")
 
     def step(name: str, ok: bool, **fields) -> bool:
         row = {"step": name, "ok": ok, **fields}
@@ -283,8 +283,9 @@ def check(args) -> int:
             current = inst.cmux("settings", "get", "appearance.theme")
             theme = THEMES[1] if THEMES[0] in json.dumps(current) else THEMES[0]
             t_cfg = time.monotonic()
-            write_config(config_file(env), lambda d: (d.setdefault("appearance", {}).__setitem__("theme", theme),
-                                                      d.setdefault("shortcuts", {}).setdefault("bindings", {}).__setitem__(SHORTCUT_ACTION, SHORTCUT)))
+            write_config(Path(env["CMUX_NEXT_CONFIG_FILE"]),
+                         lambda d: (d.setdefault("appearance", {}).__setitem__("theme", theme),
+                                    d.setdefault("shortcuts", {}).setdefault("bindings", {}).__setitem__(SHORTCUT_ACTION, SHORTCUT)))
             themed = wait(lambda: theme in json.dumps(inst.cmux("settings", "get", "appearance.theme")), 10, 0.2)
             keyed = wait(lambda: has_binding(inst.cmux("keybinding", "list", "--command", SHORTCUT_ACTION, "--source", "user"), SHORTCUT), 10, 0.2)
             if not step("config-live", bool(themed and keyed) and process.poll() is None and process.pid == pid,
@@ -299,7 +300,7 @@ def check(args) -> int:
                 pass
 
     smoke.AFTER_RENDER = journey
-    smoke.PREPARE_HOME = smoke.login_keychain  # this smoke's own CannotRun, which its main reports (ui loads its own copy)
+    smoke.PREPARE_HOME = prepare_home
     argv = ["--seconds", "1", *(["--dmg", args.dmg] if args.dmg else ["--app", args.app]), "--out", str(out)]
     status = smoke.main(argv)
     passed = status == 0 and len(result["steps"]) == 5 and all(s["ok"] for s in result["steps"].values())

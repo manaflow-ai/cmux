@@ -561,10 +561,35 @@ def settle(route: str, found) -> None:
         jobs = [job for page in (found if isinstance(found, list) else [found]) if isinstance(page, dict)
                 for job in page.get("jobs") or []]
         # Only the attempt the run's state names, every job of it done: a list read while a re-run started is not.
-        if (state is not None and jobs and all(isinstance(job, dict) and job.get("status") == "completed"
-                                               for job in jobs)
-                and max((job.get("run_attempt") or 1) for job in jobs) == state[0]):
+        # Or none at all, for a run that completed without a job (jobless_settled).
+        if state is not None and ((jobs and all(isinstance(job, dict) and job.get("status") == "completed"
+                                                for job in jobs)
+                                   and max((job.get("run_attempt") or 1) for job in jobs) == state[0])
+                                  or jobless_settled(found, state)):
             settled_put(route, found, state)
+
+
+# A completed run with no job (2026-12-10, cmux#78924): a workflow's push runs can end `failure` before any job
+# starts, and settle kept only a list with jobs in it, so each such run's job list was read live by every judgement
+# that walked the base's runs, again and again, until the host's read budget ran out and landings stalled. An empty
+# list is kept like a finished one, for the attempt the run's state names (a re-run is a new attempt, read live),
+# once the run completed JOBLESS_SETTLE_SECONDS ago (a listing can lag a run's completion). Detector:
+# cmux/tests/test_base_red_excuse_jobless_settle.py (cmux-infra).
+JOBLESS_SETTLE_SECONDS = 600
+
+
+def jobless_settled(found, state: tuple) -> bool:
+    """Whether FOUND (a run's job list, a page or pages) names no job at all, and STATE's run completed
+    JOBLESS_SETTLE_SECONDS ago or more."""
+    pages = found if isinstance(found, list) else [found]
+    if not pages or not all(isinstance(page, dict) and page.get("jobs") == [] and not page.get("total_count")
+                            for page in pages):
+        return False
+    try:
+        done = datetime.fromisoformat(str(state[1]).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return False
+    return time.time() - done >= JOBLESS_SETTLE_SECONDS
 
 # Conditional CI reads. Every judgement is a new process, and every landing check of a head judges its reds again: on
 # 2026-11-17 (2 h to 12:58Z on a lead Mac) this script spent 673 REST under land-judge, 402 of them a run's jobs and

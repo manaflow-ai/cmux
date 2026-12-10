@@ -124,6 +124,8 @@ def test_nightly_builds_and_signers_never_share_an_evicting_group() -> None:
         if concurrency is None:
             continue
         group = concurrency if isinstance(concurrency, str) else str(concurrency.get("group", ""))
+        # A manual dispatch decide sends down the one-Mac path is a loop run too (one_job).
+        group = group.replace(" || needs.decide.outputs.one_job == 'true')", ")")
         if isinstance(concurrency, dict):
             assert concurrency.get("cancel-in-progress") is not True, name
         if RUN_SCOPED.fullmatch(group):

@@ -153,7 +153,10 @@ class NightlyNextOneJobTests(unittest.TestCase):
     def test_it_holds_its_own_concurrency_group_and_never_cancels_a_started_run(self) -> None:
         # The push slot (docs/ci/nightly-workflow-notes.md#note-19): a loop run's nightly-next-one takes
         # nightly-next-one-push-<host>, any other run's is scoped to the run; tests/test_nightly_next_push_slot_at_build.py.
-        self.assertEqual(self.job.get("concurrency"), {
+        concurrency = dict(self.job.get("concurrency") or {})
+        # A manual dispatch decide sends down the one-Mac path is a loop run too (one_job).
+        concurrency["group"] = str(concurrency.get("group", "")).replace(" || needs.decide.outputs.one_job == 'true')", ")")
+        self.assertEqual(concurrency, {
             # One slot per signer Mac: docs/ci/nightly-workflow-notes.md#note-33. No picked host: the run's own slot,
             # never a shared 'a fleet host' one, so no run queues behind one Mac.
             "group": "${{ github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || "

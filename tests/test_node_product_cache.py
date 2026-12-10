@@ -40,11 +40,13 @@ peer_spec.loader.exec_module(peer)
 
 class ConfiguredRootTests(unittest.TestCase):
     def test_owned_runners_get_the_default_root(self):
-        for name in ("cmux72s-glaeda", "cmux72s-glaeda-3", "cmux74-glaeda-1"):
+        for name in ("cmux72s-glaeda", "cmux72s-glaeda-3", "cmux74-glaeda-1", "studio-cv2-261210063350-4050",
+                     "mini.b-cv2-261209080504-a272"):
             self.assertEqual(cache.configured_root({"RUNNER_NAME": name}), cache.OWNED_DEFAULT_ROOT, name)
 
     def test_disposable_runners_keep_no_store(self):
-        for name in ("", "blacksmith-6vcpu-macos-26-Runner-abc", "GitHub Actions 12", "glaeda", "x-glaeda-1b"):
+        for name in ("", "blacksmith-6vcpu-macos-26-Runner-abc", "GitHub Actions 12", "glaeda", "x-glaeda-1b",
+                     "cv2-261210063350-4050", "studio-cv2-2612-4050", "studio-cv2-261210063350-4050x"):
             self.assertIsNone(cache.configured_root({"RUNNER_NAME": name}), name)
             self.assertIsNone(cache.configured_store({"RUNNER_NAME": name}), name)
 

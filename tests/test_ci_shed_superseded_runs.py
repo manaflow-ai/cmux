@@ -248,11 +248,11 @@ class UnstartedTests(unittest.TestCase):
         self.assertEqual(shed.needs_jobs([a, b], REPO, TIPS, -1), [])
 
     def test_protected_workflows_are_kept(self):
-        for name in ("Nightly NEXT", "Dev build", "Promote", "Release", "TestFlight", "App Store upload",
-                     "Deploy web", "Publish", "Sign and notarize"):
+        for name in ("Web validation", "Nightly NEXT", "Dev build", "Promote", "Release", "TestFlight",
+                     "App Store upload", "Deploy web", "Publish", "Sign and notarize"):
             self.assertEqual(why(run(name=name)), "keep:protected-workflow", name)
         self.assertEqual(why(run(path=".github/workflows/nightly-next-tick.yml")), "keep:protected-workflow")
-        self.assertEqual(why(run(name="Web validation")), "superseded")
+        self.assertEqual(why(run(path=".github/workflows/web-validation.yml")), "keep:protected-workflow")
 
 
 class BaseStartedTests(unittest.TestCase):

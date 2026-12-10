@@ -287,6 +287,19 @@ def routed_workflows(root: Path) -> Optional[frozenset[str]]:
 LEAN_CHECKOUT_TABLE = ".github/checkout-lean.json"
 
 
+# Variables that point git at another repository, index or work tree. Every git call here names its
+# tree (`-C root`, or the job's checkout), so one of these left set by the caller only misroutes it:
+# a commit hook's relative GIT_INDEX_FILE=.git/index, leaked into an agent's shell from a test
+# fixture's commit, failed `sparse-checkout set` in a worktree whose .git is a file ("index file
+# open failed: Not a directory"), and every helper walk read "could not search" (2026-12-10).
+GIT_LOCATION_VARIABLES = frozenset({"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR"})
+
+
+def _git_env() -> dict[str, str]:
+    """os.environ without GIT_LOCATION_VARIABLES, for every git this router runs."""
+    return {key: value for key, value in os.environ.items() if key not in GIT_LOCATION_VARIABLES}
+
+
 @lru_cache(maxsize=None)
 def _tree_is_complete(root: str) -> bool:
     """True when the tree at `root` holds every file the helper walk searches.
@@ -300,7 +313,7 @@ def _tree_is_complete(root: str) -> bool:
     "could not search" and answers every area.
     """
     def git(*args: str, **options) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, **options)
+        return subprocess.run(["git", "-C", root, *args], capture_output=True, text=True, env=_git_env(), **options)
 
     try:
         if git("config", "--bool", "core.sparseCheckout").stdout.strip() != "true":
@@ -367,7 +380,7 @@ def _grep_tree(root: Path, tokens: list[str]) -> Optional[subprocess.CompletedPr
         command += ["-e", token]
     timeout = None if _walk_deadline is None else max(0.0, _walk_deadline - time.monotonic())
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout)
+        result = subprocess.run(command, capture_output=True, text=True, timeout=timeout, env=_git_env())
     except subprocess.TimeoutExpired:
         return None
     return result if result.returncode in (0, 1) else None
@@ -420,10 +433,11 @@ def _build_name_index(root: str) -> Optional[_NameIndex]:
     import pickle
     import select
 
-    sparse = subprocess.run(["git", "-C", root, "config", "--bool", "core.sparseCheckout"], capture_output=True, text=True)
+    sparse = subprocess.run(["git", "-C", root, "config", "--bool", "core.sparseCheckout"], capture_output=True, text=True,
+                            env=_git_env())
     if sparse.stdout.strip() == "true":
         return None
-    listed = subprocess.run(["git", "-C", root, "ls-files", "-z", "-s", "-t"], capture_output=True)
+    listed = subprocess.run(["git", "-C", root, "ls-files", "-z", "-s", "-t"], capture_output=True, env=_git_env())
     if listed.returncode != 0 or not hasattr(os, "fork"):
         return None
     paths = []
@@ -514,8 +528,9 @@ def _name_index(root: str) -> Optional[_NameIndex]:
     if root not in _scope_index_keys:
         try:
             status = subprocess.run(["git", "-C", root, "status", "--porcelain", "--untracked-files=no"],
-                                    capture_output=True, text=True)
-            tree = subprocess.run(["git", "-C", root, "rev-parse", "HEAD^{tree}"], capture_output=True, text=True)
+                                    capture_output=True, text=True, env=_git_env())
+            tree = subprocess.run(["git", "-C", root, "rev-parse", "HEAD^{tree}"], capture_output=True, text=True,
+                                  env=_git_env())
             clean = status.returncode == 0 and not status.stdout.strip() and tree.returncode == 0
         except (OSError, subprocess.SubprocessError):
             clean = False
@@ -634,7 +649,7 @@ def searchable_files(root: Path, pathspec: str) -> Optional[frozenset[str]]:
         return None
     result = subprocess.run(
         ["git", "-C", str(root), "grep", "-I", "-l", "-e", "", "--", pathspec],
-        capture_output=True, text=True,
+        capture_output=True, text=True, env=_git_env(),
     )
     if result.returncode not in (0, 1):
         return None
@@ -1964,6 +1979,7 @@ def _gitlink(root: Path, directory: str) -> bool:
         output = subprocess.check_output(
             ["git", "-C", str(root), "ls-files", "--stage", "--", directory],
             text=True,
+            env=_git_env(),
             stderr=subprocess.DEVNULL,
         )
     except (OSError, subprocess.CalledProcessError):
@@ -2588,7 +2604,7 @@ def emit_plan(line: str) -> None:
 
 
 def run_git(args: list[str]) -> str:
-    return subprocess.check_output(["git", *args], text=True, stderr=subprocess.STDOUT).strip()
+    return subprocess.check_output(["git", *args], text=True, stderr=subprocess.STDOUT, env=_git_env()).strip()
 
 
 def changed_files(base_sha: str, head_sha: str) -> list[str]:
