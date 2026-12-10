@@ -1311,7 +1311,9 @@ class PendingInCmuxTests(unittest.TestCase):
 
     def test_a_present_pending_entry_is_checked_like_any_other(self) -> None:
         """Pending only excuses absence: a pended job in the tree joins SIGNING_JOBS, so the claim-gate checks run."""
-        pended = {("release.yml", "build-sign-notarize"): "cmux#0"}
+        # Keep the real pending entries: a SIGNING_JOBS entry pended on its cmux PR and not yet in the tree would
+        # otherwise read as unresolved here and differ from UNRESOLVED_SIGNING_JOBS.
+        pended = {**PENDING_IN_CMUX, ("release.yml", "build-sign-notarize"): "cmux#0"}
         found, unresolved, absent = self._resolve({}, pended)
         self.assertIn(("release.yml", "build-sign-notarize"), found)
         self.assertIn(("release.yml", "build-sign-notarize"), GLAEDA_EXCLUSIVE_JOBS)

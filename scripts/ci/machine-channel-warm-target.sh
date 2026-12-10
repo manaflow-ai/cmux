@@ -86,7 +86,13 @@ pool_runner() {
   [[ "$RUNNER_NAME" == cmux-runner-pool-* || "${ACTIONS_RUNNER_HOOK_JOB_COMPLETED:-}" == /usr/local/sbin/cmux-runner-job-done.sh ]] \
     || elastic_runner
 }
-pool_root() { printf '%s' "$HOME/.cache/cmux-next-ci/cmux-tui-fat-warm"; }
+pool_namespace="${MACHINE_CHANNEL_WARM_POOL_NAMESPACE:-fat}"
+[[ "$pool_namespace" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || { echo "invalid pool namespace: $pool_namespace" >&2; exit 2; }
+pool_root() {
+  local base="$HOME/.cache/cmux-next-ci/cmux-tui-fat-warm"
+  # Keep the historical fat path stable; new namespaces (thin) get an isolated tree.
+  if [[ "$pool_namespace" == fat ]]; then printf '%s' "$base"; else printf '%s/%s' "$base" "$pool_namespace"; fi
+}
 
 # A unit is gone only when systemd says so for both names it can have ("inactive" or "failed"); no systemctl, or
 # an answer it cannot give, keeps the tree where it is: a cold build, never a tree pulled from under a live job.
