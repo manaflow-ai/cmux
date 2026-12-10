@@ -57,9 +57,3 @@ export function growthTranslate(detail: FieldGrowthDetail, delta: number): Keyfr
   return progress.map((value) => ({ translate: `0 ${delta * (1 - value)}px` }));
 }
 
-/// 0 to `-room` px on the growth's curve: rows whose room is not drawn yet, moved as if it were
-/// (listDockMotion.ts `grew`, the frames before the list takes the room).
-export function growthLead(detail: FieldGrowthDetail, room: number): Keyframe[] {
-  const progress = detail.progress ?? [0, 1];
-  return progress.map((value) => ({ translate: `0 ${-room * value}px` }));
-}

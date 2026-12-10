@@ -6,8 +6,7 @@
 // - The prompt field's growth (composer/fieldGrowth.ts): the field draws from the height it showed to
 //   its text's height on its own short motion. The stack is measured as it is once the field lands,
 //   once, in the task after the frame the motion starts in, and the rows go home on the field's
-//   curve and clock. In that frame they lead by the room on the same curve, a transform with no
-//   render: the key's task renders nothing outside the composer (keystroke-renders-only-the-composer.md
+//   curve and clock. The key's task renders nothing outside the composer (keystroke-renders-only-the-composer.md
 //   rule 4; chat-render-pipeline.md stage 7, R6, R11). So the rows rest the same distance over the
 //   composer on every frame, and no other frame of the motion measures or renders. A typed edit's growth can start in the field's own
 //   observer, after the stack's observer heard of the field at its text's height: taken then, the
@@ -28,7 +27,6 @@
 import {
   FIELD_GROWTH_EVENT,
   type FieldGrowthEvent,
-  growthLead,
   growthPendingIn,
   growthTranslate,
 } from "../composer/fieldGrowthEvent";
@@ -49,16 +47,13 @@ export type DockMotion = { resized: () => void; toGrow: () => number; stop: () =
 
 /**
  * Watches `dock` for what moves the rows of `view` with it. `measure(toGrow)` measures the stack and
- * draws the list over it before it returns (useListView.ts `useListDock`). `roomAhead(toGrow)`: the
- * room the stack will take once the field has grown `toGrow` px more, against the room drawn, read
- * with no render.
+ * draws the list over it before it returns (useListView.ts `useListDock`).
  */
 export function watchDockMotion(
   dock: HTMLElement,
   view: HTMLElement,
   measure: (toGrow: number) => void,
   list?: DockMotionView,
-  roomAhead?: (toGrow: number) => number,
 ): DockMotion {
   const thread = () => view.querySelector<HTMLElement>(":scope > .acpmux-spacer > .acpmux-thread");
   /// Reads where the rows are drawn: the top of the last row drawn, the one the room under the rows
@@ -155,7 +150,7 @@ export function watchDockMotion(
   };
   const asksFolding = () => dock.querySelector(":scope > .acpmux-asks-stack [data-fold-clip]") !== null;
   /// The growth whose room the list has yet to take, and its timer (`grew`).
-  let taking: { timer: ReturnType<typeof setTimeout>; take: () => void; lead?: Animation } | undefined;
+  let taking: { timer: ReturnType<typeof setTimeout>; take: () => void } | undefined;
   /// Takes a growth's room now: one that is pending when another starts, the stack resizes for
   /// another reason, or the list stops.
   const takeNow = () => {
@@ -210,21 +205,11 @@ export function watchDockMotion(
       if (!rows || growth?.field !== target) return;
       // Where the field starts: its progress when the list takes the room is read against it.
       const from = target.getBoundingClientRect().height;
-      // Followed, the room moves the rows by what it grows. The rows lead by that on the field's
-      // curve and clock, a transform with no layout, until the list draws the room. Scrolled up the
-      // room stays as it was (listStackRoom.ts): no row moves, so none leads.
-      const ahead = roomAhead && list?.follows() ? roomAhead(toGrow()) : 0;
-      let lead: Animation | undefined;
-      if (Math.abs(ahead) >= 0.5 && typeof rows.animate === "function") {
-        lead = rows.animate(growthLead(detail, ahead), options);
-        if (detail.animation.startTime !== null) lead.startTime = detail.animation.startTime;
-      }
       // The list takes the room in one render after the frame the growth starts in, never in the
       // key's task (keystroke-renders-only-the-composer.md rule 4, cmux#45791).
       const take = () => {
         taking = undefined;
         if (!rows.isConnected) {
-          lead?.cancel();
           return measure(toGrow());
         }
         // A rise the reader holds goes into the offset first, so the next one starts from rows at rest.
@@ -235,7 +220,6 @@ export function watchDockMotion(
         const now = target.getBoundingClientRect().height;
         const span = detail.to - from;
         const done = Math.abs(span) < 0.5 ? 1 : Math.min(1, Math.max(0, (now - from) / span));
-        lead?.cancel();
         rise?.cancel();
         rise = undefined;
         measure(toGrow());
@@ -250,7 +234,7 @@ export function watchDockMotion(
           if (rise === move) rise = undefined;
         });
       };
-      taking = { timer: setTimeout(take, 0), take, lead };
+      taking = { timer: setTimeout(take, 0), take };
     });
   };
   dock.addEventListener(FIELD_GROWTH_EVENT, grew);
@@ -265,7 +249,6 @@ export function watchDockMotion(
       held = undefined;
       if (waited) cancelAnimationFrame(waited);
       if (taking) clearTimeout(taking.timer);
-      taking?.lead?.cancel();
       taking = undefined;
       rise?.cancel();
       growth = undefined;

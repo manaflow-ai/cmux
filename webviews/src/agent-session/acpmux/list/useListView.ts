@@ -217,10 +217,7 @@ export function useListDock(
       shown.queue = undefined;
     };
     if (typeof ResizeObserver === "undefined") return unmounted;
-    // The room the growth will take, against the room drawn: what the rows lead by before the list
-    // renders it (listDockMotion.ts `grew`).
-    const roomAhead = (yet: number) => reach(yet).space - last.space;
-    const motion = watchDockMotion(targetDock, view, (yet) => measure(true, yet), list, roomAhead);
+    const motion = watchDockMotion(targetDock, view, (yet) => measure(true, yet), list);
     toGrow = motion.toGrow;
     const stackObserver = new ResizeObserver(motion.resized);
     stackObserver.observe(targetDock);
