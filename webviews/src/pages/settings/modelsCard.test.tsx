@@ -723,7 +723,7 @@ test("Escape closes an in-flight device dialog and cancels the attempt", async (
   expect(document.activeElement).toBe(add());
 });
 
-test.each(["models", "cloud"])(
+test.each(["cloud"])(
   "ChatGPT signs in with the browser first, a code as the fallback, in %s",
   async (section) => {
     // Leo, 2026-12-08: "where is sign in with chatgpt. we're an open source app; we should be able to do it."
@@ -742,10 +742,18 @@ test.each(["models", "cloud"])(
   },
 );
 
-test("Sign in with ChatGPT starts the browser sign-in", async () => {
+test("Models: the Codex drawer signs in with ChatGPT in the browser first, a code as its own method", async () => {
+  // Leo, 2026-12-08: "where is sign in with chatgpt. we're an open source app; we should be able to do it."
   const rendered = await render(mockModels.empty, "/settings/models");
   await pick("chatgpt");
-  await click(action(panel()!, "connectChatGPT")!);
+  const drawer = card(rendered).querySelector<HTMLElement>('[data-models-inline-add="codex"]')!;
+  const primary = drawer.querySelector<HTMLButtonElement>('[data-models-action="browserSignIn"]')!;
+  expect(primary.textContent).toBe("Sign in with ChatGPT");
+  const codeCard = [...drawer.querySelectorAll<HTMLButtonElement>(".models-method-card")].find((btn) =>
+    btn.textContent?.includes("Device code"),
+  );
+  expect(codeCard).toBeDefined();
+  await click(primary);
   expect(rendered.provider.modelRuns).toEqual([{ action: "connectChatGPT" }]);
 });
 

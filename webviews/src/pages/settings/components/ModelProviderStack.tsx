@@ -17,7 +17,7 @@ import {
 import { ACCOUNT_ACTIONS } from "../../shared/signIn/accountSignIn";
 import { DeviceSignInCard } from "../../shared/signIn/DeviceSignInCard";
 import { userMessage } from "../../shared/userMessage";
-import { useStore } from "../context";
+import { useSettingsState, useStore } from "../context";
 import { Switch } from "../editors/ToggleEditor";
 import { planName } from "../harnesses";
 import { Icon } from "../icons";
@@ -1086,6 +1086,10 @@ export function InlineAddAccountDrawer({
     tokenPending ||
     claudePending;
 
+  // acpmux's harness health says whether Claude Code is below the floor cmux runs (`updateNeeded`,
+  // #77481): the drawer offers the update from that record only, never from a sign-in reply.
+  const claudeUpdateNeeded =
+    useSettingsState().harnesses?.harnesses.some((row) => row.id === "claude" && row.updateNeeded === true) ?? false;
   const localClaudeUnavailable =
     stack.id === "claude"
       ? models.claudeLogin?.error === "update_claude"
@@ -1141,7 +1145,9 @@ export function InlineAddAccountDrawer({
         });
       };
       if (accountSignIn.inPlace) {
-        accountSignIn.begin(family, null, fallback, trimmedLabel || undefined);
+        // Codex's browser method is its own Sign in with ChatGPT (`flow: browser`, #77481); the device
+        // code is the Device code method.
+        accountSignIn.begin(family, null, fallback, trimmedLabel || undefined, family === "codex" ? "browser" : undefined);
       } else if (family === "codex") {
         void panelRun({ action: "connectChatGPT" });
       } else {
@@ -1259,6 +1265,23 @@ export function InlineAddAccountDrawer({
               />
             ) : activeMethod.accountFamily === "codex" && models.chatgpt.attempt ? (
               <ChatGPTBrowserForm models={models} busy={busy} failure={error} run={panelRun} onClose={completeAdd} />
+            ) : activeMethod.accountFamily === "claude" && claudeUpdateNeeded ? (
+              <div className="models-inline-actions" data-models-claude-update="">
+                {localError && <ConnectionError>{localError}</ConnectionError>}
+                <Button type="button" variant="ghost" size="sm" onClick={cancelAll}>
+                  {t("settingsWindow.cancel")}
+                </Button>
+                <Button
+                  type="button"
+                  variant="solid"
+                  size="sm"
+                  disabled={inFlight}
+                  data-models-action="updateClaude"
+                  onClick={() => void dispatchHarness({ action: "update", id: "claude" })}
+                >
+                  {t("settingsWindow.models.claude.update")}
+                </Button>
+              </div>
             ) : activeMethod.accountFamily === "claude" && (!accountSignIn.inPlace || localClaudeUnavailable) ? (
               <ClaudeLoginForm
                 models={models}
@@ -1279,8 +1302,17 @@ export function InlineAddAccountDrawer({
                   <Button type="button" variant="ghost" size="sm" onClick={cancelAll}>
                     {t("settingsWindow.cancel")}
                   </Button>
-                  <Button type="button" variant="solid" size="sm" disabled={inFlight} onClick={startBrowserSignIn}>
-                    Sign in with {stack.name}
+                  <Button
+                    type="button"
+                    variant="solid"
+                    size="sm"
+                    disabled={inFlight}
+                    data-models-action="browserSignIn"
+                    onClick={startBrowserSignIn}
+                  >
+                    {activeMethod?.accountFamily === "codex"
+                      ? t("settingsWindow.cloud.chatgpt.signIn")
+                      : `Sign in with ${stack.name}`}
                   </Button>
                 </div>
               </>

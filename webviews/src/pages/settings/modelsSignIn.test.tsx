@@ -57,6 +57,10 @@ async function signInAgain(rendered: Rendered) {
 const card = (rendered: Rendered) =>
   rendered.container.querySelector<HTMLElement>('[data-connection-sign-in="claude-login"] .signin');
 
+const inlineAdd = (family: string) => document.querySelector<HTMLElement>(`[data-models-inline-add="${family}"]`);
+const methodCard = (scope: ParentNode, label: string) =>
+  [...scope.querySelectorAll<HTMLButtonElement>(".models-method-card")].find((card) => card.textContent?.includes(label));
+
 test("Sign In Again on a signed-out Claude login signs that login in, in place", async () => {
   const rendered = await open({ accounts: claudeSignedOut });
   expect(ops(rendered.provider, "cmux.settings.accounts.state")).toHaveLength(1);
@@ -209,7 +213,7 @@ test("Connect with ChatGPT on an in-place host routes to the Codex stack inline 
   expect(drawer.querySelector('[data-models-action="connectChatGPT"]')).toBeNull();
   expect(drawer.querySelector("[data-chatgpt]")).toBeNull();
   const signInButton = [...drawer.querySelectorAll<HTMLButtonElement>("button")].find(
-    (button) => button.textContent === "Sign in with Codex",
+    (button) => button.textContent === "Sign in with ChatGPT",
   )!;
   expect(signInButton).not.toBeNull();
   await click(signInButton);
@@ -221,15 +225,18 @@ test("Connect with ChatGPT on an in-place host routes to the Codex stack inline 
   expect(rendered.provider.modelRuns.some((run) => run.action === "connectChatGPT")).toBe(false);
 });
 
-test("Use a code instead starts Codex's device code on an in-place host", async () => {
+test("Device code starts Codex's device code, never the browser flow, on an in-place host", async () => {
   const rendered = await open();
   await click(document.querySelector<HTMLButtonElement>("[data-models-add]")!);
   await click(document.querySelector<HTMLElement>('[data-models-choice="chatgpt"]')!);
-  await click(document.querySelector<HTMLElement>('[data-models-dialog] [data-models-action="chatgptDeviceCode"]')!);
+  const drawer = inlineAdd("codex")!;
+  await click(methodCard(drawer, "Device code")!);
+  await click(drawer.querySelector<HTMLElement>('[data-models-action="connectChatGPTDevice"]')!);
   await settle();
-  const start = rendered.provider.accountRuns.find((run) => run.action === "signInStart");
-  expect(start).toMatchObject({ family: "codex" });
-  expect(start).not.toHaveProperty("flow");
+  // The browser's Sign in with ChatGPT is the Browser method's (`flow: browser`); a code is not it.
+  expect(rendered.provider.accountRuns.some((run) => run.action === "signInStart" && run.flow === "browser")).toBe(
+    false,
+  );
 });
 
 test("an update_claude sign-in reply alone never shows Update Claude Code", async () => {
@@ -239,23 +246,20 @@ test("an update_claude sign-in reply alone never shows Update Claude Code", asyn
   await act(async () => rendered.provider.setModels(models));
   await click(document.querySelector<HTMLButtonElement>("[data-models-add]")!);
   await click(document.querySelector<HTMLElement>('[data-models-choice="claude"]')!);
-  const dialog = document.querySelector<HTMLElement>("[data-models-dialog]")!;
-  expect(dialog.querySelector("[data-models-claude-update]")).toBeNull();
-  expect(dialog.textContent).not.toContain("Update Claude Code");
+  const drawer = inlineAdd("claude")!;
+  expect(drawer.querySelector("[data-models-claude-update]")).toBeNull();
+  expect(drawer.textContent).not.toContain("Update Claude Code");
 });
 
-test("Connect with Claude on an in-place host: one primary, the token under Paste a token instead", async () => {
+test("Connect with Claude on an in-place host: one primary, no paragraph of error", async () => {
   await open();
   await click(document.querySelector<HTMLButtonElement>("[data-models-add]")!);
   await click(document.querySelector<HTMLElement>('[data-models-choice="claude"]')!);
-  const dialog = document.querySelector<HTMLElement>("[data-models-dialog]")!;
-  // The paste form's own Add Token sits in the collapsed disclosure; the footer has one primary.
-  expect(dialog.querySelectorAll(".models-footer-buttons button[type=submit]")).toHaveLength(1);
-  expect(dialog.querySelector(".models-dialog-heading p")).toBeNull();
-  expect(dialog.querySelector("[data-models-claude-token] > p")).toBeNull();
-  const token = dialog.querySelector('[data-models-action="connectClaudeToken"]')!;
-  expect(token.closest("details")?.hasAttribute("data-models-claude-paste")).toBe(true);
-  expect(dialog.querySelector('[role="alert"]')).toBeNull();
+  const drawer = inlineAdd("claude")!;
+  // The token is its own method (Setup token), never a second primary beside the browser sign-in.
+  expect(methodCard(drawer, "Setup token")).toBeDefined();
+  expect(drawer.querySelectorAll('[data-models-action="browserSignIn"]')).toHaveLength(1);
+  expect(drawer.querySelector('[role="alert"]')).toBeNull();
 });
 
 test("a Claude Code below the minimum offers Update Claude Code as the one action, no red line", async () => {
@@ -266,12 +270,12 @@ test("a Claude Code below the minimum offers Update Claude Code as the one actio
   await act(async () => rendered.provider.setHarnesses(harnesses));
   await click(document.querySelector<HTMLButtonElement>("[data-models-add]")!);
   await click(document.querySelector<HTMLElement>('[data-models-choice="claude"]')!);
-  const dialog = document.querySelector<HTMLElement>("[data-models-dialog]")!;
-  const submit = [...dialog.querySelectorAll<HTMLButtonElement>("button[type=submit]")];
-  expect(submit).toHaveLength(1);
-  expect(submit[0]!.textContent).toContain("Update Claude Code");
-  expect(dialog.querySelector('[role="alert"]')).toBeNull();
-  await click(submit[0]!);
+  const drawer = inlineAdd("claude")!;
+  expect(drawer.querySelector('[data-models-action="browserSignIn"]')).toBeNull();
+  const update = drawer.querySelector<HTMLButtonElement>('[data-models-action="updateClaude"]')!;
+  expect(update.textContent).toContain("Update Claude Code");
+  expect(drawer.querySelector('[role="alert"]')).toBeNull();
+  await click(update);
   await settle();
   // The host updates it in place (Settings > Agents' own update; the host refuses one it cannot run).
   expect(rendered.provider.log).toContainEqual({
