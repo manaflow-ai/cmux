@@ -200,6 +200,12 @@ package_signed_dmg() {
   # writers set 077, and an app copied under it is readable only by its owner.
   saved_umask="$(umask)"
   umask 022
+  # umask only covers new files: create-dmg keeps the modes the app already
+  # has. Nightly 4848082832701 (2026-12-10) shipped every entry 0700/0600, so
+  # the per-user GUI CI accounts (cmuxci-gui-*) could not read the installed
+  # app and codesign --verify failed with Permission denied. Modes are not
+  # part of the signature, so this keeps the seal.
+  chmod -R u+rwX,go+rX,go-w "$app"
   "$CREATE_DMG_TOOL" --no-code-sign "$app" "$work"
   created="$(find "$work" -maxdepth 1 -name '*.dmg' -print -quit)"
   if [ -z "$created" ]; then
@@ -763,6 +769,14 @@ fi
 MOUNTED_APP="$(find "$MOUNT_DIR" -maxdepth 1 -name '*.app' -type d -print -quit)"
 if [ -z "$MOUNTED_APP" ]; then
   echo "No app found in mounted $CHANNEL DMG" >&2
+  exit 1
+fi
+# Every user on the Mac must be able to read the shipped app (detector for
+# owner-only bundles, hq handbook
+# step-run-as-another-user-handed-a-dir-it-cannot-enter.md).
+unreadable="$(find "$MOUNTED_APP" ! -type l \( ! -perm -o=r -o \( -type d ! -perm -o=x \) \) -print -quit)"
+if [ -n "$unreadable" ]; then
+  printf 'Shipped app has entries other users cannot read, first: %s\n' "$unreadable" >&2
   exit 1
 fi
 if [ "$STAPLE_APP_IN_DMG" = true ] && [ "$STAPLED_APP_FALLBACK" != true ]; then

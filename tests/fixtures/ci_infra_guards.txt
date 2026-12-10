@@ -10,6 +10,7 @@ scripts/ci/test_launch_tti_binders.py
 scripts/ci/test_launch_tti_check.py
 scripts/ci/test_reds.py
 scripts/ci/test_step_owners_ordered_steps.py
+scripts/ci/test_step_owners_container_steps.py
 scripts/ci/test_step_owners_runner_hooks.py
 scripts/ci/test_touches_diff.py
 scripts/ci/tests/feat-parity-check.test.sh
@@ -395,6 +396,7 @@ tests/test_cmux_tui_channel_keeper.py
 tests/test_cmux_tui_dispatch_points_channel.py
 tests/test_cmux_tui_fallback_lost_leg.py
 tests/test_cmux_tui_linux_retry_plan.py
+tests/test_cmux_tui_queued_leg_watch.py
 tests/test_cmux_tui_owned_mini_caches.py
 tests/test_cmux_tui_publish_retries.py
 tests/test_cmux_tui_publisher_testing.py
