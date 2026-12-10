@@ -212,7 +212,7 @@ class StartChat(unittest.TestCase):
 class StartPlace(unittest.TestCase):
     """Run 46523868758: with cloud.autoCloud on the new chat starts on AutoCloud; the start read moved it to local."""
 
-    def run_main(self, reads, start=None):
+    def run_main(self, reads, start=None, opening_reply="ready"):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -224,14 +224,31 @@ class StartPlace(unittest.TestCase):
         (out / "token-store-path").write_text(str(store))
         answers = iter(reads)
         moves = []
+        sent = []
+
+        def fake_call(cli, env, words, timeout=660):
+            if words[:2] == ["chat", "send"]:
+                sent.append(words)
+                self.assertEqual(moves, [])
+                self.assertEqual(words, ["chat", "send", "s1", "--wait", "--timeout", "300s", "--json",
+                                         "Reply with only the word ready."])
+                if opening_reply is None:
+                    return 124, {}, "timed out"
+                return 0, {"reply": opening_reply}, ""
+            return 0, {}, "cmux 1.0"
+
+        def fake_start(*args, opening_prompt=True):
+            self.assertFalse(opening_prompt)
+            return "s1"
 
         def fake_move(cli, env, sid, frm, to, out, n, agent=False):
+            self.assertEqual(len(sent), 1)
             moves.append((frm, to))
             return {"ok": False, "why": "stop here"}
 
         argv = ["x", "--app", str(app), "--folder", str(root), "--out", str(out)]
-        with mock.patch.object(cmv, "call", lambda *a, **k: (0, {}, "cmux 1.0")), \
-                mock.patch.object(cmv, "start_chat", start or (lambda *a: "s1")), \
+        with mock.patch.object(cmv, "call", fake_call), \
+                mock.patch.object(cmv, "start_chat", start or fake_start), \
                 mock.patch.object(cmv, "bridge_of", lambda *a: ("/b", {"CMUX_CLOUD_V2_URL": "u", "ACPMUX_SOCKET": "/s"})), \
                 mock.patch.object(cmv, "read_place", lambda *a: next(answers)), \
                 mock.patch.object(cmv, "move", fake_move), mock.patch.object(cmv, "DIRECTIONS", [("local", "cloud")]), \
@@ -251,11 +268,19 @@ class StartPlace(unittest.TestCase):
     def test_a_chat_that_starts_local_reads_already(self):
         _, receipt, moves = self.run_main([("already", {"status": "already", "from": "local", "to": "local"})])
         self.assertEqual(receipt["start_place"], "local")
+        self.assertTrue(receipt["opening_turn"]["ok"])
         self.assertEqual(moves, [("local", "cloud")])
+
+    def test_an_opening_turn_timeout_stops_before_the_first_move(self):
+        code, receipt, moves = self.run_main([("already", {"from": "local"})], opening_reply=None)
+        self.assertEqual(code, 1)
+        self.assertEqual(moves, [])
+        self.assertEqual(receipt["steps"], [])
+        self.assertEqual(receipt["opening_turn"]["exit"], 124)
 
     def test_a_chat_started_on_clouds_own_harness_is_the_rigs(self):
         # Run 48209129703: a runner user with no Claude Code or Codex; the copy's default harness was cloud-v2.
-        def started(cli, env, folder, out, receipt, harness=""):
+        def started(cli, env, folder, out, receipt, harness="", *, opening_prompt=True):
             receipt["start_harness"] = "cloud-v2"
             return "s1"
 

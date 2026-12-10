@@ -199,13 +199,15 @@ PERSON_ONLY = "so only the person starts a session in it"
 CLOUD_HARNESSES = frozenset({"cloud-v2"})
 
 
-def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict, harness: str = "") -> str:
+def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict, harness: str = "", *,
+               opening_prompt: bool = True) -> str:
     """Start the journey's chat here. Every attempt is saved (start-N.json) and timed (receipt start_attempts)."""
     # No --mode: a CLI start that names a mode which does not ask is the person's alone (acpmux hub/start_gate.rs),
     # so NIGHTLY 4702213182301 refused `--mode bypassPermissions` on all 97 tries (run 47037385976). With no mode
     # asked the chat starts in the person's default, full access (hub/start_mode.rs), the level the shell step needs.
-    words = ["chat", "--on", "here", "--cwd", folder, "--name", CHAT_NAME, "--json",
-             "--prompt", "Reply with only the word ready."]
+    words = ["chat", "--on", "here", "--cwd", folder, "--name", CHAT_NAME, "--json"]
+    if opening_prompt:
+        words += ["--prompt", "Reply with only the word ready."]
     if harness:
         # The agent the .sh installed for the copy (codex on the model stub): Cloud v2 moves only a chat of an agent
         # family it runs, never Chief (run 48209129703 and later: "CMV FAIL L->C: Cloud v2 does not run chief").
@@ -602,7 +604,7 @@ def main() -> int:
         print(f"CMV sign-in: {note} after {receipt['signed_in']['ms']} ms")
         t0 = time.monotonic()
         try:
-            sid = start_chat(cli, env, args.folder, out, receipt, args.harness)
+            sid = start_chat(cli, env, args.folder, out, receipt, args.harness, opening_prompt=args.local_only)
         except NoChat as none:
             answered, health = app_health(cli, env, out)
             receipt["app_health"] = health
@@ -653,6 +655,17 @@ def main() -> int:
         receipt["local_only"] = True
         print("CMV PASS local-only: the chat started on the copy and reads local (no move was asked)")
         return finish(receipt, out, 0)
+    # Run the opening prompt on the chat we found or created. The bridge refuses to move a running turn.
+    opened = turn(cli, env, sid, "local", out, "ready")
+    receipt["opening_turn"] = opened
+    if not opened["ok"]:
+        if reason := rig_move_reason({}, opened["why"]):
+            receipt["rig"] = reason
+            print(f"CMV FAIL rig: {reason}")
+            return finish(receipt, out, 3)
+        print(f"CMV FAIL opening turn: {opened['why']}")
+        return finish(receipt, out, 1)
+    print(f"CMV PASS opening turn on L: replied in {opened['reply_ms']} ms")
     failed, paused = False, False
     for n, (frm, to) in enumerate(DIRECTIONS, 1):
         step = move(cli, env, sid, frm, to, out, n)
