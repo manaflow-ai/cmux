@@ -22,6 +22,8 @@ Then: "For the swift bit why can't we simply apply after switching the build?" S
           the build that ran before live mode).
   status  one line: which build runs, since when, the patches, what waits for the stop build.
   patch   compile edited Swift files against the running live code build (scripts/live-code/patch.py).
+  reload-patch (scripts/reload.sh, before building) patch a running tagged DEV live build when
+          every change since its build patches in: the reload is the patch. Exit 3: build.
   adopt   (scripts/reload.sh, after a tagged DEV launch) the DEV build is already the live code build:
           record it as the tag's live build and start the watcher. No build, no restart.
 
@@ -616,9 +618,8 @@ def file_events(folder):
 
 
 def changed_sources(built, now_sources):
-    """Files that differ from what the live build compiled: (patchable, waiting). Only an existing
-    CmuxNextApp file patches in; a file of another module, a new file or a deleted one waits for
-    the optimized build that stop restarts into."""
+    """Classify edits to existing CmuxNext module files as patchable. Other modules, additions,
+    and deletions wait for the optimized build that stop restarts into."""
     patchable, waiting = [], []
     for rel in sorted(set(built) | set(now_sources)):
         was, is_ = built.get(rel), now_sources.get(rel)
@@ -762,7 +763,7 @@ def apply_edits(tree, entry, files, folder=None):
             "seconds": time.monotonic() - began}
 
 
-PATCH_LINE = re.compile(r"patch\.py: (\S+\.dylib) (.*)")
+PATCH_LINE = re.compile(r"^patch\.py: (.+?\.dylib) (.*)$", re.MULTILINE)
 APPLIED_LINE = re.compile(r"applied (\S+) .*?load_ms=(\d+) at=([\d.]+)")
 
 
@@ -856,10 +857,41 @@ def edit_to_see(seconds):
         pass
 
 
+def wait_patch_receipt(log, offset, output, timeout=10.0):
+    """A published dylib can still be refused by the running app. Wait for its own receipt."""
+    found = PATCH_LINE.search(output)
+    if not found:
+        return "patch compiler gave no dylib name"
+    name = os.path.basename(found.group(1))
+    stem = name[:-len(".dylib")]
+    refused = re.compile(r"(?<![\w.-])" + re.escape(stem) + r"(?:\.dylib)? refused:")
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            with open(log, "rb") as f:
+                f.seek(offset if os.fstat(f.fileno()).st_size >= offset else 0)
+                text = f.read().decode(errors="replace")
+        except OSError:
+            text = ""
+        for line in text.splitlines():
+            if refused.search(line):
+                return line[-300:]
+            if any(patch in (name, stem) for patch, _, _ in APPLIED_LINE.findall(line)):
+                return None
+        if time.monotonic() >= deadline:
+            return f"no app receipt for {name} within {timeout:g} s"
+        time.sleep(0.05)
+
+
 def snapshot(args):
     """What a DEV live build compiles (scripts/reload.sh writes it before xcodebuild runs): a file that
     differs from it later patches in."""
     save_sources(Path(args.out), swift_sources(args.tree))
+    # Every other input of the build: its commit, and whether nothing but CmuxNext Swift differed from it, so a
+    # later reload knows a Swift-only edit since needs no build (reload_patch).
+    head = git(args.tree, "rev-parse", "HEAD")
+    inputs = {"commit": head, "clean": bool(head) and only_app_swift_changed(args.tree, head)}
+    Path(args.out).with_name("inputs.next.json").write_text(json.dumps(inputs) + "\n")
     return 0
 
 
@@ -915,6 +947,73 @@ def adopt(args):
     return 0
 
 
+def reload_patch(args):
+    """scripts/reload.sh of a tag whose DEV live code build runs: patch the edits in instead of building.
+
+    Leo (2026-12-08): "what even causes us to need to rebuild the whole app JUST for swift/its ui anyways.
+    shouldn't there be ways to just... not?" A tagged Debug build is the live code build, yet a second
+    `reload.sh --tag T` after a one-file edit rebuilt and relaunched the app (95 s warm). When that app runs
+    live, every Swift file that differs from what it compiled patches in (an existing file of a CmuxNext
+    module), and nothing else changed since its build (git: only CmuxNext Swift differs from its commit, no
+    untracked file), the reload is the patch: exit 0. Anything else (a new, deleted or other-module file, a
+    non-Swift change, a refused patch such as a layout change, no live app) exits 3 and reload.sh builds."""
+    tag = args.tag or ""
+    root = cache_root(slug(tag))
+    began = time.monotonic()
+
+    def build(reason):
+        print(f"live patch: {reason}: building tag {tag}", file=sys.stderr, flush=True)
+        return 3
+
+    state = read_state(root)
+    if state.get("mode") != "live" or state.get("kind") != "dev":
+        return build("no live code build of this tag runs")
+    path = tagged_socket(slug(tag))
+    try:
+        ident = identify(path)
+        if binary_id(ident["app_bundle_path"]) != state.get("binary") or not ident.get("pid"):
+            return build("cannot identify the running tag's live code process")
+    except (OSError, ValueError, Refused) as refusal:
+        return build(str(refusal))
+    tree = Path(args.tree).resolve()
+    if Path(state.get("tree") or "").resolve() != tree:
+        return build(f"the running build is of {state.get('tree')}")
+    entry = Path(state.get("entry") or "")
+    inputs = read_json(entry / "inputs.json")
+    if not inputs.get("clean") or not inputs.get("commit"):
+        return build("its build had uncommitted changes besides CmuxNext Swift")
+    if not only_app_swift_changed(tree, inputs["commit"]):
+        return build("something besides CmuxNext Swift changed since its build")
+    patchable, waiting = changed_sources(load_sources(entry / "sources.json"), swift_sources(tree))
+    if waiting:
+        return build(f"{len(waiting)} file(s) cannot patch in (new, deleted or another module): {', '.join(waiting[:3])}")
+    if not patchable:
+        return build("no Swift changed since its build")
+    folder = state_folder(state)
+    log = folder / "live-code.log"
+    try:
+        offset = log.stat().st_size
+    except OSError:
+        offset = 0
+    applied = apply_edits(tree, entry, patchable, folder)
+    if applied["exit"]:
+        tail = applied["output"].splitlines()[-1:] or [""]
+        return build(f"the patch did not compile (exit {applied['exit']}: {tail[0]})")
+    reason = wait_patch_receipt(log, offset, applied["output"])
+    if reason:
+        return build(reason)
+    try:
+        current = identify(path)
+        if (current.get("pid") != ident["pid"] or binary_id(current["app_bundle_path"]) != state["binary"]
+                or read_state(root).get("binary") != state["binary"]):
+            return build("the live app changed while applying the patch")
+    except (OSError, ValueError, Refused) as refusal:
+        return build(str(refusal))
+    print(f"live patch: {len(patchable)} file(s) patched into the running cmux DEV {tag} in "
+          f"{time.monotonic() - began:.1f} s, no build (--raw or CMUX_RELOAD_PATCH=0 builds)", flush=True)
+    return 0
+
+
 def start(args):
     path = socket_path(args)
     ident = identify(path)
@@ -955,15 +1054,19 @@ def reusable_build(root, tree):
 
 def only_app_swift_changed(tree, commit):
     """Whether every tracked file that differs from `commit` (committed since or edited) is a
-    CmuxNextApp Swift file, and no untracked file is there. False when git cannot tell."""
-    diff = subprocess.run(["git", "-C", str(tree), "diff", "--name-only", commit, "--"],
-                          capture_output=True, text=True)
-    untracked = subprocess.run(["git", "-C", str(tree), "ls-files", "--others", "--exclude-standard"],
-                               capture_output=True, text=True)
-    if diff.returncode != 0 or untracked.returncode != 0:
+    CmuxNextApp Swift file, and no untracked file can be a build input. False when git cannot tell.
+    An untracked file is a possible input when it sits at the top level or inside a top-level
+    directory `commit` tracks (a new webviews/src/x.ts, a new package); one in a directory git has
+    never tracked (a measure's rpp-out/, a scratch dir) feeds no target and leaves the build reusable."""
+    diff = subprocess.run(["git", "-C", str(tree), "diff", "--name-only", commit, "--"], capture_output=True, text=True)
+    untracked = subprocess.run(["git", "-C", str(tree), "ls-files", "--others", "--exclude-standard"], capture_output=True, text=True)
+    dirs = subprocess.run(["git", "-C", str(tree), "ls-tree", "-d", "--name-only", commit], capture_output=True, text=True)
+    if diff.returncode != 0 or untracked.returncode != 0 or dirs.returncode != 0:
         return False
+    tracked_dirs = set(dirs.stdout.splitlines())
+    inputs = [f for f in untracked.stdout.splitlines() if f and ("/" not in f or f.split("/", 1)[0] in tracked_dirs)]
     changed = [f for f in diff.stdout.splitlines() if f]
-    return not untracked.stdout.strip() and all(in_patched_module(f) and f.endswith(".swift") for f in changed)
+    return not inputs and all(in_patched_module(f) and f.endswith(".swift") for f in changed)
 
 
 def start_locked(args, path, ident, tag, root):
@@ -1098,6 +1201,11 @@ def stop_locked(args, path, ident, tag, root):
     return {**off, **result, "setting": setting, "into": what, "optimized": built}
 
 
+def watch_generation(state):
+    """Inputs held by one watcher; a replacement adoption must rebuild all of them."""
+    return tuple(state.get(key) for key in ("binary", "tree", "entry", "folder", "since"))
+
+
 def watch(args):
     """While live mode is on: patch each saved CmuxNextApp file in, and once saves go quiet for
     QUIET_S, make the optimized build of the edited checkout so stop is only a restart. Stop
@@ -1113,13 +1221,26 @@ def watch(args):
     except (OSError, ValueError):
         pass
     pid_file.write_text(f"{os.getpid()}\n")
-    state = read_state(root)
+    started = time.monotonic()
+    while time.monotonic() - started < WATCH_MAX_S:
+        try:
+            with SwapLock(root):
+                state = read_state(root)
+                tree = Path(state.get("tree") or args.tree)
+                seen = load_sources(root / "watch-baseline.json") or swift_sources(tree)
+            break
+        except Refused:
+            # A start/adopt publishes state and baseline under this lock. Stay alive until
+            # both belong to the same adoption; its detached child may yield to our PID.
+            time.sleep(POLL_S)
+    else:
+        pid_file.unlink(missing_ok=True)
+        return 0
+    generation = watch_generation(state)
     tree, entry = Path(state.get("tree") or args.tree), Path(state.get("entry") or "")
-    seen = load_sources(root / "watch-baseline.json") or swift_sources(tree)
     # Files whose last patch did not compile: they wait for the stop build until a save compiles.
     refused = {f for f in state.get("waiting") or [] if in_patched_module(f)}
     built_tree, last_save = None, time.monotonic()
-    started = time.monotonic()
     folder = state_folder(state)
     folder.mkdir(parents=True, exist_ok=True)
     # The build's command, read from its log once now, so the first save goes straight to the compile.
@@ -1134,10 +1255,21 @@ def watch(args):
         if heard is None:
             heard, paths = events.wait(pending.wait_s())
         pending.settle()
-        state = read_state(root)
+        try:
+            with SwapLock(root):
+                state = read_state(root)
+        except Refused:
+            time.sleep(POLL_S)
+            continue  # retain the event until adoption finishes
         app = state.get("app")
         if state.get("mode") != "live" or not app or not Path(app).exists() or binary_id(app) != state.get("binary"):
             break
+        if watch_generation(state) != generation:
+            # adopt's new child may already have yielded to this PID. Keep that PID, but replace
+            # its event stream, compile inputs, source baseline and pending receipts together.
+            # exec also releases the old native FSEvents callbacks before a new stream starts.
+            os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve()), "watch",
+                                     "--tag", tag, "--tree", str(state.get("tree") or args.tree)])
         if heard is not None:
             now_sources = swift_sources(tree, seen) if paths is None else rescanned(tree, seen, paths)
             patchable, waiting = changed_sources(seen, now_sources)
@@ -1308,7 +1440,7 @@ def detach(argv, root, quiet=False):
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("verb", choices=["start", "stop", "status", "patch", "watch", "adopt", "snapshot", "merge-log"])
+    parser.add_argument("verb", choices=["start", "stop", "status", "patch", "watch", "adopt", "snapshot", "merge-log", "reload-patch"])
     parser.add_argument("files", nargs="*")
     parser.add_argument("--tag")
     parser.add_argument("--socket")
@@ -1330,6 +1462,8 @@ def main(argv=None):
     try:
         if args.verb == "adopt":
             return adopt(args)
+        if args.verb == "reload-patch":
+            return reload_patch(args)
         if args.verb == "snapshot":
             return snapshot(args)
         if args.verb == "merge-log":
