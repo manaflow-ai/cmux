@@ -614,6 +614,13 @@ export class TurnRenderCache {
     return this.l1.size;
   }
 
+  /// Drops the in-memory entries only (`l1`): the disk copy, pending writes and in-flight reads stay, so a page that comes back re-reads what it shows.
+  clearL1(): void {
+    this.l1.clear();
+    this.l1Bytes = 0;
+    this.drops += 1;
+  }
+
   clearMemory(): void {
     this.l1.clear();
     this.l1Bytes = 0;

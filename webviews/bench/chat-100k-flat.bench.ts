@@ -1588,7 +1588,14 @@ try {
           try {
             const usage = (await cdp.send("Runtime.getHeapUsage")) as { usedSize: number };
             const dom = (await cdp.send("Memory.getDOMCounters")) as { nodes: number; documents: number };
-            perPage.push(`${index}:${(usage.usedSize / 1048576).toFixed(0)}MB/${dom.nodes}n`);
+            // getDOMCounters is renderer-wide (every page here shares one process); the document's own element count is per page.
+            const attached = (await cdp.send("Runtime.evaluate", {
+              expression: "document.getElementsByTagName('*').length",
+              returnByValue: true,
+            })) as { result: { value: number } };
+            perPage.push(
+              `${index}:${(usage.usedSize / 1048576).toFixed(0)}MB/${attached.result.value}el(proc ${dom.nodes}n/${dom.documents}d)`,
+            );
           } catch {
             perPage.push(`${index}:gone`);
           }

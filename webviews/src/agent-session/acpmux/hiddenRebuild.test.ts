@@ -304,3 +304,28 @@ test("a host without the sight op leaves the page to its own visibility; a faile
   }
   expect(said.filter((line) => line.startsWith("cmux.hiddenRebuildHeld sight"))).toHaveLength(1);
 });
+
+test("a page that stayed hidden frees its memory caches once, and again after it was shown", async () => {
+  const { view, hide } = page();
+  const clock = manual();
+  let trims = 0;
+  const stop = installHiddenRebuild(view.document, {
+    grownFrames: 1_000_000,
+    hiddenMs: 5,
+    recheckMs: 5,
+    reload: () => undefined,
+    timers: clock.timers,
+    trim: () => trims++,
+  });
+  hide(true);
+  await clock.run();
+  await clock.run();
+  expect(trims).toBe(1);
+  hide(false);
+  await clock.run();
+  expect(trims).toBe(1);
+  hide(true);
+  await clock.run();
+  expect(trims).toBe(2);
+  stop();
+});

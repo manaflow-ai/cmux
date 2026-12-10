@@ -26,6 +26,7 @@ import { pageDrawn } from "../../pages/shared/drawnAway";
 import { isPageError, type PageClient } from "../../pages/shared/pageClient";
 import { prepareSwap } from "../../pages/shared/swapHandoff";
 import { pageReleaseHold } from "../../pages/shared/webSwap";
+import { turnRenderCache } from "./conversation/turnRenderCache";
 import { pageHostClient } from "./pageHostClient";
 
 /** Wire frames since the document started past which a page counts as grown (a 100k-row chat grown live takes
@@ -73,6 +74,9 @@ export interface HiddenRebuildOptions {
    * the host does not know the op (an older app: the page goes by its own visibility, as before). A
    * rejection keeps the page. Default: `cmux.page.sight` on the page host client. */
   askHost?: () => Promise<boolean | null>;
+  /** Frees the page's memory caches once it stayed hidden (tests count calls). Default: the render cache's L1
+   * (the disk copy and the rows themselves stay; a shown page re-reads what it needs). */
+  trim?: () => void;
 }
 
 /** Host answers that mean "no such op here": the app's router (`cmux.protocol.unknown_op`) and the browser and dev
@@ -141,10 +145,18 @@ export function installHiddenRebuild(doc: Document = document, options: HiddenRe
     if (timer !== undefined) timers.clear(timer);
     timer = undefined;
   };
+  const trim = options.trim ?? (() => turnRenderCache.clearL1());
+  // Once per hidden spell: a page hidden for good (a parked chat) kept its markdown and row-height L1 (~4 MB at 32k
+  // rows, chat-100k-flat grown x2) with nobody reading it.
+  let trimmed = false;
   const look = () => {
     timer = undefined;
     const block = rebuildBlock(doc, grownFrames, minGapMs, now());
     if (block === "shown") return;
+    if (!trimmed) {
+      trimmed = true;
+      trim();
+    }
     // "small" too: chat-100k-flat grown x5 hid 4 pages of ~200k records each and read neither a rebuild nor a hold.
     if (block && block !== held) {
       held = block;
@@ -186,6 +198,7 @@ export function installHiddenRebuild(doc: Document = document, options: HiddenRe
   };
   const changed = () => {
     epoch++;
+    trimmed = false;
     clear();
     if (!pageDrawn(doc)) timer = timers.set(look, hiddenMs);
   };
