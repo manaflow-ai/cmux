@@ -63,7 +63,7 @@ jobs:
     with:
       name: ios-internal-nightly
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # The plain cmux record's twin (com.cmux.app, the AppStore configuration, internal TestFlight testers only):
   # every INTERNAL build, however it started (the trigger's plan, a person's or an agent's dispatch, iPhone
