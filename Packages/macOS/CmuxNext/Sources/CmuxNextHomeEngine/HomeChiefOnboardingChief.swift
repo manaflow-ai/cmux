@@ -159,10 +159,20 @@ public final class HomeChiefOnboardingChief {
     /// Shows the brain's last answer under the person's picks.
     func show() {
         var next = Self.engine(shown, picked: picked, catalog: catalog)
-        next.setups = setups
+        next.setups = Self.setups(setups, running: shown.map { $0.harness ?? $0.effective?.harness ?? ChiefBackend.claude.id })
         next.activity = activity
         next.ways = ways
         engine = next
+    }
+
+    /// `read` with the Claude card ready while the Chief runs on a Claude route of its own (`claude-sr2`, `claude-cr`):
+    /// the route brings its own sign-in, so the card neither asks to set up Claude Code nor holds Continue.
+    static func setups(_ read: [String: HomeChiefOnboardingEngine.Setup], running: String?) -> [String: HomeChiefOnboardingEngine.Setup] {
+        let claude = ChiefBackend.claude.id
+        guard let running, running != claude, HomeChiefOnboardingEngine.card(for: running) == claude else { return read }
+        var setups = read
+        setups[claude] = .init(state: .ready, ways: read[claude]?.ways ?? [])
+        return setups
     }
 
     /// The card's engine for `snapshot` under `picked` (nil snapshot: nothing read yet).

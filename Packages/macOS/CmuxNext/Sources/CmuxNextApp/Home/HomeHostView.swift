@@ -398,12 +398,12 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
             self?.card.close()
             try? services?.settingsWindow.show(section: nil, focus: true, route: "#/settings/chief")
         }
-        // Settings > Chief's Backend menu: this Mac's acpmux harnesses, only the ones Settings > Models
-        // has a signed-in connection for, and Connect other models… opening Settings > Models.
+        // Settings > Chief's Backend menu: this Mac's set-up acpmux harnesses (a signed-in connection, or a healthy install
+        // such as `claude-sr2`, which has no connection), and Connect other models… opening Settings > Models.
         settingsView.useHarnesses(services.agentHarnesses)
         settingsView.setUpHarnesses = { [weak services] in
-            guard let connections = try? await services?.agentHarnesses.connections() else { return nil }
-            return HomeChiefBackendList.setUp(models: ["personal": ["connections": .array(SettingsModels.pageConnections(connections))]], harnesses: nil)
+            guard let harnesses = services?.agentHarnesses, let connections = try? await harnesses.connections() else { return nil }
+            return HomeChiefBackendList.setUp(models: ["personal": ["connections": .array(SettingsModels.pageConnections(connections))]], harnesses: ["harnesses": .array((try? await harnesses.health()) ?? [])])
         }
         settingsView.onConnectModels = { [weak self, weak services] in
             self?.card.close()
