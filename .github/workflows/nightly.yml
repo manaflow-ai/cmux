@@ -201,6 +201,7 @@ jobs:
   runner-preflight:
     permissions:
       issues: write # a failure opens or updates the nightly's failure incident (notify() in the script)
+      contents: read # the preflight read's contents API fallback (tests/test_ci_contents_api_reads_have_contents_scope.py)
     outputs:
       vm_host: ${{ steps.census.outputs.vm_host }}
       vm_route: ${{ steps.census.outputs.vm_route }}
@@ -320,11 +321,23 @@ jobs:
             exit 0
           fi
           [ -n "${CI_INFRA_TOKEN:-}" ] || fail "no CI_INFRA_READ_TOKEN for trusted CI scripts"
+          # The Mac token step puts github.token on every github.com fetch through GIT_CONFIG_COUNT, which git reads
+          # after -c: its empty value drops our header and cmux-infra answers "repository not found". Our header alone.
+          export GIT_CONFIG_COUNT=0
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CI_INFRA_TOKEN" | base64 | tr -d '\n')"
           url=https://github.com/manaflow-ai/cmux-infra.git
           sha=$ref
           if [ "$ref" = refs/heads/ci-stable ]; then
-            sha=$(git -c "http.extraheader=$auth" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 ls-remote "$url" "$ref" | cut -f1)
+            # Three tries, 5 s apart: one proxy reset killed nightly-next preflight (run 48300974528).
+            for try in 1 2 3; do
+              sha=$(git -c "http.extraheader=$auth" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30 ls-remote "$url" "$ref" 2> "$work/lsr.err" | cut -f1) || sha=
+              [ ! -s "$work/lsr.err" ] || cat "$work/lsr.err" >&2
+              if grep -qi 'not found' "$work/lsr.err"; then
+                echo "::error::cmux-infra answered not found: the token cmux-infra saw is the job's own token or lacks repo access, not CI_INFRA_READ_TOKEN"
+              fi
+              [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && break
+              [ "$try" = 3 ] || sleep 5
+            done
             [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "could not resolve cmux-infra $ref"
           fi
           # Never trust preexisting bytes on a shared runner, including a previous step's runner temp.
@@ -1104,12 +1117,14 @@ jobs:
       - &nightly-source-download
         name: Download the build source
         id: nightly-source-get
-        if: env.PREPARE_REUSED != 'true'
+        # The name is the one the upload used, passed as source_artifact: empty when no pack was uploaded
+        # (already published, one-job nightly, a failed pack), so no job asks for one that is not there.
+        if: env.PREPARE_REUSED != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.source_artifact != ''
         continue-on-error: true
         timeout-minutes: 5
         uses: &a-download actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
-          name: nightly-source-${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
+          name: ${{ needs.resolve-nightly-cmux-tui-client.outputs.source_artifact }}
           path: ${{ runner.temp }}/nightly-source
       - &nightly-source-unpack
         name: Check out the build source from this run's pack
@@ -1663,6 +1678,7 @@ jobs:
           WORKFLOW_SHA: ${{ github.sha }}
           FETCH_TOKEN: ${{ github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
+      - *ci-infra-scripts
 
       - &x10
         name: Select Xcode
@@ -2133,13 +2149,25 @@ jobs:
           products="build-universal/Build/Products/Release"
           ./scripts/strip-release-bundle.sh "$products/cmux.app"
 
+      # Why: docs/ci/nightly-workflow-notes/2026-12-09-tree-request-fresh-dispatch-token.md
+      - &x46-mint
+        name: Mint the tree request's dispatch token
+        id: tree-dispatch-token
+        if: vars.CMUX_BOT_APP_ID != '' && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && !env.LEFT_SLOT
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: *a-app-token
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-actions: write
       - &x46
         name: Bundle the cmux-tui client
         id: install_client
         if: inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true' && !env.LEFT_SLOT
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          GH_TOKEN_SPARES: ${{ steps.tree-dispatch-token.outputs.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           CMUX_TUI_CLIENT_COMMIT: ${{ needs.resolve-nightly-cmux-tui-client.outputs.commit }}
           CMUX_TUI_CLIENT_KEY: ${{ needs.resolve-nightly-cmux-tui-client.outputs.key }}
           CMUX_TUI_CLIENT_CACHE: ${{ runner.temp }}/cmux-tui-client
@@ -2450,6 +2478,7 @@ jobs:
       tree_fallback: ${{ steps.pending.outputs.fallback }}
       tree_from: ${{ steps.resolve.outputs.tree_from }}
       build_sha: ${{ steps.build.outputs.build_sha }}
+      source_artifact: ${{ steps.source-upload.outcome == 'success' && steps.source-name.outputs.name || '' }}
       build_short_sha: ${{ steps.build.outputs.build_short_sha }}
       tip_sha: ${{ needs.decide.outputs.head_sha }}
       behind: ${{ steps.build.outputs.behind }}
@@ -2591,13 +2620,18 @@ jobs:
         continue-on-error: true
         timeout-minutes: 5
         run: bash scripts/ci/nightly-source.sh pack "${{ steps.build.outputs.build_sha }}" "$RUNNER_TEMP/nightly-source"
+      - name: Name the build source pack
+        id: source-name
+        if: steps.source-pack.outcome == 'success'
+        run: echo "name=nightly-source-${{ steps.build.outputs.build_sha }}" >> "$GITHUB_OUTPUT"
       - name: Upload the build source
+        id: source-upload
         if: steps.source-pack.outcome == 'success'
         continue-on-error: true
         timeout-minutes: 5
         uses: *a-upload
         with:
-          name: nightly-source-${{ steps.build.outputs.build_sha }}
+          name: ${{ steps.source-name.outputs.name }}
           path: ${{ runner.temp }}/nightly-source
           if-no-files-found: error
           overwrite: true
@@ -4928,6 +4962,7 @@ jobs:
             .node-version
             .node-version-22
           sparse-checkout-cone-mode: false
+      - *ci-infra-scripts
       - name: Verify the image toolchains against this repo pins
         run: bash .publish-tooling/scripts/ci/nightly-steps/toolchain-verify.sh .publish-tooling
       - name: Check this macOS on this host
@@ -6140,6 +6175,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: scripts
+      - *ci-infra-scripts
       - *wait-through-github-api-rate-l-2
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-deltas-select-xcode.md
       - name: Select Xcode
@@ -6885,6 +6921,7 @@ jobs:
           FETCH_TOKEN: ${{ steps.warm-fetch-token.outputs.token || github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
       # Why: docs/ci/nightly-workflow-notes/2026-11-27-nightly-next-one-3.md
+      - *ci-infra-scripts
       - name: Leave the push slot to a newer nightly-next push
         id: one-leave
         if: github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || inputs.nightly_next_loop_retry != '')
@@ -7046,6 +7083,7 @@ jobs:
       - *x40
       - *x44
       - *x45
+      - *x46-mint
       - *x46
       - *x47
       - *x51
@@ -7511,6 +7549,7 @@ jobs:
       - *clear-stale-git-locks-self-hos-2
       - *github-token-for-git
       - *checkout-publication-tooling-a
+      - *ci-infra-scripts
       - name: Checkout build ref (compile guest)
         if: *warm-checkout-if
         timeout-minutes: 15
@@ -7520,6 +7559,7 @@ jobs:
           WORKFLOW_SHA: ${{ github.sha }}
           FETCH_TOKEN: ${{ github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
+      - *ci-infra-scripts
       - name: Skip when nightly-next-one compiles this run itself
         env:
           GH_TOKEN: ${{ github.token }}
@@ -7587,6 +7627,7 @@ jobs:
       - *x40
       - *x44
       - *x45
+      - *x46-mint
       - *x46
       - name: Pack the prebuilt app
         if: ${{ !env.LEFT_SLOT }}
@@ -7712,6 +7753,7 @@ jobs:
           FETCH_TOKEN: ${{ github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
       # The claim like nightly-next-one: glaeda gives the hedge the whole mini before any build step.
+      - *ci-infra-scripts
       - *claim-publication-mac
       - *one-paths
       - *x10
@@ -8685,46 +8727,82 @@ jobs:
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-publish-nightly-reel-1.md
     permissions:
       contents: write
+    env:
+      NIGHTLY_BUILD: ${{ needs.published-build.outputs.daemon_build }}
     steps:
       - *github-token-for-git
       - *bring-mirror-checkout-action
-      # A .git that borrows the mirror's history: the older-tree step below runs git on this tree.
-      - name: Checkout the scripts and the media action at the build commit (host git mirror)
+      - name: Checkout the scripts and the media action at the workflow commit (host git mirror)
         id: mirror-1
         if: steps.mirror-action.outputs.ready == 'true'
         continue-on-error: true
         timeout-minutes: 3
         uses: ./.github/actions/mirror-checkout
         with:
-          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
+          ref: ${{ github.sha }}
           sparse: |
             scripts
             .github/actions/pr-media-publish
-          keep-git: true
       - *ci-infra-scripts
-      - name: Checkout the scripts and the media action at the build commit
+      - name: Checkout the scripts and the media action at the workflow commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
         with:
-          ref: ${{ needs.published-build.outputs.resolve_build_sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: |
             scripts
             .github/actions/pr-media-publish
       - *ci-infra-scripts
-      - *wait-through-github-api-rate-l
-
       - *download-artifact-step
-      - *older-tree-step-scripts-plain
+      - name: Enable GitHub API retries for reel publication
+        run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 90
+      - name: Mint a read token for clip discovery
+        id: reel-read-token
+        if: vars.CMUX_BOT_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: *a-app-token
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-contents: read
+      - name: Find the PRs with clips
+        id: clips
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          GH_TOKEN: ${{ steps.reel-read-token.outputs.token || github.token }}
+          GH_BUDGET_WAIT_MAX_SECONDS: "0"
+        run: |
+          # Only skip publication after reading the signed notes and a complete clip listing.
+          # If the quick lookup fails, the existing publisher can retry discovery.
+          set -euo pipefail
+          counts=$(python3 scripts/cmux-next/media/reel.py --build "$NIGHTLY_BUILD" \
+            --notes "notes/$NIGHTLY_BUILD.json" --clip-count)
+          python3 - "$counts" <<'PY'
+          import json
+          import os
+          import sys
+
+          report = json.loads(sys.argv[1])
+          count = report["with_clips"]
+          line = f"{report['pull_requests']} pull requests, {count} with clips"
+          print(line)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"found={str(bool(count)).lower()}", file=output)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              print(line, file=summary)
+          PY
       - name: Install ffmpeg
+        if: steps.clips.outputs.found != 'false'
         timeout-minutes: 10
         env:
           DEBIAN_FRONTEND: noninteractive
         run: bash -e scripts/ci/nightly-steps/reel-install-ffmpeg.sh
       - name: Build and publish the reel
+        if: steps.clips.outputs.found != 'false'
         uses: ./.github/actions/pr-media-publish
-        env:
-          NIGHTLY_BUILD: ${{ needs.published-build.outputs.daemon_build }}
         with:
           private-terms: ${{ secrets.PR_MEDIA_PRIVATE_TERMS }}
           agent-authors: ${{ vars.PR_MEDIA_AGENT_AUTHORS }}
@@ -8734,6 +8812,9 @@ jobs:
             # The notes this run signed and published, checked against the content key.
             python3 scripts/cmux-next/media/reel.py --build "$NIGHTLY_BUILD" --notes "notes/$NIGHTLY_BUILD.json" \
               --out "$RUNNER_TEMP/reel" --publish | tee "$RUNNER_TEMP/reel.log"
+      - name: Summarize the reel
+        if: steps.clips.outputs.found != 'false'
+        run: |
             # The page the reel lists its clips on: raw.githubusercontent.com shows
             # index.html as text, so the summary carries the list itself.
             python3 - "$RUNNER_TEMP/reel/reel.json" "$RUNNER_TEMP/reel.log" >> "$GITHUB_STEP_SUMMARY" <<'PY'
