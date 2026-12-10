@@ -239,9 +239,14 @@ impl Phone {
         }
     }
 
-    fn kind(event: &Event) -> ProgressiveEvent {
+    /// `in_range`: what Swift says of the row's place. Here: an add or a move to a place among
+    /// the rows held is in range, and so is anything else one time in four (the phone's idea of
+    /// the range is only roughly the Mac's: the rule must hold whatever it says).
+    fn kind(event: &Event, held: usize, coin: bool) -> ProgressiveEvent {
         match &event.change {
-            Change::Added { .. } | Change::Moved { .. } | Change::Renamed { .. } => ProgressiveEvent::Whole,
+            Change::Added { at, .. } => ProgressiveEvent::Whole { in_range: *at <= held || coin },
+            Change::Moved { to, .. } => ProgressiveEvent::Whole { in_range: *to <= held || coin },
+            Change::Renamed { .. } => ProgressiveEvent::Whole { in_range: coin },
             Change::Closed => ProgressiveEvent::Closed,
             Change::TabAdded(_) | Change::TabClosed(_) => ProgressiveEvent::Nested,
         }
@@ -269,13 +274,13 @@ impl Phone {
         Ok(())
     }
 
-    fn event(&mut self, event: Event) -> Result<(), String> {
+    fn event(&mut self, event: Event, coin: bool) -> Result<(), String> {
         if event.revision.is_some_and(|revision| revision <= self.snapshot_revision) {
             return Ok(());
         }
         let token = self.next_token;
         self.next_token += 1;
-        let verdict = self.rule.event(event.workspace, Self::kind(&event), token);
+        let verdict = self.rule.event(event.workspace, Self::kind(&event, self.rows.len(), coin), token);
         for freed in &verdict.freed {
             self.kept.remove(freed).ok_or("freed a token that was not kept")?;
         }
@@ -305,14 +310,49 @@ impl Phone {
             if self.rows.contains_key(&row.id) {
                 return Err(format!("row {} taken twice", row.id));
             }
-            self.rows.insert(row.id, row.clone());
-            for token in answer.replay {
-                let kept = self.kept.remove(&token).ok_or("replay token not kept")?;
-                Self::apply(&mut self.rows, &kept)?;
-            }
+            self.take(row.id, Some(row), answer)?;
         }
         self.delivered.extend(ids);
         Ok(())
+    }
+
+    /// Takes a row: the page's (or none, for a promoted one), replaced by its base, then the replays.
+    fn take(&mut self, id: u64, page: Option<&Row>, answer: ProgressivePageRow) -> Result<(), String> {
+        let mut taken = page.cloned();
+        if let Some(base) = answer.base {
+            let kept = self.kept.remove(&base).ok_or("base token not kept")?;
+            match kept.change {
+                Change::Added { row, .. } | Change::Moved { row, .. } | Change::Renamed { row } => {
+                    taken = Some(row)
+                }
+                _ => return Err("base is not a whole row".into()),
+            }
+        }
+        self.rows.insert(id, taken.ok_or("a row taken with neither a page nor a base")?);
+        for token in answer.replay {
+            let kept = self.kept.remove(&token).ok_or("replay token not kept")?;
+            Self::apply(&mut self.rows, &kept)?;
+        }
+        Ok(())
+    }
+
+    /// Brings `count` of the rows kept as a base into the list (their place came into range);
+    /// all of them when `count` is None. The ids promoted.
+    fn promote(&mut self, count: Option<usize>) -> Result<Vec<u64>, String> {
+        let mut ids = self.rule.bases();
+        if let Some(count) = count {
+            ids.truncate(count);
+        }
+        let mut promoted = Vec::new();
+        for answer in self.rule.promote(ids) {
+            if !answer.take {
+                return Err(format!("a base of {} was listed but not promoted", answer.workspace));
+            }
+            let id = answer.workspace;
+            self.take(id, None, answer)?;
+            promoted.push(id);
+        }
+        Ok(promoted)
     }
 }
 
@@ -415,8 +455,14 @@ impl Run {
         self.oracle.apply(&event);
         self.before_snapshot = self.before_snapshot.saturating_sub(1);
         let touched = event.workspace;
-        self.phone.event(event)?;
+        let coin = self.rng.chance(25);
+        self.phone.event(event, coin)?;
         self.check_row(touched)?;
+        if self.rng.chance(3) {
+            for id in self.phone.promote(Some(2))? {
+                self.check_row(id)?;
+            }
+        }
         self.check(false)?;
         Ok(true)
     }
@@ -472,8 +518,16 @@ impl Run {
             if !self.limits && !tainted.is_empty() {
                 return Err(format!("{} rows tainted under the default bounds", tainted.len()));
             }
+            // Under tight bounds a tainted row can be whole again as a base, after its page: it
+            // waits for its promotion (Swift promotes a row whose place is in range).
+            let waiting: BTreeSet<u64> =
+                if self.limits { self.phone.rule.bases().into_iter().collect() } else { BTreeSet::new() };
             for id in &self.phone.delivered {
-                if truth.contains_key(id) && !self.phone.rows.contains_key(id) && !tainted.contains(id) {
+                if truth.contains_key(id)
+                    && !self.phone.rows.contains_key(id)
+                    && !tainted.contains(id)
+                    && !waiting.contains(id)
+                {
                     return Err(format!("row {id} of a delivered page is missing"));
                 }
             }
@@ -608,6 +662,10 @@ impl Run {
         self.drain_events()?;
         while self.deliver_page()? {}
         self.drain_events()?;
+        // Every page is in: every row kept as a base is in range.
+        for id in self.phone.promote(None)? {
+            self.check_row(id)?;
+        }
         self.check_whole()
     }
 }
@@ -693,7 +751,7 @@ fn tight_bounds_taint_rows_and_never_show_a_stale_one() {
 }
 
 fn page_row(workspace: u64, take: bool, replay: &[u64]) -> ProgressivePageRow {
-    ProgressivePageRow { workspace, take, replay: replay.to_vec() }
+    ProgressivePageRow { workspace, take, base: None, replay: replay.to_vec() }
 }
 
 #[test]
@@ -705,7 +763,7 @@ fn a_held_row_applies_and_a_close_tombstones_it() {
     assert!(!rule.holds(1));
     // A page that names it again (a resumed read) does not bring it back, nor does a replayed event.
     assert_eq!(rule.page(vec![1]), vec![page_row(1, false, &[])]);
-    assert_eq!(rule.event(1, ProgressiveEvent::Whole, 12).action, ProgressiveAction::Drop);
+    assert_eq!(rule.event(1, ProgressiveEvent::Whole { in_range: true }, 12).action, ProgressiveAction::Drop);
 }
 
 #[test]
@@ -723,7 +781,7 @@ fn nested_events_for_a_row_not_held_wait_for_its_page() {
 fn a_whole_row_is_held_at_once_and_its_page_row_is_skipped() {
     let rule = ProgressiveList::new();
     assert_eq!(rule.event(5, ProgressiveEvent::Nested, 1).action, ProgressiveAction::Defer);
-    let whole = rule.event(5, ProgressiveEvent::Whole, 2);
+    let whole = rule.event(5, ProgressiveEvent::Whole { in_range: true }, 2);
     assert_eq!((whole.action, whole.freed), (ProgressiveAction::Apply, vec![1]));
     assert!(rule.holds(5));
     assert_eq!(rule.page(vec![5]), vec![page_row(5, false, &[])]);
@@ -742,7 +800,10 @@ fn a_row_closed_before_its_page_never_shows() {
 #[test]
 fn a_row_added_and_closed_before_any_page_leaves_nothing() {
     let rule = ProgressiveList::new();
-    assert_eq!(rule.event(40, ProgressiveEvent::Whole, 1).action, ProgressiveAction::Apply);
+    assert_eq!(
+        rule.event(40, ProgressiveEvent::Whole { in_range: true }, 1).action,
+        ProgressiveAction::Apply
+    );
     assert!(rule.holds(40));
     assert_eq!(rule.event(40, ProgressiveEvent::Closed, 2).action, ProgressiveAction::Apply);
     assert_eq!(rule.stats().held, 0);
@@ -757,6 +818,48 @@ fn a_row_with_too_many_kept_events_is_tainted_until_a_whole_row_comes() {
     assert_eq!((over.action, over.freed), (ProgressiveAction::Drop, vec![1, 2]));
     assert_eq!(rule.tainted(), vec![3]);
     assert_eq!(rule.page(vec![3]), vec![page_row(3, false, &[])]);
-    assert_eq!(rule.event(3, ProgressiveEvent::Whole, 4).action, ProgressiveAction::Apply);
+    assert_eq!(rule.event(3, ProgressiveEvent::Whole { in_range: true }, 4).action, ProgressiveAction::Apply);
     assert!(rule.tainted().is_empty());
+}
+
+#[test]
+fn a_whole_row_out_of_range_waits_as_the_base_of_its_page_row() {
+    let rule = ProgressiveList::new();
+    assert_eq!(rule.event(8, ProgressiveEvent::Nested, 1).action, ProgressiveAction::Defer);
+    let far = rule.event(8, ProgressiveEvent::Whole { in_range: false }, 2);
+    assert_eq!((far.action, far.freed), (ProgressiveAction::Defer, vec![1]));
+    assert_eq!(rule.event(8, ProgressiveEvent::Nested, 3).action, ProgressiveAction::Defer);
+    assert!(!rule.holds(8));
+    assert_eq!(rule.bases(), vec![8]);
+    assert_eq!(
+        rule.page(vec![8]),
+        vec![ProgressivePageRow { workspace: 8, take: true, base: Some(2), replay: vec![3] }]
+    );
+    assert!(rule.bases().is_empty());
+}
+
+#[test]
+fn a_new_row_out_of_range_is_promoted_when_the_pages_reach_its_place() {
+    let rule = ProgressiveList::new();
+    // Added far down: no page of the snapshot will ever bring it.
+    assert_eq!(
+        rule.event(900, ProgressiveEvent::Whole { in_range: false }, 1).action,
+        ProgressiveAction::Defer
+    );
+    assert_eq!(rule.event(900, ProgressiveEvent::Nested, 2).action, ProgressiveAction::Defer);
+    assert_eq!(
+        rule.promote(vec![900, 901]),
+        vec![
+            ProgressivePageRow { workspace: 900, take: true, base: Some(1), replay: vec![2] },
+            ProgressivePageRow { workspace: 901, take: false, base: None, replay: vec![] },
+        ]
+    );
+    assert!(rule.holds(900));
+    // Closed while it waited: nothing to promote.
+    assert_eq!(
+        rule.event(902, ProgressiveEvent::Whole { in_range: false }, 3).action,
+        ProgressiveAction::Defer
+    );
+    assert_eq!(rule.event(902, ProgressiveEvent::Closed, 4).freed, vec![3]);
+    assert_eq!(rule.promote(vec![902]), vec![page_row(902, false, &[])]);
 }
