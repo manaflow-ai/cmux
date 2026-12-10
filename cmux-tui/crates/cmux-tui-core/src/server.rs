@@ -1222,12 +1222,15 @@ enum Command {
     },
     ClearWindowTitle,
     /// `known`, `limit` and `after`: server/list_workspaces_page.rs; `since`:
-    /// server/list_workspaces_delta.rs.
+    /// server/list_workspaces_delta.rs; `snapshot`: server/list_workspaces_snapshot.rs.
     ListWorkspaces {
         known: Option<cmd_workspaces::KnownTree>,
         limit: Option<usize>,
         after: Option<usize>,
         since: Option<list_workspaces_delta::DeltaCursor>,
+        /// `list-workspaces-snapshot-v1` (server/list_workspaces_snapshot.rs): with `limit`,
+        /// `true` takes a snapshot for this page and the later ones, an id names it.
+        snapshot: Option<list_workspaces_snapshot::SnapshotParam>,
     },
     GetFrontendProjection {
         frontend: String,
@@ -3081,15 +3084,10 @@ pub use listen::{
     connect_session_socket, prepare_socket_parent, remove_socket_start_lock, serve, serve_bound,
     serve_paused, socket_start_lock_path, verify_session_socket_directory,
 };
+pub(crate) mod listener_handed;
 mod restoring;
 #[cfg(unix)]
 mod takeover;
-
-/// Whether this daemon handed its listener to a new owner (a warm takeover),
-/// which adopts the terminal hosts next.
-pub(crate) fn listener_handed(mux: &Mux) -> bool {
-    mux.bound_socket_path.get().is_some_and(|path| takeover::handed(path))
-}
 #[cfg(unix)]
 pub use takeover::TakeOver;
 mod terminal_admission;

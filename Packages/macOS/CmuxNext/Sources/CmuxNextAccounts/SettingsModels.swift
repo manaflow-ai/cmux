@@ -279,7 +279,7 @@ public final class SettingsModels {
         let text = { (key: String) -> JSONValue in value[key]?.stringValue.map(JSONValue.string) ?? .null }
         let provider = value["provider"]?.stringValue.flatMap { provider in
             if kind == "endpoint" || kind == "grok-plan" || kind == "copilot-plan" || kind == "kimi-plan" || providers.contains(provider) { return provider }
-            if kind == "native-login", ["gemini", "grok", "cursor"].contains(provider) { return provider }
+            if kind == "native-login", ["gemini", "antigravity", "grok", "cursor"].contains(provider) { return provider }
             return nil
         } ?? (kind == "claude-login" || kind == "claude-token" ? "anthropic" : "openai")
         let servesCloud = value["serves_cloud"]?.boolValue ?? value["servesCloud"]?.boolValue ?? false

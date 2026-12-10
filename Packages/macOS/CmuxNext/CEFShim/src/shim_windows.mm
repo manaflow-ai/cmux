@@ -142,6 +142,17 @@ bool IsWindowCommand(int command_id) {
   }
 }
 
+bool IsPageZoomCommand(int command_id) {
+  switch (command_id) {
+    case 38001:  // IDC_ZOOM_PLUS
+    case 38002:  // IDC_ZOOM_NORMAL
+    case 38003:  // IDC_ZOOM_MINUS
+      return true;
+    default:
+      return false;
+  }
+}
+
 void InstallWindowRequestHandler() {
   ForkApi& api = fork_api();
   if (!api.set_window_request_handler) {

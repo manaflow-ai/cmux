@@ -6,9 +6,9 @@ import AppKit
 import Foundation
 import Testing
 
-/// A parked terminal (its shell starts on its workspace's first show) said "Terminal lost: the session
-/// shut down", with Restart Shell Here, from its first show until the daemon's tree named the new shell:
-/// the tab is dead in the tree for those frames, while the app's restart of it is in flight. Its view is
+/// A parked terminal (its shell starts again in the app's relaunch at connect) said "Terminal lost: the
+/// session shut down", with Restart Shell Here, from its first show until the daemon's tree named the new
+/// shell: the tab is dead in the tree for those frames, while the app's restart of it is in flight. Its view is
 /// not told that the process ended while the app restarts the tab. A restart that failed says so, and a
 /// dead tab that nothing restarts keeps its words.
 @MainActor @Suite(.serialized, .timeLimit(.minutes(2)))
@@ -22,16 +22,18 @@ struct ParkedTerminalIsNotLostAtItsShowTests {
     /// Tab `end`s as the daemon sends them: a session that shut down (what a parked tab carries), and a failed restart.
     private static let shutdownEnd = #"{"kind":"host_lost","reason":"session_shutdown"}"#
     private static let restartFailedEnd = #"{"kind":"host_lost","reason":"restart_failed","detail":"respawn-failed: x"}"#
-    /// The keep record of a parked tab (`park-tabs`): its shell starts when its workspace is first shown.
+    /// The keep record of a parked tab (`park-tabs`): its shell starts in the relaunch at connect (its folder is not protected).
     private static let parkedRecord = #"{"cwd":"/tmp","on_show":true}"#
 
-    /// A daemon service that restarts kept tabs, whose store holds one pane with the terminal tabs 1 and 2.
+    /// A daemon service that restarts kept tabs, its relaunch not answered yet (`.expected`), whose store holds one
+    /// pane with the terminal tabs 1 and 2.
     private func makeDaemon() -> DaemonService {
         let daemon = DaemonService()
         let generation = DaemonGeneration(rawValue: "g1")
         let identity = DaemonIdentity(capabilities: [DaemonCapability.tabRestartKeptLayout.rawValue], generation: generation)
         daemon.store.noteHandshake(identity)
         daemon.store.connectionState = .connected(identity)
+        daemon.keptTabRestarts = .expected
         let surfaces: [UInt64] = [1, 2]
         let tabs = surfaces.map { TabSnapshot(surface: SurfaceID(rawValue: $0), title: "~") }
         let screen = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: tabs)])
@@ -62,7 +64,7 @@ struct ParkedTerminalIsNotLostAtItsShowTests {
         pushDead(store, surface: 1, end: Self.shutdownEnd, relaunch: Self.parkedRecord)
         pushDead(store, surface: 2, end: Self.shutdownEnd)
         let parked = try #require(store.tab(surface: 1)), ended = try #require(store.tab(surface: 2))
-        try #require(parked.dead && daemon.restartsKeptTab(parked), "SETUP: tab 1 is a parked tab that the app restarts on show")
+        try #require(parked.dead && daemon.restartsKeptTab(parked), "SETUP: tab 1 is a parked tab that the app restarts")
         try #require(ended.dead && !daemon.restartsKeptTab(ended), "SETUP: tab 2 is a dead tab that nothing restarts")
 
         // Dead in the tree, its restart in flight: the view says nothing of a lost terminal.
