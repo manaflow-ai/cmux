@@ -1,5 +1,5 @@
 // The App draws a floating surface's glass under a see-through Chromium page (ui/glass/hostGlass.ts;
-// Leo, 2026-11-06: "why the f*** is this not glass? Like the way the native menus are"). A marked
+// Leo, 2026-11-06: "why is this not glass? Like the way the native menus are"). A marked
 // surface is reported with its box, level, radius and opacity, shows its content in the frame it
 // mounts (Leo, 2026-11-09: "it loads the placeholder, THEN the content... every single time"), keeps
 // the page's own glass past the deadline or when the App refuses, and its report is withdrawn in the
@@ -893,7 +893,7 @@ test("a restyled tooltip is never reported, and turning the look on withdraws an
   expect(late.getAttribute(HOST_GLASS_DRAWN_ATTRIBUTE)).toBe("0");
 });
 
-// Leo, 2026-11-22 (ask-a7634d63c7): "our shitty multi layer glass + web view. we need to properly do
+// Leo, 2026-11-22 (ask-a7634d63c7): "our poor multi layer glass + web view. we need to properly do
 // that once and for all." The App draws one native glass per reported box, all under the page, so two
 // reported boxes that overlap were two native glasses on top of each other: a hover card, a menu or a
 // tooltip over Session Info, a tooltip over a menu. The detector, for every surface at once: no two

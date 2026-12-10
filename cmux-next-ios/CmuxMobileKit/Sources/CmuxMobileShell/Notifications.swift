@@ -6,6 +6,7 @@ import CmuxMobileModel
 import CmuxMobileNotifications
 import CmuxMobileScreenSharing
 import CmuxMobileSettings
+import CmuxSurfaceLatency
 import Foundation
 import OSLog
 import Observation
@@ -85,8 +86,14 @@ public final class NotificationRouter {
     /// Settings → Require Face ID has the app locked (AppLock): replies that
     /// wait until it is unlocked.
     public internal(set) var appLocked = false {
-        didSet { if !appLocked { PushReplies.shared.appStateChanged() } }
+        didSet {
+            if !appLocked { PushReplies.shared.appStateChanged() }
+            // The terminals give the Mac its size back while the lock covers the app.
+            if appLocked != oldValue { NotificationCenter.default.post(name: Self.appLockChanged, object: nil) }
+        }
     }
+    /// Posted when `appLocked` changes.
+    static let appLockChanged = Notification.Name("dev.cmux.mobile.appLockChanged")
     /// Set by the shell: whether this route's screen is what the user is looking at.
     @ObservationIgnored var isShowing: (NotificationRoute) -> Bool = { _ in false }
 
@@ -282,6 +289,11 @@ public final class CmuxMobileAppDelegate: NSObject, UIApplicationDelegate, UNUse
     /// NotificationDelegateThreadTests fails if the handler leaves the main thread.
     public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                                    withCompletionHandler completionHandler: @escaping @Sendable () -> Void) {
+        // The `push_open` latency surface (OBSERVABILITY.md): the system stamps `date` when it delivers
+        // a notification, and a tap on the notification itself opens the app.
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            SurfaceLatencyReporter.shared.recordPushOpen(deliveredAt: response.notification.date)
+        }
         // Only Sendable values cross to the main actor.
         let content = response.notification.request.content
         let userInfo = content.userInfo
@@ -348,9 +360,12 @@ final class LiveDeviceDirectory: SettingsDeviceDirectory {
         let own = live.ownDeviceIDs
         var out: [SettingsDevice] = []
         for device in all where device.kind == "mac" {
-            out.append(SettingsDevice(ids: [device.deviceId], kind: .mac, name: device.name, online: device.online ?? false,
-                                      lastSeenAt: device.lastSeenDate, addedAt: device.createdDate, isThisDevice: false, receivesNotifications: false,
-                                      machineID: device.machineId, teamID: device.teamId))
+            // An online Mac that said it sleeps is asleep (``MacPresenceReading``), as on every other surface.
+            let reading = device.reading
+            out.append(SettingsDevice(ids: [device.deviceId], kind: .mac, name: device.name, online: reading.isOnline,
+                                      lastSeenAt: device.lastSeenOrOfflineDate, addedAt: device.createdDate,
+                                      isThisDevice: false, receivesNotifications: false,
+                                      machineID: device.machineId, teamID: device.teamId, offlineReason: reading.offlineReason))
         }
         let phones = all.filter { $0.kind == "phone" }
         let presence = phones.filter { $0.name.hasSuffix(Self.presenceSuffix) }
@@ -407,7 +422,7 @@ final class MockDeviceDirectory: SettingsDeviceDirectory {
         store.teams.flatMap(\.macs).reduce(into: [SettingsDevice]()) { out, mac in
             guard !out.contains(where: { $0.id == mac.id }) else { return }
             out.append(SettingsDevice(ids: [mac.id], kind: .mac, name: mac.name, online: mac.isOnline, lastSeenAt: mac.lastSeenAt,
-                                      isThisDevice: false, receivesNotifications: false))
+                                      isThisDevice: false, receivesNotifications: false, offlineReason: mac.offlineReason))
         }
     }
 

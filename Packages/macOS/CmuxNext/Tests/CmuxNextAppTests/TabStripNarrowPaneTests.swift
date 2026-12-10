@@ -12,7 +12,8 @@ import Testing
         let tabs = (0..<count).map { TabItem(id: TabID("tab\($0)"), title: "Tab \($0)") }
         let selected = TabID("tab\(count - 1)")
         let model = TabStripModel(tabs: tabs, selectedID: selected)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1600, height: 40), styleMask: [.borderless],
+        // 2x whatever the display: a fleet runner's is 1x, where the strip's half-point geometry snaps to whole points.
+        let window = TwoXWindow(contentRect: NSRect(x: 0, y: 0, width: 1600, height: 40), styleMask: [.borderless],
                               backing: .buffered, defer: false)
         defer { window.closeAfterTest() }
         let strip = TabStripView(model: model)

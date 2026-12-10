@@ -6,6 +6,8 @@ import CmuxMobileAuth
 import CmuxMobileDesign
 import CmuxMobileLive
 import CmuxMobileModel
+import CmuxMobileResources
+import CmuxMobileSentry
 import CmuxMobileShell
 import CmuxMobileVoice
 #if DEBUG
@@ -19,17 +21,47 @@ struct CmuxMobileApp: App {
     /// Push registration and notification taps (CmuxMobileShell).
     @UIApplicationDelegateAdaptor(CmuxMobileAppDelegate.self) private var appDelegate
     @State private var auth: CmuxMobileAuthModel
+    /// Unclean-exit sentinel, MetricKit and the foreground resource sampler (docs/OBSERVABILITY.md, "Resources").
+    @State private var resources: ResourceObservability
     @Environment(\.scenePhase) private var scenePhase
 
     init() {
         // Launch to first interaction (LaunchMarks): dyld, static initializers and UIKit's start end here.
         LaunchMarks.shared.mark("app_init")
+        // Crashes, app hangs and out-of-memory terminations to Sentry: first, so the crash handler covers the
+        // rest of launch. Starts only with a DSN in the build and the policy's say-so (IOSSentryPolicy); the
+        // account and the Share diagnostics choice move it later without a relaunch.
+        IOSSentry.shared.launch(IOSSentryBuild(config: .current))
+        // First, so a launch that dies early still leaves its sentinel for the next one. Free disk space is not
+        // sampled in App Store builds: the manifest's disk-space reason covers checks before a write, not telemetry.
+        #if CMUX_MOBILE_APPSTORE
+        let samplesDiskSpace = false
+        #else
+        let samplesDiskSpace = true
+        #endif
+        let resources = ResourceObservability(memoryWarnings: { MemoryPressure.shared.warnings }, includesDiskSpace: samplesDiskSpace)
+        resources.start()
+        _resources = State(initialValue: resources)
+        // Latency, launch and usage windows follow the app in front (docs/OBSERVABILITY.md).
+        ConnectTimeline.followApplicationState()
         // An update from the classic app (the same bundle id) left its Keychain items and
         // settings here: they are deleted once, before anything reads either, so this app
         // starts signed out instead of half-reading a classic session.
         ClassicLeftovers.cleanUpIfDue()
         // Settings and account saved under the pre-rename (cnx) names move first.
         LegacyStorage.migrate()
+        #if DEBUG
+        // `-cmux-mobile-seed-projection-era` (TerminalOriginalResetUITests): a phone that stored
+        // Fit to Phone Off while projection was the default and has not run the reset yet.
+        if CommandLine.arguments.contains("-cmux-mobile-seed-projection-era") {
+            TerminalOriginalReset.seedProjectionEraForTesting()
+        }
+        #endif
+        // Projection-era terminal choices give way to the original terminal, once.
+        TerminalOriginalReset.runIfDue()
+        // Predictive echo became off by default (2026-12-04): a stored "on" from before goes once,
+        // before the settings or a terminal read it.
+        CmuxMobilePreferences.migratePredictiveEchoDefault()
         #if !CMUX_MOBILE_PRODUCTION
         // Messages' own + menu and tapback art (ConversationSystemArt). Every shipping
         // build (Production, TestFlight/cmux INTERNAL, AppStore) carries no
@@ -49,7 +81,12 @@ struct CmuxMobileApp: App {
         // Developer switches (`devswitch.*`): an old key moves to its switch, and a launch argument's
         // value is stored so a later Settings pick or `cmux-dev://switch` link is not hidden behind it.
         DevSwitches.prepareAtLaunch()
+        // The live performance dashboard's sampler (`perf.dashboard` switch; off does nothing).
+        PerfDashboardSampler.shared.startIfRequested()
         #endif
+        // No audio messages while voice is hidden (UnfinishedFeature.voice, off in Release): Chief's
+        // composers draw no record button. Read after the switches above, before any composer exists.
+        ConversationAudioRecording.isOffered = UnfinishedFeature.voice.isEnabled()
         // The build's dev tag (Info.plist CmuxMobileDevTag, Debug configuration only): its cloud
         // requests carry `X-Cmux-Build-Space: dev:<slug>` so dev builds never share cloud data. A
         // Debug build (not Demo, which pairs with nightly Macs) without a usable tag refuses every
@@ -75,10 +112,14 @@ struct CmuxMobileApp: App {
         // this line back from the simulator's log): what UIKit tells this process at launch.
         Logger(subsystem: "dev.cmux.mobile", category: "accessibility")
             .notice("launch: isReduceMotionEnabled=\(UIAccessibility.isReduceMotionEnabled, privacy: .public)")
+        // The agent chat gallery's raw-record scenarios map as a live chat maps them.
+        AcpmuxGalleryRecords.install()
         // Screenshot rig: CMUX_MOBILE_FEED_LIVE_FIXTURE=1 fills the Feed from a fixed Mac.
         LiveFeedFixture.shared.startIfRequested()
         // CMUX_MOBILE_FEED_TERMINAL_FIXTURE=1 (or =before): terminal agents' events from a fixed Mac.
         TerminalFeedFixture.shared.startIfRequested()
+        // `-cmux-mobile-sheet-trace`: every presented sheet's top edge as drawn, per frame (PhotosPickerSlideUITests).
+        SheetSlideTrace.startIfRequested()
         #endif
     }
 
@@ -92,14 +133,22 @@ struct CmuxMobileApp: App {
                 TabHistoryDemoRoot()
             } else if BrowserPlacementDemoRoot.isRequested {
                 BrowserPlacementDemoRoot()
+            } else if BrowserSignInDemoRoot.isRequested {
+                BrowserSignInDemoRoot()
+            } else if PermissionsOnboardingDemoRoot.isRequested {
+                PermissionsOnboardingDemoRoot()
             } else if RecoveryGalleryRoot.isRequested {
                 RecoveryGalleryRoot()
             } else if AgentChatGalleryRoot.isRequested {
-                AgentChatGalleryRoot()
+                AgentChatGalleryRoot(records: { AcpmuxGalleryRecords.events($0) })
             } else if PagedScreensGalleryRoot.isRequested {
                 PagedScreensGalleryRoot()
             } else if PagedListLabRoot.isRequested {
                 PagedListLabRoot()
+            } else if SpinnerLabRoot.isRequested {
+                SpinnerLabRoot()
+            } else if CodeBoxesLabRoot.isRequested {
+                CodeBoxesLabRoot()
             } else if ShellScreenSharingDemo.isRequested {
                 ShellScreenSharingDemo()
             } else if ShellScreenSharingLink.isRequested {
@@ -123,6 +172,8 @@ struct CmuxMobileApp: App {
             #if DEBUG
             // `CMUX_MOBILE_LAUNCH_MARKS=1`: the launch marks for LaunchTTIUITests.
             .overlay(alignment: .topLeading) { LaunchMarksProbe() }
+            // `CMUX_MOBILE_ANNOUNCEMENT_PROBE=1`: what the toasts told VoiceOver (UpdatingToastUITests).
+            .overlay(alignment: .topTrailing) { ToastAnnouncementsProbe() }
             #endif
             .modifier(ChiefCallCover(
                 controller: ChiefVoice.controller,

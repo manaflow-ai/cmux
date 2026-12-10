@@ -71,8 +71,10 @@ import Testing
         #expect(Self.sameStorage(sections, SidebarSection.hiding(sections, workspaces: ["other-window-a"])))
     }
 
-    /// Before/after in one harness, 11,000 rows, hiding rows of another window (nothing here): the pass must cost at
-    /// most a quarter of the old one. Same for `pinnedFirst`'s no-pin check against the old flatten.
+    /// Before/after in one harness, 11,000 rows, hiding rows of another window (nothing here), by the work done: the
+    /// old hiding built every section's nodes again, the pass builds none and makes no row again; `pinnedFirst` with no
+    /// pin here hands the same storage back. The times are printed, not asserted (as `filterCostBeforeAndAfter`: a ratio
+    /// against the old copies held only while copying a row was expensive).
     @Test func hidingAndPinnedCostBeforeAndAfter() {
         let sections = SidebarMembershipFilterCostTests.sections(11000, seed: 5)
         let elsewhere: Set<String> = Set((0..<16).map { "other-window-\($0)" })
@@ -83,8 +85,14 @@ import Testing
         let newHide = us(runs) { _ = SidebarSection.hiding(sections, workspaces: elsewhere) }
         let oldPin = us(runs) { _ = Self.pinnedCheckBefore(sections, pinned: elsewhere) }
         let newPin = us(runs) { _ = SidebarSection.pinnedFirst(sections, pinned: elsewhere) }
-        print("hiding-cost rows=11000 hide-elsewhere before_us=\(Int(oldHide)) after_us=\(Int(newHide)) pin-none before_us=\(Int(oldPin)) after_us=\(Int(newPin))")
-        #expect(newHide * 4 <= oldHide, "hiding: \(newHide) us vs \(oldHide) us before")
-        #expect(newPin * 2 <= oldPin, "pinnedFirst: \(newPin) us vs \(oldPin) us before")
+        let rebuilt = SidebarMembershipFilterCostTests.rebuilt
+        let before = rebuilt(sections, Self.hidingBefore(sections, hidden: elsewhere))
+        let after = rebuilt(sections, SidebarSection.hiding(sections, workspaces: elsewhere))
+        let pinned = rebuilt(sections, SidebarSection.pinnedFirst(sections, pinned: elsewhere))
+        print("hiding-cost rows=11000 hide-elsewhere before_us=\(Int(oldHide)) after_us=\(Int(newHide)) pin-none before_us=\(Int(oldPin)) after_us=\(Int(newPin)) "
+            + "sections_rebuilt before=\(before.arrays) after=\(after.arrays) pinned=\(pinned.arrays)")
+        #expect(before.arrays > 0, "fixture: the old hiding rebuilt no section")
+        #expect(after.arrays == 0 && after.rows == 0, "hiding: \(after.arrays) sections rebuilt, \(after.rows) rows made again")
+        #expect(pinned.arrays == 0 && pinned.rows == 0, "pinnedFirst: \(pinned.arrays) sections rebuilt, \(pinned.rows) rows made again")
     }
 }

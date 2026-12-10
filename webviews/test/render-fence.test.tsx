@@ -85,7 +85,7 @@ test("a closed cmux-render fence draws as a render card named by its page's titl
   expect(host.querySelector("iframe")).toBeNull();
   act(() => button("Run")!.click());
   const frame = host.querySelector("iframe")!;
-  expect(frame.getAttribute("src")).toBe("cmux-agent://render/frame");
+  expect(frame.getAttribute("src")).toBe("cmux-agent://render/artifact");
   expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
   // The prose around the fence still draws.
   expect(host.textContent).toContain("Run it to turn the model.");

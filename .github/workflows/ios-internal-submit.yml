@@ -3,7 +3,7 @@ run-name: ${{ github.event_name == 'push' && 'cmux INTERNAL submit workflow regi
 
 # Submits one cmux INTERNAL build (App Store Connect app "cmux INTERNAL",
 # dev.cmux.app.internal, vars.IOS_INTERNAL_APP_ID) for App Review. Leo,
-# 2026-11-22: "esp cuz i NEED this shit on THE FUCKING APP STORE".
+# 2026-11-22: "esp cuz i NEED this stuff on the app store".
 #
 # A person's step, never automatic: only a workflow_dispatch with the confirm
 # input runs a job. No schedule, no workflow_call, and the push trigger below
@@ -51,7 +51,7 @@ jobs:
   check:
     name: The builder run's gate said YES on this IPA
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -124,7 +124,7 @@ jobs:
     needs: check
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' && needs.check.result == 'success'
     # API-only submission; release keys stay on an isolated one-job Linux VM.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
     timeout-minutes: 20
     environment: release
     env:

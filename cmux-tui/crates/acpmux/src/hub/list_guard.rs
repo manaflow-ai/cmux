@@ -636,6 +636,13 @@ impl PageRow for BuiltRow {
             Self::Peer(_, r) => r.summary.top_level(),
         }
     }
+
+    fn active(&self) -> bool {
+        match self {
+            Self::Tree(row) => PageRow::active(row),
+            Self::Peer(..) => true,
+        }
+    }
 }
 
 /// A row [`serialize_in_order`] writes: its text, and its paging keys.

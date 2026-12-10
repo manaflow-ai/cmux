@@ -27,7 +27,7 @@ final class ShellEndedOverlayUITests: XCTestCase {
 
     /// Aziz (2026-12-03, TestFlight): "get rid of this shell completed completely, I should never
     /// see this". No card over the terminal ever, a truly ended shell included: the page keeps its
-    /// last screen and the line by the composer says what the Mac's status line says ("Process
+    /// last screen and the top toast says what the Mac's status line says ("Process
     /// exited"), with the Mac's Restart Shell Here, readable in light and dark.
     @MainActor func testATrulyEndedShellSaysProcessExitedWithNoCard() {
         for dark in [false, true] {
@@ -36,7 +36,15 @@ final class ShellEndedOverlayUITests: XCTestCase {
             XCTAssertTrue(terminal.waitForExistence(timeout: 20), "the terminal page opened")
             attach(app, "ended-\(dark ? "dark" : "light")-1-live")
             let line = app.descendants(matching: .any)["terminal.connectionLine"].firstMatch
-            XCTAssertTrue(line.waitForExistence(timeout: 15), "a shell that ended says so by the composer")
+            XCTAssertTrue(line.waitForExistence(timeout: 15), "a shell that ended says so in the top toast")
+            // Under the page's top bar (Back and the tab strip stay clear), above the key row.
+            _ = XCTWaiter.wait(for: [XCTestExpectation(description: "the toast settles")], timeout: 0.8)
+            let back = app.buttons["chevron.left"].firstMatch
+            if back.exists {
+                XCTAssertGreaterThanOrEqual(line.frame.minY, back.frame.maxY - 0.5,
+                                            "\(dark ? "dark" : "light"): the toast sits under the top bar, not over it")
+            }
+            XCTAssertLessThan(line.frame.maxY, terminal.frame.minY, "\(dark ? "dark" : "light"): the toast sits above the key row")
             XCTAssertTrue(app.staticTexts["Process exited"].firstMatch.exists, "in the Mac's words")
             let card = app.staticTexts["The shell ended."].firstMatch
             XCTAssertFalse(card.exists, "\(dark ? "dark" : "light"): no shell-ended card over the terminal")

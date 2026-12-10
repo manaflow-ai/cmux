@@ -137,7 +137,8 @@ import UIKit
         for _ in 0..<5 { await ListWorkCountersTests.frame(window) }
     }
 
-    /// Three new rows (an answer, a thought, a tool run), and more of the answer's text (no new row).
+    /// Two new rows (an answer and a tool run; the thought draws none, cmux#74479), and more of the
+    /// answer's text (no new row).
     static func arrive(_ store: AgentChatStore, _ window: UIWindow) async {
         store.apply(.subagentUpdate(subagentID: "s", .agentMessageChunk(text: "A new answer", messageId: "new-m1")))
         store.apply(.subagentUpdate(subagentID: "s", .agentThoughtChunk(text: "A new thought")))
@@ -158,7 +159,7 @@ import UIKit
         #expect(!host.follows)
         #expect(newRows.count == 0, "nothing arrived yet")
         await Self.arrive(store, window)
-        #expect(newRows.count == 3, "three rows arrived below the reader (the two calls are one run)")
+        #expect(newRows.count == 2, "two rows arrived below the reader (the two calls are one run)")
         let jump = try #require(newRows.jump, "the pill has a jump")
         jump()
         #expect(view.layer.animationKeys() == nil, "with Reduce Motion the jump does not slide")
@@ -178,10 +179,10 @@ import UIKit
         let view = host.list.collectionView
         await Self.leaveTheEnd(host, window)
         await Self.arrive(store, window)
-        #expect(newRows.count == 3)
+        #expect(newRows.count == 2)
         newRows.jump?()
         #expect(view.layer.animationKeys()?.isEmpty == false, "without Reduce Motion the jump slides")
-        #expect(newRows.count == 3, "the pill stays through its slide")
+        #expect(newRows.count == 2, "the pill stays through its slide")
         var waited = 0
         while newRows.count > 0, waited < 120 {
             await ListWorkCountersTests.frame(window)
@@ -199,7 +200,7 @@ import UIKit
         let view = host.list.collectionView
         await Self.leaveTheEnd(host, window)
         await Self.arrive(store, window)
-        #expect(newRows.count == 3)
+        #expect(newRows.count == 2)
         // The reader scrolls back down to the end and lets go there.
         view.contentOffset.y = Self.bottom(view)
         for _ in 0..<5 { await ListWorkCountersTests.frame(window) }

@@ -90,7 +90,7 @@ export function mountsOffscreen(
 
 /// Whether a row placed at `top` with `height` (the thread's coordinates) is out of the view as it
 /// mounts, so an entrance on it would play for no one (cmuxterm-hq docs/design/transcript-animation-rules.md,
-/// rule 1; Leo, 2026-11-22: "i scroll down, some bullshit ABOVE folds...? and plays an animation!?").
+/// rule 1; Leo, 2026-11-22: "i scroll down, some nonsense ABOVE folds...? and plays an animation!?").
 /// Above the view it is unseen whether or not the view follows. Below it only when the reader has
 /// scrolled up (`viewHeight` > 0): a followed view (`viewHeight` 0) brings the new tail in, and that
 /// row keeps its entrance.

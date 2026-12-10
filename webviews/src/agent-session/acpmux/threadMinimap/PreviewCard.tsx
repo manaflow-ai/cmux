@@ -2,7 +2,7 @@
 // and the reply's first lines under it in regular weight, as wide as its words up to the arm's widest
 // (card.experiment.ts). The pointer moving from the rail into the card opens it to more of the reply
 // (Leo, 2026-11-07: "if you, you know, you're in the rail, and then you hover over to the right,
-// perhaps you can expand"). Both rails (ThreadMinimap.tsx, ScrollMap.tsx) draw it.
+// perhaps you can expand"). The rail (ThreadMinimap.tsx) draws it.
 //
 // The card draws in the transcript scroller's parent, not in the rail. The scroller masks its soft
 // edges (conversation.css), and a masked ancestor is the card's backdrop root: inside it the blur

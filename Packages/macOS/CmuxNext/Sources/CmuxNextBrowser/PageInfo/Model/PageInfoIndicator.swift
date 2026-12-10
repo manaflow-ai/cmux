@@ -78,6 +78,9 @@ public nonisolated struct PageInfoIndicator: Hashable, Sendable {
     private static func pageIndicator(for site: PageInfoSite) -> PageInfoIndicator {
         switch site.kind {
         case .empty:
+            if let url = site.url, BrowserURLDisplay.onboardingDemoDisplayURL(for: url) != nil {
+                return PageInfoIndicator(symbol: PageInfoIndicator.secureSymbol, isTriggerable: false)
+            }
             return PageInfoIndicator(symbol: PageInfoIndicator.searchSymbol, isTriggerable: false)
         case .web(let connection):
             switch connection {

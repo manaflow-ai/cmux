@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Post-publish deltas yield the signer Mac to the nightly-next build loop.
 
-nightly.yml's generate-nightly-deltas signs a published build's deltas on the signer label (cmux15), holding
+nightly.yml's generate-nightly-deltas signs a published build's deltas on the signer label (the signer Mac), holding
 the whole Mac, as nightly-next-one does. It runs in the post-publish run ("Finish a published nightly-next
 build") about 15 min after the publication, so it took the Mac in the gap between two builds: run
-43555705551's generate-nightly-deltas held cmux15-glaeda-1 04:33:31-04:43:25Z on 2026-11-14 and
+43555705551's generate-nightly-deltas held the signer Mac's runner 1 04:33:31-04:43:25Z on 2026-11-14 and
 nightly-next-one of run 43557289118 (86dc299b) waited 6.6 min for it (queued 04:36:52, started 04:43:27).
 Those deltas were never published: 86dc299b reached the feed at 05:03:53, and republish-nightly-deltas drops a
 result once the live feed serves a newer build ("Skipping stale delta result").
@@ -24,8 +24,8 @@ nightly-only minis before the keyed job asks for the signer, ends with this wait
 After MAX_MINUTES it goes anyway; an unreadable feed or ref does not skip. It reads only the public feed and
 `git ls-remote`, no API budget (tests/test_ci_no_github_token_polling.py). Nothing is cancelled.
 
-The two waits hold only while one Mac signs (--signers 1). Since 2026-11-12 two do (Leo, hq#10366: "ultra1 signs
-the nightly too, cmux15 stays ready as the standby signer"), and the loop builds one nightly at a time, so the
+The two waits hold only while one Mac signs (--signers 1). Since 2026-11-12 two do (Leo, hq#10366: "[one Mac] signs
+the nightly too, [the signer Mac] stays ready as the standby signer"), and the loop builds one nightly at a time, so the
 build in flight holds one and the deltas usually take the other: with --signers 2 or more only the newer-build
 skip is left. A build can still wait for the deltas (about 10 min of the keyed job) when another signing job, such
 as the classic nightly, holds the second Mac, or when the run's signer pick (pick-nightly-next-signer, made at the

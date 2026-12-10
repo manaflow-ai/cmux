@@ -8,7 +8,7 @@ import { useSettingsSelector, useSettingsState, useStore } from "../context";
 import { settingsFileName } from "../format";
 import type { Phase1CustomRowKey } from "../phase1Overhaul";
 import { rowsByKey } from "../schema";
-import { archivedQuery, channelsQuery } from "../sectionQueries";
+import { archivedQuery, channelsQuery, sectionActionsQuery } from "../sectionQueries";
 import { t } from "../strings";
 import { ActionRow } from "./ActionRow";
 import { Card } from "./cardModules";
@@ -41,7 +41,38 @@ export function Phase1CustomRow({ rowKey }: { rowKey: Phase1CustomRowKey }) {
       return <ResetAllSettingsRow />;
     case "updates.changelog":
       return <ChangelogRow />;
+    case "keyboard.shortcuts":
+      return <KeyboardShortcutsRow />;
   }
+}
+
+function KeyboardShortcutsRow() {
+  const store = useStore();
+  const actions = useQuery(sectionActionsQuery(store, "keyboard")).data;
+  const openAction = actions?.find((action) => action.id === "keybindings.open");
+  return (
+    <div className="row" data-row-key="keyboard.shortcuts" data-kind="action" tabIndex={-1}>
+      <div className="row-main">
+        <div className="row-label">
+          <div className="row-title">Keyboard shortcuts</div>
+          <div className="row-help">View and customize shortcuts for every cmux command.</div>
+        </div>
+        <div className="row-control" data-section-actions="keyboard">
+          <Button
+            type="button"
+            variant="subtle"
+            className="button"
+            data-action="keybindings.open"
+            disabled={openAction ? !openAction.enabled : false}
+            title={openAction?.hint ?? undefined}
+            onClick={() => store.runSectionAction("keybindings.open")}
+          >
+            {openAction?.title ?? "Open Keyboard Shortcuts"}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function ResetAllSettingsRow() {

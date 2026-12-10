@@ -87,11 +87,11 @@ final class AllUIStatesShellCaptureUITests: UIStateCaptureCase {
                     { C.wait(XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch, "system permission alert", timeout: 8) },
                 ])
             },
-            Scene(group: g, id: "machine-invite-sheet", args: ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore"],
+            Scene(group: g, id: "machine-invite-sheet", args: ["-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore"],
                   env: ["CMUX_MOBILE_OPEN_URL": "https://cmux.com/pair?i=abcde-i2345"]) { app in
                 C.wait(app.staticTexts["machineInvite.code"], "machine invite code")
             },
-            Scene(group: g, id: "machine-invite-copied", args: ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore"],
+            Scene(group: g, id: "machine-invite-copied", args: ["-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore"],
                   env: ["CMUX_MOBILE_OPEN_URL": "https://cmux.com/pair?i=abcde-i2345"]) { app in
                 C.tap(app.buttons["machineInvite.copyLine"], "copy line")
             },
@@ -102,7 +102,7 @@ final class AllUIStatesShellCaptureUITests: UIStateCaptureCase {
     func testShell() {
         let g = "2 Shell: tab bar, team sidebar, toasts, banners"
         var scenes: [Scene] = [
-            Scene(group: g, id: "tab-home", args: ["-cmux-mobile-tab", "home"]),
+            Scene(group: g, id: "tab-chief", args: ["-cmux-mobile-tab", "chief"]),
             Scene(group: g, id: "tab-workspaces", args: ["-cmux-mobile-tab", "workspaces"]),
             Scene(group: g, id: "tab-feed", args: ["-cmux-mobile-tab", "feed", "-devswitch.features.feed", "on"]),
             Scene(group: g, id: "tab-settings", args: ["-cmux-mobile-tab", "settings"]),
@@ -144,7 +144,7 @@ final class AllUIStatesShellCaptureUITests: UIStateCaptureCase {
                   frames: [("workspaces-loading", 3.0), ("workspaces-failed", 5.0), ("workspaces-offline-banner", 8.0),
                            ("macs-asleep", 11.0), ("no-macs-connect", 13.0), ("toast-paired", 16.5)]),
         ]
-        for banner in ["reconnecting", "offline", "pairing", "pairing-reset"] {
+        for banner in ["connected", "reconnecting", "offline", "pairing", "pairing-reset"] {
             scenes.append(Scene(group: g, id: "banner-\(banner)", args: ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-banner-demo", banner]))
         }
         scenes.append(Scene(group: g, id: "banner-signed-out", args: ["-cmux-mobile-recovery-gallery", "signedout"]))

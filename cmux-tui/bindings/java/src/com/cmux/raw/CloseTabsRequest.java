@@ -12,6 +12,8 @@ import java.util.Objects;
 
 /** Immutable close-tabs request. Protocol v12; authority: control. */
 public final class CloseTabsRequest implements WireValue {
+    /** Atomic post-close equalization policy applied in the same layout commit after capturing reopen history. */
+    private final Field<CloseSizingPolicy> closeSizing;
     private final Field<Boolean> endTerminals;
     private final Field<String> expectedGeneration;
     private final Field<UInt64> expectedRevision;
@@ -23,6 +25,7 @@ public final class CloseTabsRequest implements WireValue {
     private final Field<String> transaction;
 
     private CloseTabsRequest(Builder builder) {
+        this.closeSizing = builder.closeSizing;
         this.endTerminals = builder.endTerminals;
         this.expectedGeneration = builder.expectedGeneration;
         this.expectedRevision = builder.expectedRevision;
@@ -36,6 +39,7 @@ public final class CloseTabsRequest implements WireValue {
 
     public static Builder builder() { return new Builder(); }
 
+    public Field<CloseSizingPolicy> closeSizing() { return closeSizing; }
     public Field<Boolean> endTerminals() { return endTerminals; }
     public Field<String> expectedGeneration() { return expectedGeneration; }
     public Field<UInt64> expectedRevision() { return expectedRevision; }
@@ -48,6 +52,10 @@ public final class CloseTabsRequest implements WireValue {
     public static CloseTabsRequest fromWire(Object value) {
         Map<String, Object> object = Wire.object(value, "CloseTabsRequest");
         Builder builder = builder();
+        Object rawCloseSizing = Wire.optional(object, "close_sizing");
+        if (!Wire.isMissing(rawCloseSizing)) {
+            builder.closeSizing(rawCloseSizing == null ? null : CloseSizingPolicy.fromWire(rawCloseSizing));
+        }
         Object rawEndTerminals = Wire.optional(object, "end_terminals");
         if (!Wire.isMissing(rawEndTerminals)) {
             builder.endTerminals(Wire.bool(rawEndTerminals, "CloseTabsRequest.end_terminals"));
@@ -84,6 +92,7 @@ public final class CloseTabsRequest implements WireValue {
     @Override
     public Map<String, Object> toWire() {
         LinkedHashMap<String, Object> object = new LinkedHashMap<>();
+        Wire.put(object, "close_sizing", closeSizing);
         Wire.put(object, "end_terminals", endTerminals);
         Wire.put(object, "expected_generation", expectedGeneration);
         Wire.put(object, "expected_revision", expectedRevision);
@@ -98,16 +107,17 @@ public final class CloseTabsRequest implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof CloseTabsRequest that)) return false;
-        return Objects.equals(endTerminals, that.endTerminals) && Objects.equals(expectedGeneration, that.expectedGeneration) && Objects.equals(expectedRevision, that.expectedRevision) && Objects.equals(mutationId, that.mutationId) && Objects.equals(origin, that.origin) && Objects.equals(reason, that.reason) && Objects.equals(surfaces, that.surfaces) && Objects.equals(transaction, that.transaction);
+        return Objects.equals(closeSizing, that.closeSizing) && Objects.equals(endTerminals, that.endTerminals) && Objects.equals(expectedGeneration, that.expectedGeneration) && Objects.equals(expectedRevision, that.expectedRevision) && Objects.equals(mutationId, that.mutationId) && Objects.equals(origin, that.origin) && Objects.equals(reason, that.reason) && Objects.equals(surfaces, that.surfaces) && Objects.equals(transaction, that.transaction);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(endTerminals, expectedGeneration, expectedRevision, mutationId, origin, reason, surfaces, transaction); }
+    public int hashCode() { return Objects.hash(closeSizing, endTerminals, expectedGeneration, expectedRevision, mutationId, origin, reason, surfaces, transaction); }
 
     @Override
     public String toString() { return "CloseTabsRequest" + toWire(); }
 
     public static final class Builder {
+        private Field<CloseSizingPolicy> closeSizing = Field.omitted();
         private Field<Boolean> endTerminals = Field.omitted();
         private Field<String> expectedGeneration = Field.omitted();
         private Field<UInt64> expectedRevision = Field.omitted();
@@ -118,6 +128,10 @@ public final class CloseTabsRequest implements WireValue {
         private boolean surfacesSet;
         private Field<String> transaction = Field.omitted();
 
+        public Builder closeSizing(CloseSizingPolicy value) {
+            this.closeSizing = Field.ofNullable(value);
+            return this;
+        }
         public Builder endTerminals(Boolean value) {
             this.endTerminals = Field.of(value);
             return this;

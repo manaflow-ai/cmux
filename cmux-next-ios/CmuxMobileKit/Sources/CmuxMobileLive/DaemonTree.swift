@@ -185,7 +185,7 @@ public struct DaemonTree: Sendable {
         for case let ws as [String: Any] in data["workspaces"] as? [Any] ?? [] {
             // The Mac's home workspace (`kind` "home", `workspace-kind-v1`) is what
             // its sidebar's Home item shows, not a workspace row (`SidebarMapping`
-            // filters it the same way). The phone has its own Home tab, so it is
+            // filters it the same way). The phone has its own Chief tab, so it is
             // never a Workspaces row (`homeWorkspaces`). Matched by kind, never by
             // name: a renamed home stays out, a workspace named "Home" stays in.
             let isHome = ws["kind"] as? String == Self.homeKind
@@ -249,7 +249,9 @@ public struct DaemonTree: Sendable {
                         guard var mapped = Self.tab(tab, id: id, agent: state, pending: agents.pending,
                                                     waitingFor: agents.waitingFor, chatTitles: agents.chatTitles,
                                                     bindings: &agentTabs) else { continue }
-                        if let pinned = tab["pinned"] as? Bool { mapped.pinned = pinned }
+                        // A row without its empty fields (`list-workspaces-omit-empty-v1`) leaves `pinned: false`
+                        // out: read as false, as the whole row says.
+                        mapped.pinned = tab["pinned"] as? Bool ?? false
                         mapped.hasCustomName = (tab["name"] as? String).map { !$0.isEmpty } ?? false
                         mapped.linkIDs = WorkspaceTab.LinkIDs(
                             tab: tab["tab_resource_id"] as? String, pane: pane["resource_id"] as? String,
@@ -318,14 +320,14 @@ public struct DaemonTree: Sendable {
                 icon: ws["icon"] as? String,
                 hasActivityTime: activityAt != nil,
                 focusOrder: focusOrder,
-                activeTabID: activeTabID
+                activeTabID: activeTabID,
+                layout: layoutScreens.isEmpty ? nil : WorkspaceLayout(screens: layoutScreens),
+                screens: screens
             )
             workspace.resourceID = ws["resource_id"] as? String
             workspace.isHome = isHome
             workspace.hasCustomTitle = (ws["title"] as? String).map { !$0.isEmpty && $0 != ws["name"] as? String } ?? false
             workspace.isPinned = legacyPinned.contains(key)
-            workspace.layout = layoutScreens.isEmpty ? nil : WorkspaceLayout(screens: layoutScreens)
-            workspace.screens = screens
             if isHome { home.append(workspace) } else { result.append(workspace) }
         }
         self.legacyPinned = legacyPinned
@@ -668,6 +670,9 @@ public enum DaemonEvent: Equatable, Sendable {
     /// A terminal drew output (`surface-output`, one per surface per burst):
     /// what tells a grid card its screen changed. Never queued.
     case surfaceOutput(surface: Int)
+    /// The Mac's host holds this channel while cmux on the Mac starts (`mac-starting`, sent by the host
+    /// before the daemon answers anything): the list waits and says so.
+    case macStarting(MacStarting)
     case other
 
     public static func parse(_ line: Data) -> DaemonEvent {
@@ -689,6 +694,10 @@ public enum DaemonEvent: Equatable, Sendable {
         case "surface-output":
             guard let surface = object["surface"] as? Int else { return .other }
             return .surfaceOutput(surface: surface)
+        case "mac-starting":
+            // A step this phone does not know yet (a newer Mac's) is still a Mac that starts.
+            return .macStarting(MacStarting(state: object["state"] as? String, waitedMs: object["waited_ms"] as? Int)
+                                ?? MacStarting(step: .starting, waitedMs: object["waited_ms"] as? Int))
         case "workspace-added", "workspace-closed", "workspace-renamed", "workspace-moved", "workspace-changed",
              "screen-added", "screen-closed", "screen-renamed", "screen-changed",
              "pane-added", "pane-closed", "tab-added", "tab-closed", "tab-renamed", "tab-changed":

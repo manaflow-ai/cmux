@@ -51,14 +51,15 @@ import Testing
         #expect(FeedGate.isEnabled(in: defaults))
     }
 
-    /// Turning the switch off while on the Feed goes Home and drops a chat open on it.
-    @Test func hidingTheFeedLiveLeavesIt() {
+    /// Turning the switch off while on the Feed goes to Chief and drops a chat open on it.
+    @Test func hidingTheFeedLiveLeavesIt() async {
         let shell = makeShell(feedEnabled: true)
         shell.tab = .settings
         shell.open(target: .chat(chat))
+        await shell.navigationSettled()
         #expect(shell.tab == .feed)
         shell.feedEnabled = false
-        #expect(shell.tab == .home)
+        #expect(shell.tab == .chief)
         #expect(shell.feedPath.isEmpty)
         shell.feedEnabled = true
         shell.tab = .feed
@@ -66,53 +67,56 @@ import Testing
     }
 
     @Test func theTabBarHasNoFeedWhileHidden() {
-        #expect(RootTab.shown(feedEnabled: false) == [.home, .workspaces, .settings])
-        #expect(RootTab.shown(feedEnabled: true) == [.home, .workspaces, .feed, .settings])
+        #expect(RootTab.shown(feedEnabled: false) == [.chief, .workspaces, .settings])
+        #expect(RootTab.shown(feedEnabled: true) == [.chief, .workspaces, .feed, .settings])
     }
 
     @Test func aHiddenFeedIsNeverSelected() {
         let shell = makeShell(feedEnabled: false)
         shell.tab = .workspaces
         shell.tab = .feed
-        #expect(shell.tab == .home)
-        #expect(shell.showsTabBar(on: shell.tab))
-        #expect(RootTab.available(.feed, feedEnabled: false) == .home)
-        for tab in [RootTab.home, .workspaces, .settings] {
+        #expect(shell.tab == .chief)
+        #expect(shell.showsTabBar(on: shell.tab, layout: .phone))
+        #expect(RootTab.available(.feed, feedEnabled: false) == .chief)
+        for tab in [RootTab.chief, .workspaces, .settings] {
             #expect(RootTab.available(tab, feedEnabled: false) == tab)
         }
     }
 
-    /// A person who left the app on the Feed (a TestFlight build that had it) lands on the first tab, Home.
-    @Test func aSavedFeedTabOpensOnHome() {
+    /// A person who left the app on the Feed (a TestFlight build that had it) lands on the first tab, Chief.
+    @Test func aSavedFeedTabOpensOnChief() {
         let shell = makeShell(feedEnabled: false, saved: LastOpenLocation(rootTab: RootTab.feed.rawValue))
         shell.beginRestore()
-        #expect(shell.tab == .home)
+        #expect(shell.tab == .chief)
         #expect(shell.feedPath.isEmpty)
     }
 
-    @Test func noNotificationTargetReachesAHiddenFeed() {
+    @Test func noNotificationTargetReachesAHiddenFeed() async {
         for target in everyTarget {
             let shell = makeShell(feedEnabled: false)
             shell.tab = .settings
             shell.open(target: target)
+            await shell.navigationSettled()
             #expect(shell.tab != .feed, "\(target)")
             #expect(shell.feedPath.isEmpty, "\(target)")
         }
-        // A chat opens on Home, which shows agent chats too.
+        // A chat opens over Chief, which shows agent chats too.
         let shell = makeShell(feedEnabled: false)
         shell.open(target: .chat(chat))
-        #expect(shell.tab == .home)
-        #expect(shell.homePath.count == 1)
+        await shell.navigationSettled()
+        #expect(shell.tab == .chief)
+        #expect(shell.chiefPath.count == 1)
         // A Feed notification opens the default screen.
         shell.tab = .settings
         shell.open(target: .feed)
-        #expect(shell.tab == .home)
-        #expect(shell.routeFallbackTab == .home)
+        await shell.navigationSettled()
+        #expect(shell.tab == .chief)
+        #expect(shell.routeFallbackTab == .chief)
     }
 
-    /// The whole tap path (`openRoute`): routes whose screen is gone settle on Home, never the Feed,
+    /// The whole tap path (`openRoute`): routes whose screen is gone settle on Chief, never the Feed,
     /// and the toast does not name a Feed this build has no tab for.
-    @Test func everyNotificationRouteLandsOffAHiddenFeed() {
+    @Test func everyNotificationRouteLandsOffAHiddenFeed() async {
         let routes = [
             NotificationRoute(kind: "completed", mac: "m"),
             NotificationRoute(kind: "question", mac: "m", sessionID: "s"),
@@ -126,6 +130,7 @@ import Testing
             let shell = makeShell(feedEnabled: false)
             shell.tab = .settings
             _ = shell.open(route)
+            await shell.navigationSettled()
             #expect(shell.tab != .feed, "\(route.kind)")
             #expect(shell.feedPath.isEmpty, "\(route.kind)")
             #expect(shell.toast?.text.contains("Feed") != true, "\(route.kind)")
@@ -143,28 +148,32 @@ import Testing
 
     // MARK: DEV with features.feed on: as before
 
-    @Test func aDevShellWithTheSwitchOnStillOpensTheFeed() {
+    @Test func aDevShellWithTheSwitchOnStillOpensTheFeed() async {
         let shell = makeShell(feedEnabled: true)
         shell.tab = .feed
         #expect(shell.tab == .feed)
         #expect(shell.routeFallbackTab == .feed)
         shell.tab = .settings
         shell.open(target: .chat(chat))
+        await shell.navigationSettled()
         #expect(shell.tab == .feed)
         #expect(shell.feedPath == [chat])
         shell.tab = .settings
         shell.open(target: .feed)
+        await shell.navigationSettled()
         #expect(shell.tab == .feed)
         shell.tab = .settings
         shell.open(target: .wait)
+        await shell.navigationSettled()
         #expect(shell.tab == .feed)
         #expect(RootTab.available(.feed, feedEnabled: true) == .feed)
     }
 
-    @Test func aDevRouteWithTheSwitchOnWhoseScreenIsGoneStillShowsTheFeed() {
+    @Test func aDevRouteWithTheSwitchOnWhoseScreenIsGoneStillShowsTheFeed() async {
         let shell = makeShell(feedEnabled: true)
         shell.tab = .settings
         _ = shell.open(NotificationRoute(kind: "terminal", mac: "m", workspaceID: "gone", tabID: "t"))
+        await shell.navigationSettled()
         #expect(shell.tab == .feed)
     }
 }

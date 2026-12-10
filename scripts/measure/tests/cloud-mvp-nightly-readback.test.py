@@ -238,6 +238,13 @@ class ReadTest(unittest.TestCase):
         side = (ROOT / "scripts/cmux-next/side-instance.sh").read_text()
         self.assertIn("--env CMUX_NEXT_ACCESSIBILITY=1", side)
 
+    def test_sentinel_only_models_stop_the_rig_before_the_ui_flow(self):
+        script = (ROOT / "scripts/measure/cloud-mvp-nightly-readback.sh").read_text()
+        self.assertIn("grep -c 'models\\.empty'", script)
+        self.assertIn('cp "$CMUX_SIDE_ROOT/$name/app-health.json" "$out/app-health.json"', script)
+        self.assertIn('status=3', script)
+        self.assertLess(script.index("grep -c 'models\\.empty'"), script.index("cloud-mvp-nightly-readback.py run"))
+
 
 class KeychainLocked(unittest.TestCase):
     """Run 46226940184 (cmux11s): the install token mint answered keychain(-25308) and the missing Runs On control was

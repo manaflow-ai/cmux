@@ -59,7 +59,7 @@ final class BillingHiddenUITests: XCTestCase {
         Self.pause(1.5)
     }
 
-    /// `onboarding`: a first run walks every setup page to Home and never meets the plans page.
+    /// `onboarding`: a first run walks every setup page to the Chief tab and never meets the plans page.
     @MainActor
     func testFirstRunHasNoPlansPage() {
         for look in [XCUIDevice.Appearance.light, .dark] {
@@ -78,7 +78,7 @@ final class BillingHiddenUITests: XCTestCase {
                 Self.pause(0.8)
             }
             XCTAssertEqual(met, [], "\(look): setup showed a plans surface")
-            XCTAssertTrue(tabBar.waitForExistence(timeout: 15), "\(look): setup ends on Home\n\(app.debugDescription)")
+            XCTAssertTrue(tabBar.waitForExistence(timeout: 15), "\(look): setup ends on the Chief tab\n\(app.debugDescription)")
             shot("onboarding-ends-home", look)
             app.terminate()
         }

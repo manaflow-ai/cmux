@@ -75,7 +75,11 @@ final class ChatNativeRowCell: UICollectionViewCell {
         // The transcript does not scroll under the finger while it drags the selection out.
         selection.onChange = { [weak self] selecting in
             self?.exposeSelection(selecting)
-            guard selecting, let list = self?.enclosingCollectionView() else { return }
+            guard selecting else { return }
+            guard let list = self?.enclosingCollectionView() else {
+                self?.enclosingTGList()?.cancelPan()
+                return
+            }
             list.panGestureRecognizer.isEnabled = false
             list.panGestureRecognizer.isEnabled = true
         }
@@ -518,6 +522,13 @@ final class ChatNativeRowCell: UICollectionViewCell {
         return nil
     }
 
+    /// The Telegram-style list the row is in (`chat.telegram`), which owns the scroll's pan there.
+    private func enclosingTGList() -> TGListView? {
+        var view = superview
+        while let current = view, !(current is TGListView) { view = current.superview }
+        return view as? TGListView
+    }
+
     private func enclosingCollectionView() -> UICollectionView? {
         var view = superview
         while let current = view, !(current is UICollectionView) { view = current.superview }
@@ -560,6 +571,8 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
     private var capped = false
     private var showAllAction: () -> Void = {}
     private var copiedReset: Task<Void, Never>?
+    /// Where Copy writes (`.general`; a test hands in a named one: a hostless test has no general pasteboard).
+    var pasteboard: UIPasteboard = .general
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -576,7 +589,9 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
         copyGlyph.contentMode = .center
         copyGlyph.isUserInteractionEnabled = false
         copy.addSubview(copyGlyph)
-        copy.addTarget(self, action: #selector(copyCode), for: .touchUpInside)
+        // A UIAction, not a target and selector: `sendActions` reaches it without a UIApplication
+        // (the package's tests run hostless), as the conversation header's buttons.
+        copy.addAction(UIAction { [weak self] _ in self?.copyCode() }, for: .touchUpInside)
         copy.accessibilityLabel = "Copy code"
         scroll.showsHorizontalScrollIndicator = false
         scroll.showsVerticalScrollIndicator = false
@@ -604,8 +619,7 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
         code = layout.code
         capped = layout.capped
         showAllAction = action
-        let metrics = UIImage.SymbolConfiguration(pointSize: 13)
-        glyph.image = UIImage(systemName: layout.symbol, withConfiguration: metrics)
+        glyph.image = UIImage(systemName: layout.symbol, withConfiguration: Self.headerSymbol)
         title.attributedText = layout.title
         setCopied(false)
         body.attributedText = layout.body
@@ -666,7 +680,11 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
         showAll.backgroundColor = background
     }
 
-    private static let copyImage = UIImage(systemName: "doc.on.doc", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15))
+    /// The header's glyphs, the language's and the copy button's: one size. The copy glyph was 15 pt and stood
+    /// out of the "</> Swift" line (Aziz, 2026-12-04: "the copy button could benefit from being smaller"). Its
+    /// 44 pt target stays.
+    static let headerSymbol = UIImage.SymbolConfiguration(pointSize: 13)
+    static let copyImage = UIImage(systemName: "doc.on.doc", withConfiguration: headerSymbol)
 
     /// The code a hold selects from (`ChatNativeRowCell.selectableLabels`).
     var codeLabel: UILabel { body }
@@ -680,8 +698,8 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
     }
 
     /// Copies the code: the glyph morphs to a checkmark and back, with a light tap (`CodeCard`'s).
-    @objc private func copyCode() {
-        UIPasteboard.general.string = code
+    private func copyCode() {
+        pasteboard.string = code
         copiedReset?.cancel()
         copy.accessibilityLabel = "Copied"
         copiedReset = CopyMorph.copied(copyGlyph, restoring: Self.copyImage) { [weak self] in
@@ -689,6 +707,11 @@ final class ChatCodeCardView: UIView, UIScrollViewDelegate {
             self?.copiedReset = nil
         }
     }
+
+    #if DEBUG
+    /// The copy glyph's image, for tests.
+    var copyGlyphImage: UIImage? { copyGlyph.image }
+    #endif
 
     @objc private func showAllTapped() { showAllAction() }
 }

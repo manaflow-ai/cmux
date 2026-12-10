@@ -3,9 +3,8 @@ import CmuxMobileDesign
 import SwiftUI
 import UIKit
 
-/// SPEC 12.2: one file's diff with a sticky header (its Viewed check is the screen's only one; a
-/// viewed file collapses to the header), unified or split rows, collapsed context that expands,
-/// word highlights, and previous/next file and change in the bottom toolbar.
+/// SPEC 12.2: one file's diff with a sticky header, unified or split rows,
+/// collapsed context that expands, word highlights, and prev/next/viewed in the bottom toolbar.
 public struct DiffFileScreen: View {
     @State private var state: DiffViewerState
     @State private var fileID: String
@@ -64,14 +63,22 @@ public struct DiffFileScreen: View {
         let isViewed = state.isViewed(file)
         let file = file
         let renderKey = renderKey
-        let model = renderer.model.flatMap { $0.key.fileID == file.id ? $0 : nil }
         Group {
-            if DiffViewerState.fileBody(isViewed: isViewed, isPrepared: model != nil) == .code, let model {
+            if isViewed {
+                ScrollView {
+                    Label("Viewed. Tap Viewed to show the diff again.", systemImage: "checkmark.circle.fill")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .padding(20)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .transition(.opacity)
+                }
+                .scrollEdgeEffectStyle(.hard, for: .top)
+            } else if let model = renderer.model, model.key.fileID == file.id {
                 DiffCodeList(model: model, currentLine: currentMatchLine, scrollTarget: scrollTarget) { expand($0) }
                     .ignoresSafeArea(.container, edges: .bottom)
                     .transition(.opacity)
             } else {
-                // Collapsed (viewed) or still preparing: the header alone, no words.
                 Color(uiColor: .systemBackground)
             }
         }
@@ -95,7 +102,11 @@ public struct DiffFileScreen: View {
             if let first = matches.first { scroll(to: first) }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewportWidth = $0 }
-        .safeAreaInset(edge: .top, spacing: 0) {
+        // The file's header and find bar are the code's top bar: the code scrolls under them into
+        // the system's hard scroll edge (`.scrollEdgeEffectStyle(.hard, for: .top)` on the Viewed note,
+        // `topEdgeEffect.style = .hard` on DiffCodeList's collection view),
+        // with no material strip or divider drawn by hand.
+        .safeAreaBar(edge: .top, spacing: 0) {
             VStack(spacing: 0) {
                 stickyHeader(isViewed: isViewed)
                 if searching { findBar(isViewed: isViewed) }
@@ -113,14 +124,12 @@ public struct DiffFileScreen: View {
                 .accessibilityIdentifier("diff.search")
                 DiffOptionsMenu(state: state, allowsSplit: DiffLayout.allowsSplit(width: viewportWidth))
             }
-            // Files on the left, changes on the right. Viewed is the sticky header's check alone.
             ToolbarItemGroup(placement: .bottomBar) {
                 Button("Previous file", systemImage: "chevron.up") { move(-1) }
                     .disabled(index == 0)
                 Button("Next file", systemImage: "chevron.down") { move(1) }
                     .disabled(index >= files.count - 1)
             }
-            ToolbarSpacer(.flexible, placement: .bottomBar)
             ToolbarItemGroup(placement: .bottomBar) {
                 let starts = DiffNavigation.changeStarts(lines)
                 Button(Self.previousHunkTitle, systemImage: "chevron.up.2") { jumpHunk(forward: false) }
@@ -129,6 +138,17 @@ public struct DiffFileScreen: View {
                 Button(Self.nextHunkTitle, systemImage: "chevron.down.2") { jumpHunk(forward: true) }
                     .disabled(isViewed || DiffNavigation.step(starts, from: hunkLine, forward: true) == nil)
                     .accessibilityIdentifier("diff.nextHunk")
+            }
+            ToolbarSpacer(.flexible, placement: .bottomBar)
+            ToolbarItem(placement: .bottomBar) {
+                Button {
+                    withAnimation(.cmuxMobileSmooth.unlessReduceMotion) { state.toggleViewed(file) }
+                } label: {
+                    // The same name as the header's check ("Viewed"), so the copy above matches it.
+                    Label(isViewed ? "Viewed" : "Mark Viewed", systemImage: isViewed ? "checkmark.circle.fill" : "checkmark.circle")
+                        .labelStyle(.titleAndIcon)
+                        .fixedSize()
+                }
             }
         }
         #if DEBUG
@@ -236,8 +256,6 @@ public struct DiffFileScreen: View {
         .padding(.leading, 16)
         .padding(.trailing, 12)
         .frame(minHeight: 44)
-        .background(.bar)
-        .overlay(alignment: .bottom) { Divider() }
         .transition(.move(edge: .top).combined(with: .opacity))
     }
 
@@ -306,8 +324,6 @@ public struct DiffFileScreen: View {
         }
         .padding(.leading, 16)
         .padding(.trailing, 6)
-        .background(.bar)
-        .overlay(alignment: .bottom) { Divider() }
     }
 
     private func expand(_ range: ClosedRange<Int>) {
