@@ -8,6 +8,12 @@ A reused workspace hides this, since the previous job's tree is still there, so 
 
 A step before checkout must be inline shell, or `uses:` an action. This test reads every workflow and refuses a `run:`
 before the first checkout that starts with or calls a repository path (scripts/, ./scripts/, tests/, tools/ ...).
+
+A checkout gated `runner.environment != 'self-hosted'` is skipped on an owned Mac, so it does not end the scan: the
+owned Mac's path goes on to its own checkout (an actions/checkout without that gate, or the warm checkout script). On
+2026-12-10 #78155 put "Claim the whole Mac for signing" (`bash scripts/ci/signing-runner-claim.sh`) right after such a
+GitHub-hosted-only checkout in nightly.yml's nightly-next-one; every owned-Mac nightly-next then failed there with
+exit 127 (runs 48451980253 and 48460581581) and no nightly published.
 """
 from __future__ import annotations
 
@@ -25,10 +31,49 @@ REPO_PATH = re.compile(
     r"(?:\./)?(scripts|tests|tools|cmux-tui|webviews|Packages)/[\w./-]+",
     re.MULTILINE,
 )
+# A step gated to GitHub-hosted runners: an owned (self-hosted) Mac skips it.
+HOSTED_ONLY = re.compile(r"runner\.environment\s*!=\s*'self-hosted'")
+# The owned Mac's own checkout of the workspace tree when actions/checkout is GitHub-hosted only.
+WARM_CHECKOUT = re.compile(r"warm-checkout\.sh")
 
 
 def is_checkout(step: dict) -> bool:
     return str(step.get("uses", "")).startswith("actions/checkout@")
+
+
+def hosted_only(step: dict) -> bool:
+    return bool(HOSTED_ONLY.search(str(step.get("if", ""))))
+
+
+def is_owned_checkout(step: dict) -> bool:
+    """A step that leaves the workspace tree in place on an owned Mac."""
+    if hosted_only(step):
+        return False
+    return is_checkout(step) or bool(WARM_CHECKOUT.search(str(step.get("run") or "")))
+
+
+def scan(where: str, steps: list) -> list[str]:
+    found: list[str] = []
+    owned_only = False  # past a GitHub-hosted-only checkout: only an owned Mac is still without the tree
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        if owned_only:
+            if is_owned_checkout(step):
+                break
+            if hosted_only(step):
+                continue
+        elif is_checkout(step):
+            if not hosted_only(step):
+                break
+            owned_only = True
+            continue
+        run = step.get("run")
+        if isinstance(run, str) and (m := REPO_PATH.search(run)):
+            name = step.get("name") or run.splitlines()[0]
+            on = " on an owned Mac (the checkout before it is GitHub-hosted only)" if owned_only else ""
+            found.append(f"{where}: step {name!r} runs {m.group(0).strip()!r} before checkout{on}")
+    return found
 
 
 def offenders() -> list[str]:
@@ -39,15 +84,7 @@ def offenders() -> list[str]:
             steps = (job or {}).get("steps") or []
             if not any(is_checkout(s) for s in steps if isinstance(s, dict)):
                 continue
-            for step in steps:
-                if not isinstance(step, dict):
-                    continue
-                if is_checkout(step):
-                    break
-                run = step.get("run")
-                if isinstance(run, str) and (m := REPO_PATH.search(run)):
-                    name = step.get("name") or run.splitlines()[0]
-                    found.append(f"{path.name}: job {job_id}: step {name!r} runs {m.group(0).strip()!r} before checkout")
+            found += scan(f"{path.name}: job {job_id}", steps)
     return found
 
 
@@ -60,6 +97,25 @@ class NoRepoScriptBeforeCheckout(unittest.TestCase):
         self.assertTrue(REPO_PATH.search("./scripts/select-ci-xcode.sh"))
         self.assertFalse(REPO_PATH.search('echo "CMUX_TEST_REQUIRE_GUI=1" >> "$GITHUB_ENV"'))
         self.assertFalse(REPO_PATH.search('rm -rf "$GITHUB_WORKSPACE/.git"'))
+
+    def test_a_github_hosted_only_checkout_does_not_cover_an_owned_mac(self) -> None:
+        # The 2026-12-10 #78155 order: the checkout is skipped on an owned Mac, then the claim runs a repo script.
+        hosted = {"uses": "actions/checkout@v4", "if": "inputs.x == '' && runner.environment != 'self-hosted'"}
+        claim = {"name": "Claim the whole Mac for signing", "run": "bash scripts/ci/signing-runner-claim.sh"}
+        warm = {"name": "Checkout build ref (warm)", "if": "runner.environment == 'self-hosted'",
+                "run": "bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh"}
+        later = {"name": "Select Xcode", "run": "./scripts/select-ci-xcode.sh"}
+        self.assertEqual(scan("j", [hosted, claim, warm, later]),
+                         ["j: step 'Claim the whole Mac for signing' runs 'bash scripts/ci/signing-runner-claim.sh' "
+                          "before checkout on an owned Mac (the checkout before it is GitHub-hosted only)"])
+        self.assertEqual(scan("j", [hosted, warm, later]), [])
+        self.assertEqual(scan("j", [{"uses": "actions/checkout@v4"}, claim]), [])
+        self.assertEqual(scan("j", [hosted, {**claim, "if": "runner.environment != 'self-hosted'"}, warm]), [])
+        # A claim that fetches its own copy when the tree is missing (#79023's fix) runs no repository path.
+        fetched = {"name": claim["name"], "run": 's=scripts/ci/signing-runner-claim.sh\n'
+                   'if [ ! -f "$s" ]; then curl -fsSL -o "$RUNNER_TEMP/c.sh" "https://x/$s"; s="$RUNNER_TEMP/c.sh"; fi\n'
+                   'bash "$s"'}
+        self.assertEqual(scan("j", [hosted, fetched, warm]), [])
 
 
 if __name__ == "__main__":
