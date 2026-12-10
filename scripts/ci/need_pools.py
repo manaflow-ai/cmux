@@ -37,6 +37,7 @@ from __future__ import annotations
 import functools
 import json
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -150,19 +151,35 @@ def unpin(text: str, path: Path = RUNNERS) -> str:
     return PIN.sub(lambda m: f"'{m.group(2)}'" if m.group(2) in table.get(m.group(1), []) else m.group(0), text)
 
 
+_UNPINNED_READERS: set[str] = set()
+
+
+def _module_file(frame) -> str:
+    name = frame.f_globals.get("__file__") or ""
+    return str(Path(name).resolve()) if name else ""
+
+
 def read_workflows_unpinned() -> None:
     """For a test that judges runner labels by workflow text: from here on, Path.read_text of a
-    .github/workflows/*.yml file returns it unpinned (unpin), the labels GitHub evaluates the pins to. The pins
-    themselves are judged by tests/test_ci_need_pins.py."""
+    .github/workflows/*.yml file returns it unpinned (unpin), the labels GitHub evaluates the pins to, while the read
+    runs under the calling module (any frame of the read's stack). Only that module: one pytest process collects every
+    test file, and a process-wide patch made tests/test_ci_need_pins.py, tests/test_ci_no_provider_named_runs_on.py and
+    tests/test_ci_change_areas.py read unpinned text too (cmux#78724's merge run, 5 reds where per-file runs had none).
+    The pins themselves are judged by tests/test_ci_need_pins.py."""
+    _UNPINNED_READERS.add(_module_file(sys._getframe(1)))
     if getattr(Path.read_text, "_unpinned", False):
         return
     original = Path.read_text
 
     def read_text(self, *args, **kwargs):
         text = original(self, *args, **kwargs)
-        parts = self.resolve().parts
-        if self.suffix in (".yml", ".yaml") and parts[-3:-1] == (".github", "workflows"):
-            return unpin(text)
+        if self.suffix not in (".yml", ".yaml") or self.resolve().parts[-3:-1] != (".github", "workflows"):
+            return text
+        frame = sys._getframe(1)
+        while frame is not None:
+            if _module_file(frame) in _UNPINNED_READERS:
+                return unpin(text)
+            frame = frame.f_back
         return text
 
     read_text._unpinned = True
