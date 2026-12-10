@@ -471,6 +471,10 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     room: 0,
   });
   const sendTopRoom = !canLoadNewer && sendTopState.session === sessionId ? sendTopState.room : 0;
+  const sendTopRoomRef = useRef(sendTopRoom);
+  useLayoutEffect(() => {
+    sendTopRoomRef.current = sendTopRoom;
+  });
   if (sendTopState.session !== sessionId) {
     setSendTopState({ session: sessionId, promptId: undefined, room: 0 });
   }
@@ -581,6 +585,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   const [riseView] = useState(() => ({
     follows: () => followingRef.current,
+    // The sent turn's floor (`sendTopRoom`): the dock's room comes out of it or goes into it, so the rows
+    // stay where they are while it lasts.
+    floor: () => sendTopRoomRef.current,
     moveBy: (delta: number) => {
       const node = scroller.current;
       if (!node || !delta) return 0;
