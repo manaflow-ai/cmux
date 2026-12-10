@@ -5,10 +5,10 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "bun:test"
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { candidateRuns, gh, ghGraphql, GH_RATE_LIMIT_WAIT_MS, guardedVarGate, guardPassed, HOLD_NO_END_HOURS, holdLapsed, holdOff, holdPinned, holdReleases, holdStale, isPromotableLineage, main, recheckLineage, missingSecrets, neverRan, openRegressions, pageStaleIssue, pickCandidate, rollbackPlan, serving, stagingRuns, SOAK_MINUTES, type Approvals, type GitRunner } from "../prod-promote.ts"
+import { candidateRuns, gh, ghGraphql, GH_RATE_LIMIT_WAIT_MS, guardedVarGate, guardPassed, HOLD_NO_END_HOURS, holdLapsed, holdOff, holdPinned, holdReleases, holdStale, isPromotableLineage, main, missingSecrets, neverRan, openRegressions, pageStaleIssue, pickCandidate, rollbackPlan, serving, stagingRuns, SOAK_MINUTES, type Approvals, type GitRunner } from "../prod-promote.ts"
 
 const SHA = "0123456789abcdef0123456789abcdef01234567"
 const OTHER = "89abcdef0123456789abcdef0123456789abcdef"
@@ -450,22 +450,6 @@ describe("production promotion lineage", () => {
     const production = t.commit("export const value = 99\n", "unmatched production change")
 
     expect(isPromotableLineage(production, candidate, t.run)).toBe(false)
-  })
-
-  // Run 48335691527: promote-production re-ran on the commit production already served and failed exit 3,
-  // "production 1091d8bca253 is not a strict ancestor of 1091d8bca253".
-  it("recheck: equal is already promoted, an ancestor deploys, diverged holds", () => {
-    const t = lineageRepo()
-    const base = t.commit("export const value = 1\n", "base")
-    t.run(["checkout", "--quiet", "-b", "candidate", base])
-    const candidate = t.commit("export const value = 2\n", "candidate implementation")
-    t.run(["checkout", "--quiet", "-b", "production", base])
-    const diverged = t.commit("export const value = 99\n", "unmatched production change")
-
-    expect(recheckLineage(candidate, candidate, t.run)).toBe("already")
-    expect(recheckLineage(base, candidate, t.run)).toBe("deploy")
-    expect(recheckLineage(diverged, candidate, t.run)).toBe("hold")
-    expect(recheckLineage(candidate, base, t.run)).toBe("hold")
   })
 })
 
@@ -989,6 +973,70 @@ describe("gates after a rollback (no person needed to move forward)", () => {
     setDeployments([{ version: "v2", trigger: "deployment" }, { version: "v1", trigger: "deployment" }])
     const r = await gates(repo.C)
     expect(r.out).toContain("HOLD (rolled-back) production serves the Chief off switch")
+  })
+})
+
+describe("recheck: a candidate production already has is nothing to do, not a hold", () => {
+  // The promote jobs queue one at a time; each carries the candidate its gates picked. The first deploys it and every
+  // later job with the same commit used to end red with exit 3 (runs 48332245910, 48411558271, 2026-12-09/10).
+  const recheck = async (cand: string) => {
+    const outFile = join(tmpRoot, `recheck-${Math.random().toString(36).slice(2)}.out`)
+    writeFileSync(outFile, "")
+    const saved = process.env.CMUX_NEXT_PRODUCTION_HOLD
+    delete process.env.CMUX_NEXT_PRODUCTION_HOLD
+    const lines: Array<string> = []
+    const [log, error] = [console.log, console.error]
+    console.log = (...a: Array<unknown>) => void lines.push(a.join(" "))
+    console.error = (...a: Array<unknown>) => void lines.push(a.join(" "))
+    try {
+      const code = await main(["recheck", "--candidate", cand, "--github-output", outFile])
+      return { code, out: lines.join("\n"), gh: readFileSync(outFile, "utf8") }
+    } finally {
+      ;[console.log, console.error] = [log, error]
+      if (saved !== undefined) process.env.CMUX_NEXT_PRODUCTION_HOLD = saved
+    }
+  }
+  it("the commit production serves exits 0 with deploy=false", async () => {
+    versions = { v1: code(repo.B) }
+    setDeployments([{ version: "v1", trigger: "deployment" }])
+    const r = await recheck(repo.B)
+    expect(r.code).toBe(0)
+    expect(r.out).toContain("nothing to do")
+    expect(r.gh).toBe("deploy=false\n")
+  })
+  it("an older commit than production also skips, never downgrades", async () => {
+    versions = { v1: code(repo.C) }
+    setDeployments([{ version: "v1", trigger: "deployment" }])
+    const r = await recheck(repo.A)
+    expect(r.code).toBe(0)
+    expect(r.gh).toBe("deploy=false\n")
+  })
+  it("a strictly newer commit deploys (deploy=true)", async () => {
+    versions = { v1: code(repo.A) }
+    setDeployments([{ version: "v1", trigger: "deployment" }])
+    const r = await recheck(repo.B)
+    expect(r.code).toBe(0)
+    expect(r.out).toContain(`ok, ${repo.A.slice(0, 12)} -> ${repo.B.slice(0, 12)}`)
+    expect(r.gh).toBe("deploy=true\n")
+  })
+  it("a live hold a person set still fails the job", async () => {
+    versions = { v1: code(repo.A) }
+    setDeployments([{ version: "v1", trigger: "deployment" }])
+    process.env.CMUX_NEXT_PRODUCTION_HOLD = "on: launch freeze until:2099-01-01T00:00:00Z"
+    try {
+      const outFile = join(tmpRoot, "recheck-hold.out")
+      writeFileSync(outFile, "")
+      const [log] = [console.log]
+      console.log = () => {}
+      try {
+        expect(await main(["recheck", "--candidate", repo.B, "--github-output", outFile])).toBe(3)
+      } finally {
+        console.log = log
+      }
+      expect(readFileSync(outFile, "utf8")).toBe("")
+    } finally {
+      delete process.env.CMUX_NEXT_PRODUCTION_HOLD
+    }
   })
 })
 
