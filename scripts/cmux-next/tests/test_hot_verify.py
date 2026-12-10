@@ -781,6 +781,20 @@ class PlanTest(unittest.TestCase):
         self.assertFalse(fleet({"Swift, resources or manifests": ["Native/OptChat/optchat-chief/inspector/x.sh"]}))
         self.assertFalse(fleet({"Swift, resources or manifests": [page, "Resources/Info.plist"]}))
 
+    def test_a_fleet_app_covers_the_app_packages_it_bundles(self):
+        def fleet(build):
+            return hv.can_build_swift_app({"needs_build": True, "build": build})
+
+        # 2026-12-10, cmux#79316's plan: a STORE widget's source, dist and preview beside web; every app build copies
+        # the package into the bundle (sync-app-runtime.sh --store), so a fleet app of the head carries it.
+        self.assertTrue(fleet({"Swift, resources or manifests": [
+            "first-party-apps/widget-projects/dist/main.js", "first-party-apps/widget-projects/preview/scenes.json",
+            "first-party-apps/widget-projects/src/main.ts", "first-party-apps/widget-projects/src/projects.ts"]}))
+        self.assertTrue(fleet({"Swift, resources or manifests": ["samples/apps/hello/cmux-app.json"]}))
+        # A script in a package, or a file beside the packages, still needs a build.
+        self.assertFalse(fleet({"Swift, resources or manifests": ["first-party-apps/widget-projects/run.sh"]}))
+        self.assertFalse(fleet({"Swift, resources or manifests": ["first-party-apps/build.ts"]}))
+
     def test_fleet_zip_fallback_preserves_app_archive_with_ditto(self):
         for code in (3, 1):
             with self.subTest(bundle_exit=code):
