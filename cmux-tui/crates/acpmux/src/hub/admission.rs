@@ -80,7 +80,7 @@ impl UnderFloor {
 }
 
 /// A create at or past this host's `lanes.max_lanes`: started, with a warning.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct OverCap {
     pub live: usize,
     pub max: u64,
@@ -225,7 +225,8 @@ pub(crate) fn is_slot_refusal(e: &RpcError) -> bool {
 
 /// `_acpmux/admission_waiting`'s params for a create waiting for a slot.
 fn slot_note(refusal: &RpcError) -> Value {
-    let field = |k: &str| refusal.data.as_ref().and_then(|d| d.get(k)).cloned().unwrap_or(Value::Null);
+    let field =
+        |k: &str| refusal.data.as_ref().and_then(|d| d.get(k)).cloned().unwrap_or(Value::Null);
     let secs = SLOT_QUEUE_BOUND.as_secs();
     json!({
         "warning": format!("This host is at its session cap and saturated: this start is waiting for a slot (up to {secs} s)."),

@@ -501,7 +501,7 @@ fn a_hosts_own_record_turns_the_saturated_hold_on() {
 /// Only the saturated hold's refusal is queued for a slot; any other refusal is final.
 #[test]
 fn only_the_saturated_refusal_waits_for_a_slot() {
-    let over = OverCap { live: 32, max: 16, machine: "m".into(), source: "/r.json".into() };
+    let over = OverCap { live: 32, max: 16, machine: "m".into(), ..Default::default() };
     let held = saturated_refusal(&over, "saturated:cpu", None, false);
     assert!(is_slot_refusal(&held));
     let note = slot_note(&held);
