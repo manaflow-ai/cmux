@@ -23,8 +23,45 @@ fn a_hold_whose_relay_is_no_longer_placed_moves_to_the_nearest_placed_now() {
     assert_eq!(replan(&nearest, &now), Some(vec!["relay+wss://other.example".to_owned()]));
     // Nothing placed is reachable: the hold ends and the platform's relay alone carries it.
     nearest.record("relay+wss://other.example", None);
+    nearest.record("relay+wss://other.example", None);
     assert_eq!(replan(&nearest, &now), None);
     assert_eq!(replan(&nearest, &[]), None);
+}
+
+#[test]
+fn one_missed_probe_keeps_a_relay_that_answered_before() {
+    let nearest = Nearest::default();
+    let list = placed(&["relay+wss://near.example", "relay+wss://far.example"]);
+    nearest.record("relay+wss://near.example", Some(Duration::from_millis(12)));
+    nearest.record("relay+wss://far.example", Some(Duration::from_millis(90)));
+    // One miss: still the nearest, and due for a probe again soon.
+    nearest.record("relay+wss://near.example", None);
+    assert_eq!(nearest.best(&list).as_deref(), Some("relay+wss://near.example"));
+    // A second miss in a row: unreachable, the next one is nearest.
+    nearest.record("relay+wss://near.example", None);
+    assert_eq!(nearest.best(&list).as_deref(), Some("relay+wss://far.example"));
+    // An answer clears the misses.
+    nearest.record("relay+wss://near.example", Some(Duration::from_millis(12)));
+    nearest.record("relay+wss://near.example", None);
+    assert_eq!(nearest.best(&list).as_deref(), Some("relay+wss://near.example"));
+}
+
+#[test]
+fn a_relay_never_measured_misses_once_and_is_out() {
+    let nearest = Nearest::default();
+    let list = placed(&["relay+wss://near.example"]);
+    nearest.record("relay+wss://near.example", None);
+    assert_eq!(nearest.best(&list), None);
+}
+
+#[test]
+fn a_dial_is_cold_only_until_a_placed_relay_is_measured() {
+    let nearest = Nearest::default();
+    let list = placed(&["relay+wss://near.example"]);
+    assert!(nearest.cold(&list));
+    assert!(!nearest.cold(&[]), "nothing placed: the dial never waits");
+    nearest.record("relay+wss://near.example", None);
+    assert!(!nearest.cold(&list), "measured, even unreachable: the dial never waits again");
 }
 
 #[test]
