@@ -12,7 +12,8 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 
 
 def delivery_workflows() -> list[Path]:
-    paths = sorted(WORKFLOWS.glob("nightly*.yml"))
+    # nightly-sim.yml simulates a nightly on a PR and delivers nothing: a newer push may cancel it.
+    paths = sorted(p for p in WORKFLOWS.glob("nightly*.yml") if p.name != "nightly-sim.yml")
     paths += sorted(WORKFLOWS.glob("cmux-next-dev-daily*.yml"))
     return sorted(set(paths))
 
