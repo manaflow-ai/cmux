@@ -47,7 +47,7 @@ class DecideTest(unittest.TestCase):
 
     def test_cli(self) -> None:
         out = subprocess.run([sys.executable, str(SCRIPT), "--attempt", "2", "--conclusion", "FAILURE"],
-                             capture_output=True, text=True, check=True).stdout.strip()
+                             capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL).stdout.strip()
         self.assertEqual(out, "failed-jobs")
 
 
@@ -83,7 +83,7 @@ class CompileErrorTest(unittest.TestCase):
         # An older request workflow sets no RUN_ID: the decision is the attempt and conclusion alone.
         env = {k: v for k, v in os.environ.items() if k not in ("RUN_ID", "REPOSITORY")}
         out = subprocess.run([sys.executable, str(SCRIPT), "--attempt", "1", "--conclusion", "failure"],
-                             capture_output=True, text=True, check=True, env=env).stdout.strip()
+                             capture_output=True, text=True, check=True, env=env, stdin=subprocess.DEVNULL).stdout.strip()
         self.assertEqual(out, "failed-jobs")
 
     def test_cli_reads_the_run_from_the_environment(self):
@@ -98,7 +98,7 @@ class CompileErrorTest(unittest.TestCase):
             for attempt, conclusion, want in ((1, "failure", "compile-error"), (2, "cancelled", "compile-error"),
                                               (1, "success", "full"), (3, "failure", "cap")):
                 out = subprocess.run([sys.executable, str(SCRIPT), "--attempt", str(attempt), "--conclusion", conclusion],
-                                     capture_output=True, text=True, check=True, env=env).stdout.strip()
+                                     capture_output=True, text=True, check=True, env=env, stdin=subprocess.DEVNULL).stdout.strip()
                 self.assertEqual(out, want, (attempt, conclusion))
 
 
