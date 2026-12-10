@@ -49,6 +49,7 @@
 //! which workspaces there are with each row's digest (`list-workspaces-digest-v1`), and the
 //! phone reads only the rows whose digest it does not hold (`rows`), or, when those are more
 //! than `--refetch-percent` of the list (default 60), reads the list as pages as `after` does.
+//! `--away-s N` waits N seconds between the two (a phone that was offline that long).
 //! The JSON line adds `kept_requests`, `kept_rows` (rows read), `kept_path` and `list_bytes`
 //! (the bytes of the daemon's replies sent over the link, for every policy).
 //!
@@ -261,6 +262,8 @@ struct Args {
     stale: bool,
     /// `kept`: past this share of the list to read by id, the list is read as pages instead.
     refetch_percent: u64,
+    /// `kept`: seconds the phone is away after it kept its list, before the clock starts.
+    away_s: u64,
 }
 
 fn args() -> Args {
@@ -293,6 +296,7 @@ fn args() -> Args {
         closes: 0,
         stale: false,
         refetch_percent: 60,
+        away_s: 0,
     };
     let mut iter = std::env::args().skip(1);
     while let Some(flag) = iter.next() {
@@ -328,6 +332,7 @@ fn args() -> Args {
             "--closes" => parsed.closes = number(),
             "--stale" => parsed.stale = number() > 0,
             "--refetch-percent" => parsed.refetch_percent = number(),
+            "--away-s" => parsed.away_s = number(),
             other => eprintln!("ignoring unknown flag {other}"),
         }
     }
@@ -456,7 +461,11 @@ async fn keep(path: &str, daemon: &Daemon, args: &Args) -> Option<()> {
     let mut touched = ids.iter().step_by(step);
     for round in 0..args.changes {
         let Some(id) = touched.next() else { break };
-        let name = format!("renamed while away {round}");
+        // Another name each run: a rename to the name a row has is no change.
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.subsec_nanos());
+        let name = format!("renamed while away {round} {nonce:x}");
         line.call(serde_json::json!({"cmd": "rename-workspace", "workspace": id, "name": name})).await?;
     }
     for _ in 0..args.closes {
@@ -464,6 +473,7 @@ async fn keep(path: &str, daemon: &Daemon, args: &Args) -> Option<()> {
         line.call(serde_json::json!({"cmd": "close-workspace", "workspace": id})).await?;
     }
     lock(&daemon.real).kept = kept;
+    tokio::time::sleep(Duration::from_secs(args.away_s)).await;
     Some(())
 }
 
