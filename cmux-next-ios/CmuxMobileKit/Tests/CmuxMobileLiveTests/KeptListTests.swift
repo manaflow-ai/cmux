@@ -205,7 +205,8 @@ import Testing
         #expect(mac.requests.count == 4)
         #expect(mac.requests.compactMap { $0["after"] as? Int } == [0, 100, 200, 0])
         #expect(caught.kept.seq == mac.seq)
-        #expect(await progress.values.map(\.read) == [100, 200])
+        let said: [Int] = await progress.values.map(\.read)
+        #expect(said == [100, 200])
     }
 
     actor Seen {
@@ -308,7 +309,7 @@ import Testing
         }
         #expect(KeptList.cursor("mac-1") == nil)
         kept.save()
-        #expect(KeptList.cursor("mac-1")?["seq"] as? Int == 2)
+        #expect(KeptList.cursor("mac-1") == KeptList.Cursor(epoch: "e1", seq: 2))
         let back = try #require(KeptList.load("mac-1"))
         #expect(back.tree == kept.tree && back.digests == kept.digests && back.epoch == "e1")
         // A tree file that is not the one the cursor was saved with is no kept list.
@@ -321,7 +322,7 @@ import Testing
     /// The setup of a Mac with a kept list asks `since` in its one write; the rows that differ and
     /// the pages of what changed go on the list's own channel.
     @Test func theRequestsOfAKeptListAreTheListsOwn() {
-        let setup = KeptList.setupParams(cursor: ["epoch": "e", "seq": 4])
+        let setup = KeptList.setupParams(cursor: KeptList.Cursor(epoch: "e", seq: 4))
         #expect(setup["after"] as? Int == 0 && setup["limit"] as? Int == WorkspaceSync.wholeListPageLimit)
         #expect(WorkspaceListLane.isPage(["limit": 100_000, "rows": [1, 2]]))
         #expect(WorkspaceListLane.isPage(["limit": 100_000, "after": 70, "since": ["epoch": "e", "seq": 4]]))

@@ -313,7 +313,7 @@ extension LiveCoordinator {
             let pages = macID.map(WorkspaceSync.listsFirstPage) ?? false
             let known = macID.map(WorkspaceSync.pagedBefore) ?? false
             // A Mac whose list the phone kept is asked only for what changed since (`KeptList`).
-            let since: [String: Any]? = macID.flatMap(KeptList.cursor)
+            let since: KeptList.Cursor? = macID.flatMap(KeptList.cursor)
             return PreparedLink(auth: auth, daemon: .success(await WorkspaceSync.prepare(channel, deviceID: deviceID, deviceName: deviceName,
                                                                                         pages: pages, known: known, since: since)))
         } catch {

@@ -531,7 +531,7 @@ public final class WorkspaceSync {
     /// the rest are read (`firstList`). A tree that fits the page comes whole, as before.
     public nonisolated static func prepare(
         _ channel: any LinkChannel, deviceID: String, deviceName: String, pages: Bool = false, known: Bool? = nil,
-        since: [String: Any]? = nil,
+        since: KeptList.Cursor? = nil,
         authorizationTimeout: Duration = LinkPairing.authorizationTimeout,
         replyTimeout: Duration = DaemonClient.defaultDeadline
     ) async -> Prepared {
@@ -540,9 +540,10 @@ public final class WorkspaceSync {
         await client.start()
         let startedAt = ContinuousClock.now
         // A Mac whose list the phone kept (`KeptList`) is asked only for what changed since.
-        let kept: Bool = pages && since != nil
-        let list: [String: Any] = kept ? KeptList.setupParams(cursor: since ?? [:])
-            : (pages ? Self.firstPageParams(known: known ?? true) : [:])
+        let cursor: KeptList.Cursor? = pages ? since : nil
+        let kept: Bool = cursor != nil
+        let list: [String: Any] = cursor.map(KeptList.setupParams(cursor:))
+            ?? (pages ? Self.firstPageParams(known: known ?? true) : [:])
         let listParams: Data = KeptList.json(list)
         let replies = Task.detached { () -> [Result<DaemonClient.ReceivedLine, any Error>] in
             let list: [String: Any] = (try? JSONSerialization.jsonObject(with: listParams)) as? [String: Any] ?? [:]

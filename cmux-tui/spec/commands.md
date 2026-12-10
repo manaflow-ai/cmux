@@ -1731,7 +1731,9 @@ it. A cursor of another run (`epoch` is random per run) is never answered.
 kept its list and asks only for what changed since: the `changed` rows are
 sorted by id, the page holds those past the id `after` (0 for the first) up to
 64 KiB of rows (at least one), and `next` is the id to send as `after` for the
-rest. `removed`, `order` and `groups` come with the first page (`after: 0`).
+rest. `removed`, `order` and `groups` come with the first page (`after: 0`);
+apply that `order` again after the last page, over the rows the later pages
+brought.
 Each page is cut from the tree as it is then, so after the last page the
 client asks `since` again from the first page's cursor, until one page holds
 the answer: only that reply carries `tree_revision`. A `since` with `limit`

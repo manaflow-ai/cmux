@@ -55,11 +55,18 @@ struct KeptList: @unchecked Sendable {
 
     static let log = Logger(subsystem: "dev.cmux.mobile", category: "workspaces-list")
 
-    var cursor: [String: Any] { ["epoch": epoch, "seq": seq] }
+    /// Where a kept list is: the `since` of a `list-workspaces`.
+    struct Cursor: Sendable, Equatable {
+        var epoch: String
+        var seq: Int
+        var params: [String: Any] { ["epoch": epoch, "seq": seq] }
+    }
+
+    var cursor: Cursor { Cursor(epoch: epoch, seq: seq) }
 
     /// The setup's `list-workspaces` for a Mac with a kept list at `cursor`.
-    static func setupParams(cursor: [String: Any]) -> [String: Any] {
-        ["since": cursor, "limit": WorkspaceSync.wholeListPageLimit, "after": 0]
+    static func setupParams(cursor: Cursor) -> [String: Any] {
+        ["since": cursor.params, "limit": WorkspaceSync.wholeListPageLimit, "after": 0]
     }
 
     /// How far a catch-up is: rows read of the rows it has to read (0 of 0 until it knows).
@@ -96,13 +103,14 @@ struct KeptList: @unchecked Sendable {
         var held: Data? = first
         var changed = false
         for _ in 0..<rounds {
-            let since: [String: Any] = out.kept.cursor
+            let cursor: Cursor = out.kept.cursor
+            let since: [String: Any] = cursor.params
             let reply: Data
             if let asked = held {
                 reply = asked
                 held = nil
             } else {
-                reply = try await request(json(setupParams(cursor: since)))
+                reply = try await request(json(setupParams(cursor: cursor)))
                 out.requests += 1
             }
             out.bytes += reply.count
@@ -138,6 +146,13 @@ struct KeptList: @unchecked Sendable {
                 guard let more = fields(pageReply), more["delta"] as? Bool == true else { return nil }
                 page = more
                 pages += 1
+            }
+            // The first page's order again, over the rows the later pages brought: a workspace made
+            // while away whose row came on a later page is named in it.
+            if pages > 1, let order = data["order"] as? [Int] {
+                let again: [String: Any] = ["delta": true, "changed": [] as [Any], "removed": [] as [Any], "order": order]
+                out.kept.tree = WorkspaceSync.mergeCatchUp(joined: out.kept.tree, catchUp: json(["ok": true, "data": again]),
+                                                           snapshotRevision: nil)
             }
             guard let epoch = data["epoch"] as? String, let seq = data["seq"] as? Int else { return nil }
             out.kept.epoch = epoch
@@ -327,14 +342,14 @@ struct KeptList: @unchecked Sendable {
     static var enabled: Bool { UserDefaults.standard.string(forKey: "devswitch.workspaces.keptList") != "off" }
 
     /// The cursor of `macID`'s kept list: a small file, read before the setup is written.
-    static func cursor(_ macID: String) -> [String: Any]? {
+    static func cursor(_ macID: String) -> Cursor? {
         guard enabled, let files = files(macID) else { return nil }
         io.lock()
         defer { io.unlock() }
         guard let data = try? Data(contentsOf: files.cursor),
               let head = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let epoch = head["epoch"] as? String, let seq = head["seq"] as? Int else { return nil }
-        return ["epoch": epoch, "seq": seq]
+        return Cursor(epoch: epoch, seq: seq)
     }
 
     static func load(_ macID: String) -> KeptList? {

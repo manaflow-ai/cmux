@@ -131,6 +131,13 @@ fn catch_up(
             assert_eq!(page["delta"], json!(true), "{page}");
             pages += 1;
         }
+        // The first page's order again, over the rows the later pages brought (a new workspace
+        // of a later page is in it).
+        if pages > 1 && first.get("order").is_some() {
+            let order =
+                json!({"delta": true, "changed": [], "removed": [], "order": first["order"]});
+            merge(&mut kept.rows, &order);
+        }
         kept.cursor = cursor_of(&first);
         if pages == 1 {
             assert!(first.get("tree_revision").is_some(), "one page is the tree at a revision");

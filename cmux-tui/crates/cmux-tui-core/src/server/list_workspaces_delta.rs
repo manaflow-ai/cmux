@@ -28,7 +28,8 @@ use crate::Mux;
 /// They are sorted by id, the page holds those past the id `after` (0 for the first) up to
 /// [`LIST_WORKSPACES_PAGE_BYTES`] of rows (at least one), and `next` is the id to send as
 /// `after` for the rest. Each page is cut from the tree as it is then. `removed`, `order` and
-/// `groups` come with the first page. The client asks `since` again from the first page's
+/// `groups` come with the first page (the client applies that `order` again after the last
+/// page, over the rows the later pages brought). The client asks `since` again from the first page's
 /// cursor once the pages are in: a row that changed while they were read is in that answer.
 /// Without `after` the reply is one line, as before: a client that does not read `next` never
 /// gets part of a delta.
