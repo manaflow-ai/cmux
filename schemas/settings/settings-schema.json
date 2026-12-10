@@ -643,6 +643,7 @@
               "sidebar.profileMenu.style",
               "sidebar.showSearchButton",
               "sidebar.showLiveToggle",
+              "sidebar.showUsage",
               "presence.live",
               "sidebar.showNewWorkspaceChooser",
               "sidebar.cards.tips",
@@ -2250,6 +2251,29 @@
 
         ],
         "groups" : [
+
+        ],
+        "id" : "usage",
+        "lead" : [
+          "usage"
+        ],
+        "symbol" : "gauge.with.dots.needle.33percent",
+        "title" : {
+          "key" : "settings.category.usage",
+          "text" : "Usage"
+        },
+        "trail" : [
+
+        ]
+      },
+      {
+        "actions" : [
+
+        ],
+        "aliases" : [
+
+        ],
+        "groups" : [
           {
             "key" : "settings.group.mobile",
             "rows" : [
@@ -2987,6 +3011,7 @@
       {
         "categories" : [
           "accounts",
+          "usage",
           "mobile",
           "devices"
         ],
@@ -90789,6 +90814,145 @@
       "title" : {
         "key" : "settings.sidebar.showLiveToggle",
         "text" : "Show Live Button"
+      },
+      "validation" : "portable"
+    },
+    {
+      "accepts" : [
+        true,
+        false
+      ],
+      "agent_refusal" : null,
+      "agent_settable" : true,
+      "consumers" : [
+        "cmux-next"
+      ],
+      "default" : true,
+      "default_label" : null,
+      "group" : {
+        "key" : "settings.group.sidebar",
+        "text" : "Sidebar"
+      },
+      "help" : {
+        "key" : "settings.sidebar.showUsage.help",
+        "text" : "Your Claude and Codex plan usage after the profile button. Click it for Settings > Usage."
+      },
+      "kept_on_reset_all" : false,
+      "key" : "sidebar.showUsage",
+      "keywords" : [
+        "sidebar",
+        "usage",
+        "limits",
+        "rate limit",
+        "claude",
+        "codex",
+        "plan",
+        "footer",
+        "hide",
+        "show"
+      ],
+      "kind" : "toggle",
+      "page_hidden" : false,
+      "path" : [
+        "sidebar",
+        "showUsage"
+      ],
+      "placeholder" : null,
+      "refuses" : [
+        "true",
+        1,
+        null
+      ],
+      "section" : "appearance",
+      "summary" : null,
+      "surfaces" : {
+        "cli" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "mcp" : {
+          "aliases" : [
+            "settings.unset"
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        },
+        "palette" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+
+          ],
+          "app_operations" : [
+
+          ],
+          "editor" : "toggle",
+          "offered" : true,
+          "operations" : [
+            "palette.toggleSetting"
+          ],
+          "reason" : null,
+          "row" : "setting:sidebar.showUsage"
+        },
+        "socket" : {
+          "aliases" : [
+
+          ],
+          "app_aliases" : [
+            "settings.unset"
+          ],
+          "app_operations" : [
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "editor" : null,
+          "offered" : true,
+          "operations" : [
+            "settings.list",
+            "settings.get",
+            "settings.set",
+            "settings.reset"
+          ],
+          "reason" : null,
+          "row" : null
+        }
+      },
+      "title" : {
+        "key" : "settings.sidebar.showUsage",
+        "text" : "Show Usage"
       },
       "validation" : "portable"
     },

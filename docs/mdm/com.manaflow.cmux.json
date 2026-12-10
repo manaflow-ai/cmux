@@ -7348,6 +7348,12 @@
       "title" : "Show Timestamps",
       "type" : "boolean"
     },
+    "sidebar.showUsage" : {
+      "default" : true,
+      "description" : "Your Claude and Codex plan usage after the profile button. Click it for Settings > Usage.",
+      "title" : "Show Usage",
+      "type" : "boolean"
+    },
     "sidebar.side" : {
       "default" : "left",
       "description" : "On the right, the window buttons sit over the tab bar.",
