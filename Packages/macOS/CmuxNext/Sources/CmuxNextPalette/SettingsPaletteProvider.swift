@@ -87,7 +87,7 @@ public final class SettingsPaletteProvider: PaletteProvider {
         case .options(let options, let custom):
             item = PaletteItem(
                 id: "setting:\(id)", title: row.title, subtitle: row.group, accessory: row.value,
-                symbol: "slider.horizontal.3", section: Self.section, keywords: row.keywords + ["setting"],
+                symbol: Self.optionSymbol(for: row), section: Self.section, keywords: row.keywords + ["setting"],
                 isEnabled: row.isEnabled,
                 primary: PaletteCommand(id: "choose", title: PaletteStrings.choose, symbol: "return",
                                         effect: .deferred { .push(Self.valuesPage(row, options, custom, source)) }),
@@ -98,8 +98,25 @@ public final class SettingsPaletteProvider: PaletteProvider {
             revealInSettings(&item, row)
         }
         item.swatches = row.swatches
-        item.isDemoted = true
+        if id == Self.globalThemeSettingID {
+            item.isDemoted = false
+            item.aliases = Self.globalThemeAliases
+        } else {
+            item.isDemoted = true
+        }
         return item
+    }
+
+    /// Global app/default theme setting: promoted as a first-class theme picker in the palette so
+    /// typing "theme" (or "them", "default theme", "global theme", "change theme", "set theme",
+    /// "color theme") leads with it ahead of workspace/space overrides and Customize Appearance.
+    /// Only phrases with competing title-word commands need explicit aliases; the others win on
+    /// title + keywords so learned picks and user aliases keep working.
+    static let globalThemeSettingID = "appearance.theme"
+    static let globalThemeAliases = ["set theme", "color theme"]
+
+    private static func optionSymbol(for row: PaletteSettingRow) -> String {
+        row.id == globalThemeSettingID ? "paintbrush" : "slider.horizontal.3"
     }
 
     /// Show in Settings (Cmd-Return, and the Actions menu): opens the Settings page at the row, its
@@ -154,7 +171,7 @@ public final class SettingsPaletteProvider: PaletteProvider {
             ))
         }
         var page = PalettePageSpec(
-            id: "setting:\(id)", title: row.title, placeholder: row.title, symbol: "slider.horizontal.3",
+            id: "setting:\(id)", title: row.title, placeholder: row.title, symbol: Self.optionSymbol(for: row),
             providers: [StaticPaletteProvider(id: "setting-values", items: items)],
             keepsSectionOrder: true,
             emptyQuerySelection: options.firstIndex(where: \.isCurrent) ?? 0

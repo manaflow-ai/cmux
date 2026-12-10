@@ -50,7 +50,7 @@ declared_test() {
       printf '%s\n' "$name"; return 0
     fi
     if [[ "$path" == tests/*/main.rs ]]; then gather="$name"; gathers=$((gathers + 1)); fi
-  done <<<"$entries"
+  done < <(printf '%s\n' "$entries")
   (( gathers == 1 )) && printf '%s\n' "$gather"
   return 0
 }

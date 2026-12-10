@@ -1,5 +1,6 @@
 {
   "title": "Copy an image from the chat and paste it back (Leo, 2026-11-27: \"i need to be able to copy images that i pasted\"). Record it with: cmux-ci capture SHA --state tour:image-copy-menu",
+  "env": {"CMUX_IN_TREE_PAGES": "0"},
   "steps": [
     {
       "title": "Launch",

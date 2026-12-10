@@ -199,7 +199,9 @@ impl PtyTerminalRuntime {
     /// Applies the OSC 133 marks of the output just written to `term`. With
     /// `recording` [`Off`](crate::shell_history::Recording::Off) (the
     /// default) marks are dropped, any running command and the last one are
-    /// forgotten, and nothing is read from the screen; with `LastCommand` the
+    /// forgotten, and nothing is read from the screen for history (the
+    /// resume offer still reads a started command's program word, in memory
+    /// only: [`Self::note_started_program`]); with `LastCommand` the
     /// tracker keeps its newest command and returns none. The command line
     /// comes from Ghostty's semantic input cells, so a command typed before
     /// recording turned on is still read whole at `C`. It also notes whether
@@ -221,6 +223,7 @@ impl PtyTerminalRuntime {
         if marks.is_empty() {
             return Vec::new();
         }
+        self.note_started_program(term, &marks);
         let mut tracker =
             self.command_tracker.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let recording = recording();
@@ -233,6 +236,28 @@ impl PtyTerminalRuntime {
         let finished: Vec<_> =
             marks.into_iter().filter_map(|mark| tracker.apply(mark, now_ms, &mut screen)).collect();
         if recording == Recording::History { finished } else { Vec::new() }
+    }
+
+    /// A command started (OSC 133 `C`) while the daemon offers agent hooks:
+    /// keep its program word for the mux's publisher
+    /// (mux/agent_resume_offer.rs), whatever the history recording is.
+    fn note_started_program(&self, term: &mut Terminal, marks: &[crate::shell_history::ShellMark]) {
+        use crate::shell_history::{CommandScreen as _, ShellMark, TerminalCommandScreen};
+        if !marks.contains(&ShellMark::CommandStart)
+            || !crate::mux::program_resume::agent_resume_offers_enabled()
+        {
+            return;
+        }
+        let Some(program) = TerminalCommandScreen(term)
+            .input_text()
+            .and_then(|line| crate::mux::program_resume::program_word(&line))
+        else {
+            return;
+        };
+        self.terminal_metadata
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .note_started_program(program);
     }
 
     /// The newest finished command the tracker kept, if any.
@@ -379,6 +404,10 @@ pub struct PtyTerminalRuntime {
     /// Set when the terminal printed since the last ports pass
     /// (`mux/terminal_port_watch.rs`); the reader only sets it.
     pub(crate) port_mark: crate::mux::PortMark,
+    /// What the daemon last saw of the foreground job, for a hookless
+    /// agent CLI's session (`mux/hookless_agent.rs`); idle until the
+    /// terminal publishes.
+    pub(crate) hookless_probe: Mutex<crate::mux::HooklessProbe>,
     /// OSC 133 command tracking (`terminal-command-history-v1`); idle unless
     /// the daemon records terminal commands.
     pub(super) command_tracker: Mutex<crate::shell_history::CommandTracker>,

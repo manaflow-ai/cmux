@@ -1,5 +1,5 @@
 /* TOOLTIP REFRESH (experiments.hoverLook, off by default; Leo, ask-68c2ce3e90: "i recall a lot of our
-   existing hovers and errors and whatnot look like shit"). One look for every tooltip and hover card
+   existing hovers and errors and whatnot look bad"). One look for every tooltip and hover card
    on the page: a Base UI tooltip and hover card (ui/Tooltip.tsx), a title tooltip
    (ui/titleTooltips.ts), a toolbar hint (ui/Toolbar.tsx), a chart's tooltip (.cu-tooltip). The root
    carries the arm in data-hover-look while the switch is on (ui/hoverLook.ts), so all of them change

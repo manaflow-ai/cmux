@@ -309,6 +309,7 @@ fn decode(method: &str, p: &Params) -> Option<Option<Value>> {
             .filter(|t| !t.is_empty() && graphemes(t) <= 128)
             .map(|t| case("newTabInputReady", json!({"token": t}))),
         "newTab.touched" => bare("touched"),
+        "newTab.viewShown" => p.flag("shown").map(|v| case("newTabViewShown", json!({"shown": v}))),
         "newTab.context" => bare("newTabContext"),
         "newTab.cloudPick" => bare("newTabCloudPick"),
         "newTab.warm" => p
@@ -363,12 +364,6 @@ fn decode(method: &str, p: &Params) -> Option<Option<Value>> {
                 .filter(|s| !s.is_empty() && s.len() <= 256)
                 .map(|s| case(name, json!({"sessionId": s})))
         }
-        "agent.mini" => bare("miniSubject"),
-        // A session id is short; null (or absent) is the Chief.
-        "agent.mini.show" => match p.text("sessionId") {
-            Some(s) if s.is_empty() || s.len() > 256 => None,
-            session => Some(case("showInMini", json!({"sessionId": session}))),
-        },
         "chief.face" => p.text("chief").filter(|c| is_chief_id(c)).map(|c| case("chiefFace", json!({"chief": c}))),
         "project.icon" => p
             .text("cwd")
@@ -497,8 +492,12 @@ fn run_action(p: &Params) -> Option<Value> {
         p.optional("environment", |e| id == "newCloudMachine" && is_cloud_environment_id(e))?;
     let handoff = p.optional("handoff", |h| id == "palette.newCloudChat" && is_handoff_token(h))?;
     let app = p.optional("app", |a| EDITOR_ACTIONS.contains(&id) && is_editor_id(a))?;
-    let mode =
-        p.optional("mode", |m| id == "chatPlace.set" && ["local", "cloud", "auto"].contains(&m))?;
+    // Toggle Terminal and Chat's `chat`: the chat asks for its conversation back from the terminal
+    // that holds it (webviews direct.ts `takeOver`); the app runs the switch from that terminal.
+    let mode = p.optional("mode", |m| {
+        (id == "chatPlace.set" && ["local", "cloud", "auto"].contains(&m))
+            || (id == "palette.toggleTerminalChat" && m == "chat")
+    })?;
     let priority =
         p.optional("priority", |m| id == "chatPriority.set" && ["high", "normal"].contains(&m))?;
     let cargo = ["chatPlace.set", "chatMove.retry"].contains(&id);

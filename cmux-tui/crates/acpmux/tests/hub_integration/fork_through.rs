@@ -56,6 +56,10 @@ mod codex_processes;
 #[cfg(unix)]
 #[path = "codex_usage_limits.rs"]
 mod codex_usage_limits;
+// A Codex turn whose app-server exited goes on by itself (the same fake app-server).
+#[cfg(unix)]
+#[path = "codex_exit_resume.rs"]
+mod codex_exit_resume;
 // Claude's skills in the slash command list, which share these helpers too.
 #[path = "claude_skill_commands.rs"]
 mod claude_skill_commands;

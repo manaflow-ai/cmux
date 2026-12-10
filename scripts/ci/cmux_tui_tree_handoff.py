@@ -62,7 +62,8 @@ bounded run-by-id read, so the fallback is still fixed per candidate and never w
 usage: cmux_tui_tree_handoff.py --repo OWNER/NAME --run-id ID --key KEY --fault-result RESULT [--published]
 Needs GH_TOKEN with actions: write (job logs are read with actions access).
 GH_TOKEN_SPARE, optional: a second token with actions: write and its own rate limit.
-A call refused by the API limit that resets within HANDOFF_WAIT_MAX_S is waited out once (QUOTA_WAIT_RETRY).
+A call refused by the API limit that resets within HANDOFF_WAIT_MAX_S, and before the job's deadline
+(JOB_END_EPOCH, scripts/ci/job_deadline.py), is waited out once (QUOTA_WAIT_RETRY).
 """
 from __future__ import annotations
 
@@ -74,10 +75,25 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gh_pages  # noqa: E402
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse checkout without the sibling (cmux-next-base-tier-kick.yml lists this file): inline
+    class job_deadline:  # noqa: N801
+        @staticmethod
+        def room() -> float | None:
+            ends = []
+            for name in ("JOB_END_EPOCH", "GH_HTTP_DEADLINE_AT"):
+                try:
+                    ends.append(float(os.environ.get(name) or 0))
+                except ValueError:
+                    pass
+            ends = [end for end in ends if end > 0]
+            return min(ends) - 90 - time.time() if ends else None
 
 # A deferred run's last attempt the hand-off may start: two re-runs at most.
 MAX_ATTEMPT = 3
@@ -476,16 +492,34 @@ def quota_wait_seconds(retry_before: str, now: datetime) -> float | None:
     return wait if wait <= HANDOFF_WAIT_MAX_S else None
 
 
+def fits_before_the_job_ends(wait: float, sleep: Callable[[float], None]) -> bool:
+    """Whether a WAIT-second sleep ends job_deadline.LEAVE_S before this job's deadline (JOB_END_EPOCH; in the
+    artifacts jobs GH_HTTP_DEADLINE_AT, from their GH_HTTP_DEADLINE_S), or no deadline is known. Only a real sleep can
+    run into the runner's kill, so a stubbed SLEEP (a test's) always fits, as in job_deadline.sleep."""
+    if sleep is not time.sleep:
+        return True
+    room = job_deadline.room()
+    return room is None or wait <= room
+
+
 def with_quota_wait(call: Callable[[], None], what: str, sleep: Callable[[float], None],
                     now: Callable[[], datetime]) -> None:
-    """Run CALL; on a QuotaRefused whose reset is within HANDOFF_WAIT_MAX_S, wait it out and run CALL once more.
-    A refusal past that bound, or a second refusal, is raised."""
+    """Run CALL; on a QuotaRefused whose reset is within HANDOFF_WAIT_MAX_S and before the job's deadline
+    (fits_before_the_job_ends), wait it out and run CALL once more. A refusal past either bound, or a second refusal,
+    is raised."""
     try:
         call()
         return
     except QuotaRefused as error:
         wait = quota_wait_seconds(error.retry_before, now())
         if wait is None:
+            raise
+        if not fits_before_the_job_ends(wait, sleep):
+            # The runner would cancel the job mid-sleep, with no verdict. The refusal stands instead, and main names
+            # it in its one error line (base_red_excuse's tree_handoff_quota_only reads exactly one), so this is no
+            # annotation.
+            print(f"{what}: the API limit resets before {error.retry_before}, {int(wait)}s away, past this job's "
+                  f"deadline (JOB_END_EPOCH); not waiting")
             raise
         print(f"::notice title={what} waits for the API limit::the repo installation's API limit refused a call; "
               f"it resets before {error.retry_before}, so this job waits {int(wait)}s and tries once more")
@@ -495,7 +529,6 @@ def with_quota_wait(call: Callable[[], None], what: str, sleep: Callable[[float]
 
 def main(argv: list[str], sleep: Callable[[float], None] | None = None,
          now: Callable[[], datetime] | None = None) -> int:
-    import time
     sleep = sleep or time.sleep
     now = now or (lambda: datetime.now(timezone.utc))
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

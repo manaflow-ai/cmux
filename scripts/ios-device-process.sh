@@ -97,7 +97,7 @@ while IFS= read -r pid; do
     --device "$device_id" \
     --pid "$pid" >/dev/null
   target_pids="${target_pids:+$target_pids,}$pid"
-done <<< "$running_pids"
+done < <(printf '%s\n' "$running_pids")
 
 [[ -n "$target_pids" ]] || exit 0
 

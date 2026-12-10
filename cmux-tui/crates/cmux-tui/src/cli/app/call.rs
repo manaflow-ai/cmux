@@ -44,18 +44,9 @@ pub(super) fn run(
     method: &str,
     mut params: Map<String, Value>,
 ) -> i32 {
-    let messages = &crate::localization::catalog().app_control;
     let output = global.output;
-    let identity = match super::exchange(stream, "system.identify", json!({}), READ_TIMEOUT) {
-        Ok(Ok(identity)) => identity,
-        Ok(Err(error)) => return super::super::wire::print_local_error(&error, output, 1),
-        Err(error) => return super::failure("app.transport", &error, output, 3),
-    };
-    let bundle = identity.get("bundle_id").and_then(Value::as_str).unwrap_or_default();
-    if !is_debug_bundle(bundle) {
-        let shown = if bundle.is_empty() { "?" } else { bundle };
-        let message = messages.app_call_debug_only.replace("{bundle}", shown);
-        return super::failure("app.call_debug_only", &message, output, 1);
+    if let Err(code) = require_debug_build(global, stream) {
+        return code;
     }
     params.insert("origin".into(), json!(super::action_origin()));
     match super::exchange(stream, method, Value::Object(params), WAITING_RUN_TIMEOUT) {
@@ -63,4 +54,27 @@ pub(super) fn run(
         Ok(Err(error)) => super::super::wire::print_local_error(&error, output, 1),
         Err(error) => super::failure("app.transport", &error, output, 3),
     }
+}
+
+/// Asks the app `system.identify` on `stream` and refuses (the exit code, after printing why) any
+/// app whose bundle is not a debug build. `app call` and `debug variants` (cli/debug_variants.rs)
+/// send nothing else before it passes.
+pub(in crate::cli) fn require_debug_build(
+    global: &GlobalArgs,
+    stream: &mut UnixStream,
+) -> Result<(), i32> {
+    let messages = &crate::localization::catalog().app_control;
+    let output = global.output;
+    let identity = match super::exchange(stream, "system.identify", json!({}), READ_TIMEOUT) {
+        Ok(Ok(identity)) => identity,
+        Ok(Err(error)) => return Err(super::super::wire::print_local_error(&error, output, 1)),
+        Err(error) => return Err(super::failure("app.transport", &error, output, 3)),
+    };
+    let bundle = identity.get("bundle_id").and_then(Value::as_str).unwrap_or_default();
+    if !is_debug_bundle(bundle) {
+        let shown = if bundle.is_empty() { "?" } else { bundle };
+        let message = messages.app_call_debug_only.replace("{bundle}", shown);
+        return Err(super::failure("app.call_debug_only", &message, output, 1));
+    }
+    Ok(())
 }

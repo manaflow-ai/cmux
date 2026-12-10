@@ -1,0 +1,34 @@
+{
+  "name": "cloud-ts",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "server/*"
+  ],
+  "scripts": {
+    "dev": "bun --hot server/control/src/main.ts",
+    "start": "bun server/control/src/main.ts",
+    "machine": "bun apps/machine/src/main.ts",
+    "test": "bun test",
+    "e2e": "bun e2e/smoke.ts",
+    "cli": "bun apps/cli/src/main.ts",
+    "typecheck": "tsc --noEmit -p .",
+    "bench": "bun bench/bench.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "typescript": "^5.9.0"
+  },
+  "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "0.114.0",
+    "@agentclientprotocol/codex-acp": "2.12.1",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "react": "19.2.3",
+    "react-dom": "19.2.3"
+  }
+}

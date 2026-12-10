@@ -102,30 +102,11 @@ fn workspace_key(id: &str) -> String {
     id.chars().filter(|c| *c != '-').flat_map(char::to_lowercase).collect()
 }
 
-/// The browser host's agent socket, as a cmux terminal's client finds it: the daemon's
-/// (`CMUX_BROWSER_HOST_SOCKET`, else `bh-<digest>` beside `CMUX_TUI_SOCKET`), else the default.
+/// The browser host's agent socket, as every client finds it
+/// (`cmux_tui_platform::browser_host_socket`): the named daemon's host (a
+/// link followed), else `CMUX_BROWSER_HOST_SOCKET`, else the default.
 fn host_socket() -> PathBuf {
-    let env = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
-    if let Some(path) = env("CMUX_BROWSER_HOST_SOCKET") {
-        return path.into();
-    }
-    if let Some(daemon) = env("CMUX_TUI_SOCKET") {
-        use sha2::{Digest as _, Sha256};
-        let daemon = PathBuf::from(daemon);
-        let digest = format!("{:x}", Sha256::digest(daemon.as_os_str().as_encoded_bytes()));
-        let parent = daemon.parent().map(Path::to_path_buf).unwrap_or_else(|| "/tmp".into());
-        let leaf: String = digest.chars().take(12).collect();
-        return parent.join(format!("bh-{leaf}")).join("browser-host.sock");
-    }
-    let base = match env("XDG_RUNTIME_DIR") {
-        Some(dir) => PathBuf::from(dir).join("cmux"),
-        #[cfg(unix)]
-        // SAFETY: getuid(2) has no failure modes or memory effects.
-        None => std::env::temp_dir().join(format!("cmux-{}", unsafe { libc::getuid() })),
-        #[cfg(not(unix))]
-        None => std::env::temp_dir().join("cmux"),
-    };
-    base.join("browser-host.sock")
+    cmux_tui_platform::browser_host_socket::resolve_current().0
 }
 
 /// The REPL cell that writes the workspace's page to `out`, printing `TURN_SHOT {url, id}` when it

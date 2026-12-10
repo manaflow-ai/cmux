@@ -11,8 +11,40 @@ import CmuxTheme
 /// and a soft drop shadow. Click-through and hidden from accessibility.
 @MainActor
 public final class ShortcutHintChipView: NSView {
+    /// How big a chip draws.
+    public enum Size: Sendable {
+        /// A row, tab or pane chip: classic's 10 pt sidebar pill.
+        case standard
+        /// A titlebar button's chip: classic's titlebar pill, 8 pt semibold SF Rounded at least 14 pt tall
+        /// (classic `ShortcutHintPill` at `max(8, iconSize - 5)`, `titlebarShortcutHintHeight`).
+        case titlebar
+        /// ``titlebar`` with 4 pt side padding, for a titlebar row too tight for its chips (ultra compact under
+        /// ⌥⌘, and ⌥⌘., wider than classic's ⌘[ and ⌘]).
+        case titlebarTight
+
+        var font: NSFont {
+            switch self {
+            case .standard: ShortcutHintChipView.font
+            case .titlebar, .titlebarTight: Typography.system(.rounded, size: 8, weight: .semibold)
+            }
+        }
+
+        var minimumHeight: CGFloat {
+            switch self {
+            case .standard: 0
+            case .titlebar, .titlebarTight: 14
+            }
+        }
+
+        var horizontalPadding: CGFloat {
+            switch self {
+            case .standard, .titlebar: 6
+            case .titlebarTight: 4
+            }
+        }
+    }
+
     private static let font = CheckedFont.resolve(size: 10) { .monospacedDigitSystemFont(ofSize: 10, weight: .semibold) }
-    private static let horizontalPadding: CGFloat = 6
     private static let verticalPadding: CGFloat = 2
 
     private var glass: GlassPanelView?
@@ -29,7 +61,7 @@ public final class ShortcutHintChipView: NSView {
         fill.wantsLayer = true
         fill.layer?.masksToBounds = true
         addSubview(fill)
-        label.font = Self.font
+        label.font = size.font
         label.alignment = .center
         label.lineBreakMode = .byClipping
         // A sibling above the glass, not its content: glass insets that view.
@@ -43,6 +75,15 @@ public final class ShortcutHintChipView: NSView {
 
     public override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
+    /// How big the chip draws; the overlay sets it per hint.
+    public var size: Size = .standard {
+        didSet {
+            guard size != oldValue else { return }
+            label.font = size.font
+            needsLayout = true
+        }
+    }
+
     public var text: String {
         get { label.stringValue }
         set {
@@ -54,9 +95,9 @@ public final class ShortcutHintChipView: NSView {
 
     /// The text in the chip's font plus padding, like classic's pill.
     public override var fittingSize: NSSize {
-        let size = (label.stringValue as NSString).size(withAttributes: [.font: Self.font])
-        return NSSize(width: (size.width + Self.horizontalPadding * 2).rounded(.up),
-                      height: (size.height + Self.verticalPadding * 2).rounded(.up))
+        let text = (label.stringValue as NSString).size(withAttributes: [.font: size.font])
+        return NSSize(width: (text.width + size.horizontalPadding * 2).rounded(.up),
+                      height: max((text.height + Self.verticalPadding * 2).rounded(.up), size.minimumHeight))
     }
 
     public override func setFrameSize(_ newSize: NSSize) {

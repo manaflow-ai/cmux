@@ -1,7 +1,7 @@
 // cmux-web-test-timeout: 300
-// Leo, 2026-11-22: "NEW LINE SITUATION IN THE COMPOSER IS TOO FUCKING SHIT IT PUTS ME FUCKING PARTWAY
-// IF EVEN AND JUST FUCKING DOESNT SEND ME TO THE NEXT THING IDK IF IT'S THE STUPID FUCKING WYSIWYG
-// EDITOR THAT WE NEED TO FUCKING IMPROVE OR WHAT JUST FIX THE SITUATION AND EVERY POSSIBLE SITUATION"
+// Leo, 2026-11-22: "New line situation in the composer is too stuff it puts me partway
+// if even and just doesnt send me to the next thing idk if it's the stupid wysiwyg
+// editor that we need to improve or what just fix the situation and every possible situation"
 //
 // Shift-Return and Option-Return put the caret at the start of a new line, every time: at the end of
 // the text, in its middle, in a list item or a quote, after an emoji, an attachment chip or a trailing

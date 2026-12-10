@@ -48,8 +48,12 @@ public nonisolated enum DensityPreset: String, Sendable, CaseIterable {
     /// The sizes ``omnibarScaleFactor`` scales: every `omnibar*` token and the toolbar glyphs beside the bar.
     static func isOmnibarToken(_ key: String) -> Bool { key.hasPrefix("omnibar") || key == "toolbarGlyphSize" }
 
-    /// What Spacious's strip padding adds to Default's times 1.2, so its half-point bar keeps whole-point rows.
+    /// What Spacious's strip padding and omnibar row gap add to Default's times 1.2, so its half-point bar keeps whole-point rows.
     static let spaciousGapNudge: Double = 0.5
+    /// Default's room above and below its location bar (Lucas 2026-11-20: "match chrome to be EXACTLY the same as chromium
+    /// ... top-padding 6px bottom padding 6px"), Comfortable and Spacious that times their factor: Chrome's 6 pt (`TOOLBAR_INTERIOR_MARGIN`'s vertical inset in
+    /// Chrome's layout constants), the bar's 34 pt in a 46 pt toolbar.
+    static let chromeToolbarGap: Double = 6
     /// Default's strip padding: 5 pt above, beside and under its tabs, 2 over Default-times-1's 3 (Lucas 2026-11-20: "make
     /// the top of the tabs 5px (so 2 more px)"); Comfortable and Spacious take it times their factor.
     static let defaultStripPadding: Double = 5

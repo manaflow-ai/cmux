@@ -8,7 +8,7 @@ import Testing
 /// stayed open as long as anything held the closed parent window. macOS 26 keeps a closed window alive past the end
 /// of a test, so `ParkedPageCatcherPanelsTests`, `DividerCatcherHoldsPressTests` and `OverlayTakesThePointerTests`
 /// left their panels open there (aws-m4pro-8); macOS 27 frees the window at once and hid it.
-@Suite(.serialized, .closesItsWindows)
+@Suite(.serialized, .closesItsWindows, .inTreePagesOff)
 @MainActor struct DividerCatcherPanelsCloseTests {
     @Test func theTeardownClosesEveryPanel() throws {
         _ = NSApplication.shared

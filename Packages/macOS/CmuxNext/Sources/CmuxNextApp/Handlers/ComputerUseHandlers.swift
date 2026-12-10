@@ -50,8 +50,10 @@ enum ComputerUseHandlers {
             guard focus.raiseTarget(of: session) else { throw ComputerUseSessionError.failed(ComputerUseSessionStrings.noTarget) }
         }
         work("computerUseFocusCallingTerminal") { session in
+            // The reason names what started the session: a terminal agent's terminal, else an agent chat.
             guard focus.revealCallingTerminal(of: session) else {
-                throw ComputerUseSessionError.failed(ComputerUseSessionStrings.noCallingTerminal)
+                throw ComputerUseSessionError.failed(session.terminalID == nil ? ComputerUseSessionStrings.noCallingChat
+                                                                               : ComputerUseSessionStrings.noCallingTerminal)
             }
         }
         // Stops the session a `session` argument names (the menu bar's per-agent Stop), else the one a row's drive

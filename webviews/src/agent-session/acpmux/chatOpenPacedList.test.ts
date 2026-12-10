@@ -1,4 +1,4 @@
-// A chat opens on its attach, not on the session list (Leo, 2026-10-30: "WHY DID IT TAKE 30 FUCKING
+// A chat opens on its attach, not on the session list (Leo, 2026-10-30: "Why did it take 30
 // SECONDS TO LOAD YOUR CHAT"). A busy acpmux paces its full session list (hub/list_guard.rs: one
 // build per window, up to 15 s, and every streaming agent makes the last build stale): on
 // cosmic-gray a first page of the list took 0.3 to 18 s while the chat's attach answered in 0.6 s,

@@ -356,13 +356,17 @@ fn serve_host(stream: TcpStream, shared: &Shared, seen: &Sender<Seen>) {
     }
 }
 
+/// Short retries, and the product's heartbeat: a host socket is dropped only when its room
+/// stops answering, which only `a_host_socket_lost_without_a_close_is_opened_again` makes
+/// happen. A 200 ms heartbeat here dropped live sockets whenever the fake room's thread was
+/// not scheduled for 400 ms (a loaded test run), and the test then waited on the old socket.
 fn fast() -> Timing {
     Timing {
         request: Duration::from_secs(2),
         window: Duration::from_millis(400),
         backoff_min: Duration::from_millis(20),
         backoff_max: Duration::from_millis(100),
-        heartbeat: Duration::from_millis(200),
+        heartbeat: Timing::default().heartbeat,
     }
 }
 
@@ -1535,7 +1539,9 @@ fn a_whole_chat_list_closes_the_shares_of_chats_it_left_out() {
 #[test]
 fn a_host_socket_lost_without_a_close_is_opened_again() {
     let room = FakeRoom::start(&[]);
-    let (_fake, _mux, surface, mut owner) = bridged("room-silent", &room);
+    let (_fake, mux, surface, mut owner) = bridged("room-silent", &room);
+    let heartbeat = Timing { heartbeat: Duration::from_millis(200), ..fast() };
+    assert!(shares(&mux).bridge.configure(Some(&room.url), heartbeat));
     create(&mut owner, surface);
     let (conn, _) = room.host();
     assert_eq!(room.frame(conn)["t"], "guests");
@@ -1973,6 +1979,40 @@ fn a_burst_of_prompts_stops_at_the_held_cap() {
         (refused["client_id"].clone(), refused["reason"].clone()),
         (json!("c16"), json!("share.too_many_held"))
     );
+}
+
+/// A burst while acpmux is slow to accept: the daemon listens for at most 8 calls of one
+/// attachment at once (`MAX_CALLS`), and refused the 9th prompt as `agent_session.limit`
+/// though the guest was under its 16-held cap. The relay keeps the rest in the guest's ledger
+/// and sends each as a call's answer frees a slot, so every one is accepted.
+#[test]
+fn a_burst_while_acpmux_is_slow_waits_for_a_call_slot_instead_of_being_refused() {
+    let room = FakeRoom::start(&[]);
+    let (gate, gate_rx) = channel::<()>();
+    let fixture =
+        Fixture { prompt_gate: Some(Arc::new(Mutex::new(gate_rx))), ..Fixture::default() };
+    let (fake, _mux, surface, mut owner) = bridged_with("relay-slow-burst", &room, fixture);
+    let (_share, [ann, _bob], conn) = two_guests(&room, &mut owner, surface);
+    room.send(json!({"v": 1, "t": "guest_joined", "guest_id": ann}));
+    assert_eq!(room.next(conn, "snapshot")["to"], json!(ann));
+    while fake.next_frame(Duration::from_millis(300)).is_some() {}
+    for n in 0..12 {
+        room.send(json!({"v": 1, "t": "guest_prompt", "guest_id": ann,
+            "client_id": format!("c{n}"), "text": "hello"}));
+    }
+    room.none("a prompt refused while acpmux has not accepted the first ones", |s| {
+        matches!(s, Seen::Frame { frame, .. }
+            if frame["t"] == "prompt_state" && frame["state"] == "refused")
+    });
+    for _ in 0..12 {
+        gate.send(()).unwrap();
+    }
+    let mut answered = std::collections::BTreeMap::new();
+    while answered.len() < 12 {
+        let state = room.next(conn, "prompt_state");
+        assert_ne!(state["state"], "refused", "{state}");
+        answered.insert(state["client_id"].as_str().unwrap().to_owned(), state["state"].clone());
+    }
 }
 
 /// A room whose `hello` gives no socket count: the guest's first `guest_left` ends its relay, so
@@ -2496,14 +2536,16 @@ fn a_talk_guests_fork_uploads_its_masked_bundle_and_a_view_guests_is_refused() {
     keys.sort_unstable();
     assert_eq!(keys, ["env", "format", "records", "source"], "no folder: no repo");
     assert_eq!(body["format"], "cmux.share-fork.v1");
+    // The fake's attach page opens with its own prompt (seq 1, `agent_session_attach_tests`), which
+    // the guest is relayed too: two prompts through seq 11.
     assert_eq!(
         (body["source"]["turn"].clone(), body["source"]["through_seq"].clone()),
-        (json!(1), json!(11)),
+        (json!(2), json!(11)),
         "{body}"
     );
     let seqs: Vec<u64> =
         body["records"].as_array().unwrap().iter().map(|r| r["seq"].as_u64().unwrap()).collect();
-    assert_eq!(seqs, [10, 11]);
+    assert_eq!(seqs, [1, 10, 11], "through 11: not the later record 12");
     assert!(!body.to_string().contains(&secret), "{body}");
     room.none(
         "a refusal of the uploaded fork",

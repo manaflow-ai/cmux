@@ -46,12 +46,48 @@ pub(super) fn run(local: &str) -> Value {
     } else {
         estimate.bytes
     };
+    let projected = super::super::sync_cli::project::enabled();
+    let footprint = projected.then(|| footprint_size(&estimate)).flatten();
     json!({
         "ok": true,
         "estimate": estimate.json(),
         "estimate_bytes": bytes,
         "needed_size": needed_size(bytes),
+        "projected": projected,
+        "footprint_size": footprint,
     })
+}
+
+/// A projected folder's entries ([`footprint_size`]) past which the machine's own work (the mounted
+/// listing, the agent, its builds) wants `md`'s 8 GB: about 110 bytes of listing a file held in
+/// memory, plus what the reads cache beside it.
+const MD_FILES: u64 = 200_000;
+/// Past which it wants `lg`'s 16 GB: a 1M-entry listing is about 110 MB resident and twice that while
+/// a head's listing is swapped for the whole one.
+const LG_FILES: u64 = 1_000_000;
+/// The folder's bytes past which `md`, and `lg`: the reads and the background copy (capped by
+/// cmux-projection `overlay_bulk`) work in proportion to them.
+const MD_BYTES: u64 = 8 * GIB;
+const LG_BYTES: u64 = 20 * GIB;
+
+/// The least size a chat's machine wants for a folder that is projected (`sync_cli::project`), not
+/// copied: the whole folder is mounted and read on demand, so the machine holds `folder_files` and
+/// `folder_bytes`, not what a first pass sends ([`run`]'s `estimate_bytes`, which sizes the disk).
+/// None for a folder an `sm` machine serves (an ordinary repository: a start keeps the warm spare's
+/// fast path); `md` past [`MD_FILES`] files or [`MD_BYTES`]; `lg` past [`LG_FILES`] or [`LG_BYTES`],
+/// or a listing cut short by its time bound or file limit (more than it counted). Never above `lg`,
+/// the largest size Pro, Team and Plus give; the App holds it within the plan's largest too.
+pub(super) fn footprint_size(
+    estimate: &super::super::sync_cli::estimate::Estimate,
+) -> Option<&'static str> {
+    let (files, bytes) = (estimate.folder_files, estimate.folder_bytes);
+    if !estimate.complete || files > LG_FILES || bytes > LG_BYTES {
+        Some("lg")
+    } else if files > MD_FILES || bytes > MD_BYTES {
+        Some("md")
+    } else {
+        None
+    }
 }
 
 /// The least disk that holds `bytes` of folder at all: the folder and [`RESERVED_BYTES`]. The rule every refusal

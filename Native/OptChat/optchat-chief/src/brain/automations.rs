@@ -27,10 +27,6 @@ pub enum AutomationsRequest {
     },
 }
 
-/// The longest the brain waits before it reads the wall clock again while a
-/// schedule is active.
-const SCHEDULE_RECHECK: Duration = Duration::from_secs(60);
-
 /// The owner's update actions.
 pub const UPDATE_ACTIONS: [&str; 4] = ["pause", "resume", "delete", "run"];
 
@@ -196,17 +192,17 @@ impl Brain {
             .filter(|a| !a.paused)
             .filter_map(|a| a.next_ms)
             .min()
+            // The brain's timer counts time asleep (sleep_clock.rs): a 9:00
+            // fire after a night's sleep comes at wake, with no recheck each
+            // minute.
             .map(at)
-            // An Instant stands still while the Mac sleeps: look at the wall
-            // clock again at least once a minute, so a 9:00 fire after a
-            // night's sleep comes at wake, not hours later.
-            .map(|due| due.min(Instant::now() + SCHEDULE_RECHECK))
     }
 
     /// Fires every schedule due at `now_ms` (wall clock). A schedule missed
     /// while the host was down or the Mac slept fires once and goes on from
     /// now.
     pub fn fire_automations_at(&mut self, now_ms: u64) {
+        self.observe_sleep(now_ms);
         let due: Vec<usize> = self
             .state
             .automations
@@ -221,9 +217,10 @@ impl Brain {
             let late = now_ms.saturating_sub(at) / 1000;
             let why = if late > 60 {
                 format!(
-                    "at {}, {} min late: this Mac's Chief was not running then",
+                    "at {}, {} min late: {}",
                     crate::automations::local_time(at),
-                    late / 60
+                    late / 60,
+                    self.late_reason(at, now_ms)
                 )
             } else {
                 format!("at {}", crate::automations::local_time(at))

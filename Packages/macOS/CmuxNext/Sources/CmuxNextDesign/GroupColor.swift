@@ -9,7 +9,7 @@ public import CmuxNextDesignTokens
 /// Group colors are user content, so blue is allowed here (the no-blue rule
 /// covers app chrome). The tokens draw the vibrant palette (``GroupPalette/vibrant``): clean,
 /// bright colors that read as color on dark and light glass. They replace the low-saturation set
-/// that went brown and olive under a dark veil (Leo 2026-11-06: "these are ugly-ass colors,
+/// that went brown and olive under a dark veil (Leo 2026-11-06: "these are ugly colors,
 /// bro. These are frumpy"); a sidebar group draws its token from the chosen palette
 /// (`GroupColor.paletteRGB`).
 public nonisolated enum GroupColor: String, CaseIterable, Codable, Hashable, Sendable {

@@ -16,7 +16,7 @@ mkdir -p "$(dirname "$swift")" "$(dirname "$json")"
 
 arm() { # tier identifiers... -> one `tier` switch arm, or nothing for an empty list
   local tier="$1" names
-  names="$(sed -E 's/([A-Za-z_][A-Za-z0-9_]*)/.\1/g' <<<"$2")"
+  names="$(sed -E 's/([A-Za-z_][A-Za-z0-9_]*)/.\1/g' < <(printf '%s\n' "$2"))"
   [[ -n "${2//[[:space:],]/}" ]] || return 0
   printf '        case %s:\n            return .%s\n' "$names" "$tier"
 }

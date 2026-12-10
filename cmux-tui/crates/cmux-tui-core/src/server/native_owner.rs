@@ -78,6 +78,8 @@ const COMMANDS: &[&str] = &[
     "agent-transfer-commit",
     "agent-transfer-abort",
     "agent-transfer-source",
+    "agent-transfer-info",
+    "agent-transfer-preflight",
     "agent-inventory",
     "agent-inventory-refresh",
     "agent-inventory-watch",
@@ -149,6 +151,9 @@ const CAPABILITIES: &[&str] = &[
     // Both ride commands this carrier already admits (`set-divider-visible`, `split`).
     crate::mux::SPLIT_DIVIDER_VISIBILITY_CAPABILITY,
     split_kind::SPLIT_AROUND_CAPABILITY,
+    crate::SPLIT_SIZING_POLICY_CAPABILITY,
+    crate::CLOSE_SIZING_POLICY_CAPABILITY,
+    crate::LAYOUT_REVISION_FENCE_CAPABILITY,
     SESSION_IDENTITY_CAPABILITY,
     TERMINAL_ENV_CAPABILITY,
     TERMINAL_PLACEMENT_ENV_CAPABILITY,

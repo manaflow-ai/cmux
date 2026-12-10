@@ -49,7 +49,7 @@ test("keyboard focus and action visibility remain independent of pointer capabil
   for (const action of actions) {
     if (fadeActions.includes(action)) {
       const focus = rules.find(
-        ({ rule }) => rule.selectorText.includes(`${action}:focus-within`) && rule.style.getPropertyValue("transition"),
+        ({ rule }) => rule.selectorText.includes(`${action}:has(:focus-visible)`) && rule.style.getPropertyValue("transition"),
       );
       expect(focus).toBeDefined();
       expect(focus!.media).toEqual(["(prefers-reduced-motion: no-preference)"]);
@@ -84,9 +84,7 @@ test("the background command hint has no delayed entrance animation", () => {
 // keeps its room while it is offered (backgroundHintRoom.experiment.ts), so pointing at the line
 // changes its opacity alone: no rule under the pointer moves it or gives it room it lacked at rest.
 test("pointing at the live line changes only the background command hint's opacity", () => {
-  const hidden = rules.find(
-    ({ rule, media }) => !media.length && rule.selectorText === ":is(.cv-worked, .cv-activity) .cv-command__bg",
-  );
+  const hidden = rules.find(({ rule, media }) => !media.length && rule.selectorText === ".cv-worked .cv-command__bg");
   expect(hidden?.rule.style.position).toBe("");
   expect(hidden?.rule.style.flexShrink).toBe("0");
   expect(hidden?.rule.style.opacity).toBe("0");

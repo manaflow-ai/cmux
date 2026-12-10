@@ -24,11 +24,18 @@ const HELP: &str = "Usage: cmux debug perf [status|on|off|--follow [--json]|snap
 /// How long one follow read waits on the daemon for a new event.
 const FOLLOW_WAIT_MS: u64 = 25_000;
 
-/// Handles `cmux debug perf` before the app scope (`debug ...` app actions).
+// `cmux debug variants`: a DEV build's variant switches (debug_variants.rs), routed here with `perf`.
+#[path = "debug_variants.rs"]
+mod variants;
+
+/// Handles `cmux debug perf` and `cmux debug variants` before the app scope (`debug ...` app actions).
 pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     let (global, command_args) = parse_globals(args).ok()?;
     match command_args.as_slice() {
         [debug, perf, rest @ ..] if debug == "debug" && perf == "perf" => Some(run(&global, rest)),
+        [debug, verb, rest @ ..] if debug == "debug" && verb == "variants" => {
+            Some(variants::run_args(&global, rest))
+        }
         _ => None,
     }
 }

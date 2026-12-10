@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.mobile.phoneFolderAccess.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "After you allow it on your iPhone, the iPhone can list and open the folders cmux can open on this Mac. Turning this off stops every iPhone at once and clears this Mac's list of allowed iPhones."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "بعد أن تسمح بذلك على iPhone، يمكن لجهاز iPhone عرض المجلدات التي يستطيع cmux فتحها على هذا الـ Mac وفتحها. يؤدي إيقاف هذا الخيار إلى إيقاف كل أجهزة iPhone فورًا ومسح قائمة أجهزة iPhone المسموح بها على هذا الـ Mac."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nakon što to dozvolite na iPhoneu, iPhone može prikazati i otvoriti mape koje cmux može otvoriti na ovom Macu. Isključivanjem se odmah zaustavljaju svi iPhonei i briše se lista dozvoljenih iPhonea na ovom Macu."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Når du har tilladt det på din iPhone, kan iPhonen vise og åbne de mapper, cmux kan åbne på denne Mac. Slår du dette fra, stoppes alle iPhones med det samme, og denne Macs liste over tilladte iPhones ryddes."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nachdem du es auf deinem iPhone erlaubt hast, kann das iPhone die Ordner auflisten und öffnen, die cmux auf diesem Mac öffnen kann. Wenn du dies ausschaltest, werden alle iPhones sofort gestoppt und die Liste der erlaubten iPhones auf diesem Mac gelöscht."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Después de permitirlo en tu iPhone, el iPhone puede ver y abrir las carpetas que cmux puede abrir en este Mac. Al desactivarlo se detienen todos los iPhone a la vez y se borra la lista de iPhone permitidos de este Mac."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Une fois que vous l’avez autorisé sur votre iPhone, l’iPhone peut lister et ouvrir les dossiers que cmux peut ouvrir sur ce Mac. Désactiver cette option arrête tous les iPhone immédiatement et efface la liste des iPhone autorisés sur ce Mac."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dopo averlo consentito sul tuo iPhone, l’iPhone può elencare e aprire le cartelle che cmux può aprire su questo Mac. Disattivandolo, tutti gli iPhone vengono fermati subito e l’elenco degli iPhone consentiti su questo Mac viene cancellato."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone で許可すると、この Mac 上で cmux が開けるフォルダを iPhone から一覧表示して開けます。オフにすると、すべての iPhone がすぐに停止し、この Mac の許可済み iPhone のリストが消去されます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "បន្ទាប់ពីអ្នកអនុញ្ញាតនៅលើ iPhone របស់អ្នក iPhone អាចរាយ និងបើកថតដែល cmux អាចបើកនៅលើ Mac នេះ។ ការបិទវានឹងបញ្ឈប់ iPhone ទាំងអស់ភ្លាមៗ ហើយសម្អាតបញ្ជី iPhone ដែលបានអនុញ្ញាតរបស់ Mac នេះ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone에서 허용하면 iPhone이 이 Mac에서 cmux가 열 수 있는 폴더를 나열하고 열 수 있습니다. 이 기능을 끄면 모든 iPhone이 즉시 중지되고 이 Mac의 허용된 iPhone 목록이 지워집니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Når du har tillatt det på iPhonen, kan iPhonen vise og åpne mappene cmux kan åpne på denne Macen. Slår du dette av, stoppes alle iPhoner med en gang, og denne Macens liste over tillatte iPhoner tømmes."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Po zezwoleniu na iPhonie iPhone może wyświetlać i otwierać foldery, które cmux może otworzyć na tym Macu. Wyłączenie tej opcji od razu zatrzymuje wszystkie iPhone’y i czyści listę dozwolonych iPhone’ów na tym Macu."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Depois que você permitir no iPhone, o iPhone pode listar e abrir as pastas que o cmux pode abrir neste Mac. Desativar esta opção interrompe todos os iPhones de uma vez e limpa a lista de iPhones permitidos deste Mac."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "После того как вы разрешите это на iPhone, iPhone сможет просматривать и открывать папки, которые cmux может открыть на этом Mac. Если выключить этот параметр, все iPhone сразу будут остановлены, а список разрешённых iPhone на этом Mac будет очищен."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "หลังจากที่คุณอนุญาตบน iPhone แล้ว iPhone จะแสดงและเปิดโฟลเดอร์ที่ cmux เปิดได้บน Mac เครื่องนี้ได้ การปิดตัวเลือกนี้จะหยุด iPhone ทุกเครื่องทันทีและล้างรายการ iPhone ที่อนุญาตบน Mac เครื่องนี้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iPhone’unuzda izin verdikten sonra iPhone, cmux’un bu Mac’te açabildiği klasörleri listeleyip açabilir. Bunu kapatmak tüm iPhone’ları hemen durdurur ve bu Mac’in izin verilen iPhone listesini temizler."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Після того як ви дозволите це на iPhone, iPhone зможе показувати й відкривати теки, які cmux може відкрити на цьому Mac. Якщо вимкнути цей параметр, усі iPhone одразу буде зупинено, а список дозволених iPhone на цьому Mac буде очищено."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sau khi bạn cho phép trên iPhone, iPhone có thể liệt kê và mở các thư mục mà cmux có thể mở trên máy Mac này. Tắt tùy chọn này sẽ dừng mọi iPhone ngay lập tức và xóa danh sách iPhone được phép trên máy Mac này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 iPhone 上允许后，iPhone 可以列出并打开 cmux 在这台 Mac 上能打开的文件夹。关闭此项会立即停止所有 iPhone，并清除这台 Mac 上已允许的 iPhone 列表。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 iPhone 上允許後，iPhone 可以列出並開啟 cmux 在這台 Mac 上能開啟的資料夾。關閉此項會立即停止所有 iPhone，並清除這台 Mac 上已允許的 iPhone 清單。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

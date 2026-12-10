@@ -179,7 +179,7 @@ test("a refused open of the started chat logs the chat's session id", async () =
 });
 
 // Leo, 2026-11-12: "if we do the recovery needs to be a lot better and it shouldn't talk so much
-// bullshit", and on a Try again line: "try what? no, it should just automatically do stuff". A start
+// nonsense", and on a Try again line: "try what? no, it should just automatically do stuff". A start
 // with no connection to acpmux drew "cmux lost its connection to the agent service while starting
 // Claude Code. Try again, and if it keeps happening, quit and reopen cmux to reconnect." with Retry.
 test("a start with no connection to acpmux draws no card, keeps starting, and logs its cause", async () => {

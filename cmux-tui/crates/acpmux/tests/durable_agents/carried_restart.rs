@@ -1,7 +1,7 @@
 //! A restart while Claude Code runs a turn on a steer it read after its last turn ended
 //! (`hub/carried_turn.rs`): that turn's prompt is the hub's own and had not gone out when the
 //! daemon stopped. The next daemon must run that turn on, not record it as never received
-//! (Leo, 2026-10-29: "you clearly just ended some fucking turns, and it still fucking shows
+//! (Leo, 2026-10-29: "you clearly just ended some turns, and it still shows
 //! this.").
 
 use super::*;

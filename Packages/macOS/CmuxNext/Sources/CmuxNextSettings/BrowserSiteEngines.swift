@@ -20,6 +20,9 @@ public import Foundation
 public nonisolated struct BrowserSiteEngines: Sendable, Hashable {
     /// Normalized pattern (lowercase host, optional `/path`) to engine.
     public let rules: [String: BrowserDefaultEngine]
+    /// `browser.learnedWebKitSites`, read with the rules (BrowserSiteEngines+Learned.swift): not
+    /// part of ``rules`` until ``learning(_:)`` merges them.
+    public internal(set) var learned: [String] = []
 
     /// Every protected-media site on WebKit: `siteEnginesDefault`, from
     /// schemas/settings/source/browser.json (SettingsSchema+Browser.generated.swift).
@@ -66,8 +69,11 @@ public nonisolated struct BrowserSiteEngines: Sendable, Hashable {
         let diagnostics = (reply["problems"]?.arrayValue ?? []).compactMap(\.stringValue).map {
             SettingsDiagnostic(kind: .invalidValue, path: "browser.siteEngines", message: $0)
         }
-        guard case .object? = reply["rules"] else { return (fallback, diagnostics) }
-        return (BrowserSiteEngines(normalized: engines(reply["rules"])), diagnostics)
+        var parsed = fallback
+        if case .object? = reply["rules"] { parsed = BrowserSiteEngines(normalized: engines(reply["rules"])) }
+        let (learned, learnedDiagnostics) = parseLearned(root)
+        parsed.learned = learned
+        return (parsed, diagnostics + learnedDiagnostics)
     }
 
     private static func engines(_ value: JSONValue?) -> [String: BrowserDefaultEngine] {

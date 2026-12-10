@@ -30,9 +30,8 @@ done
 [[ "$model" =~ ^[A-Za-z0-9._/-]{1,80}$ ]] || { echo "session-recap-row-shots.sh: model=NAME" >&2; exit 2; }
 [[ "$claude_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "session-recap-row-shots.sh: claude=X.Y.Z" >&2; exit 2; }
 [[ "$(uname -s)" == Darwin ]] || { echo "session-recap-row-shots.sh: runs on a Mac" >&2; exit 2; }
-report="$root/.build/session-recap-row-shots"
-mkdir -p "$report/shots"
 tmp="$(mktemp -d)"
+report="$root/.build/session-recap-row-shots"  # finish reads it: set in the block mktemp-trap.test.py runs alone
 finish() {
   tar -czf "$report/report.tgz" -C "$report" --exclude report.tgz . 2>/dev/null || true
   measure_remove_scratch "$tmp"
@@ -40,6 +39,7 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+mkdir -p "$report/shots"
 echo "SRR host=$(scutil --get ComputerName 2>/dev/null || hostname) macos=$(sw_vers -productVersion) harness_rev=$(git rev-parse HEAD) build=${build:-harness} model=$model"
 curl -fsS -m 10 -o /dev/null "$base_url/_subrouter/ready" || { echo "SRR FAIL rig: the route $base_url is not reachable" >&2; exit 3; }
 

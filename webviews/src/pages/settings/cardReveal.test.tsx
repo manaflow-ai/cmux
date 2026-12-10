@@ -14,9 +14,9 @@ import { installVirtualSizes } from "../../../test/support/virtualSizes";
 import { installCardRects, settingsCardSizes } from "../../../test/support/settingsCardSizes";
 
 const restore = installDom();
-afterAll(() => {
+afterAll(async () => {
   setSystemTime();
-  restore();
+  await restore();
 });
 installVirtualSizes({ HTMLElement: globalThis.window.HTMLElement }, settingsCardSizes);
 installCardRects({ HTMLElement: globalThis.window.HTMLElement });

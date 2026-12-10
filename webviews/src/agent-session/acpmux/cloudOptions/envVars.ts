@@ -71,7 +71,16 @@ export function withFolder(
 ): CloudEnvVar[] {
   const rest = (vars ?? []).filter((v) => !(v.scope === "folder" && v.name === variable.name));
   if (!on || !folderSendable(variable)) return rest;
-  return [...rest, { name: variable.name, scope: "folder", secretRef: folderRef(variable.file, variable.name) }];
+  return [
+    ...rest,
+    {
+      name: variable.name,
+      scope: "folder",
+      secretRef: folderRef(variable.file, variable.name),
+      // Kept with the pick: a start with no vault must leave a secret out, whatever its name looks like.
+      ...(isFolderSecret(variable) ? { secret: true as const } : {}),
+    },
+  ];
 }
 
 /// Whether `variable` can reach a Cloud machine: a plain value, or a secret with a host to send it to.

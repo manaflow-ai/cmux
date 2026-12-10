@@ -46,7 +46,7 @@ rm -rf "$out" "$work"
 mkdir -p "$out" "$work"
 echo "RIVALS-MACHINE host=$(scutil --get ComputerName 2>/dev/null || hostname) sha=$sha chip=\"$(sysctl -n machdep.cpu.brand_string)\" macos=$(sw_vers -productVersion) load=\"$(uptime | sed 's/.*load averages*: //')\""
 want=()
-IFS=, read -ra names <<< "$apps"
+IFS=, read -ra names < <(printf '%s\n' "$apps")
 for name in "${names[@]}"; do
   case "$name" in
     cmux) want+=(cmux-nightly) ;;

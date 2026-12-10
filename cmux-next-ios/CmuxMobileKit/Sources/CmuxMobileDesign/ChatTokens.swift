@@ -33,10 +33,6 @@ extension Color {
     /// the view redraws when the choice changes. Never hard-code a hue in its place.
     public static var cmuxMobileAccent: Color { CmuxMobileAccentTheme.shared.accentToken.color }
     public static var cmuxMobileOnAccent: Color { CmuxMobileAccentTheme.shared.onAccentToken.color }
-    /// Send's fill and ink in the terminal composer: the accent's hue, or the theme's blue with
-    /// Default (`CmuxMobileAccentTheme.sendToken`). The agent chat's Send is the accent itself.
-    public static var cmuxMobileSend: Color { CmuxMobileAccentTheme.shared.sendToken.color }
-    public static var cmuxMobileOnSend: Color { CmuxMobileAccentTheme.shared.onSendToken.color }
     public static let cmuxMobileSuccess = dynamic(dark: rgba(0x30D158), light: rgba(0x34C759))
     public static let cmuxMobileDanger = dynamic(dark: rgba(0xFF453A), light: rgba(0xFF3B30))
     public static let cmuxMobileWarning = dynamic(dark: rgba(0xFFD60A), light: rgba(0xFFCC00))
@@ -72,8 +68,6 @@ extension UIColor {
     /// The user's accent: resolved from the current choice each time a trait collection resolves it.
     public static let cmuxMobileAccent = UIColor { CmuxMobileAccentTheme.shared.accentToken.uiColor.resolvedColor(with: $0) }
     public static let cmuxMobileOnAccent = UIColor { CmuxMobileAccentTheme.shared.onAccentToken.uiColor.resolvedColor(with: $0) }
-    public static let cmuxMobileSend = UIColor { CmuxMobileAccentTheme.shared.sendToken.uiColor.resolvedColor(with: $0) }
-    public static let cmuxMobileOnSend = UIColor { CmuxMobileAccentTheme.shared.onSendToken.uiColor.resolvedColor(with: $0) }
     public static let cmuxMobileSuccess = UIColor { $0.userInterfaceStyle == .dark ? Color.rgba(0x30D158) : Color.rgba(0x34C759) }
     public static let cmuxMobileDanger = UIColor { $0.userInterfaceStyle == .dark ? Color.rgba(0xFF453A) : Color.rgba(0xFF3B30) }
     public static let cmuxMobileWarning = UIColor { $0.userInterfaceStyle == .dark ? Color.rgba(0xFFD60A) : Color.rgba(0xFFCC00) }
@@ -138,7 +132,8 @@ public struct IconActionLabel: View {
         Image(systemName: systemImage)
             .font(.system(size: size, weight: .regular))
             .foregroundStyle(.secondary)
-            .contentTransition(.symbolEffect(.replace))
+            // Copy's glyph morphs to a checkmark and back (a crossfade under Reduce Motion).
+            .copyMorphTransition()
             // 44 pt hit target at least (HIG); the glyph keeps its 16 pt size.
             .frame(width: max(44, size * 2), height: max(44, size * 2))
             .contentShape(.rect)

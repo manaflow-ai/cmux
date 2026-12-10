@@ -66,7 +66,7 @@ enum DebugAgentCursorDemo {
             if let host = controller.agentCursor.stack?.host {
                 for session in host.sessions {
                     guard let cursor = host.cursorLayer(for: session) else { continue }
-                    let position = cursor.root.position
+                    let position = cursor.tip
                     cursors.append(.object([
                         "session": .string(session),
                         "x": .number(Double(position.x)),
@@ -74,7 +74,7 @@ enum DebugAgentCursorDemo {
                         "hidden": .bool(cursor.root.isHidden),
                         "paused": .bool(cursor.isPaused),
                         "indicator": .bool(cursor.showsIndicator),
-                        "animations": .array((cursor.root.animationKeys() ?? []).map { .string($0) }),
+                        "animations": .array(cursor.animationKeys.map { .string($0) }),
                     ]))
                 }
             }

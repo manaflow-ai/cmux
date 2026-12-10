@@ -29,7 +29,7 @@ run >/dev/null || fail "a settings input change is the PR autofix's"
 
 merge README.md "docs: readme"
 if out="$(run)"; then fail "stale files a pull request inherits are red: $out"; fi
-grep -q "from the base" <<<"$out" || fail "names the base: $out"
+grep -q "from the base" < <(printf '%s\n' "$out") || fail "names the base: $out"
 
 merge Packages/macOS/CmuxNext/Sources/CmuxNextActions/A.swift "$(printf 'chore(next): PR autofix at 0123456789ab\n\nAutofix-Run: https://x/1')"
 if out="$(run)"; then fail "an autofix head is checked strictly: $out"; fi

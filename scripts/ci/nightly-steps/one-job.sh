@@ -43,8 +43,28 @@ case "${1:-}" in
   signed)
     { echo "CHANNEL_APP_PATH=signed/$APP_NAME.app"; echo "STAPLED_APP_FALLBACK_ID=$FALLBACK"; } >> "$GITHUB_ENV"
     ;;
+  bases-start)
+    # Before the notary wait: the earlier builds' DMGs and the notes span need neither the notarized DMG nor a key.
+    state="$RUNNER_TEMP/nightly-helper-builds"
+    [ -z "${SPARKLE_PRIVATE_KEY:-}${NEXT_SPARKLE_PRIVATE_KEY:-}${GH_TOKEN:-}${GITHUB_TOKEN:-}" ] \
+      || { echo "error: the background work beside the notary wait gets no key and no token" >&2; exit 1; }
+    if [ "$TRACK" = nightly-next ] && grep -q '"${1:-}" = bases' scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh 2>/dev/null; then
+      python3 "$PUBLISH_TOOLING/ci/background_build.py" start --state "$state" nearest-bases -- \
+        bash scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh bases
+    fi
+    if [ "$SHOULD_PUBLISH" = true ] && [[ "$NOTES_HEAD" =~ ^[0-9a-f]{40}$ ]] && [ -f scripts/cmux-next/fetch-release-notes-span.sh ]; then
+      python3 "$PUBLISH_TOOLING/ci/background_build.py" start --state "$state" notes-span -- \
+        bash "$PUBLISH_TOOLING/ci/nightly-steps/publish-prepare-release-notes.sh" prefetch
+    fi
+    ;;
   deltas-start)
     state="$RUNNER_TEMP/nightly-helper-builds"
+    # The bases fetch started beside the notary wait: take its bases (a failed or slow one is stopped and the
+    # prebuild fetches its own).
+    if [ -f "$state/nearest-bases.pid" ]; then
+      python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$state" nearest-bases --timeout 90 \
+        || python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$state" nearest-bases || true
+    fi
     [ -z "${SPARKLE_PRIVATE_KEY:-}${NEXT_SPARKLE_PRIVATE_KEY:-}${GH_TOKEN:-}${GITHUB_TOKEN:-}" ] \
       || { echo "error: the background work beside the bundle's checks gets no key and no token" >&2; exit 1; }
     # A build tree from before the keyless prebuild builds its deltas in the keyed step, as before.
@@ -52,14 +72,15 @@ case "${1:-}" in
       python3 "$PUBLISH_TOOLING/ci/background_build.py" start --state "$state" nearest-deltas -- \
         bash scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh prebuild
     fi
-    if [ "$SHOULD_PUBLISH" = true ] && [[ "$NOTES_HEAD" =~ ^[0-9a-f]{40}$ ]] && [ -f scripts/cmux-next/fetch-release-notes-span.sh ]; then
+    if [ "$SHOULD_PUBLISH" = true ] && [[ "$NOTES_HEAD" =~ ^[0-9a-f]{40}$ ]] && [ -f scripts/cmux-next/fetch-release-notes-span.sh ] \
+        && [ ! -f "$state/notes-span.pid" ]; then
       python3 "$PUBLISH_TOOLING/ci/background_build.py" start --state "$state" notes-span -- \
         bash "$PUBLISH_TOOLING/ci/nightly-steps/publish-prepare-release-notes.sh" prefetch
     fi
     ;;
   deltas-join)
     state="$RUNNER_TEMP/nightly-helper-builds"
-    for name in nearest-deltas notes-span; do
+    for name in nearest-bases nearest-deltas notes-span size-budget; do
       [ -f "$state/$name.pid" ] || continue
       if [ "$name" = nearest-deltas ] && [ "${NIGHTLY_NEXT_DELTAS_AFTER_FEED:-}" = true ] && [ ! -f "$state/$name.status" ]; then
         # A bounded grace, so the pushed build carries its nearest deltas (ask-1f1e9b8ec5): stopped at once, the
@@ -70,6 +91,17 @@ case "${1:-}" in
         fi
         python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$state" "$name"
         echo "::notice title=nightly-next $name::the prebuild did not finish beside the checks; the deltas after the feed build it"
+        # Where the window went (run 47451759537 stopped it with no line of its log shown).
+        echo "::group::$name so far"; tail -n 60 "$state/$name.log" 2>/dev/null | sed 's/^::/: :/' || true; echo "::endgroup::"
+        continue
+      fi
+      if [ "$name" = size-budget ]; then
+        # Started beside the smoke; a red budget is reported after the feed, never before it.
+        if ! python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$state" "$name" --timeout 300; then
+          python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$state" "$name"
+          echo "BUDGET_RESULT=failed" >> "$GITHUB_ENV"
+          echo "::warning title=Bundle size budget::red; the run fails after the feed is published"
+        fi
         continue
       fi
       if ! python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$state" "$name" --timeout "${DELTAS_JOIN_SECONDS:-900}"; then

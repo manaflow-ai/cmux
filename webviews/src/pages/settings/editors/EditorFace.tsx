@@ -1,0 +1,105 @@
+// A search result's editor before the person reaches for it: the switch or menu button as it looks,
+// with none of its machinery (Base UI's switch and menu, their hooks and listeners). A one-letter
+// search draws a screen of rows at once, and those editors were a third of the key's work (VM
+// ablation, 2026-12-03). The row draws its real editor once the pointer enters it or it takes the
+// focus (SettingRow `lazyEditor`), so every press, drag and key reaches the real control; a face
+// that is activated anyway (VoiceOver, a script) does what the control does.
+import { useStore } from "../context";
+import { Button } from "../../../ui/Button";
+import type { SchemaRow } from "../schema";
+import { menuChoices, pickMenuChoice } from "./menuChoices";
+
+/** The page's switch (ToggleEditor, ui/Switch over Base UI) as it draws: one button and its thumb. */
+export function SwitchFace({
+  row,
+  checked,
+  disabled,
+  labelId,
+}: {
+  row: SchemaRow;
+  checked: boolean;
+  disabled: boolean;
+  labelId: string;
+}) {
+  const store = useStore();
+  const state = checked ? { "data-checked": "" } : { "data-unchecked": "" };
+  return (
+    <Button
+      bare
+      type="button"
+      role="switch"
+      className="ui-switch"
+      data-size="sm"
+      data-face=""
+      aria-checked={checked}
+      aria-labelledby={labelId}
+      disabled={disabled}
+      data-disabled={disabled ? "" : undefined}
+      {...state}
+      onClick={() => void store.set(row.key, !checked)}
+    >
+      <span className="ui-switch-thumb" {...state} />
+    </Button>
+  );
+}
+
+/**
+ * A menu row's control (MenuEditor, editors/Select.tsx) as it draws: the native mirror and the menu
+ * button with the shown value. Activated, it asks the row for its real menu (`onOpen`).
+ */
+export function MenuFace({
+  row,
+  value,
+  disabled,
+  labelId,
+  onOpen,
+}: {
+  row: SchemaRow;
+  value: unknown;
+  disabled: boolean;
+  labelId: string;
+  onOpen(): void;
+}) {
+  const store = useStore();
+  const { selected, options } = menuChoices(row, value);
+  const valueId = `${labelId}-value`;
+  return (
+    <span className="select" data-face="">
+      <select
+        className="field ui-select-native"
+        value={selected}
+        disabled={disabled}
+        aria-labelledby={labelId}
+        aria-hidden="true"
+        // ui-allow: an automation mirror, not a control (editors/Select.tsx).
+        tabIndex={-1}
+        onChange={(event) => pickMenuChoice(store, row, event.currentTarget.value)}
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+      <span className="ui-select ui-select-shared">
+        <Button
+          bare
+          type="button"
+          className="ui-button ui-select-button field"
+          aria-labelledby={`${labelId} ${valueId}`}
+          aria-haspopup="menu"
+          aria-expanded={false}
+          data-field-trigger=""
+          disabled={disabled}
+          data-disabled={disabled ? "" : undefined}
+          onClick={onOpen}
+        >
+          <span id={valueId} className="ui-select-value">
+            {options.find((option) => option.value === selected)?.label ?? ""}
+          </span>
+          <span className="ui-select-chevron" aria-hidden="true" />
+        </Button>
+      </span>
+    </span>
+  );
+}

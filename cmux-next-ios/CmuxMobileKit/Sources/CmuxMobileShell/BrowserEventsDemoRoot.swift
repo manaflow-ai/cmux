@@ -8,8 +8,14 @@ import SwiftUI
 import UIKit
 
 /// Synthetic host data, rendered by the production browser and TabsKit controls.
-/// Launch with `-cmux-mobile-browser-events empty|context|select|dialog|prompt|page-menu|video`
-/// (`video`: the page is a moving clip, no synthetic backdrop over it).
+/// Launch with `-cmux-mobile-browser-events empty|context|select|dialog|prompt|page-menu|video|resize|keyboard|under-light|under-dark|under-error|page-bg-light|page-bg-dark|page-bg-theme|page-bg-legacy`
+/// (`video`: the page is a moving clip, no synthetic backdrop over it; `resize`: a page the
+/// synthetic Mac renders at each size the phone asks for, a beat late; `keyboard`: the
+/// same page focusing and blurring a field, so the keyboard rises and goes by itself;
+/// `under-light`, `under-dark`, `under-error`: a light, dark or error page rendered once, at the
+/// first size, so it runs under the key bar when the keyboard rises; `page-bg-*`: a news page that
+/// scrolls under its hero and sticky header, with its background in `rb.page`: light, dark, a theme
+/// switch at runtime, or `legacy`, a Mac that does not send it).
 @MainActor
 public struct BrowserEventsDemoRoot: View {
     public static var isRequested: Bool {
@@ -18,6 +24,29 @@ public struct BrowserEventsDemoRoot: View {
 
     @State private var fixture: BrowserEventsDemoFixture
     @State private var showingOverview = false
+    /// Settings › Horizontal tabs, as a workspace reads it (on by default; a UI test turns it off
+    /// with `-cmuxMobile.settings.horizontalTabs NO`).
+    @AppStorage(CmuxMobilePreferences.Key.horizontalTabs) private var horizontalTabs = CmuxMobilePreferences.defaultHorizontalTabs
+    /// The developer switch `shell.toolbarPlacement`, as WorkspaceScreen reads it (DEV builds: one
+    /// toolbar at the top, where the kit's dock sat under Back before the row took the ‹ ›).
+    @AppStorage(CmuxMobilePreferences.Key.toolbarPlacement) private var toolbarPlacement = CmuxMobilePreferences.defaultToolbarPlacement
+    /// Settings › Appearance, as RootView applies it (a UI test's `-cmuxMobile.settings.appearance dark`:
+    /// the simulator's own appearance does not follow `XCUIDevice.appearance` on macOS 27 hosts).
+    @AppStorage("cmuxMobile.settings.appearance") private var appearance = AppearanceMode.system.rawValue
+    private var colorScheme: ColorScheme? {
+        switch AppearanceMode(rawValue: appearance) {
+        case .dark: .dark
+        case .light: .light
+        case .system, nil: nil
+        }
+    }
+
+    private var theme: TabsKitTheme {
+        var theme = TabsKitTheme.mobile
+        theme.metrics.controlsEdge = WorkspaceToolbarPlacement.named(toolbarPlacement).controlsEdge
+        theme.metrics.toolbarStyle = horizontalTabs ? .pagedTabs : .address
+        return theme
+    }
 
     public init(arguments: [String] = ProcessInfo.processInfo.arguments) {
         let index = arguments.firstIndex(of: "-cmux-mobile-browser-events")
@@ -27,8 +56,9 @@ public struct BrowserEventsDemoRoot: View {
 
     public var body: some View {
         TabsView(source: fixture.source, isShowingOverview: $showingOverview)
-            .tabsKitTheme(.mobile)
+            .tabsKitTheme(theme)
             .tint(CmuxMobileTheme.standard.colors.label.color)
+            .preferredColorScheme(colorScheme)
             .task {
                 // Bounded choreography for the capture harness, cancelled with the view.
                 do { try await Task.sleep(for: .milliseconds(1_200)) } catch { return }
@@ -73,8 +103,9 @@ private final class BrowserEventsDemoFixture {
             print("browser-events-demo: browser.page not found")
             return
         }
-        // The clip is the page itself: nothing drawn over the stream.
-        guard scene != "video" else { return }
+        // The clip (or the resizing page) is the page itself: nothing drawn over the stream.
+        guard !["video", "resize", "keyboard", "under-light", "under-dark", "under-error"].contains(scene),
+              !scene.hasPrefix("page-bg-") else { return }
         installBackdrop(in: page)
         if scene == "context" {
             presentContextMenu(on: page)

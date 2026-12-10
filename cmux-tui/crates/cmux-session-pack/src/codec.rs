@@ -49,6 +49,27 @@ impl BlobIndex {
         Ok(())
     }
 
+    /// Room for `more` blobs, so adding a long chat's tables grows the map once.
+    pub fn reserve(&mut self, more: usize) {
+        self.map.reserve(more);
+    }
+
+    /// How many blobs it holds.
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    /// Whether it holds no blob.
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+
+    /// Drops every blob numbered `end` or later: the index as the segments before them made it.
+    pub fn cut_at(&mut self, end: u64) {
+        self.map.retain(|_, n| *n < end);
+        self.next = self.next.min(end);
+    }
+
     fn intern(&mut self, s: &[u8], blobs: &mut Vec<u8>, table: &mut Vec<u8>) -> Option<u64> {
         let mut h = [0u8; 16];
         h.copy_from_slice(&blake3::hash(s).as_bytes()[..16]);

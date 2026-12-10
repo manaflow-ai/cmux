@@ -7,8 +7,11 @@ tree (--root, --source). With no arguments it runs the table check on this check
 """
 from __future__ import annotations
 
+import json
 import re
+import shutil
 import subprocess
+import tempfile
 import sys
 import unittest
 from pathlib import Path
@@ -41,6 +44,49 @@ class CheckObjcSelectorsStepTests(unittest.TestCase):
         self.assertGreater(int(summary.group(1)), 0, done.stdout)
         self.assertEqual(done.stdout, direct.stdout)
         self.assertEqual(done.returncode, direct.returncode, done.stderr)
+
+
+class MergeAnswersTests(unittest.TestCase):
+    """--merge-answers (the base autofix's heal, base-autofix-repair.sh OBJC_PROBE_ANSWERS): records a Mac's answers
+    for the keys a super call needs and the table lacks; leaves every row the table has, and keys no call needs."""
+
+    def tree(self, table: dict) -> Path:
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        src = root / "Packages/macOS/CmuxNext/Sources/Mod"
+        src.mkdir(parents=True)
+        (src / "W.swift").write_text(
+            "import AppKit\nfinal class W: NSWindow {\n"
+            "    override func removeChildWindow(_ w: NSWindow) { super.removeChildWindow(w) }\n"
+            "    override func resignKey() { super.resignKey() }\n}\n")
+        (root / "scripts/cmux-next").mkdir(parents=True)
+        (root / "scripts/cmux-next/objc-selector-table.json").write_text(json.dumps(table, indent=1) + "\n")
+        return root
+
+    def check(self, root: Path, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, "-I", str(CHECK), "--root", str(root), *args],
+                              capture_output=True, text=True)
+
+    def test_records_only_the_missing_needed_keys(self) -> None:
+        root = self.tree({"macos": ["26.6"], "keys": {"NSWindow call:resignKey/0": {"26.6": True}}})
+        self.assertEqual(self.check(root).returncode, 1)  # probe needed: removeChildWindow has no row
+        answers = root / "answers.json"
+        answers.write_text(json.dumps({"macos": "27.0.1", "keys": {
+            "NSWindow call:removeChildWindow/1": True,
+            "NSWindow call:resignKey/0": False,  # the table has a row: kept as it is
+            "NSView call:gone/0": True,  # no super call needs it: not recorded
+        }}))
+        done = self.check(root, "--merge-answers", str(answers))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("fixed: scripts/cmux-next/objc-selector-table.json", done.stdout)
+        written = json.loads((root / "scripts/cmux-next/objc-selector-table.json").read_text())
+        self.assertEqual(written["keys"], {"NSWindow call:removeChildWindow/1": {"27.0.1": True},
+                                           "NSWindow call:resignKey/0": {"26.6": True}})
+        self.assertEqual(written["macos"], ["26.6", "27.0.1"])
+        after = self.check(root)
+        self.assertEqual(after.returncode, 0, after.stderr)
+        again = self.check(root, "--merge-answers", str(answers))
+        self.assertNotIn("fixed:", again.stdout)  # nothing left to record: no write
 
 
 if __name__ == "__main__":

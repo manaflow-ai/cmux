@@ -1,7 +1,7 @@
 //! Part of `Hub`; see `hub/mod.rs`. A turn ends when its agent ends it (Leo, 2026-10-29: "why
-//! the fuck are you still depicted as thinking for 11 hours? This feels like we're not reading
-//! the data correctly. Because you're, like, you clearly just ended some fucking turns, and it
-//! still fucking shows this.").
+//! are you still depicted as thinking for 11 hours? This feels like we're not reading
+//! the data correctly. Because you're, like, you clearly just ended some turns, and it
+//! still shows this.").
 //!
 //! Claude Code runs a steer it had not read when its turn ended as a turn of its own. Its
 //! adapter now answers the turn's prompt at that end, marked `_meta.claude.carried: {seq,
@@ -271,6 +271,17 @@ impl Hub {
                     carried_devices.get(p).is_some_and(|s| s.as_deref() == Some(d.as_str()))
                 })
             });
+        // A Local one goes on for the phone served as the app that sent a line it reads, or that
+        // drove the turn it follows (`Hub::turn_device`): it starts only while that phone's Full
+        // access holds (`start_carried`), and ends when it goes off (`hold_policies_again`).
+        if control == Control::Local {
+            turn.device = carried_devices
+                .values()
+                .flatten()
+                .next()
+                .cloned()
+                .or_else(|| from.filter(|t| t.control == Control::Local)?.device.clone());
+        }
         (turn.shown_as(&line), continues)
     }
 
@@ -291,6 +302,12 @@ impl Hub {
             return;
         };
         turn.turn_seq = self.begin_carried(session, from, &turn, &next.carried, &next.continues);
+        // A steer the phone sent as the app, read after the turn it was steered into ended, runs
+        // as its own turn only while that phone's Full access holds: its agent runs it already,
+        // so it is cancelled, as a prompt it queued is refused (`Hub::phone_as_app_ended`).
+        if self.phone_as_app_ended(turn.control, turn.device.as_deref()).is_some() {
+            self.remote_floor_cancel(session, "remote.full_access_ended");
+        }
         // The daemon stops: the next one runs it on from the log (`recover_carried`).
         if self.shutting_down() {
             return;

@@ -39,55 +39,13 @@ env:
 
 jobs:
   route:
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       actions: write # the default branch's scheduled run starts feat-cmux-next's
     outputs:
       walk: ${{ steps.route.outputs.walk }}
-      runs_on: ${{ steps.pool.outputs.runs_on }}
-      retry_runs_on: ${{ steps.pool.outputs.retry_runs_on }}
     steps:
-      - name: Checkout pool helper
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          sparse-checkout: |
-            scripts/ci/ios_runner_pool.py
-            scripts/ci/e2e_runner_pool.py
-            scripts/ci/pr_runner_pool.py
-            scripts/ci/github_spend.py
-            scripts/ci/deadline_http.py
-            scripts/ci/simple_pool_picker.py
-            scripts/ci/warm_distance.py
-            .gitmodules
-          sparse-checkout-cone-mode: false
-          persist-credentials: false
-      # The macOS pool the walk runs on (scripts/ci/ios_runner_pool.py, the
-      # one-simulator lane ios-screenshots.yml uses): an owned Mac with an
-      # iOS simulator when CI_IOS_OWNED allows, else MACOS_RUNNER_IOS; a
-      # re-run takes retry_runs_on.
-      - name: Pick the macOS pool
-        id: pool
-        env:
-          # The overflow switch the granted default reads (ios_runner_pool.py granted_default()).
-          CI_OVERFLOW_MAC: ${{ vars.CI_OVERFLOW_MAC }}
-          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
-          RUNNER_VARIABLE: ${{ vars.MACOS_RUNNER_IOS }}
-          IOS_OWNED: ${{ vars.CI_IOS_OWNED }}
-          POOL_OWNED: ${{ vars.CI_PR_POOL_OWNED }}
-          OWNED_SLOTS: ${{ vars.CI_OWNED_POOL_SLOTS }}
-          PR_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_PR }}
-        run: |
-          set -euo pipefail
-          route="$(python3 scripts/ci/ios_runner_pool.py \
-            --lane screenshots \
-            --variable "$RUNNER_VARIABLE" \
-            --ios-owned "$IOS_OWNED" \
-            --owned "$POOL_OWNED" \
-            --owned-slots "$OWNED_SLOTS" \
-            --pr-xcode-app "$PR_XCODE_APP")"
-          echo "$route" >> "$GITHUB_OUTPUT"
-          echo "$route"
       - id: route
         env:
           GH_TOKEN: ${{ github.token }}
@@ -108,7 +66,9 @@ jobs:
     if: needs.route.outputs.walk == 'true'
     name: Walk the first-user journey (iPhone simulator)
     # No secret in this job: the mock account (DEBUG) stands in for sign-in.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(github.run_attempt > 1 && contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor) && needs.route.outputs.retry_runs_on || needs.route.outputs.runs_on) }}
+    # CI v2 (RFD 0106 steps 8/9): the job names only what it needs, one simulator, 6 cores and 16 GiB, and its
+    # own per-run label; the CI controller grants an owned Mac with that much free a one-job runner carrying it.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(format('["cmux-{0}-{1}-mac","cmux-sim-1","cmux-size-6c","cmux-mem-16g"]', github.run_id, github.run_attempt)) }}
     timeout-minutes: 75
     steps:
       - name: Result paths
@@ -187,10 +147,18 @@ jobs:
         with:
           path: cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
           key: ${{ steps.ffi-key.outputs.key }}
+      # The pinned XcodeGen, never `brew install`: fleet Macs run CI as separate users, and a job's user may not own
+      # /opt/homebrew. scripts/ci/fetch-xcodegen.sh takes the fleet tools copy or this user's cached, sha256-checked
+      # download; tests/test_ci_workflow_fleet_mac_brew.py keeps the pin equal to scripts/ci/cmux-next-ios-sim.sh's.
       - name: Install xcodegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          XCODEGEN_VERSION: 2.46.0
+          XCODEGEN_SHA256: 4d9e34b62172d645eed6457cac13fc222569974098ef4ee9c3368bedf0196806
         run: |
           set -euo pipefail
-          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen="$(bash scripts/ci/fetch-xcodegen.sh "$XCODEGEN_VERSION" "$XCODEGEN_SHA256" "$RUNNER_TEMP/xcodegen")"
+          dirname "$xcodegen" >> "$GITHUB_PATH"
           xcrun simctl list runtimes available | grep -Eq '\biOS\b' || xcodebuild -downloadPlatform iOS
       - name: Build the app and the journey for testing
         working-directory: cmux-next-ios

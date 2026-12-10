@@ -131,14 +131,14 @@ public final class FileBrowserModel {
         await show(target, select: select ?? nil)
     }
 
-    /// Back (Cmd+[).
+    /// Back (Go Back, Opt+Cmd+,).
     public func goBack() async {
         guard let previous = backStack.popLast() else { return }
         forwardStack.append(folder)
         await show(previous, select: folder)
     }
 
-    /// Forward (Cmd+]).
+    /// Forward (Go Forward, Opt+Cmd+.).
     public func goForward() async {
         guard let next = forwardStack.popLast() else { return }
         backStack.append(folder)

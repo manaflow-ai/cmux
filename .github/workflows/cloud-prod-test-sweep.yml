@@ -31,6 +31,8 @@ on:
       - .github/cloud-prod-test-sweep/request
       - .github/workflows/cloud-prod-test-sweep.yml
       - scripts/cmux-next/cloud-test-sweep.ts
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - scripts/ci/toolchain-r2.sh
 
 permissions:
   contents: read
@@ -49,7 +51,7 @@ jobs:
     environment:
       name: cmux-next-cloud-journey
       deployment: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

@@ -22,8 +22,8 @@ CI_POOL_TOKENS are the quota-goblin pool Apps' one-repo tokens (leo-workspace ma
 push.actions_secrets CI_POOL_TOKEN_*): the key home mints them, narrowed to manaflow-ai/cmux, and sets the secrets every
 15 minutes, so no key is in this repository. Each is checked with GET /rate_limit (free, it counts against no hour):
 a dead one (expired, revoked) or one with its hour spent is left out, and the rest join the minted pools.
-Leo, 2026-11-25: "honestly, all of these + more warrant some fables and some dictators to drastically unfuck allllll
-our fucking ci." The minted pool never came (no CMUX_CI_POOL_APPS), so until these every wired step ran on
+Leo, 2026-11-25: "honestly, all of these + more warrant some fables and some dictators to drastically fix allllll
+our ci." The minted pool never came (no CMUX_CI_POOL_APPS), so until these every wired step ran on
 github.token alone and waited out its hour.
 """
 from __future__ import annotations

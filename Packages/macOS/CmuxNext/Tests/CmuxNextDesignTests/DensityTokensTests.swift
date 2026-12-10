@@ -15,8 +15,8 @@ import Testing
             #expect(Metrics.sidebarRowHeight == 28)
             #expect(Typography.tabTitle.pointSize == 14)
             #expect(Metrics.tabIconSize == 16.5)
-            // Its 30 pt tabs with its 5 pt strip padding above and below (`defaultStripPadding`).
-            #expect(Metrics.tabStripHeight == 40)
+            // Its 30 pt tabs with its 3.5 pt strip padding above and below (`defaultStripPadding`, #76543).
+            #expect(Metrics.tabStripHeight == 37)
             #expect(Metrics.space1 == 2)
         }
     }
@@ -66,21 +66,27 @@ import Testing
         let tokens = preset.tokens
         let t = preset.scaleFactor
         func half(_ value: Double) -> Double { (value * 2).rounded() / 2 }
-        // Default alone sets its toolbar buttons' and star plate's sides (Compact's padding on its 34 pt bar). No density sets
-        // a gap of its own for the omnibar row: the strip padding is the one gap (Lawrence 2026-11-30).
-        let defaultOnly: Set = ["omnibarButtonSize", "omnibarStarPlateSize"]
-        #expect(tokens.tokens["omnibarRowGap"] == nil && tokens.tokens["tabToOmnibarGap"] == nil)
+        // Default alone sets its toolbar buttons' and star plate's sides (Compact's padding on its 34 pt bar); Default and the
+        // densities above it Chrome's omnibar row gap (`chromeToolbarGap`); Compact alone its gap from the tabs to the omnibar
+        // (`tabToOmnibarGap`, its strip padding and 1 pt).
+        let defaultOnly: Set = ["omnibarButtonSize", "omnibarStarPlateSize", "omnibarRowGap", "tabToOmnibarGap"]
         #expect(Set(tokens.tokens.keys).subtracting(defaultOnly) == Set(reference.tokens.keys).subtracting(defaultOnly))
         let rows: [DensityPreset: Double] = [.ultraCompact: 24, .compact: 28, .cozy: 30, .comfortable: 32, .spacious: 36]
         let row = try #require(rows[preset])
         #expect(tokens.tokens["browserRowHeight"] == row)
         #expect(try #require(tokens.tokens["sidebarRowHeight"]) + half(2 * t) == row)
-        // The strip padding is 3 pt times t below Default; Default's 5 (`defaultStripPadding`, Lucas 2026-11-20) times t from it up,
+        // The strip padding is 3 pt times t below Default; Default's 3.5 (`defaultStripPadding`, #76543) times t from it up,
         // and Spacious's half point more (`spaciousGapNudge`) for its half-point bar.
         let nudge = preset == .spacious ? DensityPreset.spaciousGapNudge : 0
         let gap = t >= 1 ? half(DensityPreset.defaultStripPadding * t) + nudge : half(3 * t)
-        #expect(tokens.tokens["browserRowGap"] == gap)
-        #expect(tokens.tokens["tabStripHeight"] == row + 2 * gap)
+        #expect(tokens.tokens["omnibarRowGap"] == (t >= 1 ? half(DensityPreset.chromeToolbarGap * t) + nudge : nil))
+        // Known-held: the app's tokens take Rust's 3.5 (`DEFAULT_STRIP_PADDING`), and Swift's copy stays 5 until
+        // manaflow-ai/cmux#76910 lands, which Leo holds (#77507). From Default up these two miss by that difference.
+        // When #76910 lands the issue stops showing up, this known issue then fails, and the wrapper comes out.
+        withKnownIssue("Swift's defaultStripPadding waits on #76910 (Leo's hold, #77507)") {
+            #expect(tokens.tokens["browserRowGap"] == gap)
+            #expect(tokens.tokens["tabStripHeight"] == row + 2 * gap)
+        } when: { t >= 1 }
         #expect(tokens.spacing == t)
         #expect(tokens.fontSize == 14 * t)
         let ratios = ["sidebarLineBoxBaseline", "omnibarLineBoxBaseline", "densityScale", "composerZoom"]

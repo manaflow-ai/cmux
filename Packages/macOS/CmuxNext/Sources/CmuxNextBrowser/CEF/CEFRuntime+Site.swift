@@ -29,9 +29,9 @@ extension CEFRuntime {
         shim?.setContentSetting(browser, url, kind.rawValue, value.rawValue) == 1
     }
 
-    /// Answers a waiting PERMISSION_PROMPT (`CEFPermissionPrompts`).
-    func permissionContinue(_ token: Int32, _ outcome: SitePermissionRequest.Outcome) {
-        _ = shim?.permissionContinue(token, outcome == .grant ? 1 : outcome == .deny ? 2 : 0)
+    /// Answers a waiting PERMISSION_PROMPT (`CEFPermissionPrompts`): whether Chromium still waited on it.
+    @discardableResult func permissionContinue(_ token: Int32, _ outcome: SitePermissionRequest.Outcome) -> Bool {
+        shim?.permissionContinue(token, outcome == .grant ? 1 : outcome == .deny ? 2 : 0) == 1
     }
 
     /// Answers a waiting AUTH_PROMPT (`CEFHTTPAuthPrompts`): `credential` nil cancels.

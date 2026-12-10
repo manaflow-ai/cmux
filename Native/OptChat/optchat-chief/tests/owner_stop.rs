@@ -133,21 +133,30 @@ fn owner_stop_ends_the_background_processes_of_the_subagents_it_stops() {
             .expect("a1's session");
         format!("s{}", k + 1)
     };
-    // spawn answers before the brain has stepped a1's session input; a stop
-    // before that takes the no-session path (no cancel). Wait for its task.
-    let until = std::time::Instant::now() + Duration::from_secs(5);
-    while !h
+    // The spawn worker sends SubagentStarted (which gives the brain a1's
+    // session) and then prompts a1, on its own thread; spawn can answer
+    // before the brain has stepped that input, and a stop before it takes
+    // the no-session path (no cancel, no kill). So wait for the event the
+    // stop reads, the brain's record of a1's session, and for a1's prompt.
+    // A 5 s wait on the prompt alone gave up silently on a busy machine, or
+    // saw the prompt while SubagentStarted still sat unstepped in the queue
+    // (2026-12-03, under full-suite load); poll_step steps every input as it
+    // comes and fails loudly only when the brain gets none for WAIT.
+    while !(h
         .agents
         .inner
         .lock()
         .unwrap()
         .prompt_sessions
         .contains(&session)
-        && std::time::Instant::now() < until
+        && h.brain
+            .state()
+            .sub("a1")
+            .and_then(|(_, s)| s.session_id.clone())
+            .as_deref()
+            == Some(session.as_str()))
     {
-        if let Ok(input) = h.rx.recv_timeout(Duration::from_millis(10)) {
-            h.brain.step(input);
-        }
+        h.poll_step();
     }
     let (reply, answer) = channel();
     h.brain.step(Input::StopSubagent {

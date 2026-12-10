@@ -1,11 +1,11 @@
+import CmuxNextDesign
 import CmuxNextSettings
 import CmuxNextTestSupport
 import Foundation
 import Testing
 
-/// A workspace's own Turn On / Turn Off Vertical Tabs choice wins over Use Vertical Tabs for All Workspaces
-/// (`tabs.verticalTabs`), survives a relaunch, and goes when the all-workspaces choice changes; Collapse Tabs
-/// is one choice for every workspace.
+/// Collapse Tabs is one choice for every workspace and survives a relaunch. Which workspaces show vertical tabs is
+/// the `tabs.verticalTabs` setting alone: a choice per workspace that an earlier build stored is dropped.
 @MainActor @Suite struct WorkspaceVerticalTabsTests {
     static func defaults() -> UserDefaults {
         let name = "WorkspaceVerticalTabsTests.\(UUID().uuidString)"
@@ -14,50 +14,26 @@ import Testing
         return defaults
     }
 
-    @Test func aWorkspaceFollowsTheSettingUntilItChooses() {
-        let store = WorkspaceVerticalTabs(defaults: Self.defaults())
-        #expect(store.isVertical("ws_a", allWorkspaces: false) == false)
-        #expect(store.isVertical("ws_a", allWorkspaces: true))
-        store.set(true, for: "ws_a", allWorkspaces: false)
-        #expect(store.isVertical("ws_a", allWorkspaces: false))
-        #expect(store.isVertical("ws_b", allWorkspaces: false) == false, "one workspace's choice is its own")
-        store.set(false, for: "ws_b", allWorkspaces: true)
-        #expect(store.isVertical("ws_b", allWorkspaces: true) == false, "a workspace turns them off under the all-workspaces setting")
-        #expect(store.isVertical(nil, allWorkspaces: true))
-    }
-
-    @Test func aChoiceEqualToTheSettingIsNoChoice() {
-        let store = WorkspaceVerticalTabs(defaults: Self.defaults())
-        store.set(true, for: "ws_a", allWorkspaces: false)
-        store.set(false, for: "ws_a", allWorkspaces: false)
-        #expect(store.choice(for: "ws_a") == nil)
-        #expect(store.isVertical("ws_a", allWorkspaces: true), "with no choice left it follows the setting")
-    }
-
-    @Test func choicesAndCollapseSurviveARelaunch() {
+    @Test func collapseSurvivesARelaunch() {
         let defaults = Self.defaults()
         let store = WorkspaceVerticalTabs(defaults: defaults)
-        store.set(true, for: "ws_a", allWorkspaces: false)
+        #expect(!store.isCollapsed)
         store.setCollapsed(true)
-        let relaunched = WorkspaceVerticalTabs(defaults: defaults)
-        #expect(relaunched.choice(for: "ws_a") == true)
-        #expect(relaunched.isCollapsed)
+        #expect(WorkspaceVerticalTabs(defaults: defaults).isCollapsed)
     }
 
-    @Test func turningTheAllWorkspacesSettingClearsEveryChoice() {
+    /// An earlier build's workspace that turned vertical tabs off for itself stayed horizontal after the setting went
+    /// on, with no row left to change it.
+    @Test func anEarlierBuildsChoicePerWorkspaceIsDropped() {
         let defaults = Self.defaults()
+        defaults.set([["workspace": "ws_a", "vertical": false]], forKey: "workspaces.verticalTabs")
+        let design = DesignSettings()
+        design.verticalTabs = true
         let store = WorkspaceVerticalTabs(defaults: defaults)
-        store.set(true, for: "ws_a", allWorkspaces: false)
-        store.set(false, for: "ws_b", allWorkspaces: true)
-        store.clearChoices()
-        #expect(store.choices.isEmpty)
-        #expect(WorkspaceVerticalTabs(defaults: defaults).choices.isEmpty)
-    }
-
-    @Test func oldChoicesAreDroppedPastTheCap() {
-        let store = WorkspaceVerticalTabs(defaults: Self.defaults())
-        for index in 0...WorkspaceVerticalTabs.maximumWorkspaces { store.set(true, for: "ws_\(index)", allWorkspaces: false) }
-        #expect(store.choices.count == WorkspaceVerticalTabs.maximumWorkspaces)
-        #expect(store.choice(for: "ws_0") == nil, "the oldest choice goes first")
+        #expect(defaults.object(forKey: "workspaces.verticalTabs") == nil)
+        #expect(PaneVerticalTabs.shown(unless: false, store: store, design: design) != nil, "every pane follows the setting")
+        #expect(PaneVerticalTabs.shown(unless: true, store: store, design: design) == nil, "a pane with no strip shows no list")
+        design.verticalTabs = false
+        #expect(PaneVerticalTabs.shown(unless: false, store: store, design: design) == nil)
     }
 }

@@ -4,7 +4,7 @@ import CmuxNextDesign
 // The site-info chip and the bookmark star show at full strength by default (https://github.com/manaflow-ai/cmux/issues/50986).
 // They used to fade to clear at rest and in on hover or focus (Lawrence 2026-11-21, "drastically simplify"): a person saw
 // no star until they pointed at the bar, then a white one after bookmarking, and read the bar as broken ("unless i focus
-// on it i see it.. otherwise its not there"). Leo asked for them hidden again (2026-11-22, "fucking hide it along with the
+// on it i see it.. otherwise its not there"). Leo asked for them hidden again (2026-11-22, "hide it along with the
 // favouite/left side "stuff" about icon"), so the fade is back behind `browser.omnibar.quietIcons`, off by default.
 //
 // The profile avatar is not in the bar at all (Leo 2026-11-22, "why do we have the profile icon here if it's always
@@ -20,7 +20,7 @@ extension AddressBarView {
     /// animates a hover change, nil snaps.
     func updateQuietIcons(fade: MotionFade?) {
         let alpha: CGFloat = showsQuietIcons ? 1 : 0
-        for view in [chip as NSView, starButton as NSView] where view.alphaValue != alpha {
+        for view in [chip as NSView, starButton as NSView, annotateButton as NSView, egressButton as NSView] where view.alphaValue != alpha {
             if let fade {
                 Motion.feedback.animate(fade, in: view) { view.animator().alphaValue = alpha }
             } else {

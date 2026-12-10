@@ -16,8 +16,12 @@ pub(crate) struct Authority {
 
 impl Authority {
     pub(super) fn current(legacy: PathBuf) -> Result<Self> {
+        #[cfg(test)]
+        let account = crate::config::test_home().to_path_buf();
+        #[cfg(not(test))]
+        let account = account_home()?;
         Ok(Self {
-            root: crate::config::resolve_supervised_home(&account_home()?).join("machine-consent"),
+            root: crate::config::resolve_supervised_home(&account).join("machine-consent"),
             legacy,
         })
     }

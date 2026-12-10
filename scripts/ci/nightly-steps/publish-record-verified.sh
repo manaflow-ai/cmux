@@ -22,7 +22,7 @@ set -euo pipefail
 } > "$RUNNER_TEMP/nightly-release-body.md"
 expect=()
 names=()
-read -ra names <<<"$UPLOADED_ASSETS"
+read -ra names < <(printf '%s\n' "$UPLOADED_ASSETS")
 for name in "${names[@]}"; do expect+=(--expect-asset "$name"); done
 python3 "$PUBLISH_TOOLING/ci/finalize-release.py" publish \
   --repo "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --release-id "$RELEASE_ID" \

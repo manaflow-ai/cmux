@@ -17,7 +17,7 @@ use crate::envelope::{self, LineType};
 use crate::heartbeat::{CmuxHeartbeat, CmuxHeartbeatStep};
 use crate::latency::{self, Latency, Outcome};
 use crate::ops::{self, OpError};
-use crate::retry::{CmuxRetryPacer, CmuxRetryPolicy, Preset, WakeCause};
+use crate::retry::{CmuxRetryPacer, CmuxRetryPolicy, Preset};
 use crate::scope::Scope;
 use serde_json::Value;
 use std::ffi::{CStr, c_char};
@@ -256,25 +256,6 @@ pub unsafe extern "C" fn cmux_retry_pacer_failed_while_missing(pacer: *mut CmuxR
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cmux_retry_pacer_refused_busy(pacer: *mut CmuxRetryPacer) {
     with_pacer(pacer, (), CmuxRetryPacer::refused_busy);
-}
-
-/// After a success that stayed healthy.
-///
-/// # Safety
-/// `pacer` is NULL or points to a pacer the caller does not share during the call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cmux_retry_pacer_reset(pacer: *mut CmuxRetryPacer) {
-    with_pacer(pacer, (), CmuxRetryPacer::reset);
-}
-
-/// What woke the wait: 0 event, 1 socket, 2 timer, 3 cancelled.
-///
-/// # Safety
-/// `pacer` is NULL or points to a pacer the caller does not share during the call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cmux_retry_pacer_woke(pacer: *mut CmuxRetryPacer, cause: u32) {
-    let Some(cause) = WakeCause::from_code(cause) else { return };
-    with_pacer(pacer, (), |p| p.woke(cause));
 }
 
 /// The timed-retry budget is spent.

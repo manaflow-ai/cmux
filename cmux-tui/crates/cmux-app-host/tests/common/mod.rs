@@ -45,6 +45,12 @@ pub struct Harness {
     /// does not read the source.
     pub daemon_watch: bool,
     pub watches: BTreeMap<u64, (String, Value, Option<String>)>,
+    /// Every `open` (a stream op): `(cb, sub, name, params)`, answered with [`Harness::answer`].
+    pub opened: Vec<(u64, u64, String, Value)>,
+    /// Every `consumed {sub}`, in order.
+    pub consumed: Vec<u64>,
+    /// Every `unsubscribe {sub}`, in order.
+    pub unsubscribed: Vec<u64>,
 }
 
 pub fn app(body: &str) -> String {
@@ -112,6 +118,9 @@ impl Harness {
             auto_answer: true,
             daemon_watch: false,
             watches: BTreeMap::new(),
+            opened: Vec::new(),
+            consumed: Vec::new(),
+            unsubscribed: Vec::new(),
         };
         harness.pump().expect("pump after init");
         harness
@@ -164,7 +173,12 @@ impl Harness {
                     }
                     FromHost::Unsubscribe { sub } => {
                         self.subscriptions.remove(&sub);
+                        self.unsubscribed.push(sub);
                     }
+                    FromHost::Open { cb, sub, name, params, .. } => {
+                        self.opened.push((cb, sub, name, params));
+                    }
+                    FromHost::Consumed { sub } => self.consumed.push(sub),
                     FromHost::Watch { watch, name, params, mount, .. } => {
                         if self.daemon_watch {
                             self.watches.insert(watch, (name, params, mount));

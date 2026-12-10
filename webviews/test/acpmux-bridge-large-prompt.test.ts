@@ -1,7 +1,7 @@
 // Leo, 2026-11-17: two 1:12 screen recordings dragged from Finder into a chat on this Mac, with 801
 // characters of text, failed after five minutes: "Not sent: no answer from cmux" (hop acpmux, code
-// timeout, 301641 ms). Leo: "STOP *** BLOCKING ON SOME RANDOM *** WHAT THE *** COULD TAKE SO LONG
-// ABOUT LINKING A *** VIDEO / I DRAG AND DROP IT IN WTF ARE YOU *** ENCODING".
+// timeout, 301641 ms). Leo: "STOP *** blocking on some random *** WHAT THE *** could take so long
+// about linking a *** VIDEO / I drag and drop it in what are you *** ENCODING".
 //
 // acpmux never saw the prompt. A video goes as its link plus its key frames as JPEGs
 // (composer/videoPrompt.ts), up to 4 MiB of base64 a video (videoFramePick.ts FRAME_BYTES), and the

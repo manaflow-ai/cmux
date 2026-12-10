@@ -314,11 +314,14 @@ request_to() { # <body file> <curl args...>
 # as a multipart upload instead; the object, its key and every restore stay the same. Parts go up
 # CI_CACHE_R2_PART_JOBS at a time: one stream moved the 5853 MB delta in 3 min 18 s (machine channel run
 # 45998862249, x86_64, 2026-11-27), all of it before the channel could point at the new build.
-multipart_bytes="${CI_CACHE_R2_MULTIPART_BYTES:-4294967296}"
-part_bytes="${CI_CACHE_R2_PART_BYTES:-536870912}"
+# One PUT is one stream: the cmux-tui darwin leg's 1942 MB workspace delta took 115-235 s as a single PUT
+# (~9 MB/s from the hetzner-2 runners, 2026-12-03), on the nightly's critical path because publish waits
+# on the whole build job. Anything above 256 MiB now goes up in 128 MiB parts, six at a time.
+multipart_bytes="${CI_CACHE_R2_MULTIPART_BYTES:-268435456}"
+part_bytes="${CI_CACHE_R2_PART_BYTES:-134217728}"
 part_jobs="${CI_CACHE_R2_PART_JOBS:-6}"
-[[ "$multipart_bytes" =~ ^[0-9]+$ ]] || multipart_bytes=4294967296
-[[ "$part_bytes" =~ ^[0-9]+$ ]] && ((part_bytes >= 5242880)) || part_bytes=536870912
+[[ "$multipart_bytes" =~ ^[0-9]+$ ]] || multipart_bytes=268435456
+[[ "$part_bytes" =~ ^[0-9]+$ ]] && ((part_bytes >= 5242880)) || part_bytes=134217728
 [[ "$part_jobs" =~ ^[0-9]+$ ]] && ((part_jobs >= 1)) || part_jobs=6
 
 # Uploads one part and writes "<status> <etag>" to <work>/part.<n>.result.
@@ -482,6 +485,21 @@ save() {
   work="$(mktemp -d)"
   url="${CI_CACHE_R2_ENDPOINT%/}/$CI_CACHE_R2_BUCKET/$namespace/objects/$key.$extension"
   status="$(request --head --dump-header "$work/headers" "$url")" || status=000
+  # CI_CACHE_R2_SKIP_SUPERSEDED=1: a newer run already saved under this key's deepest prefix, so every
+  # pointer would be "left as is" and the archive would never be restored by prefix. Skip archiving and
+  # uploading it (the cmux-tui workspace delta: minutes on the publish path for an orphan object).
+  if [[ "$status" == 404 && "${CI_CACHE_R2_SKIP_SUPERSEDED:-}" == 1 && "$key" == *-* ]]; then
+    local newest
+    if [[ "$(request --head --dump-header "$work/latest" \
+      "${CI_CACHE_R2_ENDPOINT%/}/$CI_CACHE_R2_BUCKET/$namespace/latest/${key%-*}-")" == 200 ]]; then
+      newest="$(header x-amz-meta-generation "$work/latest")"
+      if valid_generation "${newest:-0}" && (( 10#${newest:-0} > 10#$generation )); then
+        rm -rf "$work"
+        echo "r2-cache: ${key%-*}- already names a newer save (generation $newest > $generation); nothing to save"
+        return 0
+      fi
+    fi
+  fi
   local room_short=""
   if [[ "$status" == 404 ]] && ! room_for_archive "$work"; then
     rm -rf "$work"

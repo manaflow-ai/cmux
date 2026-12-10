@@ -12,7 +12,7 @@ import Testing
 /// element is found in the page the chat shows, not in the pane's own unused WebKit view, which
 /// holds no document (a capture slot answered "no visible element matches" for every selector,
 /// even `textarea`, while `chat_state` worked on the same pane).
-@Suite(.closesItsWindows, .serialized)
+@Suite(.closesItsWindows, .serialized, .inTreePagesOff)
 @MainActor
 struct AgentPaneDebugClickPageHostTests {
     private actor NoHost: AgentPaneHostProviding {

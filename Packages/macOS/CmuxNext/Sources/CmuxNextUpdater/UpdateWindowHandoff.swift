@@ -130,7 +130,8 @@ public final class UpdateWindowHandoff {
         orderedOut = true
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for entry in hidden {
+        // Order out back-to-front so AppKit never promotes a background window to key as the front window leaves.
+        for entry in hidden.reversed() {
             guard let window = entry.window else { continue }
             window.animationBehavior = .none
             window.orderOut(nil)

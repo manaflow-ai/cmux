@@ -15,6 +15,41 @@ impl WorkspaceRegistry {
         Ok(usize::try_from(count).unwrap_or(usize::MAX))
     }
 
+    /// The record of terminal `terminal_id` as [`Self::terminal_snapshot`] lists it (none for a
+    /// tombstoned or unknown one), with its place in that list's order (creation revision, then
+    /// id). One row by its key: a request that names a few terminals (`park-tabs`) does not
+    /// read the record of every terminal of the session.
+    pub(crate) fn terminal_row(
+        &self,
+        terminal_id: &str,
+    ) -> anyhow::Result<Option<(i64, RegistryTerminal)>> {
+        let stored = self
+            .connection
+            .get()
+            .prepare_cached(
+                "SELECT terminal_id, workspace_key, incarnation, lifecycle,
+                        launch_spec_json, exit_json, on_exit, created_revision
+                 FROM terminal_hosts
+                 WHERE terminal_id = ?1 AND lifecycle != 'tombstoned'",
+            )?
+            .query_row([terminal_id], |row| {
+                Ok((
+                    (
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, String>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, Option<String>>(5)?,
+                        row.get::<_, String>(6)?,
+                    ),
+                    row.get::<_, i64>(7)?,
+                ))
+            })
+            .optional()?;
+        stored.map(|(stored, created)| Ok((created, terminal_from_stored(stored)?))).transpose()
+    }
+
     /// Returns the canonical, non-tombstoned terminal placement projection.
     /// Runtime surface ids and renderer process ids are intentionally absent.
     pub fn terminal_snapshot(&self) -> anyhow::Result<TerminalRegistrySnapshot> {
@@ -92,5 +127,9 @@ pub(crate) fn load_terminal_rows(connection: &Connection) -> anyhow::Result<Vec<
             row.get::<_, String>(6)?,
         ))
     })?;
-    rows.map(|row| terminal_from_stored(row?)).collect()
+    let terminals =
+        rows.map(|row| terminal_from_stored(row?)).collect::<anyhow::Result<Vec<_>>>()?;
+    #[cfg(test)]
+    crate::walk_counters::terminal_rows_read(terminals.len());
+    Ok(terminals)
 }

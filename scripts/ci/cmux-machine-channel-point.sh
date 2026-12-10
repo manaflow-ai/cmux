@@ -131,7 +131,7 @@ skew_gate() {
       --head "$commit" 2>&1)" || rc=$?
     printf '%s\n' "$out"
   fi
-  if [[ $rc == 1 ]] && grep -qE '^protocol skew: [1-9][0-9]* refusal\(s\) against' <<<"$out"; then
+  if [[ $rc == 1 ]] && grep -qE '^protocol skew: [1-9][0-9]* refusal\(s\) against' < <(printf '%s\n' "$out"); then
     if [[ -n "${CLOUD_CHANNEL_SKEW_OVERRIDE:-}" ]]; then
       echo "::warning::the $label moves past a shipped-app skew: CLOUD_CHANNEL_SKEW_OVERRIDE=$CLOUD_CHANNEL_SKEW_OVERRIDE"
       return 0

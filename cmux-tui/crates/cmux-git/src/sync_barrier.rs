@@ -122,6 +122,17 @@ pub fn partial(folder: &Path) -> Option<String> {
     std::fs::read_to_string(note).ok().filter(|reason| !reason.trim().is_empty())
 }
 
+/// The partial folder ([`partial`]) that holds `path`, the folder itself or one of its
+/// ancestors, with its note: the innermost one, as the tool reads it. None when every synced
+/// folder holding `path` is whole, or none is synced.
+pub fn partial_within(path: &Path) -> Option<(PathBuf, String)> {
+    let path = resolved(path).ok()?;
+    path.ancestors().filter(|folder| folder.parent().is_some()).find_map(|folder| {
+        let note = std::fs::read_to_string(partial_note(folder).ok()?).ok()?;
+        (!note.trim().is_empty()).then(|| (folder.to_path_buf(), note.trim().to_owned()))
+    })
+}
+
 /// Whether `ledger` (the lines of a `<marker>.filled`) holds `relative`, a path below the
 /// synced folder (`/`-separated, empty for the folder itself). A line is a file (`a/b.rs`),
 /// `/` (the folder's own files), `a/b/` (that folder's own files, not its subfolders) or
@@ -144,6 +155,19 @@ pub fn ledger_holds(ledger: &str, relative: &str, is_dir: bool) -> bool {
         None if entry.ends_with('/') => !is_dir && !relative.is_empty() && entry == parent,
         None => !is_dir && entry == relative,
     })
+}
+
+/// Whether `ledger` holds a shallow (depth-1, non-recursive) listing of directory `relative`
+/// (`""` for the synced folder itself): true when the whole folder is held ([`ledger_holds`]),
+/// or when the ledger explicitly lists `relative`'s own directory line (`/` for root, `a/b/` for
+/// `a/b`). Recursive tools still use [`ledger_holds`].
+pub fn ledger_holds_shallow(ledger: &str, relative: &str) -> bool {
+    if ledger_holds(ledger, relative, true) {
+        return true;
+    }
+    let relative = relative.trim_matches('/');
+    let dir_line = if relative.is_empty() { String::from("/") } else { format!("{relative}/") };
+    ledger.lines().any(|entry| entry == dir_line)
 }
 
 fn sidecar(folder: &Path, suffix: &str) -> io::Result<PathBuf> {
@@ -207,12 +231,22 @@ fn try_take(file: File, kind: Kind) -> io::Result<Result<FileLock, File>> {
 /// and share a location even when daemon processes have different TMPDIRs.
 /// Never unlink these inodes, for the same reason as the repository markers.
 ///
-/// One empty file per folder ever probed (every ancestor of every tool path), so /tmp keeps
-/// a few hundred of them on a busy machine. They stay: a reader must take the lease even
-/// before any marker exists, and no process can tell a file nobody will open again from one
-/// a reader is about to lock, so a sweep could split a lease. A reboot clears /tmp.
+/// One empty file per folder ever probed (every ancestor folder of every tool path, and a path
+/// that is not there yet; never a file, [`leases_itself`]), so /tmp keeps some on a busy machine. They stay: no process can tell a file
+/// nobody will open again from one a reader is about to lock, so a sweep could split a lease. A
+/// reboot clears /tmp.
 fn creation_lock(folder: &Path) -> io::Result<File> {
     open(&creation_lock_path(folder), true)
+}
+
+/// Whether a reader leases `path` itself: not when it is an existing regular file (or other
+/// non-folder). A producer begins only on a folder (a clone, a hold's checkout, a mount), and a
+/// probe still leases every folder above the file, the checkout's own included, so a sync that
+/// could begin there still waits for the reader. Every pre-tool probe names the files a tool
+/// reads or writes; leasing each one left one lease file per file ever touched in /tmp
+/// (about 40% of them on one busy machine).
+fn leases_itself(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).map_or(true, |meta| meta.is_dir())
 }
 
 /// Where [`creation_lock`] keeps `folder`'s lease.
@@ -463,8 +497,10 @@ fn probe_with(
     let mut held = Vec::new();
     let mut head_only = false;
     for folder in path.ancestors().filter(|folder| folder.parent().is_some()) {
-        let budget = deadline.saturating_duration_since(Instant::now());
-        held.push(wait_take(creation_lock(folder)?, Kind::Shared, budget)?);
+        if folder != path.as_path() || leases_itself(folder) {
+            let budget = deadline.saturating_duration_since(Instant::now());
+            held.push(wait_take(creation_lock(folder)?, Kind::Shared, budget)?);
+        }
         let file = match open(&marker(folder)?, false) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
@@ -502,6 +538,17 @@ fn probe_with(
 /// still syncing says it holds `path` ([`Sync::filled`]), or once the whole checkout is in.
 /// While it waits it asks the producer for `path` ([`Sync::wants`]), about every 500 ms.
 pub fn wait_filled(path: &Path, timeout: Duration) -> io::Result<()> {
+    wait_filled_mode(path, timeout, false)
+}
+
+/// [`wait_filled`] for a shallow (depth-1, non-recursive) directory listing such as `LS` or a
+/// single-directory `Glob` like `*`: goes ahead as soon as the directory's own immediate entries
+/// are marked filled (`/` for root, `a/b/` for `a/b`), without waiting for deep subtrees.
+pub fn wait_filled_shallow(path: &Path, timeout: Duration) -> io::Result<()> {
+    wait_filled_mode(path, timeout, true)
+}
+
+fn wait_filled_mode(path: &Path, timeout: Duration, shallow: bool) -> io::Result<()> {
     let deadline = Instant::now() + timeout;
     let mut asked: Option<Instant> = None;
     loop {
@@ -516,7 +563,11 @@ pub fn wait_filled(path: &Path, timeout: Duration) -> io::Result<()> {
             if let Ok(mut file) = open(&filled_ledger(folder)?, false) {
                 file.read_to_string(&mut ledger)?;
             }
-            let held = ledger_holds(&ledger, &relative, is_dir);
+            let held = if shallow && is_dir {
+                ledger_holds_shallow(&ledger, &relative)
+            } else {
+                ledger_holds(&ledger, &relative, is_dir)
+            };
             if !held
                 && ask
                 && let Ok(mut want) = open_append(&want_ledger(folder)?)

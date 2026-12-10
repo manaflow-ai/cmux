@@ -40,6 +40,7 @@ EXCLUDED: dict[str, str] = {
     "scripts/cmux-next/tests/test_herdr_sync.py": f"{CHECKS_JOB}, after herdr-sync.py check (python3 -I)",
     "scripts/cmux-next/tests/test_build_names.py": f"{CHECKS_JOB} (python3 -I)",
     "scripts/cmux-next/tests/test_hot_verify_ci.py": f"{CHECKS_JOB} (python3 -I)",
+    "scripts/cmux-next/tests/test_look_flow.py": f"{CHECKS_JOB} (python3 -I)",
     "scripts/cmux-next/tests/test_rj_rows.py": f"{CHECKS_JOB} (python3 -I)",
     "scripts/cmux-next/tests/test_rj_update.py": f"{CHECKS_JOB} (python3 -I)",
     "scripts/cmux-next/tests/test_sidebar_perf_validate.py": f"{CHECKS_JOB} (python3 -I)",

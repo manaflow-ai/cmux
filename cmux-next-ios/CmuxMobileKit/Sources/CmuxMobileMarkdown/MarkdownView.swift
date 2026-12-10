@@ -62,15 +62,8 @@ struct MarkdownBlockMarker: ViewModifier {
         if let marks {
             let marked = marks.isMarked(block)
             let space = marks.frameSpace
+            // No tint behind the block: Find in Chat scrolls to it and VoiceOver hears it as selected.
             content
-                .background {
-                    if marked {
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.yellow.opacity(0.28))
-                            .padding(-6)
-                            .accessibilityHidden(true)
-                    }
-                }
                 .onGeometryChange(for: CGRect.self) { proxy in
                     proxy.frame(in: .named(space))
                 } action: { [block] frame in
@@ -83,18 +76,10 @@ struct MarkdownBlockMarker: ViewModifier {
     }
 }
 
-extension EnvironmentValues {
-    /// The view is being drawn once into a still picture (a tab card, `ImageRenderer`), which
-    /// draws any UIKit-backed view (a web view, a text view) as the system's yellow square with
-    /// a red prohibition sign. A view that would use one draws in SwiftUI instead when this is set.
-    @Entry public var drawsStillPicture = false
-}
-
 /// One block of a markdown document (a transcript draws a long answer block by block).
 public struct MarkdownBlockView: View {
     let block: MarkdownBlock
     let margin: CGFloat
-    @Environment(\.drawsStillPicture) private var still
 
     public init(block: MarkdownBlock, margin: CGFloat = 20) {
         self.block = block
@@ -108,7 +93,7 @@ public struct MarkdownBlockView: View {
                 .padding(.top, level <= 2 ? 6 : 2)
                 .accessibilityAddTraits(.isHeader)
         case .paragraph(let text):
-            if MarkdownInlineMath.contains(text), !still {
+            if MarkdownInlineMath.contains(text) {
                 WebMarkdownView(markdown: text, style: .body)
             } else {
                 // No `.textSelection`: on iOS it took the long press and selected the whole
@@ -128,14 +113,7 @@ public struct MarkdownBlockView: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         case .math(let tex):
-            if still {
-                // A still picture cannot hold the web view that typesets math (it would draw as
-                // the system's yellow "cannot draw" mark): the source, in the code face.
-                Text(tex).font(.callout.monospaced()).foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                WebMarkdownView(markdown: "$$\n\(tex)\n$$", style: .body)
-            }
+            WebMarkdownView(markdown: "$$\n\(tex)\n$$", style: .body)
         case .rule:
             Divider().padding(.vertical, 4)
         }
@@ -186,7 +164,7 @@ struct MarkdownTableView: View {
     let margin: CGFloat
 
     var body: some View {
-        ScrollView(.horizontal) {
+        HorizontalScroll {
             Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
                 GridRow {
                     ForEach(0..<table.columnCount, id: \.self) { column in
@@ -203,13 +181,12 @@ struct MarkdownTableView: View {
                 }
             }
             .padding(.horizontal, margin - 12)
+            // A hold selects a cell's text; a message's table has no long-press menu (Aziz, 2026-12-03).
+            .textSelection(.enabled)
         }
         .scrollIndicators(.hidden)
         .trailingOverflowFade()
         .padding(.horizontal, -margin)
-        .contextMenu {
-            Button("Copy Table", systemImage: "doc.on.doc") { UIPasteboard.general.string = table.plainText }
-        }
     }
 
     private func cell(_ text: String, column: Int, header: Bool) -> some View {

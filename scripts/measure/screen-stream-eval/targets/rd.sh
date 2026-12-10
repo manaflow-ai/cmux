@@ -66,7 +66,7 @@ host_start() {
   [[ "${EVAL_RD_LTR:-0}" == 1 ]] && host_flags+=(--ltr 1)
   # A variant target's own host flags (rd-ladder.sh), space-separated.
   if [[ -n "${EVAL_RD_HOST_FLAGS:-}" ]]; then
-    read -ra extra <<<"$EVAL_RD_HOST_FLAGS"
+    read -ra extra < <(printf '%s\n' "$EVAL_RD_HOST_FLAGS")
     host_flags+=("${extra[@]}")
   fi
   : >"$EVAL_STATE/timing.jsonl"
@@ -132,7 +132,7 @@ bench() {
   fi
   # A variant target's own viewer flags (rd-ladder.sh), space-separated.
   if [[ -n "${EVAL_RD_BENCH_FLAGS:-}" ]]; then
-    read -ra extra <<<"$EVAL_RD_BENCH_FLAGS"
+    read -ra extra < <(printf '%s\n' "$EVAL_RD_BENCH_FLAGS")
     eval_flags+=("${extra[@]}")
   fi
   CMUX_RD_EVAL_QUALITY="$EVAL_STATE/quality" "$rd" bench ${eval_flags[@]+"${eval_flags[@]}"} --addr "${EVAL_PEER:-127.0.0.1}:$bench_port" --user owner --token-fd 3 "$@" 3< <(cat "$EVAL_STATE/token")

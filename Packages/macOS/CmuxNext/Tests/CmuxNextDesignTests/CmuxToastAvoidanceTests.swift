@@ -7,7 +7,7 @@ import Testing
 /// (`CmuxToastAvoidance`): a change in one window reaches only that window's hosts, and a window
 /// that shows no toast does no work (the app-wide notice woke every host for every window).
 @MainActor
-@Suite(.closesItsWindows)
+@Suite(.closesItsWindows, .inTreePagesOff)
 struct CmuxToastAvoidanceTests {
     private static func window() -> NSWindow {
         NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 400), styleMask: [.borderless],

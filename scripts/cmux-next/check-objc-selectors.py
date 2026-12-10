@@ -447,6 +447,29 @@ def macos_version() -> str:
     return platform.mac_ver()[0] or "unknown"
 
 
+def sort_versions(versions: list[str]) -> list[str]:
+    return sorted(versions, key=lambda v: [int(x) for x in v.split(".") if x.isdigit()])
+
+
+def merge_answers(table: dict, table_path: Path, needed: set[str], answers: dict) -> int:
+    """Records ANSWERS (--answers-out's file) for the keys a super call still needs and the table has no row for.
+    A row the table has (another Mac's probe, a commit) is kept as it is; the rest of the table is not touched."""
+    version, added = answers.get("macos") or "unknown", []
+    for key, value in sorted((answers.get("keys") or {}).items()):
+        if key in needed and not table["keys"].get(key):
+            table["keys"][key] = {version: value}
+            added.append(key)
+    if not added:
+        print(f"check-objc-selectors: no unprobed key left to record from macOS {version}")
+        return 0
+    if version not in table["macos"]:
+        table["macos"] = sort_versions(table["macos"] + [version])
+    table["keys"] = dict(sorted(table["keys"].items()))
+    table_path.write_text(json.dumps(table, indent=1, sort_keys=False) + "\n")
+    print(f"fixed: {TABLE}: recorded macOS {version}'s answers for {', '.join(added)}")
+    return 0
+
+
 # MARK: - Main
 
 
@@ -457,6 +480,12 @@ def main() -> int:
     parser.add_argument("--probe", action="store_true", help="ask this Mac's Objective-C runtime (macOS only)")
     parser.add_argument("--write", action="store_true", help="with --probe: merge the answers into the table")
     parser.add_argument("--list", action="store_true", help="print every super call with its key and verdict")
+    # The base autofix's heal (cmux-next-base-autofix.yml objc-probe): a teammate's pull request runs no agent gate
+    # (scripts/ci/pr_author.py), so one that adds a `super` call merges with no table row and feat-cmux-next goes red
+    # ("probe needed": #58297, #72918, 2026-12-01/02). A Mac job writes this Mac's answers for the keys the table
+    # lacks (--probe --answers-out), and the autofix job records them on the newest tip (--merge-answers).
+    parser.add_argument("--answers-out", type=Path, help="with --probe: write this Mac's answers for the unprobed keys to FILE")
+    parser.add_argument("--merge-answers", type=Path, help="record a FILE --answers-out wrote for the keys still needed")
     opts = parser.parse_args()
     root = opts.root.resolve()
 
@@ -480,11 +509,20 @@ def main() -> int:
 
     failures: list[str] = []
 
+    if opts.merge_answers:
+        return merge_answers(table, table_path, needed, json.loads(opts.merge_answers.read_text()))
+
     if opts.probe:
         if sys.platform != "darwin":
             print("check-objc-selectors: --probe needs macOS", file=sys.stderr)
             return 2
         runtime, version = Runtime(), macos_version()
+        if opts.answers_out:
+            unprobed = sorted(k for k in needed if not table["keys"].get(k))
+            opts.answers_out.write_text(json.dumps(
+                {"macos": version, "keys": {k: runtime.answers(k) for k in unprobed}}, indent=1) + "\n")
+            print(f"check-objc-selectors: probed {len(unprobed)} unprobed keys on macOS {version} into {opts.answers_out}")
+            return 0
         answers = {key: runtime.answers(key) for key in sorted(needed)}
         if opts.write:
             if version not in table["macos"]:

@@ -52,6 +52,8 @@ const replacements: Record<string, unknown> = {
   ResizeObserver: RecordingResizeObserver,
   requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
   cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
+  // The transcript reads which list draws it from here (list/listFlag.ts).
+  localStorage: dom.window.localStorage,
   IS_REACT_ACT_ENVIRONMENT: true,
 };
 for (const key of Object.getOwnPropertyNames(dom.window))
@@ -168,7 +170,13 @@ const transcript: AcpmuxRow[] = Array.from({ length: TURNS }, (_, index) => [
 const nextFrame = () => new Promise<void>((resolve) => dom.window.requestAnimationFrame(() => resolve()));
 const nodeFor = (id: string) => dom.window.document.querySelector<HTMLElement>(`.acpmux-row[data-row-id="${id}"]`)!;
 
+const LIST_FLAG = "cmux.acpmux.anchoredList";
+
 test("glide excludes only the actual live pin through rejected, acquired, and held handoffs", async () => {
+  // The shipped list's mechanism: its follow chase pins the live line (pinnedLiveLine.ts) and its tail
+  // glide leaves the pinned row out. The anchored list has no chase, no pin and no glide: the case
+  // below says what it does with the same rows.
+  dom.window.localStorage.setItem(LIST_FLAG, "0");
   observers.length = 0;
   passes.length = 0;
   translatingLive = true;
@@ -216,5 +224,66 @@ test("glide excludes only the actual live pin through rejected, acquired, and he
       root.unmount();
       streamingRow.clear();
     });
+    dom.window.localStorage.removeItem(LIST_FLAG);
+  }
+});
+
+test("the anchored list places the live line under the reply's new height in the same pass, with no pin and no glide", async () => {
+  // What the pin and the glide's clearance give the reader in the shipped list, no row drawn over the
+  // next one while the reply grows, the anchored list gives by placement alone: each pass writes the
+  // live line's place under the reply's drawn height, and no row is moved by a translate or clipped.
+  dom.window.localStorage.setItem(LIST_FLAG, "1");
+  observers.length = 0;
+  passes.length = 0;
+  translatingLive = false;
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const expanded = new Set<string>();
+  const placedTop = (node: HTMLElement) => parseFloat(node.style.top || "0") + parseFloat(node.style.marginTop || "0");
+  try {
+    await act(async () =>
+      root.render(
+        <VirtualTranscript
+          rows={turnView(transcript, expanded, { working: true })}
+          streams
+          expanded={expanded}
+          onToggleActivity={() => {}}
+        />,
+      ),
+    );
+    await act(nextFrame);
+    const answer = nodeFor(LAST);
+    const live = nodeFor("thinking-live");
+    expect(answer).not.toBeNull();
+    expect(live).not.toBeNull();
+    const scroller = dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+    let before = placedTop(live) - placedTop(answer);
+    for (const height of [200, 240, 280]) {
+      sized.set(answer, height);
+      const reported = observers.filter((one) => one.targets.has(answer));
+      expect(reported.length).toBeGreaterThan(0);
+      await act(async () => {
+        for (const one of reported) one.callback([{ target: answer } as unknown as ResizeObserverEntry]);
+      });
+      // Under the reply at its drawn height, and lower than before by what the reply grew.
+      const under = placedTop(live) - placedTop(answer);
+      expect(under).toBeGreaterThanOrEqual(height);
+      expect(under).toBeGreaterThan(before);
+      before = under;
+      // The view follows: it rests at the scroller's end.
+      expect(scroller.scrollTop).toBe(scroller.scrollHeight - scroller.clientHeight);
+      for (const row of [answer, live]) {
+        expect(row.style.translate).toBe("");
+        expect(row.style.clipPath).toBe("");
+        expect(row.hasAttribute(realPin.PIN_LIVE_ATTR)).toBe(false);
+      }
+    }
+    // Neither of the shipped list's two motions ran.
+    expect(passes).toEqual([]);
+  } finally {
+    await act(async () => {
+      root.unmount();
+      streamingRow.clear();
+    });
+    dom.window.localStorage.removeItem(LIST_FLAG);
   }
 });
