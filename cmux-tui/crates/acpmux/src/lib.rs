@@ -76,14 +76,65 @@ pub mod claude_peers;
 pub mod claude_stdio;
 pub mod claude_token;
 pub mod cli;
+#[path = "cli/cloud_join.rs"]
+pub mod cloud_join;
+#[path = "cli/consent_grant.rs"]
+pub mod consent_grant;
+#[path = "cli/daemon_service.rs"]
+pub mod daemon_service;
+#[path = "cli/errors.rs"]
+pub mod errors;
+#[path = "cli/harness_login.rs"]
+pub mod harness_login;
+#[path = "cli/harness_registry.rs"]
+pub mod harness_registry;
+#[path = "cli/host_candidates.rs"]
+pub mod host_candidates;
+#[path = "cli/host_enroll.rs"]
+pub mod host_enroll;
+#[path = "cli/host_join_doctor.rs"]
+pub mod host_join_doctor;
+#[path = "cli/host_peering.rs"]
+pub mod host_peering;
+#[path = "cli/hub_reply.rs"]
+pub mod hub_reply;
+#[path = "cli/join_input.rs"]
+pub mod join_input;
+#[path = "cli/last_reply.rs"]
+pub mod last_reply;
 #[path = "cli/list_read.rs"]
 pub(crate) mod list_read;
+#[path = "cli/ls_far.rs"]
+pub mod ls_far;
+#[path = "cli/ls_ssh.rs"]
+pub mod ls_ssh;
+#[path = "cli/ls_table.rs"]
+pub mod ls_table;
 #[path = "cli/machine_auth.rs"]
 pub mod machine_auth;
+#[path = "cli/output.rs"]
+pub mod output;
 #[path = "cli/owned_child.rs"]
 pub(crate) mod owned_child;
 #[path = "cli/place.rs"]
 pub mod place;
+#[cfg(unix)]
+#[path = "cli/process_census.rs"]
+pub mod process_census;
+#[path = "cli/resolve.rs"]
+pub mod resolve;
+#[path = "cli/send_relay.rs"]
+pub mod send_relay;
+#[path = "cli/sender.rs"]
+pub mod sender;
+#[path = "cli/session_move_plan.rs"]
+pub mod session_move_plan;
+#[path = "cli/session_tail.rs"]
+pub mod session_tail;
+#[path = "cli/ssh_join.rs"]
+pub mod ssh_join;
+#[path = "cli/steer_reply.rs"]
+pub mod steer_reply;
 /// Whether `argv` runs `daemon run` (the acpmux daemon).
 pub(crate) fn is_daemon_run(argv: &[String]) -> bool {
     argv.windows(2).any(|w| matches!(w, [a, b] if a == "daemon" && b == "run"))
@@ -187,6 +238,7 @@ pub mod parked_wait;
 pub(crate) mod pause_quiet;
 #[path = "cli/process_owner.rs"]
 pub mod process_owner;
+pub(crate) mod program_name;
 pub mod spec_exec;
 /// A message to a subagent stopped by an agent says the stop was no person's (`stop_note.rs`).
 pub mod stop_note;

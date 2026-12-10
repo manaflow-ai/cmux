@@ -18403,6 +18403,8 @@ class GuardJobsFollowTheWorkflows(unittest.TestCase):
             "classic-api-guard.yml", "cmux-next-batch.yml", "cmux-next-car-guards.yml",
             "cmux-next-fast-gates.yml", "fleet-artifact-cdn.yml", "pr-checks.yml",
             "release-rails.yml", "repair-nightly-appcast-content-types.yml", "risk-tier-tests.yml",
+            # Simulates the pull request's nightly workflow and checks the CI-scripts ref it names.
+            "nightly-sim.yml",
             # The bundle-size budget (scripts/cmux-next/bundle-size-pr.py): reads the pull request's own diff and body.
             "cmux-next-size-budget.yml",
             # The workflow start lint outside pr-router (scripts/ci/workflow_start_lint.py): red only on a finding the
