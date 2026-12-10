@@ -73,6 +73,12 @@ use crate::rpc::{RpcError, method};
 #[cfg(all(test, acpmux_tests_server))]
 mod tests;
 
+/// `_acpmux/accounts/state` and `_acpmux/accounts/models`, and the lifecycle record every
+/// method here writes (`account_lifecycle.rs`).
+pub(super) mod state;
+
+use crate::account_lifecycle::{Event as LifeEvent, SignIn as LifeSignIn};
+
 /// The methods `handle` answers.
 pub(super) const METHODS: &[&str] = &[
     method::MUX_ACCOUNT_SIGN_IN,
@@ -82,6 +88,8 @@ pub(super) const METHODS: &[&str] = &[
     method::MUX_ACCOUNT_REMOVE,
     method::MUX_ACCOUNT_SIGN_OUT,
     method::MUX_ACCOUNT_READINESS,
+    method::MUX_ACCOUNTS_STATE,
+    method::MUX_ACCOUNTS_MODELS,
 ];
 
 /// The families `readiness` can answer for, in its order, and their CLIs. With no `families`
@@ -385,12 +393,16 @@ pub(super) async fn handle(
         method::MUX_ACCOUNT_SIGN_IN_FINISH => finish(hub, params).await,
         method::MUX_ACCOUNT_SIGN_IN_CANCEL => {
             let id = need(params, "loginId")?;
-            Ok(json!({"cancelled": cancel(id)}))
+            let cancelled = cancel(id);
+            end_life(hub, id).await;
+            Ok(json!({"cancelled": cancelled}))
         }
         method::MUX_ACCOUNT_SWITCH => switch(hub, need(params, "account")?).await,
         method::MUX_ACCOUNT_REMOVE => remove(hub, need(params, "account")?).await,
         method::MUX_ACCOUNT_SIGN_OUT => sign_out(hub, need(params, "account")?).await,
         method::MUX_ACCOUNT_READINESS => readiness(hub, params).await,
+        method::MUX_ACCOUNTS_STATE => state::state(hub, params).await,
+        method::MUX_ACCOUNTS_MODELS => state::models(hub, params).await,
         other => Err(RpcError::method_not_found(other)),
     }
 }
@@ -459,12 +471,31 @@ async fn sign_in(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
             }
         }
     };
+    // The lifecycle's name of this sign-in's account: a listed or added account's id, else the
+    // family (a one-login agent, a GitHub add).
+    let life_id = account.clone().unwrap_or_else(|| agent.name().to_owned());
+    let life_family = agent.name().to_owned();
+    let life_files = match &add {
+        Some(_) => false,
+        None => accounts(hub).await.map(|rows| files_signed_in(&rows, &life_id)).unwrap_or(false),
+    };
+    let failed = |e: &RpcError| LifeEvent::SignInFailed {
+        reason: e
+            .data
+            .as_ref()
+            .and_then(|d| d.get("reason"))
+            .and_then(Value::as_str)
+            .unwrap_or("failed")
+            .to_owned(),
+        message: e.message.clone(),
+    };
     let cli = match cli(hub, agent).await {
         Ok(cli) => cli,
         Err(e) => {
             if let Some(add) = &add {
                 drop_home(agent, &add.home, add.made);
             }
+            state::note(hub, &life_id, &life_family, failed(&e), life_files);
             return Err(e);
         }
     };
@@ -480,9 +511,25 @@ async fn sign_in(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
                 if let Some(add) = &add {
                     drop_home(agent, &add.home, add.made);
                 }
-                return Err(error(e));
+                let e = error(e);
+                state::note(hub, &life_id, &life_family, failed(&e), life_files);
+                return Err(e);
             }
         };
+    state::note(
+        hub,
+        &life_id,
+        &life_family,
+        LifeEvent::SignInStarted(LifeSignIn {
+            login_id: started.login_id.clone(),
+            url: started.url.clone(),
+            user_code: started.user_code.clone(),
+            auto_url: started.auto_url.clone(),
+            needs_code: started.needs_code,
+            expires_at_ms: started.expires_at_ms,
+        }),
+        life_files,
+    );
     let added = add.is_some();
     let login_id = started.login_id.clone();
     lock_pending().insert(
@@ -490,6 +537,7 @@ async fn sign_in(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
         Pending { agent, account: account.clone(), route, add, busy: false },
     );
     // An add nobody finished or cancelled: its home goes with the sign-in's expiry.
+    let expiry_hub = hub.clone();
     let _expiry = hub.scope.spawn_until_cancelled("account-sign-in-expiry", async move {
         tokio::time::sleep(login::EXPIRY.saturating_add(std::time::Duration::from_secs(5))).await;
         let stale = {
@@ -501,6 +549,8 @@ async fn sign_in(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
         };
         if let Some(p) = stale {
             abandon(p);
+            // Nobody finished it: the account shows what its files say again.
+            end_life(&expiry_hub, &login_id).await;
         }
     });
     // A GitHub add has no login until gh names it at finish: until then its account is the
@@ -530,6 +580,17 @@ async fn sign_in(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
         }
     }
     Ok(reply)
+}
+
+/// Records that sign-in `login_id` ended with nobody finishing it (cancelled or expired), on the
+/// account the lifecycle has it for.
+async fn end_life(hub: &Hub, login_id: &str) {
+    let registry = crate::account_lifecycle::Registry::global();
+    if let Some((account, family)) = registry.account_of_login(login_id) {
+        let files =
+            accounts(hub).await.map(|rows| files_signed_in(&rows, &account)).unwrap_or(false);
+        state::note(hub, &account, &family, LifeEvent::SignInEnded, files);
+    }
 }
 
 /// Stops sign-in `login_id` and drops what its add made. Whether one was running.
@@ -578,15 +639,25 @@ async fn finish(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
     let Some(p) = lock_pending().remove(&login_id) else {
         return Err(error(LoginError::new(reason::UNKNOWN_LOGIN, "the sign-in ended")));
     };
+    let life_id = p.account.clone().unwrap_or_else(|| p.agent.name().to_owned());
+    let life_family = p.agent.name();
     let done = match done {
         Ok(done) if done.signed_in => done,
         Ok(_) => {
             let account = p.add.is_none().then(|| p.account.clone()).flatten();
             abandon(p);
+            let failed = LifeEvent::SignInFailed {
+                reason: "notSignedIn".into(),
+                message: "the sign-in ended without signing in".into(),
+            };
+            state::note(hub, &life_id, life_family, failed, false);
             return Ok(json!({"signedIn": false, "account": account}));
         }
         Err(e) => {
             abandon(p);
+            let failed =
+                LifeEvent::SignInFailed { reason: e.reason.to_owned(), message: e.message.clone() };
+            state::note(hub, &life_id, life_family, failed, false);
             return Err(error(e));
         }
     };
@@ -607,7 +678,13 @@ async fn finish(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
                 }
                 Ok(Err(e)) => {
                     // The sign-in is in the home: keep it, and say why it is not listed.
-                    return Err(crate::hub::route_error(&e));
+                    let e = crate::hub::route_error(&e);
+                    let failed = LifeEvent::SignInFailed {
+                        reason: "routeError".into(),
+                        message: e.message.clone(),
+                    };
+                    state::note(hub, &life_id, life_family, failed, false);
+                    return Err(e);
                 }
                 Err(e) => return Err(e),
             }
@@ -645,6 +722,7 @@ async fn finish(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
             tracing::warn!(agent = p.agent.name(), error = %e.message, "account sign-in: mark chats");
         }
     }
+    state::note(hub, &life_id, life_family, LifeEvent::SignInSucceeded, true);
     let mut reply = json!({"signedIn": true, "account": account});
     if let (Some(git), Some(obj)) = (git, reply.as_object_mut()) {
         obj.insert("git".to_owned(), Value::Bool(git));
@@ -654,6 +732,42 @@ async fn finish(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
 
 async fn switch(hub: &Arc<Hub>, id: &str) -> Result<Value, RpcError> {
     let listed = accounts(hub).await?;
+    let mut rows = listed.clone();
+    if id.starts_with(GITHUB_PREFIX) {
+        rows.extend(github_rows(hub).await);
+    }
+    let files = files_signed_in(&rows, id);
+    let family = rows
+        .iter()
+        .find(|r| field(r, "id") == Some(id))
+        .and_then(|r| field(r, "family"))
+        .unwrap_or(if id.starts_with(GITHUB_PREFIX) { "github" } else { "codex" })
+        .to_owned();
+    if let Err(r) = state::record(hub, id, &family, LifeEvent::SwitchStarted, files) {
+        return Err(RpcError::new(-32000, r.message).with_data(json!({"reason": r.reason})));
+    }
+    let done = switch_now(hub, id, listed).await;
+    match &done {
+        Ok(_) => state::note(hub, id, &family, LifeEvent::Switched, files),
+        Err(e) => {
+            let failed = LifeEvent::SwitchFailed {
+                reason: e
+                    .data
+                    .as_ref()
+                    .and_then(|d| d.get("reason"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("failed")
+                    .to_owned(),
+                message: e.message.clone(),
+            };
+            state::note(hub, id, &family, failed, files);
+        }
+    }
+    done
+}
+
+/// `switch`'s work, once the lifecycle has it `switching`.
+async fn switch_now(hub: &Arc<Hub>, id: &str, listed: Vec<Value>) -> Result<Value, RpcError> {
     let (family, bound) = match resolve(id, &listed) {
         Ok(Target::Github { login }) => {
             github::switch(&cli(hub, Agent::Github).await?, &login).await.map_err(error)?;
@@ -708,6 +822,48 @@ async fn remove(hub: &Arc<Hub>, id: &str) -> Result<Value, RpcError> {
 }
 
 async fn sign_out(hub: &Arc<Hub>, id: &str) -> Result<Value, RpcError> {
+    // A sign-in of this account that still runs ends first: signing out is the newer wish.
+    let registry = crate::account_lifecycle::Registry::global();
+    if let Some(running) = registry.mark(id).and_then(|m| m.sign_in).map(|s| s.login_id) {
+        cancel(&running);
+        end_life(hub, &running).await;
+    }
+    let family = if id.starts_with(GITHUB_PREFIX) {
+        "github".to_owned()
+    } else {
+        accounts(hub)
+            .await
+            .ok()
+            .and_then(|rows| {
+                rows.iter()
+                    .find(|r| field(r, "id") == Some(id))
+                    .and_then(|r| field(r, "family"))
+                    .map(str::to_owned)
+            })
+            .unwrap_or_default()
+    };
+    let done = sign_out_now(hub, id).await;
+    match &done {
+        Ok(_) => state::note(hub, id, &family, LifeEvent::SignedOut, false),
+        Err(e) => {
+            let failed = LifeEvent::SignOutFailed {
+                reason: e
+                    .data
+                    .as_ref()
+                    .and_then(|d| d.get("reason"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("failed")
+                    .to_owned(),
+                message: e.message.clone(),
+            };
+            state::note(hub, id, &family, failed, true);
+        }
+    }
+    done
+}
+
+/// `sign_out`'s work.
+async fn sign_out_now(hub: &Arc<Hub>, id: &str) -> Result<Value, RpcError> {
     let listed = accounts(hub).await?;
     match resolve(id, &listed).map_err(error)? {
         Target::Github { login } => {
@@ -759,6 +915,11 @@ pub fn rows(accounts: &[github::GhAccount]) -> Vec<Value> {
             })
         })
         .collect()
+}
+
+/// Whether the files of account `id` among `rows` say it is signed in.
+fn files_signed_in(rows: &[Value], id: &str) -> bool {
+    rows.iter().any(|r| field(r, "id") == Some(id) && flag(r, "signedIn"))
 }
 
 /// A row's string field.

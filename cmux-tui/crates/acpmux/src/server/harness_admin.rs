@@ -477,7 +477,17 @@ const START_MODE: &str = "start-mode-v1";
 /// marked a start-mode notice (`hub/start_mode.rs`), which only local
 /// connections get (a remote-origin connection's chats get no start mode).
 pub(super) fn watch_note(conn: &super::Conn, note: Value) {
-    if let Some(state) = note.get(super::connections::CONNECTIONS_NOTE) {
+    if let Some(change) = note.get(crate::account_lifecycle::NOTE) {
+        // An account's lifecycle change: this machine's own, never to Web or a peer.
+        if !conn.origin.web_class()
+            && conn.client_features.hears_any(&[crate::capabilities::ACCOUNTS_EVENTS])
+        {
+            conn.send(&crate::rpc::Message::notification(
+                method::MUX_ACCOUNTS_CHANGED,
+                change.clone(),
+            ));
+        }
+    } else if let Some(state) = note.get(super::connections::CONNECTIONS_NOTE) {
         // Model connections (`server/connections.rs`): this machine's own, never to Web or a peer.
         if !conn.origin.web_class()
             && conn.client_features.hears_any(&[crate::capabilities::CONNECTIONS_EVENTS])
@@ -511,9 +521,13 @@ pub(super) fn watch_note(conn: &super::Conn, note: Value) {
 /// was hidden hears only the latest. Peer state notes ride their own feed (`peer_states.rs`).
 pub(super) fn same_note_kind(a: &Value, b: &Value) -> bool {
     let kind = |note: &Value| {
-        [super::connections::CONNECTIONS_NOTE, crate::hub::start_mode::START_MODE_NOTE]
-            .iter()
-            .position(|key| note.get(*key).is_some())
+        [
+            super::connections::CONNECTIONS_NOTE,
+            crate::hub::start_mode::START_MODE_NOTE,
+            crate::account_lifecycle::NOTE,
+        ]
+        .iter()
+        .position(|key| note.get(*key).is_some())
     };
     kind(a) == kind(b)
 }
