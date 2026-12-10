@@ -1,4 +1,4 @@
-import { expect, jest, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { AcpmuxDirectClient } from "../direct";
 import { raceFixture } from "./fixtures";
 import type { RaceRecord } from "./model";
@@ -7,10 +7,6 @@ test("race RPCs preserve parent scope and live race records reach subscribers un
   let socket!: { onopen?: () => void; onmessage?: (event: { data: string }) => void };
   const requests: { id: number; method: string; params: Record<string, unknown> }[] = [];
   let holdCancel = false;
-  let connected!: () => void;
-  const ready = new Promise<void>((resolve) => {
-    connected = resolve;
-  });
   const session = {
     sessionId: raceFixture.parent,
     cwd: "/project",
@@ -26,9 +22,7 @@ test("race RPCs preserve parent scope and live race records reach subscribers un
       token: "test",
       sessionId: raceFixture.parent,
     },
-    (snapshot) => {
-      if (snapshot.connection === "connected") connected();
-    },
+    () => {},
     undefined,
     () => {
       socket = {
@@ -66,7 +60,6 @@ test("race RPCs preserve parent scope and live race records reach subscribers un
     },
   );
   try {
-    await ready;
     const seen: RaceRecord[] = [];
     const remove = client.watchRaces((race) => seen.push(race));
     expect(await client.listRaces(raceFixture.parent)).toEqual([raceFixture]);
@@ -107,16 +100,27 @@ test("race RPCs preserve parent scope and live race records reach subscribers un
     emit(2);
     expect(seen).toHaveLength(1);
 
-    jest.useFakeTimers();
     holdCancel = true;
     const beforeCancel = requests.filter((r) => r.method === "_acpmux/race/cancel").length;
-    const timedOut = expect(client.cancelRace(raceFixture.parent, raceFixture.id)).rejects.toMatchObject({
-      code: "native.timed_out",
-    });
+    const timer = spyOn(globalThis, "setTimeout");
+    let cancellation: Promise<RaceRecord>;
+    try {
+      cancellation = client.cancelRace(raceFixture.parent, raceFixture.id);
+      const deadline = timer.mock.calls.findIndex(([, delay]) => delay === 30_000);
+      const expire = timer.mock.calls[deadline]?.[0];
+      const timeout = timer.mock.results[deadline];
+      if (typeof expire !== "function" || timeout?.type !== "return") {
+        throw new Error("The cancellation request did not schedule its deadline");
+      }
+      clearTimeout(timeout.value);
+      // Only expire this request. The daemon's liveness timers run independently.
+      expire();
+    } finally {
+      timer.mockRestore();
+    }
     const sent = requests.at(-1)!;
     expect(sent.method).toBe("_acpmux/race/cancel");
-    jest.advanceTimersByTime(30_000);
-    await timedOut;
+    await expect(cancellation).rejects.toMatchObject({ code: "native.timed_out" });
     // A late reply releases the wire slot and does not replay the mutation.
     socket.onmessage?.({
       data: JSON.stringify({ jsonrpc: "2.0", id: sent.id, result: raceFixture }),
@@ -125,6 +129,5 @@ test("race RPCs preserve parent scope and live race records reach subscribers un
     expect(await client.listRaces(raceFixture.parent)).toEqual([raceFixture]);
   } finally {
     client.close();
-    jest.useRealTimers();
   }
 });
