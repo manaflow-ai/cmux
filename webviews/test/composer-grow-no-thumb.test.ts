@@ -54,12 +54,13 @@ await requireBrowserLane("composer-grow-no-thumb.test.ts", async () => {
    *  reaches into the lane: Codex's look (the default since #42247) rounds the box 22 px and runs the
    *  lane against its right edge (composerLook.css), so the corner's rim crosses the lane's top. */
   const laneInk = async (page: Page) => {
-    // Its geometry is read after a frame, as the screenshot paints it: read right after the key, before
-    // the edit's frame ran, the field's layout is at the end height while the frame painted holds the
-    // motion's first height, and the clip slid onto the box's rounded corner (ink 39 in the dark theme:
-    // the box's fill against the page, no thumb pixel).
+    // Its geometry is read once a frame ran its observers, as the screenshot paints it: read right after
+    // the key, before the edit's frame started the growth (its ResizeObserver, after the frame's rAF
+    // callbacks), the field's layout is at the end height while the frame painted holds the motion's
+    // first height, and the clip slid onto the box's rounded corner (ink 39 in the dark theme: the box's
+    // fill against the page, no thumb pixel).
     const lane = await page.evaluate(async (selector) => {
-      await new Promise((done) => requestAnimationFrame(done));
+      for (let frame = 0; frame < 2; frame++) await new Promise((done) => requestAnimationFrame(done));
       const field = document.querySelector<HTMLElement>(selector)!;
       const r = field.getBoundingClientRect();
       const lane = field.offsetWidth - field.clientWidth;
