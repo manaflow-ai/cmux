@@ -57,7 +57,7 @@ impl Machine {
     /// This box's join record, for the app's platform origin `params.platformOrigin`; refused
     /// `not_joined` when there is none (or it is another box's copy, or revoked).
     pub(crate) fn joined(params: &Value) -> Result<Self, RpcError> {
-        let record = crate::cli::cloud_join::machine_credential()
+        let record = crate::cloud_join::machine_credential()
             .map_err(|_| RpcError::internal("this Mac's join record could not be read"))?
             .filter(|record| !record.revoked && record.machine_id.starts_with("machine_"))
             .ok_or_else(|| {
@@ -78,9 +78,9 @@ impl Machine {
         trusted: &str,
     ) -> Result<Self, RpcError> {
         let untrusted = |message: &str| refusal("machine.origin_untrusted", message);
-        let trusted = crate::cli::cloud_join::hub_origin(trusted)
+        let trusted = crate::cloud_join::hub_origin(trusted)
             .map_err(|_| untrusted("the app named no usable cmux platform origin"))?;
-        let joined = crate::cli::cloud_join::hub_origin(joined_origin).ok();
+        let joined = crate::cloud_join::hub_origin(joined_origin).ok();
         if joined.as_deref() != Some(trusted.as_str()) {
             return Err(untrusted(
                 "this Mac's join record names another platform than the app's; add this Mac again",
@@ -432,7 +432,7 @@ async fn post(
     token: &str,
     body: Option<Value>,
 ) -> Result<Value, RpcError> {
-    let client = crate::cli::cloud_join::http_client()
+    let client = crate::cloud_join::http_client()
         .map_err(|_| RpcError::internal("the platform client could not be built"))?;
     let mut request = client.post(format!("{}{path}", machine.origin)).bearer_auth(token);
     if !machine.team.is_empty() {
