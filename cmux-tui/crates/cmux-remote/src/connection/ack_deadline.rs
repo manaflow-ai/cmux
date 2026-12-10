@@ -2,9 +2,11 @@
 //!
 //! The heartbeat finds a silent path only on its own schedule (a probe every 2 s, answered
 //! within 4 s: 4 to 6 s on an idle link). A person who acts on a silent path needs it found
-//! from the action: their send expects an answer, since the peer acknowledges every
-//! delivered frame at once (the session's ack actor) and echoes most. So each application
-//! send starts a deadline of two round trips (the smoothed time sends took to be answered,
+//! from the action: their input expects an answer, since the peer acknowledges each frame its
+//! application takes (the session's ack actor) and a terminal takes input at once. Other
+//! traffic may wait on the peer's application (a stream nobody accepted yet), which says
+//! nothing about the path. So each send on the Interactive lane starts a deadline of two round
+//! trips (the smoothed time sends took to be answered,
 //! measured here) and [`ANSWER_SLACK`], and any frame the link reads after the latest send
 //! (an ack, a reply, any data) answers it. A deadline that passes with none recovers the
 //! link, as the heartbeat's own verdict does: the silent link carries nothing, so nothing is
@@ -46,13 +48,17 @@ impl AckClock {
     fn measured(&self, sample: Duration) {
         let sample = u64::try_from(sample.as_micros()).unwrap_or(u64::MAX);
         let _ = self.rtt_micros.fetch_update(Ordering::AcqRel, Ordering::Acquire, |old| {
-            Some(if old == 0 { sample } else { old - old / 8 + sample / 8 })
+            Some(if old == 0 {
+                sample
+            } else {
+                (old / 8).saturating_mul(7).saturating_add(sample / 8)
+            })
         });
     }
 
     fn budget(&self) -> Duration {
         let rtt = Duration::from_micros(self.rtt_micros.load(Ordering::Acquire));
-        ANSWER_SLACK + rtt.saturating_mul(2)
+        ANSWER_SLACK.saturating_add(rtt.saturating_mul(2))
     }
 }
 
@@ -133,7 +139,7 @@ impl Quiet {
             let Some(mut inbound) = session.inbound_frames() else { continue };
             let mark = *inbound.borrow_and_update();
             let sent = tokio::time::Instant::now();
-            let deadline = sent + connection.ack_clock.budget();
+            let Some(deadline) = sent.checked_add(connection.ack_clock.budget()) else { continue };
             return Some(Awaiting {
                 generation: session.generation(),
                 sent,
