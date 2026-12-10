@@ -634,7 +634,7 @@
   opacity: 0.35;
 }
 .acpmux-add-account-footer .ui-button.ui-btn[data-variant="solid"]:active:not(:disabled, [data-disabled]) {
-  opacity: 0.82;
+  background: color-mix(in srgb, var(--ds-color-fg) 84%, transparent);
 }
 .acpmux-add-account-footer .ui-button.ui-btn[data-variant="subtle"] {
   background: var(--ds-surface-card);
