@@ -1272,6 +1272,11 @@ FULL_CARRY_JOBS = {(name, "full-carry") for name in ("cmux-next-guards.yml", "io
 # runner, and the newest 20 merges land within about an hour while a look takes about 2 h (p50 126 min,
 # 2026-11-27), so a look that starts only at the merge commit is never posted before NOW reads the PR.
 CLOSED_OR_LAND = {("cmux-next-hot-verify.yml", "plan")}
+# The cmux-infra overlay job (#78543, RFD 0284 step 2) every job that reads scripts/ci needs: its gate is the union of
+# its dependents' gates, never the land tier's alone, or a job kept on every head (KEEP_ON_EVERY_HEAD: preview-cleanup,
+# compile-route) would be skipped with it. tests/test_ci_infra_overlay_steps.py owns that condition.
+OVERLAY_JOB = "ci-infra-overlay"
+NAMELESS_CALLEE = "ci-infra-overlay.yml"
 LAND_LABEL = "contains(github.event.pull_request.labels.*.name, 'ready-to-land')"
 
 
@@ -1382,6 +1387,9 @@ class GatedWorkflowTests(unittest.TestCase):
                     continue
                 if (name, job) in KEEP_ON_EVERY_HEAD:
                     self.assertNotIn("CI_LAND_TIER", condition or "", f"{name}: job {job}")
+                    continue
+                if job == OVERLAY_JOB:
+                    self.assertIn("uses: ./.github/workflows/ci-infra-overlay.yml", text, f"{name}: job {job}")
                     continue
                 self.assertIsNotNone(condition, f"{name}: job {job} has no if:")
                 if (name, job) in CLOSED_OR_LAND:
@@ -1733,7 +1741,12 @@ class RouterRerunPlanTests(unittest.TestCase):
     def test_caller_names_cover_every_callee(self) -> None:
         names = self.names()
         self.assertEqual(names["pr-pipeline.yml"], ["pr pipeline", "pr web pipeline"])
-        self.assertEqual(set(names), set(pr_router.caller_jobs(pr_router.ENTRY.read_text())))
+        callers = pr_router.caller_jobs(pr_router.ENTRY.read_text())
+        # caller_names reads only named caller jobs; the overlay job (#78543) has no `name:`, so no receipt names it
+        # and a rerun never carries it (it is cheap and every gated job needs it).
+        self.assertEqual(callers.get(NAMELESS_CALLEE), OVERLAY_JOB)
+        self.assertNotIn(NAMELESS_CALLEE, names)
+        self.assertEqual(set(names) | {NAMELESS_CALLEE}, set(callers))
 
     def test_only_red_cancelled_short_or_absent_reruns(self) -> None:
         jobs = [self.job("pr router"),
