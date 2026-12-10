@@ -351,7 +351,8 @@ export function AddAccountDialog({
               </label>
             </>
           )}
-          {way === "new" && <p className="acpmux-add-account-note">{t("picker.addNote.new", { brand })}</p>}
+          {/* Signed in right here now; the note is only true of the older route-only add. */}
+          {way === "new" && !inPlace && <p className="acpmux-add-account-note">{t("picker.addNote.new", { brand })}</p>}
           {error && (
             <p role="alert" className="acpmux-add-account-error">
               {error}

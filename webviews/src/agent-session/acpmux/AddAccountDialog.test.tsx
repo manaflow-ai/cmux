@@ -297,6 +297,8 @@ test("a new Claude login signs in in place and is added only once signed in", as
     },
   };
   const dialog = await render("claude", added, [], undefined, { signIn, onAdded: () => done++ });
+  // The sheet signs in now, so it never says the sign-in waits for a chat.
+  expect(dialog.textContent).not.toContain("the first time a chat uses this account");
   await submit(dialog);
   expect(runs[0]).toMatchObject({ action: ACCOUNT_ACTIONS.start, family: "claude", name: "Claude 2" });
   // The paste card replaces the form; no route was written.
