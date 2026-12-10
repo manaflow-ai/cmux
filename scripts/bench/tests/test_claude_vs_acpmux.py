@@ -103,6 +103,20 @@ def complete_turns(arm="stdio", run=1):
 
 
 class HarnessReceiptTest(unittest.TestCase):
+    def test_provider_failure_reaps_native_child(self):
+        args = SimpleNamespace(claude="/test/claude", model="test-model", effort="high", cwd="/test")
+        child = mock.Mock(stdin=io.StringIO(), stdout=io.StringIO(
+            '{"type":"control_response"}\n'
+            '{"type":"result","is_error":true,"result":"provider unavailable"}\n'))
+        with mock.patch.object(harness.subprocess, "Popen", return_value=child), \
+                mock.patch.object(harness, "Sampler"):
+            with self.assertRaisesRegex(RuntimeError, "provider unavailable"):
+                harness.arm_stdio(args, 1)
+        child.terminate.assert_called_once_with()
+        child.wait.assert_called_once_with(timeout=5)
+        self.assertTrue(child.stdin.closed)
+        self.assertTrue(child.stdout.closed)
+
     def test_provider_error_after_partial_output_is_not_a_completed_turn(self):
         turn = harness.Turn(0)
         turn.feed({"type": "assistant", "message": {"content": [{"type": "tool_use"}]}}, 1)

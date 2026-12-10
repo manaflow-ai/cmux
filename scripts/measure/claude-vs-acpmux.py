@@ -313,6 +313,22 @@ class Turn:
 
 # ---- arms --------------------------------------------------------------------------------------------------------
 
+def stop_child(proc):
+    """Reap only the child this arm launched, including failed provider turns."""
+    try:
+        proc.stdin.close()
+    except OSError:
+        pass
+    proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=5)
+    finally:
+        proc.stdout.close()
+
+
 def arm_stdio(a, run: int) -> list[dict]:
     cmd = [a.claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
            "--include-partial-messages", "--model", a.model, "--effort", a.effort, "--dangerously-skip-permissions"]
@@ -324,37 +340,38 @@ def arm_stdio(a, run: int) -> list[dict]:
         proc.stdin.write(json.dumps(obj) + "\n")
         proc.stdin.flush()
 
-    write({"type": "control_request", "request_id": "init-1", "request": {"subtype": "initialize"}})
-    ready = None
-    for line in proc.stdout:
-        if '"control_response"' in line:
-            ready = now()
-            break
-    rows = []
-    with Sampler([proc.pid]) as sampler:
-        for label, text in (("cold", PROMPT), ("warm", WARM_PROMPT)):
-            turn = Turn(now())
-            write({"type": "user", "uuid": str(uuid.uuid4()),
-                   "message": {"role": "user", "content": [{"type": "text", "text": text}]}})
-            for line in proc.stdout:
-                try:
-                    e = json.loads(line)
-                except ValueError:
-                    continue
-                if e.get("type") == "control_request":  # nothing to gate here: allow
-                    write({"type": "control_response", "response": {"subtype": "success",
-                                                                    "request_id": e.get("request_id"),
-                                                                    "response": {}}})
-                if turn.feed(e, now()):
-                    break
-            row = turn.metrics()
-            if label == "cold":
-                row["spawn"] = round((ready - t0) * 1000) if ready else None
-            rows.append({"arm": "stdio", "turn": label, "run": run, **row})
-    rows[-1].update(sampler.result())
-    proc.stdin.close()
-    proc.terminate()
-    return rows
+    try:
+        write({"type": "control_request", "request_id": "init-1", "request": {"subtype": "initialize"}})
+        ready = None
+        for line in proc.stdout:
+            if '"control_response"' in line:
+                ready = now()
+                break
+        rows = []
+        with Sampler([proc.pid]) as sampler:
+            for label, text in (("cold", PROMPT), ("warm", WARM_PROMPT)):
+                turn = Turn(now())
+                write({"type": "user", "uuid": str(uuid.uuid4()),
+                       "message": {"role": "user", "content": [{"type": "text", "text": text}]}})
+                for line in proc.stdout:
+                    try:
+                        e = json.loads(line)
+                    except ValueError:
+                        continue
+                    if e.get("type") == "control_request":  # nothing to gate here: allow
+                        write({"type": "control_response", "response": {"subtype": "success",
+                                                                        "request_id": e.get("request_id"),
+                                                                        "response": {}}})
+                    if turn.feed(e, now()):
+                        break
+                row = turn.metrics()
+                if label == "cold":
+                    row["spawn"] = round((ready - t0) * 1000) if ready else None
+                rows.append({"arm": "stdio", "turn": label, "run": run, **row})
+        rows[-1].update(sampler.result())
+        return rows
+    finally:
+        stop_child(proc)
 
 
 def _events(acpmux_home: Path, sid: str) -> list[dict]:
@@ -678,7 +695,7 @@ def arm_mcp(a, run: int) -> list[dict]:
                  "first_list": round((t2 - t1) * 1000)}]
     finally:
         if proc is not None:
-            proc.terminate()
+            stop_child(proc)
         subprocess.run([a.acpmux_bin, "archive", name], capture_output=True, env=env)
 
 
