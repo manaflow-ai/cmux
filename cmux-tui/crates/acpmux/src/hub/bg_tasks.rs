@@ -224,7 +224,7 @@ impl Hub {
         let mut env = self.bg_env(session, &meta).await?;
         let word = |key: &str| subagent.as_ref()?.get(key)?.as_str();
         if let (Some(kind), Some(sub)) = (word("type"), word("id")) {
-            env.insert(crate::cli::sender::SUBAGENT_ENV.to_owned(), format!("{kind}:{sub}"));
+            env.insert(crate::sender::SUBAGENT_ENV.to_owned(), format!("{kind}:{sub}"));
         }
         crate::home_fs::create_dirs(&dir).map_err(internal)?;
         let generation = bg_generation(&dir, true).map_err(internal)?;
