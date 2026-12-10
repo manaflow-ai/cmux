@@ -31,7 +31,7 @@ use bytes::Bytes;
 use cmux_remote::admin::{AdminRequest, LinkStatus, call_admin, serve_link_admin};
 use cmux_remote::connection::{
     ClientConnection, ClientConnectionConfig, ConnectionError, ReconnectGroupSource,
-    ReconnectPolicy, StandbyGroup,
+    ReconnectPolicy, RedialBudget, StandbyGroup,
 };
 use cmux_remote::crypto::{ClientAuthMode, NetworkPeer, StaticIdentity};
 use cmux_remote::daemon::{DaemonSessionPolicy, InboundLink, RemoteDaemon};
@@ -1266,6 +1266,30 @@ async fn a_persons_act_dials_a_fresh_connection_at_once() {
     let took = acted.elapsed();
     assert!(took < Duration::from_millis(200), "linked {took:?} after the act, not at once");
     assert_eq!(h.group.dials_since(start), 1, "the hung dial on the old connection was redialed");
+}
+
+/// Timed redials leave the budget's last token for a person's act: after a long outage whose
+/// dials fail at once (a refused connect, an unreachable network), the act that finds the
+/// network back dials at once. Before, the bursts and parks spent every token, and the act
+/// waited out the refill (2 s by default; 60 s here, so the wait shows).
+#[tokio::test(start_paused = true)]
+async fn an_act_after_an_outage_of_fast_failures_is_not_held_by_the_budget() {
+    let slow_refill = ReconnectPolicy {
+        redial_budget: RedialBudget { capacity: 4, refill_interval: Duration::from_secs(60) },
+        ..policy()
+    };
+    let h = harness(slow_refill).await;
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let start = Instant::now();
+    h.group.down.store(true, Ordering::Release);
+    h.group.cut_all();
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    assert_eq!(h.group.dials_since(start), 3, "timed redials spent the last token");
+    h.group.down.store(false, Ordering::Release);
+    let acted = Instant::now();
+    h.client.await_ready(acted + Duration::from_secs(5)).await.unwrap();
+    let took = acted.elapsed();
+    assert!(took < Duration::from_millis(200), "linked {took:?} after the act, not at once");
 }
 
 /// A link of fresh connections that no network change and no act wakes backs off: its waves

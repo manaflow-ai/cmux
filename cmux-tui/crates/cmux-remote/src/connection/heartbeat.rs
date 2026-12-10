@@ -202,7 +202,7 @@ impl ClientConnection {
             .redial_budget
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take(tokio::time::Instant::now());
+            .take(tokio::time::Instant::now(), token_bucket::Spend::Timed);
         if spent.is_err() {
             return false;
         }

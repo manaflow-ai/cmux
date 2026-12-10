@@ -36,7 +36,7 @@ use error::{failure_with_cause, reconnectable_session_error, retryable_connectio
 use handshake::{Established, establish_physical_links};
 pub(crate) use handshake::{LinkRejected, send_link_ready, send_link_rejection};
 use heartbeat::run_heartbeat;
-pub(crate) use token_bucket::TokenBucket;
+pub(crate) use token_bucket::{Spend, TokenBucket};
 
 /// Whether `group`'s selected path is `path` (both known).
 async fn on_path(group: &Arc<dyn LinkGroup>, path: Option<&str>) -> bool {
@@ -1229,19 +1229,24 @@ impl ClientConnection {
         });
     }
 
-    /// Spend one redial token, waiting for the refill when the bucket is
-    /// empty. A token that would arrive after `deadline` ends the wait now.
+    /// Spend one redial token for `spend`, waiting for the refill when the bucket has none it
+    /// may spend ([`token_bucket::Spend`]). A network change or a person's act during the wait
+    /// makes it a woken spend, which may take the last token. A token that would arrive after
+    /// `deadline` ends the wait now.
     async fn spend_redial_token(
         &self,
         deadline: Option<tokio::time::Instant>,
         attempts: u32,
         close_state: &mut watch::Receiver<CloseState>,
+        mut spend: token_bucket::Spend,
+        network: &mut watch::Receiver<u64>,
+        actions: &mut watch::Receiver<u64>,
     ) -> Result<(), ConnectionError> {
         loop {
             let next = {
                 let mut bucket =
                     self.redial_budget.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                match bucket.take(tokio::time::Instant::now()) {
+                match bucket.take(tokio::time::Instant::now(), spend) {
                     Ok(()) => return Ok(()),
                     Err(next) => next,
                 }
@@ -1253,6 +1258,12 @@ impl ClientConnection {
             tokio::select! {
                 biased;
                 _ = close_state.changed() => return Err(ConnectionError::Closed),
+                _ = network.changed(), if spend == token_bucket::Spend::Timed => {
+                    spend = token_bucket::Spend::Woken;
+                }
+                _ = actions.changed(), if spend == token_bucket::Spend::Timed => {
+                    spend = token_bucket::Spend::Woken;
+                }
                 () = tokio::time::sleep_until(next) => {}
             }
         }
@@ -1300,6 +1311,9 @@ impl ClientConnection {
         network.borrow_and_update();
         let mut attempt = 0_u32;
         let mut in_burst = 0_u32;
+        // Whether the next redial answers a network change, a person's act or a route that
+        // opened ([`token_bucket::Spend`]); timed ones keep the budget's last token for those.
+        let mut spend = token_bucket::Spend::Timed;
         let mut delay = policy.initial_delay;
         let mut last_cause = None;
         // Since when nothing woke this recovery (the loss, a network change, a person's act): a
@@ -1320,7 +1334,15 @@ impl ClientConnection {
             if recovery_deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
                 return Err(ConnectionError::ReconnectDeadlineExceeded { attempts: attempt });
             }
-            self.spend_redial_token(recovery_deadline, attempt, close_state).await?;
+            self.spend_redial_token(
+                recovery_deadline,
+                attempt,
+                close_state,
+                std::mem::replace(&mut spend, token_bucket::Spend::Timed),
+                &mut network,
+                &mut actions,
+            )
+            .await?;
             attempt = attempt.saturating_add(1);
             in_burst = in_burst.saturating_add(1);
             self.set_diagnostics_state(ConnectionState::Reconnecting);
@@ -1527,6 +1549,7 @@ impl ClientConnection {
                     if answered || network_moved || network.has_changed().unwrap_or(false) {
                         // A new network, or the old one back, starts a new burst at once.
                         network.borrow_and_update();
+                        spend = token_bucket::Spend::Woken;
                         *quiet_since.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
                             tokio::time::Instant::now();
                         in_burst = 0;
@@ -1562,11 +1585,18 @@ impl ClientConnection {
                     let woken = tokio::select! {
                         biased;
                         _ = close_state.changed() => return Err(ConnectionError::Closed),
-                        _ = network.changed() => true,
+                        _ = network.changed() => {
+                            spend = token_bucket::Spend::Woken;
+                            true
+                        }
                         // A person acted: the backoff is only for a link nobody waits on.
-                        _ = actions.changed() => true,
+                        _ = actions.changed() => {
+                            spend = token_bucket::Spend::Woken;
+                            true
+                        }
                         next = back => {
                             group = next;
+                            spend = token_bucket::Spend::Woken;
                             true
                         }
                         () = tokio::time::sleep(wait) => false,
