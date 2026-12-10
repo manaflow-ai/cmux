@@ -42,11 +42,9 @@ GATE_LABEL = "cmux-need-gate"
 FORK_BRANCH = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
 GATE_OPERAND = "vars.CI_GATE_SKIP_FLEET != '1' && '" + GATE_LABEL + "' || "
 GATE_VALUE = FORK_BRANCH + "'" + GATE_LABEL + "' }}"
-# The two CLA jobs keep the gate's old name: scripts/ci/validate-cla-policy.rb runs from base and pins cla.yml and
-# cla-policy-guard.yml byte for byte, so their label moves only in a reviewed CLA policy PR (a successor pin on main,
-# then a trusted exact-head review). The owned pool serves this name too (owned_elastic_runners served_labels()).
-# The older gate selector the base CLA validator still admits (its accepted runner list keeps past pins).
-CLA_GATE_LABEL = "cmux-gcp-gate-jit-x64"
+# The older gate selector the base CLA validator still admits as a runner (its accepted list keeps past pins);
+# cla.yml and cla-policy-guard.yml themselves now name cmux-need-gate.
+CLA_OLD_GATE_LABEL = "cmux-gcp-gate-jit-x64"
 FORK_HEAD_OPERAND = ("startsWith(github.event_name, 'pull_request') && "
                      "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || ")
 # The pull_request-only form of that operand (ci-web.yml's Web status runs under ci.yml's pull_request event).
@@ -169,7 +167,7 @@ class RequiredGateLabelTest(unittest.TestCase):
     def test_the_cla_validator_admits_the_gate_selector_and_guard(self) -> None:
         # The staged moves can land only once the base validator admits them.
         validator = (ROOT / "scripts" / "ci" / "validate-cla-policy.rb").read_text(encoding="utf-8")
-        gate_selector = CLA_SELECTOR.replace(FORK_BRANCH, FORK_BRANCH + GATE_OPERAND.replace(GATE_LABEL, CLA_GATE_LABEL), 1)
+        gate_selector = CLA_SELECTOR.replace(FORK_BRANCH, FORK_BRANCH + GATE_OPERAND.replace(GATE_LABEL, CLA_OLD_GATE_LABEL), 1)
         self.assertIn(gate_selector.replace('"', '\\"'), validator)
         self.assertIn("CLA_GATE_RUNNER_EXPRESSIONS = [CLA_GATE_RUNNER_EXPRESSION, CLA_GATE_ONLY_RUNNER_EXPRESSION,\n"
                       "  CLA_NEED_GATE_ONLY_RUNNER_EXPRESSION].freeze", validator)
