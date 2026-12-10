@@ -221,7 +221,9 @@ final class WorkspacesPagingMatrixRig {
         let macByID = Dictionary(uniqueKeysWithValues: zip(macIDs, mac))
         let initial = Set((1...count).map { Self.rowID("pm-ws-\($0)") })
         let kept = Set(macIDs).intersection(initial)
-        result.flashes = leftOut.intersection(kept).count
+        // (A row the Mac moved may leave the part of the list read so far and come back with its page.)
+        let moved = Set(await run.movedKeys().map { Self.rowID($0) })
+        result.flashes = leftOut.intersection(kept).subtracting(moved).count
         result.duplicates = run.duplicateWrites
 
         let (shownIDs, sections) = dataSourceIDs()

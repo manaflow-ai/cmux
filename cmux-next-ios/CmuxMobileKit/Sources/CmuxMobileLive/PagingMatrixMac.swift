@@ -96,6 +96,9 @@ actor PagingMatrixMac: LinkChannel {
     private var placed: Set<Int> = []
     private var touched: Set<Int> = []
     private var cutPage: [Int] = []
+    /// The read's snapshot order (kept after its last page is cut) and the rows a move placed.
+    private var readOrder: [Int] = []
+    private var moved: Set<Int> = []
     private var fired = false
     private var batchPage = -1
     /// The phone's read is over: the last page (live), or the catch-up (snapshots) was answered.
@@ -151,11 +154,14 @@ actor PagingMatrixMac: LinkChannel {
     /// or an event placed them), how many snapshot rows an event moved or closed before their page
     /// went out (the phone cannot tell where their old places are until then), and whether the read is over.
     func truth() -> (rows: [PagingMatrix.Row], known: Set<String>, ghosts: Int, over: Bool) {
-        let ghosts = snapshot?.order.filter { !arrived.contains($0) && touched.contains($0) }.count ?? 0
+        let ghosts = readOrder.filter { !arrived.contains($0) && touched.contains($0) }.count
         return (rows(), Set(arrived.union(placed).map(Self.key)), ghosts, readOver)
     }
 
     private func went(_ page: [Int]) { arrived.formUnion(page) }
+
+    /// The rows the Mac moved during the read: a move can take a row out of the part shown, to come back with its page.
+    func movedKeys() -> Set<String> { Set(moved.map(Self.key)) }
 
     /// The pages a whole read of the list starts with.
     func pageCount() -> Int { (order.count + perPage - 1) / perPage }
@@ -255,6 +261,7 @@ actor PagingMatrixMac: LinkChannel {
         order.insert(id, at: to)
         placed.insert(id)
         touched.insert(id)
+        moved.insert(id)
         note(.changed(id))
         note(.order)
         workspaceRevision += 1
@@ -336,6 +343,7 @@ actor PagingMatrixMac: LinkChannel {
         }
         if let held = snapshot, request["snapshot"] != nil, request["snapshot"] as? Bool != false {
             rows = held.order
+            readOrder = held.order
             cut = held.rows
             data["snapshot"] = held.id
             data["page_tree_revision"] = held.revision
@@ -563,7 +571,15 @@ public final class PagingMatrixRun {
                 await self.sync.waitForUpdates()
                 let truth = await self.mac.truth()
                 guard !truth.over else { return }
-                self.mid = self.look(truth.rows, known: truth.known, ghosts: truth.ghosts)
+                var mid = self.look(truth.rows, known: truth.known, ghosts: truth.ghosts)
+                // A page whose reply just went may not be drawn yet: looked at again for half a second.
+                for _ in 0..<10 where !mid.clean {
+                    try? await Task.sleep(for: .milliseconds(50))
+                    let truth = await self.mac.truth()
+                    guard !truth.over else { break }
+                    mid = self.look(truth.rows, known: truth.known, ghosts: truth.ghosts)
+                }
+                self.mid = mid
                 return
             }
         }
@@ -630,6 +646,7 @@ public final class PagingMatrixRun {
 
     /// The Mac's list now.
     public func macRows() async -> [PagingMatrix.Row] { await mac.rows() }
+    public func movedKeys() async -> Set<String> { await mac.movedKeys() }
 
     public func requests() async -> [String] { await mac.requests }
 

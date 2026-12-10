@@ -64,7 +64,10 @@ final class WorkspacesPagingMatrixUITests: XCTestCase {
             let name = "\(result["change"] ?? ""):\(result["point"] ?? "")"
             XCTAssertEqual(result["settled"] as? Bool, true, "\(path) \(name): the read never settled")
             // A zero jump count means something only if the probe counted frames with the reader parked.
-            XCTAssertGreaterThan(result["jumpSamples"] as? Int ?? 0, 30, "\(path) \(name): the jump probe counted no frames")
+            // (The reader parks at row 150 of 300: a list that ends shorter has no such row.)
+            if (result["rows"] as? Int ?? 0) >= 300 {
+                XCTAssertGreaterThan(result["jumpSamples"] as? Int ?? 0, 30, "\(path) \(name): the jump probe counted no frames")
+            }
             guard gated else { continue }
             if hold > 0 {
                 let mid = result["mid"] as? [String: Any]
