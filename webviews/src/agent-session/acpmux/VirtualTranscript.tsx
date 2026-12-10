@@ -2195,6 +2195,8 @@ function TranscriptView({
     const landed = (event: Event) => {
       if (growth?.field !== event.target) return;
       growth = undefined;
+      // A rise whose room waits jumps to its end, where the room puts the rows: drawn there with no render; its finish takes the room on the idle lane. Cancelled, it would draw the rows back over the composer.
+      if (deferred && rowsMove) return rowsMove.finish();
       rowsMove?.cancel();
       rowsMove = undefined;
     };

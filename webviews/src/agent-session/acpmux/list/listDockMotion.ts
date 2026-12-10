@@ -354,6 +354,10 @@ export function watchDockMotion(
   const landed = (event: Event) => {
     if (growth?.field !== event.target) return;
     growth = undefined;
+    // A rise whose room waits (`riseFirst`) jumps to its end, where the room puts the rows: drawn there
+    // with no render, and its finish takes the room on the idle lane as a played rise does. Cancelled, it
+    // would draw the rows back over the composer until something took the room.
+    if (deferred && rise) return rise.finish();
     rise?.cancel();
     rise = undefined;
   };
