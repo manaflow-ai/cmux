@@ -302,7 +302,7 @@ impl Mux {
             (None, Some(surface)) => self
                 .placement_notifications
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .unwrap_or_else(PoisonError::into_inner)
                 .get(&surface)
                 .copied(),
             (None, None) => None,
