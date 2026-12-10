@@ -4266,7 +4266,7 @@ class BaseLinuxShards(unittest.TestCase):
         self.assertIn("CMUX_NEXT_BASE_LINUX_COALESCE", coalesce["with"]["no_coalesce"])
 
         linux = wf["jobs"]["linux"]
-        self.assertEqual(linux["needs"], "coalesce")
+        self.assertEqual(linux["needs"], ["ci-infra-overlay", "coalesce"])
         self.assertIn("needs.coalesce.outputs.run != 'false'", linux["if"])
 
         record = wf["jobs"]["record"]
