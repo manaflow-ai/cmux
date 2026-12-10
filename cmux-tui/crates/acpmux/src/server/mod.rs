@@ -32,7 +32,7 @@ pub use windows_socket::{UnixListener, bind_unix, serve_unix};
 // requests that each add a module touch different lines and merge without a conflict.
 mod abi_down;
 mod account_sign_in;
-mod accounts;
+pub(crate) mod accounts;
 #[cfg(test)]
 #[path = "ack_latency_bench.rs"]
 mod ack_latency_bench;

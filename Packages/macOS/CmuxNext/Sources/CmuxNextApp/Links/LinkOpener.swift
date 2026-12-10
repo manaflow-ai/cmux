@@ -10,6 +10,7 @@ import CmuxNextDaemon
 import CmuxNextDaemonService
 import CmuxNextFocus
 import CmuxNextLayout
+import CmuxNextPages
 import CmuxNextSettings
 import CmuxNextTabs
 import CmuxNextWakeups
@@ -279,6 +280,21 @@ final class LinkOpener {
             if !opened { page?.close() }
             return opened
         }
+    }
+
+    /// Opens a model/account sign-in page in the user's macOS default browser (never inside cmux
+    /// unless cmux itself is their default browser). Returns `nil` when opening the default browser fails.
+    func openSignInInDefaultBrowser(_ url: URL, beside view: NSView?, stillOn hosts: [String] = [],
+                                    landed: (@MainActor (PaneController) -> Void)? = nil) -> (@MainActor () -> Void)? {
+        if let handler = DefaultBrowserLink.handler(url), handler.isCmux {
+            return openSignInPage(url, beside: view, stillOn: hosts, landed: landed)
+        }
+        LinkRouter.shared.record("system:" + url.absoluteString)
+        #if DEBUG
+        if LinkRouter.shared.recordsExternalOpens { return {} }
+        #endif
+        guard NSWorkspace.shared.openInForeground(url) else { return nil }
+        return {}
     }
 
     /// A provider's sign-in page (Settings > Accounts, onboarding) beside the pane showing `view` and its code (none: the front window's focused pane), as a program's link opens; where nothing beside it takes the page, selected in that pane with the keyboard, so the copied code pastes. The answer, once the sign-in ended (finished, cancelled or expired), selects the code's tab again while that page is still the one shown there, then closes the page it opened while it is on the page's host or one of `hosts` (``SignInPageTab``). `landed` hears, once the open's turn ended, the pane showing the page (a pane of the source's workspace whose tabs hold it, else the source).
