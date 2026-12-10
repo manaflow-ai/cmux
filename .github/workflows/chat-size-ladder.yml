@@ -76,7 +76,7 @@ jobs:
     name: chat-size ladder, base vs head (advisory)
     # The push that registers this file (no sha: post-merge always passes one) starts no ladder.
     if: ${{ !(github.event_name == 'push' && inputs.sha == '') && (inputs.only == '' || inputs.only == 'ladder') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.CI_BASE_LINUX || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 120
     needs: ci-infra-overlay
     steps:

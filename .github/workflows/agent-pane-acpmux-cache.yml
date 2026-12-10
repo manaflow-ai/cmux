@@ -53,7 +53,7 @@ jobs:
     # Measured 13.9 GiB (.github/job-size-classes.json; the acpmux lib rustc alone peaks at 6.8 GB): the overflow takes
     # its _L size label, never the bare one (scripts/ci/overflow_memory_floor.py). An 8 GB overflow runner had the
     # kernel SIGKILL it, run 48103587147.
-    runs-on: ${{ vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.CI_BASE_LINUX || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # A cold debug build of acpmux took more than 30 min on a small runner; a warm one a few minutes.
     timeout-minutes: 60
     permissions:
