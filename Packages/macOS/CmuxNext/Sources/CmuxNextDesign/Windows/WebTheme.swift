@@ -256,7 +256,7 @@ public nonisolated struct WebTheme: Equatable, Sendable {
         slots = DesignSettings.shared.themeSlots
         fontSmoothing = Self.pageSmoothing(DesignSettings.shared.fontSmoothing, native: .chrome)
         wallpaperLight = BackdropImageStore.shared.light.pageStyle != nil
-        experiments = DesignSettings.shared.experiments
+        experiments = DesignSettings.shared.pageExperiments
         appFont = Self.appFontStack(DesignSettings.shared.appFont)
     }
 

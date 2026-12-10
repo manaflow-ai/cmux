@@ -137,7 +137,7 @@ extension OnboardingService: ImmersiveOnboardingAppAdapter {
     func paneHandle(id: String) -> PaneID? { paneController(id: id)?.pane.handle }
     func hasAgentChatView(forTabID tabID: String) -> Bool { services.agentTabs.existingView(tabID) != nil }
     func ensureAgentChatView(forTabID tabID: String) { _ = services.agentTabs.view(for: tabID) }
-    func mountedPaneIDs() -> [String] { activeOnboardingController()?.content?.panes.values.map(\.pane.id) ?? [] }
+    func mountedPaneIDs() -> [String] { (activeOnboardingController()?.content?.panes.values.sorted { let a = $0.view.convert($0.view.bounds, to: nil), b = $1.view.convert($1.view.bounds, to: nil); return abs(a.minX - b.minX) > 1 ? a.minX < b.minX : (abs(a.maxY - b.maxY) > 1 ? a.maxY > b.maxY : $0.pane.id < $1.pane.id) }.map(\.pane.id)) ?? [] }
     func beginInstantCloseWorkspaces(_ ids: [String]) { for (owner, group) in Dictionary(grouping: ids, by: { services.windows.registry.value.owner(of: $0) ?? activeOnboardingController()?.state.id }) { _ = InstantClose.begin(group, in: owner, windows: services.windows) } }
     func reconcileWindowMembership() { services.windows.reconcileMembership() }
     var ownsDedicatedOnboardingWindow: Bool { immersiveDedicatedWindowID != nil }
@@ -154,6 +154,7 @@ extension OnboardingService: ImmersiveOnboardingAppAdapter {
     private func paneController(id: String) -> PaneController? { activeOnboardingController()?.content?.panes.values.first { $0.pane.id == id } }
     private func activeAgentPaneView(inPaneID paneID: String?) -> AgentPaneView? { if let paneID { return paneController(id: paneID)?.currentTabKey.flatMap { services.agentTabs.existingView($0) } }; guard let ctrl = activeOnboardingController() else { return nil }; return ctrl.focusedPane?.currentTabKey.flatMap { services.agentTabs.existingView($0) } ?? ctrl.content?.panes.values.compactMap { $0.currentTabKey.flatMap { services.agentTabs.existingView($0) } }.first }
     func realAppWindow() -> NSWindow? { activeOnboardingController()?.window }
+    func ensureOnboardingWindow() async -> NSWindow? { if let w = realAppWindow() { return w }; if !ownsDedicatedOnboardingWindow { services.windows.reopenOrCreateWindow(); return realAppWindow() }; _ = await createDemoWorkspace(name: "workspace-1", withAgentChat: false, opensNewTabPage: true, command: nil); return realAppWindow() }
     func isAppAndDaemonReady() -> Bool { guard (ownsDedicatedOnboardingWindow || realAppWindow() != nil), daemon.connection != nil else { return false }; switch services.windows.restorePhase { case .restored, .gaveUp: return true; case .waitingLaunch, .restoring: return false } }
     func focusRealWindow() { if let c = activeOnboardingController() { services.windows.bringToFront(c) } }
     func isSidebarHidden() -> Bool { activeOnboardingController().map { $0.sidebar.model.isHidden || $0.state.sidebarHidden } ?? false }
@@ -182,7 +183,7 @@ extension OnboardingService: ImmersiveOnboardingAppAdapter {
     func selectWorkspace(_ id: String) { guard let c = activeOnboardingController() else { return }; c.state.showWorkspace(id, keepsCreation: false, keepsPage: false); services.windows.select(id, in: c.state); c.showWorkspace(requested: id) }
     func mountedWorkspaceID() -> String? { activeOnboardingController()?.content?.workspace.id }
     func focusedOrFirstPaneID() -> String? { (activeOnboardingController()?.focusedPane ?? activeOnboardingController()?.content?.panes.values.first)?.pane.id }
-    func agentChatPaneID() -> String? { activeOnboardingController()?.content?.panes.values.first { $0.currentTabKey.flatMap { services.agentTabs.existingView($0) } != nil }?.pane.id }
+    func agentChatPaneID() -> String? { guard let panes = activeOnboardingController()?.content?.panes.values else { return nil }; let ordered = panes.sorted { let a = $0.view.convert($0.view.bounds, to: nil), b = $1.view.convert($1.view.bounds, to: nil); return abs(a.minX - b.minX) > 1 ? a.minX < b.minX : $0.pane.id < $1.pane.id }; return (ordered.first { $0.currentTabKey.map { !services.agentTabs.isNewTabPage($0) && services.agentTabs.existingView($0) != nil } == true } ?? ordered.first { $0.currentTabKey.flatMap { services.agentTabs.existingView($0) } != nil })?.pane.id }
     func focusPane(_ paneID: String, refreshAttention: Bool) { activeOnboardingController()?.content?.focus.send(.focusPane(paneID, source: .intent)); if refreshAttention { activeOnboardingController()?.content?.refreshAttention() } }
     func promoteCurrentNewTabToChat() { guard let c = activeOnboardingController(), let k = (c.focusedPane ?? c.content?.panes.values.first)?.currentTabKey, services.agentTabs.isNewTabPage(k) else { return }; services.agentTabs.promoteNewTabToChat(k) }
     private func targetPane(_ paneID: String?) -> PaneController? { if let paneID { return paneController(id: paneID) }; return activeOnboardingController()?.focusedPane ?? activeOnboardingController()?.content?.panes.values.first }
@@ -199,32 +200,4 @@ extension OnboardingService: ImmersiveOnboardingAppAdapter {
     func openBrowserTab(inPaneID paneID: String, url: URL, splitRight: Bool, useWebKit: Bool, onSurface: @escaping @MainActor (String) -> Void) { guard let p = paneController(id: paneID) else { return }; let engine = useWebKit ? "webkit" : nil; if splitRight { _ = p.newBrowserTab(url: url, engine: engine, split: BrowserTabSplitRequest(direction: .right) { if let s = $0 { onSurface(String(s.rawValue)) } }) } else { _ = p.newBrowserTab(url: url, engine: engine, split: nil, then: { onSurface(String($0.rawValue)) }) } }
     func sendCursorStep(action: String, session: String, target: String, x: Double?, y: Double?) { guard let step = try? immersiveCursorDemo.step(action: action, session: session, target: target, x: x, y: y, zoom: 1.0, tMs: Date().timeIntervalSince1970 * 1000) else { return }; switch step { case let .input(event): AgentCursorWiring.publish(event, in: services); case let .lease(s, st): for c in services.windows.controllers { c.agentCursor.leaseDidChange(session: s, state: st) } } }
     func markCursorCompletedAndFadeOut(session: String) { for c in services.windows.controllers { c.agentCursor.stack?.host.cursorLayer(for: session)?.markCompletedAndFadeOut() } }
-
-    func probeClassicImport() async -> ImmersiveClassicImportAvailability {
-        do {
-            let reply = try await AppOnboardingServices(owner: self).classicImportClient().probe(.manual)
-            guard reply.available else { return .unavailable }
-            return reply.alreadyImported ? .alreadyImported : .available
-        } catch {
-            services.daemon.logger.error("immersive classic import probe failed: \(String(describing: error), privacy: .public)")
-            return .unavailable
-        }
-    }
-
-    func runClassicImport(progress: @escaping @MainActor (Double) -> Void) async -> ImmersiveClassicImportResult {
-        do {
-            let outcome = try await AppOnboardingServices(owner: self).migrateClassic(
-                .manual, firstWorkspace: launchFirstWorkspaceID, refuseWhileClassicRunning: true,
-                parksBackgroundTerminals: true, confirmation: { _ in .accepted }, progress: progress
-            )
-            let mapped = ImmersiveClassicImportResult.from(
-                outcome: outcome, summaryNotice: ClassicImportStrings.notice, settingsComplete: ClassicImportStrings.settingsComplete
-            )
-            if let notice = mapped.notice { classicImportNotice = notice }
-            return mapped.result
-        } catch {
-            services.daemon.logger.error("immersive classic import failed: \(String(describing: error), privacy: .public)")
-            return .failed(PlainErrorText.words(error) ?? ClassicImportStrings.failed)
-        }
-    }
 }
