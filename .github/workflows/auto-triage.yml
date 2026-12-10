@@ -31,7 +31,6 @@ env:
 
 jobs:
   ci-infra-overlay:
-    if: "${{ (github.event_name == 'issues') || (github.event_name == 'workflow_dispatch' && fromJSON(inputs.backfill_limit || '0') > 0) }}"
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: auto-triage

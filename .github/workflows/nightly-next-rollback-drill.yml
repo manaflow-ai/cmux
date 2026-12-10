@@ -65,7 +65,6 @@ env:
 
 jobs:
   ci-infra-overlay:
-    if: "${{ (github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && inputs.step == 'publish') || (github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && (inputs.step == 'pull' || inputs.step == 'health')) }}"
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: nightly-next-rollback-drill

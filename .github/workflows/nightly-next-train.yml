@@ -74,7 +74,6 @@ env:
 
 jobs:
   ci-infra-overlay:
-    if: "${{ (github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && inputs.mode != 'build' && vars.NIGHTLY_NEXT_TRAIN != 'off') || (github.repository == 'manaflow-ai/cmux' && inputs.mode == 'build' && startsWith(github.ref, 'refs/heads/nightly-train/')) }}"
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: nightly-next-train

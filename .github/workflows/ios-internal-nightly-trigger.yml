@@ -49,7 +49,6 @@ env:
 
 jobs:
   ci-infra-overlay:
-    if: "${{ (github.repository == 'manaflow-ai/cmux' && vars.IOS_INTERNAL_HOLD != '1' && (github.event_name != 'workflow_dispatch' || inputs.yolo == '')) || (github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && inputs.yolo != '') }}"
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ios-internal-nightly-trigger

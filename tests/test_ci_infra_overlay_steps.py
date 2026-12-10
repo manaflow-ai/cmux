@@ -16,23 +16,10 @@ This guard refuses:
   ever called): it could run before the upload;
 - an overlay job that is not a bare call of ci-infra-overlay.yml, or a fetch there whose ref a pull request could
   pick: only ci-stable or vars.CI_INFRA_PIN;
-- CI_INFRA_READ_TOKEN in any job but ci-infra-overlay;
-- an overlay job whose `if` is not overlay_if() of its workflow (fix: `python3 tests/test_ci_infra_overlay_steps.py
-  --write`).
-
-The overlay job runs only when a job that needs it can run. Every caller's overlay was a one-job runner whatever the
-event, and most pull request events (labeled, edited, a second synchronize) skip every other job of the run: on
-2026-12-10 one PR head (#79197) ran 33 overlay jobs in 31 runs, 23 of those runs skipped every other job, and the
-overlay took about 2,000 one-job runner starts an hour (about 80 s each on an owned slot for a 10 s fetch), so
-cmux-need-gate queued 1,150 jobs, oldest 34 min, behind the routers and land checks. overlay_if() is the OR of the
-`if` of every job that needs the overlay directly, when each has one that reads only the event, inputs and vars
-(no needs, steps or status function); otherwise the overlay stays unconditional. A skipped overlay skips only jobs
-whose own `if` is false the same event, so no job loses its run; a job that runs anyway (a status function further
-down) lays nothing and runs cmux's own scripts/ci, the fork path.
+- CI_INFRA_READ_TOKEN in any job but ci-infra-overlay.
 """
 from __future__ import annotations
 
-import json
 import re
 import sys
 import unittest
@@ -107,10 +94,8 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
         if (name, job_name) in EXEMPT_JOBS:
             continue
         if job_name == JOB:
-            if job.get("uses") != f"./.github/workflows/{REUSABLE}" or set(job) - {"uses", "with", "secrets", "if"}:
+            if job.get("uses") != f"./.github/workflows/{REUSABLE}" or set(job) - {"uses", "with", "secrets"}:
                 out.append(f"{name}:{JOB} is not a bare call of {REUSABLE}")
-            elif job.get("if") != overlay_if(doc):
-                out.append(f"{name}:{JOB} if is not overlay_if(): run python3 tests/test_ci_infra_overlay_steps.py --write")
             continue
         tree, laid = False, False
         for step in job.get("steps") or []:
@@ -129,61 +114,6 @@ def findings(name: str, text: str, reads: set[str]) -> list[str]:
                            "its last checkout")
                 break
     return out
-
-
-# An `if` naming these needs a job's result or output, or a context the overlay job does not have.
-NOT_EVENT_ONLY = re.compile(r"\b(always|cancelled|failure|success)\s*\(|\b(needs|steps|matrix|env|job|strategy|runner|secrets)\.")
-
-
-def _needs(job: dict) -> list[str]:
-    needs = job.get("needs") or []
-    return [needs] if isinstance(needs, str) else list(needs)
-
-
-def overlay_if(doc: dict) -> str | None:
-    """The overlay job's `if`: the OR of its direct dependents' event-only `if`s, or None (always runs)."""
-    jobs = {k: j for k, j in (doc.get("jobs") or {}).items() if isinstance(j, dict)}
-    direct = [j for n, j in jobs.items() if n != JOB and JOB in _needs(j)]
-    if JOB not in jobs or not direct:
-        return None
-    conds: list[str] = []
-    for job in direct:
-        cond = job.get("if")
-        if not isinstance(cond, str):
-            return None
-        expr = cond.strip()
-        if expr.startswith("${{") and expr.endswith("}}"):
-            expr = expr[3:-2].strip()
-        if not expr or "${{" in expr or NOT_EVENT_ONLY.search(expr):
-            return None
-        if expr not in conds:
-            conds.append(expr)
-    return "${{ " + " || ".join(f"({c})" for c in conds) + " }}"
-
-
-def write_overlay_ifs() -> list[str]:
-    """Set (or drop) each caller's overlay `if` to overlay_if(); returns the files changed."""
-    changed = []
-    head = re.compile(rf"^  {re.escape(JOB)}:[ \t]*\n", re.M)
-    for p in sorted(WORKFLOWS.glob("*.y*ml")):
-        if p.name == REUSABLE:
-            continue
-        text = p.read_text()
-        doc = yaml.safe_load(text)
-        job = (doc.get("jobs") or {}).get(JOB) if isinstance(doc, dict) else None
-        m = head.search(text)
-        if not isinstance(job, dict) or not m or job.get("if") == overlay_if(doc):
-            continue
-        want = overlay_if(doc)
-        body = re.sub(r"\A    if: .*\n", "", text[m.end():])
-        if want is not None:
-            body = f"    if: {json.dumps(want)}\n" + body
-        new = text[:m.end()] + body
-        if (yaml.safe_load(new).get("jobs") or {}).get(JOB, {}).get("if") != want:
-            raise SystemExit(f"{p.name}: the written if does not read back")
-        p.write_text(new)
-        changed.append(p.name)
-    return changed
 
 
 def fetch_findings(text: str) -> list[str]:
@@ -225,29 +155,5 @@ jobs:
         self.assertEqual(findings("w.yml", laid, {"scripts/ci"}), [])
 
 
-    def test_the_overlay_runs_only_when_a_dependent_can(self) -> None:
-        wf = """on: pull_request
-jobs:
-  ci-infra-overlay:
-    uses: ./.github/workflows/ci-infra-overlay.yml
-  a:
-    needs: ci-infra-overlay
-    if: ${{ github.event.action != 'edited' }}
-  b:
-    needs: [ci-infra-overlay]
-    if: github.event_name == 'push'
-"""
-        doc = yaml.safe_load(wf)
-        self.assertEqual(overlay_if(doc), "${{ (github.event.action != 'edited') || (github.event_name == 'push') }}")
-        self.assertEqual(findings("w.yml", wf, {"scripts/ci"}), ["w.yml:ci-infra-overlay if is not overlay_if(): run "
-                                                                  "python3 tests/test_ci_infra_overlay_steps.py --write"])
-        for odd in ("    if: ${{ !cancelled() }}", "    if: needs.x.outputs.y == '1'", ""):
-            text = wf.replace("    if: github.event_name == 'push'", odd)
-            self.assertIsNone(overlay_if(yaml.safe_load(text)), odd)
-
-
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--write"]:
-        print("\n".join(write_overlay_ifs()))
-        raise SystemExit(0)
     unittest.main()

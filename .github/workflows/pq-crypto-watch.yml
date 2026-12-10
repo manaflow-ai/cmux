@@ -27,7 +27,6 @@ env:
 
 jobs:
   ci-infra-overlay:
-    if: "${{ (github.event_name != 'push') }}"
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: pq-crypto-watch

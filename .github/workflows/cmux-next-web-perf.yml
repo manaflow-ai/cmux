@@ -56,7 +56,6 @@ env:
 
 jobs:
   ci-infra-overlay:
-    if: "${{ (github.event_name == 'workflow_dispatch' && inputs.suite != 'stress') }}"
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-web-perf
