@@ -11,6 +11,7 @@ import CmuxNextDaemonService
 import CmuxNextFocus
 import CmuxNextLayout
 import CmuxNextSettings
+import CmuxNextTabs
 import CmuxNextWakeups
 
 /// Opens what the person opened from a pane where ``LinkOpenPlacement`` says
@@ -205,6 +206,15 @@ final class LinkOpener {
         return made
     }
 
+    /// `make`'s tab in a new split of `pane` on `edge`, focused there: made unselected in `pane` and kept out of
+    /// its strip on the way (``OutboundTab``), so it first shows in its split. A Cloud v2 chat's machine terminal
+    /// or browser split off a machine tab (Cmd-D, Cmd-Shift-D): its tab is made by the chat's page, not by a split
+    /// command, and showed in the pane it was split from for the round trip (the person, 2026-12-06: "it creates a
+    /// terminal in the same pane and then migrates to the split").
+    func openInSplit(of pane: PaneController, edge: PaneEdge, focusing focus: FocusState.Target = .content, _ make: Make) -> Bool {
+        moved(from: pane, to: .split(edge), background: false, focusing: focus, make, done: {})
+    }
+
     /// `make`'s tab, made unselected in `pane` and kept out of its strip (``OutboundTab``), moved to
     /// `destination`; `done` once the move has landed or failed.
     private func moved(from pane: PaneController, to destination: Destination, background: Bool, focusing focus: FocusState.Target = .content, _ make: Make,
@@ -227,8 +237,7 @@ final class LinkOpener {
     /// `revealing` (a terminal program's link, ``LinkRouter/openProgramLink``): a `background` tab still shows where it lands, selected in the pane on the right or made in its new split, and the keyboard stays in `source`. `shownHere` (a sign-in page, ``openSignInPage(_:beside:)``): a tab that lands in `source`'s own pane is selected and focused there, never hidden, and `shownHere` hears its surface.
     @discardableResult
     func openWeb(_ url: URL, from source: PaneController?, background: Bool, reusesTab: Bool = false, revealing: Bool = false,
-                 adopting page: (any BrowserTab)? = nil, profile: String? = nil,
-                 prepare: (@MainActor () -> Bool)? = nil, shownHere: (@MainActor (SurfaceID) -> Void)? = nil) -> Bool {
+                 adopting page: (any BrowserTab)? = nil, profile: String? = nil, prepare: (@MainActor () -> Bool)? = nil, shownHere: (@MainActor (SurfaceID) -> Void)? = nil) -> Bool {
         let from = source ?? services?.windows.active?.focusedPane
         // The person's intent: an agent's open in flight (AgentBesidePlacement) yields to it.
         if !background { _ = from?.workspace?.beginFocusIntent() }
@@ -243,10 +252,10 @@ final class LinkOpener {
             let (pane, shown) = (found.pane, found.tab)
             // As for a new tab clicked open there: its close, emptying that pane, gives the focus back.
             returnFocus(of: shown.surface, to: from.layoutPaneID, in: content)
-            pane.select(StripTabID(shown.id))
-            pane.focusContent()
+            pane.select(StripTabID(shown.id)); pane.focusContent()
             return true
         }
+        if CloudChatFocus.openWebLinkIfCloud(url, from: from, background: background, revealing: revealing, adopting: page, prepare: prepare, profile: profile, shownHere: shownHere, services: services) { return true }
         let split = page == nil && (!background || revealing) ? browserSplit(url, returningTo: from, keepsFocus: background) : nil
         return open(from: from, background: background, kind: .browser, split: split) { [weak self, weak from] pane, placed in
             guard prepare?() != false else { page?.close(); return false }
@@ -273,7 +282,7 @@ final class LinkOpener {
     }
 
     /// A provider's sign-in page (Settings > Accounts, onboarding) beside the pane showing `view` and its code (none: the front window's focused pane), as a program's link opens; where nothing beside it takes the page, selected in that pane with the keyboard, so the copied code pastes. The answer, once the sign-in ended (finished, cancelled or expired), selects the code's tab again while that page is still the one shown there, then closes the page it opened while it is on the page's host or one of `hosts` (``SignInPageTab``). `landed` hears, once the open's turn ended, the pane showing the page (a pane of the source's workspace whose tabs hold it, else the source).
-    func openSignInPage(_ url: URL, beside view: NSView?, stillOn hosts: [String] = [], landed: (@MainActor (PaneController) -> Void)? = nil) -> @MainActor () -> Void { let source = view.flatMap { self.source(containing: $0) } ?? services?.windows.active?.focusedPane, shown = source?.selectedTab?.id, content = source?.workspace, before = Set(content?.panes.values.flatMap { $0.pane.tabs.map(\.id) } ?? []); var page: SurfaceID?; openWeb(url, from: source, background: true, revealing: true) { page = $0 }
+    func openSignInPage(_ url: URL, beside view: NSView?, stillOn hosts: [String] = [], landed: (@MainActor (PaneController) -> Void)? = nil) -> @MainActor () -> Void { let source = view.flatMap { self.source(containing: $0) } ?? services?.windows.active?.focusedPane, shown = source?.selectedTab?.id, content = source?.workspace, before = Set(content?.panes.values.flatMap { $0.pane.tabs.map(\.id) } ?? []); var page: SurfaceID?; openWeb(url, from: source, background: true, revealing: true, shownHere: { page = $0 })
         if let landed, let source { turns.serially(beside: source.layoutPaneID) { [weak source] done in defer { done() }; guard let source else { return }; landed(source.workspace?.panes.values.first { $0 !== source && $0.pane.tabs.contains { tab in tab.kind == .browser && tab.url.flatMap(URL.init(string:)).map { BrowserTabMatch.samePage($0, url) } == true } } ?? source) } }; return { [weak self, weak source, weak content] in if let source, let page, let shown, source.selectedTab?.surface == page { source.select(StripTabID(shown)) }; let made = (content.map { Array($0.panes.values) } ?? []).flatMap { pane in pane.pane.tabs.filter { $0.kind == .browser && !before.contains($0.id) && !ProvisionalTab.isProvisional($0.id) }.map { tab in (id: tab.id, shown: [self?.services?.cache.existingBrowser(tab.id)?.tab.state.url, tab.url.flatMap(URL.init(string:))], pane: pane) } }; if let id = SignInPageTab.toClose(made.map { (id: $0.id, shown: $0.shown) }, of: url, hosts: hosts) { made.first { $0.id == id }?.pane.close([StripTabID(id)]) } } }
 
     /// The same placement for a sign-in page with a machine-specific callback route.
@@ -404,11 +413,11 @@ final class LinkOpener {
                 (source.workspace?.panes[id] ?? source).newTerminalTab(cwd: path)
                 done()
             case .besideDock:
-                source.workspace?.newColumn(after: source.layoutPaneID, options: SpawnOptions(cwd: path, workspace: source.workspace?.workspace.key))
+                source.workspace?.newColumn(after: source.layoutPaneID, options: SpawnOptions(cwd: path, size: source.workspace.flatMap { workspaceProjectedNewColumnTerminalSize($0, after: source.layoutPaneID) }, workspace: source.workspace?.workspace.key))
                 done()
             case .dockChat:
                 // The chat docks and leaves the folder's terminal in its pane, in one daemon commit.
-                let spawn = SpawnOptions(cwd: path, workspace: source.workspace?.workspace.key)
+                let spawn = SpawnOptions(cwd: path, size: source.newTerminalSize, workspace: source.workspace?.workspace.key)
                 ChatColumnPlacement.route(from: source, respawn: .terminal(spawn), services: source.services)?.newTerminalTab(cwd: path)
                 done()
             case .splitRight, .newColumn:
@@ -458,7 +467,7 @@ final class LinkOpener {
             switch item {
             case .web(let url): return pane.newBrowserTab(url: url, background: placed != nil,
                                                           placementOwner: placed != nil, then: placed)
-            case .file(let url): return pane.services.viewers.openFile(url, in: pane, markdown: false, placed: placed)
+            case .file(let url): return pane.services.viewers.openDropped(url, in: pane, placed: placed)
             }
         }
         guard let destination else { return make(pane, nil) }

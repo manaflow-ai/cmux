@@ -10,8 +10,8 @@ use std::mem::size_of_val;
 use std::net::{IpAddr, TcpStream, UdpSocket};
 use std::os::windows::io::{AsRawSocket, RawSocket};
 use windows_sys::Win32::Networking::WinSock::{
-    POLLRDNORM, POLLWRNORM, SO_RCVBUF, SO_SNDBUF, SOCKET, SOL_SOCKET, WSAPOLLFD, WSAPoll,
-    setsockopt,
+    POLLRDNORM, POLLWRNORM, SO_CONNECT_TIME, SO_RCVBUF, SO_SNDBUF, SOCKET, SOL_SOCKET, WSAPOLLFD,
+    WSAPoll, getsockopt, setsockopt,
 };
 
 /// What the driver and its caller wait on.
@@ -24,6 +24,30 @@ pub(super) fn raw(socket: &UdpSocket) -> Raw {
 /// A stream TURN relay's socket (stream_relay.rs).
 pub(super) fn raw_stream(stream: &TcpStream) -> Raw {
     stream.as_raw_socket()
+}
+
+/// Whether a nonblocking connect has finished its handshake. Winsock's `getpeername` answers
+/// with the target while the connect is still retrying its SYN after a refusal, so a closed
+/// port looked connected (run 46206345480: the relay went Open and never failed).
+/// `SO_CONNECT_TIME` is `u32::MAX` until the handshake completes.
+pub(super) fn stream_connected(stream: &TcpStream) -> io::Result<bool> {
+    let mut seconds: u32 = 0;
+    let mut len = size_of_val(&seconds) as i32;
+    // SAFETY: optval points at a live u32 of the length passed; the socket is open for the
+    // borrow of its owner.
+    let rc = unsafe {
+        getsockopt(
+            stream.as_raw_socket() as SOCKET,
+            SOL_SOCKET,
+            SO_CONNECT_TIME,
+            (&mut seconds as *mut u32).cast(),
+            &mut len,
+        )
+    };
+    if rc != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(seconds != u32::MAX)
 }
 
 /// A wake-up: a byte sent from `write` to `read` means "look at the queue".

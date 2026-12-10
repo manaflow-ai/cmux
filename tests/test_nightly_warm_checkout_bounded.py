@@ -15,6 +15,8 @@ import pathlib
 import sys
 
 import yaml
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from nightly_workflow_text import nightly_text  # noqa: E402
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 STEP = "Checkout build ref (warm nightly-next builder)"
@@ -22,7 +24,7 @@ MAX_MINUTES = 20
 
 
 def main() -> int:
-    workflow = yaml.safe_load((ROOT / ".github/workflows/nightly.yml").read_text())
+    workflow = yaml.safe_load(nightly_text())
     found = 0
     bad = []
     for job_name, job in workflow["jobs"].items():

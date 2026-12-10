@@ -6,11 +6,21 @@ use cmux_json::JsonSet as _;
 /// Render raw terminal output bytes to plain text by replaying them through
 /// a fresh terminal emulator sized to the recorded geometry, then formatting
 /// the full page list without escapes ([`ghostty_vt::Terminal::plain_text`]).
-/// The temporary emulator must not use the input byte count as its
-/// scrollback budget: Ghostty accounts resident page bytes, so many short
-/// lines can evict history even when their VT replay is small. The default
-/// renderer gives it a bounded resident budget and refuses a projection that
-/// reaches that cap rather than claiming a complete window.
+///
+/// The emulator's scrollback budget is a fixed cap (pages are allocated as
+/// rows arrive, so the cap costs nothing until it is used). Ghostty evicts
+/// the oldest page only once its pages would pass the cap, so resident pages
+/// below the last quarter of it prove no row was lost. A projection that
+/// reaches that zone may have lost its oldest rows and is refused with
+/// [`ProjectionTooLarge`] rather than claimed complete; the reader then
+/// renders a smaller window. (The input byte count says nothing about rows:
+/// many short lines take far more resident bytes than their replay.)
+///
+/// Line feeds are no row count: a full-screen program (an agent's TUI, a
+/// scroll region, the alternate screen) moves the cursor up and prints line
+/// feeds again over the same rows, so thousands of line feeds can leave a
+/// screenful. Comparing the two refused every such window above a few KiB
+/// (FEEDBACK 9a: 12000 bytes failed where 8192 read).
 ///
 /// The formatter trims trailing blank rows, so a window that ends on a line
 /// feed would lose it, and a client that appends each window from its
@@ -22,18 +32,53 @@ pub(super) fn render_terminal_output_plain<'a>(
     cols: u16,
     rows: u16,
 ) -> anyhow::Result<String> {
-    const MAX_RENDER_SCROLLBACK_BYTES: usize = 64 * 1024 * 1024;
-    let input_bytes = chunks.clone().map(<[u8]>::len).sum::<usize>();
-    let scrollback =
-        input_bytes.saturating_mul(64).max(input_bytes).clamp(1 << 20, MAX_RENDER_SCROLLBACK_BYTES);
-    render_terminal_output_plain_with_scrollback(chunks, cols, rows, scrollback)
+    render_terminal_output_plain_with_scrollback(chunks, cols, rows, MAX_RENDER_SCROLLBACK_BYTES)
 }
+
+/// [`render_terminal_output_plain`] that keeps what survives instead of
+/// refusing: for a window that cannot get smaller (a few KiB whose scroll
+/// sequences alone make more rows than the cap holds).
+pub(super) fn render_terminal_output_plain_lossy(
+    bytes: &[u8],
+    cols: u16,
+    rows: u16,
+) -> anyhow::Result<String> {
+    render(std::iter::once(bytes), cols, rows, MAX_RENDER_SCROLLBACK_BYTES, false)
+}
+
+/// The projection's scrollback cap.
+const MAX_RENDER_SCROLLBACK_BYTES: usize = 64 * 1024 * 1024;
+
+/// A projection that may have evicted rows: its resident pages reached the
+/// last quarter of its scrollback budget, where Ghostty starts reusing the
+/// oldest page (a page is far under a quarter of the budget). The window is
+/// too large to render whole; read a smaller one.
+#[derive(Debug)]
+pub(crate) struct ProjectionTooLarge;
+
+impl fmt::Display for ProjectionTooLarge {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("terminal output projection exceeded its bounded history budget")
+    }
+}
+
+impl std::error::Error for ProjectionTooLarge {}
 
 pub(super) fn render_terminal_output_plain_with_scrollback<'a>(
     chunks: impl Iterator<Item = &'a [u8]> + Clone,
     cols: u16,
     rows: u16,
     scrollback: usize,
+) -> anyhow::Result<String> {
+    render(chunks, cols, rows, scrollback, true)
+}
+
+fn render<'a>(
+    chunks: impl Iterator<Item = &'a [u8]>,
+    cols: u16,
+    rows: u16,
+    scrollback: usize,
+    refuse_eviction: bool,
 ) -> anyhow::Result<String> {
     let mut terminal = ghostty_vt::Terminal::new(
         cols.max(1),
@@ -46,12 +91,11 @@ pub(super) fn render_terminal_output_plain_with_scrollback<'a>(
         terminal.vt_write(chunk);
         ends.scan(chunk);
     }
-    let expected_rows = ends.line_feeds.saturating_add(1);
-    if terminal.scrollbar().is_some_and(|scrollbar| scrollbar.total < expected_rows) {
-        anyhow::bail!("terminal output projection evicted retained rows");
-    }
-    if terminal.primary_resident_bytes().is_some_and(|resident| resident >= scrollback as u64) {
-        anyhow::bail!("terminal output projection exceeded its bounded history budget");
+    let eviction_zone = (scrollback as u64).saturating_mul(3) / 4;
+    if refuse_eviction
+        && terminal.primary_resident_bytes().is_some_and(|resident| resident >= eviction_zone)
+    {
+        return Err(ProjectionTooLarge.into());
     }
     let mut text = terminal.plain_text()?;
     text.truncate(text.trim_end_matches('\n').len());
@@ -66,7 +110,6 @@ pub(super) fn render_terminal_output_plain_with_scrollback<'a>(
 #[derive(Default)]
 struct TrailingLineFeeds {
     count: usize,
-    line_feeds: u64,
     state: EscapeState,
 }
 
@@ -85,7 +128,6 @@ impl TrailingLineFeeds {
             self.state = match (self.state, b) {
                 (EscapeState::Ground, b'\n') => {
                     self.count += 1;
-                    self.line_feeds = self.line_feeds.saturating_add(1);
                     EscapeState::Ground
                 }
                 (_, 0x1b) => EscapeState::Escape,

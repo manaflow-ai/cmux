@@ -395,12 +395,18 @@ def find_action_misses(root: Path) -> list[str]:
                     options = step.get("with") or {}
                     if str(options.get("path") or ".").strip().strip("/") not in ("", ".", "${{ github.workspace }}"):
                         continue  # another folder: local actions still resolve from the workspace root
-                    flush(entries, wanted)
                     cone = options.get("sparse-checkout-cone-mode")
                     raw = options.get("sparse-checkout")
                     non_cone = cone is False or str(cone).strip().lower() == "false"
-                    entries = sparse_entries(raw) if raw is not None and non_cone else None
-                    wanted = {}
+                    new_entries = sparse_entries(raw) if raw is not None and non_cone else None
+                    # A conditional full-tree checkout is an alternative to the sparse one before it (one
+                    # runs per event), not a replacement: the sparse run still reaches every later step, so
+                    # keep checking those steps against its list (cmux-next-web-bundle-publish's build lost
+                    # .github/actions/cache-restore that way, 13:14Z to 16:40Z on 2026-11-29).
+                    if new_entries is None and entries is not None and step.get("if"):
+                        continue
+                    flush(entries, wanted)
+                    entries, wanted = new_entries, {}
                     continue
                 if entries is None or not uses.startswith("./" + ACTIONS_DIR + "/"):
                     continue

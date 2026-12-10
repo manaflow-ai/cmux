@@ -460,13 +460,20 @@ class FlaggedBuilder(DedicatedBuilder):
         self.RUNNER = 'cmux15-glaeda-1'
         self.assertEqual(self.build()[:2], ('mode=incremental', True))
 
-    def test_a_live_holder_refuses_a_second_job(self):
+    def test_a_live_holder_sends_a_second_job_to_a_cold_build(self):
+        # Refused (this lease records no bound), the second job builds cold in its own workspace, never red, and
+        # leaves the holder's lease alone (cmux-infra#3394).
         tree = self.kept_tree()
         tree.mkdir(parents=True)
-        (tree / state.ONE_JOB_LEASE).write_text(json.dumps({'tracking': 'other', 'run': '7', 'worker': 4242}))
-        with mock.patch.object(state, 'live_worker', return_value=True), self.assertRaises(SystemExit) as refused:
-            state.prepare(self.workspace, self.home, self.RUNNER, 'nightly-next', 'Xcode 26.6')
-        self.assertIn('held by run 7', str(refused.exception))
+        holder = {'tracking': 'other', 'run': '7', 'worker': 4242}
+        (tree / state.ONE_JOB_LEASE).write_text(json.dumps(holder))
+        with mock.patch.object(state, 'live_worker', return_value=True), \
+                mock.patch('builtins.print') as printed:
+            self.assertFalse(state.prepare(self.workspace, self.home, self.RUNNER, 'nightly-next', 'Xcode 26.6'))
+        said = ' '.join(str(a) for c in printed.call_args_list for a in c.args)
+        self.assertIn('held by run 7', said)
+        self.assertIn('::warning', said)
+        self.assertEqual(json.loads((tree / state.ONE_JOB_LEASE).read_text()), holder)
         with mock.patch.object(state, 'live_worker', return_value=False):
             self.assertTrue(state.prepare(self.workspace, self.home, self.RUNNER, 'nightly-next', 'Xcode 26.6'))
 
@@ -537,7 +544,7 @@ class HostBuildRoot(unittest.TestCase):
             (bin_dir / tool).chmod(0o755)
         self.env = {**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}', 'HOME': str(self.home),
                     'BUILD_TRACK': 'nightly-next', 'CMUX_NIGHTLY_HOST_BUILD_ROOT': '1',
-                    'CMUX_NIGHTLY_HOST_ROOT': str(self.host)}
+                    'CMUX_NIGHTLY_HOST_ROOT': str(self.host), 'CMUX_NIGHTLY_DISK_USED_PERCENT': '50'}
         for name in ('GITHUB_ENV', 'GITHUB_OUTPUT', 'RUNNER_ENVIRONMENT', 'CMUX_CI_CANONICAL_ROOT', *state.BUILD_SETTINGS):
             self.env.pop(name, None)
 
@@ -630,6 +637,35 @@ class HostBuildRoot(unittest.TestCase):
         # Its success makes the next one an ordinary incremental build.
         self.commit({'Sources/a.swift': 'let a = 4\n'})
         self.assertIn('NEXT Release build: incremental DerivedData (2 since the last clean build)', self.build('1'))
+
+    def test_a_build_service_crash_drops_the_cas_and_derived_data(self):
+        """Every build on the affected runner crashed the Xcode build service, even with clean DerivedData.
+
+        The builds shared a single CAS. A crash marks the root so the next build starts without it.
+        """
+        self.build('1')
+        (self.host / 'CompilationCache/blob').write_text('cas')
+        (self.host / state.HOST_CRASH_MARK).write_text('')
+        self.commit({'Sources/a.swift': 'let a = 3\n'})
+        out = self.build('2')
+        self.assertIn('NEXT host build root pruned: the Xcode build service crashed in the last build', out)
+        self.assertIn('NEXT Release build: clean DerivedData (the Xcode build service crashed', out)
+        self.assertIn('kept=no', out)
+        self.assertFalse((self.host / 'CompilationCache/blob').exists())
+        self.assertFalse((self.host / state.HOST_CRASH_MARK).exists())
+        # Once only: the next build builds on this one.
+        self.commit({'Sources/a.swift': 'let a = 4\n'})
+        self.assertIn('NEXT Release build: incremental', self.build('1'))
+
+    def test_a_full_data_volume_drops_the_cas_and_derived_data(self):
+        self.build('1')
+        (self.host / 'CompilationCache/blob').write_text('cas')
+        self.env['CMUX_NIGHTLY_DISK_USED_PERCENT'] = '97'
+        self.commit({'Sources/a.swift': 'let a = 3\n'})
+        out = self.build('2')
+        self.assertIn('NEXT host build root pruned: the data volume is 97% used (over 90%)', out)
+        self.assertIn('kept=no', out)
+        self.assertFalse((self.host / 'CompilationCache/blob').exists())
 
     def test_two_failed_builds_in_a_row_make_the_next_one_clean(self):
         """Kept state that itself breaks the build must not break every build after it."""

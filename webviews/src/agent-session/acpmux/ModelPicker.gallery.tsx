@@ -3,14 +3,19 @@ import { componentEntry } from "../../gallery/format";
 import type { ChatAccounts } from "./chatAccounts";
 import type { ModelPickerProps } from "./modelPickerLayout";
 import type { UsedLook } from "./quickModelMenuModel";
-import type { Play } from "../../gallery/play";
+import type { Play, PlayContext } from "../../gallery/play";
 import { BUNDLED_MODEL_CATALOG } from "./modelCatalogData";
 import { topModelsFor } from "./topModels";
 import { setModelMenuWidth } from "./modelMenuWidth";
 import { mergeModelCatalog } from "./modelCatalog";
 import { type UpdateOffer, UpdateOfferContext } from "./harnessHealthNoticeModel";
 import { type HarnessUpdates, HarnessUpdatesContext } from "./harnessUpdateList";
-import { SOL_SEARCH_CATALOG, SOL_SEARCH_QUERY } from "../../gallery/fixtures/modelSearch";
+import {
+  FABLE_SEARCH_CATALOG,
+  FABLE_SEARCH_QUERY,
+  SOL_SEARCH_CATALOG,
+  SOL_SEARCH_QUERY,
+} from "../../gallery/fixtures/modelSearch";
 import { MODEL_PICKER } from "./composerSelectors";
 import { CloudServedContext, type CloudServed } from "./cloudServed";
 
@@ -109,6 +114,28 @@ const curated: ModelPickerProps = {
       ...(topModelsFor(harness.id) ? { top: topModelsFor(harness.id) } : {}),
     })),
 };
+
+/// Claude Code (acpmux's own backend: Ultracode on a model that runs Extra High) beside a router that
+/// serves the same models and lists no levels: what a typed level or mode ranks.
+const levelModeCatalog: ModelPickerProps["catalog"] = [
+  {
+    id: "claude",
+    name: "Claude Code",
+    kind: "claude-stdio",
+    models: [
+      { id: "claude-opus-5-5", name: "Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"], fast: true },
+      { id: "claude-sonnet-5-5", name: "Sonnet 5.5", efforts: ["low", "medium", "high", "xhigh", "max"] },
+    ],
+  },
+  {
+    id: "opencode",
+    name: "OpenCode",
+    models: [
+      { id: "anthropic/claude-opus-5-5", name: "Claude Opus 5.5" },
+      { id: "anthropic/claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
+    ],
+  },
+];
 
 /// Provider-family recommendation states: synthetic harness reports make each family and its
 /// newest release visible, including a newly shipped Codex family and older releases in More.
@@ -317,8 +344,11 @@ const accounts: ChatAccounts = {
     ],
     active: "max",
     scope: "chat",
+    family: "claude",
   }),
   set: async () => undefined,
+  // The card's Add account row, as the app's chats have it.
+  add: async () => undefined,
 };
 
 const quick: ModelPickerProps = {
@@ -365,7 +395,7 @@ const startedFork: ModelPickerProps = {
 
 /// The same chat with a Codex model held for its next message: the chip names it with its effort
 /// and the fork mark, and the menus mark what the chat ran in `used`'s look. `glyph` ships (the
-/// history glyph after the running model and its provider, a hairline ring on the chat's own tab);
+/// undo glyph after the running model and its provider, a hairline ring on the chat's own tab);
 /// `dot` and `caption` are the versions it was chosen over.
 const heldCodex = curated.catalog.find((entry) => entry.id === "codex")!.models[0]!;
 const startedHeld = (used: UsedLook): ModelPickerProps => ({
@@ -442,26 +472,36 @@ const openOwnTab: Play = async (ctx) => {
   );
 };
 
+/// The account card opens in the flow above the models (#63232), so the family tabs and the lists
+/// under it move down by its height: an expand the avatar's click means (the card opens, what follows
+/// it is pushed straight down; schemas/layout-motion/contract.json `expand`). The card is not drawn
+/// before the click, so the declaration targets the avatar that opens it: what follows it moves down.
+const declareCardOpens = (ctx: PlayContext) =>
+  ctx.declare("expand", { targets: [{ selector: ".acpmux-cols-profile" }] });
+
 /// The columns' account avatar opens its card, which lists the harness's other accounts.
 const openAccountCard =
   (row: string): Play =>
   async (ctx) => {
     await openColumns(ctx);
+    const opened = declareCardOpens(ctx);
     await ctx.click({ selector: ".acpmux-cols-profile" });
     await ctx.waitFor(() =>
       [...ctx.document.querySelectorAll(".acpmux-cols-card [role=button]")].some((item) =>
         item.textContent?.includes(row),
       ),
     );
+    opened();
   };
 
-/// A chat with no account route here, whose agent signs in on its own (cmux#63167: a chat on SR2):
-/// the card names the sign-in acpmux reports, in the flow over the lists, the checked model shown.
+/// A chat with no account route here, whose agent reports its own sign-in (cmux#63167): the card
+/// names it, in the flow over the lists, the checked model shown. A launcher's (SR2) is not named:
+/// the harness is its account (cmux#66547).
 const reportedSignIn: ModelPickerProps = {
   ...quick,
   quick: {
     ...quick.quick!,
-    signIn: "SR2 token (sr2 claude)",
+    signIn: "Claude subscription (keychain)",
     account: {
       sessionId: "gallery-chat",
       accounts: { list: async () => ({ accounts: [] }), set: async () => undefined },
@@ -471,10 +511,12 @@ const reportedSignIn: ModelPickerProps = {
 
 const openSignInCard: Play = async (ctx) => {
   await openColumns(ctx);
+  const opened = declareCardOpens(ctx);
   await ctx.click({ selector: ".acpmux-cols-profile" });
   await ctx.waitFor(
-    () => ctx.document.querySelector(".acpmux-cols-card .acpmux-cols-card-name")?.textContent === "SR2 token",
+    () => ctx.document.querySelector(".acpmux-cols-card .acpmux-cols-card-name")?.textContent === "Claude subscription",
   );
+  opened();
 };
 
 /// An OpenCode chat as Lawrence's screenshot showed it (2026-10-22: "spacing + needs search"): one
@@ -596,6 +638,19 @@ const searchLook = (props: ModelPickerProps, searchField: "always" | "typed" | "
   ...props,
   quick: { ...props.quick, searchField },
 });
+
+/// A started Codex chat with no rail: the compact list menu the codex-app profile opens.
+const codexChat: ModelPickerProps = {
+  ...quick,
+  catalog,
+  harness: "codex",
+  model: "gpt-6.1-sol",
+  label: "GPT-6.1-Sol",
+  harnessFixed: true,
+};
+/// The same chat under the codex-app profile, which draws no Account row (modelMenu.accountRow false).
+const { account: _codexAccount, ...codexAppQuick } = codexChat.quick ?? {};
+const codexAppChat: ModelPickerProps = { ...codexChat, quick: codexAppQuick };
 
 const searchField = { selector: ".acpmux-quick-search input" };
 /// A search in the list menu (a chat with no rail).
@@ -802,7 +857,7 @@ export default componentEntry<GalleryProps>({
     // The "used here" mark's versions, each on the chat's own tab beside the held Codex pick, the
     // rail listing every harness the chat can fork to (Leo 2026-11-06: "Everybody wants to see the
     // models").
-    // C, shipped: the history glyph after the running model, a hairline ring on its tab; hovering
+    // C, shipped: the undo glyph after the running model, a hairline ring on its tab; hovering
     // the glyph says "In this chat".
     "started-chat-used-glyph": { props: startedHeld("glyph"), play: openOwnTab },
     // A: a dot after the running model's name and on its tab.
@@ -948,6 +1003,14 @@ export default componentEntry<GalleryProps>({
       props: searchLook(quick, "always"),
       play: typeSearch("opus high"),
     },
+    // A level and a mode typed with the model (user report 2026-12-06: "'neon xhigh' and 'opus ultracode' fail
+    // to match the proper ones"): Claude Code's Opus 5.5 leads with Ultracode lit, ahead of a router's Opus
+    // that lists no levels.
+    "quick-search-level-mode": {
+      note: "A typed level or mode: the harness whose catalog lists it leads, and Enter lands it (opus ultracode).",
+      props: { ...searchLook(quick, "always"), catalog: levelModeCatalog },
+      play: typeSearch("opus ultracode"),
+    },
     "quick-search-field-opencode": {
       note: "Search version A on Lawrence's OpenCode chat (no rail, the list menu): typing narrows its long provider list.",
       props: searchLook(openCodeChat, "always"),
@@ -984,12 +1047,31 @@ export default componentEntry<GalleryProps>({
       props: searchLook({ ...quick, catalog, harnessFixed: true }, "long"),
       play: openQuick,
     },
+    // The codex-app profile's model menu (customize-app-profiles): a started Codex chat's list
+    // menu before (every profile's default: the field heads the list, an Account row) and after
+    // (agentPane.display.modelMenu.searchField "typed", modelMenu.accountRow false).
+    "codex-app-menu-default": {
+      note: "Every profile's default list menu on a Codex chat: search field on top and an Account row.",
+      props: searchLook(codexChat, "always"),
+      play: openQuick,
+    },
+    "codex-app-menu": {
+      note: "The codex-app profile: no search field until you type, and no Account row.",
+      props: searchLook(codexAppChat, "typed"),
+      play: openQuick,
+    },
     // Typing filters every harness's models in place, under each harness's name.
     "quick-menu-filter": { props: quick, play: typeSearch("son") },
     // The search looks for Lawrence's "sol 6.1" (via Leo 2026-10-28). The columns always group by harness.
     "search-grouped": { props: solSearch("harness"), play: typeSearch(SOL_SEARCH_QUERY) },
     "search-grouped-top-rail": { props: solSearch("harness", "top"), play: typeSearch(SOL_SEARCH_QUERY) },
     "search-flat": { props: solSearch("flat"), play: typeSearch(SOL_SEARCH_QUERY) },
+    // Lawrence's "fable" search (2026-12-03): each harness lists a line's bigger versions first.
+    "search-fable": {
+      note: 'Searching "fable": Fable 5.2, 5.1, 5 under each harness, newest first.',
+      props: { ...quick, catalog: FABLE_SEARCH_CATALOG },
+      play: typeSearch(FABLE_SEARCH_QUERY),
+    },
     // A search that finds nothing says what to do next.
     "search-empty": { props: solSearch("harness"), play: typeSearch("sol 9.9") },
     "more-models": {

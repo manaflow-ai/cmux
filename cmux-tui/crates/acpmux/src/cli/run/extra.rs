@@ -1,6 +1,7 @@
 //! Owns the remaining daemon, session maintenance, peer, and output commands.
 
 use super::*;
+use crate::placement::reach;
 use anyhow::Context;
 
 fn peer_add_params(name: &str, url: &str, token: Option<&str>) -> Value {
@@ -235,6 +236,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             reason,
             status,
             hold_for,
+            thaw_order,
         } => {
             let client = connect(true).await?;
             if !client.daemon_lists(crate::hub::session_hold::FEATURE) {
@@ -316,6 +318,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                 if let Some(reason) = reason {
                     cmux_json::JsonSet::set(&mut p, "reason", json!(reason));
                 }
+                if let Some(order) = thaw_order.filter(|_| held) {
+                    let order: Vec<&str> =
+                        order.iter().map(|o| o.trim()).filter(|o| !o.is_empty()).collect();
+                    cmux_json::JsonSet::set(&mut p, "thawOrder", json!(order));
+                }
                 let v = client.request(method::MUX_FLEET_HOLD, p).await?;
                 if json_out {
                     print_json(&v);
@@ -368,12 +375,15 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         Command::RouteDeath { session, facts, show_facts } => {
             super::route_death::run(session, facts, show_facts).await
         }
-        Command::RestartAgent { session } => {
+        Command::RestartAgent { session, cwd } => {
             let client = connect(true).await?;
             let id = resolve_id(&client, &session).await?;
-            let v = client
-                .request(method::MUX_SESSIONS_RESTART_HARNESS, json!({"sessions": [id]}))
-                .await?;
+            let mut params = json!({"sessions": [id]});
+            if let Some(cwd) = cwd {
+                let cwd = std::path::absolute(&cwd).unwrap_or(cwd);
+                params["cwd"] = json!(cwd.to_string_lossy());
+            }
+            let v = client.request(method::MUX_SESSIONS_RESTART_HARNESS, params).await?;
             if json_out {
                 print_json(&v);
             } else if let Some(error) = v.pointer("/errors/0/error").and_then(Value::as_str) {
@@ -509,54 +519,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             Ok(())
         }
         Command::Retry(args) => crate::cli::retry::run(args, json_out).await,
-        Command::Register { auto: true, name: Some(name), .. } => {
-            // cmux's hook's step: bounded, and never a failure the session sees.
-            let v = crate::cli::reply_address::auto(name).await;
-            if json_out {
-                print_json(&v);
-            }
-            Ok(())
-        }
-        Command::Register { renew: true, .. } => {
-            // A hook's step: bounded, silent, and never a failure the session sees.
-            let v = crate::cli::reply_address::renew().await;
-            if json_out {
-                print_json(&v);
-            }
-            Ok(())
-        }
-        Command::Register { name, code, renew: false, .. } => {
-            let name = name.unwrap_or_default();
-            let client = connect(true).await?;
-            let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-            // Claude Code exports both to its Bash commands and hooks (its documented inbox).
-            let socket = env("CLAUDE_CODE_MESSAGING_SOCKET");
-            let token = socket.as_ref().and(env("CLAUDE_CODE_MESSAGING_TOKEN"));
-            let params = json!({"name": name, "socket": socket, "token": token, "code": code});
-            let v = client.request(method::MUX_REGISTER, params).await?;
-            if json_out {
-                print_json(&v)
-            } else if v.get("pending").and_then(Value::as_bool) == Some(true) {
-                println!(
-                    "sent a one-time code into this session's inbox: it arrives as a message from acpmux; run the `{} register {name} --code ...` it gives to finish",
-                    crate::cli::entry::program()
-                );
-            } else {
-                let field =
-                    |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
-                let how = match field("token").as_str() {
-                    "registered" => "delivered with its own messaging token",
-                    _ => "reached over ACP",
-                };
-                println!(
-                    "registered {} ({} session {}): {how}",
-                    field("name"),
-                    field("family"),
-                    field("agentSessionId")
-                );
-            }
-            Ok(())
-        }
+        Command::Register(args) => crate::cli::register::dispatch(args, json_out).await,
         Command::Succeed { session, names } => {
             let client = connect(true).await?;
             let id = crate::cli::resolve::control_id(&client, &session).await?;
@@ -626,17 +589,26 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             }
             Ok(())
         }
-        Command::Frame { session, built } => {
+        Command::Frame { session, built, tree } => {
             let client = connect(true).await?;
-            let id = crate::cli::resolve::control_id(&client, &session).await?;
-            let v = client
-                .request(method::MUX_TURN_FRAMES, json!({"sessionId": id, "built": built}))
-                .await?;
+            // Outside a chat a loop names only its tree: the chats that worked in it get the frame.
+            let outside = session == "@" && std::env::var_os("ACPMUX_SESSION_ID").is_none();
+            let id = if outside && tree.is_some() {
+                String::new()
+            } else {
+                crate::cli::resolve::control_id(&client, &session).await?
+            };
+            let tree = tree.map(|t| std::path::absolute(&t).unwrap_or(t));
+            let mut params = json!({"sessionId": id, "built": built});
+            if let (Some(tree), Some(obj)) = (&tree, params.as_object_mut()) {
+                obj.insert("tree".into(), json!(tree.to_string_lossy()));
+            }
+            let v = client.request(method::MUX_TURN_FRAMES, params).await?;
             if json_out {
                 print_json(&v);
             } else if v.get("asked").and_then(Value::as_bool) == Some(true) {
-                let turn = v.get("turnId").and_then(Value::as_str).unwrap_or_default();
-                println!("frame asked for turn {turn}");
+                let chats = v.get("chats").and_then(Value::as_array).map_or(1, Vec::len);
+                println!("frame asked in {chats} chat(s)");
             } else {
                 let why = v.get("reason").and_then(Value::as_str);
                 println!("no frame: {}", why.unwrap_or("the daemon took none"));
@@ -820,12 +792,15 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             answer_permission(&session, None, Answer::Deny, json_out).await
         }
         Command::Answer { session, answer } => answer_question(&session, &answer, json_out).await,
-        Command::Place { session, on, reason } => {
+        Command::Place { session, on, reason, wait } => {
             let client = connect(true).await?;
             let id = resolve_id(&client, &session).await?;
             let mut p = json!({"sessionId": id, "on": on});
             if let Some(r) = reason {
                 p["reason"] = json!(r);
+            }
+            if wait {
+                p["wait"] = json!(true);
             }
             let v = client.request(method::MUX_CHAT_MOVE, p).await?;
             if json_out {
@@ -836,11 +811,10 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     Some("moved") => println!("moved {id} to {to}"),
                     Some("moving") => println!("moving {id} to {to}"),
                     Some("already") => println!("{id} already runs {to}"),
-                    _ => println!(
-                        "not moved: {}\nthe person runs: {}",
-                        v["why"].as_str().unwrap_or_default(),
-                        v["command"].as_str().unwrap_or_default()
-                    ),
+                    Some("failed") => {
+                        println!("not moved: {}", v["error"].as_str().unwrap_or_default())
+                    }
+                    _ => println!("not moved: {v}"),
                 }
             }
             Ok(())
@@ -938,6 +912,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             take_back,
             from_snapshot,
             as_harness,
+            send_env,
         }) => {
             if abort {
                 return super::session_move::end_stale(
@@ -964,6 +939,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                 slow_ok,
                 from_snapshot,
                 as_harness,
+                send_env,
             };
             super::session_move::run(args, json_out).await
         }
@@ -1102,6 +1078,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     if let Some(line) = crate::hub::views::other_build_hosts_line(&v) {
                         println!("{line}");
                     }
+                    if let Some(line) = crate::hub::breaker_status_line(&v) {
+                        println!("{line}");
+                    }
                     println!(
                         "policy:   {}",
                         v.get("permissionPolicy").and_then(Value::as_str).unwrap_or("")
@@ -1135,7 +1114,12 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                         _ => None,
                     };
                     let own = v.get("ownHome").and_then(Value::as_bool).unwrap_or(true);
-                    if let Some(line) =
+                    if let Some(line) = v
+                        .get("loginSessionEnded")
+                        .and_then(crate::daemon::login_placement::ended_login_line)
+                    {
+                        println!("{line}");
+                    } else if let Some(line) =
                         login.and_then(|l| crate::daemon::login_placement::keychain_line(l, own))
                     {
                         println!("{line}");
@@ -1179,11 +1163,29 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             crate::cli::shutdown::run(end_agents, keep_agents, restart, json_out).await
         }
         Command::DaemonRestart => crate::cli::shutdown::restart(json_out).await,
+        Command::DaemonExpectRelaunch { within, reason } => {
+            let home = crate::config::home();
+            crate::daemon::owner_relaunch::expect_in(
+                &home,
+                std::time::Duration::from_secs(within),
+                &reason,
+            )?;
+            let path = crate::daemon::owner_relaunch::path_in(&home);
+            if json_out {
+                println!("{}", serde_json::json!({"marker": path, "within": within.min(300)}));
+            } else {
+                println!("relaunch expected within {}s ({})", within.min(300), path.display());
+            }
+            Ok(())
+        }
+        Command::DaemonHeapDump { start, stop, top } => {
+            crate::cli::daemon_heap::run(start, stop, top, json_out).await
+        }
         Command::DaemonFelt => crate::cli::daemon_felt::run(json_out).await,
         Command::DaemonWatchdogHold => crate::cli::watchdog_hold::run().await,
         Command::DaemonPlacement { message } => crate::cli::daemon_placement::run(&message).await,
-        Command::DaemonStats { by, since, top } => {
-            crate::cli::daemon_stats::run(by, &since, top, json_out).await
+        Command::DaemonStats { by, sort, since, top } => {
+            crate::cli::daemon_stats::run(by, sort, &since, top, json_out).await
         }
         #[cfg(unix)]
         Command::DaemonPrune { apply } => crate::daemon::prune::run_command(apply, json_out).await,
@@ -1329,7 +1331,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
         // Its own socket, a fresh daemon connection per client: none held here.
         #[cfg(unix)]
         Command::Host(PeerCmd::BrokerForward { owners, socket }) => {
-            crate::cli::host_broker_forward::run(owners, socket).await
+            crate::host_broker_forward::run(owners, socket).await
         }
         // Its own socket to the daemon, one per pipe (`host_pipe.rs`).
         #[cfg(all(unix, feature = "hub-carrier"))]
@@ -1352,7 +1354,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             status,
             peer_name,
             advertise,
+            apply,
         }) => {
+            if apply {
+                return crate::cli::cloud_join::apply_live(json_out).await;
+            }
             crate::cli::join_input::validate_arguments(
                 ticket.as_deref(),
                 hub.is_some(),
@@ -1402,7 +1408,22 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     .with_exit(2)
                 })?;
                 crate::cli::cloud_join::join_with_token(hub, name, replace, json_out, Some(token))
-                    .await
+                    .await?;
+                // A pair code's join runs only this (the join line also installs the service):
+                // the update timer `host setup` installs, when acpmux's own service runs here.
+                // Its stdout is the join's answer, so a note goes to stderr.
+                let timer = tokio::task::spawn_blocking(|| {
+                    crate::cli::daemon_service::ensure_update_timer(
+                        &crate::cli::daemon_service::Here,
+                    )
+                })
+                .await;
+                // `cmux pair` reads this line's prefix from the join's stderr
+                // (`cmux-server/src/pairing/machine_join.rs`, `TIMER_NOTE`).
+                if let Ok(Some(off)) = timer {
+                    eprintln!("acpmux update timer: {off}");
+                }
+                Ok(())
             } else if value.starts_with("cmxt1.") {
                 let ticket = crate::cli::pairing::join_ticket_text(&value)?;
                 let client = connect(true).await?;
@@ -1572,32 +1593,36 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             print_json(&serde_json::to_value(&load)?);
             Ok(())
         }
+        // Writes only the named cgroup's memory.reclaim; no daemon (`working_set.rs`).
+        Command::Host(PeerCmd::WorkingSet {
+            cgroup,
+            step_permille,
+            refault_permille,
+            settle_ms,
+            max_steps,
+            floor_mb,
+        }) => {
+            let probe = crate::working_set::Probe {
+                step_permille,
+                refault_permille,
+                settle_ms,
+                max_steps,
+                floor_bytes: floor_mb.saturating_mul(1 << 20),
+                ..crate::working_set::Probe::default()
+            };
+            let report =
+                tokio::task::spawn_blocking(move || crate::working_set::cli(cgroup, probe))
+                    .await??;
+            print_json(&serde_json::to_value(&report)?);
+            Ok(())
+        }
         // Reads the home directory and writes one file; no daemon (`disk_usage.rs`).
         Command::Host(PeerCmd::DiskWalk) => crate::disk_usage::walk_and_store(),
         // Reads the fleet listing and the registry; changes nothing (`cell_report.rs`).
         Command::Host(PeerCmd::Cells) => super::ls::cells(json_out).await,
         // Writes one file in acpmux's home; no daemon (`placement/reach.rs`).
         Command::Host(PeerCmd::Unreachable { name, why, clear }) => {
-            use crate::placement::reach::{COOLDOWN_MS, Failures};
-            let line = Failures::update(&crate::config::home(), |failures| {
-                if clear {
-                    if failures.clear(&name) {
-                        format!("{name}: failure forgotten; machine pick weighs it again")
-                    } else {
-                        format!("{name}: no failure recorded")
-                    }
-                } else {
-                    let why = why.as_deref().unwrap_or("a transfer failed");
-                    failures.record(&name, why, crate::store::now_ms());
-                    format!("{name}: machine pick passes it over for {} min", COOLDOWN_MS / 60_000)
-                }
-            })?;
-            if json_out {
-                print_json(&json!({"name": name, "unreachable": !clear, "message": line}));
-            } else {
-                println!("{line}");
-            }
-            Ok(())
+            super::machine_unreachable::run(name, why, clear, json_out)
         }
         // Pure: judges the readings on stdin, no daemon (`cli/host_budget.rs`).
         Command::Host(PeerCmd::Verdict) => crate::cli::host_budget::verdict_stdin(),
@@ -1606,6 +1631,9 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
             let client = crate::client::Client::connect(&crate::config::socket_path()).await?;
             print_json(&client.request("_acpmux/host_notice", json!({"text": text})).await?);
             Ok(())
+        }
+        Command::Host(pc @ (PeerCmd::Drain { .. } | PeerCmd::Undrain { .. })) => {
+            super::host_drain::run(pc, json_out).await
         }
         // A file of this person's: no daemon needed.
         Command::Host(PeerCmd::Hold { name, reason, until, release }) => {
@@ -1703,7 +1731,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     }
                     reply
                 }
-                PeerCmd::Ls => client.request("_acpmux/peers", json!({})).await?,
+                PeerCmd::Ls => reach::marked_now(client.request("_acpmux/peers", json!({})).await?),
                 PeerCmd::Status { name } => {
                     let v = client.request("_acpmux/peer_status", json!({"name": name})).await?;
                     if json_out {
@@ -1713,9 +1741,24 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     }
                     return Ok(());
                 }
-                PeerCmd::Place { build } => {
+                PeerCmd::Echo { name, count } => {
+                    let v = client
+                        .request(method::MUX_MACHINE_ECHO, json!({"machine": name, "count": count}))
+                        .await?;
+                    if json_out {
+                        print_json(&v);
+                    } else {
+                        println!("{}", echo_line(&v));
+                    }
+                    return Ok(());
+                }
+                PeerCmd::Place { build, skip } => {
                     let work = if build { "build" } else { "agent" };
-                    let v = client.request("_acpmux/place", json!({"work": work})).await?;
+                    let mut params = json!({"work": work});
+                    if !skip.is_empty() {
+                        params["skip"] = json!(skip);
+                    }
+                    let v = client.request("_acpmux/place", params).await?;
                     if json_out {
                         print_json(&v);
                     } else {
@@ -1742,9 +1785,12 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                     return Ok(());
                 }
                 PeerCmd::Load { .. }
+                | PeerCmd::Drain { .. }
+                | PeerCmd::Undrain { .. }
                 | PeerCmd::Cells
                 | PeerCmd::Unreachable { .. }
                 | PeerCmd::DiskWalk
+                | PeerCmd::WorkingSet { .. }
                 | PeerCmd::Verdict
                 | PeerCmd::Notice { .. } => {
                     return Err(anyhow!(
@@ -1807,6 +1853,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                         allow_downgrade,
                         caller,
                         now,
+                        same_build_installed: false,
                     };
                     return crate::cli::hosts::update(client, name, all, opts, json_out).await;
                 }
@@ -1917,11 +1964,11 @@ pub(super) async fn run(cmd: Command, json_out: bool, _suppress_reads: bool) -> 
                         .map(|c| format!("  (not the canonical endpoint {c})"))
                         .unwrap_or_default(),
                 );
+                reach::passed_over_line(&p).inspect(|l| println!("{l}"));
             }
             Ok(())
         }
-        Command::Router(_)
-        | Command::DaemonRun { .. }
+        Command::DaemonRun { .. }
         | Command::Stdio { .. }
         | Command::CliAgent { .. }
         | Command::UniichatAgent { .. }
@@ -1939,6 +1986,23 @@ use text::{
     config_text_without_tokens, place_session, print_lifecycle_report, print_start_modes, web_line,
 };
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "extra_tests.rs"]
 mod tests;
+
+/// `machine echo`'s one line: `NAME: N round trips, p50 X ms, p95 Y ms, p99 Z ms (open W ms, PATHS)`.
+fn echo_line(v: &Value) -> String {
+    let f = |k: &str| v[k].as_f64().map_or("?".to_owned(), |n| format!("{n:.1}"));
+    let paths: Vec<&str> =
+        v["paths"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    format!(
+        "{}: {} round trips, p50 {} ms, p95 {} ms, p99 {} ms (open {} ms, {})",
+        v["machine"].as_str().unwrap_or("?"),
+        v["count"],
+        f("p50Ms"),
+        f("p95Ms"),
+        f("p99Ms"),
+        f("openMs"),
+        if paths.is_empty() { "no kept circuit".to_owned() } else { paths.join(", ") }
+    )
+}

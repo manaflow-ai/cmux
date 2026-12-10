@@ -25,6 +25,10 @@ mod update_step;
 use daemon_step::daemon;
 #[cfg(test)]
 use daemon_step::{Verdict, judge_daemon};
+/// The guarded timer install and its probe, shared with `daemon service install` (a join's).
+pub(crate) use update_step::{
+    guarded_install_script, parse as parse_update_probe, probe_script as update_probe_script,
+};
 
 /// The machine enroll or doctor works on.
 pub(crate) struct Plan {
@@ -344,7 +348,7 @@ fn fail(step: Step, detail: impl Into<String>, fix: impl Into<String>) -> StepRe
 
 /// Why `ssh -o BatchMode=yes HOST true` failed, from its stderr.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum SshFailure {
+pub(crate) enum SshFailure {
     NoRoute,
     SshOff,
     KeyRejected,
@@ -357,7 +361,7 @@ pub(super) enum SshFailure {
 }
 
 impl SshFailure {
-    pub(super) fn of(stderr: &str) -> Self {
+    pub(crate) fn of(stderr: &str) -> Self {
         let s = stderr.to_ascii_lowercase();
         let any = |needles: &[&str]| needles.iter().any(|n| s.contains(n));
         // ssh prints the host key warning before anything else it reports.
@@ -395,7 +399,7 @@ impl SshFailure {
         }
     }
 
-    pub(super) fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::NoRoute => "no route to the host",
             Self::SshOff => "ssh is off (connection refused)",
@@ -1285,6 +1289,6 @@ fn harness(
     StepResult::new(Step::Harness, if fixed { StepState::Fixed } else { StepState::Ok }, detail)
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "host_enroll_tests.rs"]
 mod tests;

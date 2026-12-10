@@ -10,7 +10,7 @@
 //! it read to in `restore-point.json`, with the few values that carry across it (the epoch, the
 //! authority, the queue's branch, holds and order, `QueueCarry`). The next load folds only the
 //! records after that seq from those values. Quiet means nothing waited: no queued prompt, no
-//! prompt between the queue and its turn, no open turn, no move, no agent pair, no subagent
+//! prompt between the queue and its turn, no open turn, no move, no agent pair message still held (a point carries those, `QueueCarry`), no subagent
 //! retry, no message copy still to write. Every other part of each fold was empty there, so the
 //! fold of what follows gives what a fold of the whole log gives (`restore_point_tests.rs`
 //! folds both ways).
@@ -53,7 +53,7 @@ impl Hub {
             return None;
         }
         // A fork's log joins its parent's (`store/fork_view.rs`): it is read whole.
-        if session.meta().fork_seq.is_some() {
+        if session.read_meta(|m| m.fork_seq).is_some() {
             return None;
         }
         let record = self.record_at(session, point.seq)?;
@@ -82,7 +82,7 @@ impl Hub {
     /// Saves `point` for `session`'s next load. A failed write leaves the last one, which is
     /// still right.
     pub(super) fn save_restore_point(&self, session: &Session, mut point: RestorePoint) {
-        if session.meta().fork_seq.is_some() || point.seq == 0 {
+        if session.read_meta(|m| m.fork_seq).is_some() || point.seq == 0 {
             return;
         }
         let Some(record) = self.record_at(session, point.seq) else { return };
@@ -103,6 +103,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "restore_point_tests.rs"]
 mod tests;

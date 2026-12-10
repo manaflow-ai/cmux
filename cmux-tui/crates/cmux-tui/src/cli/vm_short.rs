@@ -254,6 +254,11 @@ pub(super) fn resolve(named: Option<&str>, listed: &Value) -> Resolved {
         .filter(|row| text(row, "title").as_deref() == Some(named))
         .filter_map(|row| text(row, "machine_id"))
         .collect();
+    if titled.is_empty() {
+        if let Some(refused) = being_made(named, listed) {
+            return refused;
+        }
+    }
     match titled.as_slice() {
         [only] => Resolved::Id(only.clone()),
         [] if id.starts_with("vm_") => Resolved::VmApi,
@@ -265,6 +270,31 @@ pub(super) fn resolve(named: Option<&str>, listed: &Value) -> Resolved {
             json!({"name": named, "ids": several}),
         )),
     }
+}
+
+/// A VM the app is still making, or failed to make, under the name `named` (`cmux vm new dev`,
+/// then `cmux vm pause dev`): a retry while it is made, its reason once it failed, never "no
+/// Cloud VM of yours has the name" (lifecycle p4 R2).
+fn being_made(named: &str, listed: &Value) -> Option<Resolved> {
+    let rows = listed.get("creating").and_then(Value::as_array)?;
+    let mine: Vec<&Value> =
+        rows.iter().filter(|row| row.get("name").and_then(Value::as_str) == Some(named)).collect();
+    if mine.iter().any(|row| row.get("status").and_then(Value::as_str) != Some("failed")) {
+        return Some(Resolved::Refused(retryable(refusal(
+            "cloud.vm_starting",
+            &format!("your Cloud VM {named} is still being made"),
+            LIST,
+            json!({"name": named}),
+        ))));
+    }
+    let failed = mine.first()?;
+    let reason = failed.get("reason").and_then(Value::as_str).unwrap_or("no reason was given");
+    Some(Resolved::Refused(refusal(
+        "cloud.create_failed",
+        &format!("making your Cloud VM {named} failed: {reason}"),
+        "cmux vm new",
+        json!({"name": named, "reason": reason}),
+    )))
 }
 
 fn refused_unknown(named: &str, titles: &[String]) -> Resolved {
@@ -319,15 +349,23 @@ fn refusal(code: &str, message: &str, next: &str, mut details: Value) -> Value {
 }
 
 /// The app's `cloud list-machines` answer (`read`) when the app can run `short`: it answers only
-/// when it lists your VMs. Else `Err(None)` for a verb the VM API has, which goes there, where an
-/// API token (CMUX_VM_API_KEY, its config) may still reach the VM; `Err(Some(refusal))` for one
-/// it has not.
-pub(super) fn app_list(short: &Short, read: Result<Value, Value>) -> Result<Value, Option<Value>> {
+/// when it lists your VMs. Else `Err(None)` for a verb the VM API has, which goes there, when
+/// `api_credential` says the VM API has a key to reach the VM with (CMUX_VM_API_KEY, its config,
+/// a stored token); `Err(Some(refusal))` for one it has not, or with no key: the app's own error.
+///
+/// 2026-12-06 (a1184): a `cmux vm exec` whose app read failed ("Couldn't reach cmux Cloud") went to
+/// the VM API with no key and printed only "no API key: run `cmux vm token create`", which hid the
+/// app's error behind a fix that does not apply (the app, signed in, was what ran these verbs).
+pub(super) fn app_list(
+    short: &Short,
+    read: Result<Value, Value>,
+    api_credential: bool,
+) -> Result<Value, Option<Value>> {
     match read {
         Ok(listed) if listed.pointer("/account/signed_in") != Some(&Value::Bool(false)) => {
             Ok(listed)
         }
-        _ if short.api_verb => Err(None),
+        _ if short.api_verb && api_credential => Err(None),
         Ok(_) => {
             Err(Some(refusal("cloud.signed_out", "cmux is signed out", "cmux login", json!({}))))
         }
@@ -425,6 +463,51 @@ pub(super) fn table(listed: &Value) -> String {
         out.push_str(cells.join("  ").trim_end());
         out.push('\n');
     }
+    out.push_str(&failure_notes(rows, creating));
+    out
+}
+
+/// One line per VM whose last change failed (`error`), whose start waits on an error
+/// (`pending_error`), or whose create failed (its `reason`): the list answer carries why, so the
+/// table says it instead of a bare status (lifecycle p4 R3).
+fn failure_notes(rows: &[Value], creating: &[Value]) -> String {
+    let message = |value: Option<&Value>| {
+        value
+            .and_then(|error| error.get("message").and_then(Value::as_str))
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    let name = |row: &Value, key: &str| {
+        row.get(key).and_then(Value::as_str).filter(|text| !text.is_empty()).map(str::to_owned)
+    };
+    let mut notes = Vec::new();
+    for row in rows {
+        let who = name(row, "title")
+            .or_else(|| name(row, "machine_id").map(|id| format!("vm:{id}")))
+            .unwrap_or_else(|| "-".to_owned());
+        if let Some(text) = message(row.get("error")) {
+            notes.push(format!("{who}: last change failed: {text}"));
+        }
+        if let Some(text) = message(row.get("pending_error")) {
+            notes.push(format!("{who}: {text}"));
+        }
+    }
+    for row in creating {
+        if row.get("status").and_then(Value::as_str) != Some("failed") {
+            continue;
+        }
+        let who = name(row, "name").unwrap_or_else(|| "-".to_owned());
+        let reason = name(row, "reason").unwrap_or_else(|| "no reason was given".to_owned());
+        notes.push(format!("{who}: create failed: {reason}"));
+    }
+    if notes.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from("\n");
+    for note in notes {
+        out.push_str(&super::wire::sanitize_remote_cell(&note));
+        out.push('\n');
+    }
     out
 }
 
@@ -469,18 +552,24 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
     if let Some(message) = pause_all_misuse(&short) {
         return Some(usage(&global, &message));
     }
-    let listed = match app_list(&short, super::cloud_start_chat::app_machines(&global)) {
-        Ok(listed) => listed,
-        // The VM API has no `--all`: with no app, `pause --all` is refused, never handed on.
-        Err(None) if pause_all_requested(&short) => {
-            return Some(usage(
-                &global,
-                "`--all` pauses every VM through the cmux app; run `cmux login` and open cmux",
-            ));
-        }
-        Err(None) => return None,
-        Err(Some(error)) => return Some(super::wire::print_local_error(&error, global.output, 1)),
-    };
+    let env = |name: &str| std::env::var(name).ok();
+    let api_credential = super::vm::has_own_credential(&env)
+        || cmux_vm::token::load(&env).is_ok_and(|token| token.is_some());
+    let listed =
+        match app_list(&short, super::cloud_start_chat::app_machines(&global), api_credential) {
+            Ok(listed) => listed,
+            // The VM API has no `--all`: with no app, `pause --all` is refused, never handed on.
+            Err(None) if pause_all_requested(&short) => {
+                return Some(usage(
+                    &global,
+                    "`--all` pauses every VM through the cmux app; run `cmux login` and open cmux",
+                ));
+            }
+            Err(None) => return None,
+            Err(Some(error)) => {
+                return Some(super::wire::print_local_error(&error, global.output, 1));
+            }
+        };
     if pause_all_requested(&short) {
         if short.named.is_some() || short.targeted {
             return Some(usage(&global, "`--all` pauses every VM; it takes no name or --target"));

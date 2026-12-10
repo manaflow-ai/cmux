@@ -27,8 +27,9 @@
 //!   question is the person's (`subsessions.answers_off`);
 //! - the child asks no less than the caller (`Hub::receiver_check`), as for
 //!   `send`: an answer is text its agent acts on. A caller or child a remote
-//!   device drove answers under the remote floor (`Control::Web`), as a
-//!   family prompt runs (`Hub::send_family_prompt`).
+//!   device drove answers under the remote floor (`Control::Web`, with the
+//!   owner's phone that drove it: `Hub::family_control`), as a family prompt
+//!   runs (`Hub::send_family_prompt`).
 //!
 //! The answers are checked as a person's are (`questions::check_answers`)
 //! and go through `Hub::respond_permission`, whose rule under the prompt's
@@ -153,7 +154,7 @@ impl Hub {
         permission_id: &str,
         answers: Value,
     ) -> Result<Value, RpcError> {
-        let child = target.meta().name.clone();
+        let child = target.read_meta(|m| m.name.clone());
         let data = || json!({"sessionId": target.id, "permissionId": permission_id});
         if !answers_on() {
             return Err(super::subsessions::refused(
@@ -175,7 +176,7 @@ impl Hub {
         permission_id: &str,
         answers: Value,
     ) -> Result<Value, RpcError> {
-        let child = target.meta().name.clone();
+        let child = target.read_meta(|m| m.name.clone());
         let data = || json!({"sessionId": target.id, "permissionId": permission_id});
         let (option, answers) = {
             let state =
@@ -205,15 +206,13 @@ impl Hub {
         // Cut unless it wins, when the asking task has it: a losing, refused or dropped answer
         // settles its fence, so no push waits on it (review 84 of #23322).
         let mut unsent = crate::agent::CutOnDrop(Some(&fence));
-        let control = if Self::web_turn(caller) || Self::web_turn(target) {
-            Control::Web
-        } else {
-            Control::Local
-        };
-        let answered_by = json!({"session": caller.id, "name": caller.meta().name});
+        let (control, device) = self.family_control(caller, target);
+        let answered_by =
+            json!({"session": caller.id, "name": caller.read_meta(|m| m.name.clone())});
         let answerer = super::person::Answerer {
             ancestor: Some(&caller.id),
             fence: Some(&fence),
+            device: device.as_deref(),
             ..Default::default()
         };
         // Tests only: a pause right before the answer is given (`full_access_bound::WriteSeam`).
@@ -234,6 +233,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "subsession_answer_tests.rs"]
 mod tests;

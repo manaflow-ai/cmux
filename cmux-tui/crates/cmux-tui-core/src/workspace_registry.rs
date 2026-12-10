@@ -95,6 +95,7 @@ pub(crate) mod mutation_ledger_retention;
 mod open_guard;
 pub(crate) mod output_cleanup;
 pub(crate) mod personal_bookmarks;
+mod personal_browser_grants;
 mod personal_browser_profiles;
 pub(crate) mod personal_mutations;
 mod personal_session_icon;
@@ -146,6 +147,7 @@ mod terminal_keep_store;
 mod terminal_resource_close_store;
 pub(crate) mod terminal_state_end;
 pub use terminal_state_end::EndedTerminalState;
+pub(crate) mod program_resume_store;
 pub(crate) mod terminal_respawn_store;
 pub(crate) mod terminal_resume_store;
 mod terminal_unplaced_store;
@@ -2520,8 +2522,13 @@ mod receipt_env_tests;
 mod open_cost_tests;
 
 #[cfg(test)]
+mod notification_ack_cost_tests;
+
+#[cfg(test)]
 mod open_invariants_tests;
 
+#[cfg(test)]
+mod downgrade_read_tests;
 #[cfg(test)]
 mod temp_store_tests;
 

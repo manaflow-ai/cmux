@@ -93,9 +93,93 @@ class Workflow(unittest.TestCase):
         step = job["steps"][-1]
         self.assertEqual(step["run"], "python3 scripts/ci/cancel_superseded_pr_runs.py")
         self.assertEqual(step["env"]["PR_HEAD_SHA"], "${{ github.event.pull_request.head.sha }}")
-        sparse = job["steps"][0]["with"]["sparse-checkout"].split()
+        fetch = job["steps"][0]["run"]
         for name in ("cancel_superseded_pr_runs.py", "shed_superseded_runs.py", "deadline_http.py"):
-            self.assertIn(f"scripts/ci/{name}", sparse)
+            self.assertIn(name, fetch)
+
+    def test_fetches_its_three_scripts_and_never_checks_out_the_repository(self):
+        # A checkout of the monorepo, sparse or not, ran past the job's 3 minutes on fsr and hetzner runners:
+        # 10 of 30 cancelled runs from 11-27 to 11-28 stopped in "Check out the cancel script" (runs 46104592832,
+        # 46109874519, 46129780764), and that cancelled check then held the pull request's land (cmux#63869,
+        # rerun_failed_cap). Three files over HTTP fit the budget; the checkout never did.
+        doc = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
+        steps = doc["jobs"]["cancel"]["steps"]
+        self.assertEqual([step.get("uses", "") for step in steps if "actions/checkout" in step.get("uses", "")], [])
+        fetch = steps[0]["run"]
+        self.assertIn("$GITHUB_SHA", fetch)
+        self.assertIn("--max-time", fetch)
+
+
+class TokenPools(unittest.TestCase):
+    """The pass spends the CI pool Apps' hours first and stops at each token's floor, so the repository's
+    github.token pool (1,000 an hour, spent at #65985's ios verify dispatch, run 46206389886) keeps its reserve."""
+
+    def fake(self, answers):
+        """answers: token -> list of (code, remaining); each call by that token takes the next."""
+        sent = []
+
+        def call(method, url, token):
+            sent.append((token, method, url.split("/repos/")[-1] if "/repos/" in url else url))
+            code, left = answers[token].pop(0) if answers.get(token) else (200, "4000")
+            body = {"workflow_runs": []} if method == "GET" else None
+            if code in (403, 429) and left == "0":
+                body = {"message": "API rate limit exceeded for installation."}
+            return code, body, {"x-ratelimit-remaining": left}
+        return call, sent
+
+    def pass_with(self, answers, runs=(), pools="ghs_pool1 ghs_pool2"):
+        import io
+        from contextlib import redirect_stdout
+        from unittest import mock
+        call, sent = self.fake(answers)
+
+        def wrapped(method, url, token):
+            code, body, headers = call(method, url, token)
+            if method == "GET" and "status=in_progress" in url and code == 200:
+                body = {"workflow_runs": list(runs)}
+            return code, body, headers
+        env = {"GH_TOKENS": pools, "GH_TOKEN": "ghs_github", "GH_REPO": REPO, "PR_HEAD_REF": BRANCH,
+               "PR_HEAD_SHA": HEAD, "GITHUB_STEP_SUMMARY": ""}
+        out = io.StringIO()
+        with mock.patch.dict("os.environ", env), mock.patch.object(c, "call", wrapped), redirect_stdout(out):
+            c.main([])
+        return [s for s in sent if "rate_limit" not in s[2]], out.getvalue()
+
+    def test_a_pass_spends_the_pool_first_and_never_github_token(self):
+        sent, out = self.pass_with({}, runs=[run(id=5)])
+        self.assertEqual({token for token, _, _ in sent}, {"ghs_pool1"})
+        self.assertEqual(len([s for s in sent if s[1] == "GET"]), len(c.LISTED))
+        self.assertEqual(len(c.LISTED), 4)  # was 5: `requested` listed on every push
+        self.assertIn(("ghs_pool1", "POST", f"{REPO}/actions/runs/5/cancel"), sent)
+        self.assertIn("app-spend-pool: github-token", out)
+
+    def test_a_spent_pool_moves_to_the_next_pool(self):
+        sent, _ = self.pass_with({"ghs_pool1": [(403, "0")]})
+        self.assertEqual([t for t, _, _ in sent], ["ghs_pool1"] + ["ghs_pool2"] * len(c.LISTED))
+
+    def test_github_token_stops_at_its_floor(self):
+        floor = str(c.GITHUB_TOKEN_FLOOR)
+        sent, out = self.pass_with({"ghs_github": [(200, floor)]}, runs=[run(id=5)], pools="")
+        # its first answer put it at the floor: nothing more goes out on it, the cancel included
+        self.assertEqual(len(sent), 1)
+        self.assertIn("github-token at its floor", out)
+
+    def test_every_token_spent_sends_nothing_more(self):
+        sent, out = self.pass_with({"ghs_pool1": [(403, "0")], "ghs_pool2": [(429, "0")],
+                                    "ghs_github": [(403, "0")]})
+        self.assertEqual(len(sent), 3)
+        self.assertIn("held:", out)
+
+    def test_a_pool_without_the_permission_passes_its_cancel_to_the_next(self):
+        sent, _ = self.pass_with({"ghs_pool1": [(200, "4000")] * 4 + [(403, "3990")]}, runs=[run(id=5)])
+        posts = [t for t, m, _ in sent if m == "POST"]
+        self.assertEqual(posts, ["ghs_pool1", "ghs_pool2"])
+
+    def test_the_workflow_hands_the_pool_tokens_and_github_token_last(self):
+        doc = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
+        env = doc["jobs"]["cancel"]["steps"][-1]["env"]
+        self.assertEqual(env["GH_TOKENS"], "${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}")
+        self.assertEqual(env["GH_TOKEN"], "${{ github.token }}")
 
 
 if __name__ == "__main__":

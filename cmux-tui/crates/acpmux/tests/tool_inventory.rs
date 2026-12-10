@@ -224,7 +224,13 @@ async fn chats_list_their_tools_and_claude_turns_mcp_servers_off() {
     std::fs::create_dir_all(&bin).unwrap();
     fake_bin(&bin, "cmux");
     let cmux_json = root.join("cmux-next.json");
-    std::fs::write(&cmux_json, r#"{"agents": {"chats": {"enabled": true}}}"#).unwrap();
+    // The forum server is listed only where the Forum page is on (forum_mcp::enabled, #59718):
+    // turn it on in this test's own settings, not from the machine's ambient forum state.
+    std::fs::write(
+        &cmux_json,
+        r#"{"agents": {"chats": {"enabled": true}}, "experiments": {"forum": true}}"#,
+    )
+    .unwrap();
     // SAFETY: the only test in this binary; set before any session starts.
     unsafe {
         std::env::set_var("CMUX_AGENT_TOOLS_BIN_DIR", &bin);
@@ -354,7 +360,7 @@ async fn chats_list_their_tools_and_claude_turns_mcp_servers_off() {
             row("skill:cmux:cmux-live", "cmux", "cmux", true, false),
             row("skill:cmux:cmux-ui-preview", "cmux", "cmux", true, false),
             row("skill:cmux:cmux-rich-output", "cmux", "cmux", true, false),
-            row("skill:cmux:acpmux", "cmux", "cmux", true, false),
+            row("skill:cmux:agents", "cmux", "cmux", true, false),
             row("skill:cmux:cmux-chat", "cmux", "cmux", true, false),
             row("skill:cmux:cmux-quota", "cmux", "cmux", true, false),
             // No cmux-sudo: it is listed only with the cmux-secrets server

@@ -129,6 +129,27 @@ fn an_appended_log_repacks_to_the_same_chunks_and_ships_only_the_new_ones() {
 }
 
 #[test]
+fn a_bundle_cannot_allocate_from_untrusted_lengths() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("store"));
+
+    let mut manifest = b"CSPB1\n".to_vec();
+    manifest.extend_from_slice(&u32::MAX.to_le_bytes());
+    let err =
+        ship::unbundle(&store, &mut &manifest[..], ship::Lacking::Allow).unwrap_err().to_string();
+    assert!(err.contains("manifest") && err.contains("limit"), "{err}");
+
+    let mut chunk = b"CSPB1\n".to_vec();
+    chunk.extend_from_slice(&0u32.to_le_bytes());
+    chunk.extend_from_slice(&[0u8; 32]);
+    chunk.extend_from_slice(&u32::MAX.to_le_bytes());
+    let err =
+        ship::unbundle(&store, &mut &chunk[..], ship::Lacking::Allow).unwrap_err().to_string();
+    assert!(err.contains("stored chunk") && err.contains("limit"), "{err}");
+    assert!(!store.manifest_path("s").exists());
+}
+
+#[test]
 fn a_rewritten_log_is_packed_from_the_start() {
     let dir = tempfile::tempdir().unwrap();
     let mut bytes = log(3000);
@@ -345,4 +366,58 @@ fn a_pack_that_keeps_its_first_segments_is_the_whole_pack() {
     assert!(pack_kept(&grown, "s", 0, std::slice::from_ref(&tail), &params()).unwrap().is_none());
     let other_params = Params { level: 4, ..params() };
     assert!(pack_kept(&grown, "s", 1, &[tail], &other_params).unwrap().is_none());
+}
+
+/// A log packed as it grows (each pack extending the last from its sealed end, as acpmux's
+/// pack-as-it-grows does) reads no kept blob table after its first pack: the blob index of the
+/// sealed segments is kept between packs. What it writes is still the whole pack, and a pack
+/// cut back to an earlier sealed segment (`pack_kept`) is still the one a whole pack makes.
+#[test]
+fn a_growing_log_reads_its_blob_tables_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = log(4000);
+    let line_end = |at: usize| at + bytes[at..].iter().position(|b| *b == b'\n').unwrap() + 1;
+    let grown = Store::new(dir.path().join("grown"));
+    let first = line_end(bytes.len() / 5);
+    let head = dir.path().join("head.ndjson");
+    std::fs::write(&head, &bytes[..first]).unwrap();
+    let (mut m, _) = pack(&grown, "s", &[head], &params(), false).unwrap();
+    let mut extends = 0;
+    for step in 2..=5 {
+        let to = if step == 5 { bytes.len() } else { line_end(bytes.len() * step / 5) };
+        let sealed: Vec<_> = m.segments.iter().filter(|s| s.sealed).collect();
+        let after = sealed.last().map(|s| s.line + s.lines).unwrap();
+        let from = sealed.iter().map(|s| s.raw).sum::<u64>() as usize;
+        let tail = dir.path().join(format!("tail-{step}.ndjson"));
+        std::fs::write(&tail, &bytes[from..to]).unwrap();
+        let (next, stats) = pack_after(&grown, "s", after, &[tail], &params()).unwrap().unwrap();
+        assert!(sealed.iter().any(|s| s.blobs > 0), "the test's log has blobs");
+        assert_eq!(stats.tables_read, 0, "step {step}: {stats:?}");
+        m = next;
+        extends += 1;
+    }
+    assert_eq!(extends, 4);
+    let whole = dir.path().join("whole.ndjson");
+    std::fs::write(&whole, &bytes).unwrap();
+    let fresh = Store::new(dir.path().join("fresh"));
+    let (want, stats) = pack(&fresh, "s", std::slice::from_ref(&whole), &params(), true).unwrap();
+    assert_eq!(stats.tables_read, 0, "a whole pack keeps no segment: {stats:?}");
+    assert_eq!(m, want, "the pack grown with a kept index is the whole pack");
+
+    // Cut back to its second sealed segment: the kept index drops the blobs after it.
+    let keep = 2;
+    let from = m.segments.iter().take(keep).map(|s| s.raw).sum::<u64>() as usize;
+    let rest = dir.path().join("rest.ndjson");
+    std::fs::write(&rest, &bytes[from..]).unwrap();
+    let (cut, stats) =
+        pack_kept(&grown, "s", keep, std::slice::from_ref(&rest), &params()).unwrap().unwrap();
+    assert_eq!(stats.tables_read, 0, "{stats:?}");
+    let other = Store::new(dir.path().join("other"));
+    pack(&other, "s", std::slice::from_ref(&whole), &params(), true).unwrap();
+    let (want, stats) = pack_kept(&other, "s", keep, &[rest], &params()).unwrap().unwrap();
+    assert!(stats.tables_read == 0 || stats.tables_read as usize <= keep, "{stats:?}");
+    assert_eq!(cut, want, "a pack cut back with a kept index is the one a whole pack makes");
+    let mut back = Vec::new();
+    Pack::open(&grown, "s").unwrap().cat(&mut back).unwrap();
+    assert!(back == bytes, "the pack does not read back");
 }

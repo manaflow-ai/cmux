@@ -6,7 +6,10 @@ use serde_json::json;
 
 use super::super::GlobalArgs;
 use super::super::cloud_start_chat::{Ran, caller_globals};
-use super::{Marks, chat, claim_to_bound, create_answer, table, take_flag, with_create_stages};
+use super::{
+    Marks, chat, claim_to_bound, create_answer, running_at, table, take_flag, with_create_stages,
+};
+use crate::carrier::link_split::Split;
 
 fn strings(words: &[&str]) -> Vec<String> {
     words.iter().map(|word| (*word).to_owned()).collect()
@@ -53,12 +56,74 @@ fn first_text_is_the_turns_first_output_past_the_send() {
         {"step": "cloud start-session", "at": 2_000, "ms": 6_000, "code": 0},
     ]});
     let answer = json!({"turn_ms": {"first_output": 1_500, "end": 4_000}});
-    let stages = chat(&trace, &taken, &answer).finish(began + Duration::from_millis(14_000));
+    let stages = chat(&trace, &taken, &answer, None).finish(began + Duration::from_millis(14_000));
     // A start with no parts is ready when it answered; the given-up start before it is not read.
     assert_eq!(
         stages,
         json!({"send": 9_000, "session_ready": 8_000, "first_text": 10_500, "total": 14_000})
     );
+}
+
+/// Leo, 2026-12-01: "the p95s are also partially on our side". That start read `created` at 27 s and its link step
+/// as 76 s; 69 s of it was the dial held for a machine whose daemon had not registered. The marks keep the two apart:
+/// `daemon_up` is where the wait ended, and only the link's own time is between it and `connect`.
+#[test]
+fn a_wait_for_the_machines_daemon_ends_at_its_own_mark_not_in_the_links_time() {
+    let began = Instant::now();
+    let trace = json!({"steps": [{"step": "cloud start-session", "at": 400, "ms": 134_000, "code": 0, "parts": [
+        {"step": "machine", "ms": 26_500},
+        {"step": "connect.resume", "ms": 5_300},
+        {"step": "connect.link", "ms": 76_200},
+        {"step": "connect", "ms": 81_500},
+        {"step": "tab", "ms": 10_500},
+        {"step": "start", "ms": 15_800},
+    ]}]});
+    let link = Split { attempts: 7, machine_wait_ms: 69_386, link_ms: 2_605, joined_ms: Some(485) };
+    let with = chat(&trace, &Marks::new(began), &json!({}), Some(&link))
+        .finish(began + Duration::from_millis(140_000));
+    assert_eq!(with["created"], 26_900);
+    assert_eq!(with["daemon_up"], 107_915);
+    assert_eq!(with["connect"], 108_400);
+    // With no dial record (an older log, another route) the marks are as before: no `daemon_up`.
+    let without = chat(&trace, &Marks::new(began), &json!({}), None)
+        .finish(began + Duration::from_millis(140_000));
+    assert_eq!(without.get("daemon_up"), None);
+    assert_eq!(without["connect"], 108_400);
+    // A split longer than the step (another start's dials read in) never puts the mark before the step began.
+    let long = Split { joined_ms: Some(500_000), ..link };
+    let clamped = chat(&trace, &Marks::new(began), &json!({}), Some(&long))
+        .finish(began + Duration::from_millis(140_000));
+    assert_eq!(clamped["daemon_up"], 26_900);
+    // Dials that never connected mark nothing.
+    let none = Split { joined_ms: None, ..link };
+    let unlinked = chat(&trace, &Marks::new(began), &json!({}), Some(&none))
+        .finish(began + Duration::from_millis(140_000));
+    assert_eq!(unlinked.get("daemon_up"), None);
+}
+
+#[test]
+fn the_table_says_the_record_the_provider_the_daemon_and_the_link_apart() {
+    let answer = json!({
+        "stages": {"created": 26_900, "running": 97_700, "daemon_up": 107_915, "connect": 108_400, "total": 140_000},
+        "link": {"attempts": 7, "machine_wait_ms": 69_386, "link_ms": 2_605, "connected": true},
+    });
+    assert_eq!(
+        table(&answer),
+        "stage            at ms     +ms\n\
+         created           26900   26900\n\
+         running           97700   70800\n\
+         daemon_up        107915   10215\n\
+         connect          108400     485\n\
+         total            140000   31600\n\
+         link: 7 dial(s), 69386 ms held for the machine's daemon, 2605 ms linking\n"
+    );
+}
+
+#[test]
+fn the_provider_running_mark_is_the_records_time_from_the_commands_start() {
+    assert_eq!(running_at(1_790_000_097_700, 1_790_000_000_000), Duration::from_millis(97_700));
+    // A machine that ran before the command began (taken, not made) was running at 0.
+    assert_eq!(running_at(1_790_000_000_000, 1_790_000_050_000), Duration::ZERO);
 }
 
 #[test]
@@ -149,4 +214,47 @@ fn the_create_step_keeps_the_callers_session() {
             "k-1"
         ])
     );
+}
+
+/// One trace id per start: the caller's when it gave a valid one, else a fresh 32-hex id.
+#[test]
+fn a_start_takes_the_callers_trace_id_or_mints_one() {
+    let given = "4bf92f3577b34da6a3ce929d0e0e4736";
+    assert_eq!(super::trace_id(Some(given), None), given);
+    assert_eq!(super::trace_id(Some(&given.to_uppercase()), None), given);
+    assert_eq!(
+        super::trace_id(None, Some("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")),
+        given
+    );
+    let minted =
+        super::trace_id(Some("not-an-id"), Some("00-00000000000000000000000000000000-0-01"));
+    assert_eq!(minted.len(), 32);
+    assert!(minted.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()));
+    assert_ne!(minted, super::trace_id(None, None));
+}
+
+/// The spans run end to end from the tap, by the owner's phases; a mark not reached is left out.
+#[test]
+fn the_trace_spans_are_the_start_phases() {
+    let stages = json!({"created": 900, "running": 3622, "session_start": 4078, "session_ready": 11242,
+                        "send": 11250, "sent": 11570, "first_text": 13801, "total": 14000});
+    let trace = super::trace("4bf92f3577b34da6a3ce929d0e0e4736", Some(&stages));
+    assert_eq!(trace["trace_id"], "4bf92f3577b34da6a3ce929d0e0e4736");
+    assert_eq!(
+        trace["phases_ms"],
+        json!({"select": 0, "vm_running": 3622, "session_start": 456, "session_ready": 7164, "sent": 328,
+               "first_text": 2231})
+    );
+    assert_eq!(
+        trace["spans"][4],
+        json!({"name": "sent", "start_ms": 11242, "end_ms": 11570, "ms": 328})
+    );
+    // A machine already running: `vm_running` ends at the create; a start that never sent stops at its last mark.
+    let short = super::trace(
+        "4bf92f3577b34da6a3ce929d0e0e4736",
+        Some(&json!({"created": 50, "session_start": 80})),
+    );
+    let names: Vec<_> =
+        short["spans"].as_array().unwrap().iter().map(|span| span["name"].clone()).collect();
+    assert_eq!(names, vec![json!("select"), json!("vm_running"), json!("session_start")]);
 }

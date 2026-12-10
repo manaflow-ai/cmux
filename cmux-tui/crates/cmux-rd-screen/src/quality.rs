@@ -3,7 +3,7 @@
 //! (degradation preference, bitrate bounds, frame rate cap, scale-down). WebRTC's congestion
 //! control still sets the rate from the network; these are its bounds.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::demand::Quality;
 
@@ -31,7 +31,7 @@ pub const ADAPTIVE_BITRATE_FLOOR: i64 = 4_000_000;
 pub const MAXIMUM_ENCODED_PIXEL_RATE: i64 = 360_000_000;
 
 /// libwebrtc's `RTCDegradationPreference`, by its Swift case name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Degradation {
     /// Auto: lower the frame rate under load, keep the resolution (text stays sharp).
@@ -43,7 +43,7 @@ pub enum Degradation {
 }
 
 /// The screen sender's parameters for one quality, display size and frame rate.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Encoding {
     pub degradation: Degradation,

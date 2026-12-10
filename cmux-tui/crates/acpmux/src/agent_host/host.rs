@@ -35,11 +35,6 @@ async fn run() -> Result<()> {
     let mut stdout = tokio::io::stdout();
     let spec: SpawnSpec =
         read_frame(&mut stdin).await?.ok_or_else(|| anyhow!("no spawn spec on stdin"))?;
-    // The host owns its daemon's local router while it lives: a kept agent
-    // keeps its router through a daemon restart. The path comes from the
-    // daemon, whose home may be a tagged build's override.
-    let _router_owner =
-        spec.router_owner_fifo.as_deref().and_then(crate::daemon_parts::open_router_owner);
     match start(&spec).await {
         Ok(started) => {
             write_frame(&mut stdout, &BootstrapReply::Ready { record: started.record.clone() })
@@ -135,8 +130,7 @@ async fn start_adopted(spec: &SpawnSpec, adopt: Adopt) -> Result<Started> {
     let alive = match &pidfd {
         Some(fd) => !pidfd_exited(fd),
         None => {
-            // SAFETY: signal 0 only checks existence.
-            let exists = unsafe { libc::kill(pid as i32, 0) == 0 };
+            let exists = cmux_process::pid::running(pid);
             exists && (adopt.harness_start.is_none() || start_time(pid) == adopt.harness_start)
         }
     };
@@ -593,6 +587,9 @@ fn panic_text(payload: Box<dyn std::any::Any + Send>) -> String {
 impl Started {
     async fn serve(self, spec: SpawnSpec) -> Result<()> {
         let Started { record, listener, harness, holder, _live } = self;
+        // Keep the child's stdin open for this host's lifetime. EOF ends the relay
+        // after a host crash as well as on orderly shutdown.
+        let _broker_relay = crate::codex_app_server::broker_cache::start_session_relay(&spec);
         let (events_tx, mut events) = mpsc::channel::<Event>(1024);
         type Writer = Box<dyn tokio::io::AsyncWrite + Unpin + Send>;
         type Reader = Box<dyn tokio::io::AsyncRead + Unpin + Send>;
@@ -829,8 +826,12 @@ impl Started {
             }
             tr
         });
-        let codex = (spec.translator.is_none() && spec.codex_bridge)
-            .then(crate::codex_app_server::translator);
+        let codex = (spec.translator.is_none() && spec.codex_bridge).then(|| {
+            crate::codex_app_server::translator_with_broker_cache(
+                spec.codex_prompt_suggestions,
+                spec.codex_broker_cache.clone(),
+            )
+        });
         let resumed_at = holder.as_ref().and_then(|h| h.adopt.as_ref());
         let (start_h, start_out_id) = resumed_at.map_or((0, 0), |a| (a.last_h, a.max_out_id));
         let mut state = State {
@@ -930,9 +931,9 @@ impl Started {
                     state.read_held(&events_tx).await;
                     if state.exit_h.is_none() {
                         state.end_background_shells().await;
-                        state.codex_closed();
                     }
                     state.stdout_done = true;
+                    state.codex_closed_after_stderr();
                     state.maybe_push_exit();
                 }
                 Event::Stderr(Some(line)) => {
@@ -942,6 +943,7 @@ impl Started {
                 }
                 Event::Stderr(None) => {
                     state.stderr_done = true;
+                    state.codex_closed_after_stderr();
                     state.maybe_push_exit();
                 }
                 Event::Exited(code) => {
@@ -1411,10 +1413,13 @@ impl State {
             tr.inbound(&raw).await
         })
         .await;
-        self.push(Entry::Tap {
-            dir: TapDir::In,
-            msg: crate::claude_stdio::logged_line_owned(raw).into_value(),
-        });
+        // A hook run's report is counted (claude_stdio/hook_bytes.rs), not logged.
+        if !crate::claude_stdio::hook_line_unlogged(&raw) {
+            self.push(Entry::Tap {
+                dir: TapDir::In,
+                msg: crate::claude_stdio::logged_line_owned(raw).into_value(),
+            });
+        }
         let translated = match translated {
             Ok(translated) => translated,
             Err(why) => {
@@ -1492,7 +1497,18 @@ impl State {
     /// it, before the exit entry.
     fn codex_closed(&mut self) {
         if let Some(cx) = self.codex.clone() {
-            self.codex_out(cx.server_closed("it exited"));
+            self.codex_out(cx.server_closed(crate::codex_app_server::EXITED));
+        }
+    }
+
+    /// [`Self::codex_closed`] once both of the app-server's pipes ended, so the line it printed
+    /// as it died (a sign-in failure, its account's limit) is logged before the error that
+    /// answers its open prompt: the hub classes the cut turn by that line, and a turn whose
+    /// answer overtook it would be continued as a plain process exit. An output that stays open
+    /// past the exit is closed by the drain bound, which answers too (`Event::DrainOver`).
+    fn codex_closed_after_stderr(&mut self) {
+        if self.stdout_done && self.stderr_done && self.exit_h.is_none() {
+            self.codex_closed();
         }
     }
 
@@ -1912,76 +1928,10 @@ fn can_enter(dir: &std::path::Path) -> bool {
     unsafe { libc::access(c.as_ptr(), libc::X_OK) == 0 }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "host_tests.rs"]
 mod tests;
 
-#[cfg(test)]
-mod launch_key_redaction_tests {
-    use super::*;
-
-    #[test]
-    fn local_route_keys_are_redacted_without_becoming_cloud_credentials() {
-        for name in [
-            "OPENROUTER_API_KEY",
-            "GEMINI_API_KEY",
-            "GOOGLE_API_KEY",
-            "XAI_API_KEY",
-            crate::agent_credentials::CHATGPT_TOKEN,
-        ] {
-            let key = "fixture-local-provider-key";
-            let spec: SpawnSpec = serde_json::from_value(serde_json::json!({
-                "session_id": "chat",
-                "program": "fixture",
-                "args": [],
-                "env": [[name, key], [crate::agent_credentials::LOCAL_REDACTION, name]],
-                "cwd": "/",
-                "hosts_dir": "/",
-                "socket": "/unused",
-                "buffer_cap": 1024
-            }))
-            .unwrap();
-            let mut entry = Entry::Err { line: format!("provider refused {key}") };
-            redact_launch_key(&mut entry, spec.launch_key(spec.launch_key_index()).unwrap());
-            assert_eq!(entry, Entry::Err { line: "provider refused [redacted]".into() });
-            let process_env =
-                format!("{}={name}\0{name}={key}\0", crate::agent_credentials::LOCAL_REDACTION);
-            assert!(crate::agent_credentials::recovered(process_env.as_bytes()).is_none());
-        }
-    }
-
-    #[test]
-    fn local_kimi_grants_are_redacted_without_a_cloud_recovery_marker() {
-        let grant = "fixture-kimi-grant";
-        let spec: SpawnSpec = serde_json::from_value(serde_json::json!({
-            "session_id": "chat",
-            "program": "opencode",
-            "args": [],
-            "env": [[crate::byo_endpoint::OPENAI_KEY_ENV, grant]],
-            "cwd": "/",
-            "hosts_dir": "/",
-            "socket": "/unused",
-            "buffer_cap": 1024
-        }))
-        .unwrap();
-        let key = spec.launch_key(spec.launch_key_index()).expect("the host registers the grant");
-        let mut entry = Entry::Err { line: format!("provider refused {grant}") };
-        redact_launch_key(&mut entry, key);
-        assert_eq!(entry, Entry::Err { line: "provider refused [redacted]".into() });
-    }
-
-    #[test]
-    fn endpoint_launch_credentials_are_redacted_from_host_entries() {
-        let token = "fixture-provider-key";
-        let mut line = Entry::Err { line: format!("provider refused {token}") };
-        let mut event = Entry::In {
-            msg: serde_json::json!({"params": {"text": token, token: "provider metadata"}}),
-        };
-        for entry in [&mut line, &mut event] {
-            redact_launch_key(entry, token);
-            let json = serde_json::to_string(entry).unwrap();
-            assert!(!json.contains(token));
-            assert!(json.contains("[redacted]"));
-        }
-    }
-}
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "host_launch_key_redaction_tests.rs"]
+mod launch_key_redaction_tests;

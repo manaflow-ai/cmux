@@ -6,6 +6,9 @@ public import CmuxNextSettings
 public import Foundation
 import Observation
 import CmuxNextWakeups
+import os
+
+private let settingsModelsLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "settings.models")
 
 /// Settings > Models (cmux-tui/docs/model-connections.md): the person's model connections from acpmux
 /// (`_acpmux/connections`), the team's shared keys and the team's members policy, for
@@ -51,6 +54,11 @@ public final class SettingsModels {
     var claudeLogins: [ClaudeLoginTarget: ClaudeLoginState] = [:]
     @ObservationIgnored var claudeLoginTasks: [ClaudeLoginTarget: Task<Void, Never>] = [:]
     @ObservationIgnored var claudeLoginTimers: [ClaudeLoginTarget: DemandTimer] = [:]
+    var cloudGoogleLogins: [String: ClaudeLoginState] = [:]
+    @ObservationIgnored var cloudGoogleLoginTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored var cloudGoogleLoginTimers: [String: DemandTimer] = [:]
+    @ObservationIgnored var cloudGoogleLoginAttempts: [String: ClaudeLoginAttempt] = [:]
+    @ObservationIgnored var cloudGoogleLoginCancellations: Set<String> = []
     @ObservationIgnored var onCloudClaudeSignIn: (@MainActor (String) -> Void)?
     @ObservationIgnored var presentClaudeCallback: CloudClaudeMachine.CallbackOpener?
     @ObservationIgnored var claudeLoginAttempts: [ClaudeLoginTarget: ClaudeLoginAttempt] = [:]
@@ -99,6 +107,9 @@ public final class SettingsModels {
     /// Called each time this Mac's connections are read or change (a run's answer, a watched change): a
     /// Cloud chat waiting on Set up Cloud checks again (``CloudSetup/connectionsChanged()``, set by the app).
     @ObservationIgnored public var onConnections: (@MainActor () -> Void)?
+    /// Called when a sign-in this object started ends with an error: its family (`codex` for ChatGPT,
+    /// `claude`) and acpmux's code. A Cloud chat waiting on it stops waiting (``CloudSetup/signInFailed(_:family:)``).
+    @ObservationIgnored public var onSignInFailed: (@MainActor (_ family: String, _ code: String) -> Void)?
 
     nonisolated deinit {
         cloudClaudeAccountWatch?.cancel()
@@ -174,6 +185,8 @@ public final class SettingsModels {
             "members": members,
             "claudeLogin": claudeLoginState(.mac).pageState,
             "cloudClaudeLogin": claudeLoginState(.cloud).pageState,
+            "cloudAntigravityLogin": googleLoginState("antigravity").pageState,
+            "cloudGeminiLogin": googleLoginState("gemini").pageState,
             "cloudClaudeApprovalBusy": .bool(cloudClaudeApproval.isBusy(for: cloudClaudeApprovalOwner)),
             "claudeCodeAvailable": claudeCodeAvailable.map(JSONValue.bool) ?? .null,
             "chatgpt": ["attempt": chatgptAttempt.map(JSONValue.string) ?? .null, "error": chatgptError.map(JSONValue.string) ?? .null],
@@ -216,6 +229,8 @@ public final class SettingsModels {
                 }
             }
         } catch {
+            // The card only says it could not load: why is said here (no acpmux, a refused or late call).
+            settingsModelsLogger.error("connections read failed: \(String(describing: error), privacy: .public)")
             if mine == generation {
                 available = false
                 watchEnvironment = nil
@@ -235,7 +250,7 @@ public final class SettingsModels {
 
     /// An acpmux `ConnectionsState`: its connections as the page draws them, and its spread.
     func apply(_ reply: JSONValue, preserveNativeSignIns: Bool = false) {
-        var updated = (reply["connections"]?.arrayValue ?? []).compactMap(Self.connection)
+        var updated = Self.pageConnections(reply)
         if preserveNativeSignIns {
             let ids = Set(updated.compactMap { $0["id"]?.stringValue })
             updated.append(contentsOf: connections.filter {
@@ -251,6 +266,11 @@ public final class SettingsModels {
 
     /// One acpmux `Connection` as the page's `ModelConnection` (camelCase). `servesCloud`: whether it can
     /// serve a Cloud chat (Revision 2: the Mac CLI logins do not).
+    /// An acpmux `ConnectionsState`'s connections as the page draws them (``connection(_:)``).
+    public nonisolated static func pageConnections(_ reply: JSONValue) -> [JSONValue] {
+        (reply["connections"]?.arrayValue ?? []).compactMap(connection)
+    }
+
     nonisolated static func connection(_ value: JSONValue) -> JSONValue? {
         guard let id = value["id"]?.stringValue, !id.isEmpty, let kind = value["kind"]?.stringValue, kinds.contains(kind) else { return nil }
         let strings = { (key: String, camel: String) -> JSONValue in
@@ -259,7 +279,7 @@ public final class SettingsModels {
         let text = { (key: String) -> JSONValue in value[key]?.stringValue.map(JSONValue.string) ?? .null }
         let provider = value["provider"]?.stringValue.flatMap { provider in
             if kind == "endpoint" || kind == "grok-plan" || kind == "copilot-plan" || kind == "kimi-plan" || providers.contains(provider) { return provider }
-            if kind == "native-login", ["gemini", "grok", "cursor"].contains(provider) { return provider }
+            if kind == "native-login", ["gemini", "antigravity", "grok", "cursor"].contains(provider) { return provider }
             return nil
         } ?? (kind == "claude-login" || kind == "claude-token" ? "anthropic" : "openai")
         let servesCloud = value["serves_cloud"]?.boolValue ?? value["servesCloud"]?.boolValue ?? false
@@ -379,6 +399,11 @@ public final class SettingsModels {
                                    machine: params["machine"]?.stringValue, environment: params["environment"]?.stringValue, name: params["machineName"]?.stringValue)
             return .object([:])
         }
+        if action == "checkGoogleLogin", let agent = params["agent"]?.stringValue, ["antigravity", "gemini"].contains(agent) {
+            await checkGoogleLogin(agent: agent, machine: params["machine"]?.stringValue,
+                                   environment: params["environment"]?.stringValue, name: params["machineName"]?.stringValue)
+            return .object([:])
+        }
         if action == "closeKeyPage", let url = params["url"]?.stringValue {
             dismissSignInPage?("key:\(url)")
             return .object([:])
@@ -472,6 +497,21 @@ public final class SettingsModels {
                 await cancelClaudeLogin(target, machine: params["machine"]?.stringValue, recoverySession: params["recoverySession"]?.stringValue)
             default:
                 try await signOutClaude(target, machine: params["machine"]?.stringValue)
+            }
+        case "connectGoogleLogin", "finishGoogleLogin", "cancelGoogleLogin", "signOutGoogleLogin":
+            guard let agent = params["agent"]?.stringValue, ["antigravity", "gemini"].contains(agent) else {
+                throw PageError.invalidParams("Google login requires agent antigravity or gemini")
+            }
+            switch action {
+            case "connectGoogleLogin":
+                try beginGoogleLogin(agent: agent, machine: params["machine"]?.stringValue,
+                                     environment: params["environment"]?.stringValue, name: params["machineName"]?.stringValue)
+            case "finishGoogleLogin":
+                finishGoogleLogin(agent: agent, code: params["code"]?.stringValue ?? "", machine: params["machine"]?.stringValue)
+            case "cancelGoogleLogin":
+                await cancelGoogleLogin(agent: agent, machine: params["machine"]?.stringValue)
+            default:
+                try await signOutGoogleLogin(agent: agent, machine: params["machine"]?.stringValue)
             }
         case "connectClaudeToken":
             return try await connectClaudeToken(label: params["label"]?.stringValue)
@@ -597,7 +637,12 @@ public final class SettingsModels {
         guard line.isPerson, let reply = await line.call(method.rawValue, request) else {
             throw PageError.unavailable("the local acpmux could not check model access")
         }
-        return try JSONValue.parse(JSONSerialization.data(withJSONObject: reply))
+        return try Self.replyValue(reply)
+    }
+
+    /// acpmux's reply object as a ``JSONValue``.
+    nonisolated static func replyValue(_ reply: [String: Any]) throws -> JSONValue {
+        try JSONValue.parse(JSONSerialization.data(withJSONObject: reply))
     }
 
     func requireDaemonEnvironment() async throws -> AcpmuxEnvironment { try await requireDaemon() }

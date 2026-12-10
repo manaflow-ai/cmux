@@ -146,6 +146,7 @@ test "every generated optional non-null field rejects explicit null" {
     try expectExplicitNullRejected(protocol.GraphicsStatusEvent, "summary");
     try expectExplicitNullRejected(protocol.LayoutChangedEvent, "active_pane");
     try expectExplicitNullRejected(protocol.LayoutChangedEvent, "layout");
+    try expectExplicitNullRejected(protocol.LayoutChangedEvent, "layout_revision");
     try expectExplicitNullRejected(protocol.LayoutChangedEvent, "transaction");
     try expectExplicitNullRejected(protocol.LayoutChangedEvent, "workspace");
     try expectExplicitNullRejected(protocol.NotificationEvent, "desktop");
@@ -201,6 +202,13 @@ test "every generated optional non-null field rejects explicit null" {
     try expectExplicitNullRejected(protocol.BrowserProviderSnapshot, "endpoint");
     try expectExplicitNullRejected(protocol.BrowserProviderSnapshot, "hosting");
     try expectExplicitNullRejected(protocol.BrowserProviderSnapshot, "provider_id");
+    try expectExplicitNullRejected(protocol.ClientInfo, "capabilities");
+    try expectExplicitNullRejected(protocol.CloseSizingPolicy, "even");
+    try expectExplicitNullRejected(protocol.CloseSizingPolicy, "fit_columns");
+    try expectExplicitNullRejected(protocol.ColumnDock, "allow_tabs");
+    try expectExplicitNullRejected(protocol.ColumnDock, "permanent");
+    try expectExplicitNullRejected(protocol.ColumnDock, "pinned");
+    try expectExplicitNullRejected(protocol.ColumnDock, "role");
     try expectExplicitNullRejected(protocol.ConversationChange, "conversation");
     try expectExplicitNullRejected(protocol.ConversationChange, "message");
     try expectExplicitNullRejected(protocol.ConversationChange, "participant");
@@ -305,6 +313,7 @@ test "every generated optional non-null field rejects explicit null" {
     try expectExplicitNullRejected(protocol.Screen, "columns");
     try expectExplicitNullRejected(protocol.Screen, "floating");
     try expectExplicitNullRejected(protocol.Screen, "hidden_dividers");
+    try expectExplicitNullRejected(protocol.Screen, "layout_revision");
     try expectExplicitNullRejected(protocol.Screen, "pinned");
     try expectExplicitNullRejected(protocol.Screen, "quick_terminal");
     try expectExplicitNullRejected(protocol.Screen, "short_id");

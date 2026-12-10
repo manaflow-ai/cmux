@@ -91,7 +91,7 @@ final class AgentPaneContextMenuReporter: NSObject, WKScriptMessageHandler {
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let view, message.webView === view.webView, message.frameInfo.isMainFrame else { return }
+        guard let view, message.webView === view.webKitViewIfLoaded, message.frameInfo.isMainFrame else { return }
         view.receiveContextMenuReport(message.body)
     }
 }
@@ -131,6 +131,7 @@ extension AgentPaneView {
         let dropped: @MainActor ([URL]) -> Void = { [weak self] urls in
             guard let self else { return }
             model.hostTouch.mark("drop") // a posted drop too: the page has the files
+            takeKeysForDrop() // the chat's pane and window take the keys; the page puts them in its message box
             // Record every native drop before checking gesture credit. Finder invokes
             // `performDragOperation` without posting a person input event, but the page still
             // needs these paths to link a recording in place instead of uploading its bytes.
@@ -140,6 +141,9 @@ extension AgentPaneView {
             model.droppedPaths.stashSource(
                 urls, items: drag.pasteboardItems?.count ?? 0, claimed: AttachmentSource.claimed(on: drag), kind: .drop,
                 madeAt: page?.droppedEnteredAt?.timeIntervalSince1970)
+            // Finder may invoke this callback without a current person-input event. A local chat
+            // still needs the path payload to arrive with the drop so it can link the file in place.
+            if model.dropsGoAsLocalPaths { pushDroppedPaths() }
             // WebKit: the drop's event is in dispatch. Chromium: the page host keeps the event from
             // the native drop (`droppedEvent`). A page-window drop has no event and earns no gesture,
             // while its paths remain linkable from the record above.
@@ -147,6 +151,9 @@ extension AgentPaneView {
             let event = page?.chromiumPage != nil ? page?.droppedEvent : NSApp.currentEvent
             guard let event, AgentPanePersonInput.isPerson(event, sources: eventSources) else { return }
             model.transport.gestures.record(click: false)
+            // Push a remote drop with the gesture. Its one-shot tokens let the host put each file
+            // from this Mac without exposing its bytes to the page.
+            if model.remoteChat { pushDroppedPaths() }
         }
         // Read as the paste goes to WebKit: the pasteboard WebKit hands the page. As for a drop, only
         // the person's paste (a posted Cmd-V records nothing).
@@ -196,7 +203,12 @@ extension AgentPaneView {
 
     /// Undoes ``installContextMenu()`` when the pane closes.
     func removeContextMenu() {
-        webView.configuration.userContentController.removeScriptMessageHandler(forName: Self.contextMenuHandler, contentWorld: .page)
+        if let wk = webKitViewIfLoaded {
+            wk.configuration.userContentController.removeScriptMessageHandler(forName: Self.contextMenuHandler, contentWorld: .page)
+            (wk as? AgentPaneWKWebView)?.contextMenuEditor = nil
+            (wk as? AgentPaneWKWebView)?.onFilesDropped = nil
+            (wk as? AgentPaneWKWebView)?.onPaste = nil
+        }
         page?.removeMessageHandler(Self.contextMenuHandler)
         page?.chromiumMenuWait = nil
         page?.contextMenuEditor = nil
@@ -204,9 +216,6 @@ extension AgentPaneView {
         page?.onPaste = nil
         page?.onFilesChosen = nil
         fileChooser?.onChosen = nil
-        (webView as? AgentPaneWKWebView)?.contextMenuEditor = nil
-        (webView as? AgentPaneWKWebView)?.onFilesDropped = nil
-        (webView as? AgentPaneWKWebView)?.onPaste = nil
     }
 
     /// The page's report for the menu about to open (nil: the pointer is not on a message). A
@@ -342,8 +351,9 @@ extension AgentPaneView {
                 self?.runMessageAction("chat.pinChapter", ["rowId": rowId, "sessionId": sessionId])
             },
             page: { [weak self] name, params in self?.runMessageAction(name, params) },
-            pasteTarget: webView,
-            inspectElement: AgentPaneTunables.pointerInspector.value ? {
+            pasteTarget: webKitViewIfLoaded,
+            // Settings > Developer's Point at Element in Menus, off by default (Leo 2026-12-10).
+            inspectElement: AgentPaneTunables.pointerInspector.value && DesignSettings.shared.pointAtElementInMenus ? {
                 NotificationCenter.default.post(name: .cmuxNextInspectUIElement, object: self)
             } : nil,
             inspectWithDevTools: { [weak self] in
@@ -374,5 +384,17 @@ extension AgentPaneView {
         } else {
             runMessageAction("chat.fork", ["throughSeq": String(seq)])
         }
+    }
+}
+
+extension AgentPaneView {
+    /// Gives a native drop's paths to the page immediately. Local chats link them in place; remote
+    /// chats receive one-use put tokens so their host can put each file from this Mac.
+    func pushDroppedPaths() {
+        let local = model.dropsGoAsLocalPaths
+        guard model.remoteChat || local,
+              let payload = model.droppedPaths.pushed(local: local),
+              let script = AgentPaneDroppedPaths.pushScript(payload) else { return }
+        evaluateScript(script)
     }
 }

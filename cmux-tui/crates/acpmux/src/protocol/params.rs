@@ -76,6 +76,9 @@ impl JsonSchema for AcpmuxRequestMeta {
 
 /// [`AcpmuxRequestMeta`]'s keys.
 pub const ACPMUX_REQUEST_META: &[&str] = &[
+    "abi",
+    // The ABI hello's oldest revision (`abi_hello.rs`, `protocol/range.rs`).
+    "abiMin",
     "adopt",
     "agentSessionId",
     "answeredBy",
@@ -85,6 +88,7 @@ pub const ACPMUX_REQUEST_META: &[&str] = &[
     "author",
     "autoPlace",
     "beforePromptId",
+    "build",
     "callerKind",
     "callerProtocol",
     "callerSession",
@@ -92,6 +96,7 @@ pub const ACPMUX_REQUEST_META: &[&str] = &[
     "chunkDeltas",
     "class",
     "cliHost",
+    "cloudRegistryId",
     "compression",
     "context",
     "createKey",
@@ -117,6 +122,8 @@ pub const ACPMUX_REQUEST_META: &[&str] = &[
     "inlineParts",
     "interrupt",
     "localAppToken",
+    // A peer link's own machine name (`caller_stats.rs` `PEER_MACHINE_FIELD`).
+    "machine",
     "mcpServers",
     "messageId",
     "messageSender",
@@ -148,6 +155,7 @@ pub const ACPMUX_REQUEST_META: &[&str] = &[
     "requireFullAccess",
     "resend",
     "restricted",
+    "roles",
     "route",
     "senderHarness",
     "senderHarnessChecked",
@@ -168,6 +176,7 @@ pub const ACPMUX_REQUEST_META: &[&str] = &[
     "topic",
     "via",
     "vmBoundary",
+    "waitForLink",
     "waitStart",
     "workflowAllowedTools",
     "workspaceId",
@@ -219,8 +228,7 @@ keyed! {
     AgentHomeParams: ["sessionId"];
     /// `_acpmux/agent_home_resolve`.
     AgentHomeResolveParams: ["sessionId", "accept", "drop"];
-    /// `_acpmux/prompt_coach`.
-    PromptCoachParams: ["sessionId", "coachId"];
+    PullRequestActionParams: ["sessionId", "url", "headSha", "action"];
     /// `_acpmux/btw`.
     BtwParams: ["sessionId", "question", "model", "inline", "targetHarness"];
     /// `_acpmux/chat/route.set`.
@@ -274,7 +282,10 @@ keyed! {
     /// `_acpmux/peers`.
     PeersParams: [];
     /// `_acpmux/prewarm`.
-    PrewarmParams: ["harness", "cwd", "release", "model", "workspaceId", "credentials", "reserveHome", "wait", "shapes"];
+    PrewarmParams: [
+        "harness", "cwd", "release", "model", "workspaceId", "credentials", "reserveHome", "wait",
+        "shapes", "claudeTeamRoute", "claudeMachineLogin",
+    ];
     /// `_acpmux/process/kill`.
     ProcessKillParams: ["sessionId", "processId", "signal"];
     /// `_acpmux/process/list`.
@@ -343,8 +354,9 @@ keyed! {
     SubsessionLimitsParams: ["sessionId", "maxRunning", "workspaceId"];
     /// `acp.trust.get`.
     TrustGetParams: ["cwd", "sessionId", "peer"];
-    /// `acp.trust.set`.
-    TrustSetParams: ["cwd", "level", "sessionId", "peer"];
+    /// `acp.trust.set`. `homeConfirmed`: the person chose the home folder as the chat's folder
+    /// (`server/remote_guard/home_rule.rs`).
+    TrustSetParams: ["cwd", "level", "sessionId", "peer", "homeConfirmed"];
     /// `_acpmux/warm`.
     WarmParams: ["sessionIds", "limit"];
     /// `_acpmux/watch_take_over`.

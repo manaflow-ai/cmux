@@ -18,6 +18,8 @@
 //! nothing has left the old place yet. From `freeze` on the move runs out (a failure before
 //! `commit` gives the chat back where it was, `cmux link agent move`'s own rule).
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// The chat's place mode, the control's three choices.
@@ -240,6 +242,10 @@ pub struct Flow {
     pub step_started_ms: u64,
     /// Each finished step's wall time.
     pub done: Vec<(Step, u64)>,
+    /// Where each step's time went, as the CLI the step ran said it ([`Event::Phases`]); none for a
+    /// step that ran no CLI, or a flow kept before this field.
+    #[serde(default)]
+    pub phases: Vec<(Step, BTreeMap<String, u64>)>,
     /// A cancel the person asked for, honoured at the next step boundary when the step it was
     /// asked at was past cancelling.
     pub cancel_asked: bool,
@@ -271,6 +277,9 @@ pub enum Event {
     Failed { reason: String, at_ms: u64 },
     /// The person pressed Cancel.
     Cancel { at_ms: u64 },
+    /// Where `step`'s time went (its CLI's answer, `cli::Answer::phases`): kept with the step,
+    /// running or done, and shown in the view's `steps`. A second report for the step replaces it.
+    Phases { step: Step, phases: BTreeMap<String, u64> },
 }
 
 /// What the app does after [`reduce`].
@@ -304,6 +313,7 @@ pub fn reduce(flow: Option<Flow>, event: Event) -> (Option<Flow>, Next) {
                 step: Step::Preflight,
                 step_started_ms: at_ms,
                 done: Vec::new(),
+                phases: Vec::new(),
                 cancel_asked: false,
                 outcome: None,
             }),
@@ -313,6 +323,15 @@ pub fn reduce(flow: Option<Flow>, event: Event) -> (Option<Flow>, Next) {
         (None, _) => (None, Next::Ignore),
         // A second begin while one runs: the running move stays.
         (Some(flow), Event::Begin { .. }) => (Some(flow), Next::Ignore),
+        (Some(mut flow), Event::Phases { step, phases }) => {
+            // A step not reached yet has no time to split.
+            if step > flow.step || phases.is_empty() {
+                return (Some(flow), Next::Ignore);
+            }
+            flow.phases.retain(|(kept, _)| *kept != step);
+            flow.phases.push((step, phases));
+            (Some(flow), Next::Go)
+        }
         (Some(mut flow), Event::Target { to }) => {
             flow.to = to;
             (Some(flow), Next::Go)
@@ -375,6 +394,58 @@ pub fn runs_at(flow: &Flow) -> At {
     }
 }
 
+/// The composer machine chip's move state: decided here from [`Flow`]'s typed [`Step`] and
+/// [`Outcome`] so the webview only turns the key into words.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChipState {
+    SettingUp,
+    Copying,
+    Switching,
+    Capturing,
+    Restoring,
+    Partial,
+    Failed,
+    /// The destination refused the move ([`failure::Cause::refused`]): the chat never left.
+    NotMoved,
+}
+
+/// The chip's move state for `flow`: `None` once the move succeeded or was cancelled (the chip
+/// returns to ready), `Failed`/`Partial` on failure (partial once `Sync` began), and the phase
+/// word while moving.
+pub fn chip_state(flow: &Flow) -> Option<ChipState> {
+    match &flow.outcome {
+        Some(Outcome::Live { .. } | Outcome::Cancelled { .. }) => None,
+        Some(Outcome::Failed { step, reason, .. }) => {
+            Some(if !step.landed() && failure::failure(reason).cause.refused() {
+                ChipState::NotMoved
+            } else if *step >= Step::Sync {
+                ChipState::Partial
+            } else {
+                ChipState::Failed
+            })
+        }
+        None => Some(match flow.direction {
+            Direction::ToLocal => {
+                if flow.step >= Step::Commit {
+                    ChipState::Restoring
+                } else {
+                    ChipState::Capturing
+                }
+            }
+            Direction::ToCloud => {
+                if flow.step < Step::Sync {
+                    ChipState::SettingUp
+                } else if flow.step < Step::Freeze {
+                    ChipState::Copying
+                } else {
+                    ChipState::Switching
+                }
+            }
+        }),
+    }
+}
+
 /// The move as the chat draws it: a labelled, bounded progress state.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -386,6 +457,9 @@ pub struct View {
     pub to: String,
     /// `moving`, `live`, `failed`, `cancelled`.
     pub state: &'static str,
+    /// The composer machine chip's state key while moving or after a failure; absent once settled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chip_state: Option<ChipState>,
     /// The running step (or the one it ended at).
     pub step: Step,
     pub step_index: usize,
@@ -407,7 +481,10 @@ pub struct View {
     pub interrupts_turn: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// Retry is offered (a failure).
+    /// Why a failed move stopped ([`failure::failure`] of its reason).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<failure::Failure>,
+    /// Retry is offered: a failure a second try can get past (never a refusal of the chat's agent).
     pub can_retry: bool,
     /// Each finished step's time, for the report and the probe.
     pub steps: Vec<StepTime>,
@@ -418,6 +495,9 @@ pub struct View {
 pub struct StepTime {
     pub step: Step,
     pub ms: u64,
+    /// Where the step's time went, by name in ms (its CLI's phases and spans), when it ran one that said.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phases: Option<BTreeMap<String, u64>>,
 }
 
 pub fn view(flow: &Flow, now_ms: u64) -> View {
@@ -432,6 +512,9 @@ pub fn view(flow: &Flow, now_ms: u64) -> View {
         _ => flow.step,
     };
     let elapsed_ms = end_ms.saturating_sub(flow.started_ms);
+    let failure = reason.as_deref().map(failure::failure);
+    let can_retry =
+        state == "failed" && failure.as_ref().is_none_or(|failure| failure.cause.retry_helps());
     let carries = carries(&flow.cargo);
     let interrupts_turn = carries.iter().any(|c| c.how == How::Interrupted);
     View {
@@ -441,6 +524,7 @@ pub fn view(flow: &Flow, now_ms: u64) -> View {
         from: flow.from.clone(),
         to: flow.to.clone(),
         state,
+        chip_state: chip_state(flow),
         step,
         step_index: step.index(),
         step_count: Step::ALL.len(),
@@ -454,8 +538,21 @@ pub fn view(flow: &Flow, now_ms: u64) -> View {
         carries,
         interrupts_turn,
         reason,
-        can_retry: state == "failed",
-        steps: flow.done.iter().map(|(step, ms)| StepTime { step: *step, ms: *ms }).collect(),
+        failure,
+        can_retry,
+        steps: flow
+            .done
+            .iter()
+            .map(|(step, ms)| StepTime {
+                step: *step,
+                ms: *ms,
+                phases: flow
+                    .phases
+                    .iter()
+                    .find(|(kept, _)| kept == step)
+                    .map(|(_, split)| split.clone()),
+            })
+            .collect(),
     }
 }
 
@@ -474,6 +571,9 @@ pub enum AutoReason {
     Away,
     /// A turn has run long.
     LongTurn,
+    /// This computer is over its CPU and RAM budget (the host budget's verdict). Shadow only:
+    /// [`verdict::judge`] logs it and nothing moves for it yet (RFD 0072's first stage).
+    Busy,
 }
 
 /// The memory pressure the OS reports.
@@ -486,7 +586,8 @@ pub enum Pressure {
     Critical,
 }
 
-/// This computer's state, as the app reads it.
+/// This computer's state. Memory and battery come from the host budget's verdict
+/// ([`verdict::signals`]); the app reads only sleep, disk and idle time.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Signals {
@@ -754,6 +855,9 @@ pub fn own_machine(session: &str, before: Option<&str>, machines: &[Machine]) ->
         None => OwnMachine::Create,
     }
 }
+
+pub mod failure;
+pub mod verdict;
 
 #[cfg(test)]
 mod tests;

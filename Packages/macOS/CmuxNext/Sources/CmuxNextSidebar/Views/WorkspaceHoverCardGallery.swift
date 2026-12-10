@@ -167,10 +167,10 @@ public struct WorkspaceHoverCardGallery {
     }
 
     /// Leo 2026-11-02: "YOU SHOULD BE ABLE TO CLOSE THESE TABS FROM THE HOVER PREVIEW" / "PLUS THE PLACEMENT LOOKS
-    /// LIKE SHIT". A working lane chat with its subagents and commands: its short session name, the spinner after
+    /// BAD". A working lane chat with its subagents and commands: its short session name, the spinner after
     /// the title, a meta line with no "Working"; once at rest and once with its row hovered, showing the ✕.
     @MainActor static func closeAndSpinnerCards(now: Date) -> [(name: String, view: NSView)] {
-        var chat = SidebarTab(id: TabID("lane"), title: "lane-vm-11/nightly-rollback", kind: .agentChat, brand: "codex",
+        var chat = SidebarTab(id: TabID("lane"), title: "work-vm-11/nightly-rollback", kind: .agentChat, brand: "codex",
                               folder: "~/Projects/cmux", state: .working, lastActivity: now.addingTimeInterval(-120))
         chat.model = "gpt-6.1-sol"
         chat.subagentsRunning = 2

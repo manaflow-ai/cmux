@@ -1,3 +1,4 @@
+import CmuxEgress
 import Foundation
 import Network
 import CmuxNextCompat
@@ -84,6 +85,9 @@ struct AgentPaneSafeFetchRebindingTests {
         // `127.1` is a name to the fetch (not a canonical literal) and the stub answers it; a
         // transport that connected by name would hand it to the system resolver, which turns it
         // into 127.0.0.1, the private listener.
+        // The egress gate (#54026) judges the name before DNS and refuses an unlisted one; this test is
+        // about what comes after it, so the name is let through as a host the person named.
+        CmuxEgress.allowNamed("127.1")
         let result = await fetch.fetch(try #require(URL(string: "https://127.1:\(port)/a.png")))
 
         #expect((try? result.get()) == nil)

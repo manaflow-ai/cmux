@@ -152,7 +152,7 @@ public final class WebUpdater {
     public init(store: WebUpdateStore, app: App, keys: WebUpdateKeys = .bundled, base: URL = WebUpdater.defaultBase,
                 interval: Duration = .seconds(60), backgroundInterval: Duration = WebUpdater.defaultBackgroundInterval,
                 clock: any Clock<Duration> = ContinuousClock(),
-                fetch: @escaping Fetch = { try await CmuxEgress.shared(site: "CmuxNextUpdater.WebUpdater").data(for: $0) },
+                fetch: Fetch? = nil,
                 download: @escaping Download = WebUpdater.downloadToFile) {
         self.store = store
         self.app = app
@@ -160,7 +160,7 @@ public final class WebUpdater {
         self.base = base
         self.interval = interval
         self.backgroundInterval = backgroundInterval
-        self.fetch = fetch
+        self.fetch = fetch ?? { try await CmuxEgress.shared(site: "CmuxNextUpdater.WebUpdater").data(for: $0) } // made here, never as a default-argument closure (#76652, `BrowserHostProvider.init`)
         self.download = download
         nextCheck = DemandTimer(owner: "web-updates.check", clock: clock)
     }
@@ -176,11 +176,13 @@ public final class WebUpdater {
             let (tree, state) = await Self.launchCheck(store: store, app: app, channel: channel)
             self?.state = state
             self?.launchVersion = tree == nil ? nil : state.active
-            if tree == nil {
-                // Every page's first request waits for this answer, not for the removal: after an
-                // app update that shipped newer web it is the kept trees, about 900 files each.
-                // task-owner: the launch prune, kept so checks and channel changes await it
-                self?.launchPrune = Task { await Self.prune(store, keeping: state.keptKeys) }
+            // Every page's first request waits for this answer, not for the removal: after an
+            // app update that shipped newer web it is the kept trees, about 900 files each.
+            // Served or not, every `staging-*` folder is a leftover of a fetch or unpack a quit cut
+            // short (a cas/1 chunk store can be most of a pack): no check runs before this prune.
+            // task-owner: the launch prune, kept so checks and channel changes await it
+            self?.launchPrune = Task {
+                if tree == nil { await Self.prune(store, keeping: state.keptKeys) } else { await Self.removeLeftoverStaging(store) }
             }
             return tree
         }
@@ -325,7 +327,7 @@ public final class WebUpdater {
                     await Self.removeStaging([file])
                     // An archive that does not match its signed pointer stays wrong: not again until
                     // the pointer changes.
-                    if let refusal = error as? WebUpdateRefusal, Self.isLasting(refusal), self.channel == channel { etag = tag }
+                    if Self.isLasting(error), self.channel == channel { etag = tag }
                     throw error
                 }
                 let casMiss: String? = if case .miss(let why) = cas { why } else { nil }
@@ -359,8 +361,7 @@ public final class WebUpdater {
             }.value
         } catch let refusal as WebUpdateRefusal {
             lastRefusal = refusal
-            phase = refusal == .notNewer || refusal == .refusedBySwitchFile || Self.isAppTooOld(refusal)
-                ? .idle : .failed(String(describing: refusal))
+            phase = Self.keepsServing(refusal) ? .idle : .failed(String(describing: refusal))
         } catch {
             phase = .failed(error.localizedDescription)
         }
@@ -386,12 +387,20 @@ public final class WebUpdater {
         if http?.statusCode == 404 { return nil }
         guard http?.statusCode == 200 else { throw WebUpdateRefusal.transfer("pointer status \(http?.statusCode ?? 0)") }
         let tag = http?.value(forHTTPHeaderField: "ETag")
-        do {
-            return (try WebUpdatePointer.verified(data, keys: keys, channel: channel.rawValue), tag)
-        } catch {
-            if self.channel == channel { etag = tag }
-            throw error
-        }
+        // Never cache an ETag from a refused/unverified response: an attacker could pre-poison
+        // the ETag with a future legitimate ETag and freeze updates via 304 Not Modified.
+        let pointer = try await Self.verifyPointerOffMain(data, keys: keys, channel: channel.rawValue)
+        return (pointer, tag)
+    }
+
+    /// Runs ML-DSA-87 verification, ratchet disk sync, and `gethostuuid` off `@MainActor`.
+    @concurrent
+    private nonisolated static func verifyPointerOffMain(
+        _ data: Data,
+        keys: WebUpdateKeys,
+        channel: String
+    ) async throws(WebUpdateRefusal) -> WebUpdatePointer {
+        try WebUpdatePointer.verified(data, keys: keys, channel: channel)
     }
 
     /// Throws unless `pointer` suits this app and is newer than what it serves.
@@ -452,6 +461,10 @@ public final class WebUpdater {
 
     @concurrent nonisolated static func prune(_ store: WebUpdateStore, keeping keys: Set<String>) async {
         store.prune(keeping: keys)
+    }
+
+    @concurrent nonisolated static func removeLeftoverStaging(_ store: WebUpdateStore) async {
+        store.removeLeftoverStaging()
     }
 
     /// One `cas/1` fetch: the pointer's manifest and pack under `base`, the trees already on disk
@@ -566,6 +579,15 @@ public final class WebUpdater {
     static func isAppTooOld(_ refusal: WebUpdateRefusal) -> Bool {
         if case .abiMismatch = refusal { return true }
         return false
+    }
+
+    /// A refusal after which the app keeps serving what it has with nothing wrong: nothing newer,
+    /// the switch file, an app too old for the update, a staged rollout not at this Mac yet.
+    static func keepsServing(_ refusal: WebUpdateRefusal) -> Bool {
+        switch refusal {
+        case .notNewer, .refusedBySwitchFile, .staged: true
+        default: isAppTooOld(refusal)
+        }
     }
 
     /// Downloads to a temporary file the caller removes.

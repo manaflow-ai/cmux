@@ -10,12 +10,10 @@ export type ContactLayout = "balanced" | "compact" | "roomy";
 
 export function ChiefContactSheet({
   service,
-  mascot,
   onClose,
   layout = "balanced",
 }: {
   service: ChiefContactClient;
-  mascot: string;
   onClose(): void;
   layout?: ContactLayout;
 }) {
@@ -105,7 +103,7 @@ export function ChiefContactSheet({
       open
       onOpenChange={(open) => !open && onClose()}
       label={t("settingsPage.chiefContact.title")}
-      className="chief-contact-sheet"
+      className="chief-contact-sheet ui-glass"
       initialFocus={false}
     >
       <section className="chief-contact-content" data-layout={layout}>
@@ -117,7 +115,6 @@ export function ChiefContactSheet({
         >
           <Icon name="xmark" />
         </button>
-        <img className="chief-contact-mascot" src={mascot} alt="" />
         <h2>{t("settingsPage.chiefContact.title")}</h2>
         <fieldset className="chief-contact-channels">
           <legend className="visually-hidden">{t("settingsPage.chiefContact.title")}</legend>

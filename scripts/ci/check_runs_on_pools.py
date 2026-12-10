@@ -31,10 +31,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT / "tests") not in sys.path:
     sys.path.append(str(ROOT / "tests"))
+if str(Path(__file__).resolve().parent) not in sys.path:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 
 LINUX_LABEL = re.compile(r"^(?:blacksmith-[\w.-]*ubuntu[\w.-]*|ubuntu-[\w.-]+)$")
 STRING = re.compile(r"'(?:[^']|'')*'")
-EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.S)
+EXPRESSION = gh_expressions.EXPRESSION
 FORK_ONLY = re.compile(
     r"repository_owner\s*!=\s*'manaflow-ai'"
     r"|github\.repository\s*!=\s*'manaflow-ai/cmux'"
@@ -45,7 +48,7 @@ FORK_ONLY = re.compile(
 
 # (workflow file name, job id) -> why the job keeps a literal Linux label. Keep it small. GitHub-hosted labels
 # are never an exception: they start nothing in manaflow-ai (check_no_hosted_runs_on.py; Leo, 2026-11-21: "the ci
-# must flow"), so the nightly's secret-holding Linux jobs take the one-job cmux-gcp-nightly-jit-x64 label.
+# must flow"), so the nightly's secret-holding Linux jobs take the one-job cmux-need-secret-nightly label.
 EXCEPTIONS: dict[tuple[str, str], str] = {
     # .github/language-boundaries.toml: a PR that changes this workflow fails the check unless Leo labels it (the boundaries
     # are his call), so its fallback label moves only in a PR he approves.
@@ -57,6 +60,12 @@ EXCEPTIONS: dict[tuple[str, str], str] = {
 # ephemeral vendor label, a provenance job on GitHub-hosted Ubuntu. MARK names which comment admits which kind.
 EPHEMERAL_MARK = re.compile(r"#.*\b(?:ephemeral-required|owned-pool-unfit|frozen-label):")
 HOSTED_MARK = re.compile(r"#.*\bgithub-hosted-required:")
+# `# ephemeral-required: why` alone (not owned-pool-unfit / frozen-label) admits a GitHub-hosted one-job label: #68244
+# retired the Blacksmith one-job labels, and #69303 put root / fresh-host jobs on hosted macos-15 / macos-26 /
+# ubuntu-24.04 (.github/live-runner-labels.txt). The one mark every hosted-label guard reads
+# (check_no_hosted_runs_on.py, tests/test_ci_no_github_hosted_macos.py ONE_JOB_MAC).
+ONE_JOB_MARK = re.compile(r"\s#\s+ephemeral-required:\s*\S")
+HOSTED_ONE_JOB = re.compile(r"^(?:ubuntu|macos)-[\w.-]+$")
 JOB_HEADER = re.compile(r"^  ([A-Za-z_][\w-]*):\s*(?:#.*)?$")
 RUNS_ON_LINE = re.compile(r"^    runs-on:")
 
@@ -201,11 +210,13 @@ def hits(files: list[Path]) -> list[tuple[str, str, list[str]]]:
         doc = yaml.load(text, Loader=yaml.BaseLoader) or {}
         jobs = doc.get("jobs") if isinstance(doc, dict) else None
         marked = marked_jobs(text, EPHEMERAL_MARK) | marked_jobs(text, HOSTED_MARK)
+        one_job = marked_jobs(text, ONE_JOB_MARK)
         for job_id, job in (jobs or {}).items():
             if not isinstance(job, dict) or (path.name, job_id) in EXCEPTIONS:
                 continue
             labels = [label for label in job_hits(job)
-                      if not (job_id in marked and (label.startswith("blacksmith-") or job_id in marked_jobs(text, HOSTED_MARK)))]
+                      if not (job_id in marked and (label.startswith("blacksmith-") or job_id in marked_jobs(text, HOSTED_MARK)))
+                      and not (job_id in one_job and HOSTED_ONE_JOB.match(label))]
             if labels:
                 found.append((path.name, job_id, labels))
     return found

@@ -1,9 +1,11 @@
 import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Spinner } from "../../../agent-session/acpmux/conversation/icons";
 import { Button } from "../../../ui/Button";
+import { useConnectionQuiet } from "../../../ui/lasting";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator } from "../../../ui/Menu";
 import { useSettingsState, useStore } from "../context";
 import { Switch } from "../editors/ToggleEditor";
+import { Tooltip } from "../../../ui/Tooltip";
 import { DeviceSignInCard } from "../../shared/signIn/DeviceSignInCard";
 import { parseAccountRow } from "../../shared/signIn/accountSignIn";
 import { useSettingsSignIn } from "./useSettingsSignIn";
@@ -100,13 +102,6 @@ export function ModelConnectionRow({
           : !connection.signedIn && !endpoint
             ? t(otherBuild ? "settingsWindow.models.keychainOtherBuild" : "settingsWindow.models.status.signInNeeded")
             : undefined));
-  const kind = t(
-    endpoint
-      ? "settingsWindow.models.kind.custom"
-      : apiKey
-        ? "settingsWindow.models.key.field"
-        : "settingsWindow.models.kind.subscription",
-  );
   const provider = apiKey ? providerById(connection.provider) : undefined;
   const edit =
     (apiKey && connection.canReplaceKey && !!connection.credentialInstance && provider?.kind === "api-key") ||
@@ -188,8 +183,8 @@ export function ModelConnectionRow({
         mark={endpoint ? ENDPOINT_MARK : { agent: markOf(connection) }}
         label={label}
         nameId={nameId}
-        detail={legacyClaude ? undefined : kind}
-        account={builtin ? (connection.email ?? undefined) : undefined}
+        // No kind line under the name ("Subscription"): the mark and name say what it is (RFD 0129).
+        account={builtin || nativeLogin ? (connection.email ?? undefined) : undefined}
         status={status}
         warning={warning}
         loading={connecting || checking}
@@ -347,6 +342,22 @@ export function ModelConnectionRow({
                   {t("settingsWindow.models.claude.signOut")}
                 </MenuItem>
               )}
+              {cloud &&
+                (connection.id === "antigravity-cloud-login" || connection.id === "gemini-cloud-login") &&
+                connection.signedIn && (
+                  <MenuItem
+                    data-value="signOutGoogleLogin"
+                    onSelect={() =>
+                      void run({
+                        action: "signOutGoogleLogin",
+                        agent: connection.id === "antigravity-cloud-login" ? "antigravity" : "gemini",
+                      })
+                    }
+                  >
+                    <Icon name="link.slash" />
+                    {t("settingsWindow.models.claude.signOut")}
+                  </MenuItem>
+                )}
               {disconnect && (
                 <>
                   <MenuSeparator />
@@ -412,8 +423,14 @@ export function ModelRow({
   checking?: boolean;
   children?: ReactNode;
 }) {
+  // "Connecting…" waits the shared connection bound: a connect that lands under it shows the spinner alone.
+  const connectingSaid = useConnectionQuiet(!!loading && !checking);
   const iconLabel = loading
-    ? t(checking ? "settingsWindow.models.status.checking" : "settingsWindow.models.status.connecting")
+    ? checking
+      ? t("settingsWindow.models.status.checking")
+      : connectingSaid
+        ? t("settingsWindow.models.status.connecting")
+        : undefined
     : warning;
   return (
     <div className="row-main">
@@ -422,8 +439,17 @@ export function ModelRow({
         <div className="row-title models-connection-name" id={nameId}>
           {label}
         </div>
-        {detail && <div className="row-help models-row-detail">{detail}</div>}
-        {account && <div className="row-help models-account-email">{account}</div>}
+        {(detail || account) && (
+          <div className="row-help models-row-meta">
+            {detail && <span className="models-row-detail">{detail}</span>}
+            {detail && account && (
+              <span className="models-row-sep" aria-hidden="true">
+                ·
+              </span>
+            )}
+            {account && <span className="models-account-email">{account}</span>}
+          </div>
+        )}
         {status && (
           <div className="row-help models-row-status" data-warning={warning ? "" : undefined}>
             {status}
@@ -431,15 +457,16 @@ export function ModelRow({
         )}
       </div>
       <div className="row-control">
-        <span
-          className="models-status-slot"
-          data-warning={!loading && warning ? "" : undefined}
-          role={iconLabel ? "img" : undefined}
-          aria-label={iconLabel}
-          title={iconLabel}
-        >
-          {loading ? <Spinner size={16} loading /> : warning ? <Icon name="warning" /> : null}
-        </span>
+        <Tooltip label={iconLabel} disabled={!iconLabel}>
+          <span
+            className="models-status-slot"
+            data-warning={!loading && warning ? "" : undefined}
+            role={iconLabel ? "img" : undefined}
+            aria-label={iconLabel}
+          >
+            {loading ? <Spinner size={16} loading /> : warning ? <Icon name="warning" /> : null}
+          </span>
+        </Tooltip>
         {children}
       </div>
     </div>

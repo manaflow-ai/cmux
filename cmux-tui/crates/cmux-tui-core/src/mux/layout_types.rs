@@ -105,6 +105,7 @@ impl std::error::Error for LayoutUndoError {}
 pub enum ViewportWidthError {
     OutOfRange { width: f32 },
     PaneNotResizable { pane: PaneId },
+    StaleLayoutRevision { expected: u64, current: u64 },
 }
 
 impl ViewportWidthError {
@@ -115,6 +116,7 @@ impl ViewportWidthError {
         match self {
             Self::OutOfRange { .. } => Self::OUT_OF_RANGE_CODE,
             Self::PaneNotResizable { .. } => Self::COLUMN_MISSING_CODE,
+            Self::StaleLayoutRevision { .. } => crate::STALE_LAYOUT_REVISION_CODE,
         }
     }
 }
@@ -127,6 +129,9 @@ impl fmt::Display for ViewportWidthError {
             }
             Self::PaneNotResizable { pane } => {
                 write!(formatter, "pane {pane} has no resizable viewport column")
+            }
+            Self::StaleLayoutRevision { expected, current } => {
+                write!(formatter, "stale layout revision: expected {expected}, current {current}")
             }
         }
     }

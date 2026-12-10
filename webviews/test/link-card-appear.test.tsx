@@ -177,7 +177,7 @@ test("while the host reads, placeholder rows hold the card at its full size; the
     expect(card.querySelector("[data-placeholder]")).toBeNull();
     expect(card.querySelector(".acpmux-pr-card__who:not([data-placeholder])")).toBe(who);
     expect(card.querySelector(".acpmux-pr-card__who")?.textContent).toContain("teamleaderleo");
-    expect(card.querySelector(".acpmux-pr-card__branches")?.textContent).toContain("feat-cmux-next");
+    expect(card.querySelector(".acpmux-pr-card__branches")?.textContent).toContain("lane/wg-dial-handshake-retry");
   } finally {
     await opened.done();
   }

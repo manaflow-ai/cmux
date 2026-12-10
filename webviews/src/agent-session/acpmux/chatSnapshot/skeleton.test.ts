@@ -2,10 +2,12 @@
 // live prompt (Leo, 2026-11-22: "a composer that's TECHNICALLY not wholly interactive as in it'd send data but
 // you can click around on it and type in it, that's enough").
 import { expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
 import { JSDOM } from "jsdom";
 import { COMPOSER_READY_EVENT } from "../composerFocus";
 import { handOverSkeleton } from "./live";
-import { SNAPSHOT_SKELETON_ATTRIBUTE } from "./shared";
+import { SNAPSHOT_SKELETON_ATTRIBUTE, SNAPSHOT_TYPED_ATTRIBUTE } from "./shared";
 import { copyPrompt, drawSkeleton, skeletonField } from "./skeleton";
 
 const PROMPT = (inner: string, cls = "acpmux-composer-prompt") =>
@@ -56,6 +58,18 @@ test("an empty prompt in the copy gets a field that takes focus and holds Enter"
   expect(line.defaultPrevented).toBe(false);
 });
 
+// The copy's composer box is a picture of the page: it never grows. The field over its prompt grew down from
+// the prompt's line as the typed text wrapped (up to a third of the window), and its second line drew under
+// the box, over the footer's controls, until the live composer came (seconds in a busy app). It keeps the
+// prompt's size and scrolls inside it, as the live prompt does at its cap.
+test("the field keeps the copy's prompt size as its text wraps", () => {
+  const { doc, copy } = page(PROMPT(EDITABLE));
+  const field = drawSkeleton(doc, copy, copyPrompt(copy)!)!;
+  expect(field.style.height).toBe("48px");
+  expect(field.style.maxHeight).toBe("48px");
+  expect(field.style.overflow).toBe("auto");
+});
+
 test("typing hides the copy's placeholder", () => {
   const { doc, copy } = page(PROMPT(EDITABLE));
   const field = drawSkeleton(doc, copy, copyPrompt(copy)!)!;
@@ -93,13 +107,12 @@ test("the field waits over the live prompt until its editor is up, then hands ov
   field.textContent = "hello";
   handOverSkeleton(doc);
   expect(skeletonField(doc)).toBe(field);
-  const livePlaceholder = doc.querySelector<HTMLElement>("#root .acpmux-md-placeholder")!;
-  expect(livePlaceholder.style.visibility).toBe("hidden");
+  expect(doc.documentElement.hasAttribute(SNAPSHOT_TYPED_ATTRIBUTE)).toBe(true);
   // The editor comes up.
   doc.querySelector("#root .acpmux-md-root")!.innerHTML = EDITABLE;
   win.dispatchEvent(new win.Event(COMPOSER_READY_EVENT));
   expect(skeletonField(doc)).toBeNull();
-  expect(livePlaceholder.style.visibility).toBe("");
+  expect(doc.documentElement.hasAttribute(SNAPSHOT_TYPED_ATTRIBUTE)).toBe(false);
   expect(typed).toEqual(["hello"]);
 });
 
@@ -125,4 +138,127 @@ test("an empty, unfocused field goes without taking focus", () => {
   expect(skeletonField(doc)).toBeNull();
   expect(typed).toEqual([]);
   expect(doc.activeElement?.id).toBe("other");
+});
+
+// https://github.com/manaflow-ai/cmux/issues/66496: in a Cloud chat the live editor comes seconds after the
+// copy goes. The field, empty at the handover, then took the person's typing over the live placeholder, and
+// both drew at once (the placeholder's words through the typed ones). The live placeholder hides with each
+// word typed while the field waits, through the page's own stylesheet rule, and shows again when it empties.
+test("typing while the field waits over the live prompt hides the live placeholder under it", () => {
+  const { win, doc, copy, typed } = page(PROMPT(EDITABLE), PROMPT(""));
+  const sheet = doc.createElement("style");
+  sheet.textContent = fs.readFileSync(path.resolve(import.meta.dir, "../markdownField.css"), "utf8");
+  doc.head.appendChild(sheet);
+  const field = drawSkeleton(doc, copy, copyPrompt(copy)!)!;
+  handOverSkeleton(doc);
+  expect(skeletonField(doc)).toBe(field);
+  const livePlaceholder = () => doc.querySelector<HTMLElement>("#root .acpmux-md-placeholder")!;
+  const shown = () => win.getComputedStyle(livePlaceholder()).visibility;
+  expect(shown()).toBe("visible");
+  field.textContent = "hello";
+  field.dispatchEvent(new win.Event("input"));
+  expect(shown()).toBe("hidden");
+  // The live composer drawn again (a remount) is hidden as well: nothing is held on the old element.
+  doc.getElementById("root")!.innerHTML = PROMPT("");
+  expect(shown()).toBe("hidden");
+  field.textContent = "";
+  field.dispatchEvent(new win.Event("input"));
+  expect(shown()).toBe("visible");
+  field.textContent = "hello";
+  field.dispatchEvent(new win.Event("input"));
+  doc.querySelector("#root .acpmux-md-root")!.innerHTML = EDITABLE;
+  win.dispatchEvent(new win.Event(COMPOSER_READY_EVENT));
+  expect(skeletonField(doc)).toBeNull();
+  expect(shown()).toBe("visible");
+  expect(typed).toEqual(["hello"]);
+});
+
+test("handOverSkeleton defers handover while IME composition is active until compositionend", async () => {
+  const { win, doc, copy, typed } = page(PROMPT(EDITABLE), PROMPT(EDITABLE));
+  const field = drawSkeleton(doc, copy, copyPrompt(copy)!)!;
+  field.dispatchEvent(new win.Event("compositionstart"));
+  field.textContent = "nihon";
+  field.dispatchEvent(new win.Event("compositionupdate"));
+  handOverSkeleton(doc);
+  // Skeleton field must stay mounted while IME is composing.
+  expect(skeletonField(doc)).toBe(field);
+  expect(typed).toEqual([]);
+  // Commit IME text.
+  field.textContent = "日本";
+  field.dispatchEvent(new win.Event("compositionend"));
+  await Promise.resolve();
+  expect(skeletonField(doc)).toBeNull();
+  expect(typed).toEqual(["日本"]);
+});
+
+test("handOverSkeleton preserves exact caret and selection direction into MarkdownField and plain editable", () => {
+  const { win, doc, copy } = page(PROMPT(EDITABLE), PROMPT(EDITABLE));
+  const field = drawSkeleton(doc, copy, copyPrompt(copy)!)!;
+  field.textContent = "abcdef";
+  const textNode = field.firstChild!;
+  const sel = doc.getSelection()!;
+  // Backward selection from offset 5 to offset 2.
+  if (typeof sel.setBaseAndExtent === "function") {
+    sel.setBaseAndExtent(textNode, 5, textNode, 2);
+  } else {
+    const range = doc.createRange();
+    range.setStart(textNode, 2);
+    range.setEnd(textNode, 5);
+    sel.removeAllRanges();
+    sel.addRange(range);
+  }
+
+  const writeCalls: Array<{ value: string; start: number; end: number; direction?: string }> = [];
+  const liveField = doc.querySelector<HTMLElement>("#root .acpmux-md-field")!;
+  Object.defineProperty(liveField, "acpmuxMarkdownField", {
+    value: {
+      writeText(value: string, start: number, end: number, direction?: string) {
+        writeCalls.push({ value, start, end, direction });
+      },
+    },
+    configurable: true,
+  });
+
+  handOverSkeleton(doc);
+  expect(skeletonField(doc)).toBeNull();
+  expect(writeCalls.length).toBe(1);
+  expect(writeCalls[0]!.value).toBe("abcdef");
+  expect(writeCalls[0]!.start).toBe(2);
+  expect(writeCalls[0]!.end).toBe(5);
+  if (typeof sel.setBaseAndExtent === "function") {
+    expect(writeCalls[0]!.direction).toBe("backward");
+  }
+  expect(win.document.activeElement).toBe(doc.querySelector("#root [contenteditable='true']"));
+});
+
+test("handOverSkeleton preserves multiline <br> caret offsets into MarkdownField", () => {
+  const { win, doc, copy } = page(PROMPT(EDITABLE), PROMPT(EDITABLE));
+  const field = drawSkeleton(doc, copy, copyPrompt(copy)!)!;
+  field.innerHTML = "line1<br>line2";
+  field.focus();
+
+  const secondLineText = field.lastChild as Text;
+  const sel = doc.getSelection()!;
+  const range = doc.createRange();
+  range.setStart(secondLineText, 3);
+  range.setEnd(secondLineText, 3);
+  sel.removeAllRanges();
+  sel.addRange(range);
+
+  const writes: Array<{ value: string; start: number; end: number; direction?: string }> = [];
+  const liveField = doc.querySelector<HTMLElement>("#root .acpmux-md-field")!;
+  Object.defineProperty(liveField, "acpmuxMarkdownField", {
+    value: {
+      writeText(value: string, start: number, end: number, direction?: string) {
+        writes.push({ value, start, end, direction });
+      },
+    },
+    configurable: true,
+  });
+
+  handOverSkeleton(doc);
+
+  // "line1\nlin|e2" -> offset 5 + 1 ('\n') + 3 = 9.
+  expect(writes).toEqual([{ value: "line1\nline2", start: 9, end: 9, direction: "none" }]);
+  expect(win.document.activeElement).toBe(doc.querySelector("#root [contenteditable='true']"));
 });

@@ -57,7 +57,7 @@ lipo -info "$screen_rules" | grep -q arm64 || { echo "error: $screen_rules has n
 bin_dir="$(cd "$package" && swift build -c release --arch arm64 --show-bin-path)"
 CMUX_SWIFT_BIN_PATH="$bin_dir" "$SCRIPT_DIR/compile-string-catalogs.sh"
 
-source_tree="$(cd "$repo_root" && { find Packages/macOS/CmuxRemote Packages/Shared/CmuxAgentCursor Packages/Shared/CmuxDeviceHub \
+source_tree="$(cd "$repo_root" && { find Packages/macOS/CmuxRemote Packages/Shared/CmuxAgentCursor Packages/Shared/CmuxAgentCursorKit Packages/Shared/CmuxDeviceHub \
   Packages/Shared/CmuxVNCWebRTC Packages/Shared/CmuxVNC Resources/CmuxRemote.icon cmux-tui/crates/cmux-computer-use \
   cmux-tui/crates/cmux-computer-use-ffi cmux-tui/crates/cmux-rd-screen cmux-tui/crates/cmux-rd-screen-ffi -type f -not -path '*/.build/*' -not -path '*/.swiftpm/*'; } |
   LC_ALL=C sort | while IFS= read -r f; do printf '%s\n' "$f"; shasum -a 256 "$f" | awk '{print $1}'; done | shasum -a 256 | awk '{print $1}')"

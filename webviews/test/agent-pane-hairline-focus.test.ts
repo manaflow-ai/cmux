@@ -1,5 +1,5 @@
-// Focus in the agent pane and on New Tab is a hairline, never a ring (Leo 2026-10-21: "I HATE THE
-// APPEARANCE OF THIS FOCUS RING, THE STYLE IS SHIT"; a thick light or blue ring on the composer, a
+// Focus in the agent pane and on New Tab is a hairline, never a ring (Leo 2026-10-21: "I hate the
+// appearance of this focus ring, the style is bad"; a thick light or blue ring on the composer, a
 // white rounded ring round the queued prompt being edited, and a blue ring that kept appearing).
 //
 // - The composer box and the New Tab box: at rest one device pixel in the composer edge (22% text);

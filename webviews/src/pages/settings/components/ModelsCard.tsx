@@ -17,10 +17,12 @@ import { revealRow } from "../keyboard";
 import { CLOUD_MODELS_ADD_FOCUS, CLOUD_MODELS_FOCUS, MODELS_ADD_FOCUS, type SettingsSearch } from "../router";
 import { t } from "../strings";
 import { GroupHeader } from "./GroupHeader";
+import { IncludedModelsSection } from "./IncludedModelsSection";
+import { EmptyCallout } from "./EmptyCallout";
 import { ModelConnectionDialog } from "./ModelConnectionDialog";
 import { ModelConnectionRow, ModelRow, type RowAction } from "./ModelConnectionRow";
 import { ModelProviderPicker } from "./ModelProviderPicker";
-import { MembersSection, OrganizationSection, sharedModelKeyName } from "./ModelsTeamSections";
+import { MembersSection } from "./ModelsTeamSections";
 import { SettingsErrorRow } from "./SettingsErrorRow";
 import {
   isCloudSubscription,
@@ -80,13 +82,13 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const connections = models?.personal.connections ?? [];
   const cloudRows = connections.filter(
     (c) =>
-      c.kind !== "endpoint" &&
-      c.provider !== "openrouter" &&
-      !isLocalOnlyPlan(c) &&
-      (isCloudSubscription(c) || (c.canServeCloud ?? c.servesCloud)),
+      c.kind !== "native-login" &&
+      (isCloudSubscription(c) ||
+        (c.canServeCloud ?? c.servesCloud) ||
+        c.kind === "endpoint" ||
+        c.provider === "openrouter"),
   );
   const routeRows = cloud ? cloudRows : connections.filter((c) => c.kind !== "native-login");
-  const cloudTeamKeys = cloud && models?.organization.team ? models.organization.keys.filter((key) => key.set) : [];
   const cloudClaude = models?.cloudClaudeLogin;
   const namedVisit = machineName ? request : null;
   const explicitVisit = machine ? request : null;
@@ -117,8 +119,30 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
           defaultFor: [],
         }
       : undefined;
+  const nativeGoogleRows: ModelConnection[] = cloud
+    ? (
+        [
+          ["antigravity", "Antigravity", models?.cloudAntigravityLogin],
+          ["gemini", "Gemini", models?.cloudGeminiLogin],
+        ] as const
+      )
+        .filter(([, , login]) => login?.phase === "connected" && !!login.machine)
+        .map(([agent, label]) => ({
+          id: `${agent}-cloud-login`,
+          kind: "subscription",
+          provider: "google",
+          families: [agent],
+          label,
+          signedIn: true,
+          servesCloud: true,
+          enabled: true,
+          email: null,
+          plan: null,
+          defaultFor: [],
+        }))
+    : [];
   const displayed = cloud
-    ? [...(nativeCloud ? [nativeCloud] : []), ...routeRows]
+    ? [...(nativeCloud ? [nativeCloud] : []), ...nativeGoogleRows, ...routeRows]
     : [...routeRows, ...connections.filter((c) => c.kind === "native-login")];
   const claudeAvailable = models?.claudeCodeAvailable;
   const cloudClaudeMachine = cloud && !namedVisit && claudeLogin?.machineName;
@@ -154,6 +178,12 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     explicitVisit,
     store,
   ]);
+  useEffect(() => {
+    if (available && cloud) {
+      void store.runModels({ action: "checkGoogleLogin", agent: "antigravity" });
+      void store.runModels({ action: "checkGoogleLogin", agent: "gemini" });
+    }
+  }, [available, cloud, store]);
   const now = Date.now();
   const cloudRunnerStatus = (connection: ModelConnection): "updating" | "offline" | "notReady" | undefined => {
     const runner = connection.launchHarness;
@@ -324,12 +354,21 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
       void rowRun({ action: "cancelClaudeToken" });
     } else if ((setup?.id === "claude" || setup?.id === "claude-login") && visitLogin && (busy || claudePending)) {
       void rowRun({ action: "cancelClaudeLogin", cloud, ...claudeScope });
+    } else if (cloud && (setup?.id === "antigravity" || setup?.id === "gemini")) {
+      const login = setup.id === "antigravity" ? models?.cloudAntigravityLogin : models?.cloudGeminiLogin;
+      if (login && ["preparing", "approving", "code"].includes(login.phase)) {
+        void rowRun({ action: "cancelGoogleLogin", agent: setup.id });
+      }
     }
   };
   const rowRun: Run = (gesture) => {
     setFormError(false);
     if (gesture.action === "signOutClaude" && cloud && claudeLogin?.machine) {
       return run({ ...gesture, machine: claudeLogin.machine });
+    }
+    if (gesture.action === "signOutGoogleLogin" && cloud) {
+      const login = gesture.agent === "antigravity" ? models?.cloudAntigravityLogin : models?.cloudGeminiLogin;
+      if (login?.machine) return run({ ...gesture, machine: login.machine });
     }
     return run(gesture);
   };
@@ -405,9 +444,13 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
               />
             </div>
           )}
-          {available && cloud && !unsupported && displayed.length === 0 && cloudTeamKeys.length === 0 && (
-            <div className="row">
-              <p className="row-help">{t("settingsWindow.cloud.models.empty")}</p>
+          {available && cloud && !unsupported && displayed.length === 0 && (
+            <div className="row row-callout">
+              <EmptyCallout
+                icon="models"
+                body={t("settingsWindow.cloud.models.empty")}
+                hint="Connect a provider below to run Cloud chats."
+              />
             </div>
           )}
           {available &&
@@ -455,16 +498,6 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
                 />
               );
             })}
-          {available &&
-            cloudTeamKeys.map(({ agent }) => (
-              <div className="row accounts-row" key={agent}>
-                <ModelRow
-                  mark={{ agent }}
-                  label={sharedModelKeyName(agent)}
-                  detail={t("settingsWindow.models.org.keySet")}
-                />
-              </div>
-            ))}
           {available && (
             <ModelProviderPicker
               cloud={cloud}
@@ -507,9 +540,12 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
         returnFocus={returnFocus}
         onClose={close}
         onDismiss={dismiss}
+        onPickProvider={(id) => pick({ id }, selection?.returnTo)}
       />
       {!cloud && (
         <>
+          {/* Included models sit directly under Your connections on Models, not under Cloud. */}
+          <IncludedModelsSection />
           <section className="group" data-models-section="policy">
             <GroupHeader title={t("settingsWindow.models.catalog.policy")} />
             <div className="rows models-rows">
@@ -531,9 +567,6 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
               </div>
             </div>
           </section>
-          {models && (
-            <OrganizationSection key={models.organization.team?.id} models={models} busy={locked} run={rowRun} />
-          )}
           {models?.organization.team && models.members?.canEdit && (
             <MembersSection members={models.members} busy={locked} run={rowRun} />
           )}

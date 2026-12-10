@@ -62,6 +62,9 @@ entry, scripts/ci/entry_logs.py; editing the frozen sidebar-owner.md still count
 many changes to sidebar?"). CMUX_NEXT_CHECKS_SKIP_REASON does not skip it. A commit the owner logged in
 that note or an entry file (its 11-character sha) passes. CI also sweeps every commit since the check landed
 (`--only sidebar --commits`), so a push from an old hook copy or a cancelled CI run is still caught.
+A commit that adds a new kind of sidebar row (a case of SidebarRowKey, or of a fold's SidebarDoneFoldID.Kind)
+needs its Sidebar-Look quote to name that row: #49506 added an "Automatic" row under a quote that named none
+(Leo 2026-11-27: "WE NEED TO NOT HAVE THOSE THINGS MERGE").
 Also on every push: "Chrome layer look" (schemas/theme/chrome-layer-colors.json): a commit that changes that
 file (the colours ChromeLayerColorTests reads off the sidebar, footer and titlebar in the default themes, plain
 and over a picture), or a hunk of a chrome-layer token source naming a chrome token, carries a `Chrome-Look-OK:`
@@ -179,8 +182,9 @@ changes a "committed" generator's generator, inputs or outputs (generated-files.
 --check) and the checkout is the pushed head with no uncommitted edits, the generator's --check runs there; a stale
 one is run for real (the fix lands in the checkout) and the push is refused until the rewritten files are committed.
 
-Not here (they stay on CI and the fleet): the other generators (cargo, node and gofmt ones), god files,
-the app size cap, script tests, Swift and Rust builds and tests.
+Not here (they stay on CI and the fleet): the other generators (cargo, node and gofmt ones), god types and Rust
+function counts, the app size cap, script tests, Swift and Rust builds and tests. A file the push grows past its
+god-file line budget is only named, never refused (god_file_warning).
 
   scripts/cmux-next/prepush-gate.py                  # what HEAD adds over the integration branch it left
   scripts/cmux-next/prepush-gate.py --base A --head B  # exactly what B adds over A
@@ -237,6 +241,9 @@ SCOPES = (PKG + "/", "cmux-tui/", "webviews/")
 # The paths the trees hold: SCOPES and the Swift outside the macOS package some scanners judge (the visible-only
 # ratchet's Packages/Shared, Packages/iOS and cmux-next-ios; the App Store rules' cmux-next-ios).
 CHANGED_SCOPES = SCOPES + ("Packages/Shared/", "Packages/iOS/", "cmux-next-ios/")
+# Where a RATCHET_BASELINES row may name a file its scanner reads: CHANGED_SCOPES and the state-roots scanner's extra
+# scopes (its SCANNERS entry). ratchet_row_files puts those files in both trees so the row is judged against them.
+RATCHET_ROW_SCOPES = CHANGED_SCOPES + ("Packages/macOS/", SCRIPTS + "/")
 SWIFT_SCOPE = PKG + "/"
 # Files a scanner reads besides the changed ones: present in both trees, so they never differ.
 CONTEXT = (
@@ -249,6 +256,8 @@ CONTEXT = (
     "schemas/motion-scale/motion-scale.json",  # check-motion-tokens.py reads the scale's steps
     "backend/apps/api/wrangler.jsonc",  # check-build-spaces.py reads every Durable Object binding
     "backend/apps/api/src/build-space.ts",  # and its two lists of them
+    PKG + "/app-ffi-pin.json",  # check-app-ffi-manifest.py reads the pin
+    "scripts/ci/app_ffi_pin.py",  # through the one reader the re-pin uses
 )
 # The cloud API Worker's sources: only check-build-spaces.py reads them.
 BUILD_SPACES_SCOPE = "backend/apps/api/"
@@ -276,15 +285,17 @@ SURFACE_MATERIALS_SOURCES = (PKG + "/Sources/", "webviews/src/ui/", "webviews/sr
 STALE_PAIR = re.compile(r": IMPORT_BASELINE lists (.+?), which is declared or gone now")
 DEPS_HINT = "One dependency per line"
 DEPS_CHECKER = "scripts/cmux-next/check-package-dependency-lists.py"
+APPKIT_INIT_TRAPS_CHECK = "AppKit subclasses carry no unimplemented-initializer traps"
+APPKIT_INIT_TRAPS_CHECKER = "scripts/cmux-next/check-appkit-init-traps.py"
 
 # (CI step name, command, path prefixes that make it run). {root} is the tree, {pkg} its CmuxNext
 # package, {s} its scripts/cmux-next. Mirrors the job's steps; tests/test_cmux_next_prepush_gate.py
 # keeps this list in step with the workflow.
 # The exit codes each scanner's verdicts use (audited 2026-11-11): 0 for none and 1 for findings, all of them. Exit 2
 # is a refusal to judge in check-crash-safety.sh (not a git checkout), check-state-roots.sh, check-no-process-scan.py,
-# check-no-raw-spawn.py, check-no-raw-flock.py and check-visible-only.py (a bad baseline row; for the last also an
-# ast-grep failure); any other code, or a signal, is no verdict either. A scanner whose verdicts use other codes
-# names them here.
+# check-no-raw-spawn.py, check-no-raw-flock.py, check-display-writes.py and check-visible-only.py (a bad baseline row;
+# for the last also an ast-grep failure); any other code, or a signal, is no verdict either. A scanner whose verdicts
+# use other codes names them here.
 SCANNER_VERDICT_CODES: dict[str, tuple[int, ...]] = {}
 DEFAULT_VERDICT_CODES = (0, 1)
 
@@ -331,6 +342,12 @@ SCANNERS = (
      ["python3", "-I", "{s}/check-focus-routes.py", "{root}"], (PKG + "/", "webviews/src/", "scripts/cmux-next/focus-routes-baseline.tsv")),
     ("No raw file locks (cmux_file_lock::FileLock, lane c-agenthost lock audit)",
      ["python3", "-I", "{s}/check-no-raw-flock.py", "{root}"], ("cmux-tui/", "scripts/cmux-next/raw-flock-baseline.tsv")),
+    # The display-pass audit (2026-12-07): a view marked while Core Animation displays the layers (updateLayer,
+    # viewWillDraw, draw) makes AppKit display the window a second time in the same commit and walk every layer of
+    # the app: 28% of the main thread's busy samples in an idle sidebar flick.
+    ("A display hook writes layers only (display-pass audit)",
+     ["python3", "-I", "{s}/check-display-writes.py", "{root}"],
+     (PKG + "/Sources/", "scripts/cmux-next/check-display-writes.py", "scripts/cmux-next/display-writes-baseline.tsv")),
     ("No app id special cases (zero first-party privilege, docs/app-store-platonic-ideal.md 5)",
      ["python3", "-I", "{s}/check-app-id-special-cases.py", "{root}"],
      (PKG + "/", "cmux-tui/", "first-party-apps/", "scripts/cmux-next/app-id-special-cases-baseline.tsv")),
@@ -338,16 +355,24 @@ SCANNERS = (
     ("No Swift closed history (the daemon owns it, plans/cmux-next/reopen-closed.md 9)",
      ["/bin/bash", "{s}/check-no-swift-closed-history.sh", "{root}"], (PKG + "/",)),
     ("Tests inject their notification center", ["/bin/bash", "{s}/check-test-notification-centers.sh", "{pkg}"], (PKG + "/",)),
+    # Leo 2026-11-29: "this is lint level stuff you would've seen block scompiles and thereforeshouldnt merge".
+    ("Test arguments read no main-actor value", ["python3", "-I", "{s}/check-test-arguments-isolation.py", "--root", "{root}"],
+     (PKG + "/", "Packages/Shared/", "scripts/cmux-next/check-test-arguments-isolation.py")),
+    # Nightly 1.0.0-nightly.4675756871301 (cmux#71504/#72356/#72444): MenuFieldEditor trapped in _swift_stdlib_reportUnimplementedInitializer.
+    (APPKIT_INIT_TRAPS_CHECK,
+     ["python3", "-I", "{s}/check-appkit-init-traps.py", "--root", "{root}"],
+     ("Packages/macOS/", "Packages/Shared/", "Packages/iOS/", APPKIT_INIT_TRAPS_CHECKER)),
     ("String tables (21 languages)", ["/bin/bash", "{s}/check-l10n.sh", "{root}"], (PKG + "/",)),
     ("Module resource bundles", ["/bin/bash", "{s}/check-module-resources.sh", "{pkg}"], (PKG + "/",)),
     ("Capability texts never say update the app", ["python3", "-I", "{s}/check-capability-text.py", "--root", "{root}"], ("cmux-tui/",)),
     ("Browser chrome icons", ["python3", "-I", "{s}/lint-browser-chrome-icons.py"], (PKG + "/",)),
     ("App Store review rules (cmux-next-ios intents, Info.plist)",
-     ["python3", "-I", "{s}/check-app-store-rules.py", "--source", "{root}"], ("cmux-next-ios/",)),
+     ["python3", "-I", "{s}/check-app-store-rules.py", "--source", "{root}"],
+     ("cmux-next-ios/", "Packages/iOS/", "Packages/Shared/")),
     ("Perf source guard (no window capture or CATransaction.flush)",
      ["python3", "-I", "{s}/check-perf-source-guard.py", "{root}"], (PKG + "/",)),
     ("No fleet host names in gallery fixtures",
-     ["python3", "-I", "{s}/check-fixture-host-names.py", "{root}"], ("Packages/", "webviews/src/")),
+     ["python3", "-I", "{s}/check-fixture-host-names.py", "{root}"], ("Packages/", "webviews/src/", "cmux-tui/")),
     # Leo 2026-11-18: "we draw the visible area, right? ... there are so many places where I'm pretty sure we're just
     # drawing the whole list. And we need to be able to guard against that."
     (VISIBLE_ONLY_CHECK, ["python3", "-I", "{s}/check-visible-only.py", "{root}"],
@@ -357,6 +382,10 @@ SCANNERS = (
     # Pure Python, no build: it reads the manifest and the pushed Swift files.
     ("Package dependency lists sorted",
      ["python3", "-I", "{s}/check-package-dependency-lists.py", "{pkg}/Package.swift"], (PKG + "/",)),
+    # 2026-11-29: #43444 ended the targets list `] + [appFFI, .plugin(...)]`, a shape the pin reader refuses; nothing
+    # on its pull request read it, and every FFI re-pin failed for five hours after it (run 46236175223).
+    ("Check the app FFI pin (manifest shape)", ["python3", "-I", "{s}/check-app-ffi-manifest.py", "{root}"],
+     (PKG + "/Package.swift", PKG + "/app-ffi-pin.json", "scripts/ci/app_ffi_pin.py")),
     # Dev builds do not intertwine (AGENTS.md "Dev builds are separate"): every Durable Object binding is classified
     # per build or account-wide, and no entry point or object reaches an object outside its build space.
     ("Build spaces (backend/apps/api/src/build-space.ts)",
@@ -507,6 +536,15 @@ SIDEBAR_NOTE = "plans/cmux-next/sidebar-owner.md"
 SIDEBAR_ENTRIES = "plans/cmux-next/sidebar-owner/"
 SIDEBAR_TRAILER = re.compile(r"^Sidebar-Look:[ \t]*(\S.*)$", re.MULTILINE)
 SIDEBAR_NO_VISUAL = re.compile(r"^no visual change\b", re.IGNORECASE)
+# A new kind of sidebar row (a case added to `SidebarRowKey`, or to a fold's `SidebarDoneFoldID.Kind`) needs words in the
+# Sidebar-Look quote that name it. #49506 added an "Automatic (N)" fold row, shown by default, under a Leo quote
+# that asked for fewer sessions in the sidebar and named no row (Leo 2026-11-27: "what is automatic!? ...
+# WE NEED TO NOT HAVE THOSE THINGS MERGE"); #55721 removed it. The file -> the enum whose cases are row kinds.
+SIDEBAR_ROW_KINDS = {f"{SIDEBAR_CODE}Logic/SidebarRow.swift": "SidebarRowKey",
+                     f"{SIDEBAR_CODE}Logic/SidebarLayout+DoneFold.swift": "Kind"}
+SIDEBAR_QUOTED = re.compile(r"[\"“]([^\"“”]{3,})[\"”]")
+# Words of a case name that say nothing about which row it is.
+SIDEBAR_KIND_GENERIC = frozenset(("fold", "row", "rows"))
 # The chrome layer (sidebar, footer, titlebar) keeps its colour unless Leo asks (#39984 laid a 20% black dim on the
 # sidebar for a non-Leo issue; Leo 2026-11-11: "bro why is the sidebar now a different color?", reverted by #41047).
 # ChromeLayerColorTests holds the colours each region paints in the default dark and light themes, plain and over a
@@ -558,6 +596,7 @@ CRASH_OK = re.compile(r"^Crash-allow-OK:[ \t]*(\S.*)$", re.MULTILINE)
 # system-blue, type-scale, app-size): their CI checks read the pushed tree's own copy.
 RATCHET_BASELINES = {
     "focus-routes-baseline.tsv": ((0,), 1),
+    "display-writes-baseline.tsv": ((0,), 1),
     "process-scan-baseline.tsv": ((0,), 1),
     "keychain-no-prompt-baseline.tsv": ((0,), 1),
     "state-roots-baseline.tsv": ((0,), 1),
@@ -589,6 +628,44 @@ def classic_ids_text(text: str) -> str:
 
 # A ratchet baseline whose key text has more than one written form: file -> {key column: its one form}.
 RATCHET_KEY_FORMS = {"classic-ids-baseline.tsv": {1: classic_ids_text}}
+# A ratchet baseline whose rows also live in an entry directory, one file per path (RFD 0212: two pushes that add rows
+# for different files no longer touch one file). The baseline's rows are its frozen file's plus every entry file's.
+RATCHET_ENTRY_DIRS = {"classic-ids-baseline.tsv": "classic-ids-baseline.d"}
+
+
+def ratchet_entry_texts(repo: Path, rev: str) -> dict[str, str]:
+    """{baseline name: the rows REV's RATCHET_ENTRY_DIRS files hold, joined}: one ls-tree and one batch read."""
+    out: dict[str, str] = {}
+    for name, folder in RATCHET_ENTRY_DIRS.items():
+        paths = [p for p in ls_tree(repo, rev, f"{SCRIPTS}/{folder}/") if p.endswith(".tsv")]
+        if not paths:
+            continue
+        try:
+            blobs = git_batch.cat_file(repo, [f"{rev}:{p}" for p in paths])
+        except git_batch.GitError as error:
+            raise CannotDecide(f"prepush-gate: {error}")
+        out[name] = "".join(_with_newline(blobs[f"{rev}:{p}"].decode(errors="replace"))
+                            for p in sorted(paths) if blobs.get(f"{rev}:{p}") is not None)
+    return out
+
+
+def _with_newline(text: str) -> str:
+    return text if not text or text.endswith("\n") else text + "\n"
+
+
+def fold_ratchet_entries(scripts_dir: Path) -> None:
+    """In SCRIPTS_DIR (a gate tree's own copy of the installed scripts), append each RATCHET_ENTRY_DIRS file's rows to
+    its baseline file and drop the folder, so the lowering and the scanners read one file, as before the split."""
+    for name, folder in RATCHET_ENTRY_DIRS.items():
+        entries = scripts_dir / folder
+        if not entries.is_dir():
+            continue
+        rows = "".join(_with_newline(f.read_text(encoding="utf-8")) for f in sorted(entries.glob("*.tsv")))
+        base = scripts_dir / name
+        if base.is_file() or rows:
+            base.write_text(_with_newline(base.read_text(encoding="utf-8") if base.is_file() else "") + rows,
+                            encoding="utf-8")
+        shutil.rmtree(entries)
 # Shrink-only baselines kept as a list of lines (path and the line's text): a push that fixes a listed site removes
 # its line, and the installed copy over both trees then reads the fix as "fixed, remove from the baseline", a new
 # finding (2026-11-17: the act-as-me consent card moved onto the shared dialog card and could not push). Each tree
@@ -687,7 +764,7 @@ COMMENT_LINE = re.compile(r"^\s*(//|\*|/\*)")
 LOCATION = re.compile(r"(?P<path>[\w.+@/-]+\.(?:swift|rs|ts|tsx|py|sh|json|xcstrings|md)):(?P<line>\d+)(?::\d+)?")
 NUMBER = re.compile(r"\d+")
 # Lines a scanner prints that are not findings: summaries, backlogs and warning-tier annotations.
-INFO = re.compile(r"^(needs_review \(machine translated\)|\d+ tables, \d+ keys|::warning|.*ratchet debt|perf source guard: )")
+INFO = re.compile(r"^(needs_review \(machine translated\)|note: more strings await review|\d+ [a-z]+, \d+ [a-z]+[,:]|::warning|.*ratchet debt|perf source guard: )")
 # A check that crashed instead of judging (both sides crash alike, so the diff alone would hide it).
 BROKEN = re.compile(r"Traceback \(most recent call last\)|No such file or directory|command not found|SyntaxError")
 # The warning tiers CI gives the ratchets (cmux-next.yml, checks job).
@@ -808,12 +885,17 @@ def ratchet_row_files(repo: Path, base: str, head: str) -> list[str]:
         blobs = git_batch.cat_file(repo, [f"{rev}:{SCRIPTS}/{name}" for name in RATCHET_BASELINES for rev in (base, head)])
     except git_batch.GitError as error:
         raise CannotDecide(f"prepush-gate: {error}")
+    entries = {rev: ratchet_entry_texts(repo, rev) for rev in (base, head)}
     files: set[str] = set()
     for name, (keys, count) in RATCHET_BASELINES.items():
-        rows = [_ratchet_rows(blob.decode(errors="replace"), keys, count, name) if blob else {}
-                for blob in (blobs[f"{rev}:{SCRIPTS}/{name}"] for rev in (base, head))]
+        rows = [_ratchet_rows(_with_newline(blob.decode(errors="replace") if blob else "") + entries[rev].get(name, ""),
+                              keys, count, name)
+                for rev, blob in ((rev, blobs[f"{rev}:{SCRIPTS}/{name}"]) for rev in (base, head))]
         files.update(key[0] for key in rows[0].keys() | rows[1].keys() if rows[0].get(key) != rows[1].get(key))
-    files = {p for p in files if p.startswith(CHANGED_SCOPES)}
+    # The scopes a ratchet's scanner reads, not just CHANGED_SCOPES: check-state-roots.sh's Classic ids check also
+    # reads Packages/macOS and scripts/cmux-next, so a row added there for an untouched script read as "no longer
+    # has ...: delete its row" (#62254, fast gates 140720698561: agent-conn-chaos/linux_daemon.py).
+    files = {p for p in files if p.startswith(RATCHET_ROW_SCOPES)}
     try:
         present = git_batch.cat_file(repo, [f"{rev}:{p}" for p in sorted(files) for rev in (base, head)])
     except git_batch.GitError as error:
@@ -933,10 +1015,11 @@ def ensure_tool(lock: Path, tool: str) -> Path:
 # ---------------------------------------------------------------- trees
 
 def write_tree(repo: Path, dest: Path, files: dict[str, str], index: bool = True) -> None:
-    """Write {path: rev} blobs into dest (one `git cat-file --batch`), then (INDEX) index them for ls-files."""
+    """Write {path: rev} blobs into dest and, for scanners that use Git, index the same blobs."""
     paths = sorted(files)
+    object_ids: dict[str, str] = {}
     try:
-        blobs = git_batch.cat_file(repo, [f"{files[p]}:{p}" for p in paths])
+        blobs = git_batch.cat_file(repo, [f"{files[p]}:{p}" for p in paths], ids=object_ids if index else None)
     except git_batch.GitError as error:
         raise CannotDecide(f"prepush-gate: {error}")
     for path in paths:
@@ -953,10 +1036,33 @@ def write_tree(repo: Path, dest: Path, files: dict[str, str], index: bool = True
     if not index:
         return
     # A hook runs with GIT_DIR (and maybe GIT_INDEX_FILE, GIT_WORK_TREE) of the pushing checkout:
-    # without them stripped, init and add would rewrite that repository instead of the temp tree.
+    # without them stripped, Git would modify the pushing checkout instead of the temp tree.
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    subprocess.run(["git", "init", "-q", str(dest)], check=True, env=env, capture_output=True)
-    subprocess.run(["git", "-C", str(dest), "add", "-A"], check=True, capture_output=True, env=env)
+    object_format, object_dir = git(repo, "rev-parse", "--show-object-format", "--git-path", "objects").split(b"\n", 1)
+    objects = (repo / os.fsdecode(object_dir.rstrip(b"\n"))).resolve()
+    subprocess.run(["git", "init", "-q", f"--object-format={object_format.decode()}", str(dest)],
+                   check=True, env=env, capture_output=True)
+    (dest / ".git/objects/info/alternates").write_bytes(os.fsencode(objects) + b"\n")
+
+    # Keep git add's ignore rules and the modes of the materialized files. Use the IDs returned by cat-file
+    # so Git does not reread, hash and compress every file into the scratch repository.
+    present = [path for path in paths if f"{files[path]}:{path}" in object_ids]
+    ignored = git_batch.run(dest, ["check-ignore", "-z", "--stdin"],
+                            b"".join(os.fsencode(path) + b"\0" for path in present), env=env)
+    if ignored.returncode not in (0, 1):
+        raise CannotDecide(f"prepush-gate: git check-ignore failed: {ignored.stderr.decode(errors='replace').strip()}")
+    excluded = set(ignored.stdout.split(b"\0"))
+    entries = []
+    for path in present:
+        name = os.fsencode(path)
+        if name in excluded:
+            continue
+        mode = "100755" if path.endswith(".sh") else "100644"
+        oid = object_ids[f"{files[path]}:{path}"]
+        entries.append(f"{mode} {oid}\t".encode() + name + b"\0")
+    result = git_batch.run(dest, ["update-index", "-z", "--index-info"], b"".join(entries), env=env)
+    if result.returncode != 0:
+        raise CannotDecide(f"prepush-gate: git update-index failed: {result.stderr.decode(errors='replace').strip()}")
 
 
 def ls_tree(repo: Path, rev: str, prefix: str) -> list[str]:
@@ -1303,13 +1409,13 @@ def new_records(base_out: str, head_out: str, base_tree: Path, head_tree: Path,
     return fresh
 
 
-def run(cmd: list[str], cwd: Path, timeout: int = 120) -> tuple[int, str]:
+def run(cmd: list[str], cwd: Path, timeout: int = 120, extra_env: dict[str, str] | None = None) -> tuple[int, str]:
     """CMD's exit code and output, or 124 and "timed out" past TIMEOUT seconds, scaled for this host's load
-    (loaded_timeout).
+    (loaded_timeout). EXTRA_ENV is added to CMD's environment only.
 
     A timed-out command is stopped with stop(), not subprocess.run's SIGKILL, so a `git` under it clears
     the lock it holds (see stop())."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | CI_ENV
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | CI_ENV | (extra_env or {})
     cwd = absolute(cwd)
     limit = loaded_timeout(timeout)
     with subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
@@ -1600,17 +1706,52 @@ def rustfmt(repo: Path, config: Path, tree: Path, rust: list[str]) -> str:
     return "\n".join(findings)
 
 
+# SwiftLint loads sourcekitd at start, even for syntax-only rules, from the toolchain `xcrun -find swift` names, and
+# never from the Command Line Tools (their usr/lib layout). With those as the active developer dir and DEVELOPER_DIR
+# unset it traps (exit 133) before it reads a file: "Loading sourcekitdInProc.framework/Versions/A/sourcekitdInProc
+# failed".
+SOURCEKITD = "Toolchains/XcodeDefault.xctoolchain/usr/lib/sourcekitdInProc.framework/Versions/A/sourcekitdInProc"
+
+
+def swiftlint_developer_dir() -> tuple[str | None, str | None]:
+    """(the DEVELOPER_DIR to run SwiftLint with, a hint for its no verdict when no developer dir has SOURCEKITD).
+    Neither off macOS, when DEVELOPER_DIR is set, or when the active developer dir (`xcode-select -p`) has SOURCEKITD;
+    else the first installed Xcode with it: /Applications/Xcode.app, then the other /Applications/Xcode*.app by name.
+    The dir goes to SwiftLint's environment only: nothing global (xcode-select -s) changes."""
+    if platform.system() != "Darwin" or os.environ.get("DEVELOPER_DIR"):
+        return None, None
+    try:
+        active = subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True, text=True, timeout=10,
+                                stdin=subprocess.DEVNULL).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        active = ""
+    if active and (Path(active) / SOURCEKITD).is_file():
+        return None, None
+    apps = Path("/Applications")
+    for app in [apps / "Xcode.app", *sorted(p for p in apps.glob("Xcode*.app") if p.name != "Xcode.app")]:
+        if (app / "Contents" / "Developer" / SOURCEKITD).is_file():
+            return str(app / "Contents" / "Developer"), None
+    return None, (f"no full Xcode: SwiftLint loads sourcekitd from one, and the active developer dir "
+                  f"({active or 'unknown'}) and /Applications/Xcode*.app have none; install Xcode, or set DEVELOPER_DIR "
+                  "to an Xcode's Contents/Developer")
+
+
 def swiftlint(binary: Path, config: Path, tree: Path, swift: list[str]) -> str:
     binary, config, tree = absolute(binary), absolute(config), absolute(tree)
     present = [p for p in swift if (tree / p).is_file()]
     if not present:
         return ""
+    developer, hint = swiftlint_developer_dir()
     code, out = run([str(binary), "lint", "--config", str(config), "--quiet", "--no-cache", "--reporter", "xcode",
-                     *present], tree)
+                     *present], tree, extra_env={"DEVELOPER_DIR": developer} if developer else None)
     # Its verdicts exit 0, 2 (serious violations) or 3 (strict warnings). A config it cannot read or a crash exits 1
     # or a signal, and keeping only the located lines of that run passed a push it never read.
     if code not in (0, 2, 3):
-        return f"SwiftLint gave no verdict: exit {code}: {' '.join(out.strip().splitlines()[-2:])[:300]}"
+        said = " ".join(out.strip().splitlines()[-2:])[:300]
+        # The hint goes first: the gate prints only this line's first 300 characters (the NoVerdict at the head).
+        if hint and "sourcekitd" in out:
+            said = f"{hint}. SwiftLint said: {said}"
+        return f"SwiftLint gave no verdict: exit {code}: {said}"
     found = "\n".join(l for l in out.splitlines() if LOCATION.search(l))
     # Exit 2 or 3 says it found violations: with no located line the gate reads, that is no verdict, never "clean".
     if code in (2, 3) and not found:
@@ -1752,12 +1893,14 @@ def lower_ratchet_baselines(repo: Path, rev: str, scripts_dir: Path, moved: dict
         texts = git_batch.cat_file(repo, [f"{rev}:{SCRIPTS}/{name}" for name in (*RATCHET_BASELINES, *LINE_BASELINES)])
     except git_batch.GitError as error:
         raise CannotDecide(f"prepush-gate: {error}")
+    entries = ratchet_entry_texts(repo, rev)
+    fold_ratchet_entries(scripts_dir)
     for name, (keys, count) in RATCHET_BASELINES.items():
         path = scripts_dir / name
         own = texts.get(f"{rev}:{SCRIPTS}/{name}")
         if not path.is_file() or own is None:
             continue
-        pushed = _ratchet_rows(own.decode(errors="replace"), keys, count, name)
+        pushed = _ratchet_rows(_with_newline(own.decode(errors="replace")) + entries.get(name, ""), keys, count, name)
         installed_lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
         carried = carry_renamed_rows(installed_lines, moved or {},
                                      lambda line: _ratchet_rows(line, keys, count, name),
@@ -2461,6 +2604,77 @@ def main_twin_drift(repo: Path, base: str, head: str, main_ref: str = MAIN_TWIN_
             continue
         problems.append(f"{name}: its jobs or crons now differ from {main_ref}'s, and the schedule runs main's copy, so "
                         f"this change never runs on its schedule. {MAIN_TWIN_HINT}")
+    return problems
+
+
+# scripts/ci/** and the CI guard tests are a copy of manaflow-ai/cmux-infra's cmux/ folder; tests/test_scripts_ci_moved_to_cmux_infra.py
+# refuses an edit at land. Say so before the push. Local only, like the job-bounds check; git objects only.
+INFRA_COPY_CHECK = "scripts/ci is a copy of manaflow-ai/cmux-infra (edit it there; its pin bump brings it here)"
+INFRA_MANIFEST = ".github/ci-infra.manifest"
+INFRA_PIN = ".github/ci-infra.pin"
+
+
+def _infra_copy_digest(repo: Path, head: str, path: str) -> str | None:
+    """head's copy of path as .github/ci-infra.manifest writes it (sha256, or link:TARGET for a symlink)."""
+    tree = subprocess.run(["git", "-C", str(repo), "ls-tree", head, "--", path], capture_output=True)
+    if tree.returncode != 0 or not tree.stdout:
+        return None
+    mode = tree.stdout.split(b" ", 1)[0]
+    blob = subprocess.run(["git", "-C", str(repo), "show", f"{head}:{path}"], capture_output=True)
+    if blob.returncode != 0:
+        return None
+    if mode == b"120000":
+        return "link:" + blob.stdout.decode(errors="replace")
+    return hashlib.sha256(blob.stdout).hexdigest()
+
+
+def _same_blob(repo: Path, head: str, other: str | None, path: str) -> bool:
+    """head holds the same bytes at path as other does (False when either lacks it or other is None)."""
+    if not other:
+        return False
+    ids = [subprocess.run(["git", "-C", str(repo), "rev-parse", "--verify", "-q", f"{rev}:{path}"],
+                          capture_output=True, text=True).stdout.strip() for rev in (head, other)]
+    return bool(ids[0]) and ids[0] == ids[1]
+
+
+def infra_copy_drift(repo: Path, base: str, head: str) -> list[str]:
+    """What head adds to INFRA_COPY_CHECK: an edit or deletion of a file the manifest lists, or a new file under
+    scripts/ci/, when base..head does not also rewrite the manifest or pin (the pin bump itself does)."""
+    changed = git(repo, "diff", "--name-only", "--no-renames", "-z", base, head, "--", "scripts/ci", "tests",
+                  INFRA_MANIFEST, INFRA_PIN, check=False).decode(errors="replace").split("\0")
+    changed = [c for c in changed if c]
+    if not changed or INFRA_MANIFEST in changed or INFRA_PIN in changed:
+        return []
+    done = subprocess.run(["git", "-C", str(repo), "show", f"{head}:{INFRA_MANIFEST}"], capture_output=True)
+    if done.returncode != 0:
+        return []
+    listed = {}
+    for line in done.stdout.decode(errors="replace").splitlines():
+        if line and not line.startswith("#"):
+            digest, _, listed_path = line.partition("  ")
+            listed[listed_path] = digest
+    upstream = None
+    for ref in DEFAULT_BASE_REFS:
+        mb = subprocess.run(["git", "-C", str(repo), "merge-base", head, ref], capture_output=True, text=True)
+        if mb.returncode == 0 and mb.stdout.strip():
+            upstream = mb.stdout.strip()
+            break
+    problems = []
+    for path in changed:
+        if path in listed and (_infra_copy_digest(repo, head, path) == listed[path]
+                               or _same_blob(repo, head, upstream, path)):
+            # Back to the manifest's bytes, or to feat-cmux-next's own copy (a revert of an earlier hand edit on this
+            # branch): test_listed_files_match_their_digest judges only what the pull request changes against its
+            # base, so neither is this push's edit. cmux#77506 restored two edited guard tests and was refused.
+            continue
+        if path in listed:
+            problems.append(f"{path}: edited here; edit cmux/{path} in manaflow-ai/cmux-infra and land it there, "
+                            "the pin bump (cmux/sync_to_cmux.py) brings it here")
+        elif path.startswith("scripts/ci/") and "__pycache__" not in path:
+            exists = subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{head}:{path}"],
+                                    capture_output=True).returncode == 0
+            if exists:
+                problems.append(f"{path}: a new file under scripts/ci/; add cmux/{path} in manaflow-ai/cmux-infra")
     return problems
 
 
@@ -3573,7 +3787,59 @@ def sidebar_owner_by_commit(repo: Path, base: str, head: str, ack_rev: str | Non
               and not any(f.startswith(SIDEBAR_ENTRIES) for f in files)):
             found.append((sha, f"{where}: a visual change (`Sidebar-Look: {trailer.group(1).strip()[:60]}`) must add its "
                                f"entry under {SIDEBAR_ENTRIES} in the same commit: the target look and the commit log."))
+        for kind in sidebar_new_row_kinds(repo, sha, files):
+            if not row_kind_named(kind, SIDEBAR_TRAILER.findall(message)):
+                found.append((sha, f"{sha[:11]} {subject[:70]}: adds a new kind of sidebar row (`{kind}`) with no "
+                                   "`Sidebar-Look:` quote that names it. A new row ships only when someone asked for "
+                                   "that row: quote their words naming it (`Sidebar-Look: Leo <date> \"<his words>\"`), "
+                                   f"or leave {', '.join(sorted(SIDEBAR_ROW_KINDS.values()))} as they are."))
     return found
+
+
+def enum_cases(text: str, name: str) -> set[str]:
+    """The case names of enum NAME in Swift TEXT (its own level only, not a nested type's)."""
+    lines = text.split("\n")
+    start = next((i for i, line in enumerate(lines) if re.search(rf"\benum\s+{re.escape(name)}\b", line)), None)
+    if start is None:
+        return set()
+    cases: set[str] = set()
+    depth, opened = 0, False
+    for line in lines[start:]:
+        code = line.split("//", 1)[0]
+        if depth == 1 and (m := re.match(r"\s*case\s+(.+)", code)):
+            # `case a, b(X)` and `case a(Y, Z)`: drop payloads, then split on commas.
+            names = re.sub(r"\([^()]*\)", "", m.group(1))
+            cases.update(n.strip().split("=")[0].strip() for n in names.split(",") if n.strip())
+        depth += code.count("{") - code.count("}")
+        opened = opened or "{" in code
+        if opened and depth <= 0:
+            break
+    return {c for c in cases if re.fullmatch(r"[A-Za-z_]\w*", c)}
+
+
+def sidebar_new_row_kinds(repo: Path, sha: str, files: list[str]) -> list[str]:
+    """Row kinds commit SHA adds: cases of a SIDEBAR_ROW_KINDS enum at SHA that its first parent lacks."""
+    added: list[str] = []
+    for path, name in sorted(SIDEBAR_ROW_KINDS.items()):
+        if path not in files:
+            continue
+        head = git(repo, "show", f"{sha}:{path}", check=False).decode(errors="replace")
+        base = git(repo, "show", f"{sha}^:{path}", check=False).decode(errors="replace")
+        before = enum_cases(base, name)
+        # A commit that makes the enum (or moves it here) adds no row: its cases were rows before it.
+        if before:
+            added += sorted(enum_cases(head, name) - before)
+    return added
+
+
+def row_kind_named(kind: str, trailers: list[str]) -> bool:
+    """Whether the quote of a Sidebar-Look trailer (its first quoted span: the words that asked) names row KIND: a
+    word of its camelCase name (`automatic`, `doneFold` -> done), stem-matched so `archive` finds "archived". Only
+    the first span, so the commit's own description of the row later in the line ("Settled (N)") does not count."""
+    words = [w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", kind)]
+    words = [w for w in words if len(w) >= 3 and w not in SIDEBAR_KIND_GENERIC]
+    quotes = " ".join(m.group(1) for t in trailers if (m := SIDEBAR_QUOTED.search(t)))
+    return any(re.search(rf"\b{re.escape(w[:max(4, len(w) - 2)])}", quotes, re.IGNORECASE) for w in words)
 
 
 def chrome_hunks(repo: Path, sha: str, sources: list[str]) -> list[str]:
@@ -3680,6 +3946,44 @@ def deferred_ci_layers(pushed_lines: list[str]) -> frozenset[str]:
     return CI_LAYER_CHECKS
 
 
+# A push of only backup/* refs saves old work (the consolidate step pushes a checkout's branches to
+# backup/<dir>[--<branch>] before its folder goes); no pull request is opened from them, and a PR made later is judged
+# by its own CI. The code-quality layers (the scanners, ast-grep, SwiftFormat, SwiftLint, the crash and panic
+# ratchets, the guardrails and their arch ratchet, the compile trailer) have nothing to guard there, and they refused
+# saves of work that predates their rows (2026-11-28: backup/cmux-cg-composer, backup/cmux-cg-tower and
+# backup/cmux-tp-mutedtokens.noindex, over arch-ratchet rows). The layers about what GitHub runs for any pushed branch
+# with the repo's secrets (its workflows: they parse, each job is bounded, a reusable call stays within its caller's
+# permissions) still judge them. Checkpoint `-wip` refs are not backups: the fleet opens draft PRs from them.
+# The WIP net's backup of a checkout the gate refused is one (lane/backup/<branch>-<host>-wip, leo-workspace
+# tools/wip_checkpoint.py backup_push): under lane/ because a lane VM's broker takes no other name, ending in -wip
+# because no first-push draft is opened for such a ref (lane_gh_auto_draft.side_ref), and never the head of a PR.
+# lane/cold-activation-865-next, 2026-11-28: the arch ratchet (CmuxNextApp +13 lines) refused every
+# checkpoint of lane/cold-activation-865-next-wip from 02:00Z to 14:17Z, so 3 commits were only on that VM's disk 12 h.
+BACKUP_PUSH_PREFIX = "refs/heads/backup/"
+WIP_BACKUP_PREFIX, WIP_BACKUP_SUFFIX = "refs/heads/lane/backup/", "-wip"
+BACKUP_PUSH_LAYERS = frozenset({"workflows", "job-bounds", "reusable-perms", "infra-copy"})
+
+
+def backup_only_push(pushed_lines: list[str]) -> bool:
+    """True when every pushed ref with commits is under refs/heads/backup/ (BACKUP_PUSH_PREFIX) or is a WIP-net backup
+    (refs/heads/lane/backup/<name>-wip); a line the gate cannot read, a push with no commits, or any other ref beside
+    them is False (every layer runs)."""
+    refs = []
+    for line in pushed_lines:
+        parts = line.split()
+        if len(parts) != 4:
+            if line.strip():
+                return False
+            continue
+        if set(parts[1]) == {"0"}:
+            continue  # a delete sends no commits
+        refs.append(parts[2])
+    return bool(refs) and all((ref.startswith(BACKUP_PUSH_PREFIX) and len(ref) > len(BACKUP_PUSH_PREFIX))
+                              or (ref.startswith(WIP_BACKUP_PREFIX) and ref.endswith(WIP_BACKUP_SUFFIX)
+                                  and len(ref) > len(WIP_BACKUP_PREFIX) + len(WIP_BACKUP_SUFFIX))
+                              for ref in refs)
+
+
 def gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool,
          trusted_scripts: Path | None = None, ack_rev: str | None = None,
          restrict: set[str] | None = None, swiftformat_layer: bool = False,
@@ -3774,6 +4078,11 @@ def gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool,
         unbounded = job_bounds_drift(repo, base, head)
         if unbounded:
             reserved.append((JOB_BOUNDS_CHECK, unbounded))
+    # Local only, like the job-bounds check.
+    if (highlights_layer if only is None else "infra-copy" in only) and restrict is None and want(INFRA_COPY_CHECK):
+        copied = infra_copy_drift(repo, base, head)
+        if copied:
+            reserved.append((INFRA_COPY_CHECK, copied))
     # Local only, like the job-bounds check.
     if (highlights_layer if only is None else "reusable-perms" in only) and restrict is None and want(REUSABLE_PERMS_CHECK):
         rejected = reusable_perms_drift(repo, base, head)
@@ -3896,6 +4205,15 @@ def gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool,
                              for p in ls_tree(repo, rev, prefix) if p.endswith((".swift", ".tsx"))}
                             | {p for rev in (base, head) for p in ls_tree(repo, rev, SURFACE_MATERIALS_DATA)})
             trees_for[SURFACE_MATERIALS_CHECK] = build_trees(repo, base, head, judged, absolute(Path(tmp)) / "materials",
+                                                             trusted_scripts, index=False)
+        if APPKIT_INIT_TRAPS_CHECK in jobs and APPKIT_INIT_TRAPS_CHECKER in changed:
+            # A checker-only push needs every scanned Swift file on both sides (not only CONTEXT), so a
+            # rule edit is judged against the whole AppKit source scope (the checker's SCAN_ROOTS).
+            macos_swift = sorted({p for rev in (base, head)
+                                  for root in ("Packages/macOS/", "Packages/Shared/", "Packages/iOS/")
+                                  for p in ls_tree(repo, rev, root) if p.endswith(".swift")})
+            trees_for[APPKIT_INIT_TRAPS_CHECK] = build_trees(repo, base, head, macos_swift,
+                                                             absolute(Path(tmp)) / "appkit-init-traps",
                                                              trusted_scripts, index=False)
         if not lock.is_file():
             sources, swift = [], []  # a checkout older than the pinned tools: scanners only
@@ -4215,6 +4533,103 @@ def perf_cron_tests(repo: Path, ranges: list) -> None:
                 f"{' ...' if len(touched) > 3 else ''}). The hook does not run its unit tests: they are this push's own "
                 "code. Run them yourself on code you trust: python3 -I -m unittest discover -s scripts/cmux-next/tests "
                 "-p 'test_perf_cron*.py'.")
+
+
+# God files at push time (warns, never refuses). CI's god-file steps (check-no-godfiles.sh, warn-only since Lawrence
+# 2026-10-10) run only in the full-ci `cmux-next checks` job, so a file a push grew past its budget showed up there,
+# after the PR's tests, and the move commit paid a second CI round. 2026-11-28, Aziz's sidebar PRs (cmux#64304,
+# cmux#64305): SidebarListView+Layout.swift (750), SidebarListView.swift (547) and GroupHeaderRowView.swift (830 to
+# 855) were flagged at 18:49, moved at 19:27 and CI ran again until 20:02 and 20:26: about 1 h 20 min per PR that
+# this line, printed at the push, saves (Leo 2026-11-29: "i felt like aziz was taking too long in his own
+# verification loops"). The hook never runs code the push controls, so this counts lines from git objects itself
+# rather than run the pushed check-no-godfiles.sh: each changed file's line count (wc -l) against its file budget
+# (the script's limits: Swift 400, Swift tests 600, Rust 1000, Rust tests 1500) or its godfile-baseline.tsv row at
+# the base. A file over that allowance that the push grew (or added) is named; one it left alone or shrank is not.
+# Swift god types and Rust function counts stay CI's (they span files or need a parser).
+GOD_FILE_PATH = re.compile(r"^(?:Packages/macOS/CmuxNext/(?:Sources|Tests)/.+\.swift|cmux-tui/.+\.rs)$")
+GOD_FILE_BASELINE = "scripts/cmux-next/godfile-baseline.tsv"
+GOD_FILE_SLACK_PCT = 20  # CI's GODFILES_WARN_SLACK: past budget + 20% CI's step reports a failure (shown as a warning)
+GOD_FILE_SHOWN = 8
+
+
+def god_file_budget(path: str) -> int:
+    """check-no-godfiles.sh's line limit for PATH (a GOD_FILE_PATH match)."""
+    if path.endswith(".swift"):
+        return 600 if "/Tests/" in path else 400
+    if re.search(r"/(tests|benches|examples)/", path) or re.search(r"(^|/|_)tests\.rs$", path):
+        return 1500
+    return 1000
+
+
+def _blob_lines(repo: Path, rev: str, paths: list[str]) -> dict[str, int | None]:
+    """wc -l of each REV:PATH (None: no such blob), from one `git cat-file --batch` stream."""
+    if not paths:
+        return {}
+    proc = subprocess.run(["git", "-C", str(absolute(repo)), "cat-file", "--batch"],
+                          input="".join(f"{rev}:{p}\n" for p in paths).encode(), capture_output=True, timeout=60)
+    out, at, found = proc.stdout, 0, {}
+    for path in paths:
+        end = out.index(b"\n", at)
+        header = out[at:end].split()
+        at = end + 1
+        if len(header) != 3 or header[1] != b"blob":
+            found[path] = None
+            continue
+        size = int(header[2])
+        found[path] = out[at:at + size].count(b"\n")
+        at += size + 1
+    return found
+
+
+def god_file_rows(repo: Path, base: str, head: str, paths: list[str]) -> list[str]:
+    """One line per PATH that HEAD has over its allowance and longer than BASE has it (or new)."""
+    paths = sorted(p for p in paths if GOD_FILE_PATH.match(p))
+    if not paths:
+        return []
+    allowed: dict[str, int] = {}
+    raw = git(repo, "cat-file", "-p", f"{base}:{GOD_FILE_BASELINE}", check=False).decode(errors="replace")
+    for row in raw.splitlines():
+        cells = row.split("\t")
+        if len(cells) >= 3 and cells[0] == "rust-file" and cells[2].isdigit():
+            allowed[cells[1]] = int(cells[2])
+    before, after = _blob_lines(repo, base, paths), _blob_lines(repo, head, paths)
+    rows = []
+    for path in paths:
+        now, was = after.get(path), before.get(path)
+        budget = god_file_budget(path)
+        allowance = max(budget, allowed.get(path, 0))
+        if now is None or now <= allowance or (was is not None and now <= was):
+            continue
+        ceiling = allowance + budget * GOD_FILE_SLACK_PCT // 100
+        grew = "new" if was is None else f"{was} -> {now}"
+        tier = "past CI's hard ceiling" if now > ceiling else "ratchet debt on CI"
+        rows.append(f"{path}: {now} lines ({grew}; allowance {allowance}, {tier} {ceiling})")
+    return rows
+
+
+def god_file_warning(repo: Path, ranges: list) -> list[str]:
+    """Name the files each pushed head grew past check-no-godfiles.sh's line budget; never refuses. Returns the rows."""
+    rows: list[str] = []
+    for own in ranges:
+        try:
+            changed = [{p for p in git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=AM", "-z", b, a)
+                        .decode().split("\0") if p} for b, a in [(own.base, own.head), *own.before]]
+            found = god_file_rows(repo, own.base, own.head, sorted(set.intersection(*changed)))
+        except (Exception, SystemExit) as error:  # SystemExit: git() exits on a failed git call
+            log(f"prepush-gate: WARNING: god-file line check skipped for {own.head[:12]} ({type(error).__name__}: {error}).")
+            continue
+        if not found:
+            continue
+        rows += found
+        log(f"prepush-gate: WARNING (never refuses): {own.head[:12]} grows {len(found)} file(s) past the god-file line "
+            "budget; the full-ci `cmux-next checks` job flags them (check-no-godfiles.sh), and moving code out after "
+            "that costs another CI round. Split now, before the PR's tests run:")
+        for row in found[:GOD_FILE_SHOWN]:
+            log(f"  {row}")
+        if len(found) > GOD_FILE_SHOWN:
+            log(f"  ... and {len(found) - GOD_FILE_SHOWN} more")
+        log("  Check a change by hand: bash scripts/cmux-next/check-no-godfiles.sh --base origin/feat-cmux-next --file PATH")
+    return rows
 
 
 # guardrails.py loads count-swift-code-lines.py (CI's lexer) from the installed copy: an old one counts
@@ -4615,7 +5030,7 @@ def _main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", help="comma list of layers: scanners,ast-grep,swiftformat,rustfmt,swiftlint,reserved,ui-font,conflicts,"
                                        "cargo-lock,sidebar,crash-allow,crash-ratchet,panic-allow,freeze,highlights,pictures,workflows,"
                                        "single-host-fallbacks,redefinitions,port-drift,new-crate-versions,"
-                                       "settings-export-keys,main-twin,job-bounds,reusable-perms,generated-files,generated-fresh,xcstrings")
+                                       "settings-export-keys,main-twin,job-bounds,infra-copy,reusable-perms,generated-files,generated-fresh,xcstrings")
     parser.add_argument("--timings", action="store_true")
     parser.add_argument("--defer-ci-layers", action="store_true",
                         help="the hook on a loaded host: leave the checks the PR's fast-gates job runs (scanners, "
@@ -4719,13 +5134,21 @@ def _main(argv: list[str] | None = None) -> int:
             log("prepush-gate: this host is loaded (load average at one runnable process per core or more): the "
                 "scanners, ast-grep and SwiftLint are left to the pull request's fast-gates CI job, which runs them "
                 "with the same refusal; every other check runs here.")
+    backup_push = args.pre_push and only is None and backup_only_push(pushed_lines)
+    if backup_push:
+        only = set(BACKUP_PUSH_LAYERS)
+        log("prepush-gate: every pushed ref is under backup/ or lane/backup/...-wip (saved work, no pull request): "
+            "the code-quality layers "
+            "and the arch ratchet are skipped; the workflow checks (" + ", ".join(sorted(BACKUP_PUSH_LAYERS))
+            + ") still run.")
     for own in ranges:
         log(f"prepush-gate: judging {own.describe()}")
     # Next to the gate, in its own process group; joined (or killed at its deadline) after the gate's own checks.
     advised = (advisory_start(repo, args.base, args.head) if args.advisory and only is None and not args.pre_push
                else None)
     # Local only: CI runs this script too (--commits, and --base/--head on pull requests), and must gain no gate.
-    local_only = not args.no_guardrails and not os.environ.get("GITHUB_ACTIONS") and only is None
+    local_only = (not args.no_guardrails and not backup_push and not os.environ.get("GITHUB_ACTIONS")
+                  and only is None)
     started_guardrails = start_guardrails(repo, ranges, trusted_scripts) if local_only else None
     # SwiftFormat only for the pre-push hook and a plain local run (no --base: CI's pull request run, the fast gates
     # and the car guards name one), never on GitHub Actions.
@@ -4752,6 +5175,10 @@ def _main(argv: list[str] | None = None) -> int:
         perf_cron_tests(repo, ranges)  # names the perf cron tests a push changes; never refuses
         if args.timings:
             log(f"  {time.monotonic() - t0:5.2f}s  perf cron (named, not run)")
+        t0 = time.monotonic()
+        god_file_warning(repo, ranges)  # names the files a push grows past the god-file budget; never refuses
+        if args.timings:
+            log(f"  {time.monotonic() - t0:5.2f}s  god-file lines (warned, never refused)")
         t0 = time.monotonic()
         guarded = compile_trailer(repo, compile_ranges(repo, pushed_lines, push_range, args.remote), trusted_scripts) or guarded
         if args.timings:

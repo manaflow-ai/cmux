@@ -22,21 +22,49 @@ impl Hub {
         // the append lock to take.
         self.catch_up(session);
         let settled = self.settled_seq(session);
-        // A withdrawal either precedes this snapshot in the log or waits
-        // on this lock until its recovered request has been admitted.
-        let mut state = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
+        // The fold reads the log from the adoption checkpoint (the whole log when there is none)
+        // with no lock held. It ran under the chat's permissions lock, which every row of the
+        // chat reads (`Session::pending_permissions` in `waiting_cut`): after a restart every
+        // runtime worker parked on it, delivering rows, for as long as one log's fold took, and
+        // the fold itself waited on the store's shared lock behind a writer (four stall samples of
+        // a daemon with ~45 chats, 2026-12-07: 14 or 15 of 15 workers there, 5 to 7 s, no task).
+        // A withdrawal, a handler's end or a cancel of every pending ask that lands while the
+        // fold runs is kept by the lock's state (`PermissionState::recovering`) and applied below,
+        // under the lock, as it would have been had it waited for the lock: a withdrawal either
+        // precedes this snapshot in the log or is applied once its recovered request is admitted.
+        let epoch = session.permission_epoch.load(Ordering::SeqCst);
+        let recovering = RecoveryFold::begin(session);
         let (mut work, checkpoint) =
             self.fold_open_work(session, incarnation, Fold::Resume { settled: Some(settled) });
+        #[cfg(test)]
+        AFTER_RECOVERY_FOLD.with(|hook| hook.take().map(|hook| hook()));
         // Requests after the resume point were replayed into the live
         // inbound loop and are handled there; only earlier ones were the
         // previous daemon's to answer.
         work.requests.retain(|(_, _, _, h)| h.is_none_or(|h| h <= resume_after));
+        let mut state = recovering.end();
+        // A cancel of every pending ask (`cancel_pending_permissions`, which bumps the epoch)
+        // during the fold would have cleared these after they were admitted.
+        let cleared = session.permission_epoch.load(Ordering::SeqCst) != epoch;
         for (id, kind, _, _) in &work.requests {
-            if kind == method::SESSION_REQUEST_PERMISSION {
-                state.active_requests.insert(
-                    super::super::permission_groups::AgentRequestKey::new(Some(incarnation), id),
-                );
+            if !cleared
+                && (kind == method::SESSION_REQUEST_PERMISSION
+                    || kind == super::super::elicitation::METHOD)
+            {
+                let key =
+                    super::super::permission_groups::AgentRequestKey::new(Some(incarnation), id);
+                if state.unseen_finished.contains(&key) {
+                    continue;
+                }
+                if state.unseen_withdrawn.contains(&key) {
+                    state.cancelled_requests.insert(key.clone());
+                }
+                state.active_requests.insert(key);
             }
+        }
+        if state.recovering == 0 {
+            state.unseen_withdrawn.clear();
+            state.unseen_finished.clear();
         }
         drop(state);
         // The next adoption of this host reads only what follows it. The table it keeps is
@@ -70,14 +98,23 @@ impl Hub {
     /// a host started read the whole log once per read (three for a local chat: 1.48x the 1M
     /// chat's restart peak RSS at 1G, against 1.12x for the next restart, which resumed).
     pub(super) fn save_checkpoint_now(&self, session: &Session, incarnation: &str) {
-        if session.meta().fork_seq.is_some() {
+        if session.read_meta(|m| m.fork_seq).is_some() {
             return;
         }
         self.catch_up(session);
         let settled = self.settled_seq(session);
         // With the process table, so the adoption that resumes it reads no copy of it either.
-        if let Some(checkpoint) = self.fold_checkpoint(session, incarnation, settled) {
+        let (checkpoint, read) = self.fold_checkpoint_reading(session, incarnation, settled);
+        if let Some(checkpoint) = checkpoint {
             let _ = self.save_adoption_checkpoint(session, checkpoint);
+        }
+        // A fold of a long stretch freed what it read; its pages go back once, not kept for
+        // reuse. A turn-end save resumes the last checkpoint and reads a minute of records: it
+        // trimmed every arena under each arena's lock all the same, as the chat's sends ran. A
+        // 100M chat's send p95 read 1.38x the 1M chat's (median of three ladders) while a 1G
+        // chat's, whose bigger checkpoint spaces its saves past the sends, read 1.0x.
+        if read > crate::hub::processes::FOLD_WINDOW {
+            crate::heap_return::return_freed();
         }
     }
 
@@ -108,7 +145,7 @@ impl Hub {
         // A log this short folds whole in milliseconds.
         const FROM_RECORDS: u64 = 10_000;
         static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        if session.meta().fork_seq.is_some()
+        if session.read_meta(|m| m.fork_seq).is_some()
             || session.seq.load(Ordering::SeqCst) < FROM_RECORDS
             || Self::host_record_live(&session.id)
         {
@@ -140,7 +177,12 @@ impl Hub {
             match (saving.get(&session.id), every) {
                 // One runs.
                 (Some(None), _) => return,
-                (Some(Some(at)), Some(every)) if at.elapsed() < every => return,
+                // A big checkpoint waits longer (`checkpoint::write_gap`): it is written whole.
+                (Some(Some(at)), Some(every))
+                    if at.elapsed() < super::checkpoint::write_gap(&session.id, every) =>
+                {
+                    return;
+                }
                 _ => {}
             }
             saving.insert(session.id.clone(), None);
@@ -361,7 +403,7 @@ impl Hub {
         // Beside them, while saving a checkpoint, the folds of an incarnation not started yet,
         // which the next host's first adoption resumes from (`checkpoint.rs` `unstarted`).
         let unstarted_too = resume && settled.is_some() && incarnation != UNSTARTED;
-        let ((from, next), mut folds, mut unstarted) = match resumed {
+        let ((from, next), folds, mut unstarted) = match resumed {
             Some(c) => {
                 let unstarted = c.unstarted.filter(|_| unstarted_too);
                 // Saved before this fold kept them: read from the start.
@@ -376,26 +418,66 @@ impl Hub {
         // The last record a checkpoint may hold.
         let bound = settled.map(|settled| settled.min(turn_bound));
         let mut folded = from.saturating_sub(1);
+        // Where the line of `folded` is, when the scan read it in place.
+        let mut folded_at = None;
         let mut kept: Option<(u64, Option<crate::store::LinePos>, Folds, Option<Folds>)> = None;
-        let scanned = self.store.scan_heads_from(&session.id, from, next, &mut |head, at| {
+        // Past the bound only the work fold, which `finish` takes, steps on: the other folds (and
+        // the unstarted ones) are the checkpoint's, kept as they were at the bound. Copied whole
+        // there, the folds and the unstarted folds beside them held four subagent trees at once:
+        // the background fold's peak in a 1 GB god chat (`stress::god_chat`, dhat).
+        let mut folds = Some(folds);
+        let mut past: Option<WorkFold> = None;
+        let mut visit = |head: &RecordHead<'_>, at: Option<crate::store::LinePos>| {
             if let Some(bound) = bound
                 && kept.is_none()
                 && head.seq > bound
+                && let Some(whole) = folds.take()
             {
-                kept = Some((folded, at, folds.clone(), unstarted.clone()));
+                past = Some(whole.work.clone());
+                kept = Some((folded, at, whole, unstarted.take()));
             }
-            folds.step(head, incarnation, &inputs, reads, last_turn);
-            if let Some(unstarted) = unstarted.as_mut() {
-                unstarted.step(head, UNSTARTED, &inputs, reads, last_turn);
+            if let Some(whole) = folds.as_mut() {
+                whole.step(head, incarnation, &inputs, reads, last_turn);
+                if let Some(unstarted) = unstarted.as_mut() {
+                    unstarted.step(head, UNSTARTED, &inputs, reads, last_turn);
+                }
+            } else if let Some(work) = past.as_mut() {
+                work.step(head, incarnation, &inputs, reads, last_turn);
             }
-            folded = folded.max(head.seq);
+            if head.seq >= folded {
+                (folded, folded_at) = (head.seq, at);
+            }
             true
-        });
-        if bound.is_some() && kept.is_none() {
-            kept = Some((folded, None, folds.clone(), unstarted.clone()));
-        }
-        let (mut work, host_seq_at) = folds.work.finish(scanned.is_err());
+        };
+        // A host not started yet, from the log's start (no checkpoint yet: a daemon's first load
+        // of a long chat, `checkpoint_after_load`): no record is its own, so a fold steps only
+        // its starts, turns, permissions and subagents (`open_work_reads`, `seed_step`), and
+        // every record of the open last turn. The rest is passed as it is, so the closed
+        // segments are read from their kind copies, which hold those. Read whole, the first
+        // start of a 1 GB god chat read 1.08 GB more in the background (`stress::god_chat`).
+        let scanned = if resume && incarnation == UNSTARTED && from == 0 {
+            let raw_from = if last_turn_starts { last_turn } else { u64::MAX };
+            self.store.scan_adoption_heads(&session.id, raw_from, &mut visit)
+        } else {
+            self.store.scan_heads_from(&session.id, from, next, &mut visit)
+        };
+        // Kept at the end (the usual adoption: no record past the settled one): the folds move
+        // into the checkpoint and only the work fold, which `finish` takes, is copied. The
+        // whole copy (the subagent tree is MBs in a long chat) was the restart's peak. It names
+        // its own last line, so the next fold starts past it (`scan_heads_from`).
+        let work_fold = match folds {
+            Some(whole) if bound.is_some() => {
+                let work_fold = whole.work.clone();
+                kept = Some((folded, folded_at, whole, unstarted));
+                work_fold
+            }
+            Some(whole) => whole.work,
+            // Taken at the bound: the work fold stepped on alone.
+            None => past.unwrap_or_default(),
+        };
+        let (mut work, host_seq_at) = work_fold.finish(scanned.is_err());
         work.processes = resumed_processes;
+        work.read_from = from;
         // A line cut short showed it: the whole records decide, as before.
         if let Some(seq) = host_seq_at
             && !self.logs_host_seq(session, seq, work.last_host_seq)
@@ -406,9 +488,14 @@ impl Hub {
         let checkpoint = kept
             .filter(|(seq, ..)| *seq > 0 && *seq >= from && scanned.is_ok())
             .and_then(|(seq, next, folds, unstarted)| {
-                // An unstarted fold's own checkpoint is its own unstarted one too.
-                let unstarted =
-                    if incarnation == UNSTARTED { Some(folds.clone()) } else { unstarted };
+                // An unstarted fold's own checkpoint is its own unstarted one too: marked so, not
+                // copied (the save left the copy out anyway).
+                if incarnation == UNSTARTED {
+                    return Some(
+                        Checkpoint::new(seq, next, incarnation, inputs, folds, None, stamp?)
+                            .unstarted_is_folds(),
+                    );
+                }
                 Some(Checkpoint::new(seq, next, incarnation, inputs, folds, unstarted, stamp?))
             });
         (work, checkpoint)
@@ -425,9 +512,21 @@ impl Hub {
         incarnation: &str,
         settled: u64,
     ) -> Option<Checkpoint> {
+        self.fold_checkpoint_reading(session, incarnation, settled).0
+    }
+
+    /// [`Self::fold_checkpoint`] and how many records the fold read: past the checkpoint it
+    /// resumed, only those since.
+    pub(super) fn fold_checkpoint_reading(
+        &self,
+        session: &Session,
+        incarnation: &str,
+        settled: u64,
+    ) -> (Option<Checkpoint>, u64) {
         let (mut work, checkpoint) =
             self.fold_open_work(session, incarnation, Fold::Resume { settled: Some(settled) });
-        self.keep_processes(session, &mut work, checkpoint)
+        let read = settled.saturating_add(1).saturating_sub(work.read_from);
+        (self.keep_processes(session, &mut work, checkpoint), read)
     }
 
     /// The checkpoint of an incarnation not started yet through `settled`.
@@ -722,7 +821,7 @@ impl WorkFold {
                 let field =
                     |k: &str| e.msg.get(k).and_then(Value::as_str).unwrap_or_default().to_owned();
                 // A carried turn raised to Web before its start was logged keeps it.
-                let raised = work.carry_next.as_ref().is_some_and(|(_, next)| {
+                let raised = work.carry_next.as_ref().is_some_and(|(_, next, _)| {
                     next.get("turnId") == e.msg.get("turnId")
                         && next.get("control").and_then(Value::as_str) == Some("web")
                 });
@@ -768,7 +867,7 @@ impl WorkFold {
                     }
                 }
                 // A Web steer into a carried turn not started yet (`carried_turn.rs`).
-                if let Some((_, next)) = work.carry_next.as_mut()
+                if let Some((_, next, _)) = work.carry_next.as_mut()
                     && e.msg.get("turnId") == next.get("turnId")
                 {
                     next.set("control", json!(Control::Web.as_str()));
@@ -779,7 +878,7 @@ impl WorkFold {
                     let from = work.turn.as_ref().map(|t| t.1.clone());
                     let from = from
                         .or_else(|| e.msg.get("turnId").and_then(Value::as_str).map(str::to_owned));
-                    (from.unwrap_or_default(), c.clone())
+                    (from.unwrap_or_default(), c.clone(), e.at)
                 });
                 work.turn = None;
                 work.turn_device = None;
@@ -801,7 +900,7 @@ impl WorkFold {
             ("in", "tool_call" | "tool_call_update" | "plan")
                 if current && work.turn.is_some() && !subagents_own =>
             {
-                work.doing.note(&e.msg["params"]["update"]);
+                work.doing.note(e.msg.pointer("/params/update").unwrap_or(&Value::Null), e.at);
             }
             ("in", "compaction") if current && work.turn.is_some() && !subagents_own => {
                 match e.msg.pointer("/params/update/state").and_then(Value::as_str) {
@@ -920,7 +1019,7 @@ impl WorkFold {
             ("in", kind)
                 if current && e.msg.get("id").is_some() && e.msg.get("method").is_some() =>
             {
-                let id = e.msg["id"].clone();
+                let id = e.msg.get("id").cloned().unwrap_or_default();
                 self.open_request_ids.insert(id.to_string());
                 let params = e.msg.get("params").cloned();
                 self.requests.push((id, kind.to_owned(), params, e.host_seq));
@@ -934,7 +1033,18 @@ impl WorkFold {
             work.last_host_seq = h;
             self.host_seq_at = None;
         }
-        if work.turn.is_some() && super::super::tap::logged_from_the_model(&e) {
+        // The signs the live hub heard that its log keeps only as its own records: `turn_heard`
+        // (after a silence), `turn_alive` (every `ALIVE_EVERY` it hears the model) and a retry
+        // the model API answered (`turn_retry.rs`). Read back, an adopted turn's stalled count
+        // starts where the live one was, not at its last logged chunk.
+        let mux_sign = e.dir == "mux"
+            && (matches!(e.kind.as_str(), "turn_heard" | "turn_alive")
+                || (e.kind == "turn_retrying"
+                    && e.msg.get("errorStatus").and_then(Value::as_u64).is_some()));
+        if work.turn.is_some() && mux_sign {
+            work.heard_at = work.heard_at.max(e.at);
+        }
+        if work.turn.is_some() && super::super::tap::logged_alive_sign(&e) {
             work.heard_at = e.at;
             if let Some(update) = e.msg.pointer("/params/update") {
                 super::super::stalled_turn::track_tool(&mut work.open_tools, update);
@@ -973,6 +1083,9 @@ const OPEN_WORK_MUX_KINDS: [&str; 10] = [
     "remote_floor_cancel",
 ];
 
+/// The hub's own records of an open turn's signs of work, read back into its stalled count.
+const OPEN_TURN_SIGN_KINDS: [&str; 3] = ["turn_heard", "turn_alive", "turn_retrying"];
+
 /// A deferred withdrawal may be logged after its host was replaced. Its
 /// checkpoint belongs only to the incarnation named in the durable marker.
 fn host_seq_matches(e: &crate::store::EventRecord, incarnation: &str) -> bool {
@@ -987,7 +1100,11 @@ fn host_seq_matches(e: &crate::store::EventRecord, incarnation: &str) -> bool {
 /// Most of a long log is closed turns' agent output, which is passed unparsed.
 pub(super) fn open_work_reads(head: &RecordHead<'_>, current: bool, turn_open: bool) -> bool {
     match head.dir {
-        "mux" => OPEN_WORK_MUX_KINDS.contains(&head.kind),
+        "mux" => {
+            OPEN_WORK_MUX_KINDS.contains(&head.kind)
+                // An open turn's signs the hub logged for it (`open_work`'s `mux_sign`).
+                || (turn_open && OPEN_TURN_SIGN_KINDS.contains(&head.kind))
+        }
         "out" => {
             current
                 && (matches!(
@@ -1001,8 +1118,62 @@ pub(super) fn open_work_reads(head: &RecordHead<'_>, current: bool, turn_open: b
                 // Every subagent the log starts, which a later turn's update may belong to.
                 || super::super::work_below::names_subagents(head)
                 // An agent request (an `id` and a `method`), answered or not.
-                || (current && head.may_contain(b"\"id\":") && head.may_contain(b"\"method\":"))
+                || (current && head.may_contain(&ID_KEY) && head.may_contain(&METHOD_KEY))
         }
         _ => true,
     }
+}
+
+/// An agent request's keys, each searcher built once (`crate::store::Needle`).
+static ID_KEY: std::sync::LazyLock<crate::store::Needle> =
+    std::sync::LazyLock::new(|| crate::store::Needle::new(b"\"id\":"));
+static METHOD_KEY: std::sync::LazyLock<crate::store::Needle> =
+    std::sync::LazyLock::new(|| crate::store::Needle::new(b"\"method\":"));
+
+/// A recovery's fold of a chat's log under way with the permissions lock let go
+/// ([`Hub::recovery_work`]): while one runs, the lock's state keeps the withdrawals and handler
+/// ends of requests not yet active (`PermissionState::recovering`). Dropped without
+/// [`Self::end`] (a fold that panicked), it still lets go of its count.
+struct RecoveryFold<'a> {
+    session: &'a Session,
+    ended: bool,
+}
+
+impl<'a> RecoveryFold<'a> {
+    fn begin(session: &'a Session) -> Self {
+        session.permissions.lock().unwrap_or_else(|e| e.into_inner()).recovering += 1;
+        Self { session, ended: false }
+    }
+
+    /// The permissions lock, this fold no longer counted: what it kept is still there for the
+    /// caller to apply, and cleared by the caller once no fold runs.
+    fn end(
+        mut self,
+    ) -> std::sync::MutexGuard<'a, super::super::permission_groups::PermissionState> {
+        self.ended = true;
+        let mut state = self.session.permissions.lock().unwrap_or_else(|e| e.into_inner());
+        state.recovering = state.recovering.saturating_sub(1);
+        state
+    }
+}
+
+impl Drop for RecoveryFold<'_> {
+    fn drop(&mut self) {
+        if self.ended {
+            return;
+        }
+        let mut state = self.session.permissions.lock().unwrap_or_else(|e| e.into_inner());
+        state.recovering = state.recovering.saturating_sub(1);
+        if state.recovering == 0 {
+            state.unseen_withdrawn.clear();
+            state.unseen_finished.clear();
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: run on the recovering thread after its fold, before it takes the permissions lock.
+    pub(super) static AFTER_RECOVERY_FOLD: std::cell::Cell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::Cell::new(None) };
 }

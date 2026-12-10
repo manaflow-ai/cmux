@@ -5,6 +5,7 @@
 
 use super::ax::{Ax, ax_error};
 use super::input::{self, Route};
+use super::locked_keys::{FOCUS_UNREAD, focus_unread, locked, locked_key_route};
 use super::sys::Cf;
 use super::{MacDesktop, Target, keymap, readback, roles, workspace};
 use crate::desktop::*;
@@ -119,14 +120,15 @@ impl MacDesktop {
         )))
     }
 
-    /// The route for pointer events into a window.
+    /// The route for pointer events into a window: its process, never the
+    /// HID tap, which moves the person's pointer (input.rs).
     fn pointer_route(&self, t: &Target, delivery: Delivery) -> DResult<Route> {
         self.require_input()?;
         match delivery {
             Delivery::Foreground => {
                 super::refuse_if_locked("foreground input")?;
                 self.raise(t)?;
-                Ok(Route::Hid)
+                Ok(Route::Pid { pid: t.window.pid, window: t.window.id })
             }
             Delivery::Background if t.window.on_screen => {
                 Ok(Route::Pid { pid: t.window.pid, window: t.window.id })
@@ -231,7 +233,10 @@ impl MacDesktop {
             }
             return Ok(Route::Hid);
         }
-        let (app, win) = self.ax_window(t)?;
+        let (app, win) = match self.ax_window(t) {
+            Err(DesktopError::TargetNotFound(_)) if locked() => return locked_key_route(t),
+            found => found?,
+        };
         // Read strictly: which window has the keys must be known.
         let focused = app.try_element("AXFocusedWindow").map_err(|_| focus_unread(t))?;
         let is_key = focused.as_ref().is_some_and(|f| f.same(&win));
@@ -269,6 +274,17 @@ impl MacDesktop {
         // as the person's would.
         if focused.is_none() && overlay_editor_over(&app, &win, t) {
             return Ok(Route::Pid { pid: t.window.pid, window: t.window.id });
+        }
+        // The key window is another agent's: it is not taken from them.
+        if let Some((id, label)) = focused
+            .as_ref()
+            .and_then(Ax::window_id)
+            .and_then(|id| crate::leases::held_by_other(&id.to_string()).map(|label| (id, label)))
+        {
+            return Err(DesktopError::Unsupported(format!(
+                "window {} is not its app's key window, and the key window {id} is another agent's ({label}): keys would reach that agent's page, so nothing was sent. Use type_text with element_id, set_value or perform_action (they need no key window), or open a window of your own with press_key cmd+n",
+                t.window.id
+            )));
         }
         Err(DesktopError::Unsupported(format!(
             "the app has {windows} windows and window {} is not its key window, so keys sent in the background would reach another window. Use type_text with element_id, set_value or perform_action, or delivery foreground",
@@ -478,17 +494,6 @@ fn menu_role_once(el: &Ax) -> DResult<Option<String>> {
     let has_menu = menu_of(el).ok_or_else(unread)?.is_some();
     Ok(roles::opens_menu(&role, in_web, has_menu).then_some(role))
 }
-
-/// The refusal when which window has the keys cannot be read.
-fn focus_unread(t: &Target) -> DesktopError {
-    DesktopError::Unsupported(format!(
-        "{FOCUS_UNREAD} for over a second, so no keys were sent to window {}; take a screenshot of the app, or use set_value or perform_action",
-        t.window.id
-    ))
-}
-
-/// The start of [`focus_unread`]'s text, which [`MacDesktop::key_route`] reads again on.
-const FOCUS_UNREAD: &str = "which window of the app has the keys did not answer";
 
 /// Whether the element is, or sits inside, web content (an `AXWebArea`),
 /// read strictly: a read that fails on the way, or a walk past its bound,
@@ -1260,6 +1265,7 @@ fn click_inner(d: &MacDesktop, target: &PointerTarget, spec: &ClickSpec) -> DRes
     // again (the deny list, the protected apps and its place were checked
     // above and by prime_block_of, outside the scope).
     let mut title_before: Option<String> = None;
+    let mut place_before: Option<super::ax::MenuContext> = None;
     // A menu bar item's title and check mark before any scope: read back
     // after the settle (a toggle changes one of them).
     let item_toggle = if in_menu_bar { readback::Check::menu_item(&el) } else { None };
@@ -1296,6 +1302,9 @@ fn click_inner(d: &MacDesktop, target: &PointerTarget, spec: &ClickSpec) -> DRes
             .map_err(|why| DesktopError::Unsupported(why.into()))?;
         // Readable here: prime_block_of blocks an unreadable title.
         title_before = el.attr("AXTitle").ok().flatten().and_then(|v| v.as_string());
+        // Its place, read before the scope: a title the app changes while
+        // validating it is held to the deny list again without an AX read.
+        place_before = super::ax::menu_context(&el);
         let (key, short) = enable_menu_item(d, &t, &el, element_id)?;
         item_timeout = Some(short);
         Some(key)
@@ -1323,12 +1332,16 @@ fn click_inner(d: &MacDesktop, target: &PointerTarget, spec: &ClickSpec) -> DRes
             press_actions(spec.button).iter().find(|a| available.iter().any(|x| x == *a))
     {
         // In a scope: focus still on the target, the item's title as before
-        // (short reads), then live (not stopped, not past its bound, the
+        // or a new one the deny list allows (short reads), then live (not stopped, not past its bound, the
         // person did not switch to the app) last, right before the press.
         if let Some(key) = menu_key.as_ref() {
             let title_now = el.attr("AXTitle").ok().flatten().and_then(|v| v.as_string());
             if let Err(why) = roles::primed_press(true, focused_on_target(&t), false)
-                .and_then(|()| roles::same_item(title_before.as_deref(), title_now.as_deref()))
+                .and_then(|()| {
+                    roles::same_or_allowed(title_before.as_deref(), title_now.as_deref(), |now| {
+                        d.menu_item_check_in(place_before.as_ref(), now, &workspace::apps_named)
+                    })
+                })
                 .and_then(|()| roles::primed_press(key.live(), true, false))
             {
                 return Err(scope_refusal(menu_key.take(), why));
@@ -2666,10 +2679,15 @@ fn press_keys_inner(
     // the app's other windows is over it): the window is raised inside its
     // app, the app not activated, so it takes the app's keys; the window
     // order comes back after the keys ([`super::uncover`]).
+    // Not when the key window is another agent's ([`crate::leases`]): then
+    // the keys are refused below, except the new-window chord.
+    let why = if crate::leases::is_new_window(combo) {
+        super::uncover::Why::NewWindow
+    } else {
+        super::uncover::Why::Keys
+    };
     let _raised = if delivery == Delivery::Background {
-        d.ax_window(&t)
-            .ok()
-            .and_then(|(_, w)| super::uncover::uncover(&t, &w, super::uncover::Why::Keys))
+        d.ax_window(&t).ok().and_then(|(_, w)| super::uncover::uncover(&t, &w, why))
     } else {
         None
     };
@@ -2730,6 +2748,11 @@ fn press_keys_inner(
                 if let Some(why) = first.iter().find_map(|(el, _)| prime_block_of(el, None)) {
                     return Err(DesktopError::Unsupported(why.into()));
                 }
+                // Each match's place in the menus, read before any scope:
+                // a title its app changes while validating is held to the
+                // deny list again inside the scope without reading AX.
+                let places: Vec<Option<super::ax::MenuContext>> =
+                    first.iter().map(|(el, _)| super::ax::menu_context(el)).collect();
                 if let Some(key) = key_in_app(d, &t) {
                     // Every AX read inside the scope is short; restored on
                     // every exit.
@@ -2753,22 +2776,27 @@ fn press_keys_inner(
                         // enabled state are read again (short timeout, the
                         // bound checked between reads); the deny list and
                         // the protected apps were checked in the first walk,
-                        // outside it. A changed title fails closed.
+                        // outside it. A changed title is checked again (with
+                        // the place read before the scope); an unreadable one
+                        // fails closed.
                         let mut again = Vec::new();
-                        for (el, m0) in first {
+                        for ((el, m0), place) in first.into_iter().zip(places) {
                             if !key.live() {
                                 return Err(scope_refusal(
                                     Some(key),
                                     roles::primed_press(false, true, false).unwrap_err(),
                                 ));
                             }
-                            let mut m = m0.clone();
-                            m.enabled = el.bool("AXEnabled") == Some(true);
                             let title =
                                 el.attr("AXTitle").ok().flatten().and_then(|v| v.as_string());
-                            if roles::same_item(Some(&m0.title), title.as_deref()).is_err() {
-                                m.blocked = true;
-                            }
+                            // A retitled item (TextEdit's "Make Rich Text"
+                            // reads "Make Plain Text" once validated) is held
+                            // to the deny list again with the place read
+                            // before the scope: no AX read here.
+                            let mut m = roles::retitled_match(&m0, title.as_deref(), |now| {
+                                d.menu_item_check_in(place.as_ref(), now, &workspace::apps_named)
+                            });
+                            m.enabled = el.bool("AXEnabled") == Some(true);
                             again.push((el, m));
                         }
                         primed = Some(key);
@@ -3160,8 +3188,6 @@ pub(super) fn move_pointer(
         PointerTarget::Point { point, .. } => d.point_in(&t, *point)?,
         PointerTarget::Element { element_id, .. } => d.element_center(&t, element_id)?,
     };
-    // Background: the window must be on screen (pointer_route refuses
-    // otherwise); foreground raises it and posts at the HID tap.
     let route = d.pointer_route(&t, delivery)?;
     unprimed(route, |p| input::move_to(p, at))?;
     Ok(ActionOutcome::delivered(route.name()).at(at))

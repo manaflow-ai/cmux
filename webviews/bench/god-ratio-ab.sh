@@ -26,7 +26,9 @@
 # It prints the per-round ratios of the p95 rows (the worst checkpoint, what the cron reads) and of the p50 rows (the
 # median checkpoint). CLOCK=cpu passes on to the bench (CPU time, not wall). Each run's log goes to OUT (default
 # $FAST_CHECKS_OUT). The checkout itself is never touched.
+# bash32-parse: skip (cmux-ci test runs it on the fleet's Linux pool; declare -A)
 set -euo pipefail
+[ "${BASH_VERSINFO[0]}" -ge 4 ] || { echo "$0 needs bash 4 or later (macOS /bin/bash is 3.2): run it on the fleet, cmux-ci test -- bash $0, or with a newer bash" >&2; exit 2; }
 # `--pack BASE`: BASE's version of every file that differs between BASE and HEAD (modes and symlinks kept), the list of
 # those BASE lacks, and HEAD's SHA, which `files` checks it is laid over. Submodules are left as HEAD has them. BASE
 # should be the PR's merge-base: one env string holds at most 128 KiB.

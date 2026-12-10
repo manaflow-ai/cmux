@@ -96,7 +96,7 @@ extension AgentTurnStateStore {
 
     /// Whether a chat of `host` has its facts here: this Mac's or a mirrored acpmux's.
     private func isMirrored(_ host: String) -> Bool {
-        host == localHost || mirroredHosts.contains(host)
+        feeds(host)
     }
 
     // MARK: Reads
@@ -104,8 +104,10 @@ extension AgentTurnStateStore {
     /// Each acpmux peer's row of session id `session` (chats of other machines), by peer.
     public func peerRows(_ session: String) -> [String: AgentPeerRow] { sessions[session]?.peers ?? [:] }
 
-    /// The turn state of the session an agent chat tab shows.
-    public func state(for ref: AgentSessionRef) -> AgentTurnState? { local(ref)?.state }
+    /// The turn state of the session an agent chat tab shows: this Mac's (or a mirrored acpmux's) watch's, else, for a
+    /// chat of another machine (a Cloud VM), what its live page wire last read of it (``noteRemote(_:host:machine:)``):
+    /// every reader (the sidebar row's spinner, the tab's, hibernation) takes one path for local and Cloud chats.
+    public func state(for ref: AgentSessionRef) -> AgentTurnState? { named(ref)?.state }
 
     /// Whether the chat `ref` shows runs a turn now: by this Mac's (or a mirrored acpmux's) state, else, for a chat of
     /// another machine, by the row this Mac's acpmux has of it from the acpmux peer `isChatMachine` says is the chat's
@@ -114,13 +116,21 @@ extension AgentTurnStateStore {
     public func isWorking(_ ref: AgentSessionRef, isChatMachine: (_ peer: String) -> Bool) -> Bool {
         if let record = local(ref) { return record.state == .working }
         guard let session = ref.session else { return false }
+        if remote(ref)?.state == .working { return true }
         return existing(session)?.peers.values.contains { $0.state == .working && !$0.stale && isChatMachine($0.name) } ?? false
+    }
+
+    /// Whether the chat `ref` shows runs a turn now (``AgentTurnState/thinks(_:detail:)``): ``isWorking(_:isChatMachine:)``
+    /// less a chat of this Mac whose turn ended while a background command or subagent it started still runs.
+    public func runsTurn(_ ref: AgentSessionRef, isChatMachine: (_ peer: String) -> Bool) -> Bool {
+        if let record = local(ref) { return AgentTurnState.thinks(record.state, detail: record.detail) }
+        return isWorking(ref, isChatMachine: isChatMachine)
     }
 
     /// The last message of the session an agent chat tab shows.
     public func lastMessage(for ref: AgentSessionRef) -> String? { local(ref)?.lastMessage }
     /// The last message of `session` as any watch wrote it, this Mac's or an acpmux peer's chat (the
-    /// records are keyed by session id): the Chief pet's chat (Show in Mini) may run on a peer.
+    /// records are keyed by session id).
     public func lastMessage(session: String) -> String? { sessions[session]?.lastMessage }
 
     /// The recent moments of the chat an agent chat tab shows (u3320); empty off this Mac.

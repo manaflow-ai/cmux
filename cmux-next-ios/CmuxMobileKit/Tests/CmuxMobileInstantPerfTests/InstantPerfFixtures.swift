@@ -114,13 +114,9 @@ enum HomeInboxFixture {
             row["unread"] = rng.chance(30) ? rng.int(1...40) : 0
             let at = now.addingTimeInterval(-span * Double(index) / Double(count) - Double(rng.int(0...600)))
             row["activity_at"] = stamp.string(from: at)
-            // One row in ten carries a long Markdown reply (1.5-4 KB), the rest a line or two. Drawn
-            // from the row's index alone, so row N reads the same words in both lists: the first
-            // windows then differ in the list's size, not in what their previews cost to parse
-            // (drawn from each list's own seed they were 17.3 vs 13.4 KB, 1.29x the bytes).
+            // One row in ten carries a long Markdown reply (1.5-4 KB), the rest a line or two.
             let long = index % 10 == 3
-            var words = SeededRandom(seed: 0x5052_4556_0000 &+ UInt64(index))
-            row["preview"] = markdown(&words, bytes: long ? 1_500...4_000 : 80...400)
+            row["preview"] = markdown(&rng, bytes: long ? 1_500...4_000 : 80...400)
                 .replacingOccurrences(of: "\\n", with: "\n")
             if isChief {
                 row["chief"] = "agent_chief_\(index)"
@@ -451,6 +447,34 @@ final class InstantPerfAcpmux: @unchecked Sendable {
                 let eligible = log.prompts.prefix(while: { $0 < upper }).filter { $0 >= lower }
                 picked = Array(eligible.suffix(limit))
                 more = eligible.count > picked.count
+            } else if params["joinChunks"] as? Bool == true {
+                // A streamed reply's chunks joined, one record a run (acpmux `hub/chunk_join.rs`):
+                // a chunk the record after it goes on with adds its text to that record, takes no
+                // slot of `limit`, and the record names the run's first seq (`msg._joinedFrom`).
+                var lines: [(line: String, chunk: JoinableChunk?)] = []
+                var index = upper - 1
+                var bytes = 0
+                var oldest = upper
+                while index >= lower {
+                    let (line, size) = sent(index)
+                    let chunk = JoinableChunk(line)
+                    if let chunk, let last = lines.last, var run = last.chunk, run.same == chunk.same,
+                       run.text.utf8.count + chunk.text.utf8.count <= 32 * 1024, bytes + chunk.text.utf8.count <= maxBytes {
+                        run.text = chunk.text + run.text
+                        run.from = index + 1
+                        bytes += chunk.text.utf8.count
+                        lines[lines.count - 1] = (run.line, run)
+                    } else {
+                        if lines.count == limit || (!lines.isEmpty && bytes + size > maxBytes) { break }
+                        bytes += size
+                        lines.append((line, chunk))
+                    }
+                    oldest = index
+                    index -= 1
+                }
+                more = index >= lower
+                let json = #""hasMore":\#(more),"events":[\#(lines.reversed().map(\.line).joined(separator: ","))]"#
+                return (json, lines.isEmpty ? nil : oldest...(upper - 1))
             } else {
                 var index = upper - 1
                 var bytes = 0
@@ -467,6 +491,44 @@ final class InstantPerfAcpmux: @unchecked Sendable {
         }
         let json = #""hasMore":\#(more),"events":[\#(picked.map { sent($0).line }.joined(separator: ","))]"#
         return (json, picked.first.flatMap { first in picked.last.map { first...$0 } })
+    }
+}
+
+/// A chunk record's line in parts (the fake's `joinChunks`): what a run's records share, and its text.
+private struct JoinableChunk {
+    /// Up to `"dir"`: the record's own seq and time.
+    var head: String
+    /// From `"dir"` to the text, and what follows the text: the same for every chunk of a run.
+    var same: String
+    var before: String
+    var after: String
+    var text: String
+    /// The seq of the run's first chunk, once another chunk joined.
+    var from: Int?
+
+    init?(_ line: String) {
+        guard line.contains(#""kind":"agent_message_chunk""#) || line.contains(#""kind":"agent_thought_chunk""#),
+              let dir = line.range(of: #""dir":"#),
+              let marker = line.range(of: #""content":{"type":"text","text":""#, range: dir.upperBound..<line.endIndex) else { return nil }
+        // The text ends at its first quote that no backslash escapes.
+        var end = marker.upperBound
+        var escaped = false
+        while end < line.endIndex {
+            let character = line[end]
+            if escaped { escaped = false } else if character == "\\" { escaped = true } else if character == "\"" { break }
+            end = line.index(after: end)
+        }
+        guard end < line.endIndex else { return nil }
+        head = String(line[..<dir.lowerBound])
+        before = String(line[dir.lowerBound..<marker.upperBound])
+        after = String(line[end...])
+        same = before + after
+        text = String(line[marker.upperBound..<end])
+    }
+
+    var line: String {
+        guard let from else { return head + before + text + after }
+        return head + before.replacingOccurrences(of: #""msg":{"#, with: #""msg":{"_joinedFrom":\#(from),"#) + text + after
     }
 }
 

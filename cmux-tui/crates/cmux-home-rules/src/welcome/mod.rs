@@ -4,8 +4,8 @@
 //!   the person's shortcuts (`ChiefWelcome`, `ChiefWelcome+Shortcuts`, `ChiefWelcomePlayer`'s steps).
 //! - [`intro`]: which intro an empty Chief conversation shows and what showing it records
 //!   (`ChiefIntroStore`, `ChiefIntroKind`), and whether the Switching card shows (`HomeSwitchKeysSource`).
-//! - [`pet`]: each Chief's pet character (`ChiefMascotPicks`) and the pet's notice from a daemon
-//!   notification (`ChiefPetNotice+Daemon`).
+//! - [`onboarding`]: Meet Chief's once-per-install state, its steps, where a Chief chat shows it and the
+//!   look step's text size (`ChiefOnboarding`).
 //! - [`views`]: the Chief view gallery's Fleet and Landing reads and its agent rows (`ChiefViewsFeeds`,
 //!   `ChiefViewsAgent`).
 //! - [`tools`]: the `optchat-chief` usage and memory tools' lookup and arguments (`ChiefUsageTool`,
@@ -23,7 +23,7 @@ pub mod attachments;
 pub mod colors;
 pub mod intro;
 pub mod memory;
-pub mod pet;
+pub mod onboarding;
 pub mod script;
 pub mod text;
 pub mod tools;
@@ -47,12 +47,10 @@ pub const OPS: &[&str] = &[
     "intro",
     "markShown",
     "switchKeys",
-    // pet
-    "mascotPicksLoad",
-    "mascot",
-    "mascotPicked",
-    "mascotRemember",
-    "petNotice",
+    // onboarding
+    "onboarding",
+    "onboardingPlace",
+    "onboardingLook",
     // views
     "fleetDataUrl",
     "validFleetUrl",
@@ -101,9 +99,7 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         "beats" | "typingTime" | "readingPause" | "playSteps" | "importRequest" | "shortcut"
         | "shortcutActions" | "aboutText" => script::call(name, request),
         "intro" | "markShown" | "switchKeys" => intro::call(name, request),
-        "mascotPicksLoad" | "mascot" | "mascotPicked" | "mascotRemember" | "petNotice" => {
-            pet::call(name, request)
-        }
+        "onboarding" | "onboardingPlace" | "onboardingLook" => onboarding::call(name, request),
         "fleetDataUrl"
         | "validFleetUrl"
         | "fleetReply"

@@ -229,9 +229,9 @@ pub(super) fn try_handle(
         return None;
     }
     let RuntimeRequest { id, command } = serde_json::from_str(message).ok()?;
-    let runtimes = &mux.control_clients.browser_runtimes;
-    if !(mux.control_clients.is_unix(client)
-        && mux.control_clients.supports_capability(client, BROWSER_RUNTIME_CAPABILITY))
+    let runtimes = &mux.control_clients().browser_runtimes;
+    if !(mux.control_clients().is_unix(client)
+        && mux.control_clients().supports_capability(client, BROWSER_RUNTIME_CAPABILITY))
     {
         return Some(fail(
             writer,
@@ -304,7 +304,7 @@ fn start(
             );
         }
     }
-    let runtimes = &mux.control_clients.browser_runtimes;
+    let runtimes = &mux.control_clients().browser_runtimes;
     let Some((version, executable)) = runtimes.installed() else {
         return fail(
             writer,
@@ -328,13 +328,13 @@ fn start(
         .name("mux-browser-runtime-start".into())
         .stack_size(THREAD_STACK_BYTES)
         .spawn(move || {
-            let runtimes = &worker_mux.control_clients.browser_runtimes;
+            let runtimes = &worker_mux.control_clients().browser_runtimes;
             let launched = launch(runtimes, client, &executable, url.as_deref());
             runtimes.lock().release(client);
             match launched {
                 Ok((runtime_id, port, secret)) => {
                     // The connection may have ended during the start.
-                    if !worker_mux.control_clients.is_unix(client) {
+                    if !worker_mux.control_clients().is_unix(client) {
                         runtimes.disconnect(client);
                         return;
                     }

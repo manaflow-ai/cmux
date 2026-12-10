@@ -1431,6 +1431,9 @@
           "\"stack\""
         ]
       },
+      "/layout_revision": {
+        "ty": "uint64"
+      },
       "/screen": {
         "ty": "uint64",
         "required": true
@@ -3212,7 +3215,40 @@
         "ty": "object"
       },
       "/entity/columns/*/dock": {
-        "ty": "json"
+        "ty": "object"
+      },
+      "/entity/columns/*/dock/allow_tabs": {
+        "ty": "boolean"
+      },
+      "/entity/columns/*/dock/edge": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "bottom",
+          "left",
+          "right",
+          "top"
+        ]
+      },
+      "/entity/columns/*/dock/mode": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "docked",
+          "overlay"
+        ]
+      },
+      "/entity/columns/*/dock/permanent": {
+        "ty": "boolean"
+      },
+      "/entity/columns/*/dock/pinned": {
+        "ty": "boolean"
+      },
+      "/entity/columns/*/dock/role": {
+        "ty": "enum",
+        "values": [
+          "agent_chat"
+        ]
       },
       "/entity/columns/*/id": {
         "ty": "uint64",
@@ -3353,7 +3389,30 @@
         "required": true
       },
       "/entity/floating": {
-        "ty": "json"
+        "ty": "array"
+      },
+      "/entity/floating/*": {
+        "ty": "object"
+      },
+      "/entity/floating/*/h": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/floating/*/pane": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/entity/floating/*/w": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/floating/*/x": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/floating/*/y": {
+        "ty": "float64",
+        "required": true
       },
       "/entity/group": {
         "ty": "string",
@@ -3430,6 +3489,9 @@
           "\"split\"",
           "\"stack\""
         ]
+      },
+      "/entity/layout_revision": {
+        "ty": "uint64"
       },
       "/entity/name": {
         "ty": "string",
@@ -3879,7 +3941,40 @@
         "ty": "object"
       },
       "/entity/columns/*/dock": {
-        "ty": "json"
+        "ty": "object"
+      },
+      "/entity/columns/*/dock/allow_tabs": {
+        "ty": "boolean"
+      },
+      "/entity/columns/*/dock/edge": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "bottom",
+          "left",
+          "right",
+          "top"
+        ]
+      },
+      "/entity/columns/*/dock/mode": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "docked",
+          "overlay"
+        ]
+      },
+      "/entity/columns/*/dock/permanent": {
+        "ty": "boolean"
+      },
+      "/entity/columns/*/dock/pinned": {
+        "ty": "boolean"
+      },
+      "/entity/columns/*/dock/role": {
+        "ty": "enum",
+        "values": [
+          "agent_chat"
+        ]
       },
       "/entity/columns/*/id": {
         "ty": "uint64",
@@ -4020,7 +4115,30 @@
         "required": true
       },
       "/entity/floating": {
-        "ty": "json"
+        "ty": "array"
+      },
+      "/entity/floating/*": {
+        "ty": "object"
+      },
+      "/entity/floating/*/h": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/floating/*/pane": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/entity/floating/*/w": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/floating/*/x": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/floating/*/y": {
+        "ty": "float64",
+        "required": true
       },
       "/entity/group": {
         "ty": "string",
@@ -4097,6 +4215,9 @@
           "\"split\"",
           "\"stack\""
         ]
+      },
+      "/entity/layout_revision": {
+        "ty": "uint64"
       },
       "/entity/name": {
         "ty": "string",
@@ -4517,6 +4638,10 @@
         "ty": "uint64",
         "required": true
       },
+      "/transaction": {
+        "ty": "string",
+        "nullable": true
+      },
       "/workspace": {
         "ty": "uint64",
         "required": true
@@ -4546,7 +4671,40 @@
         "ty": "object"
       },
       "/entity/columns/*/dock": {
-        "ty": "json"
+        "ty": "object"
+      },
+      "/entity/columns/*/dock/allow_tabs": {
+        "ty": "boolean"
+      },
+      "/entity/columns/*/dock/edge": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "bottom",
+          "left",
+          "right",
+          "top"
+        ]
+      },
+      "/entity/columns/*/dock/mode": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "docked",
+          "overlay"
+        ]
+      },
+      "/entity/columns/*/dock/permanent": {
+        "ty": "boolean"
+      },
+      "/entity/columns/*/dock/pinned": {
+        "ty": "boolean"
+      },
+      "/entity/columns/*/dock/role": {
+        "ty": "enum",
+        "values": [
+          "agent_chat"
+        ]
       },
       "/entity/columns/*/id": {
         "ty": "uint64",
@@ -4687,7 +4845,30 @@
         "required": true
       },
       "/entity/floating": {
-        "ty": "json"
+        "ty": "array"
+      },
+      "/entity/floating/*": {
+        "ty": "object"
+      },
+      "/entity/floating/*/h": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/floating/*/pane": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/entity/floating/*/w": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/floating/*/x": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/floating/*/y": {
+        "ty": "float64",
+        "required": true
       },
       "/entity/group": {
         "ty": "string",
@@ -4764,6 +4945,9 @@
           "\"split\"",
           "\"stack\""
         ]
+      },
+      "/entity/layout_revision": {
+        "ty": "uint64"
       },
       "/entity/name": {
         "ty": "string",
@@ -5227,7 +5411,40 @@
         "ty": "object"
       },
       "/entity/columns/*/dock": {
-        "ty": "json"
+        "ty": "object"
+      },
+      "/entity/columns/*/dock/allow_tabs": {
+        "ty": "boolean"
+      },
+      "/entity/columns/*/dock/edge": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "bottom",
+          "left",
+          "right",
+          "top"
+        ]
+      },
+      "/entity/columns/*/dock/mode": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "docked",
+          "overlay"
+        ]
+      },
+      "/entity/columns/*/dock/permanent": {
+        "ty": "boolean"
+      },
+      "/entity/columns/*/dock/pinned": {
+        "ty": "boolean"
+      },
+      "/entity/columns/*/dock/role": {
+        "ty": "enum",
+        "values": [
+          "agent_chat"
+        ]
       },
       "/entity/columns/*/id": {
         "ty": "uint64",
@@ -5368,7 +5585,30 @@
         "required": true
       },
       "/entity/floating": {
-        "ty": "json"
+        "ty": "array"
+      },
+      "/entity/floating/*": {
+        "ty": "object"
+      },
+      "/entity/floating/*/h": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/floating/*/pane": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/entity/floating/*/w": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/floating/*/x": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/floating/*/y": {
+        "ty": "float64",
+        "required": true
       },
       "/entity/group": {
         "ty": "string",
@@ -5445,6 +5685,9 @@
           "\"split\"",
           "\"stack\""
         ]
+      },
+      "/entity/layout_revision": {
+        "ty": "uint64"
       },
       "/entity/name": {
         "ty": "string",
@@ -7955,7 +8198,40 @@
         "ty": "object"
       },
       "/entity/screens/*/columns/*/dock": {
-        "ty": "json"
+        "ty": "object"
+      },
+      "/entity/screens/*/columns/*/dock/allow_tabs": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/edge": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "bottom",
+          "left",
+          "right",
+          "top"
+        ]
+      },
+      "/entity/screens/*/columns/*/dock/mode": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "docked",
+          "overlay"
+        ]
+      },
+      "/entity/screens/*/columns/*/dock/permanent": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/pinned": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/role": {
+        "ty": "enum",
+        "values": [
+          "agent_chat"
+        ]
       },
       "/entity/screens/*/columns/*/id": {
         "ty": "uint64",
@@ -8096,7 +8372,30 @@
         "required": true
       },
       "/entity/screens/*/floating": {
-        "ty": "json"
+        "ty": "array"
+      },
+      "/entity/screens/*/floating/*": {
+        "ty": "object"
+      },
+      "/entity/screens/*/floating/*/h": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/pane": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/w": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/x": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/y": {
+        "ty": "float64",
+        "required": true
       },
       "/entity/screens/*/group": {
         "ty": "string",
@@ -8173,6 +8472,9 @@
           "\"split\"",
           "\"stack\""
         ]
+      },
+      "/entity/screens/*/layout_revision": {
+        "ty": "uint64"
       },
       "/entity/screens/*/name": {
         "ty": "string",
@@ -8764,7 +9066,40 @@
         "ty": "object"
       },
       "/entity/screens/*/columns/*/dock": {
-        "ty": "json"
+        "ty": "object"
+      },
+      "/entity/screens/*/columns/*/dock/allow_tabs": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/edge": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "bottom",
+          "left",
+          "right",
+          "top"
+        ]
+      },
+      "/entity/screens/*/columns/*/dock/mode": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "docked",
+          "overlay"
+        ]
+      },
+      "/entity/screens/*/columns/*/dock/permanent": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/pinned": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/role": {
+        "ty": "enum",
+        "values": [
+          "agent_chat"
+        ]
       },
       "/entity/screens/*/columns/*/id": {
         "ty": "uint64",
@@ -8905,7 +9240,30 @@
         "required": true
       },
       "/entity/screens/*/floating": {
-        "ty": "json"
+        "ty": "array"
+      },
+      "/entity/screens/*/floating/*": {
+        "ty": "object"
+      },
+      "/entity/screens/*/floating/*/h": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/pane": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/w": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/x": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/y": {
+        "ty": "float64",
+        "required": true
       },
       "/entity/screens/*/group": {
         "ty": "string",
@@ -8982,6 +9340,9 @@
           "\"split\"",
           "\"stack\""
         ]
+      },
+      "/entity/screens/*/layout_revision": {
+        "ty": "uint64"
       },
       "/entity/screens/*/name": {
         "ty": "string",
@@ -9573,7 +9934,40 @@
         "ty": "object"
       },
       "/entity/screens/*/columns/*/dock": {
-        "ty": "json"
+        "ty": "object"
+      },
+      "/entity/screens/*/columns/*/dock/allow_tabs": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/edge": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "bottom",
+          "left",
+          "right",
+          "top"
+        ]
+      },
+      "/entity/screens/*/columns/*/dock/mode": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "docked",
+          "overlay"
+        ]
+      },
+      "/entity/screens/*/columns/*/dock/permanent": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/pinned": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/role": {
+        "ty": "enum",
+        "values": [
+          "agent_chat"
+        ]
       },
       "/entity/screens/*/columns/*/id": {
         "ty": "uint64",
@@ -9714,7 +10108,30 @@
         "required": true
       },
       "/entity/screens/*/floating": {
-        "ty": "json"
+        "ty": "array"
+      },
+      "/entity/screens/*/floating/*": {
+        "ty": "object"
+      },
+      "/entity/screens/*/floating/*/h": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/pane": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/w": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/x": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/y": {
+        "ty": "float64",
+        "required": true
       },
       "/entity/screens/*/group": {
         "ty": "string",
@@ -9791,6 +10208,9 @@
           "\"split\"",
           "\"stack\""
         ]
+      },
+      "/entity/screens/*/layout_revision": {
+        "ty": "uint64"
       },
       "/entity/screens/*/name": {
         "ty": "string",
@@ -10382,7 +10802,40 @@
         "ty": "object"
       },
       "/entity/screens/*/columns/*/dock": {
-        "ty": "json"
+        "ty": "object"
+      },
+      "/entity/screens/*/columns/*/dock/allow_tabs": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/edge": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "bottom",
+          "left",
+          "right",
+          "top"
+        ]
+      },
+      "/entity/screens/*/columns/*/dock/mode": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "docked",
+          "overlay"
+        ]
+      },
+      "/entity/screens/*/columns/*/dock/permanent": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/pinned": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/role": {
+        "ty": "enum",
+        "values": [
+          "agent_chat"
+        ]
       },
       "/entity/screens/*/columns/*/id": {
         "ty": "uint64",
@@ -10523,7 +10976,30 @@
         "required": true
       },
       "/entity/screens/*/floating": {
-        "ty": "json"
+        "ty": "array"
+      },
+      "/entity/screens/*/floating/*": {
+        "ty": "object"
+      },
+      "/entity/screens/*/floating/*/h": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/pane": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/w": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/x": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/y": {
+        "ty": "float64",
+        "required": true
       },
       "/entity/screens/*/group": {
         "ty": "string",
@@ -10600,6 +11076,9 @@
           "\"split\"",
           "\"stack\""
         ]
+      },
+      "/entity/screens/*/layout_revision": {
+        "ty": "uint64"
       },
       "/entity/screens/*/name": {
         "ty": "string",
@@ -11191,7 +11670,40 @@
         "ty": "object"
       },
       "/entity/screens/*/columns/*/dock": {
-        "ty": "json"
+        "ty": "object"
+      },
+      "/entity/screens/*/columns/*/dock/allow_tabs": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/edge": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "bottom",
+          "left",
+          "right",
+          "top"
+        ]
+      },
+      "/entity/screens/*/columns/*/dock/mode": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "docked",
+          "overlay"
+        ]
+      },
+      "/entity/screens/*/columns/*/dock/permanent": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/pinned": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/role": {
+        "ty": "enum",
+        "values": [
+          "agent_chat"
+        ]
       },
       "/entity/screens/*/columns/*/id": {
         "ty": "uint64",
@@ -11332,7 +11844,30 @@
         "required": true
       },
       "/entity/screens/*/floating": {
-        "ty": "json"
+        "ty": "array"
+      },
+      "/entity/screens/*/floating/*": {
+        "ty": "object"
+      },
+      "/entity/screens/*/floating/*/h": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/pane": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/w": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/x": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/y": {
+        "ty": "float64",
+        "required": true
       },
       "/entity/screens/*/group": {
         "ty": "string",
@@ -11409,6 +11944,9 @@
           "\"split\"",
           "\"stack\""
         ]
+      },
+      "/entity/screens/*/layout_revision": {
+        "ty": "uint64"
       },
       "/entity/screens/*/name": {
         "ty": "string",
@@ -11978,7 +12516,40 @@
         "ty": "object"
       },
       "/entity/screens/*/columns/*/dock": {
-        "ty": "json"
+        "ty": "object"
+      },
+      "/entity/screens/*/columns/*/dock/allow_tabs": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/edge": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "bottom",
+          "left",
+          "right",
+          "top"
+        ]
+      },
+      "/entity/screens/*/columns/*/dock/mode": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "docked",
+          "overlay"
+        ]
+      },
+      "/entity/screens/*/columns/*/dock/permanent": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/pinned": {
+        "ty": "boolean"
+      },
+      "/entity/screens/*/columns/*/dock/role": {
+        "ty": "enum",
+        "values": [
+          "agent_chat"
+        ]
       },
       "/entity/screens/*/columns/*/id": {
         "ty": "uint64",
@@ -12119,7 +12690,30 @@
         "required": true
       },
       "/entity/screens/*/floating": {
-        "ty": "json"
+        "ty": "array"
+      },
+      "/entity/screens/*/floating/*": {
+        "ty": "object"
+      },
+      "/entity/screens/*/floating/*/h": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/pane": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/w": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/x": {
+        "ty": "float64",
+        "required": true
+      },
+      "/entity/screens/*/floating/*/y": {
+        "ty": "float64",
+        "required": true
       },
       "/entity/screens/*/group": {
         "ty": "string",
@@ -12196,6 +12790,9 @@
           "\"split\"",
           "\"stack\""
         ]
+      },
+      "/entity/screens/*/layout_revision": {
+        "ty": "uint64"
       },
       "/entity/screens/*/name": {
         "ty": "string",
@@ -13335,6 +13932,16 @@
       }
     },
     "request:close-pane": {
+      "/close_sizing": {
+        "ty": "object",
+        "nullable": true
+      },
+      "/close_sizing/even": {
+        "ty": "boolean"
+      },
+      "/close_sizing/fit_columns": {
+        "ty": "boolean"
+      },
       "/end_terminals": {
         "ty": "boolean"
       },
@@ -13376,12 +13983,32 @@
       }
     },
     "request:close-surface": {
+      "/close_sizing": {
+        "ty": "object",
+        "nullable": true
+      },
+      "/close_sizing/even": {
+        "ty": "boolean"
+      },
+      "/close_sizing/fit_columns": {
+        "ty": "boolean"
+      },
       "/surface": {
         "ty": "uint64",
         "required": true
       }
     },
     "request:close-tab-group": {
+      "/close_sizing": {
+        "ty": "object",
+        "nullable": true
+      },
+      "/close_sizing/even": {
+        "ty": "boolean"
+      },
+      "/close_sizing/fit_columns": {
+        "ty": "boolean"
+      },
       "/end_terminals": {
         "ty": "boolean"
       },
@@ -13391,6 +14018,16 @@
       }
     },
     "request:close-tabs": {
+      "/close_sizing": {
+        "ty": "object",
+        "nullable": true
+      },
+      "/close_sizing/even": {
+        "ty": "boolean"
+      },
+      "/close_sizing/fit_columns": {
+        "ty": "boolean"
+      },
       "/end_terminals": {
         "ty": "boolean"
       },
@@ -15533,6 +16170,16 @@
         "required": true
       }
     },
+    "request:live-auto": {
+      "/op": {
+        "ty": "string",
+        "required": true
+      },
+      "/worktree": {
+        "ty": "string",
+        "nullable": true
+      }
+    },
     "request:machine-listening-tcp": {},
     "request:machine-usage": {},
     "request:mark-workspaces-provider-managed": {
@@ -15756,6 +16403,14 @@
         "ty": "float32",
         "nullable": true
       },
+      "/sizing": {
+        "ty": "enum",
+        "nullable": true,
+        "values": [
+          "even",
+          "halve"
+        ]
+      },
       "/transaction": {
         "ty": "string",
         "nullable": true
@@ -15886,6 +16541,10 @@
         "ty": "uint64",
         "required": true
       },
+      "/pane_id": {
+        "ty": "string",
+        "nullable": true
+      },
       "/ratio": {
         "ty": "float32",
         "nullable": true
@@ -15931,6 +16590,14 @@
       "/respawn/url": {
         "ty": "string",
         "nullable": true
+      },
+      "/sizing": {
+        "ty": "enum",
+        "nullable": true,
+        "values": [
+          "even",
+          "halve"
+        ]
       },
       "/surface": {
         "ty": "uint64",
@@ -16174,6 +16841,14 @@
         "ty": "string",
         "nullable": true
       },
+      "/split/sizing": {
+        "ty": "enum",
+        "nullable": true,
+        "values": [
+          "even",
+          "halve"
+        ]
+      },
       "/split/split_id": {
         "ty": "string",
         "nullable": true
@@ -16266,6 +16941,14 @@
       "/split/pane_id": {
         "ty": "string",
         "nullable": true
+      },
+      "/split/sizing": {
+        "ty": "enum",
+        "nullable": true,
+        "values": [
+          "even",
+          "halve"
+        ]
       },
       "/split/split_id": {
         "ty": "string",
@@ -16790,6 +17473,12 @@
         "required": true
       }
     },
+    "request:program-resume-records": {
+      "/terminal_id": {
+        "ty": "string",
+        "nullable": true
+      }
+    },
     "request:put-blob": {
       "/data": {
         "ty": "string",
@@ -16924,6 +17613,20 @@
       "/surface": {
         "ty": "uint64",
         "required": true
+      }
+    },
+    "request:record-notification-delivery": {
+      "/desktop": {
+        "ty": "string",
+        "required": true
+      },
+      "/notification": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/reason": {
+        "ty": "string",
+        "nullable": true
       }
     },
     "request:register-browser-provider": {
@@ -17678,6 +18381,10 @@
       }
     },
     "request:set-layout-sizes": {
+      "/expected_layout_revision": {
+        "ty": "uint64",
+        "nullable": true
+      },
       "/transaction": {
         "ty": "uint64",
         "required": true
@@ -17785,6 +18492,10 @@
       "/column": {
         "ty": "uint64",
         "required": true
+      },
+      "/expected_layout_revision": {
+        "ty": "uint64",
+        "nullable": true
       },
       "/fit": {
         "ty": "boolean"
@@ -17913,6 +18624,10 @@
       }
     },
     "request:set-split-ratio": {
+      "/expected_layout_revision": {
+        "ty": "uint64",
+        "nullable": true
+      },
       "/ratio": {
         "ty": "float32",
         "required": true
@@ -17989,6 +18704,10 @@
       }
     },
     "request:set-viewport-pane-width": {
+      "/expected_layout_revision": {
+        "ty": "uint64",
+        "nullable": true
+      },
       "/pane": {
         "ty": "uint64",
         "required": true
@@ -18105,6 +18824,10 @@
       "/generation": {
         "ty": "string",
         "required": true
+      },
+      "/hand_listener_to": {
+        "ty": "string",
+        "nullable": true
       },
       "/if_idle": {
         "ty": "boolean"
@@ -18224,6 +18947,14 @@
       },
       "/shell_args/*": {
         "ty": "string"
+      },
+      "/sizing": {
+        "ty": "enum",
+        "nullable": true,
+        "values": [
+          "even",
+          "halve"
+        ]
       },
       "/split_id": {
         "ty": "string",
@@ -18553,6 +19284,10 @@
       }
     },
     "request:update-frontend-browser-tab": {
+      "/engine": {
+        "ty": "string",
+        "nullable": true
+      },
       "/favicon_url": {
         "ty": "string",
         "nullable": true
@@ -18747,6 +19482,25 @@
       },
       "/terminal_ids/*": {
         "ty": "string"
+      }
+    },
+    "request:vault-env": {
+      "/access_token": {
+        "ty": "string",
+        "required": true
+      },
+      "/action": {
+        "ty": "string",
+        "required": true
+      },
+      "/params": {
+        "ty": "json",
+        "required": true,
+        "nullable": true
+      },
+      "/platform_origin": {
+        "ty": "string",
+        "required": true
       }
     },
     "request:vt-state": {
@@ -23728,6 +24482,12 @@
       "/data/*/attached/*": {
         "ty": "uint64"
       },
+      "/data/*/capabilities": {
+        "ty": "array"
+      },
+      "/data/*/capabilities/*": {
+        "ty": "string"
+      },
       "/data/*/client": {
         "ty": "uint64",
         "required": true
@@ -24215,7 +24975,40 @@
         "ty": "object"
       },
       "/data/changed/*/screens/*/columns/*/dock": {
-        "ty": "json"
+        "ty": "object"
+      },
+      "/data/changed/*/screens/*/columns/*/dock/allow_tabs": {
+        "ty": "boolean"
+      },
+      "/data/changed/*/screens/*/columns/*/dock/edge": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "bottom",
+          "left",
+          "right",
+          "top"
+        ]
+      },
+      "/data/changed/*/screens/*/columns/*/dock/mode": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "docked",
+          "overlay"
+        ]
+      },
+      "/data/changed/*/screens/*/columns/*/dock/permanent": {
+        "ty": "boolean"
+      },
+      "/data/changed/*/screens/*/columns/*/dock/pinned": {
+        "ty": "boolean"
+      },
+      "/data/changed/*/screens/*/columns/*/dock/role": {
+        "ty": "enum",
+        "values": [
+          "agent_chat"
+        ]
       },
       "/data/changed/*/screens/*/columns/*/id": {
         "ty": "uint64",
@@ -24356,7 +25149,30 @@
         "required": true
       },
       "/data/changed/*/screens/*/floating": {
-        "ty": "json"
+        "ty": "array"
+      },
+      "/data/changed/*/screens/*/floating/*": {
+        "ty": "object"
+      },
+      "/data/changed/*/screens/*/floating/*/h": {
+        "ty": "float64",
+        "required": true
+      },
+      "/data/changed/*/screens/*/floating/*/pane": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/data/changed/*/screens/*/floating/*/w": {
+        "ty": "float64",
+        "required": true
+      },
+      "/data/changed/*/screens/*/floating/*/x": {
+        "ty": "float64",
+        "required": true
+      },
+      "/data/changed/*/screens/*/floating/*/y": {
+        "ty": "float64",
+        "required": true
       },
       "/data/changed/*/screens/*/group": {
         "ty": "string",
@@ -24433,6 +25249,9 @@
           "\"split\"",
           "\"stack\""
         ]
+      },
+      "/data/changed/*/screens/*/layout_revision": {
+        "ty": "uint64"
       },
       "/data/changed/*/screens/*/name": {
         "ty": "string",
@@ -25070,7 +25889,40 @@
         "ty": "object"
       },
       "/data/workspaces/*/screens/*/columns/*/dock": {
-        "ty": "json"
+        "ty": "object"
+      },
+      "/data/workspaces/*/screens/*/columns/*/dock/allow_tabs": {
+        "ty": "boolean"
+      },
+      "/data/workspaces/*/screens/*/columns/*/dock/edge": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "bottom",
+          "left",
+          "right",
+          "top"
+        ]
+      },
+      "/data/workspaces/*/screens/*/columns/*/dock/mode": {
+        "ty": "enum",
+        "required": true,
+        "values": [
+          "docked",
+          "overlay"
+        ]
+      },
+      "/data/workspaces/*/screens/*/columns/*/dock/permanent": {
+        "ty": "boolean"
+      },
+      "/data/workspaces/*/screens/*/columns/*/dock/pinned": {
+        "ty": "boolean"
+      },
+      "/data/workspaces/*/screens/*/columns/*/dock/role": {
+        "ty": "enum",
+        "values": [
+          "agent_chat"
+        ]
       },
       "/data/workspaces/*/screens/*/columns/*/id": {
         "ty": "uint64",
@@ -25211,7 +26063,30 @@
         "required": true
       },
       "/data/workspaces/*/screens/*/floating": {
-        "ty": "json"
+        "ty": "array"
+      },
+      "/data/workspaces/*/screens/*/floating/*": {
+        "ty": "object"
+      },
+      "/data/workspaces/*/screens/*/floating/*/h": {
+        "ty": "float64",
+        "required": true
+      },
+      "/data/workspaces/*/screens/*/floating/*/pane": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/data/workspaces/*/screens/*/floating/*/w": {
+        "ty": "float64",
+        "required": true
+      },
+      "/data/workspaces/*/screens/*/floating/*/x": {
+        "ty": "float64",
+        "required": true
+      },
+      "/data/workspaces/*/screens/*/floating/*/y": {
+        "ty": "float64",
+        "required": true
       },
       "/data/workspaces/*/screens/*/group": {
         "ty": "string",
@@ -25288,6 +26163,9 @@
           "\"split\"",
           "\"stack\""
         ]
+      },
+      "/data/workspaces/*/screens/*/layout_revision": {
+        "ty": "uint64"
       },
       "/data/workspaces/*/screens/*/name": {
         "ty": "string",
@@ -25702,6 +26580,12 @@
       },
       "/data/workspaces/*/unread_count": {
         "ty": "uint64"
+      }
+    },
+    "response:live-auto": {
+      "/data": {
+        "ty": "json",
+        "required": true
       }
     },
     "response:machine-listening-tcp": {
@@ -26655,6 +27539,52 @@
         "nullable": true
       }
     },
+    "response:program-resume-records": {
+      "/data/records": {
+        "ty": "array",
+        "required": true
+      },
+      "/data/records/*": {
+        "ty": "object"
+      },
+      "/data/records/*/accepted_at_ms": {
+        "ty": "uint64",
+        "required": true
+      },
+      "/data/records/*/argv": {
+        "ty": "array",
+        "required": true
+      },
+      "/data/records/*/argv/*": {
+        "ty": "string"
+      },
+      "/data/records/*/cwd": {
+        "ty": "string",
+        "required": true,
+        "nullable": true
+      },
+      "/data/records/*/cwd_from_key": {
+        "ty": "boolean",
+        "required": true
+      },
+      "/data/records/*/exited_at_ms": {
+        "ty": "uint64",
+        "required": true,
+        "nullable": true
+      },
+      "/data/records/*/owner_pid": {
+        "ty": "uint32",
+        "required": true
+      },
+      "/data/records/*/state": {
+        "ty": "string",
+        "required": true
+      },
+      "/data/records/*/terminal_id": {
+        "ty": "string",
+        "required": true
+      }
+    },
     "response:put-blob": {
       "/data": {
         "ty": "json",
@@ -26919,6 +27849,12 @@
       },
       "/data/state/rows": {
         "ty": "uint16",
+        "required": true
+      }
+    },
+    "response:record-notification-delivery": {
+      "/data": {
+        "ty": "json",
         "required": true
       }
     },
@@ -29965,6 +30901,12 @@
     "response:url-open-subscribe": {
       "/data/url_open_ready": {
         "ty": "boolean",
+        "required": true
+      }
+    },
+    "response:vault-env": {
+      "/data": {
+        "ty": "json",
         "required": true
       }
     },

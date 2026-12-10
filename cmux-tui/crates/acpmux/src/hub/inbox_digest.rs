@@ -368,13 +368,13 @@ impl Hub {
         // The queue a restart restored, and a turn adoption recovers, first.
         self.session_log(session).await;
         self.wait_adopted(session).await;
-        if session.meta().status == SessionStatus::Closed {
-            return Err(super::super::queue::closing_error());
+        if session.read_meta(|m| m.status) == SessionStatus::Closed {
+            return Err(super::super::queue::closed_error(session));
         }
         if session.moving().is_some() {
             return Err(super::super::queue::moving_error(session));
         }
-        if session.meta().watching.is_some() {
+        if session.read_meta(|m| m.watching.clone()).is_some() {
             return Err(super::super::watch::read_only());
         }
         if session.releasing.load(std::sync::atomic::Ordering::SeqCst) {
@@ -469,6 +469,7 @@ impl Hub {
                 resume: false,
                 steer,
                 steer_on_start: false,
+                agent_steer: false,
                 held: stop_held,
                 awaiting_owner: false,
                 revision: 0,
@@ -569,6 +570,6 @@ impl Hub {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 #[path = "inbox_digest_tests.rs"]
 mod tests;

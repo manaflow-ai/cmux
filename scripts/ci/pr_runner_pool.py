@@ -287,6 +287,25 @@ or an invalid setting. The script then prints an empty runner, and every
 job's own expression resolves exactly as before.
 """
 from __future__ import annotations
+import os as _jd_os, sys as _jd_sys  # noqa: E402
+_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
+    import job_deadline  # noqa: E402
+except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
+    class job_deadline:  # noqa: N801
+        _real = __import__("time").sleep
+
+        @staticmethod
+        def sleep(want, what="a GitHub API call", *, reset_at=None, sleep=None, **_kw):
+            import time as t
+            fn = sleep or t.sleep
+            end = int(float(_jd_os.environ.get("JOB_END_EPOCH") or 0))
+            if fn is job_deadline._real and end and t.time() + want > end - 90:
+                until = t.strftime("%H:%MZ", t.gmtime(reset_at or t.time() + want))
+                print(f"::error title=GitHub rate limit::{what}: rate-limited until {until}; not waiting {int(want)}s: "
+                      f"the job ends first (JOB_END_EPOCH). Rerun after {until}.", flush=True)
+                raise SystemExit(1)
+            fn(want)
 
 import argparse
 import base64
@@ -1204,7 +1223,60 @@ def _slots(raw: str | None, pr_xcode_app: str | None = None) -> tuple[dict[str, 
             problems.append(f"{SLOTS_VARIABLE} gives {label} {count} {kind} runners, more than the "
                             f"{machines} machines of {pool_label(label)}")
             del counted[label]
+    # The picker only takes labels for the pin's Xcode (owned_pools()), so slots that all name another
+    # version read as no owned machines: every owned PR job goes to Blacksmith and the media tour, which
+    # never falls back, is skipped (2026-11-28: CMUX_CI_XCODE_APP_PR moved to Xcode_27.2 while every slot
+    # still named 26.6; nightly media runs from 22:26Z toured nothing).
+    if match and counted:
+        suffix = f"-xcode-{match.group(1)}"
+        if not any(label.endswith(suffix) for label in counted):
+            versions = sorted({label.rsplit("-xcode-", 1)[1] for label in counted if "-xcode-" in label})
+            problems.append(f"xcode-pin-missing: {SLOTS_VARIABLE} names owned pools only for Xcode "
+                            f"{', '.join(versions)}, but {PR_XCODE_VARIABLE} pins Xcode {match.group(1)}, "
+                            "so no receipt-backed pool routes; renew the class receipts before moving the pin")
+        # The media tour needs a session or gui runner (cmux_next_media_runner.py), so a pin whose version
+        # has only plain slots leaves it none: runs 46407060369 and 46409970234 (2026-11-30) had one
+        # glaeda-std-xcode-27.2 slot for the 27.2 pin, every gui label on xcode-26.6, and no tour.
+        # Slots naming no gui or session label at all predate those roles and say nothing about them.
+        elif not any(label.endswith(suffix) and _role_name(label) in ("gui", "session") for label in counted) \
+                and (versions := sorted({label.rsplit("-xcode-", 1)[1] for label in counted
+                                         if "-xcode-" in label and _role_name(label) in ("gui", "session")})):
+            where = f"only for Xcode {', '.join(versions)}"
+            problems.append(f"{SLOTS_VARIABLE} names session or gui runners {where}, but {PR_XCODE_VARIABLE} "
+                            f"pins Xcode {match.group(1)}, so the media tour takes another Xcode or none; give "
+                            f"the pin's gui labels their minis (cmuxterm-hq build-fleet/mini-ops/set-owned-slots.sh)")
     return counted, problems
+
+
+def _xcode_key(version: str) -> tuple[int, ...]:
+    parts = [int(part) for part in version.split(".")]
+    while len(parts) > 1 and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts)
+
+
+def routable_xcode_app(pr_xcode_app: str | None, raw_slots: str | None) -> tuple[str, str]:
+    """Keep the configured Xcode pin until a receipt-backed pool advertises it.
+
+    A stale pin must not be rewritten to an older pool Xcode because that lets a job that requested 27.2
+    build with 26.6. The repository-variable check reports the same mismatch before the pin rollout.
+    """
+    pin = (pr_xcode_app or "").strip()
+    match = XCODE_APP.search(pin)
+    if not match:
+        return pin, ""
+    counted, _ = _slots(raw_slots, pin)
+    machines: dict[str, int] = {}
+    for label, count in counted.items():
+        if persistent(label) and "-xcode-" in label:
+            version = label.rsplit("-xcode-", 1)[1]
+            machines[version] = machines.get(version, 0) + count
+    if not machines or any(_xcode_key(version) == _xcode_key(match.group(1)) for version in machines):
+        return pin, ""
+    versions = ", ".join(sorted(machines, key=_xcode_key))
+    return pin, (f"xcode-pin-missing: {PR_XCODE_VARIABLE} pins Xcode {match.group(1)}, but {SLOTS_VARIABLE} "
+                 f"names receipt-backed pools only for Xcode {versions}; no owned runner is eligible until "
+                 "the class receipts and pool labels move")
 
 
 def pool(snapshot: Mapping[str, Any], label: str, owned_slots: Mapping[str, int] | None = None) -> Mapping[str, int]:
@@ -2518,7 +2590,7 @@ class GitHub:
                       + (f"; retrying once in {wait:.0f} s" if wait is not None else ""), file=sys.stderr)
                 if wait is None:
                     raise
-                time.sleep(wait)
+                job_deadline.sleep(wait, "GitHub read (rate limit)")
         raise AssertionError("unreachable")
 
     def _note_remaining(self, headers: Any) -> None:
@@ -2811,6 +2883,12 @@ def summary(choice: Choice, snapshot: Mapping[str, Any] | None, *, now: dt.datet
 
 def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None) -> int:
     env = os.environ if env is None else env
+    routed, drift = routable_xcode_app(env.get(PR_XCODE_VARIABLE), env.get("OWNED_SLOTS"))
+    if drift:
+        # Keep the requested pin in the job environment. The repository-variable check fails the rollout,
+        # and a live run with stale slots falls through without silently changing its toolchain.
+        print(f"::warning title={PR_XCODE_VARIABLE}::{drift}")
+        env = {**env, PR_XCODE_VARIABLE: routed}
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--snapshot", help="read the snapshot from this file instead of the API")
     args = parser.parse_args(argv)

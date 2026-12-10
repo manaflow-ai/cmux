@@ -216,18 +216,18 @@ impl Client {
     }
 
     async fn initialize(self: Arc<Self>, include_caller: bool) -> Result<Arc<Self>> {
-        let mut hello = json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "acpmux-cli", "version": crate::hub::VERSION}});
+        let mut hello = json!({"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "acpmux-cli", "version": crate::build_info::VERSION}});
         // Inside an acpmux session: say which, with the caller token the
         // daemon put in that session's env (`hub/person.rs` (a)), only to
         // the socket of the daemon that issued it (never to another daemon,
         // or whatever listens on a path the agent pointed the CLI at).
         let caller = |k: &str| crate::tool_env::var(k).filter(|v| !v.is_empty());
-        let issuer = caller(crate::hub::person::CALLER_SOCKET_ENV);
+        let issuer = caller(crate::person_tokens::CALLER_SOCKET_ENV);
         let mut meta = serde_json::Map::new();
         if include_caller
             && let (Some(id), Some(token), true) = (
                 caller("ACPMUX_SESSION_ID"),
-                caller(crate::hub::person::CALLER_TOKEN_ENV),
+                caller(crate::person_tokens::CALLER_TOKEN_ENV),
                 issuer.is_some_and(|socket| Path::new(&socket) == self.socket),
             )
         {
@@ -239,20 +239,33 @@ impl Client {
         // Whether it runs in an acpmux session's environment, said positively: only a terminal
         // declaration may be the owner's own send (`cli_caller.rs`).
         crate::cli_caller::declare(&mut meta, caller);
-        // The ABI range this client speaks (`protocol/range.rs`): a daemon that shares none with
-        // it refuses the hello typed, and one from before the check ignores the keys.
-        meta.insert("abi".to_owned(), json!(crate::protocol::ABI));
-        meta.insert(
-            crate::protocol::range::ABI_MIN_FIELD.to_owned(),
-            json!(crate::protocol::range::ABI_MIN),
-        );
+        // The ABI hello (`abi_hello.rs`): this build's revision and build id; with the oldest
+        // revision it speaks (`protocol/range.rs`), a daemon that shares none with it refuses the
+        // hello typed, and one from before the check ignores the keys.
+        crate::abi_hello::stamp(&mut meta);
         hello.set("_meta", json!({"acpmux": meta}));
-        // Every command waits here first: a daemon that stopped answering says so (`slow_notice.rs`).
-        let init = crate::slow_notice::noted(
-            "the connection's hello",
-            self.request(method::INITIALIZE, hello),
+        // Every command waits here first: a daemon that stopped answering says so (`slow_notice.rs`),
+        // and past the client bound the call ends with that error (`client_deadline.rs`): one that
+        // accepts and never answers held 515 `ls` clients on cmux16.
+        let bound = crate::client_deadline::bound();
+        let init = match tokio::time::timeout(
+            bound,
+            crate::slow_notice::noted(
+                "the connection's hello",
+                self.request(method::INITIALIZE, hello),
+            ),
         )
-        .await?;
+        .await
+        {
+            Ok(init) => init?,
+            Err(_) => {
+                return Err(crate::client_deadline::not_answering(
+                    &format!("the hello at {}", self.socket.display()),
+                    bound,
+                    crate::client_deadline::holder_pid(),
+                ));
+            }
+        };
         if let Some(session) = init.pointer("/_meta/acpmux/callerSessionId").and_then(Value::as_str)
         {
             let _ = self.proven_caller_session.set(session.to_owned());
@@ -468,7 +481,7 @@ impl Client {
         }
         // A peer may return the same raw id as a local session. Keep the owner
         // namespace on the tag request just like prompts and lifecycle calls.
-        let Some(id) = crate::cli::resolve::routed_id(reply).ok() else { return };
+        let Some(id) = crate::session_identity::routed_id(reply).ok() else { return };
         let set = json!({ crate::meta_fields::SPAWNED_BY_TAG: parent });
         let _ = self.send_request(method::MUX_TAG, json!({"sessionId": id, "set": set})).await;
     }
@@ -499,7 +512,24 @@ impl Client {
         if self.out.send(Message::request(id, m, params).to_line()).await.is_err() {
             return Err(self.closed(&context));
         }
-        match rx.await {
+        // A one-shot read (`acpmux ls`) bounds each reply (`client_deadline.rs`).
+        let reply = match crate::client_deadline::armed() {
+            Some(crate::client_deadline::Kind::Read) => {
+                let bound = crate::client_deadline::bound();
+                match tokio::time::timeout(bound, rx).await {
+                    Ok(reply) => reply,
+                    Err(_) => {
+                        return Err(crate::client_deadline::not_answering(
+                            m,
+                            bound,
+                            crate::client_deadline::holder_pid(),
+                        ));
+                    }
+                }
+            }
+            _ => rx.await,
+        };
+        match reply {
             Ok(Ok(v)) => Ok(v),
             Ok(Err(e)) => Err(DaemonError(e).into()),
             Err(_) => Err(self.closed(&format!("waiting for the reply to {m}"))),
@@ -725,8 +755,8 @@ pub fn closed_error(context: &str, daemon_build: Option<&str>) -> anyhow::Error 
     let panic = recent_panic(&crate::config::panic_log_path(), now_ms, pid);
     let (cause, why) = closed_cause(pid, alive, socket, panic.as_ref());
     let build = match daemon_build {
-        Some(b) if b != crate::hub::build() => {
-            format!(" It ran build {b}; this command is build {}.", crate::hub::build())
+        Some(b) if b != crate::build_info::build() => {
+            format!(" It ran build {b}; this command is build {}.", crate::build_info::build())
         }
         _ => String::new(),
     };
@@ -747,14 +777,14 @@ fn admission_waiting_text(params: Option<&Value>) -> Option<String> {
     Some(format!("acpmux: {warning}"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "client_closed_tests.rs"]
 mod closed_tests;
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "client_cancel_tests.rs"]
 mod cancel_tests;
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "client_lineage_tests.rs"]
 mod lineage_tests;

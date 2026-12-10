@@ -28,4 +28,4 @@ export GIT_TERMINAL_PROMPT=0
 export CMUX_SEED_MEASURE_MODES=${4:-${CMUX_SEED_MEASURE_MODES:-}}
 cargo test -q -p cmux-tui-core --lib git_seed::tests::mirror::measure_add_repository_cold_and_warm \
   -- --ignored --nocapture --test-threads 1 2>&1 |
-  while IFS= read -r line; do printf '%(%H:%M:%S)T %s\n' -1 "$line"; done
+  while IFS= read -r line; do printf '%s %s\n' "$(date +%H:%M:%S)" "$line"; done

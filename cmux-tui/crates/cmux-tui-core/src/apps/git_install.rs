@@ -67,6 +67,9 @@ pub(crate) struct GitState {
     pub(super) fetching: Mutex<()>,
     /// One `sources.json` read-modify-write at a time.
     index: Mutex<()>,
+    /// The newer commits the background check found, by app id
+    /// (`update_offers.rs`); `apps.updates.list` lists them.
+    pub(super) offers: Mutex<std::collections::BTreeMap<String, super::community::UpdateRow>>,
     /// The background update check and what it found (`git_updates.rs`).
     pub(super) updates: Mutex<super::git_updates::Updates>,
 }
@@ -175,7 +178,11 @@ impl Supervisor {
                     result => result,
                 }
             }
-            ("apps.updates.list", _) => self.updates_list(&args),
+            ("apps.updates.list", _) => {
+                let community = self.store_call_base(client, op, args.clone(), origin)?;
+                let git = self.updates_list(&args)?;
+                Ok(super::update_offers::merge_update_lists(community, git))
+            }
             ("apps.uninstall", _) => {
                 let result = self.store_call_base(client, op, args, origin)?;
                 if let Some(app) = app.as_deref() {
@@ -274,7 +281,7 @@ impl Supervisor {
             owner: reference.owner.clone(),
             repo: reference.repo.clone(),
             path: reference.path.clone(),
-            git_ref: reference.git_ref.clone(),
+            git_ref: reference.git_ref,
             commit,
             tag,
             version: package.version.clone(),
@@ -370,12 +377,14 @@ impl Supervisor {
         let mut value =
             store::to_value(store::listing(&staged.package, inner.mirror.apps.get(id)))?;
         let mut scopes = Vec::new();
+        let facts = staged.package.facts();
         for (field, optional) in [("scopes", false), ("optionalScopes", true)] {
             for (scope, reason) in
                 staged.package.manifest.get(field).and_then(Value::as_object).into_iter().flatten()
             {
                 scopes.push(json!({
                     "scope": scope, "reason": store::text(reason), "risk": store::risk(scope), "optional": optional,
+                    "granted_on_install": facts.grants_on_install(scope),
                 }));
             }
         }
@@ -629,6 +638,10 @@ impl Supervisor {
                 origin,
                 installed: Some(true),
                 grant_optional,
+                // An install the card confirmed (the pinned commit's card, shown in the
+                // last 15 minutes) grants its scopes; an update that installs the app again
+                // showed no card, so it gets the tier defaults.
+                scopes_digest: consented.then(|| staged.package.facts().scopes_digest()),
                 ..SetOp::default()
             };
             self.set(client, op).map(|_| ())

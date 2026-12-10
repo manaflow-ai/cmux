@@ -5,93 +5,10 @@
 use super::*;
 
 wire_errors! {
-    /// The error codes team.cloud.session.reassign declares.
-    TeamCloudSessionReassignError {
+    /// The error codes team.audit.list declares.
+    TeamAuditListError {
         AuthForbidden = "auth.forbidden",
         AuthUnauthenticated = "auth.unauthenticated",
-        CloudSessionAssigneeNotMember = "cloud_session.assignee_not_member",
-        CloudSessionNotFound = "cloud_session.not_found",
-        IdempotencyConflict = "idempotency.conflict",
-        RevisionConflict = "revision.conflict",
-        ValidationInvalid = "validation.invalid",
-    }
-}
-
-wire_op! {
-    /// Take a closed Cloud workspace or chat off the team's list (its owner or assignee, or a team owner or admin). Its followers stop following it.
-    TeamCloudSessionRemoveOp {
-        name: "team.cloud.session.remove",
-        class: Mutation,
-        idempotency: Required,
-        owner: "cloud:TeamDO",
-        risk: "mutate-shared",
-        principals: [Session, Install],
-        params: TeamCloudSessionRemoveParams,
-        result: TeamCloudSessionRemoveResult,
-        error: TeamCloudSessionRemoveError,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TeamCloudSessionRemoveParams {
-    pub vm: CloudSessionVm,
-    pub session: CloudSessionId,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TeamCloudSessionRemoveResult {
-    pub removed: bool,
-}
-
-wire_errors! {
-    /// The error codes team.cloud.session.remove declares.
-    TeamCloudSessionRemoveError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        CloudSessionNotYours = "cloud_session.not_yours",
-        IdempotencyConflict = "idempotency.conflict",
-        RevisionConflict = "revision.conflict",
-        ValidationInvalid = "validation.invalid",
-    }
-}
-
-wire_op! {
-    /// Say you have a Cloud workspace or chat open (or closed it). Teammates see you among its viewers for 90 s after the last call; the app repeats it every 60 s while it shows.
-    TeamCloudSessionViewingOp {
-        name: "team.cloud.session.viewing",
-        class: Mutation,
-        idempotency: Required,
-        owner: "cloud:TeamDO",
-        risk: "mutate-own",
-        principals: [Session, Install],
-        params: TeamCloudSessionViewingParams,
-        result: TeamCloudSessionViewingResult,
-        error: TeamCloudSessionViewingError,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TeamCloudSessionViewingParams {
-    pub vm: CloudSessionVm,
-    pub session: CloudSessionId,
-    pub viewing: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TeamCloudSessionViewingResult {
-    pub viewing: bool,
-    pub viewers: Vec<UserId>,
-}
-
-wire_errors! {
-    /// The error codes team.cloud.session.viewing declares.
-    TeamCloudSessionViewingError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        CloudSessionNotFound = "cloud_session.not_found",
-        IdempotencyConflict = "idempotency.conflict",
-        RevisionConflict = "revision.conflict",
-        ValidationInvalid = "validation.invalid",
     }
 }
 
@@ -818,6 +735,151 @@ wire_errors! {
 }
 
 wire_op! {
+    /// Remove the team's own sandbox provider key (owners and admins). New sandboxes go back to the deployment's key.
+    TeamProviderKeyRemoveOp {
+        name: "team.provider_key.remove",
+        class: Mutation,
+        idempotency: Required,
+        owner: "cloud:TeamDO",
+        risk: "destructive",
+        principals: [Session],
+        params: TeamProviderKeyRemoveParams,
+        result: TeamProviderKeyRemoveResult,
+        error: TeamProviderKeyRemoveError,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamProviderKeyRemoveParams {
+    pub provider: TeamProviderKeyProvider,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamProviderKeyRemoveResult {
+    pub provider: TeamProviderKeyProvider,
+    pub removed: bool,
+}
+
+wire_errors! {
+    /// The error codes team.provider_key.remove declares.
+    TeamProviderKeyRemoveError {
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+        IdempotencyConflict = "idempotency.conflict",
+        RevisionConflict = "revision.conflict",
+        ValidationInvalid = "validation.invalid",
+    }
+}
+
+wire_op! {
+    /// Add or replace the team's own sandbox provider key (owners and admins, in a person's session). The team's sandboxes on that provider run on this key instead of the deployment's. The key is never returned.
+    TeamProviderKeySetOp {
+        name: "team.provider_key.set",
+        class: Mutation,
+        idempotency: Required,
+        owner: "cloud:TeamDO",
+        risk: "mutate-shared",
+        principals: [Session],
+        params: TeamProviderKeySetParams,
+        result: TeamProviderKeyState,
+        error: TeamProviderKeySetError,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamProviderKeySetParams {
+    pub provider: TeamProviderKeyProvider,
+    pub secret: String,
+}
+
+wire_errors! {
+    /// The error codes team.provider_key.set declares.
+    TeamProviderKeySetError {
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+        IdempotencyConflict = "idempotency.conflict",
+        RevisionConflict = "revision.conflict",
+        TeamProviderKeyNotConfigured = "team_provider_key.not_configured",
+        ValidationInvalid = "validation.invalid",
+    }
+}
+
+wire_op! {
+    /// Whether the team has its own key for each sandbox provider (members). Never returns a key.
+    TeamProviderKeyStatusOp {
+        name: "team.provider_key.status",
+        class: Read,
+        idempotency: Forbidden,
+        owner: "cloud:TeamDO",
+        risk: "read",
+        principals: [Session],
+        params: TeamProviderKeyStatusParams,
+        result: TeamProviderKeyStatusResult,
+        error: TeamProviderKeyStatusError,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamProviderKeyStatusParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<TeamId>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamProviderKeyStatusResult {
+    pub team: TeamId,
+    pub can_manage: bool,
+    pub providers: Vec<TeamProviderKeyState>,
+}
+
+wire_errors! {
+    /// The error codes team.provider_key.status declares.
+    TeamProviderKeyStatusError {
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+    }
+}
+
+wire_op! {
+    /// Check the team's stored key with one read-only call to the provider (owners and admins). Says whether the provider accepted it, never the key.
+    TeamProviderKeyTestOp {
+        name: "team.provider_key.test",
+        class: Mutation,
+        idempotency: Required,
+        owner: "cloud:TeamDO",
+        risk: "send-external",
+        principals: [Session],
+        params: TeamProviderKeyTestParams,
+        result: TeamProviderKeyTestResult,
+        error: TeamProviderKeyTestError,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamProviderKeyTestParams {
+    pub provider: TeamProviderKeyProvider,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TeamProviderKeyTestResult {
+    pub provider: TeamProviderKeyProvider,
+    pub ok: bool,
+    pub status: Option<i64>,
+    pub message: String,
+}
+
+wire_errors! {
+    /// The error codes team.provider_key.test declares.
+    TeamProviderKeyTestError {
+        AuthForbidden = "auth.forbidden",
+        AuthUnauthenticated = "auth.unauthenticated",
+        IdempotencyConflict = "idempotency.conflict",
+        RevisionConflict = "revision.conflict",
+        ValidationInvalid = "validation.invalid",
+    }
+}
+
+wire_op! {
     /// The Linux users of the team's members and the certificate principals each accepts, for the team VM's account reconciler (the team VM itself, owners and admins). A team VM install answers only while it is the install bound for the VM's current epoch (`team_vm.stale_epoch` otherwise).
     TeamVmAccountsOp {
         name: "team_vm.accounts",
@@ -839,62 +901,4 @@ pub struct TeamVmAccountsParams {}
 pub struct TeamVmAccountsResult {
     pub team: TeamId,
     pub users: Vec<TeamVmAccountUser>,
-}
-
-wire_errors! {
-    /// The error codes team_vm.accounts declares.
-    TeamVmAccountsError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        OwnerUnreachable = "owner.unreachable",
-        TeamVmStaleEpoch = "team_vm.stale_epoch",
-    }
-}
-
-wire_op! {
-    /// Create the team VM if it does not exist, resume it if it is paused, and hold it awake with a lease. The same holder and reason renew one lease. When the provider call fails for good, the op answers with that error (the lease stays until it expires).
-    TeamVmEnsureAwakeOp {
-        name: "team_vm.ensure_awake",
-        class: Mutation,
-        idempotency: Required,
-        owner: "cloud:TeamVmDO",
-        risk: "mutate-shared",
-        principals: [Session, Install],
-        params: TeamVmEnsureAwakeParams,
-        result: TeamVmEnsureAwakeResult,
-        error: TeamVmEnsureAwakeError,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TeamVmEnsureAwakeParams {
-    pub reason: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub lease_seconds: Option<i64>,
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TeamVmEnsureAwakeResult {
-    pub lease: TeamVmLeaseId,
-    pub expires_at: i64,
-    pub status: TeamVmStatus,
-    pub vm: Option<String>,
-    pub epoch: i64,
-}
-
-wire_errors! {
-    /// The error codes team_vm.ensure_awake declares.
-    TeamVmEnsureAwakeError {
-        AuthForbidden = "auth.forbidden",
-        AuthUnauthenticated = "auth.unauthenticated",
-        IdempotencyConflict = "idempotency.conflict",
-        OwnerUnreachable = "owner.unreachable",
-        RevisionConflict = "revision.conflict",
-        TeamVmNotConfigured = "team_vm.not_configured",
-        TeamVmPlanGateMissing = "team_vm.plan_gate_missing",
-        TeamVmProviderFailed = "team_vm.provider_failed",
-        TeamVmProviderRefused = "team_vm.provider_refused",
-        TeamVmSlugConflict = "team_vm.slug_conflict",
-        ValidationInvalid = "validation.invalid",
-    }
 }

@@ -223,15 +223,19 @@ pub(crate) enum Prefilled {
     /// The last command a freed shell finished (`park-tabs`), typed without
     /// Return: the person runs it again with one key.
     LastCommand,
+    /// A program's own OSC 7577 resume record (docs/program-resume.md), run
+    /// once the shell's own empty prompt shows.
+    Program,
     None,
 }
 
 impl Prefilled {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Harness => "harness",
             Self::Resume => "resume",
             Self::LastCommand => "last_command",
+            Self::Program => "program",
             Self::None => "none",
         }
     }

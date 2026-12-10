@@ -15,7 +15,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crate::distribution::{DISTRIBUTION_VERSION, NPM_BOOTSTRAP_VERSION};
 use anyhow::{Context, anyhow};
 use base64::Engine;
-use cmux_build_identity::BUILD_IDENTITY;
 use cmux_json::JsonSet as _;
 #[cfg(test)]
 use cmux_remote::admin::UnixPeerAuthError;
@@ -809,6 +808,7 @@ fn start_connected(flags: ConnectFlags) -> anyhow::Result<ConnectedRuntime> {
 
 fn start_connected_inner(mut flags: ConnectFlags) -> anyhow::Result<ConnectedRuntime> {
     let startup_started = Instant::now();
+    cmux_remote::phase_timing::mark("start");
     let owner = flags.exit_with_parent.then(current_parent_process_id);
     refuse_unusable_local_paths(&flags)?;
     let invitation = flags
@@ -1017,11 +1017,13 @@ fn start_connected_inner(mut flags: ConnectFlags) -> anyhow::Result<ConnectedRun
     // like a later drop, and its PATH.admin answers meanwhile (cmuxterm-hq#7766). An enrollment
     // keeps its approval window, and an upgrade its one bootstrap.
     let recover_first_connect = flags.headless && invitation.is_none() && !flags.upgrade;
+    let daemon_took_ik = known.as_ref().is_some_and(|known| known.takes_ik);
     let options = ClientRuntimeOptions {
         routes,
         providers,
         identity: store.identity(),
         expected_daemon,
+        daemon_took_ik,
         auth,
         device_name: flags.device_name.unwrap_or_else(default_device_name),
         session,
@@ -1033,6 +1035,7 @@ fn start_connected_inner(mut flags: ConnectFlags) -> anyhow::Result<ConnectedRun
         ssh,
         ssh_bootstrap,
     };
+    cmux_remote::phase_timing::mark("routes-resolved");
     let runtime = if recover_first_connect {
         start_recovering_client_runtime(options, move || owner.is_none_or(parent_process_is))?
     } else {
@@ -1049,6 +1052,12 @@ fn start_connected_inner(mut flags: ConnectFlags) -> anyhow::Result<ConnectedRun
         if let Some(via) = &dial_via {
             async_runtime.block_on(store.remember_via_machine(&pinned.fingerprint, via))?;
         }
+        // Its IK offer, so the first connect after enrolling already runs IK.
+        if runtime.daemon_takes_ik() != pinned.takes_ik {
+            async_runtime.block_on(
+                store.remember_takes_ik(&pinned.fingerprint, runtime.daemon_takes_ik()),
+            )?;
+        }
     } else if carrier_auth {
         let name = credential_free_route_hint(&route_strings[0])?;
         async_runtime.block_on(store.pin_carrier_daemon(
@@ -1064,6 +1073,12 @@ fn start_connected_inner(mut flags: ConnectFlags) -> anyhow::Result<ConnectedRun
             async_runtime
                 .block_on(store.remember_verified_route(&known.fingerprint, &route))?
                 .ok_or_else(|| anyhow!(catalog().remote_client.known_daemon_refresh_missing))?;
+        }
+        // The next cold connect runs IK when this one's welcomes offered it; a write only when
+        // that changed, so a steady connect touches the store no more than before.
+        let takes_ik = runtime.daemon_takes_ik();
+        if takes_ik != known.takes_ik {
+            async_runtime.block_on(store.remember_takes_ik(&known.fingerprint, takes_ik))?;
         }
     }
 
@@ -1611,8 +1626,8 @@ impl RepoSeed {
 
     /// The seed's answer line: `link seed push`'s JSON, a delta when this machine
     /// pushed this folder to that place before, else a full seed.
-    fn seed(&self, socket: &std::path::Path) -> serde_json::Value {
-        let started = std::time::Instant::now();
+    fn seed(&self, socket: &Path) -> Value {
+        let started = Instant::now();
         let mut line = crate::link::seed_repo(socket, &self.local, &self.remote);
         if let Some(object) = line.as_object_mut() {
             object.insert("remote".into(), serde_json::json!(self.remote));
@@ -1657,7 +1672,7 @@ fn remote_home(flags: &ConnectFlags) -> anyhow::Result<String> {
         .filter(|route| route.starts_with("ssh://"))
         .ok_or_else(|| anyhow!("--repo: REMOTE must be an absolute path on this route"))?;
     let (destination, port) =
-        crate::remote_runtime::ssh_bootstrap_destination(&url::Url::parse(route)?)?;
+        crate::remote_runtime::ssh_bootstrap_destination(&Url::parse(route)?)?;
     let mut command = cmux_process::Command::new(&flags.ssh_binary);
     command.args(&flags.ssh_args);
     if let Some(port) = port {

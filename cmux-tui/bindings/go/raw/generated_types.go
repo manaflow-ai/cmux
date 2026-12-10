@@ -1828,7 +1828,9 @@ func (value *ChiefWorkTask) UnmarshalJSON(data []byte) error {
 }
 
 type ClientInfo struct {
-	Attached         []ID                     `json:"attached"`
+	Attached []ID `json:"attached"`
+	// The capabilities this connection declared in set-client-info that the daemon recognized, sorted (for example agent-cli-hybrid-v1). Absent from daemons older than this field.
+	Capabilities     *[]string                `json:"capabilities,omitempty"`
 	Client           uint64                   `json:"client"`
 	ConnectedSeconds uint64                   `json:"connected_seconds"`
 	Kind             RequiredNullable[string] `json:"-"`
@@ -1882,14 +1884,15 @@ func (value *ClientInfo) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ClientInfo: expected object")
 	}
 	var fields struct {
-		Attached         *[]ID                    `json:"attached"`
-		Client           *uint64                  `json:"client"`
-		ConnectedSeconds *uint64                  `json:"connected_seconds"`
-		Kind             RequiredNullable[string] `json:"kind"`
-		Name             RequiredNullable[string] `json:"name"`
-		Self             *bool                    `json:"self"`
-		Sizes            *[]ClientSize            `json:"sizes"`
-		Transport        *ClientTransport         `json:"transport"`
+		Attached         *[]ID                         `json:"attached"`
+		Capabilities     optionalNonNullJSON[[]string] `json:"capabilities"`
+		Client           *uint64                       `json:"client"`
+		ConnectedSeconds *uint64                       `json:"connected_seconds"`
+		Kind             RequiredNullable[string]      `json:"kind"`
+		Name             RequiredNullable[string]      `json:"name"`
+		Self             *bool                         `json:"self"`
+		Sizes            *[]ClientSize                 `json:"sizes"`
+		Transport        *ClientTransport              `json:"transport"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ClientInfo: %w", err)
@@ -1900,6 +1903,12 @@ func (value *ClientInfo) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ClientInfo: required field attached is missing or null")
 	}
 	decoded.Attached = *fields.Attached
+	if fields.Capabilities.null {
+		return fmt.Errorf("decode ClientInfo: non-nullable field capabilities is null")
+	}
+	if fields.Capabilities.set {
+		decoded.Capabilities = &fields.Capabilities.value
+	}
 	if fields.Client == nil {
 		return fmt.Errorf("decode ClientInfo: required field client is missing or null")
 	}
@@ -2085,6 +2094,42 @@ func (value *CloseReason) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+type CloseSizingPolicy struct {
+	// Equalize the surviving same-axis split chain of each closed pane when the screen is unzoomed after removal.
+	Even *bool `json:"even,omitempty"`
+	// Rescale surviving scrolling columns equally across the viewport when they fit before the close.
+	FitColumns *bool `json:"fit_columns,omitempty"`
+}
+
+func (value *CloseSizingPolicy) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode CloseSizingPolicy: expected object")
+	}
+	var fields struct {
+		Even       optionalNonNullJSON[bool] `json:"even"`
+		FitColumns optionalNonNullJSON[bool] `json:"fit_columns"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode CloseSizingPolicy: %w", err)
+	}
+	type wire CloseSizingPolicy
+	var decoded wire
+	if fields.Even.null {
+		return fmt.Errorf("decode CloseSizingPolicy: non-nullable field even is null")
+	}
+	if fields.Even.set {
+		decoded.Even = &fields.Even.value
+	}
+	if fields.FitColumns.null {
+		return fmt.Errorf("decode CloseSizingPolicy: non-nullable field fit_columns is null")
+	}
+	if fields.FitColumns.set {
+		decoded.FitColumns = &fields.FitColumns.value
+	}
+	*value = CloseSizingPolicy(decoded)
+	return nil
+}
+
 type CloseTerminalResult struct {
 	AlreadyClosed       bool                     `json:"already_closed"`
 	Closed              bool                     `json:"closed"`
@@ -2231,6 +2276,220 @@ func (value *CloudConversationPresenceParticipant) UnmarshalJSON(data []byte) er
 }
 
 type ColorHex = string
+
+type ColumnDock struct {
+	// `pinned-dock-v1`: a pinned column takes more tabs; omitted when false.
+	AllowTabs *bool `json:"allow_tabs,omitempty"`
+	// left or right (`dock-columns-v1`), top or bottom (also `edge-docks-v1`).
+	Edge ColumnDockEdge `json:"edge"`
+	// `docked` takes its width out of the scrolling area; `overlay` floats above the scrolling columns.
+	Mode ColumnDockMode `json:"mode"`
+	// `permanent-dock-v1`: the column stays docked on `edge` for every client; omitted when false.
+	Permanent *bool `json:"permanent,omitempty"`
+	// `pinned-dock-v1`: a pinned column (the Home dock); omitted when false.
+	Pinned *bool `json:"pinned,omitempty"`
+	// `dock-column-role-v1`: what the column is for; omitted when unset.
+	Role       *ColumnDockRole            `json:"role,omitempty"`
+	Additional map[string]json.RawMessage `json:"-"`
+}
+
+func (value ColumnDock) MarshalJSON() ([]byte, error) {
+	type wire ColumnDock
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	for key, fieldValue := range value.Additional {
+		switch key {
+		case "allow_tabs", "edge", "mode", "permanent", "pinned", "role":
+			continue
+		}
+		object[key] = append(json.RawMessage(nil), fieldValue...)
+	}
+	return json.Marshal(object)
+}
+
+func (value *ColumnDock) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode ColumnDock: expected object")
+	}
+	var fields struct {
+		AllowTabs optionalNonNullJSON[bool]           `json:"allow_tabs"`
+		Edge      *ColumnDockEdge                     `json:"edge"`
+		Mode      *ColumnDockMode                     `json:"mode"`
+		Permanent optionalNonNullJSON[bool]           `json:"permanent"`
+		Pinned    optionalNonNullJSON[bool]           `json:"pinned"`
+		Role      optionalNonNullJSON[ColumnDockRole] `json:"role"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode ColumnDock: %w", err)
+	}
+	type wire ColumnDock
+	var decoded wire
+	if fields.AllowTabs.null {
+		return fmt.Errorf("decode ColumnDock: non-nullable field allow_tabs is null")
+	}
+	if fields.AllowTabs.set {
+		decoded.AllowTabs = &fields.AllowTabs.value
+	}
+	if fields.Edge == nil {
+		return fmt.Errorf("decode ColumnDock: required field edge is missing or null")
+	}
+	decoded.Edge = *fields.Edge
+	if fields.Mode == nil {
+		return fmt.Errorf("decode ColumnDock: required field mode is missing or null")
+	}
+	decoded.Mode = *fields.Mode
+	if fields.Permanent.null {
+		return fmt.Errorf("decode ColumnDock: non-nullable field permanent is null")
+	}
+	if fields.Permanent.set {
+		decoded.Permanent = &fields.Permanent.value
+	}
+	if fields.Pinned.null {
+		return fmt.Errorf("decode ColumnDock: non-nullable field pinned is null")
+	}
+	if fields.Pinned.set {
+		decoded.Pinned = &fields.Pinned.value
+	}
+	if fields.Role.null {
+		return fmt.Errorf("decode ColumnDock: non-nullable field role is null")
+	}
+	if fields.Role.set {
+		decoded.Role = &fields.Role.value
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(data, &object); err != nil {
+		return fmt.Errorf("decode ColumnDock: %w", err)
+	}
+	for key, fieldValue := range object {
+		switch key {
+		case "allow_tabs", "edge", "mode", "permanent", "pinned", "role":
+			continue
+		}
+		if decoded.Additional == nil {
+			decoded.Additional = make(map[string]json.RawMessage)
+		}
+		decoded.Additional[key] = append(
+			json.RawMessage(nil), fieldValue...,
+		)
+	}
+	*value = ColumnDock(decoded)
+	return nil
+}
+
+type ColumnDockEdge string
+
+const (
+	ColumnDockEdgeLeft   ColumnDockEdge = "left"
+	ColumnDockEdgeRight  ColumnDockEdge = "right"
+	ColumnDockEdgeTop    ColumnDockEdge = "top"
+	ColumnDockEdgeBottom ColumnDockEdge = "bottom"
+)
+
+func (value ColumnDockEdge) valid() bool {
+	switch value {
+	case ColumnDockEdgeLeft, ColumnDockEdgeRight, ColumnDockEdgeTop, ColumnDockEdgeBottom:
+		return true
+	default:
+		return false
+	}
+}
+
+func (value ColumnDockEdge) MarshalJSON() ([]byte, error) {
+	if !value.valid() {
+		return nil, fmt.Errorf("%s has invalid value %v", "ColumnDockEdge", value)
+	}
+	return json.Marshal(string(value))
+}
+
+func (value *ColumnDockEdge) UnmarshalJSON(data []byte) error {
+	var decoded string
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	candidate := ColumnDockEdge(decoded)
+	if !candidate.valid() {
+		return fmt.Errorf("%s has invalid value %v", "ColumnDockEdge", decoded)
+	}
+	*value = candidate
+	return nil
+}
+
+type ColumnDockMode string
+
+const (
+	ColumnDockModeDocked  ColumnDockMode = "docked"
+	ColumnDockModeOverlay ColumnDockMode = "overlay"
+)
+
+func (value ColumnDockMode) valid() bool {
+	switch value {
+	case ColumnDockModeDocked, ColumnDockModeOverlay:
+		return true
+	default:
+		return false
+	}
+}
+
+func (value ColumnDockMode) MarshalJSON() ([]byte, error) {
+	if !value.valid() {
+		return nil, fmt.Errorf("%s has invalid value %v", "ColumnDockMode", value)
+	}
+	return json.Marshal(string(value))
+}
+
+func (value *ColumnDockMode) UnmarshalJSON(data []byte) error {
+	var decoded string
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	candidate := ColumnDockMode(decoded)
+	if !candidate.valid() {
+		return fmt.Errorf("%s has invalid value %v", "ColumnDockMode", decoded)
+	}
+	*value = candidate
+	return nil
+}
+
+type ColumnDockRole string
+
+const (
+	ColumnDockRoleAgentChat ColumnDockRole = "agent_chat"
+)
+
+func (value ColumnDockRole) valid() bool {
+	switch value {
+	case ColumnDockRoleAgentChat:
+		return true
+	default:
+		return false
+	}
+}
+
+func (value ColumnDockRole) MarshalJSON() ([]byte, error) {
+	if !value.valid() {
+		return nil, fmt.Errorf("%s has invalid value %v", "ColumnDockRole", value)
+	}
+	return json.Marshal(string(value))
+}
+
+func (value *ColumnDockRole) UnmarshalJSON(data []byte) error {
+	var decoded string
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	candidate := ColumnDockRole(decoded)
+	if !candidate.valid() {
+		return fmt.Errorf("%s has invalid value %v", "ColumnDockRole", decoded)
+	}
+	*value = candidate
+	return nil
+}
 
 type ColumnMoveDirection string
 
@@ -3200,6 +3459,8 @@ type ConversationTabSplit struct {
 	Direction string `json:"direction"`
 	// Caller-minted public id of the new pane (pane_ and 32 hex digits), as split-client-keys-v1; refused when it exists or ever existed.
 	PaneID Presence[string] `json:"-"`
+	// Atomic split sizing policy applied in the same layout commit (even or halve).
+	Sizing Presence[SplitSizingPolicy] `json:"-"`
 	// Caller-minted public id of the new split (split_ and 32 hex digits), as split-client-split-id-v1; refused when it exists or ever existed.
 	SplitID Presence[string] `json:"-"`
 }
@@ -3238,6 +3499,18 @@ func (value ConversationTabSplit) MarshalJSON() ([]byte, error) {
 		}
 		object["pane_id"] = encodedField
 	}
+	if value.Sizing.IsAbsent() {
+		delete(object, "sizing")
+	} else if value.Sizing.IsNull() {
+		object["sizing"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Sizing.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ConversationTabSplit.Sizing: %w", err)
+		}
+		object["sizing"] = encodedField
+	}
 	if value.SplitID.IsAbsent() {
 		delete(object, "split_id")
 	} else if value.SplitID.IsNull() {
@@ -3258,10 +3531,11 @@ func (value *ConversationTabSplit) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ConversationTabSplit: expected object")
 	}
 	var fields struct {
-		Around    Presence[ID]     `json:"around"`
-		Direction *string          `json:"direction"`
-		PaneID    Presence[string] `json:"pane_id"`
-		SplitID   Presence[string] `json:"split_id"`
+		Around    Presence[ID]                `json:"around"`
+		Direction *string                     `json:"direction"`
+		PaneID    Presence[string]            `json:"pane_id"`
+		Sizing    Presence[SplitSizingPolicy] `json:"sizing"`
+		SplitID   Presence[string]            `json:"split_id"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ConversationTabSplit: %w", err)
@@ -3274,6 +3548,7 @@ func (value *ConversationTabSplit) UnmarshalJSON(data []byte) error {
 	}
 	decoded.Direction = *fields.Direction
 	decoded.PaneID = fields.PaneID
+	decoded.Sizing = fields.Sizing
 	decoded.SplitID = fields.SplitID
 	*value = ConversationTabSplit(decoded)
 	return nil
@@ -4243,6 +4518,59 @@ func (value *ExportedPane) UnmarshalJSON(data []byte) error {
 	}
 	decoded.Surfaces = *fields.Surfaces
 	*value = ExportedPane(decoded)
+	return nil
+}
+
+type FloatingPane struct {
+	// The height, 0 to 1.
+	H float64 `json:"h"`
+	// floating-panes-v1: the pane, still a leaf of the screen's layout; x, y, w and h are its frame as fractions of the screen's pane area.
+	Pane ID `json:"pane"`
+	// The width, 0 to 1.
+	W float64 `json:"w"`
+	// The left edge, 0 to 1.
+	X float64 `json:"x"`
+	// The top edge, 0 to 1.
+	Y float64 `json:"y"`
+}
+
+func (value *FloatingPane) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode FloatingPane: expected object")
+	}
+	var fields struct {
+		H    *float64 `json:"h"`
+		Pane *ID      `json:"pane"`
+		W    *float64 `json:"w"`
+		X    *float64 `json:"x"`
+		Y    *float64 `json:"y"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode FloatingPane: %w", err)
+	}
+	type wire FloatingPane
+	var decoded wire
+	if fields.H == nil {
+		return fmt.Errorf("decode FloatingPane: required field h is missing or null")
+	}
+	decoded.H = *fields.H
+	if fields.Pane == nil {
+		return fmt.Errorf("decode FloatingPane: required field pane is missing or null")
+	}
+	decoded.Pane = *fields.Pane
+	if fields.W == nil {
+		return fmt.Errorf("decode FloatingPane: required field w is missing or null")
+	}
+	decoded.W = *fields.W
+	if fields.X == nil {
+		return fmt.Errorf("decode FloatingPane: required field x is missing or null")
+	}
+	decoded.X = *fields.X
+	if fields.Y == nil {
+		return fmt.Errorf("decode FloatingPane: required field y is missing or null")
+	}
+	decoded.Y = *fields.Y
+	*value = FloatingPane(decoded)
 	return nil
 }
 
@@ -6747,9 +7075,9 @@ func (value Layout) AsStack() (LayoutStack, bool) {
 
 type LayoutColumnNode struct {
 	// dock-columns-v1: the viewport edge the column is pinned to.
-	Dock   *JSONValue `json:"dock,omitempty"`
-	ID     ID         `json:"id"`
-	Layout Layout     `json:"layout"`
+	Dock   *ColumnDock `json:"dock,omitempty"`
+	ID     ID          `json:"id"`
+	Layout Layout      `json:"layout"`
 	// rows-v1: only for a column with two or more rows.
 	Rows  *[]LayoutRowNode `json:"rows,omitempty"`
 	Width float64          `json:"width"`
@@ -6760,7 +7088,7 @@ func (value *LayoutColumnNode) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode LayoutColumnNode: expected object")
 	}
 	var fields struct {
-		Dock   optionalNonNullJSON[JSONValue]       `json:"dock"`
+		Dock   optionalNonNullJSON[ColumnDock]      `json:"dock"`
 		ID     *ID                                  `json:"id"`
 		Layout *Layout                              `json:"layout"`
 		Rows   optionalNonNullJSON[[]LayoutRowNode] `json:"rows"`
@@ -8787,6 +9115,135 @@ func (value *ProcessInfoResult) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+type ProgramResumeRecord struct {
+	AcceptedAtMs uint64                   `json:"accepted_at_ms"`
+	Argv         []string                 `json:"argv"`
+	Cwd          RequiredNullable[string] `json:"-"`
+	CwdFromKey   bool                     `json:"cwd_from_key"`
+	ExitedAtMs   RequiredNullable[uint64] `json:"-"`
+	OwnerPID     uint32                   `json:"owner_pid"`
+	State        string                   `json:"state"`
+	TerminalID   string                   `json:"terminal_id"`
+}
+
+func (value ProgramResumeRecord) MarshalJSON() ([]byte, error) {
+	type wire ProgramResumeRecord
+	encoded, err := json.Marshal(wire(value))
+	if err != nil {
+		return nil, err
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	if !value.Cwd.IsSet() {
+		return nil, fmt.Errorf("encode ProgramResumeRecord: required nullable field cwd is missing")
+	}
+	if value.Cwd.IsNull() {
+		object["cwd"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Cwd.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ProgramResumeRecord.Cwd: %w", err)
+		}
+		object["cwd"] = encodedField
+	}
+	if !value.ExitedAtMs.IsSet() {
+		return nil, fmt.Errorf("encode ProgramResumeRecord: required nullable field exited_at_ms is missing")
+	}
+	if value.ExitedAtMs.IsNull() {
+		object["exited_at_ms"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.ExitedAtMs.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ProgramResumeRecord.ExitedAtMs: %w", err)
+		}
+		object["exited_at_ms"] = encodedField
+	}
+	return json.Marshal(object)
+}
+
+func (value *ProgramResumeRecord) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode ProgramResumeRecord: expected object")
+	}
+	var fields struct {
+		AcceptedAtMs *uint64                  `json:"accepted_at_ms"`
+		Argv         *[]string                `json:"argv"`
+		Cwd          RequiredNullable[string] `json:"cwd"`
+		CwdFromKey   *bool                    `json:"cwd_from_key"`
+		ExitedAtMs   RequiredNullable[uint64] `json:"exited_at_ms"`
+		OwnerPID     *uint32                  `json:"owner_pid"`
+		State        *string                  `json:"state"`
+		TerminalID   *string                  `json:"terminal_id"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode ProgramResumeRecord: %w", err)
+	}
+	type wire ProgramResumeRecord
+	var decoded wire
+	if fields.AcceptedAtMs == nil {
+		return fmt.Errorf("decode ProgramResumeRecord: required field accepted_at_ms is missing or null")
+	}
+	decoded.AcceptedAtMs = *fields.AcceptedAtMs
+	if fields.Argv == nil {
+		return fmt.Errorf("decode ProgramResumeRecord: required field argv is missing or null")
+	}
+	decoded.Argv = *fields.Argv
+	if !fields.Cwd.IsSet() {
+		return fmt.Errorf("decode ProgramResumeRecord: required field cwd is missing")
+	}
+	decoded.Cwd = fields.Cwd
+	if fields.CwdFromKey == nil {
+		return fmt.Errorf("decode ProgramResumeRecord: required field cwd_from_key is missing or null")
+	}
+	decoded.CwdFromKey = *fields.CwdFromKey
+	if !fields.ExitedAtMs.IsSet() {
+		return fmt.Errorf("decode ProgramResumeRecord: required field exited_at_ms is missing")
+	}
+	decoded.ExitedAtMs = fields.ExitedAtMs
+	if fields.OwnerPID == nil {
+		return fmt.Errorf("decode ProgramResumeRecord: required field owner_pid is missing or null")
+	}
+	decoded.OwnerPID = *fields.OwnerPID
+	if fields.State == nil {
+		return fmt.Errorf("decode ProgramResumeRecord: required field state is missing or null")
+	}
+	decoded.State = *fields.State
+	if fields.TerminalID == nil {
+		return fmt.Errorf("decode ProgramResumeRecord: required field terminal_id is missing or null")
+	}
+	decoded.TerminalID = *fields.TerminalID
+	*value = ProgramResumeRecord(decoded)
+	return nil
+}
+
+type ProgramResumeRecordsResult struct {
+	Records []ProgramResumeRecord `json:"records"`
+}
+
+func (value *ProgramResumeRecordsResult) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode ProgramResumeRecordsResult: expected object")
+	}
+	var fields struct {
+		Records *[]ProgramResumeRecord `json:"records"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode ProgramResumeRecordsResult: %w", err)
+	}
+	type wire ProgramResumeRecordsResult
+	var decoded wire
+	if fields.Records == nil {
+		return fmt.Errorf("decode ProgramResumeRecordsResult: required field records is missing or null")
+	}
+	decoded.Records = *fields.Records
+	*value = ProgramResumeRecordsResult(decoded)
+	return nil
+}
+
 type ProgramStatusState string
 
 const (
@@ -10749,17 +11206,19 @@ type Screen struct {
 	// The screen's layout columns.
 	Columns *[]LayoutColumnNode `json:"columns,omitempty"`
 	// floating-panes-v1: panes above the tiled layout, back to front.
-	Floating *JSONValue `json:"floating,omitempty"`
+	Floating *[]FloatingPane `json:"floating,omitempty"`
 	// The screen group the screen is in.
 	Group Presence[string] `json:"-"`
 	// split-divider-visibility-v1: splits whose divider is hidden.
 	HiddenDividers *[]ID `json:"hidden_dividers,omitempty"`
 	// The screen icon.
-	Icon   Presence[string]         `json:"-"`
-	ID     ID                       `json:"id"`
-	Layout Layout                   `json:"layout"`
-	Name   RequiredNullable[string] `json:"-"`
-	Panes  []Pane                   `json:"panes"`
+	Icon   Presence[string] `json:"-"`
+	ID     ID               `json:"id"`
+	Layout Layout           `json:"layout"`
+	// Monotonic layout revision incremented on structural or ratio changes to this screen.
+	LayoutRevision *uint64                  `json:"layout_revision,omitempty"`
+	Name           RequiredNullable[string] `json:"-"`
+	Panes          []Pane                   `json:"panes"`
 	// The screen is pinned.
 	Pinned *bool `json:"pinned,omitempty"`
 	// quick-terminal-v1: the screen's quick terminal.
@@ -10870,12 +11329,13 @@ func (value *Screen) UnmarshalJSON(data []byte) error {
 		ActivePane        *ID                                       `json:"active_pane"`
 		Color             Presence[string]                          `json:"color"`
 		Columns           optionalNonNullJSON[[]LayoutColumnNode]   `json:"columns"`
-		Floating          optionalNonNullJSON[JSONValue]            `json:"floating"`
+		Floating          optionalNonNullJSON[[]FloatingPane]       `json:"floating"`
 		Group             Presence[string]                          `json:"group"`
 		HiddenDividers    optionalNonNullJSON[[]ID]                 `json:"hidden_dividers"`
 		Icon              Presence[string]                          `json:"icon"`
 		ID                *ID                                       `json:"id"`
 		Layout            *Layout                                   `json:"layout"`
+		LayoutRevision    optionalNonNullJSON[uint64]               `json:"layout_revision"`
 		Name              RequiredNullable[string]                  `json:"name"`
 		Panes             *[]Pane                                   `json:"panes"`
 		Pinned            optionalNonNullJSON[bool]                 `json:"pinned"`
@@ -10928,6 +11388,12 @@ func (value *Screen) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode Screen: required field layout is missing or null")
 	}
 	decoded.Layout = *fields.Layout
+	if fields.LayoutRevision.null {
+		return fmt.Errorf("decode Screen: non-nullable field layout_revision is null")
+	}
+	if fields.LayoutRevision.set {
+		decoded.LayoutRevision = &fields.LayoutRevision.value
+	}
 	if !fields.Name.IsSet() {
 		return fmt.Errorf("decode Screen: required field name is missing")
 	}
@@ -14651,6 +15117,42 @@ func (value *SplitRespawn) UnmarshalJSON(data []byte) error {
 	decoded.TerminalID = fields.TerminalID
 	decoded.URL = fields.URL
 	*value = SplitRespawn(decoded)
+	return nil
+}
+
+type SplitSizingPolicy string
+
+const (
+	SplitSizingPolicyEven  SplitSizingPolicy = "even"
+	SplitSizingPolicyHalve SplitSizingPolicy = "halve"
+)
+
+func (value SplitSizingPolicy) valid() bool {
+	switch value {
+	case SplitSizingPolicyEven, SplitSizingPolicyHalve:
+		return true
+	default:
+		return false
+	}
+}
+
+func (value SplitSizingPolicy) MarshalJSON() ([]byte, error) {
+	if !value.valid() {
+		return nil, fmt.Errorf("%s has invalid value %v", "SplitSizingPolicy", value)
+	}
+	return json.Marshal(string(value))
+}
+
+func (value *SplitSizingPolicy) UnmarshalJSON(data []byte) error {
+	var decoded string
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	candidate := SplitSizingPolicy(decoded)
+	if !candidate.valid() {
+		return fmt.Errorf("%s has invalid value %v", "SplitSizingPolicy", decoded)
+	}
+	*value = candidate
 	return nil
 }
 

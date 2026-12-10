@@ -57,6 +57,7 @@ const EXTENSIONS: &[&str] = &[
     method::MUX_FILE_PUT_FINISH,
     method::MUX_FILE_PUT_STATUS,
     method::MUX_FLEET_HOLD,
+    method::MUX_FORK_MERGE,
     method::MUX_GITHUB_ACTION,
     method::MUX_GITHUB_APP_LEASE,
     method::MUX_GITHUB_REST,
@@ -74,6 +75,7 @@ const EXTENSIONS: &[&str] = &[
     method::MUX_INFO,
     method::MUX_KEEP,
     method::MUX_KILL,
+    method::MUX_LAST_REPLIES,
     method::MUX_LIFECYCLE,
     method::MUX_MACHINE_INFO,
     method::MUX_MAIL_ACK,
@@ -104,7 +106,6 @@ const EXTENSIONS: &[&str] = &[
     method::MUX_PROMPTS_DELETE,
     method::MUX_PROMPTS_LIST,
     method::MUX_PROMPTS_SAVE,
-    method::MUX_PROMPT_COACH,
     method::MUX_QUEUE_APPROVE,
     method::MUX_QUEUE_DECLINE,
     method::MUX_QUEUE_EDIT,
@@ -124,6 +125,7 @@ const EXTENSIONS: &[&str] = &[
     method::MUX_SESSION_AUTH,
     method::MUX_SESSION_FILES,
     method::MUX_SESSION_HOLD,
+    method::MUX_SESSION_RESOURCES,
     method::MUX_SET_DIRECTORIES,
     method::MUX_SET_POLICY,
     method::MUX_SET_TOOLS,
@@ -144,6 +146,9 @@ const EXTENSIONS: &[&str] = &[
     method::MUX_TASKS,
     method::MUX_TASK_NEW,
     method::MUX_TEAM_ACK,
+    method::MUX_TEAM_CUSTOMIZATION,
+    method::MUX_TEAM_CUSTOMIZE,
+    method::MUX_TEAM_HANDOFF,
     method::MUX_TEAM_INBOX,
     method::MUX_TEAM_LISTEN,
     method::MUX_TEAM_NAVIGATOR,
@@ -187,6 +192,7 @@ const FEATURES: &[&str] = &[
     "eventPaging",
     "eventStream",
     "harnessInventory",
+    crate::cli::last_reply::LAST_REPLY_FEATURE,
     "messageSuperseded",
     "permissionGroups",
     "personChallenge",
@@ -195,6 +201,7 @@ const FEATURES: &[&str] = &[
     "promptAccepted",
     "promptWithdraw",
     "queueEdit",
+    crate::cli::last_reply::REPLY_SLOT_FEATURE,
     "sessionTransfer",
     "steerInterrupt",
     "surfaces",
@@ -265,6 +272,9 @@ pub(super) fn initialize(
     }
     // Also set in order before the next request runs (`note_initialize`).
     note_initialize(conn, params);
+    // Its ABI hello, counted once here for `_acpmux/status` (`note_initialize` runs twice per
+    // `initialize`); nothing in it can fail the connection.
+    crate::abi_hello::note(crate::abi_hello::read(params));
     // A client that only observes (cmux-tui's chat notices watch) keeps no daemon whose
     // owner app exited (`daemon/unused_exit.rs`, R-LIFECYCLE ORPHANS).
     if params.pointer("/_meta/acpmux/observer").and_then(Value::as_bool) == Some(true) {
@@ -313,6 +323,16 @@ pub(super) fn initialize(
         "extensions": EXTENSIONS, "operations": crate::hub::HANDOFF_OPERATIONS.iter().chain(crate::hub::PERMISSION_GROUP_OPERATIONS.iter()).chain(super::super::fork_through::FORK_OPERATIONS.iter()).collect::<Vec<_>>(), "handoff": {"maxCapsuleBytes": crate::hub::MAX_CAPSULE_BYTES},
         "features": FEATURES, "trustGate": true}}
     });
+    // The `acpmux.v2` surfaces this run serves (read once, at start: `daemon.rs` `v2_handle`), to
+    // a local client: it asks for a v2 surface only where one is on. The pane asked for its chat
+    // rows on every page and was refused on a daemon with none, before it attached as v1. Left
+    // out while a config write holds the lock: a client then asks, as of a daemon before the field.
+    if matches!(conn.origin, Origin::Local | Origin::LocalApp)
+        && let Ok(config) = hub.config.try_read()
+        && let Some(meta) = reply.pointer_mut("/_meta/acpmux").and_then(Value::as_object_mut)
+    {
+        meta.insert("v2Surfaces".to_owned(), json!(config.acpmux_v2.enabled()));
+    }
     // This link carries the v2 list stream (`link_v2.rs`): the one change `peers` makes
     // to what v1 sends a link.
     if conn.list_stream
@@ -412,6 +432,9 @@ pub(in crate::server) fn note_initialize(conn: &Conn, params: &Value) {
         if link && let Some(bytes) = peer_send_window() {
             conn.out.set_window(bytes);
         }
+        if link && let Some(machine) = crate::caller_stats::peer_machine(params) {
+            let _ = conn.peer_machine.set(machine);
+        }
     }
     // Only over a link that read this machine's peer token over ssh, never a paired device's
     // (`hub/github_owner.rs`). It counts from its `_acpmux/watch`, once the Mac's side of the
@@ -425,6 +448,9 @@ pub(in crate::server) fn note_initialize(conn: &Conn, params: &Value) {
     conn.peer_row_batches.store(batches == Some(true), Ordering::SeqCst);
     // The features it reads (`client_features.rs`); none listed: a client from before the list.
     conn.client_features.note(params);
+    // The revision its events and replies are written at (`abi_compat.rs`): its own, when older.
+    let down = crate::abi_compat::target(crate::abi_hello::read(params).abi);
+    conn.abi_down.store(down.unwrap_or(0), Ordering::SeqCst);
     // Opt-in too (`chunk_deltas.rs`): a client that does not ask hears every chunk's whole event.
     // A peer's link reads text masked (`peer_text.rs`), so it is never sent the compact form.
     let deltas = params.pointer("/_meta/acpmux/chunkDeltas").and_then(Value::as_bool);
@@ -439,3 +465,7 @@ pub(in crate::server) fn note_initialize(conn: &Conn, params: &Value) {
         super::super::session_patch::bound(conn.raw_text),
     );
 }
+
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "initialize_tests.rs"]
+mod tests;

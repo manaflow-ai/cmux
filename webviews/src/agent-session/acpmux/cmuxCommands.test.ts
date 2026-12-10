@@ -25,6 +25,7 @@ test("status is available before harness commands and stays cmux-owned", () => {
     "resume",
     "login",
     "customize",
+    "try",
     "help",
     "compact",
     // Not advertised by this harness: cmux's passthrough fallback, after the harness's own.
@@ -36,6 +37,19 @@ test("status is available before harness commands and stays cmux-owned", () => {
     action: "side",
     descriptionKey: "composer.slashSide",
   });
+});
+
+test("/fork and /side are listed together: one action, never one without the other (cmux#65863)", () => {
+  const named = (commands: readonly { name: string }[]) => commands.map((command) => command.name);
+  const listed = named(mergedCommands([], new Set(["side"])));
+  expect(listed).toContain("fork");
+  expect(listed).toContain("side");
+  // A harness's own /fork (Codex lists one) never takes the row from cmux's.
+  const withHarnessFork = mergedCommands([{ name: "fork", description: "Fork", source: "agent" }], new Set(["side"]));
+  expect(withHarnessFork.filter((command) => command.name === "fork")).toEqual([
+    expect.objectContaining({ source: "cmux", action: "side" }),
+  ]);
+  expect(named(mergedCommands([], new Set(["import"])))).not.toContain("fork");
 });
 
 test("status can be disabled while a pane is not ready", () => {
@@ -71,7 +85,6 @@ test("/cd is cmux's, refused on New Tab and for a path it cannot read", () => {
   if (cd.kind !== "cmux") throw new Error("not cmux");
   const state = {
     summary: true,
-    forkable: true,
     sideAvailable: true,
     canContinue: true,
     sideSessions: true,
@@ -157,7 +170,6 @@ test("/customize is cmux's own everywhere but a Cloud chat, whose machine is not
   if (command?.kind !== "cmux") throw new Error("not cmux's");
   const state = {
     summary: true,
-    forkable: false,
     sideAvailable: false,
     canContinue: false,
     sideSessions: false,
@@ -191,7 +203,6 @@ test("a bare /mcp is cmux's, the agent's own /mcp gives way, and /mcp with argum
   if (mcp.kind !== "cmux") throw new Error("not cmux");
   const state = {
     summary: true,
-    forkable: false,
     sideAvailable: false,
     canContinue: false,
     sideSessions: false,

@@ -69,8 +69,8 @@ enum ControlSessions {
         return machine.hasSuffix("/" + session) ? machine : "\(machine)-\(session)"
     }
 
-    /// A host name's first DNS label (`cmux-dev-backend-1` for
-    /// `cmux-dev-backend-1.us-central1-b.c.example.internal`); an IP address
+    /// A host name's first DNS label (`dev-backend` for
+    /// `dev-backend.us-central1-b.c.example.internal`); an IP address
     /// or an SSH label (`host/session`) stays whole.
     /// Standard-library scans only: it runs in every control snapshot publish (per tab switch).
     static func shortHost(_ name: String) -> String {

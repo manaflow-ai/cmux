@@ -8,6 +8,8 @@
 import { useEffect, type CSSProperties, type ReactNode } from "react";
 import { AlertDialog as BaseAlertDialog } from "@base-ui/react/alert-dialog";
 import { Dialog as BaseDialog } from "@base-ui/react/dialog";
+import { useExperimentArm } from "../experiments/useExperimentArm";
+import { dialogCorner } from "./dialogCorner.experiment";
 import { usePortalContainer } from "./UiProvider";
 import { cx } from "./cx";
 
@@ -25,8 +27,8 @@ export interface DialogProps {
   backdropClassName?: string;
   /** The popup's own style (a custom property it reads). */
   style?: CSSProperties;
-  initialFocus?: React.RefObject<HTMLElement | null> | boolean;
-  finalFocus?: React.RefObject<HTMLElement | null>;
+  initialFocus?: React.ComponentProps<typeof BaseDialog.Popup>["initialFocus"];
+  finalFocus?: React.ComponentProps<typeof BaseDialog.Popup>["finalFocus"];
   /** Keys of the dialog's own content. The popup takes focus when a press inside lands on no
    * focusable element, so a handler on an inner element would miss them. */
   onKeyDown?: (event: React.KeyboardEvent<HTMLElement>) => void;
@@ -48,6 +50,8 @@ export function Dialog({
   children,
 }: DialogProps) {
   const container = usePortalContainer();
+  // RFD 0207 "Dialog corner": the dialog-corner experiment's arm (off by default; popupSurface.css).
+  const corner = useExperimentArm(dialogCorner);
   useEffect(() => {
     if (!open) return;
     const guardChordEscape = (event: KeyboardEvent) => {
@@ -75,6 +79,7 @@ export function Dialog({
           data-host-glass-cover={glass ? "" : undefined}
           data-page-glass={glass ? undefined : "a dialog whose class draws no .ui-glass: no glass to hand to the App"}
           data-surface-role="sheet"
+          data-dialog-corner={corner}
           aria-label={label}
           style={style}
           initialFocus={initialFocus}

@@ -464,6 +464,20 @@ class Produce(unittest.TestCase):
                                  .split("=", 1)[1])
             self.assertEqual(receipt["head"], committed)
 
+    def test_the_scratch_merge_worktree_is_full_from_a_sparse_checkout(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            repo, git = self.repo(scratch)
+            (repo / "deep").mkdir()
+            (repo / "deep" / "f").write_text("x")
+            git("add", "deep")
+            git("commit", "-qm", "deep")
+            git("sparse-checkout", "set", "--cone", "nothere")
+            self.assertFalse((repo / "deep" / "f").exists())
+            into = Path(scratch) / "work"
+            ci_receipt.add_full_worktree(repo, into, git("rev-parse", "HEAD"))
+            self.assertEqual((into / "deep" / "f").read_text(), "x")
+            self.assertEqual((into / "a").read_text(), "1")
+
     def test_tested_head_is_the_snapshot_parent_with_the_same_tree(self):
         with tempfile.TemporaryDirectory() as scratch:
             repo = Path(scratch)
@@ -860,7 +874,7 @@ class LaneAskDeadlineTest(unittest.TestCase):
     def test_lookup_waits_as_long_as_a_record(self):
         seen = []
         original = ci_receipt.deadline_http.request
-        ci_receipt.deadline_http.request = lambda request, deadline: (seen.append(deadline), (200, b"{}", {}))[1]
+        ci_receipt.deadline_http.request = lambda request, deadline, **_: (seen.append(deadline), (200, b"{}", {}))[1]
         try:
             ci_receipt.lane_ask({"tree": "t"}, "token", "https://example.invalid/lane-receipt")
         finally:
@@ -876,7 +890,7 @@ class LaneAskDeadlineTest(unittest.TestCase):
             slept.append(seconds)
             now[0] += seconds
         original = ci_receipt.deadline_http.request
-        ci_receipt.deadline_http.request = lambda request, deadline: answers.pop(0)
+        ci_receipt.deadline_http.request = lambda request, deadline, **_: answers.pop(0)
         try:
             return ci_receipt.lane_ask({"tree": "t"}, "token", "https://example.invalid/lane-receipt",
                                        clock=lambda: now[0], sleep=sleep), slept
@@ -902,4 +916,3 @@ class LaneAskDeadlineTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """launch_tti_check.fresh_copy and updated_copy: a cold round's copy goes to a new folder, never back into the path the app just ran
 from. On 2026-11-20 (cmuxterm-hq run 44723138688) the re-copy in place hit "Operation not permitted" on every file
-of the bundle on cmux-austin-mini-0, every cold round failed, and the three launch-to-interaction rows read STALE.
+of the bundle on a remote mini, every cold round failed, and the three launch-to-interaction rows read STALE.
 
 No Mac: `ditto` is replaced by a copy. So this proves where the copy goes and what is removed, NOT how macOS treats a
 launched bundle's path.
@@ -231,6 +231,92 @@ class RoundFits(unittest.TestCase):
     def test_the_default_deadline_leaves_the_step_five_minutes(self):
         self.assertEqual(M.DEADLINE_S, 1500.0)
         self.assertEqual(M.main.__module__, M.__name__)
+
+
+    def test_the_next_round_s_load_wait_counts_against_the_deadline(self):
+        self.assertTrue(M.round_fits(began=0.0, now=1300.0, slowest=60.0, deadline_s=1500.0, wait_s=120.0))
+        self.assertFalse(M.round_fits(began=0.0, now=1330.0, slowest=60.0, deadline_s=1500.0, wait_s=120.0))
+
+
+class LoadWaitBudget(unittest.TestCase):
+    """A busy Mac spent the plan's deadline on load waits: job 141303190061 (2026-11-29, a fleet mini) waited 1031 of 1359 s
+    and stopped at 15 of 48 rounds. The plan's waits now share --load-wait-total."""
+
+    def test_a_round_waits_its_own_bound_while_the_budget_lasts(self):
+        self.assertEqual(M.round_wait(per_round=120.0, total=300.0, spent=0.0), 120.0)
+        self.assertEqual(M.round_wait(per_round=120.0, total=300.0, spent=240.0), 60.0)
+
+    def test_a_spent_budget_launches_rounds_at_once(self):
+        self.assertEqual(M.round_wait(per_round=120.0, total=300.0, spent=300.0), 0.0)
+        self.assertEqual(M.round_wait(per_round=120.0, total=300.0, spent=360.2), 0.0)
+
+    def test_job_141303190061_s_waits_fit_the_budget_and_the_plan_the_deadline(self):
+        # Its 15 rounds' waits and their work (round time without the wait); the 33 rounds it never ran take the
+        # idle run's 20 s each (job 141274368830). Under the budget, all 48 rounds fit in 1500 s.
+        waits = [15.0, 120.1, 120.1, 120.1, 60.0, 0.0, 120.1, 110.1, 120.1, 120.1, 95.1, 0.0, 0.0, 25.0, 5.0]
+        spent, elapsed = 0.0, 0.0
+        for asked in waits + [120.0] * 33:
+            bound = M.round_wait(120.0, M.LOAD_WAIT_TOTAL_S, spent)
+            took = min(asked, bound)
+            spent += took
+            elapsed += took + 20.0
+        self.assertLessEqual(spent, M.LOAD_WAIT_TOTAL_S)
+        self.assertLessEqual(elapsed, M.DEADLINE_S)
+
+    def test_the_default_budget_and_flag(self):
+        self.assertEqual(M.LOAD_WAIT_TOTAL_S, 300.0)
+
+    def test_a_short_cell_keeps_its_wait_past_the_shared_budget(self):
+        """Run 47551223162 (build 4754941361301): the 300 s went to warm and cold_after_update rounds, and the
+        cold_install:terminal rounds launched at once into their own load; 4 of 27 cold_install rounds were quiet."""
+        self.assertEqual(M.next_round_wait(120.0, 300.0, 600.0, 300.0, short=False), 0.0)
+        self.assertEqual(M.next_round_wait(120.0, 300.0, 600.0, 300.0, short=True), 120.0)
+        self.assertEqual(M.next_round_wait(120.0, 300.0, 600.0, 850.0, short=True), 50.0)
+        self.assertEqual(M.next_round_wait(120.0, 300.0, 600.0, 900.0, short=True), 0.0)
+        self.assertEqual(M.next_round_wait(120.0, 300.0, 600.0, 100.0, short=False), 120.0)
+
+    def test_a_cell_is_short_until_min_quiet_quiet_measured_rounds(self):
+        def row(lpc, ms=900.0, kind="cold_install", front="terminal", **more):
+            return {"kind": kind, "front": front, "load_per_core": lpc, "input_ms": ms, **more}
+        rounds = [row(0.3), row(0.4), row(1.2), row(0.2, ms=None), row(0.1, load="busy"),
+                  row(0.1, kind="warm"), row(0.1, front="chat"), row(0.5)]
+        self.assertTrue(M.cell_short(rounds, "cold_install", "terminal", 0.5, 5))
+        self.assertFalse(M.cell_short(rounds + [row(0.45), row(0.2)], "cold_install", "terminal", 0.5, 5))
+        self.assertTrue(M.cell_short([], "warm", "chat", 0.5, 5))
+
+
+class FrontStillRunning(unittest.TestCase):
+    """Nightly 4632039939901 round 10: `tab focus` passed the CLI's 1999 ms deadline at load 18 with the focus done and
+    its opens closing; the round failed on that reply instead of on whether chat showed in front."""
+    STUCK = ('cmux: {"code":"timeout","data":{"deadline_ms":1999,"method":"action.run","not_run":false,'
+             '"state":"in_progress","waiting_on":["handler@4","work done@615","open now: #1"]},"details":{},'
+             '"message":"action.run did not finish within 1999 ms","retryable":false}')
+
+    def test_an_in_progress_timeout_is_still_running(self):
+        self.assertTrue(M.rr.still_running(self.STUCK))
+
+    def test_a_not_run_timeout_or_a_refusal_fails(self):
+        self.assertFalse(M.rr.still_running(self.STUCK.replace('"not_run":false', '"not_run":true')))
+        self.assertFalse(M.rr.still_running('cmux: {"code":"not_found","message":"no such tab"}'))
+        self.assertFalse(M.rr.still_running("exit 1"))
+
+    def make(self, answer, shown):
+        inst = mock.Mock()
+        inst.cmux.return_value = answer
+        made = {"workspace_b": "ws-b", "chat_tab": "tab-c"}
+        with mock.patch.object(M.rr, "fronted", lambda front, which, made: shown), \
+                mock.patch.object(M.rr, "front", lambda topology: []), \
+                mock.patch.object(M.rr, "wait", lambda pred, timeout, step: pred()):
+            return M.rr.put_front(inst, "chat", made)
+
+    def test_a_slow_focus_that_lands_passes(self):
+        self.assertIsNone(self.make({"error": self.STUCK}, True))
+
+    def test_a_slow_focus_that_never_lands_fails_on_the_front(self):
+        self.assertIn("never showed in the front window", self.make({"error": self.STUCK}, False))
+
+    def test_a_refused_focus_still_fails_at_once(self):
+        self.assertIn("putting chat in front failed", self.make({"error": "cmux: no such tab"}, True))
 
 
 if __name__ == "__main__":

@@ -13,12 +13,14 @@ nonisolated struct CEFLinkClickRecord: Equatable, Sendable {
 /// screen, in the cmux window that holds it.
 nonisolated struct CEFClickTarget: Equatable, Sendable {
     var browser: Int32
-    /// The cmux window of the host view (the page window's parent).
+    /// The cmux window of the host view (the page window's parent, or the window itself when in-tree).
     var hostWindow: ObjectIdentifier
     /// The host view's frame, screen coordinates.
     var frame: CGRect
     /// Native UI over the page (find bar, dividers), screen coordinates.
     var occlusions: [CGRect] = []
+    /// Whether the page draws as a subview inside `hostWindow` (`CEFInTreeHosting/isInTree`) rather than a child window.
+    var inTree: Bool = false
 }
 
 /// The runtime's link click state: the user's mapping and the last mouse-up
@@ -46,7 +48,13 @@ final class CEFLinkClickTracker {
     /// are the signal, as for WebKit, whose page views count the up too
     /// (`PageWKWebView`): a page that saves on a drag's release (Settings >
     /// Menus) acts on the person's input after a drag of any length.
-    var onGesture: (Int32) -> Void = { _ in }
+    ///
+    /// `press`: a mouse down, or a key down the page itself receives (``recordKey(on:delivered:byPerson:)``).
+    /// Only those does a page's own health listener answer (`pageHealth.ts` counts keydown and
+    /// pointerdown), so only those may App health time as input the page has to handle: a release,
+    /// a menu's choice, a VoiceOver press or a key the host kept would leave a resting page silent,
+    /// and 10 s later health reloaded the page the person was using (#66860).
+    var onGesture: (_ browser: Int32, _ press: Bool) -> Void = { _, _ in }
     /// SECURITY: whether an input event is the person's own (the app's strict HID-system check, `PersonInputCheck`,
     /// set by the app). A click or key another process posts (a computer-use agent, a script) is not; with none set,
     /// no event is.
@@ -104,7 +112,7 @@ final class CEFLinkClickTracker {
         let owner = menuOwner
         menuOwner = nil
         guard let menu, !Self.inMenuBar(menu), let owner else { return }
-        onGesture(owner)
+        onGesture(owner, false)
     }
 
     static func inMenuBar(_ menu: NSMenu) -> Bool {
@@ -113,13 +121,26 @@ final class CEFLinkClickTracker {
         return top === NSApp?.mainMenu
     }
 
+    /// Whether `locationInWindow` in `window` hits an in-tree Chromium page container rather than native chrome or an
+    /// in-window overlay sitting over it.
+    static func isInTreePageHit(in window: NSWindow, at locationInWindow: NSPoint) -> Bool {
+        guard window.parent == nil,
+              let root = window.contentView?.superview ?? window.contentView,
+              let hit = root.hitTest(locationInWindow) else { return false }
+        return sequence(first: hit, next: \.superview).contains { $0 is CEFInTreePageView }
+    }
+
     func record(_ event: NSEvent) {
-        guard let window = event.window else { return recordInputOutsidePages() }
-        // Keys go to the focused page window, whose center is on its page.
-        let point = event.type == .keyDown ? CGPoint(x: window.frame.midX, y: window.frame.midY)
-            : window.convertPoint(toScreen: event.locationInWindow)
+        // A key down's page is the one Chromium routes it to, told by the runtime as the key
+        // reaches it (``recordKey(on:delivered:byPerson:)``, after this monitor). The key window's
+        // middle is not it: in a split window the middle is another pane's page, which then got
+        // the person's typing as its own input and, never seeing it, was reloaded by App health
+        // (#66860). Until the runtime tells a page, the key is outside every page.
+        guard event.type != .keyDown, let window = event.window else { return recordInputOutsidePages() }
+        let point = window.convertPoint(toScreen: event.locationInWindow)
+        let inTreePageHit = Self.isInTreePageHit(in: window, at: event.locationInWindow)
         guard let browser = CEFLinkClicks.browser(clickedIn: ObjectIdentifier(window), parent: window.parent.map(ObjectIdentifier.init),
-                                                  at: point, targets: targets()) else { return recordInputOutsidePages() }
+                                                  at: point, targets: targets(), inTreePageHit: inTreePageHit) else { return recordInputOutsidePages() }
         record(event.type, on: browser, button: event.buttonNumber, flags: event.modifierFlags, timestamp: event.timestamp,
                byPerson: isPerson(event))
     }
@@ -139,8 +160,8 @@ final class CEFLinkClickTracker {
         let page = window.parent == nil ? window.childWindows?.first { child in point.map(child.frame.contains) ?? false } ?? window : window
         let center = point ?? CGPoint(x: page.frame.midX, y: page.frame.midY)
         guard let browser = CEFLinkClicks.browser(clickedIn: ObjectIdentifier(page), parent: page.parent.map(ObjectIdentifier.init),
-                                                  at: center, targets: targets()) else { return }
-        onGesture(browser)
+                                                  at: center, targets: targets(), inTreePageHit: page.parent == nil) else { return }
+        onGesture(browser, false)
     }
 
     /// An input event of `type` on page `browser`: every press, release and key is the person's
@@ -148,12 +169,22 @@ final class CEFLinkClickTracker {
     /// middle release is also the page's last click. `byPerson`: the person's own input (``isPerson``).
     func record(_ type: NSEvent.EventType, on browser: Int32, button: Int, flags: NSEvent.ModifierFlags, timestamp: TimeInterval,
                 byPerson: Bool) {
-        onGesture(browser)
+        // Buttons 3 and 4 over a page are the app's Back and Forward (`MouseSideButtons`): no pointerdown.
+        onGesture(browser, type == .leftMouseDown || type == .rightMouseDown || (type == .otherMouseDown && button == 2))
         lastPressed = browser
         if byPerson { onPersonInput(browser) }
         guard type == .leftMouseUp || type == .otherMouseUp else { return }
         clicks[browser] = CEFLinkClickRecord(gesture: BrowserLinkGesture(flags: flags, button: type == .otherMouseUp ? button : 0),
                                              timestamp: timestamp)
+    }
+
+    /// A key down Chromium routes to page `browser` (`CEFRuntime.routeKey`): the person's gesture
+    /// there, and the page a menu it opens belongs to. `delivered`: the page gets the key (no app
+    /// shortcut, paste hold or extension command kept it), so its own key listener sees it.
+    func recordKey(on browser: Int32, delivered: Bool, byPerson: Bool) {
+        onGesture(browser, delivered)
+        lastPressed = browser
+        if byPerson { onPersonInput(browser) }
     }
 
     func forget(opener: Int32) {

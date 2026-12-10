@@ -382,6 +382,9 @@ pub struct ChiefWorkTask {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClientInfo {
     pub attached: Vec<Id>,
+    /// The capabilities this connection declared in set-client-info that the daemon recognized, sorted (for example agent-cli-hybrid-v1). Absent from daemons older than this field.
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub capabilities: Option<Vec<String>>,
     pub client: u64,
     pub connected_seconds: u64,
     pub kind: Nullable<String>,
@@ -420,6 +423,17 @@ pub enum CloseReason {
 }
 
 #[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct CloseSizingPolicy {
+    /// Equalize the surviving same-axis split chain of each closed pane when the screen is unzoomed after removal.
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub even: Option<bool>,
+    /// Rescale surviving scrolling columns equally across the viewport when they fit before the close.
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub fit_columns: Option<bool>,
+}
+
+#[rustfmt::skip]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CloseTerminalResult {
     pub already_closed: bool,
@@ -437,6 +451,58 @@ pub struct CloseTerminalResult {
 pub struct CloudConversationPresenceParticipant {
     pub participant: String,
     pub viewing: bool,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ColumnDock {
+    /// \`pinned-dock-v1\`: a pinned column takes more tabs; omitted when false.
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub allow_tabs: Option<bool>,
+    /// left or right (\`dock-columns-v1\`), top or bottom (also \`edge-docks-v1\`).
+    pub edge: ColumnDockEdge,
+    /// \`docked\` takes its width out of the scrolling area; \`overlay\` floats above the scrolling columns.
+    pub mode: ColumnDockMode,
+    /// \`permanent-dock-v1\`: the column stays docked on \`edge\` for every client; omitted when false.
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub permanent: Option<bool>,
+    /// \`pinned-dock-v1\`: a pinned column (the Home dock); omitted when false.
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub pinned: Option<bool>,
+    /// \`dock-column-role-v1\`: what the column is for; omitted when unset.
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub role: Option<ColumnDockRole>,
+    #[serde(flatten)]
+    pub additional: BTreeMap<String, serde_json::Value>,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ColumnDockEdge {
+    #[serde(rename = "left")]
+    Left,
+    #[serde(rename = "right")]
+    Right,
+    #[serde(rename = "top")]
+    Top,
+    #[serde(rename = "bottom")]
+    Bottom,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ColumnDockMode {
+    #[serde(rename = "docked")]
+    Docked,
+    #[serde(rename = "overlay")]
+    Overlay,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ColumnDockRole {
+    #[serde(rename = "agent_chat")]
+    AgentChat,
 }
 
 #[rustfmt::skip]
@@ -660,6 +726,9 @@ pub struct ConversationTabSplit {
     /// Caller-minted public id of the new pane (pane_ and 32 hex digits), as split-client-keys-v1; refused when it exists or ever existed.
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub pane_id: Optional<String>,
+    /// Atomic split sizing policy applied in the same layout commit (even or halve).
+    #[serde(default, skip_serializing_if = "Optional::is_missing")]
+    pub sizing: Optional<SplitSizingPolicy>,
     /// Caller-minted public id of the new split (split_ and 32 hex digits), as split-client-split-id-v1; refused when it exists or ever existed.
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub split_id: Optional<String>,
@@ -815,6 +884,21 @@ pub struct ExportLayoutResult {
 pub struct ExportedPane {
     pub pane: Id,
     pub surfaces: Vec<Id>,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FloatingPane {
+    /// The height, 0 to 1.
+    pub h: f64,
+    /// floating-panes-v1: the pane, still a leaf of the screen's layout; x, y, w and h are its frame as fractions of the screen's pane area.
+    pub pane: Id,
+    /// The width, 0 to 1.
+    pub w: f64,
+    /// The left edge, 0 to 1.
+    pub x: f64,
+    /// The top edge, 0 to 1.
+    pub y: f64,
 }
 
 #[rustfmt::skip]
@@ -1191,7 +1275,7 @@ pub enum Layout {
 pub struct LayoutColumnNode {
     /// dock-columns-v1: the viewport edge the column is pinned to.
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
-    pub dock: Option<JsonValue>,
+    pub dock: Option<ColumnDock>,
     pub id: Id,
     pub layout: Layout,
     /// rows-v1: only for a column with two or more rows.
@@ -1557,6 +1641,25 @@ pub struct ProcessInfoResult {
 }
 
 #[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProgramResumeRecord {
+    pub accepted_at_ms: u64,
+    pub argv: Vec<String>,
+    pub cwd: Nullable<String>,
+    pub cwd_from_key: bool,
+    pub exited_at_ms: Nullable<u64>,
+    pub owner_pid: u32,
+    pub state: String,
+    pub terminal_id: String,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProgramResumeRecordsResult {
+    pub records: Vec<ProgramResumeRecord>,
+}
+
+#[rustfmt::skip]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProgramStatusState {
     #[serde(rename = "working")]
@@ -1913,7 +2016,7 @@ pub struct Screen {
     pub columns: Option<Vec<LayoutColumnNode>>,
     /// floating-panes-v1: panes above the tiled layout, back to front.
     #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
-    pub floating: Option<JsonValue>,
+    pub floating: Option<Vec<FloatingPane>>,
     /// The screen group the screen is in.
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub group: Optional<String>,
@@ -1925,6 +2028,9 @@ pub struct Screen {
     pub icon: Optional<String>,
     pub id: Id,
     pub layout: Layout,
+    /// Monotonic layout revision incremented on structural or ratio changes to this screen.
+    #[serde(default, deserialize_with = "crate::presence::deserialize_optional_non_null", skip_serializing_if = "Option::is_none")]
+    pub layout_revision: Option<u64>,
     pub name: Nullable<String>,
     pub panes: Vec<Pane>,
     /// The screen is pinned.
@@ -2600,6 +2706,15 @@ pub struct SplitRespawn {
     pub terminal_id: Optional<String>,
     #[serde(default, skip_serializing_if = "Optional::is_missing")]
     pub url: Optional<String>,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SplitSizingPolicy {
+    #[serde(rename = "even")]
+    Even,
+    #[serde(rename = "halve")]
+    Halve,
 }
 
 #[rustfmt::skip]

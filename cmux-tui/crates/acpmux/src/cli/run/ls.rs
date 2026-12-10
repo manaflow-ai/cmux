@@ -269,8 +269,8 @@ pub(super) async fn cells(json_out: bool) -> Result<()> {
         Value::Array(r) => r.as_slice(),
         other => other.get("sessions").and_then(Value::as_array).map_or(&[][..], Vec::as_slice),
     };
-    let registry = crate::placement::load_registry();
-    let report = crate::cell_report::report(registry.as_ref(), rows, now);
+    let (registry, own) = (crate::placement::load_registry(), crate::pairing::machine_name());
+    let report = crate::cell_report::report(registry.as_ref(), rows, now, &own);
     if json_out {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
@@ -303,6 +303,21 @@ pub(crate) async fn scoped_output(
     now: u64,
 ) -> Result<(String, Option<String>)> {
     scoped_output_with_budget(args, json_out, client, via, now, None, None).await
+}
+
+/// [`scoped_output`] with the same total bound as the command path. The bounded path uses the
+/// cheap counts status read before opening the v2 list, so compact text output keeps its live-only
+/// view instead of falling back to the legacy full-session pages.
+#[cfg(test)]
+pub(crate) async fn scoped_output_with_test_budget(
+    args: LsArgs,
+    client: &Arc<Client>,
+    via: Via,
+    now: u64,
+    far: crate::cli::ls_far::FarRead,
+) -> Result<(String, Option<String>)> {
+    let budget = ListBudget::new(None);
+    scoped_output_with_budget(args, false, client, via, now, Some(&budget), Some(far)).await
 }
 
 /// [`scoped_output`] with the far reads given (a stub relay in the tests).
@@ -365,6 +380,7 @@ async fn scoped_output_with_budget(
     let live = live || leads;
     patterns.extend(name_patterns);
     let named = !patterns.is_empty();
+    let machines = named_machines(&patterns, host.as_deref());
     let since_ms = since.as_deref().map(parse_duration_ms).transpose()?;
     let selected = limit.is_some() || fields.is_some() || since_ms.is_some();
     let fields = fields.as_deref().map(parse_fields).transpose()?;
@@ -378,10 +394,24 @@ async fn scoped_output_with_budget(
         || named
         || cursor.is_some()
         || archived;
-    // The text view says which peers are down; read alongside the list.
-    let mut peers = (budget.is_none() && !json_out && fields.is_none()).then(|| {
+    // The compact view: closed rows are hidden and counted, so only the live view is read and
+    // the count comes from `_acpmux/status`.
+    let compact = !json_out && fields.is_none() && !filtered && !all;
+    // The text view says which peers are down; read alongside the list. A bounded compact listing
+    // only needs the cheap counts form, which supplies `closedListed` before opening the v2 list.
+    let mut peers = (!json_out && fields.is_none() && (budget.is_none() || compact)).then(|| {
         let client = client.clone();
-        tokio::spawn(async move { client.request(method::MUX_STATUS, json!({})).await })
+        let budget = budget.cloned();
+        tokio::spawn(async move {
+            match budget {
+                Some(budget) => {
+                    let mut counts = json!({});
+                    counts.set(crate::rpc::LIST_COUNTS, json!(true));
+                    request_bounded(&client, method::MUX_STATUS, counts, Some(&budget)).await
+                }
+                None => client.request(method::MUX_STATUS, json!({})).await,
+            }
+        })
     });
     // The daemon drops what it can before it pages (`hub/session_pages.rs`): closed rows for
     // `--live`, other statuses for `--status`, peers' rows for `--host` this machine. One too
@@ -470,9 +500,6 @@ async fn scoped_output_with_budget(
     };
     let cursor = cursor.filter(|c| !c.is_empty());
     let one_page = cursor.is_some();
-    // The compact view: closed rows are hidden and counted, so only the live view is read and
-    // the count comes from `_acpmux/status`.
-    let compact = !json_out && fields.is_none() && !filtered && !all;
     let live_status = status.as_deref().is_some_and(|s| s != "closed");
     // The v1 list a `--limit` read's `nextCursor` speaks of holds closed rows unless a daemon
     // filter drops them: such a read walks the whole view to know.
@@ -631,9 +658,11 @@ async fn scoped_output_with_budget(
     let mut remote = None;
     let mut far_line = None;
     if !one_page && !rows.local_only() {
-        let far = far.unwrap_or_else(|| {
-            crate::cli::ls_far::start(client.clone(), crate::cli::ls_far::budget())
-        });
+        let far = far
+            .unwrap_or_else(|| {
+                crate::cli::ls_far::start(client.clone(), crate::cli::ls_far::budget())
+            })
+            .only_machines(machines);
         let far = far.finish().await;
         let wanted = |s: &Value| {
             keeps(s)
@@ -798,7 +827,7 @@ fn outbox_line(status: &Value) -> Option<String> {
     ))
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 mod outbox_line_tests {
     use super::*;
 
@@ -813,7 +842,7 @@ mod outbox_line_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 mod timeout_tests {
     use super::*;
 
@@ -992,11 +1021,41 @@ impl RowFilter {
     }
 }
 
+/// The machines a listing can keep rows of (lowercase), when it names them: `--machine HOST`,
+/// or patterns that are each `HOST/...` with no glob in HOST (a slash pattern matches only a
+/// peer's row, `select::name_matches`). `None`: any machine's row may be kept.
+pub(super) fn named_machines(
+    patterns: &[String],
+    host: Option<&str>,
+) -> Option<std::collections::BTreeSet<String>> {
+    let host = host.map(str::trim).filter(|h| !h.is_empty()).map(str::to_ascii_lowercase);
+    let from_patterns: Option<std::collections::BTreeSet<String>> = if patterns.is_empty() {
+        None
+    } else {
+        patterns
+            .iter()
+            .map(|pattern| {
+                let (machine, _) = pattern.split_once('/')?;
+                (!machine.is_empty() && !machine.contains(['*', '?']))
+                    .then(|| machine.to_ascii_lowercase())
+            })
+            .collect()
+    };
+    match (host, from_patterns) {
+        (Some(host), Some(mut machines)) => {
+            machines.retain(|m| *m == host);
+            Some(machines)
+        }
+        (Some(host), None) => Some(std::collections::BTreeSet::from([host])),
+        (None, machines) => machines,
+    }
+}
+
 /// Whether a row is a live session: any status but closed.
 pub(super) fn is_live(row: &Value) -> bool {
     row["status"].as_str() != Some("closed")
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "ls_tests.rs"]
 mod tests;

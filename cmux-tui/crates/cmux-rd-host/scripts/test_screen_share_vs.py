@@ -11,6 +11,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shlex
 import socket
 import sys
@@ -50,7 +51,7 @@ class BudgetTable(unittest.TestCase):
                             {"g2g": [20.0, 30.0, 40.0]}, label="after", rev="abc")
         rows = rows_named(b)
         self.assertEqual([r["row"] for r in b["rows"]],
-                         ["Input", "Screen", "Capture", " Frame lead", " Gate wait", " Readback", "Encode", "Send", "Network", "Reassembly",
+                         ["Input", "Screen", " Draw", " Composite", "Capture", " Frame lead", " Gate wait", " Readback", "Encode", "Send", "Network", "Reassembly",
                           "Decode", "Present", "Total"])
         self.assertEqual(rows["Input"]["cmux"]["source"], "up + inject")
         self.assertEqual(sorted([rows["Input"]["cmux"]["p50"], rows["Input"]["cmux"]["p95"]]), [1.5, 3.5])
@@ -264,6 +265,12 @@ class FrameScore(unittest.TestCase):
         log = "marker: x\nmotion-geometry " + json.dumps(GEO) + "\nmarker-origin 0,50 click-at 704,66\n"
         self.assertEqual(vs.motion_geometry(log), GEO)
         self.assertIsNone(vs.motion_geometry("marker-origin 0,50\n"))
+
+    def test_marker_refresh_line_gives_the_host_display_rate(self):
+        # A 30 Hz mode doubles the Screen stage; the row has to say which rate the host ran.
+        self.assertEqual(vs.marker_refresh("refresh-hz 60 mode-hz 30"), {"refresh_hz": 60.0, "mode_hz": 30.0})
+        self.assertEqual(vs.marker_refresh("refresh-hz 120"), {"refresh_hz": 120.0})
+        self.assertEqual(vs.marker_refresh("refresh-hz x mode-hz"), {})
 
     def test_click_and_scroll_aim_at_the_marker_pad(self):
         # Without --at the bench clicks 960,600, off the marker, and every click/scroll trial is lost.
@@ -577,15 +584,17 @@ class TailnetHostIpTests(unittest.TestCase):
     def clock_failure(self, host_ip):
         import queue
         import types
-        srv = types.SimpleNamespace(lines=queue.Queue(), terminate=lambda: None)
-        srv.lines.put('{"listening": 4000}')
+        def serve(cmd):  # a fresh clock server per try, each saying it listens
+            srv = types.SimpleNamespace(lines=queue.Queue(), terminate=lambda: None)
+            srv.lines.put('{"listening": 4000}')
+            return srv
 
         def fail(cmd, timeout=120):
             raise RuntimeError("viewer: clock-probe: exit 1: no clock replies")
         me = types.SimpleNamespace(
             a=types.SimpleNamespace(host="mac-a", host_ip=host_ip, clock_count=5),
             py="python3", me="screen-share-vs.py",
-            host=types.SimpleNamespace(popen=lambda cmd: srv),
+            host=types.SimpleNamespace(popen=serve),
             viewer=types.SimpleNamespace(run=fail), CLOCK_TRIES=2)
         me.clock_over_peer = lambda: False
         me.clock_once = lambda: vs.Orchestrator.clock_once(me)
@@ -600,6 +609,53 @@ class TailnetHostIpTests(unittest.TestCase):
 
     def test_a_clock_failure_on_a_lan_host_ip_is_left_as_is(self):
         self.assertNotIn("LAN address", self.clock_failure("172.20.21.250"))
+
+
+class ClockServeStartFailure(unittest.TestCase):
+    """A clock server that prints no `listening` line: the error says how it ended and its stderr."""
+
+    def test_a_dead_clock_server_names_its_exit_and_stderr(self):
+        import types
+        srv = vs.Remote("here", "local").popen("echo 'cannot open file /Library/Application' >&2; exit 2")
+        me = types.SimpleNamespace(a=types.SimpleNamespace(host="mac-a", host_ip="127.0.0.1"),
+                                   py="python3", me="x.py", host=types.SimpleNamespace(popen=lambda cmd: srv))
+        me.clock_over_peer = lambda: False
+        with self.assertRaises(RuntimeError) as cm:
+            vs.Orchestrator.clock_once(me)
+        msg = str(cm.exception)
+        self.assertIn("did not start: None; exit 2, stderr: cannot open file /Library/Application", msg)
+
+    def test_a_silent_clock_server_says_no_stderr(self):
+        srv = vs.Remote("here", "local").popen("exit 0")
+        self.assertEqual(vs.popen_failure(srv), "; exit 0, no stderr")
+
+
+class RootQuoting(unittest.TestCase):
+    """--root goes unquoted into remote commands: setup refuses one a shell would split."""
+
+    def setup_with(self, root):
+        import types
+        r = types.SimpleNamespace(run=lambda cmd: "/Library/Application Support/w/home", put=lambda *a, **k: None)
+        me = types.SimpleNamespace(root=root, me=f"{root}/screen-share-vs.py", host=r, viewer=r,
+                                   a=types.SimpleNamespace(bin=None, host_bin=None, marker_src=None),
+                                   synthetic=True, marker_bin=None, ocr_bin=None, locate_bin=None)
+        return vs.Orchestrator.setup(me)
+
+    def test_a_home_with_a_space_is_refused_by_name(self):
+        with self.assertRaises(SystemExit) as cm:
+            self.setup_with("cmux-rd-test")
+        self.assertIn("Application Support/w/home/cmux-rd-test", str(cm.exception))
+
+    def test_a_tmp_root_passes(self):
+        import types
+        calls = []
+        r = types.SimpleNamespace(run=calls.append, put=lambda *a, **k: None)
+        me = types.SimpleNamespace(root="/tmp/ssvp-rd.Ab12_x", me="/tmp/ssvp-rd.Ab12_x/screen-share-vs.py",
+                                   host=r, viewer=r, a=types.SimpleNamespace(bin=None, host_bin=None, marker_src=None,
+                                                                              cua_vnc=None, rfb_viewer="/nonexistent"),
+                                   synthetic=True, marker_bin=None, ocr_bin=None, locate_bin=None)
+        vs.Orchestrator.setup(me)
+        self.assertTrue(calls)
 
 
 class BudgetInputTests(unittest.TestCase):
@@ -1054,6 +1110,143 @@ class ClockRetryTest(unittest.TestCase):
         self.assertIn("RuntimeError: a | TimeoutError: b | ValueError: c", str(e.exception))
 
 
+class ClipboardTrialTest(unittest.TestCase):
+    """The first two-Mac pair, 11-28: a copy-paste trial's samples carry `echo_ns`, not `decoded_ns`,
+    and run_cmux read the frame time (KeyError after the warm-up)."""
+
+    def run_trials(self, cmux_input, sample):
+        o = vs.Orchestrator.__new__(vs.Orchestrator)
+        o.a = argparse.Namespace(warmup=1, trials=2, fps_trials=0, cmux_input=cmux_input)
+        o.synthetic, o.ledgers, o.summaries, o.ff_rows = True, [], [], []
+        o.marker = lambda flags: [0, 0]
+        o.host_timing = lambda: []
+        o.cmux_attempt = lambda origin, mode, snap=None: {
+            "ok": True, "first_frame_ms": None, "lost": 0, "sample_times": [dict(sample)]}
+        o.breakdown = lambda rec, timing, off: [{"stage": "x"}]
+        o.first_frame_breakdown = lambda rec, timing, off: None
+        logged = []
+        o.log = logged.append
+        return o.run_cmux({"offset_ns": 0}), logged
+
+    def test_a_copy_paste_trial_reads_its_round_trip(self):
+        (firsts, g2g, fps, rows), logged = self.run_trials(
+            "clipboard", {"sent_ns": 1_000_000, "echo_ns": 251_000_000})
+        self.assertEqual(g2g, [250.0, 250.0])
+        self.assertEqual((firsts, fps, rows), ([], [], []))
+        self.assertEqual([r.get("trial") for r in logged], [None, 1, 2])
+        self.assertTrue(all("sample_times" not in r for r in logged))
+
+    def test_a_key_trial_still_reads_the_decoded_frame(self):
+        (firsts, g2g, _, rows), _ = self.run_trials(
+            "key", {"sent_ns": 1_000_000, "decoded_ns": 41_000_000})
+        self.assertEqual(g2g, [40.0, 40.0])
+        self.assertEqual(len(rows), 2)
+
+
+class DriftingClockTest(unittest.TestCase):
+    """r12c2 and r12e (2026-11-28): the two Macs' clocks drift apart (up to ~0.3 ms a second), and
+    every key trial's cross-host spans read the one offset probed before the legs, so per-press
+    down fell below zero (the receipt then dropped the rows) or read 6 ms over the ledger's
+    Network row. A pair whose host clock runs 300 ppm fast: up stays 0.3 ms, first_packet 0.3,
+    down 0.5 in every trial and press."""
+
+    RUN_NS = 5_000_000_000  # host minus viewer at viewer time 0, the run's probe
+    PPM = 300
+    UP_US, FIRST_US, DOWN_US = 300, 300, 500
+
+    def off_ns(self, viewer_ns):
+        return self.RUN_NS + self.PPM * 1e-6 * viewer_ns
+
+    def host_us(self, viewer_ns):
+        return (viewer_ns + self.off_ns(viewer_ns)) / 1000.0
+
+    def viewer_ns(self, host_us):
+        return (host_us * 1000.0 - self.RUN_NS) / (1 + self.PPM * 1e-6)
+
+    def trial(self, k, presses=30, ledger=True):
+        start = k * 6_000_000_000
+        samples, timing = [], []
+        for i in range(presses):
+            sent = start + 300_000_000 + i * 135_000_000
+            recv = self.host_us(sent + self.UP_US * 1000)
+            capture = recv + 1_100
+            frame_sent = capture + 3_000
+            timing += [{"recv_us": recv, "inject_us": recv + 100},
+                       {"capture_us": capture, "release_us": capture, "encoded_us": capture + 2_000,
+                        "sent_us": frame_sent}]
+            rx = self.viewer_ns(frame_sent)
+            samples.append({"sent_ns": sent, "capture_us": capture,
+                            "first_rx_ns": rx + self.FIRST_US * 1000,
+                            "complete_ns": rx + self.DOWN_US * 1000,
+                            "decoded_ns": rx + self.DOWN_US * 1000 + 1_000_000})
+        rec = {"ok": True, "first_frame_ms": 50.0, "lost": 0, "sample_times": samples,
+               "first_frame_times": {"start_ns": start}}
+        if ledger:
+            rec["stage_ledger"] = {"schema": vs.LEDGER_SCHEMA, "offset_us": round(self.off_ns(start) / 1000)}
+        return rec, timing
+
+    def run_trials(self, trials):
+        o = vs.Orchestrator.__new__(vs.Orchestrator)
+        o.a = argparse.Namespace(warmup=0, trials=len(trials), fps_trials=0, cmux_input="key")
+        o.synthetic, o.ledgers, o.summaries, o.ff_rows = True, [], [], []
+        o.marker = lambda flags: [0, 0]
+        it = iter(trials)
+        cur = {}
+
+        def attempt(origin, mode, snap=None):
+            cur["rec"], cur["timing"] = next(it)
+            return cur["rec"]
+        o.cmux_attempt = attempt
+        o.host_timing = lambda: cur["timing"]
+        logged = []
+        o.log = logged.append
+        _, _, _, rows = o.run_cmux({"offset_ns": self.RUN_NS})
+        return rows, logged
+
+    def assertSpans(self, rows, n):
+        self.assertEqual(len(rows), n)
+        for r in rows:
+            self.assertAlmostEqual(r["up"], self.UP_US / 1000, delta=0.02)
+            self.assertAlmostEqual(r["first_packet"], self.FIRST_US / 1000, delta=0.02)
+            self.assertAlmostEqual(r["down"], self.DOWN_US / 1000, delta=0.02)
+
+    def test_the_run_offset_alone_reads_the_drift_into_down(self):
+        rec, timing = self.trial(3)
+        rows = vs.Orchestrator.__new__(vs.Orchestrator).breakdown(rec, timing, self.RUN_NS)
+        self.assertLess(min(r["down"] for r in rows), -4.0)  # the fixture drifts: the old reading
+
+    def test_every_trial_and_press_reads_its_own_clock(self):
+        rows, logged = self.run_trials([self.trial(k) for k in range(1, 5)])
+        self.assertSpans(rows, 4 * 30)
+        self.assertEqual([r["trial"] for r in logged], [1, 2, 3, 4])
+        clocks = [r["breakdown_clock"] for r in logged]
+        self.assertEqual([c["source"] for c in clocks], ["interpolated"] * 3 + ["extrapolated"])
+        for c in clocks:
+            self.assertAlmostEqual(c["drift_ppm"], self.PPM, delta=1)
+        self.assertTrue(all("sample_times" not in r for r in logged))
+
+    def test_one_trial_reads_its_own_offset_flat(self):
+        rows, logged = self.run_trials([self.trial(2, presses=3)])
+        self.assertEqual(logged[0]["breakdown_clock"]["source"], "stage_ledger")
+        self.assertAlmostEqual(logged[0]["breakdown_clock"]["minus_run_ms"], 3.6, delta=0.01)
+        for r in rows:  # within 300 ppm x 0.6 s of the session start
+            self.assertAlmostEqual(r["down"], self.DOWN_US / 1000, delta=0.2)
+
+    def test_a_failed_trial_keeps_its_place_and_an_older_bench_reads_the_run_offset(self):
+        failed = ({"ok": False, "error": "x"}, [])
+        rows, logged = self.run_trials([self.trial(1), failed, self.trial(3), self.trial(4, ledger=False)])
+        self.assertEqual([r["trial"] for r in logged], [1, 2, 3, 4])
+        self.assertEqual([r.get("breakdown_clock", {}).get("source") for r in logged],
+                         ["interpolated", None, "extrapolated", "run"])
+        self.assertSpans(rows[:60], 60)
+
+    def test_a_slope_no_clock_has_is_not_read(self):
+        a = self.trial(1)[0]
+        c = vs.trial_clock(a, {"offset_ns": self.RUN_NS}, nxt=(a["first_frame_times"]["start_ns"] + 10**9,
+                                                               self.RUN_NS + 10**7))
+        self.assertEqual((c["source"], c["drift_ppm"]), ("stage_ledger", 0.0))
+
+
 class HostTestLossTest(unittest.TestCase):
     def orchestrator(self, pct):
         o = vs.Orchestrator.__new__(vs.Orchestrator)
@@ -1237,6 +1430,35 @@ class LocalMac(unittest.TestCase):
         self.assertEqual(o.viewer.argv("true")[0], "ssh")
 
 
+class MarkerPresent(unittest.TestCase):
+    """--marker-present metal: every marker launch gets --metal (cmux and apple legs alike), the rig
+    passes it on, and each row says so; appkit, the default, leaves flags and rows as they were."""
+
+    def orchestrator(self, *extra):
+        a = vs.build_parser().parse_args(["run", "--host", "cmux20", "--viewer", "cmux17", "--host-ip", "10.0.0.2",
+                                          "--via", "ssh", *extra])
+        return vs.Orchestrator(a)
+
+    def rows(self, o):
+        out = io.StringIO()
+        o.out = None
+        with contextlib.redirect_stdout(out):
+            o.log({"stack": "cmux"})
+        return json.loads(out.getvalue())
+
+    def test_metal_adds_the_flag_and_records_it(self):
+        o = self.orchestrator("--marker-present", "metal")
+        self.assertEqual(o.marker_flags(["--tick", "--motion"]), ["--tick", "--motion", "--metal"])
+        self.assertEqual(o.marker_flags([]), ["--metal"])
+        self.assertIn("--metal", vs.MARKER_FLAGS)
+        self.assertEqual(self.rows(o)["marker_present"], "metal")
+
+    def test_appkit_is_the_default_and_unchanged(self):
+        o = self.orchestrator()
+        self.assertEqual(o.marker_flags(["--verbose"]), ["--verbose"])
+        self.assertNotIn("marker_present", self.rows(o))
+
+
 class ClockProbeDeadline(unittest.TestCase):
     """A clock probe at a silent-but-for-one-reply peer stops at --max-seconds, not after count misses."""
 
@@ -1309,6 +1531,7 @@ class ClockOverPeerTcp(unittest.TestCase):
                                    py="python3", me="screen-share-vs.py", viewer=viewer, host=host)
         me.clock_over_peer = lambda: vs.Orchestrator.clock_over_peer(me)
         me.clock_once_tcp = lambda: vs.Orchestrator.clock_once_tcp(me)
+        me.viewer_lan_ip = lambda: vs.Orchestrator.viewer_lan_ip(me)
         return me
 
     def test_a_pair_job_probes_the_viewer_over_tcp_and_flips_the_sign(self):
@@ -1428,6 +1651,7 @@ class LocalnetProbe(unittest.TestCase):
         me = types.SimpleNamespace(a=types.SimpleNamespace(viewer="v", host="h", host_ip="172.20.21.199"),
                                    py="python3", me="screen-share-vs.py", viewer=viewer, synthetic=False,
                                    log=logged.append, rig=lambda req: {"ok": True, "localnet": host_reply})
+        me.viewer_lan_ip = lambda: vs.Orchestrator.viewer_lan_ip(me)
         vs.Orchestrator.localnet_check(me)
         return logged
 
@@ -1476,6 +1700,141 @@ class ClipboardLeg(unittest.TestCase):
 
     def test_bench_input_clipboard_takes_no_aim(self):
         self.assertEqual(vs.bench_input("clipboard", 30, (10, 20)), "--input clipboard --samples 30")
+
+
+class PeerServeFirstContact(unittest.TestCase):
+    """2026-11-27: six pair halves served `peer-serve: listening ... for 3600 s`, no host ever dialed, and each
+    held an exclusive Mac until the controller's 45 min silent limit. peer-serve now gives up (exit 3) when no
+    accepted request arrives in --first-contact-s, and a contacted serve keeps its hold."""
+
+    def serve(self, first_contact_s, poke=None):
+        token = "ab" * 32
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "token")
+            with open(path, "w") as f:
+                f.write(token + "\n")
+            s = socket.socket()
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+            s.close()
+            args = argparse.Namespace(bind="127.0.0.1", port=port, token_file=path, hold_s=30,
+                                      first_contact_s=first_contact_s)
+            if poke:
+                threading.Thread(target=poke, args=(port, token), daemon=True).start()
+            orig = vs.localnet_probe
+            vs.localnet_probe = lambda *a, **k: {}
+            try:
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    try:
+                        vs.cmd_peer_serve(args)
+                        code = 0
+                    except SystemExit as e:
+                        code = e.code
+            finally:
+                vs.localnet_probe = orig
+            return code, out.getvalue()
+
+    def test_no_contact_gives_up(self):
+        code, out = self.serve(1)
+        self.assertEqual(code, 3)
+        self.assertIn("no peer connected in 1 s", out)
+
+    def test_contact_keeps_serving_until_done(self):
+        import time
+        import urllib.request
+
+        def poke(port, token):
+            url = f"http://127.0.0.1:{port}"
+            for _ in range(50):
+                try:
+                    urllib.request.urlopen(urllib.request.Request(url + "/run", method="POST",
+                        headers={"X-Eval-Token": token}, data=json.dumps({"cmd": "true"}).encode()), timeout=5)
+                    break
+                except OSError:
+                    time.sleep(0.1)
+            time.sleep(2.5)  # past the 1 s first-contact bound: contacted, so it keeps serving
+            urllib.request.urlopen(urllib.request.Request(url + "/done", method="POST",
+                headers={"X-Eval-Token": token}, data=b"{}"), timeout=5)
+        code, out = self.serve(1, poke)
+        self.assertEqual(code, 0)
+        self.assertIn("peer-serve: done from 127.0.0.1", out)
+
+
+
+class HostEnv(unittest.TestCase):
+    def test_power_hint_is_allowed_as_0_or_1(self):
+        self.assertEqual(vs.checked_env(["CMUX_RD_VT_POWER_EFFICIENT=0"]), {"CMUX_RD_VT_POWER_EFFICIENT": "0"})
+        self.assertEqual(vs.checked_env(["CMUX_RD_VT_POWER_EFFICIENT=1"]), {"CMUX_RD_VT_POWER_EFFICIENT": "1"})
+        with self.assertRaises(ValueError):
+            vs.checked_env(["CMUX_RD_VT_POWER_EFFICIENT=2"])
+
+    def test_other_names_are_refused(self):
+        with self.assertRaises(ValueError):
+            vs.checked_env(["CMUX_RD_TIMING_LOG=/tmp/x"])
+
+    def test_ultra_max_qp_speed_and_quality_are_allowed(self):
+        for ok in ("CMUX_RD_VT_ULTRA_MAX_QP=8", "CMUX_RD_VT_ULTRA_SPEED=0", "CMUX_RD_VT_ULTRA_QUALITY=1.0",
+                   "CMUX_RD_VT_ULTRA_QUALITY=0.75"):
+            k, v = ok.split("=")
+            self.assertEqual(vs.checked_env([ok]), {k: v})
+        for bad in ("CMUX_RD_VT_ULTRA_MAX_QP=0", "CMUX_RD_VT_ULTRA_SPEED=2", "CMUX_RD_VT_ULTRA_QUALITY=1.5",
+                    "CMUX_RD_VT_ULTRA_QUALITY=x"):
+            with self.assertRaises(ValueError):
+                vs.checked_env([bad])
+
+    def test_ultra_guard_and_min_qp_are_allowed(self):
+        self.assertEqual(vs.checked_env(["CMUX_RD_VT_ULTRA_GUARD=off"]), {"CMUX_RD_VT_ULTRA_GUARD": "off"})
+        self.assertEqual(vs.checked_env(["CMUX_RD_VT_ULTRA_MIN_QP=51"]), {"CMUX_RD_VT_ULTRA_MIN_QP": "51"})
+        for bad in ("CMUX_RD_VT_ULTRA_GUARD=1", "CMUX_RD_VT_ULTRA_MIN_QP=52", "CMUX_RD_VT_ULTRA_MIN_QP=0"):
+            with self.assertRaises(ValueError):
+                vs.checked_env([bad])
+
+    def test_every_host_env_the_pair_script_passes_is_allowed(self):
+        # The pair script and this allowlist are edited apart: a name in one and not the other only
+        # failed on a fleet Mac, after the build (ultra-guard, 2026-12-09).
+        root = os.path.dirname(os.path.abspath(__file__))
+        while root != "/" and not os.path.exists(os.path.join(root, "scripts/measure/screen-share-vs-pair.sh")):
+            root = os.path.dirname(root)
+        pair = os.path.join(root, "scripts/measure/screen-share-vs-pair.sh")
+        if not os.path.exists(pair):
+            self.skipTest("screen-share-vs-pair.sh not in this checkout")
+        names = set(re.findall(r'--host-env "?(CMUX_[A-Z0-9_]+)=', open(pair).read()))
+        self.assertTrue(names)
+        self.assertEqual(sorted(names - set(vs.HOST_ENV)), [])
+
+
+class ReachAdmissionTest(unittest.TestCase):
+    """A plain reach call's bound adds the driver host's fan-out admission (REACH_ADMIT_S): on 2026-11-29
+    every clock probe of the rate leg, parked behind its own clock-serve on the driver host, timed out at 80 s."""
+
+    def test_reach_run_bound_adds_admission(self):
+        seen = {}
+
+        def fake_run(argv, **kw):
+            seen["timeout"] = kw["timeout"]
+            return argparse.Namespace(returncode=0, stdout="ok\n", stderr="")
+
+        real = vs.subprocess.run
+        vs.subprocess.run = fake_run
+        try:
+            vs.Remote("cmux17", "reach").run("true", timeout=80)
+            self.assertEqual(seen["timeout"], 80 + vs.REACH_ADMIT_S)
+            vs.Remote("cmux17", "ssh").run("true", timeout=80)
+            self.assertEqual(seen["timeout"], 80)
+            self.assertEqual(vs.SpoolRemote("cmux17").admit_s, 0)
+        finally:
+            vs.subprocess.run = real
+
+    def test_readline_admission_only_before_first_line(self):
+        import queue
+        import time
+        proc = argparse.Namespace(lines=queue.Queue(), admit_s=0.4)
+        threading.Timer(0.2, proc.lines.put, ("first\n",)).start()
+        # The deadline is already past: only the admission wait lets the first line in.
+        self.assertEqual(vs.readline(proc, time.time() - 0.01), "first\n")
+        started = time.time()
+        self.assertIsNone(vs.readline(proc, time.time() + 0.05))
+        self.assertLess(time.time() - started, 0.3)
 
 
 if __name__ == "__main__":

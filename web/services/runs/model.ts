@@ -25,7 +25,7 @@ export const EXECUTION_PROVIDERS = ["cloud-vm"] as const;
 export type ExecutionProvider = (typeof EXECUTION_PROVIDERS)[number];
 
 /** Provider adapters are intentionally narrower than the execution surface. */
-export const BACKEND_PROVIDERS = ["freestyle", "huge-blue", "unknown"] as const;
+export const BACKEND_PROVIDERS = ["freestyle", "owned-host", "unknown"] as const;
 export type BackendProvider = (typeof BACKEND_PROVIDERS)[number];
 
 export const RUN_ADMISSION_STATES = ["admitted", "denied", "pending", "unavailable"] as const;

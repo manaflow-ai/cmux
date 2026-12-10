@@ -8,6 +8,7 @@ import {
   SNAPSHOT_MAX_CHARS,
   SNAPSHOT_SCROLL_ATTRIBUTE,
   SNAPSHOT_SHEETS_ATTRIBUTE,
+  SNAPSHOT_TRANSIENT_ATTRIBUTE,
   SNAPSHOT_VERSION,
   type ChatSnapshot,
 } from "./shared";
@@ -66,6 +67,8 @@ function exactStyle(element: Element): string | undefined {
 
 function planFor(element: Element, viewHeight: number): Plan | undefined {
   let plan: Plan | undefined;
+  // What the next launch's first frame won't draw leaves the copy (``SNAPSHOT_TRANSIENT_ATTRIBUTE``).
+  if (element.hasAttribute(SNAPSHOT_TRANSIENT_ATTRIBUTE)) return { drop: true };
   if (element.matches(ROW_SELECTOR)) {
     const rect = element.getBoundingClientRect();
     if (rect.bottom < 0 || rect.top > viewHeight) return { drop: true };

@@ -117,9 +117,8 @@ type LeftoverStep =
   | { step: "running"; shown?: LeftoverShown };
 
 /// The changes this Mac made after the chat moved to the Cloud, kept aside: Show lists the files,
-/// Apply puts them in the folder, Discard drops them after one more click (the worktree pill's
-/// Remove asks the same way, header/WorktreeRemove.tsx). The notice goes when the chat's row stops
-/// carrying a leftover.
+/// Apply puts them in the folder, Discard drops them after one more click. The notice goes when
+/// the chat's row stops carrying a leftover.
 function AutoLeftoverNotice({
   files,
   onLeftover,

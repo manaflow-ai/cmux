@@ -233,7 +233,8 @@ const TAKEN_ON_PURPOSE: &[(&[&str], &str)] = &[
     ),
     (
         &["cmd+[", "cmd+]"],
-        "focus history Back / Forward (ghostty-reserved-keys.json approvedDeviations, cx-442)",
+        "a web page's and the Markdown viewer's own Back / Forward; elsewhere cmux unbinds Ghostty's \
+         goto_split there (ghostty-reserved-keys.json approvedDeviations; Go Back / Forward are Opt-Cmd-, / .)",
     ),
     (
         &["ctrl+cmd+[", "ctrl+cmd+]", "shift+cmd+f", "shift+cmd+g", "shift+cmd+t"],
@@ -263,7 +264,8 @@ const TAKEN_ON_PURPOSE: &[(&[&str], &str)] = &[
 
 /// Ghostty's macOS default keybinds that hold Cmd (`Keybinds.init` in `src/config/Config.zig` of
 /// the pinned `ghostty` submodule, cb1ef7091cd), in keybindings.json syntax. A terminal gets these
-/// when cmux's defaults leave the key alone.
+/// when cmux's defaults leave the key alone and cmux does not unbind it (`cmd+[` / `cmd+]` are
+/// unbound in `GhosttyRuntime.cmuxDefaultKeybindLines`).
 #[rustfmt::skip]
 const GHOSTTY_MACOS_DEFAULTS: &[(&str, &str)] = &[
     ("cmd+c", "copy_to_clipboard"), ("cmd+v", "paste_from_clipboard"),

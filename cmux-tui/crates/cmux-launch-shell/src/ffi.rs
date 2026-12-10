@@ -54,6 +54,9 @@ pub struct CmuxLaunchShellPlan {
     pub uses_default_frame: bool,
     /// The bare launch's content (Home); otherwise the plain shell when there is no image.
     pub shows_bare: bool,
+    /// The real window takes `frame_*` before its first commit even with no stage-0 window
+    /// (`Reason::pins_frame`, and the record names a window).
+    pub pins_frame: bool,
     pub window_id: [c_char; 129],
     /// Absolute; empty unless `reason` is 0.
     pub image_path: [c_char; 1025],
@@ -73,6 +76,7 @@ impl Default for CmuxLaunchShellPlan {
             shows_window: false,
             uses_default_frame: false,
             shows_bare: false,
+            pins_frame: false,
             window_id: [0; 129],
             image_path: [0; 1025],
         }
@@ -188,6 +192,7 @@ fn fill(
     o.shows_window = reason.shows_window();
     o.uses_default_frame = reason.uses_default_frame();
     o.shows_bare = reason.shows_bare();
+    o.pins_frame = plan.window.is_some() && reason.pins_frame();
 }
 
 /// What the stage-0 window does with an event of `kind` (`InputKind`) when `held` events are held:
@@ -203,6 +208,79 @@ pub extern "C" fn cmux_launch_shell_input_disposition(kind: u8, held: usize) -> 
 #[unsafe(no_mangle)]
 pub extern "C" fn cmux_launch_shell_replays(kind: u8, showed_image: bool, mismatch: bool) -> bool {
     crate::replays(InputKind::from_u8(kind), showed_image, mismatch)
+}
+
+/// A rectangle in screen points (AppKit's coordinates).
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct CmuxLaunchShellRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl From<CmuxLaunchShellRect> for Frame {
+    fn from(r: CmuxLaunchShellRect) -> Self {
+        Frame { x: r.x, y: r.y, width: r.width, height: r.height }
+    }
+}
+
+impl From<Frame> for CmuxLaunchShellRect {
+    fn from(f: Frame) -> Self {
+        Self { x: f.x, y: f.y, width: f.width, height: f.height }
+    }
+}
+
+fn screens(visible: *const CmuxLaunchShellRect, count: usize) -> Vec<Frame> {
+    if visible.is_null() || count == 0 {
+        return Vec::new();
+    }
+    // SAFETY: the caller passes `count` rects at `visible`.
+    unsafe { std::slice::from_raw_parts(visible, count) }.iter().map(|r| Frame::from(*r)).collect()
+}
+
+/// `crate::placement::restored_frame`: `visible` is each display's visible frame, main first;
+/// `saved` the index of the saved display among them, or -1.
+///
+/// # Safety
+/// `visible` points at `count` rects (or is null with `count` 0).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_launch_shell_restored_frame(
+    frame: CmuxLaunchShellRect,
+    visible: *const CmuxLaunchShellRect,
+    count: usize,
+    saved: isize,
+    display_gone: bool,
+) -> CmuxLaunchShellRect {
+    let saved = usize::try_from(saved).ok();
+    crate::placement::restored_frame(&frame.into(), &screens(visible, count), saved, display_gone)
+        .into()
+}
+
+/// `crate::placement::keeps_shown_frame`: a launch window already on screen at `shown` stays
+/// there rather than move to `target`.
+///
+/// # Safety
+/// `visible` points at `count` rects (or is null with `count` 0).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cmux_launch_shell_keeps_shown_frame(
+    shown: CmuxLaunchShellRect,
+    target: CmuxLaunchShellRect,
+    visible: *const CmuxLaunchShellRect,
+    count: usize,
+) -> bool {
+    crate::placement::keeps_shown_frame(&shown.into(), &target.into(), &screens(visible, count))
+}
+
+/// `crate::placement::can_grab_title_bar`: the title bar of `frame` shows enough of itself on
+/// `visible` to drag.
+#[unsafe(no_mangle)]
+pub extern "C" fn cmux_launch_shell_can_grab_title_bar(
+    frame: CmuxLaunchShellRect,
+    visible: CmuxLaunchShellRect,
+) -> bool {
+    crate::placement::can_grab_title_bar(&frame.into(), &visible.into())
 }
 
 #[cfg(test)]

@@ -270,7 +270,7 @@ impl Hub {
         );
         let deadline = tokio::time::Instant::now() + INTERRUPT_GRACE;
         // Bounded: an agent that stopped reading its input is ended all the same.
-        if let Some(sid) = session.meta().agent_session_id {
+        if let Some(sid) = session.read_meta(|m| m.agent_session_id.clone()) {
             let cancel = child.notify(method::SESSION_CANCEL, json!({"sessionId": sid}));
             match tokio::time::timeout_at(deadline, cancel).await {
                 Ok(Ok(())) => {}
@@ -494,6 +494,8 @@ impl Hub {
             }
             // First: a prompt about to be written sees it (`turns.rs`).
             session.cancels.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            // Asked for: the newest stop is this one, not one acpmux made (`cut_cause.rs`).
+            super::cut_cause::clear(session);
             // A start that waits to be tried again ends its wait (`start_retry.rs`).
             session.start_retry_wake.notify_waiters();
             turn.clone()
@@ -503,6 +505,9 @@ impl Hub {
         if expected_prompt.is_none() {
             self.stop_auto_resume(session);
             self.stop_subagent_retries(session, false);
+            if turn.is_none() && !self.continuation_pending(session) {
+                self.restore_after_capacity(session, false);
+            }
         }
         // The exact prompt path already fenced only its own continuation before matching.
         // The turn was captured with its fence before waiting for the child writer.

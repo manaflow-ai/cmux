@@ -12,7 +12,7 @@ fn writer() -> MessageWriter {
 
 fn conversation_mux() -> (Arc<Mux>, u64) {
     let mux = Mux::new_for_test("conversations", crate::SurfaceOptions::default());
-    let client = mux.control_clients.register(ClientTransport::Unix, writer());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer());
     (mux, client)
 }
 
@@ -22,7 +22,7 @@ fn agent_client(mux: &Arc<Mux>, user_client: u64, participant: &str) -> u64 {
     let minted =
         run(mux, user_client, json!({"cmd":"conversation-agent-token","participant":participant}))
             .unwrap();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer());
     let token = minted["token"].clone();
     run(mux, client, json!({"cmd":"conversation-bind","participant":participant,"token":token}))
         .unwrap();
@@ -380,7 +380,7 @@ fn typing_ends_when_the_connection_that_set_it_closes() {
         run(&mux, client, json!({"cmd":"conversation-agent-token","participant":"agent_mux"}))
             .unwrap();
     let bind = || {
-        let bound = mux.control_clients.register(ClientTransport::Unix, writer());
+        let bound = mux.control_clients().register(ClientTransport::Unix, writer());
         let token = minted["token"].clone();
         run(
             &mux,
@@ -444,7 +444,7 @@ fn typing_ends_when_the_connection_that_set_it_closes() {
 #[test]
 fn agent_identity_and_import_commands_require_a_unix_connection() {
     let (mux, _) = conversation_mux();
-    let remote = mux.control_clients.register(ClientTransport::WebSocket, writer());
+    let remote = mux.control_clients().register(ClientTransport::WebSocket, writer());
     for request in [
         json!({"cmd":"conversation-agent-token","participant":"agent_mux"}),
         json!({"cmd":"conversation-bind","participant":"agent_mux","token":"t"}),
@@ -464,7 +464,7 @@ fn conversation_store_file_persists_across_reopen() {
     ));
     let mux =
         Mux::open_persistent("conversations", crate::SurfaceOptions::default(), &root).unwrap();
-    let client = mux.control_clients.register(ClientTransport::Unix, writer());
+    let client = mux.control_clients().register(ClientTransport::Unix, writer());
     let conversation = create(&mux, client);
     run(&mux, client, send(&conversation, "c1", "persisted")).unwrap();
     let directory = mux.session_state_directory().unwrap();
@@ -511,7 +511,7 @@ fn conversation_actor_is_stamped_by_the_owner() {
 
     let mint = json!({"cmd":"conversation-agent-token","participant":"agent_other"});
     assert!(run(&mux, agent, mint).is_err(), "only the local user mints tokens");
-    let stranger = mux.control_clients.register(ClientTransport::Unix, writer());
+    let stranger = mux.control_clients().register(ClientTransport::Unix, writer());
     let bad = json!({"cmd":"conversation-bind","participant":"agent_mux","token":"nope"});
     assert!(run(&mux, stranger, bad).unwrap_err().to_string().contains("not valid"));
 

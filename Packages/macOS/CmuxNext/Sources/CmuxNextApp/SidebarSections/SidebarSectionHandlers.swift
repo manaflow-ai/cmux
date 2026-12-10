@@ -4,7 +4,6 @@ import CmuxNextAgentActivity
 import CmuxNextAgentLanes
 import CmuxNextAgentPane
 import CmuxNextApps
-import CmuxNextCloudUI
 import CmuxNextDaemon
 import CmuxNextSidebar
 
@@ -130,13 +129,11 @@ enum SidebarSectionHandlers {
         bind("sidebar.item.removeEverywhere", undoable: true) { invocation, doc in
             .itemRemoveRef(try SidebarSectionResolve.item(invocation.target, in: doc, document: sidebarDoc.store).ref)
         }
-        // On a tile the menu reads Unpin Workspace; on a top row, Remove from Top.
+        // In Pinned the menu reads Unpin Workspace on a workspace, Unpin on anything else (Leo 2026-11-29); on a top row, Remove from Top.
         ActionTargetTitles.set("sidebar.item.remove", in: registry) { invocation in
             let doc = layout.document
             guard let item = try? SidebarSectionResolve.item(invocation.target, in: doc, document: sidebarDoc.store), let (s, _) = doc.locate(item.id) else { return nil }
-            if doc.sections[s].id == SidebarLayoutDocument.pinnedSectionID, item.ref.kind == LayoutItemRef.workspaceKind {
-                return PinStrings.unpinWorkspace
-            }
+            if doc.sections[s].id == SidebarLayoutDocument.pinnedSectionID { return item.ref.kind == LayoutItemRef.workspaceKind ? PinStrings.unpinWorkspace : PinStrings.unpin }
             return doc.sections[s].region == .top ? PinStrings.removeFromTop : nil
         }
         // Hide is app-level state owned by the app platform (D55): the
@@ -156,12 +153,6 @@ enum SidebarSectionHandlers {
             let title = invocation["title"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
             return .sectionAdd(LayoutSection(id: .mint(), title: title ?? SidebarSectionStrings.untitledSection, region: region, look: .list),
                                index: region == .middle ? 0 : Int.max)
-        }
-        // The Team section (team Cloud sessions, CloudTeamFeature) is a bottom app section the app draws itself.
-        bind("cloud.team.showSection", unavailable: { services.cloud.isSignedIn ? nil : CloudTeamStrings.signedOut }) { _, doc in
-            guard !doc.sections.contains(where: { $0.contribution == CloudTeamFeature.contribution }) else { return nil }
-            return .sectionAdd(LayoutSection(id: .mint(), title: CloudTeamStrings.sectionTitle, region: .bottom, look: .list,
-                                             content: .app, contribution: CloudTeamFeature.contribution), index: Int.max)
         }
         bind("sidebar.section.rename") { invocation, doc in
             let section = try SidebarSectionResolve.section(invocation.target, in: doc)

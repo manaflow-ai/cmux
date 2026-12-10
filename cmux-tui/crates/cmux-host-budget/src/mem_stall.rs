@@ -16,8 +16,13 @@
 //! the average toward the share of the elapsed time that stalled by `1 - exp(-dt / window)`.
 //! It is an estimate: PSI counts the time tasks wait, these count seconds in which some did.
 //!
+//! Where the kernel has PSI (`/proc/pressure/memory` reads), its own numbers win and the
+//! estimate is not used: on a 48-core host a single direct-reclaim stall somewhere in a second
+//! marks the whole second stalled, so 2026-12-01 03:23Z a 48-core dedicated host read `some avg10` 96.6% here while
+//! the kernel's PSI read 9.24% (RAM 78.6% available). Leo: "what full memory?"
+//!
 //! [`StallAverages`] is the whole estimate and is pure; [`start_global`] owns the one thread
-//! (Linux only; one `/proc/vmstat` read a second, tens of microseconds).
+//! (Linux only; one `/proc/pressure/memory` or `/proc/vmstat` read a second, tens of microseconds).
 
 use crate::Reclaim;
 use serde::{Deserialize, Serialize};
@@ -74,13 +79,32 @@ pub struct MemStall {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
+    /// The kernel's own PSI (`/proc/pressure/memory`).
+    Psi,
     /// Estimated from `/proc/vmstat`'s reclaim counters, not the kernel's PSI.
     Vmstat,
+}
+
+/// `/proc/pressure/memory` as a [`MemStall`] (`Source::Psi`): its `some` and `full` lines' avg10,
+/// avg60 and avg300, already percent. None when either line is missing or malformed.
+pub fn parse_psi(text: &str, covered_secs: u64) -> Option<MemStall> {
+    let line = |kind: &str| -> Option<Avgs> {
+        let l = text.lines().find(|l| l.split_whitespace().next() == Some(kind))?;
+        let get = |key: &str| -> Option<f64> {
+            l.split_whitespace()
+                .find_map(|w| w.strip_prefix(key)?.strip_prefix('=')?.parse::<f64>().ok())
+                .filter(|v| v.is_finite() && (0.0..=100.0).contains(v))
+        };
+        Some(Avgs { avg10: get("avg10")?, avg60: get("avg60")?, avg300: get("avg300")? })
+    };
+    Some(MemStall { source: Source::Psi, some: line("some")?, full: line("full")?, covered_secs })
 }
 
 /// The pure estimator: feed it `(when, counters)` readings; read [`StallAverages::get`].
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct StallAverages {
+    /// The kernel's PSI, when it reads: reported instead of the estimate.
+    psi: Option<MemStall>,
     last: Option<(Instant, Reclaim)>,
     some: Avgs,
     full: Avgs,
@@ -110,8 +134,16 @@ impl StallAverages {
         self.covered += dt;
     }
 
-    /// The averages now; none before two readings a gap apart.
+    /// Records the kernel's PSI reading; from then on [`StallAverages::get`] reports it.
+    pub fn push_psi(&mut self, psi: MemStall) {
+        self.psi = Some(psi);
+    }
+
+    /// The kernel's PSI when it was read, else the estimate; none before two readings a gap apart.
     pub fn get(&self) -> Option<MemStall> {
+        if let Some(psi) = self.psi {
+            return Some(psi);
+        }
         (!self.covered.is_zero()).then(|| MemStall {
             source: Source::Vmstat,
             some: self.some.rounded(),
@@ -135,7 +167,18 @@ pub fn start_global() {
         });
         if first {
             let started = std::thread::Builder::new().name("cmux-mem-stall".into()).spawn(|| {
+                let t0 = Instant::now();
                 loop {
+                    let psi = std::fs::read_to_string("/proc/pressure/memory")
+                        .ok()
+                        .and_then(|s| parse_psi(&s, t0.elapsed().as_secs()));
+                    if let Some(psi) = psi {
+                        if let Some(g) = GLOBAL.get() {
+                            g.lock().unwrap_or_else(PoisonError::into_inner).push_psi(psi);
+                        }
+                        std::thread::sleep(INTERVAL);
+                        continue;
+                    }
                     let read = std::fs::read_to_string("/proc/vmstat").ok();
                     if let Some(r) = read.as_deref().and_then(crate::parse_vmstat_reclaim) {
                         if let Some(g) = GLOBAL.get() {

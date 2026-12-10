@@ -295,6 +295,10 @@ public nonisolated struct AgentTurnStates: Hashable, Sendable {
     /// title (`includingPrompt` false) stays the chat's own.
     public static func title(_ summary: [String: Any], includingPrompt: Bool = true) -> String? {
         if includingPrompt, let given = AgentSessionIdentity.displayName(summary) { return given }
+        // A fork's title is the name its chat showed (acpmux titles.rs `KEPT`): it names the tab before the
+        // fork's `<name>-fork` handle, so a fork, a model change that forks the chat in its tab included,
+        // keeps the chat's name (Lucas, 2026-11-28).
+        if includingPrompt, let kept = keptTitle(summary) { return kept }
         guard includingPrompt, let name = sessionName(summary) else { return chatTitle(summary, includingPrompt: includingPrompt) }
         return isOpaqueName(name) ? chatTitle(summary, includingPrompt: true) ?? name : name
     }
@@ -329,12 +333,23 @@ public nonisolated struct AgentTurnStates: Hashable, Sendable {
             // may feed durable workspace auto-naming; an absent source is an
             // older daemon and is intentionally treated as unknown.
             let source = summary["titleSource"] as? String
-            guard let source, ["harness", "generated", "adopted"].contains(source) || isRenamed(summary) else { return nil }
+            guard let source, ["harness", "generated", "adopted", keptTitleSource].contains(source) || isRenamed(summary) else { return nil }
         }
         if let title = summary["title"] as? String, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return promptGist(title)
         }
         return includingPrompt ? (summary["lastPrompt"] as? String).flatMap(promptGist) : nil
+    }
+
+    /// acpmux's `titleSource` of a fork's title, the name its chat showed (titles.rs `KEPT`).
+    public static let keptTitleSource = "kept"
+
+    /// A fork's kept title (``keptTitleSource``), trimmed; nil for any other title.
+    static func keptTitle(_ summary: [String: Any]) -> String? {
+        guard summary["titleSource"] as? String == keptTitleSource,
+              let title = (summary["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !title.isEmpty else { return nil }
+        return title
     }
 
     /// The prefix of every session name a Chief's presets make (optchat-chief `optchat-sub-…`,
@@ -447,6 +462,9 @@ public final class AgentTurnStateStore {
     @Observable @MainActor
     final class Session {
         var state: AgentTurnState?
+        /// A remote chat's (``AgentTurnStateStore/noteRemote(_:host:machine:)``) live page wires, by each wire's
+        /// token: its ``state`` holds only while one is attached, and goes when the last one detaches.
+        @ObservationIgnored var remoteWires: Set<String> = []
         /// Each acpmux peer's row of this session id (chats of other machines), by peer.
         var peers: [String: AgentPeerRow] = [:]
         /// The last message (expanded sidebar rows, cx-13w3.1).
@@ -564,13 +582,8 @@ public final class AgentTurnStateStore {
     /// a walk of every record, and a reader of it hears only a change of the count. A peer's row never counts
     /// (``AgentPeerRow``).
     public internal(set) var workingSessions = 0
-    /// `install:<id>` of this Mac; a chat tab of another host has no state
-    /// here (its acpmux runs elsewhere).
-    public var localHost: String?
-    /// The hosts of other acpmux daemons on this Mac whose watch also feeds this store (the
-    /// Chief home's `chief:<id>`, where the Chief runs its subagents): their chat tabs read
-    /// their titles and states here as this Mac's do.
-    public var mirroredHosts: Set<String> = []
+    /// ``localHost`` and ``mirroredHosts``, with one observed cell per host (a chat reads its own host's).
+    @ObservationIgnored let hosts = AgentTurnHosts()
     /// The watch is up and the states are acpmux's: false before its first page and after it
     /// closes, when a chat with no state may still be working.
     public var watching = false
@@ -609,7 +622,7 @@ public final class AgentTurnStateStore {
     /// A push of acpmux peer `peerName`'s row (`peer`: that row, nil when the peer purged it) writes that row,
     /// never this Mac's state or timeline of the session id: session ids are each daemon's own, and another
     /// machine's turn is not this Mac's (design audit 2026-11-18 finding 7). Its chat facts (title, last message)
-    /// stay as before: the Chief pet reads a peer's chat's last message by session id.
+    /// stay as before, by session id.
     public func apply(session: String, sessionName: String? = nil, state: AgentTurnState?, lastMessage: String?, muted: Bool, title: String?,
                       generatedTitle: String? = nil, identity: AgentSessionIdentity? = nil, detail: AgentChatDetail?, recordsTimeline: Bool = true,
                       source: String = AgentTurnStateStore.localSource, peer: AgentPeerRow? = nil, peerName: String? = nil) {
@@ -666,14 +679,31 @@ public final class AgentTurnStateStore {
                         titles: [String: String], generatedTitles: [String: String] = [:], sessionNames: [String: String] = [:],
                         identities: [String: AgentSessionIdentity] = [:], details: [String: AgentChatDetail],
                         source: String = AgentTurnStateStore.localSource, peers: [String: [String: AgentPeerRow]] = [:], keeping: Set<String> = [],
-                        keepingPeers: [String: Set<String>] = [:]) {
-        let own = sessions.compactMap { $0.value.source == source ? $0.key : nil }
-        let listed = Set(states.bySession.keys).union(lastMessages.keys).union(muted)
-            .union(titles.keys).union(generatedTitles.keys).union(sessionNames.keys).union(identities.keys).union(details.keys).union(peers.keys)
-        let ids = listed.union(own)
+                        keepingPeers: [String: Set<String>] = [:], only: Set<String>? = nil) {
+        let own: [String]
+        let ids: Set<String>
+        let isListed: (String) -> Bool
+        if let only {
+            // A follow on an open watch: only the rows it changed are laid over the store, which
+            // already holds every other row as the list has it. Re-laying all of them cost a pass
+            // over every session (11k on a busy Mac, 80 to 190 ms on the main thread) per follow.
+            own = only.filter { sessions[$0]?.source == source }
+            ids = only
+            isListed = { id in
+                states[id] != nil || lastMessages[id] != nil || muted.contains(id) || titles[id] != nil
+                    || generatedTitles[id] != nil || sessionNames[id] != nil || identities[id] != nil
+                    || details[id] != nil || peers[id] != nil
+            }
+        } else {
+            own = sessions.compactMap { $0.value.source == source ? $0.key : nil }
+            let listed = Set(states.bySession.keys).union(lastMessages.keys).union(muted)
+                .union(titles.keys).union(generatedTitles.keys).union(sessionNames.keys).union(identities.keys).union(details.keys).union(peers.keys)
+            ids = listed.union(own)
+            isListed = listed.contains
+        }
         defer {
             // A session of this watch that its whole list no longer has: acpmux dropped it.
-            for id in own where !listed.contains(id) && !keeping.contains(id) && keepingPeers[id] == nil { sessionEnded(id) }
+            for id in own where !isListed(id) && !keeping.contains(id) && keepingPeers[id] == nil { sessionEnded(id) }
         }
         for id in ids.union(keepingPeers.keys) {
             if !keeping.contains(id), keepingPeers[id] == nil {

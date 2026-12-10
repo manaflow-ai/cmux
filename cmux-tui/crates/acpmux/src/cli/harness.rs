@@ -31,47 +31,17 @@ use crate::stderr::clean_stderr_lines;
 use cmux_json::JsonSet as _;
 
 mod claude_turn;
+mod examples;
 mod program;
 pub(crate) mod wire;
+pub use examples::{EXAMPLES, example};
 use wire::{TempFolder, Wire};
-
-/// Example profiles shipped with acpmux, by id (`harness add --example`).
-pub const EXAMPLES: &[(&str, &str)] = &[
-    ("claude", include_str!("../../harnesses/claude.toml")),
-    ("codex", include_str!("../../harnesses/codex.toml")),
-    ("opencode", include_str!("../../harnesses/opencode.toml")),
-    ("cursor", include_str!("../../harnesses/cursor.toml")),
-    ("pi", include_str!("../../harnesses/pi.toml")),
-    ("gemini", include_str!("../../harnesses/gemini.toml")),
-    ("antigravity", include_str!("../../harnesses/antigravity.toml")),
-    ("aider", include_str!("../../harnesses/aider.toml")),
-    ("muse", include_str!("../../harnesses/muse.toml")),
-    ("muse-terminal", include_str!("../../harnesses/muse-terminal.toml")),
-    ("unii", include_str!("../../harnesses/unii.toml")),
-    ("hermes", include_str!("../../harnesses/hermes.toml")),
-    ("openclaw", include_str!("../../harnesses/openclaw.toml")),
-];
 
 /// The guide an agent follows to integrate a harness (`cmux harness guide`).
 pub const GUIDE: &str = include_str!("../../skills/integrate-harness/SKILL.md");
 
 /// The prompt doctor sends.
 pub const DOCTOR_PROMPT: &str = "Reply with the single word OK.";
-
-/// An example by id or by its longer name (`claude-code`, `gemini-cli`).
-pub fn example(name: &str) -> Option<&'static str> {
-    let id = match name {
-        "claude-code" => "claude",
-        "gemini-cli" => "gemini",
-        "agy" | "antigravity-cli" => "antigravity",
-        "muse-code" => "muse",
-        "hermes-agent" => "hermes",
-        "cursor-agent" | "cursor-cli" => "cursor",
-        "aider-terminal" | "terminal" => "aider",
-        other => other,
-    };
-    EXAMPLES.iter().find(|(e, _)| *e == id).map(|(_, text)| *text)
-}
 
 pub async fn run(cmd: HarnessCmd, json_out: bool) -> Result<()> {
     match cmd {
@@ -103,6 +73,10 @@ pub async fn run(cmd: HarnessCmd, json_out: bool) -> Result<()> {
                 CodexRuntimeCmd::Status => crate::managed_codex::status(),
             };
             println!("{}", serde_json::to_string_pretty(&value)?);
+            Ok(())
+        }
+        HarnessCmd::Route { id } => {
+            println!("{}", crate::joined_model_plane::route_word(&id));
             Ok(())
         }
         HarnessCmd::List { folder: None } => list(json_out),
@@ -334,6 +308,14 @@ async fn add_endpoint_cmd(
     };
     let mut p = p.clone();
     let sources = ProfileSources::current();
+    crate::harness_admin::resolve_cmux_models(
+        &mut p,
+        value.is_some(),
+        crate::agent_tools::cmux_cli(),
+        |cmux| async move { crate::hosted_mcp::signed_in_platform(cmux.as_os_str()).await },
+    )
+    .await
+    .map_err(|e| anyhow!("{e}"))?;
     crate::harness_admin::fetch_endpoint_models(
         &mut p,
         value.as_ref().map(|v| v.as_str()),
@@ -1072,6 +1054,7 @@ pub async fn doctor(cfg: &Config, id: &str, opts: &DoctorOptions) -> DoctorRepor
         let text = if code == "keychain_locked" {
             "Unlock your Mac's keychain to use GitHub Copilot."
         } else {
+            // retry-prompt-ok: only the person can sign in to GitHub Copilot again
             "Reconnect GitHub Copilot in Settings > Models."
         };
         r.push("auth", StepStatus::Fail, text, None);
@@ -1523,7 +1506,7 @@ async fn handshake(
     }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_cli, unix))]
 #[path = "harness_tests.rs"]
 mod tests;
 
@@ -1608,6 +1591,6 @@ impl StderrTail {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_cli))]
 #[path = "harness_stderr_tail_tests.rs"]
 mod stderr_tail_tests;

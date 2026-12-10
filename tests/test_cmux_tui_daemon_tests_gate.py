@@ -49,18 +49,13 @@ from test_ci_tui_routes_avoid_nightly_label import (  # noqa: E402
 )
 
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
-SHADOW_WORKFLOW = ROOT / ".github" / "workflows" / "cmux-next-daemon-macos-shadow.yml"
 JOB_NAME = "cmux_next_ daemon tests"
 SHADOW = "cmux-next-daemon-macos-shadow"
-MAC_ONLY_TESTS = ("no_keychain", "router_no_keychain", "remote_sandbox", "remote_sandbox_canary", "idle_wakeups")
+MAC_ONLY_TESTS = ("no_keychain", "remote_sandbox", "remote_sandbox_canary", "idle_wakeups")
 
 
 def jobs() -> dict:
     return yaml.load(WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
-
-
-def shadow_workflow() -> dict:
-    return yaml.load(SHADOW_WORKFLOW.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
 
 
 def sole_runs_on(job: dict) -> str:
@@ -79,10 +74,20 @@ def flat(text: str) -> str:
 
 
 class DaemonTestsGateTests(unittest.TestCase):
-    def test_the_gate_runs_on_the_shared_linux_label_on_every_attempt(self) -> None:
+    def test_the_gate_runs_on_the_shared_linux_label_and_the_nightly_path_on_a_whole_vm(self) -> None:
+        # The nightly refs take the nightly's one-job JIT VM on every attempt: the acpmux lib test
+        # compile outgrew a 14 GiB cmux-linux slot at CARGO_BUILD_JOBS=1 (job 141082665250, 2026-11-28),
+        # and run 46107444639 failed this gate on one cmux-linux box (cargo EACCES).
         runs_on = sole_runs_on(jobs()["cmux-next-daemon-tests"])
         for context in contexts():
-            expected = "cmux-linux" if context["github.repository_owner"] == "manaflow-ai" else "ubuntu-24.04"
+            nightly = context["github.event_name"] == "workflow_dispatch" or context["github.ref"] in (
+                "refs/heads/nightly-next", "refs/heads/feat-cmux-next")
+            if context["github.repository_owner"] != "manaflow-ai":
+                expected = "ubuntu-24.04"
+            elif nightly:
+                expected = "cmux-need-secret-nightly"
+            else:
+                expected = "cmux-linux"
             self.assertEqual(route(runs_on, context), expected, context)
 
     def test_the_job_keeps_its_id_and_setup(self) -> None:
@@ -101,6 +106,11 @@ class DaemonTestsGateTests(unittest.TestCase):
         self.assertIn("scripts/ci/cmux-next-daemon-tests.sh", step(daemon, "cargo test cmux_next_")["run"])
         script = (ROOT / "scripts/ci/cmux-next-daemon-tests.sh").read_text(encoding="utf-8")
         self.assertIn("--locked cmux_next_", script)
+        # A 14 GiB cmux-linux slot SIGKILLed the test compile at -j8 (job 140997699588): the jobs follow its memory,
+        # and an OOM-killed attempt retries at half.
+        self.assertIn("scripts/ci/cargo-mem-jobs.sh", script)
+        self.assertLess(script.index("cargo-mem-jobs.sh"), script.index("for attempt in 1 2 3"))
+        self.assertIn("signal: 9, SIGKILL", script)
         self.assertNotIn("continue-on-error", daemon)
 
     def test_a_pass_writes_the_marker_without_naming_an_os(self) -> None:
@@ -115,36 +125,6 @@ class DaemonTestsGateTests(unittest.TestCase):
         script = (ROOT / "scripts/ci/cmux-tui-mark-daemon-tested.sh").read_text(encoding="utf-8")
         self.assertNotIn("TESTED_OS", script)
         self.assertNotIn('"os"]', script)
-
-    def test_the_macos_shadow_is_its_own_workflow_and_gates_nothing(self) -> None:
-        # Inside the artifacts run a queued Mac kept the tree owner's run in
-        # progress and stalled the runs deferring to it.
-        self.assertNotIn(SHADOW, jobs())
-        self.assertNotIn(SHADOW, WORKFLOW.read_text(encoding="utf-8").split("\njobs:\n", 1)[1].replace(
-            "cmux-next-daemon-macos-shadow.yml", ""))
-        doc = shadow_workflow()
-        # workflow_dispatch only since 2026-11-21 (ci-time-map: nothing waits for it).
-        self.assertEqual(set(doc["on"]), {"workflow_dispatch"})
-        self.assertEqual(doc["permissions"], {})
-        self.assertEqual(doc["concurrency"]["cancel-in-progress"], "false")
-        shadow = doc["jobs"][SHADOW]
-        self.assertEqual(shadow["permissions"], {"contents": "read"})
-        self.assertFalse(shadow["name"].startswith("cmux_next_ daemon tests"))
-        run = flat(step(shadow, "cargo test the macOS-only daemon tests")["run"])
-        for test in MAC_ONLY_TESTS:
-            # cmux-tui's integration tests are one binary since #56928: idle_wakeups is a module of `--test it`.
-            self.assertTrue(f"--test {test}" in run or f"--test it -- {test}::" in run, test)
-
-    def test_the_shadow_never_takes_an_owned_pool(self) -> None:
-        runs_on = sole_runs_on(shadow_workflow()["jobs"][SHADOW])
-        self.assertNotIn("vars.MACOS_RUNNER", runs_on)
-        self.assertIn("fromJSON(vars.RUNNER_POOLS).macos_15", runs_on)
-        self.assertNotIn("inputs.", runs_on)
-        for daemon in ("", DAEMON_LABEL, PROMOTE_LABEL, LIGHT_LABEL, SIDE_LABEL):
-            for context in contexts(CI_NEXT_DAEMON_POOL=daemon):
-                label = route(runs_on, context)
-                expected = "blacksmith-6vcpu-macos-15" if context["github.repository_owner"] == "manaflow-ai" else "macos-26"
-                self.assertEqual(label, expected, (daemon, context))
 
     def test_a_run_waiting_on_the_marker_path_skips_the_tests_once_the_tree_is_marked(self) -> None:
         # A marker-path run pending in its key's concurrency group ran the
@@ -164,6 +144,9 @@ class DaemonTestsGateTests(unittest.TestCase):
         # The key output stays set, so publish-tree-tested and the request still run.
         self.assertNotIn("steps.marked", str(daemon["steps"][ids.index("key")].get("if")))
         for later in daemon["steps"][ids.index("key") + 1:]:
+            # The mirror-checkout cleanup runs always(): it only drops a borrowed .git.
+            if later.get("name") == "Drop the mirror-borrowing git store":
+                continue
             self.assertIn("steps.marked.outputs.marked != 'true'", str(later.get("if")), later.get("name"))
 
         key, legacy = "a" * 40, "b" * 40
@@ -345,6 +328,53 @@ class TestTargetRestoreTakesTheFullTarget(unittest.TestCase):
         result, left, _ = self.restore([], "hit")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(left, ["acpmux-r2", "hyper-r2"], result.stdout)
+
+
+class TestTargetSave(unittest.TestCase):
+    def test_a_timed_out_acpmux_prewarm_still_saves_the_daemon_target(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            repo = Path(tmpdir)
+            ci = repo / "scripts" / "ci"
+            ci.mkdir(parents=True)
+            (ci / TARGET_SCRIPT.name).write_text(TARGET_SCRIPT.read_text(encoding="utf-8"))
+            (ci / "zig-tarballs.sha256").touch()
+            (ci / "timeout.sh").write_text(
+                'if [[ "$1" == --kill-after=10 && "$2" == 540 && "$3" == cargo ]]; then exit 124; fi\n'
+                '[[ "$1" == 900 ]] || exit 2\n'
+                'shift; exec "$@"\n'
+            )
+            (ci / "r2-cache.sh").write_text(
+                '[[ "$1" == save && -f "$2/debug/.fingerprint/cmux-tui-test" ]] || exit 1\n'
+                'echo "uploaded daemon target"\n'
+            )
+            (repo / "scripts" / "blacksmith-testbox-source-mtimes.py").write_text("pass\n")
+            fingerprints = repo / "cmux-tui" / "target" / "debug" / ".fingerprint"
+            fingerprints.mkdir(parents=True)
+            (fingerprints / "cmux-tui-test").touch()
+            (repo / "cmux-tui" / "rust-toolchain.toml").write_text("[toolchain]\n")
+            bin_dir = repo / "bin"
+            bin_dir.mkdir()
+            for name, command in (("curl", "exit 22"), ("cargo", "exit 99")):
+                stub = bin_dir / name
+                stub.write_text(f"#!/usr/bin/env bash\n{command}\n")
+                stub.chmod(0o755)
+            env = dict(
+                os.environ,
+                PATH=f"{bin_dir}:{os.environ['PATH']}",
+                CARGO_TARGET_DIR="",
+                GITHUB_ACTIONS="true",
+                GITHUB_REPOSITORY="manaflow-ai/cmux",
+                GITHUB_EVENT_NAME="push",
+                GITHUB_REF="refs/heads/feat-cmux-next",
+            )
+            result = subprocess.run(
+                ["bash", str(ci / TARGET_SCRIPT.name), "save"],
+                env=env, capture_output=True, text=True, timeout=30,
+            )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("cargo build -p acpmux ended with status 124", result.stdout)
+        self.assertIn("uploaded daemon target", result.stdout)
 
 
 if __name__ == "__main__":
