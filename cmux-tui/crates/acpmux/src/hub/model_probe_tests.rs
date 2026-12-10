@@ -1252,3 +1252,44 @@ async fn live_probe_timeout_with_cached_list_keeps_harness_available() {
         .unwrap();
     assert!(row.get("probeError").is_none(), "cached live list stays usable: {row}");
 }
+
+/// The reported case end to end: an Antigravity chat on Gemini 4 Neon showed no reasoning levels
+/// and called the model unavailable after a model probe hit its bound. Here a real probe runs
+/// against an `antigravity` agent that never answers `initialize` (as a loaded machine's
+/// low-priority probe does), so the probe's own 50 s bound fires (paused clock). The cached
+/// Neon row must keep its reasoning levels and carry no `probeError`, which the webviews turn
+/// into "unavailable" (`modelCatalog.ts`).
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn gemini_4_neon_keeps_its_reasoning_levels_after_a_real_probe_times_out() {
+    let hub = hub_with_harnesses(json!({
+        "antigravity": {"argv": ["sh", "-c", "exec sleep 300"]},
+    }));
+    let options = json!([{
+        "id": "model", "category": "model", "type": "select", "currentValue": "gemini-4-neon",
+        "options": [{"value": "gemini-4-neon", "name": "Gemini 4 Neon"}],
+    }]);
+    let available = listed(&[
+        "gemini-4-neon-low",
+        "gemini-4-neon-medium",
+        "gemini-4-neon-high",
+        "gemini-4-neon-xhigh",
+    ]);
+    let now = hub.model_lists.stamp();
+    assert!(hub.remember_models_from("antigravity", Some(&options), Some(&available), now));
+
+    let only = std::collections::BTreeSet::from(["antigravity".to_owned()]);
+    hub.probe_models_with(true, true, Some(only)).await;
+
+    let catalog = hub.models_catalog().await;
+    let row = catalog["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["harness"] == "antigravity")
+        .unwrap();
+    assert!(row.get("probeError").is_none(), "a timed-out probe made Neon unavailable: {row}");
+    let neon =
+        row["models"].as_array().unwrap().iter().find(|m| m["id"] == "gemini-4-neon").unwrap();
+    assert_eq!(neon["efforts"], json!(["low", "medium", "high", "xhigh"]));
+}
