@@ -138,6 +138,13 @@ jobs:
           GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh
           ./scripts/download-prebuilt-ghosttykit.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.compilation-cache-restore.outputs.cache-hit != 'true'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Build in-tree acpmux for the compilation cache
         if: steps.compilation-cache-restore.outputs.cache-hit != 'true'
         env:
@@ -225,6 +232,12 @@ jobs:
           ref: ${{ inputs.head_sha }}
           submodules: recursive
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Prepare admission build paths
         run: bash scripts/ci/nightly-steps/refresh-test-admission-paths.sh
 

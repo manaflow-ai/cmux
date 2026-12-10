@@ -85,7 +85,7 @@ enum DaemonClosedHistory {
     /// A reopened tab's stand-in, in its pane's strip at the tab's old slot and selected, in the caller's turn (`ReopenedTabCommand`, tab-close/reopen-in-turn); nil when nothing stands in for it: the tab then shows once the daemon lists it.
     private static func standIn(for entry: Entry, services: AppServices) -> ReopenedTabCommand.Pending? {
         guard ActionRunScope.viewChangeAllowed(), let command = ReopenedTabCommand(reopening: entry.item, on: entry.daemon), let controller = services.paneController(for: command.pane) else { return nil }
-        let open = NewTabSuccession.begin(after: command.anchor, in: command.pane, services: services), pending = command.intendNow(on: entry.daemon) // the open first: it lists the pane's tabs before the stand-in is one
+        let open = NewTabSuccession.begin(after: command.anchor, rejoining: command.group, in: command.pane, services: services), pending = command.intendNow(on: entry.daemon) // the open first: it lists the pane's tabs before the stand-in is one
         NewTabSuccession.made(pending.surface, in: command.pane, by: open); controller.selectWhenReported(surface: pending.surface); return pending
     }
 

@@ -145,21 +145,80 @@ test("Sign In Again renews a standalone ChatGPT plan through its device flow on 
   expect(rendered.provider.accountRuns).toEqual([]);
 });
 
-test("Connect with ChatGPT on an in-place host offers one way in: Connect for a device code, no browser button", async () => {
+test("Connect with ChatGPT on an in-place host: Sign in with ChatGPT in the browser, a code as the fallback", async () => {
+  // Leo, 2026-12-08: "where is sign in with chatgpt. we're an open source app; we should be able to do it."
   const rendered = await open();
   await click(document.querySelector<HTMLButtonElement>("[data-models-add]")!);
   await click(document.querySelector<HTMLElement>('[data-models-choice="chatgpt"]')!);
   const dialog = document.querySelector<HTMLElement>("[data-models-dialog]")!;
-  // The weird modal: Cancel / Connect plus a second full-width "Sign in with ChatGPT" (the browser sign-in).
-  expect(dialog.querySelector('[data-models-action="connectChatGPT"]')).toBeNull();
-  expect(dialog.querySelector("[data-chatgpt]")).toBeNull();
-  expect([...dialog.querySelectorAll("button")].map((button) => button.textContent)).not.toContain(
-    "Sign in with ChatGPT",
-  );
   const connect = [...dialog.querySelectorAll<HTMLButtonElement>("button[type=submit]")];
   expect(connect).toHaveLength(1);
+  expect(connect[0]!.textContent).toContain("Sign in with ChatGPT");
+  expect(dialog.querySelector(".models-dialog-heading p")).toBeNull();
   await click(connect[0]!);
   await settle();
-  expect(rendered.provider.accountRuns.find((run) => run.action === "signInStart")).toMatchObject({ family: "codex" });
+  expect(rendered.provider.accountRuns.find((run) => run.action === "signInStart")).toMatchObject({
+    family: "codex",
+    flow: "browser",
+  });
   expect(rendered.provider.modelRuns.some((run) => run.action === "connectChatGPT")).toBe(false);
+});
+
+test("Use a code instead starts Codex's device code on an in-place host", async () => {
+  const rendered = await open();
+  await click(document.querySelector<HTMLButtonElement>("[data-models-add]")!);
+  await click(document.querySelector<HTMLElement>('[data-models-choice="chatgpt"]')!);
+  await click(document.querySelector<HTMLElement>('[data-models-dialog] [data-models-action="chatgptDeviceCode"]')!);
+  await settle();
+  const start = rendered.provider.accountRuns.find((run) => run.action === "signInStart");
+  expect(start).toMatchObject({ family: "codex" });
+  expect(start).not.toHaveProperty("flow");
+});
+
+test("an update_claude sign-in reply alone never shows Update Claude Code", async () => {
+  const rendered = await open();
+  const models = structuredClone(mockModels.macLogins);
+  models.claudeLogin = { phase: "disabled", error: "update_claude" };
+  await act(async () => rendered.provider.setModels(models));
+  await click(document.querySelector<HTMLButtonElement>("[data-models-add]")!);
+  await click(document.querySelector<HTMLElement>('[data-models-choice="claude"]')!);
+  const dialog = document.querySelector<HTMLElement>("[data-models-dialog]")!;
+  expect(dialog.querySelector("[data-models-claude-update]")).toBeNull();
+  expect(dialog.textContent).not.toContain("Update Claude Code");
+});
+
+test("Connect with Claude on an in-place host: one primary, the token under Paste a token instead", async () => {
+  await open();
+  await click(document.querySelector<HTMLButtonElement>("[data-models-add]")!);
+  await click(document.querySelector<HTMLElement>('[data-models-choice="claude"]')!);
+  const dialog = document.querySelector<HTMLElement>("[data-models-dialog]")!;
+  // The paste form's own Add Token sits in the collapsed disclosure; the footer has one primary.
+  expect(dialog.querySelectorAll(".models-footer-buttons button[type=submit]")).toHaveLength(1);
+  expect(dialog.querySelector(".models-dialog-heading p")).toBeNull();
+  expect(dialog.querySelector("[data-models-claude-token] > p")).toBeNull();
+  const token = dialog.querySelector('[data-models-action="connectClaudeToken"]')!;
+  expect(token.closest("details")?.hasAttribute("data-models-claude-paste")).toBe(true);
+  expect(dialog.querySelector('[role="alert"]')).toBeNull();
+});
+
+test("a Claude Code below the minimum offers Update Claude Code as the one action, no red line", async () => {
+  const rendered = await open();
+  // The harness health's `updateNeeded` (acpmux minimum.rs), not a sign-in reply, asks for it.
+  const harnesses = structuredClone(rendered.provider.harnesses);
+  harnesses.harnesses = harnesses.harnesses.map((row) => (row.id === "claude" ? { ...row, updateNeeded: true } : row));
+  await act(async () => rendered.provider.setHarnesses(harnesses));
+  await click(document.querySelector<HTMLButtonElement>("[data-models-add]")!);
+  await click(document.querySelector<HTMLElement>('[data-models-choice="claude"]')!);
+  const dialog = document.querySelector<HTMLElement>("[data-models-dialog]")!;
+  const submit = [...dialog.querySelectorAll<HTMLButtonElement>("button[type=submit]")];
+  expect(submit).toHaveLength(1);
+  expect(submit[0]!.textContent).toContain("Update Claude Code");
+  expect(dialog.querySelector('[role="alert"]')).toBeNull();
+  await click(submit[0]!);
+  await settle();
+  // The host updates it in place (Settings > Agents' own update; the host refuses one it cannot run).
+  expect(rendered.provider.log).toContainEqual({
+    op: "cmux.settings.harnesses.run",
+    params: { action: "update", id: "claude" },
+  });
 });
