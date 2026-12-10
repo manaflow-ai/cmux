@@ -134,16 +134,17 @@ extension AppActions {
     /// in the active window unless `focus` is false (the CLI's default).
     /// With `activate: true` as well (`cmux open <dir>` run by a person) it
     /// also brings that window forward and activates the app
-    /// (`NewWorkspaceFocus`). Rust decides each of these (`NewWorkspaceDecision`).
-    private static func newWorkspace(_ services: AppServices, _ invocation: ActionInvocation, waited: Bool = false) {
+    /// (`NewWorkspaceFocus`). Rust decides each of these (`NewWorkspaceDecision`). `space.newWorkspace` runs it too.
+    static func newWorkspace(_ services: AppServices, _ invocation: ActionInvocation, waited: Bool = false) {
         SidebarNewRowTimer.shared.pressed() // debug.new_workspace times the row from here
         var spawn = WorkspaceSpawn(invocation)
         let windows = services.windows
         let sourceID = invocation.target.flatMap { $0.kind == .window ? $0.id : nil }
         let sourceWindow = sourceID.flatMap(windows.controller(for:)) ?? windows.active
         let hasOpenWindow = !windows.registry.value.openWindows.isEmpty, space = spawn.profile ?? sourceWindow?.state.profileID ?? .defaultProfile, pick = windows.targetWindow(preferring: sourceID ?? sourceWindow?.state.id)
+        let first = invocation["machine"] == nil && WindowProfiles.visible(windows.registry.members(of: pick), profile: space, machines: services.machines).isEmpty ? space : nil // the window shows none of it: this is its first
         // A plain one in a Space that shows none here while its first workspace is on its way here: that one (`takeFirstWorkspace`).
-        if invocation["machine"] == nil, spawn.cwd == nil, spawn.name == nil, spawn.command == nil, spawn.env.isEmpty, !spawn.keep, spawn.firstChat == nil, spawn.firstBrowser == nil, WindowProfiles.visible(windows.registry.members(of: pick), profile: space, machines: services.machines).isEmpty,
+        if first != nil, spawn.cwd == nil, spawn.name == nil, spawn.command == nil, spawn.env.isEmpty, !spawn.keep, spawn.firstChat == nil, spawn.firstBrowser == nil,
            let take = services.remoteSpaces.coordinator.takeFirstWorkspace(of: space, window: pick, stillShown: { windows.states[pick]?.profileID == space }, show: { made in if let state = windows.states[pick], services.workspace(id: made) != nil || windows.claims.pending[made] == pick { windows.claim(workspaceID: made, in: state) } }, again: { newWorkspace(services, invocation, waited: waited) }) { return services.registry.track(take) }
         // `machine` (App machine id; the CLI's `--session`), else a Remote Space's computer: born on
         // that session's daemon (plans/cmux-next/data-model.md 1.3; `RemoteSpaceWiring.newWorkspaceTarget`).
@@ -191,7 +192,7 @@ extension AppActions {
         let quiet = decision.quiet ? ActionRunScope(origin: ActionRunScope.current?.origin ?? invocation.origin, allowsViewChange: false) : nil
         // In this turn: the row, and for Cmd-N's page the workspace itself, show before any daemon reply.
         let start = { BenchSpans.measure("cmdN.start") { windows.startWorkspace(spawn, on: daemon, into: target) } }
-        let create = quiet.map { ActionRunScope.carrying($0, start) } ?? start()
+        let create = services.remoteSpaces.coordinator.firstWorkspaceCreate(of: first, window: target, on: daemon, quiet.map { ActionRunScope.carrying($0, start) } ?? start())
         let run = { services.registry.trackOrReport(Task {
             var pageMade = false
             var made: String?
