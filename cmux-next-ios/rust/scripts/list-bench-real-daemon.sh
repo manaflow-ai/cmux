@@ -9,19 +9,22 @@
 set -uo pipefail
 root="$(pwd)"
 rows="${ROWS:-3000}"
-limit="${LIMIT:-240}"
+limit="${LIMIT:-150}"
 work="$(mktemp -d)"
 trap 'touch "$work/big.sock.stop" "$work/small.sock.stop"; sleep 1; rm -rf "$work"' EXIT
 
+echo "LIST-BENCH building $(date -u +%T)"
 (cd cmux-tui && cargo test -p cmux-tui-core --lib --no-run 2>&1 | tail -3) || exit 1
 (cd cmux-next-ios/rust && cargo build --release -p cmux-mobile-link --features testing --example link_list_bench 2>&1 | tail -3) || exit 1
-bench="$root/cmux-next-ios/rust/target/release/examples/link_list_bench"
+echo "LIST-BENCH built $(date -u +%T)"
+bench="${CARGO_TARGET_DIR_IOS:-$root/cmux-next-ios/rust/target}/release/examples/link_list_bench"
+[ -x "$bench" ] || bench="$(find "$root/cmux-next-ios/rust/target" "${CARGO_TARGET_DIR:-/nonexistent}" -name link_list_bench -path '*release/examples*' -type f 2>/dev/null | head -1)"
 [ -x "$bench" ] || { echo "no bench binary"; exit 1; }
 
 serve() { # name rows
   (cd cmux-tui && CMUX_LIST_BENCH_SOCKET="$work/$1.sock" CMUX_LIST_MATRIX_WORKSPACES="$2" \
     cargo test -p cmux-tui-core --lib list_bench_serves_a_mac_on_a_socket -- --ignored --nocapture >"$work/$1.log" 2>&1 &)
-  for _ in $(seq 1 600); do [ -S "$work/$1.sock" ] && grep -q LIST-BENCH "$work/$1.log" && return 0; sleep 1; done
+  for _ in $(seq 1 900); do [ -S "$work/$1.sock" ] && grep -q LIST-BENCH "$work/$1.log" && return 0; sleep 1; done
   echo "daemon $1 did not start"; tail -20 "$work/$1.log"; return 1
 }
 serve big "$rows" || exit 1
