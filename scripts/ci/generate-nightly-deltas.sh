@@ -19,6 +19,7 @@
 # "<prefix>-<variant>-<new>-<old>.delta" per base. With no earlier build to
 # diff from, the full feed is copied unchanged.
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 
 if [[ $# -ne 3 ]]; then
   sed -n '2,5p' "$0" >&2

@@ -1,7 +1,27 @@
 #!/usr/bin/env bash
-# nightly.yml build-nightly-app: "Build fast arm64 cmux-tui client". Moved out of the workflow to keep nightly.yml under
+# nightly.yml build-nightly-app: "Start building fast arm64 cmux-tui client". Moved out of the workflow to keep nightly.yml under
 # its size budget (tests/test_workflow_file_size.py); the step's env: still sets every input.
 set -euo pipefail
+
+state="$RUNNER_TEMP/nightly-helper-builds"
+case "${1:-build}" in
+  start)
+    # The fast TUI build can use the idle cores while Swift, package setup and web bundles run.
+    exec python3 scripts/ci/background_build.py start --state "$state" fast-cmux-tui -- \
+      bash "$0" build
+    ;;
+  join)
+    python3 scripts/ci/background_build.py join --state "$state" fast-cmux-tui
+    exit 0
+    ;;
+  build)
+    ;;
+  *)
+    echo "usage: $0 [start|join|build]" >&2
+    exit 2
+    ;;
+esac
+
 cd cmux-tui
 unset CMUX_GHOSTTY_SRC
 CMUX_TUI_BUILD_COMMIT="$(git -C .. rev-parse HEAD)"

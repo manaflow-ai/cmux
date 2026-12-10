@@ -57,7 +57,8 @@ for three days on a cloud lane VM, holding 27.6 GB.
 """
 from __future__ import annotations
 import os as _jd_os, sys as _jd_sys  # noqa: E402
-_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+import sys  # noqa: E402
+sys.path.append(_jd_os.path.dirname(_jd_os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
     import job_deadline  # noqa: E402
 except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
@@ -549,6 +550,7 @@ def sibling_jobs_route(route: str) -> str:
 
 def settle(route: str, found) -> None:
     """Keep FOUND, ROUTE's live answer, when it can no longer change (settled_answer serves it)."""
+    note_branch_tip(route, found)
     if SETTLED_FOREVER.fullmatch(route) is not None:
         settled_put(route, found)
     elif SETTLED_JOB.fullmatch(route) is not None:
@@ -556,15 +558,158 @@ def settle(route: str, found) -> None:
             settled_put(route, found)
     elif (match := SETTLED_RUN.fullmatch(route) or RUNS_LIST.fullmatch(route)) is not None:
         note_live_runs(match["repo"], found)
+        keep_base_window(route, found)
     elif (match := SETTLED_RUN_JOBS.fullmatch(route)) is not None:
         state = completed_state(run_now(match["repo"], int(match["run"])))
         jobs = [job for page in (found if isinstance(found, list) else [found]) if isinstance(page, dict)
                 for job in page.get("jobs") or []]
         # Only the attempt the run's state names, every job of it done: a list read while a re-run started is not.
-        if (state is not None and jobs and all(isinstance(job, dict) and job.get("status") == "completed"
-                                               for job in jobs)
-                and max((job.get("run_attempt") or 1) for job in jobs) == state[0]):
+        # Or none at all, for a run that completed without a job (jobless_settled).
+        if state is not None and ((jobs and all(isinstance(job, dict) and job.get("status") == "completed"
+                                                for job in jobs)
+                                   and max((job.get("run_attempt") or 1) for job in jobs) == state[0])
+                                  or jobless_settled(found, state)):
             settled_put(route, found, state)
+
+
+# A completed run with no job (2026-12-10, cmux#78924): a workflow's push runs can end `failure` before any job
+# starts, and settle kept only a list with jobs in it, so each such run's job list was read live by every judgement
+# that walked the base's runs, again and again, until the host's read budget ran out and landings stalled. An empty
+# list is kept like a finished one, for the attempt the run's state names (a re-run is a new attempt, read live),
+# once the run completed JOBLESS_SETTLE_SECONDS ago (a listing can lag a run's completion). Detector:
+# cmux/tests/test_base_red_excuse_jobless_settle.py (cmux-infra).
+JOBLESS_SETTLE_SECONDS = 600
+
+
+def jobless_settled(found, state: tuple) -> bool:
+    """Whether FOUND (a run's job list, a page or pages) names no job at all, and STATE's run completed
+    JOBLESS_SETTLE_SECONDS ago or more."""
+    pages = found if isinstance(found, list) else [found]
+    if not pages or not all(isinstance(page, dict) and page.get("jobs") == [] and not page.get("total_count")
+                            for page in pages):
+        return False
+    try:
+        done = datetime.fromisoformat(str(state[1]).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return False
+    return time.time() - done >= JOBLESS_SETTLE_SECONDS
+
+# One base window per base tip, shared by every judge on the host (2026-12-10, forge-gh-calls-per-pr-90). Each judge is
+# its own process, and every judge of a red into BASE lists the same "runs of workflow W on BASE" window
+# (list_base_runs), so on one land host (2 h to 17:35Z) base_red_excuse.py spent 1,598 reads on 21 workflow windows,
+# 1,577 of them the same window read again by another judge of a PR on the same base. The window is an answer about
+# now, but at one base tip (the compare this judge read, `compare/BASE...SHA`'s base_commit) a window whose every run
+# is completed is settled: a completed run is immutable, and a new push is a new tip, so a new key. So such a window
+# is kept on the host under (repo, base, tip, workflow, page) and served to the next judge at that tip, for at most
+# BASE_WINDOW_KEEP_SECONDS (a schedule or dispatch run at an unmoved tip shows up once it passes). Never kept: a window
+# with any run queued, waiting or in progress (its finished jobs are verdicts that are still arriving), one read before
+# the judge knew its tip, or a stacked parent's runs (another route). A judge that serves a kept window takes its runs
+# as read live (note_live_runs), so their completed job lists come from the settled store as before. Every lookup is
+# counted on the host's gh-quota log (count_base_window): a hit as an uncharged `via: kept` line beside the calls it
+# replaced, and hits and misses in base-window.jsonl. BASE_RED_EXCUSE_BASE_WINDOW=off reads every window live.
+# Detector: cmux/tests/test_base_red_excuse_base_window.py (cmux-infra).
+BASE_WINDOW_ENV = "BASE_RED_EXCUSE_BASE_WINDOW"
+BASE_WINDOW_KEEP_SECONDS = 600
+BASE_WINDOW_ROUTE = re.compile(rf"{_SETTLED_REPO}/actions/workflows/(?P<workflow>[^/?]+)/runs\?branch=(?P<base>[^&]+)"
+                         r"&per_page=(?P<per_page>\d+)")
+BRANCH_COMPARE = re.compile(rf"{_SETTLED_REPO}/compare/(?P<base>[^.]+)\.\.\.(?P<sha>[0-9a-f]{{40}})(?:\?.*)?")
+SHA40 = re.compile(r"[0-9a-f]{40}")
+
+
+def branch_tips() -> dict[tuple[str, str], str]:
+    """Each base's tip this judgement read (repo, base) -> sha, from its live `compare/BASE...SHA` (note_branch_tip).
+    Kept in the judgement's memo (JUDGEMENT_READS); outside a judgement, none, so no window is shared."""
+    memo = JUDGEMENT_READS.get()
+    return {} if memo is None else memo.setdefault(("branch tips",), {})
+
+
+def note_branch_tip(route: str, found) -> None:
+    """Remember BASE's tip from a live compare of a branch with a commit (ROUTE, its answer FOUND)."""
+    match = BRANCH_COMPARE.fullmatch(route)
+    if match is None or SHA40.fullmatch(match["base"]) or not isinstance(found, dict):
+        return
+    tip = ((found.get("base_commit") or {}) if isinstance(found.get("base_commit"), dict) else {}).get("sha")
+    if isinstance(tip, str) and SHA40.fullmatch(tip):
+        branch_tips()[(match["repo"], urllib.parse.unquote(match["base"]))] = tip
+
+
+def base_window_state(route: str) -> tuple | None:
+    """The key a base window ROUTE is kept under at this judgement's tip, or None when it is not one, the tip is not
+    known yet, or the store is off."""
+    if os.environ.get(BASE_WINDOW_ENV) == "off":
+        return None
+    match = BASE_WINDOW_ROUTE.fullmatch(route)
+    if match is None:
+        return None
+    tip = branch_tips().get((match["repo"], urllib.parse.unquote(match["base"])))
+    return None if tip is None else ("base window", tip)
+
+
+def window_settled(found) -> bool:
+    """Whether FOUND (a workflow's runs list) names its runs and every one is completed."""
+    runs = found.get("workflow_runs") if isinstance(found, dict) else None
+    return isinstance(runs, list) and all(isinstance(run, dict) and run.get("status") == "completed"
+                                          for run in runs)
+
+
+def base_window_answer(route: str):
+    """ROUTE's kept base window at this judgement's tip (base_window_state) when kept at most
+    BASE_WINDOW_KEEP_SECONDS ago, else NOT_KEPT. Counted either way."""
+    state = base_window_state(route)
+    if state is None:
+        return NOT_KEPT
+    kept = settled_get(route, state)
+    fresh = (isinstance(kept, dict) and isinstance(kept.get("at"), (int, float))
+             and 0 <= time.time() - kept["at"] <= BASE_WINDOW_KEEP_SECONDS and window_settled(kept.get("found")))
+    count_base_window(route, state[1], fresh)
+    if not fresh:
+        return NOT_KEPT
+    found = copy.deepcopy(kept["found"])
+    note_live_runs(BASE_WINDOW_ROUTE.fullmatch(route)["repo"], found)
+    return found
+
+
+def keep_base_window(route: str, found) -> None:
+    """Keep FOUND, ROUTE's live base window, at this judgement's tip when every run in it is completed."""
+    state = base_window_state(route)
+    if state is not None and window_settled(found):
+        settled_put(route, {"at": time.time(), "found": found}, state)
+
+
+BASE_WINDOW_COUNTS: Counter = Counter()  # this process's hits and misses, for a test or a caller's summary
+
+
+def count_base_window(route: str, tip: str, hit: bool) -> None:
+    """Count one lookup of the kept base windows: in BASE_WINDOW_COUNTS, in GH_QUOTA_STATE's base-window.jsonl (hits
+    and misses), and for a hit as an uncharged `via: kept` line in its calls.jsonl, the log every GitHub tally reads,
+    so the read a hit replaced is counted beside the reads that went out (caller and parent as the shim names them)."""
+    BASE_WINDOW_COUNTS["hit" if hit else "miss"] += 1
+    try:
+        state = Path(os.environ.get("GH_QUOTA_STATE") or home_dir() / ".local" / "state" / "gh-quota")
+    except NoHome:
+        return
+    if not state.is_dir():
+        return
+    at = round(time.time(), 3)
+    caller = os.environ.get("GH_QUOTA_CALLER") or "unnamed"
+    path = route.split("?", 1)[0]
+    rows = [("base-window.jsonl", {"at": at, "kind": "base-window", "hit": hit, "route": route, "tip": tip,
+                                   "caller": caller})]
+    if hit:
+        rows.append(("calls.jsonl", {"at": at, "caller": caller, "parent": " ".join(sys.argv)[:400],
+                                     "call": f"api {path}", "method": "GET", "ok": True, "ms": 0, "charged": False,
+                                     "via": "kept", "kept": "base-window", "bucket": "none"}))
+    for name, row in rows:
+        try:
+            # One short line, appended in one write: whole even beside the shim's own appends.
+            fd = os.open(state / name, os.O_WRONLY | os.O_APPEND)
+            try:
+                os.write(fd, (json.dumps(row) + "\n").encode())
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
+
 
 # Conditional CI reads. Every judgement is a new process, and every landing check of a head judges its reds again: on
 # 2026-11-17 (2 h to 12:58Z on a lead Mac) this script spent 673 REST under land-judge, 402 of them a run's jobs and
@@ -747,10 +892,14 @@ class GitHub(_evidence.GitHub):
                 raise
         return test_reds.plain(self.run(["api", route]).replace("\ufeff", ""))
 
+    shares_base_window = True  # its json serves and keeps the host's base windows (base_window_answer)
+
     def json(self, route: str, *, paginate: bool = False, per_page: int = 100):
-        """ROUTE's answer: kept on this host when it is settled (settled_answer), else read live and kept when it
-        can no longer change (settle)."""
+        """ROUTE's answer: kept on this host when it is settled (settled_answer, base_window_answer), else read live
+        and kept when it can no longer change (settle)."""
         kept = settled_answer(route)
+        if kept is NOT_KEPT and not paginate:
+            kept = base_window_answer(route)
         if kept is not NOT_KEPT:
             return kept
         found = self.live_json(route, paginate=paginate, per_page=per_page)
@@ -889,6 +1038,14 @@ class GitHub(_evidence.GitHub):
         return self.followed(repo, ref, path, found, mode)
 
     def entry(self, repo: str, ref: str, path: str) -> tuple[dict | None, int | None]:
+        """_entry_github's answer, from REPO's local mirror first (GIT_MIRRORS_ENV); a miss reads GitHub, counted."""
+        ok, said = from_mirror(repo, lambda mirror: mirror_entry(mirror, mirror_commit(mirror, ref), path))
+        if ok:
+            return said
+        with mirror_missed(said) if said else contextlib.nullcontext():
+            return self._entry_github(repo, ref, path)
+
+    def _entry_github(self, repo: str, ref: str, path: str) -> tuple[dict | None, int | None]:
         """The object REF:PATH names in REPO (a blob's fields, {} for a commit or tree, None for none) and the mode of
         PATH's entry in its parent tree (None when that tree lists no such entry), both from one BLOB_QUERY. Refused
         when GitHub does not serve REPO or answers with errors."""
@@ -934,6 +1091,14 @@ class GitHub(_evidence.GitHub):
             return blob["text"]
 
     def named_object(self, repo: str, expression: str) -> dict | None:
+        """_named_object_github's answer, from REPO's local mirror first (GIT_MIRRORS_ENV); a miss reads GitHub."""
+        ok, said = from_mirror(repo, lambda mirror: mirror_object(mirror, expression))
+        if ok:
+            return said
+        with mirror_missed(said) if said else contextlib.nullcontext():
+            return self._named_object_github(repo, expression)
+
+    def _named_object_github(self, repo: str, expression: str) -> dict | None:
         """The object EXPRESSION names in REPO (OBJECT_QUERY: a blob's fields, {} for a commit or tree), or None when
         it names none. Refused when GitHub does not serve REPO or answers with errors."""
         owner, _, name = repo.partition("/")
@@ -964,6 +1129,156 @@ def symlinked_path(repo: str, ref: str, link: str, target: str) -> str:
     if target.startswith("/") or joined in ("..", ".") or joined.startswith("../"):
         raise Refused(f"{repo}@{ref}: {link} is a symlink to {target}, outside the repository")
     return joined
+
+
+# The classifier's git data from a local mirror (forge-land-no-github-read, 2026-12-10). A judgement asked GitHub's
+# GraphQL for git data: a PR's changed files (PR_FILES_QUERY), a file at a ref (BLOB_QUERY) and an object a ref names
+# (OBJECT_QUERY). One land host, 2 h of land-judge runs: 1,431 GraphQL calls from this script, these among them. A
+# caller that keeps a git mirror names it in GIT_MIRRORS_ENV, entries `OWNER/NAME=PATH` joined by os.pathsep (PATH a
+# bare or working repo holding REPO's history, its base branches as refs/remotes/origin/BRANCH or refs/heads/BRANCH),
+# and these three reads are answered with plain git there: the PR's paths as `git diff --name-only` of the merge base of
+# the mirror's base tip and the head against the head, a file as `git ls-tree` plus `git cat-file`. A commit is never
+# fetched (GIT_NO_LAZY_FETCH: a missing commit in a partial clone would fetch its history); a blob a blob-less mirror
+# lacks is fetched by git from the mirror's own remote, one object. Whatever the mirror cannot answer (no mirror named,
+# the head or the ref not there, a git error) goes to GitHub as before, with MIRROR_MISS_ENV naming why on that call
+# (a gh wrapper that logs calls may record it), so each fallback is counted.
+#
+# The git answer for a PR's paths lists both names of a rename (no rename detection, which reads blobs) and is taken
+# against the mirror's copy of the base, which may trail GitHub's by the mirror's fetch interval: either way a
+# superset of what GitHub lists, so a rule that needs a path absent sees it present (refused), never the reverse. The
+# PR's number is not git data: such a refusal names the PR by its head (pr_ref).
+GIT_MIRRORS_ENV = "BASE_RED_EXCUSE_GIT_MIRRORS"
+MIRROR_MISS_ENV = "GH_QUOTA_MIRROR_MISS"
+MIRROR_GIT_SECONDS = 30
+_MIRROR_MISSES: Counter[str] = Counter()  # cause -> count, this process's fallbacks (tests read it)
+
+
+class MirrorMiss(Exception):
+    """The mirror could not answer: its text is the cause, recorded on the GitHub read that replaces it."""
+
+
+def git_mirror(repo: str) -> Path | None:
+    """The local mirror GIT_MIRRORS_ENV names for REPO, or None."""
+    for entry in os.environ.get(GIT_MIRRORS_ENV, "").split(os.pathsep):
+        name, sep, path = entry.partition("=")
+        if sep and path and name.strip().lower() == repo.lower():
+            return Path(path.strip())
+    return None
+
+
+def mirror_git(mirror: Path, *args: str, lazy: bool = False) -> bytes:
+    """git ARGS in MIRROR: its stdout, or MirrorMiss. LAZY lets a partial clone fetch a missing blob from its remote;
+    without it nothing is fetched."""
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_ASKPASS": "", "SSH_ASKPASS": ""}
+    if not lazy:
+        env["GIT_NO_LAZY_FETCH"] = "1"
+    try:
+        done = subprocess.run(["git", "--git-dir", str(mirror), "--no-replace-objects", *args], capture_output=True,
+                              env=env, timeout=MIRROR_GIT_SECONDS, stdin=subprocess.DEVNULL, check=False)
+    except subprocess.TimeoutExpired:
+        raise MirrorMiss(f"git {args[0]} ran past {MIRROR_GIT_SECONDS} s") from None
+    except OSError as error:
+        raise MirrorMiss(f"git did not start ({error})") from None
+    if done.returncode:
+        said = done.stderr.decode(errors="replace").strip().splitlines()
+        raise MirrorMiss(f"git {args[0]}: {(said[-1] if said else 'exit ' + str(done.returncode))[:160]}")
+    return done.stdout
+
+
+def mirror_commit(mirror: Path, ref: str) -> str:
+    """The commit REF names in MIRROR (a sha, or a branch as refs/remotes/origin/REF or refs/heads/REF), or MirrorMiss.
+    A ref the mirror lacks is a miss, never an absence: the mirror may trail GitHub."""
+    if not ref or ref.startswith("-"):
+        raise MirrorMiss(f"no ref {ref!r}")
+    names = [ref] if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", ref) else [
+        f"refs/remotes/origin/{ref}", f"refs/heads/{ref}"]
+    for name in names:
+        try:
+            found = mirror_git(mirror, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}").decode().strip()
+        except MirrorMiss:
+            continue
+        if re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", found):
+            return found
+    raise MirrorMiss(f"the mirror has no commit {ref[:40]}")
+
+
+def mirror_entry(mirror: Path, commit: str, path: str) -> tuple[dict | None, int | None]:
+    """BLOB_QUERY's answer from MIRROR: the object COMMIT:PATH names (a blob's text, isBinary and isTruncated, {} for a
+    tree or a commit, None for none) and the mode of PATH's entry in its parent tree (None when it lists none)."""
+    path = path.strip("/")
+    listed = mirror_git(mirror, "ls-tree", "-z", commit, "--", path) if path else b""
+    mode, kind, oid = None, None, None
+    for record in listed.split(b"\0"):
+        meta, tab, name = record.partition(b"\t")
+        if tab and name.decode(errors="replace") == path:
+            fields = meta.decode().split()
+            mode, kind, oid = int(fields[0], 8), fields[1], fields[2]
+    if kind is None:
+        # No entry at PATH; a path through a symlinked directory names nothing in git either (GitHub's answer too).
+        return None, None
+    if kind != "blob":
+        return {}, mode
+    raw = mirror_git(mirror, "cat-file", "blob", oid, lazy=True)
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return {"text": None, "isBinary": True, "isTruncated": False}, mode
+    return {"text": text, "isBinary": "\0" in text, "isTruncated": False}, mode
+
+
+def mirror_object(mirror: Path, expression: str) -> dict | None:
+    """OBJECT_QUERY's answer from MIRROR for EXPRESSION (REF or REF:PATH): a blob's fields, {} for a tree or a commit,
+    None only when REF resolves there and PATH names nothing; MirrorMiss when REF does not resolve."""
+    ref, sep, path = expression.partition(":")
+    commit = mirror_commit(mirror, ref)
+    if not sep or not path.strip("/"):
+        return {}
+    return mirror_entry(mirror, commit, path)[0]
+
+
+def mirror_pr_paths(mirror: Path, base: str, sha: str) -> list[str]:
+    """The paths the PR into BASE with head SHA changes, from MIRROR: `git diff --name-only` of the merge base of the
+    mirror's base tip and SHA against SHA (both names of a rename). MirrorMiss when either commit or their history is
+    not there."""
+    tip = mirror_commit(mirror, base)
+    head = mirror_commit(mirror, sha)
+    merge_base = mirror_git(mirror, "merge-base", tip, head).decode().strip()
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", merge_base):
+        raise MirrorMiss(f"no merge base of {base} and {sha[:12]}")
+    raw = mirror_git(mirror, "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--name-only", "-z",
+                     merge_base, head, "--")
+    return sorted({name for name in raw.decode(errors="surrogateescape").split("\0") if name})
+
+
+@contextlib.contextmanager
+def mirror_missed(why: str):
+    """GitHub reads inside are the mirror's fallback: MIRROR_MISS_ENV=WHY on each, and WHY counted."""
+    _MIRROR_MISSES[why.split(":", 1)[0][:80]] += 1
+    was = os.environ.get(MIRROR_MISS_ENV)
+    os.environ[MIRROR_MISS_ENV] = why[:200]
+    try:
+        yield
+    finally:
+        if was is None:
+            os.environ.pop(MIRROR_MISS_ENV, None)
+        else:
+            os.environ[MIRROR_MISS_ENV] = was
+
+
+def from_mirror(repo: str, answer: Callable[[Path], object]):
+    """ANSWER(mirror) for REPO's mirror: (True, its value), or (False, cause) when there is no mirror or it missed."""
+    mirror = git_mirror(repo)
+    if mirror is None:
+        return False, ""
+    try:
+        return True, answer(mirror)
+    except MirrorMiss as miss:
+        return False, f"mirror_miss: {miss}"
+
+
+def pr_ref(number) -> str:
+    """How a refusal names a PR: #NUMBER, or the PR at a head the mirror answered for (its number is not git data)."""
+    return str(number) if isinstance(number, str) and not number.isdigit() else f"#{number}"
 
 
 # Where git_text keeps its shallow, blob-less fetches of other repos (one bare repo each). Override for tests or a
@@ -1284,7 +1599,14 @@ _spec = importlib.util.spec_from_file_location("failed_steps_log", Path(__file__
 steps_log = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(steps_log)
 
-SETUP_STEPS = frozenset({"Set up job", "Set up runner"})
+# "Initialize containers" is a runner-hook job's prepare_job (a `container:` job on the owned pool: the hook asks the
+# controller for a machine there, before any step of the job runs), so its failure is the pool's, never the change's.
+# hq#53012 at 7deeeaa1 (run 48443900212, job 148802399556, 2026-12-10): 'Unbounded calls' failed there with "cmux
+# runner-hook: no machine took the job within 60 s; ... re-run as infra", every step of its own skipped, and was
+# refused own_red ("its log does not map one to one onto its steps": the hook's `Run .../runner-hook.sh` header is
+# no workflow step). A base run refused there is no base verdict either. Detector:
+# tests/test_base_red_excuse_runner_hook_lost.py PrepareJobRefused.
+SETUP_STEPS = frozenset({"Set up job", "Set up runner", "Initialize containers"})
 # Rollups: jobs that only report other jobs' results, judged by those jobs, never by themselves. Only which
 # jobs are rollups is named here (workflow file, job id); the rest is derived from the workflows into
 # ROLLUPS_FILE by `base_red_excuse.py --write-rollups` (derive_rollups): each rollup's check name (its
@@ -1630,7 +1952,7 @@ SUCCESS_DIAGNOSTIC = re.compile(r"^\s*ok:\s+.*\berror:", re.IGNORECASE)
 # `-p CRATE --test BIN`` after a binary's failed tests, and .github/scripts/rust-workspaces.py's
 # `\`cargo test ...\` failed in ROOT` after the run, are summaries of the `test NAME ... FAILED` lines above them:
 # compared as errors, every quarantined Rust flake read as an unrelated error too (hq#12066, cmux run 43865211609).
-GENERIC = re.compile(r"Process completed with exit code|red tests?:|✘ Test |Test Case '|\.\.\. FAILED$|"
+GENERIC = re.compile(r"Process completed with exit code|red tests?:|✘ Test |Test Case '|\.\.\. FAILED$|^not ok \d+ - |"
                      r"\berror: test failed, to rerun pass `[^`]+`$|`cargo test\b[^`]*` failed in \S+$")
 # A line a known-benign emitter printed from a step that did not fail. Every error line in a log is charged to the
 # side that printed it, so such a line refuses a red the base is failing too, and the first one in the log pre-empts
@@ -2160,9 +2482,18 @@ def failed_view(job: dict, log: str, *, step_names, base: bool) -> "FailedView |
         keep = (FAILED,) if base or named is not None else (FAILED, ERRORED)
         vouched = (rollup_vouched(steps, owned) if base else named) | gate_vouched(steps, owned, step_names) \
             if keep == (FAILED,) else frozenset()
+        # A head ERRORED section of a strict step (its workflow step has no continue-on-error, _step_headers) whose
+        # jobs-API conclusion is success is a step that passed and printed a live `##[error]`: a test's fixture
+        # output, never the head's red, and never the base's evidence either. 2026-12-10: cmux-infra#4281's guards
+        # shard was red for 'wired cmux workflows carry the live-ref step' alone, as every main run since 08:54Z
+        # was, and was refused with "errors not on main" for the lines its passing test_live_ref_steps.py step
+        # printed ("5 cmux tree step(s) lack the live-ref step ... /tmp/.../nightly.yml").
+        passed = frozenset() if base else passed_strict(steps, step_names)
         sections: list[tuple[int, str, list[str]]] = []
         for line, k, status in owned:
             if status not in keep and not (status == ERRORED and k in vouched):
+                continue
+            if status == ERRORED and k in passed:
                 continue
             if not sections or sections[-1][0] != k:
                 sections.append((k, status, []))
@@ -2170,6 +2501,19 @@ def failed_view(job: dict, log: str, *, step_names, base: bool) -> "FailedView |
         joined_sections += [(k + len(joined_steps), status, lines) for k, status, lines in sections]
         joined_steps += steps
     return FailedView(job, base, joined_steps, joined_sections)
+
+
+def passed_strict(steps: list[dict], step_names) -> frozenset[int]:
+    """The indexes in STEPS of the steps that passed for certain: a jobs-API conclusion of success, and a workflow
+    step with no continue-on-error (STEP_NAMES' headers, _step_headers' STRICT). Such a step's `##[error]` lines are
+    output it printed and passed with (a guard's test printing the refusal it checks for), never a red. An unread
+    workflow (no headers) proves none."""
+    headers = getattr(step_names, "headers", None)
+    if not isinstance(headers, dict):
+        return frozenset()
+    return frozenset(k for k, step in enumerate(steps)
+                     if step.get("conclusion") == "success"
+                     and (header := headers.get(step.get("number"))) is not None and header[2] is True)
 
 
 def gate_vouched(steps: list[dict], owned: list[tuple[str, int | None, str]], step_names) -> frozenset[int]:
@@ -2756,12 +3100,65 @@ def step_errors(view: FailedView) -> set[tuple[str, str]]:
 SOURCE_EXCERPT = re.compile(r"^\s*\d*\s\|\s")
 
 
+# Whether a red job's log ran tests, read in its failed sections alone when the job is a pipeline that names them
+# (`##[error]step NAME exited N; see its log group`, scripts/ci's step runner, each step's output in a `##[group]NAME`
+# block). 2026-12-10, cmux#79493 at 525c7fe7 ('pr pipeline / linux', run 48586656326): its one failed step,
+# cmux-tui-spec-routes, printed one `##[error]` line (a workflow's paths miss scripts/ci/apt-retry.sh) and ran no test,
+# while passing steps beside it printed `Ran 32 tests in ...`; the whole-log read said "its log ran tests but names no
+# failing test; nothing is compared with the base", so its error line was never compared with the base's. A failed
+# step that ran tests still counts: its red stays refused unless it names them.
+PIPELINE_STEP_FAILED = re.compile(r"^##\[error\]step (\S+) exited \d+; see its log group$")
+PIPELINE_GROUP = re.compile(r"^##\[group\](.+)$")
+
+
+def ran_tests_in(lines: list[str]) -> bool:
+    """Whether LINES (test_reds.lines_of) ran tests: in the failed pipeline steps' groups alone when the log names
+    them (the rule above), else anywhere."""
+    failed = {m.group(1) for line in lines if (m := PIPELINE_STEP_FAILED.match(line))}
+    if not failed:
+        return any(test_reds.RAN.search(line) for line in lines)
+    inside = False
+    for line in lines:
+        if (m := PIPELINE_GROUP.match(line)) is not None:
+            inside = m.group(1).strip() in failed
+            continue
+        if line.startswith("##[endgroup]"):
+            inside = False
+            continue
+        if inside and test_reds.RAN.search(line):
+            return True
+    return False
+
+
+# A check whose workflow runs on pull requests alone (CLA_PR_ONLY_WORKFLOWS: the CLA bot and the CLA policy guard)
+# never has a base run, by design: no base verdict is asked for, and the refusal says so instead of "no feat-cmux-next
+# run of its workflow has a verdict" (2026-12-10: cmux#78343's 'CLA Assistant' and cmux#78552's 'CLA policy guard'
+# read as base gaps). The red stays this PR's own once other PRs' heads do not share it (other_pr_peer_verdict ran
+# first): a CLA red is the PR's signature or its edit of the guard, and excusing it would merge an unsigned change.
+CLA_PR_ONLY_WORKFLOWS = re.compile(r"^(?:CLA Assistant|CLA policy guard|cla(?:[-_ ].*)?)$", re.I)
+
+
+def pr_only_check_refusal(name: str, workflow_info: dict, why_not_peers: str) -> str | None:
+    """The refusal of red NAME when its workflow (WORKFLOW_INFO's name) or the job is a PR-only CLA check (the rule
+    above), WHY_NOT_PEERS saying why other PRs do not share it; else None."""
+    workflow = str((workflow_info or {}).get("name") or "")
+    if not (CLA_PR_ONLY_WORKFLOWS.match(workflow) or CLA_PR_ONLY_WORKFLOWS.match(name)):
+        return None
+    fix = ("each committer signs the CLA in the PR (the CLA Assistant comment), then the check is rerun"
+           if "assistant" in f"{workflow} {name}".lower() else
+           "read the guard's own error in its log: a PR that edits the CLA guard or its allowlist fails it until that "
+           "change is fixed")
+    return (f"'{name}': a PR-only check ({workflow or name} runs on pull requests alone, so no base run exists and "
+            f"none is asked for); its red is this PR's own, not shared by other PRs ({why_not_peers[:300]}): {fix}")
+
+
 class UnplacedSignature(NamedTuple):
     steps: Counter  # (name, conclusion) of each failed step, counted (#41158's review F1)
     tests: Counter
     errors: Counter
     crashes: frozenset = frozenset()
     unnamed: tuple = ()  # runner lines that say tests failed where that runner's tests went unnamed (failed_tests)
+    ran_tests: bool = False
 
 
 def failed_step_keys(job: dict) -> Counter:
@@ -2819,7 +3216,8 @@ def unplaced_signature(job: dict, log: str) -> UnplacedSignature:
     if not tests and not errors:
         errors = last_words(output)
     crashes = frozenset(first or second for first, second in CRASH.findall("\n".join(output)))
-    return UnplacedSignature(steps, tests, errors, crashes, tuple(dict.fromkeys(unnamed)))
+    return UnplacedSignature(steps, tests, errors, crashes, tuple(dict.fromkeys(unnamed)),
+                             ran_tests_in(output))
 
 
 # A shell step that ends its red with a plain sentence and exit 1 names no test and no error line: only the runner's
@@ -2995,6 +3393,8 @@ def test_name_verdict(name: str, base: str, placed: tuple, found: UnplacedSignat
         raise Refused(f"{refused}: its failed steps ({'; '.join(missing)[:300]}) are not {where}'s")
     if new := sorted(test for test in tests if test not in found.tests):
         raise Refused(f"{refused}: not failing on {where}: {'; '.join(new)[:500]}")
+    # A compile error, a guard or a shell check the base never printed is the PR's own even when every named test
+    # fails on the base too (#3566's rule; #4141 dropped this check and left its test red: 2026-12-10).
     if own := sorted(error for error in errors if error not in found.errors and not TEST_DETAIL.match(error)):
         raise Refused(f"{refused}: error lines {where} never printed that are no failing test's own detail: "
                       f"{'; '.join(own)[:500]}")
@@ -3012,6 +3412,8 @@ def unplaced_verdict(repo: str, name: str, base: str, head: UnplacedSignature, f
     where = f"{base} run {base_run['id']} ({url})"
     if not head.steps:
         raise Refused(f"'{name}': {why}, and it names no failed step; nothing is compared with the base")
+    if head.ran_tests and not head.tests:
+        raise Refused(f"'{name}': {why}; its log ran tests but names no failing test; nothing is compared with the base")
     if not head.tests and not head.errors:
         # A red that names nothing (a setup step such as `Select JDK 17` exiting 1, a shell check that prints no
         # FAIL line) is the base's when the base verdict failed the very same steps and names nothing either
@@ -3027,8 +3429,11 @@ def unplaced_verdict(repo: str, name: str, base: str, head: UnplacedSignature, f
     if head.steps - found.steps:
         raise Refused(f"'{name}': {why}; compared whole, its failed steps ({step_keys_text(head.steps)}) are "
                       f"not {where}'s ({step_keys_text(found.steps)})")
-    for what, mine, theirs in (("failing tests", head.tests, found.tests), ("error lines", head.errors, found.errors)):
-        if more := sorted((mine - theirs).elements()):
+    compared = (("failing tests", head.tests, found.tests),) if head.ran_tests else (
+        ("failing tests", head.tests, found.tests), ("error lines", head.errors, found.errors))
+    for what, mine, theirs in compared:
+        difference = (mine - theirs).elements()
+        if more := sorted(difference):
             fewer = sorted((theirs - mine).elements())
             raise Refused(f"'{name}': {why}; compared whole, its {what} are not {where}'s"
                           f": more on this head: {'; '.join(more)[:500]}"
@@ -3828,14 +4233,14 @@ def other_pr_peer_verdict(repo: str, base: str, name: str, job: dict, workflow_i
             elif workflow_file_hits(files[0], owned):
                 aside["changes the workflow's files"] += 1
             else:
-                matched.append(f"#{number} at {other[:12]}")
+                matched.append(f"{pr_ref(number)} at {other[:12]}")
     if len(matched) >= PR_ONLY_PEERS:
         return True, (f"excused '{name}': not this PR (its workflow's red on other PRs): no {base} run of its workflow "
                       f"has a verdict, and '{name}' failed {said} the same way on {', '.join(matched)}, other PRs' "
                       f"heads into {base} in the last {OTHER_PR_HOURS} h that share no commit with this PR and, like "
                       f"it, change none of the workflow's {len(owned)} file(s) ({path} and the paths it names)")
     # A head matched on its job list alone is named too: too few to excuse, its compares were never read.
-    named = matched + [f"#{number} at {other[:12]}" for number, other in pending]
+    named = matched + [f"{pr_ref(number)} at {other[:12]}" for number, other in pending]
     return False, (f"'{name}' failed {said} the same way on {len(named)} other PR head(s) "
                    f"({', '.join(named) or 'none'}), under {PR_ONLY_PEERS}, in {reads} of its workflow's newest "
                    f"completed pull_request runs read"
@@ -4109,11 +4514,11 @@ def shared_catalog_verdict(repo: str, base: str, sha: str, name: str, job: dict,
             continue
         number, paths = pr_paths_once(repo, base, sha, github, run_reads)
         if touched := [path for path in paths if path.startswith(CATALOG_INPUTS)]:
-            raise Refused(f"{why}, which {base} run {run['id']}'s '{GENERATED_BASE_JOB}' fails too, but #{number} "
+            raise Refused(f"{why}, which {base} run {run['id']}'s '{GENERATED_BASE_JOB}' fails too, but {pr_ref(number)} "
                           f"changes the action catalog's inputs ({', '.join(touched[:5])[:300]}): it may be the PR's")
         url = run.get("html_url") or f"https://github.com/{repo}/actions/runs/{run['id']}"
         return (f"excused '{name}': its one red is the 'catalog' verdict of '{host}', whose failing tests and error "
-                f"lines all fail in {base} run {run['id']}'s red '{GENERATED_BASE_JOB}' ({url}), and #{number} "
+                f"lines all fail in {base} run {run['id']}'s red '{GENERATED_BASE_JOB}' ({url}), and {pr_ref(number)} "
                 f"changes none of the action catalog's inputs: {'; '.join(sorted(mine.tests))[:400]}")
     if not ended and (cut := search_cut(job_reads, GENERATED_BASE_JOB, workflow)) is not None:
         # The window was not read to its end: a matching red may be in the runs left unread (#47687's review F4).
@@ -5086,13 +5491,61 @@ def pool_controller() -> str:
     return (base if base.startswith(("http://", "https://")) else POOL_CONTROLLER_DEFAULT).rstrip("/")
 
 
+# Base commits' combined statuses from the controller (goal forge-land-no-github-read, RFD 0006: GitHub is write-only
+# for agents; Leo: "stop relying on github"). A base commit is settled, so the controller's rollup of it answers when it
+# says its statuses are complete; any doubt (no controller named, unreachable, incomplete, another sha, a count that
+# does not add up) reads GitHub as before, counted. lost_deliveries is not tested: it counts losses since the controller
+# started, not this commit's (tools/land_judge/engine.py says the same). A head's statuses are still read live
+# (head_status, derived_status_parts): the controller's lagged both ways there (cmux#46235, cmux#66039).
+STATUS_CONTROLLER_ENV = "BASE_RED_EXCUSE_STATUS_CONTROLLER"
+STATUS_CONTROLLER_S = 3.0
+STATUS_READS = {"controller": 0, "github": 0}
+
+
+def controller_status(repo: str, sha: str) -> dict | None:
+    """SHA's combined status (REST's shape) from the controller STATUS_CONTROLLER_ENV names, when its rollup says the
+    statuses are complete; None otherwise (none named, unreachable, incomplete or not SHA's)."""
+    base = (os.environ.get(STATUS_CONTROLLER_ENV) or "").strip().rstrip("/")
+    if not base.startswith(("http://", "https://")) or not re.fullmatch(r"[0-9a-f]{40}", sha or ""):
+        return None
+    url = f"{base}/v1/github/commits/{sha}/rollup?repo={urllib.parse.quote(repo, safe='')}"
+    try:
+        request = urllib.request.Request(url, headers={"User-Agent": "base-red-excuse", "Accept": "application/json"})
+        code, body, _ = deadline_http.request(request, STATUS_CONTROLLER_S, follow_redirects=False)
+        if code != 200:
+            return None
+        doc = json.loads(body)
+    except (OSError, ValueError, deadline_http.RequestTimeout):
+        return None
+    if not isinstance(doc, dict) or doc.get("status_complete") is not True:
+        return None
+    if doc.get("sha") != sha or str(doc.get("repo") or "").lower() != repo.lower():
+        return None
+    status = doc.get("status")
+    if not isinstance(status, dict) or status.get("sha") not in (None, sha):
+        return None
+    statuses = status.get("statuses")
+    if not isinstance(statuses, list) or status.get("total_count", len(statuses)) != len(statuses):
+        return None
+    return status
+
+
+def base_commit_status(repo: str, commit: str, github) -> dict:
+    """A base COMMIT's combined status: the controller's (controller_status) when it has it whole, else GitHub's."""
+    if (status := controller_status(repo, commit)) is not None:
+        STATUS_READS["controller"] += 1
+        return status
+    STATUS_READS["github"] += 1
+    return github.json(f"repos/{repo}/commits/{commit}/status?per_page=100")
+
+
 def pool_base_seen(repo: str, base: str, name: str, github, evidence: "Evidence | None" = None) -> str:
     """The base's newest commit status NAME (or why it is unread), for a pool red's refusal."""
     seen = ""
     if base:
         try:
             for commit in (evidence or Evidence(repo, base, github)).status_commits():
-                statuses = github.json(f"repos/{repo}/commits/{commit}/status?per_page=100").get("statuses") or []
+                statuses = (base_commit_status(repo, commit, github).get("statuses") or [])
                 if (found := next((s for s in statuses if s.get("context") == name), None)) is not None:
                     seen = (f"; base {commit[:12]} has it {found.get('state')}: "
                             f"{found.get('description') or 'no description'}")
@@ -5302,7 +5755,7 @@ PR_FILES_QUERY = ("query($owner: String!, $name: String!, $oid: GitObjectID!, $a
                   "after: $after) { nodes { path } pageInfo { hasNextPage endCursor } } } } } } } }")
 
 
-def pr_paths_once(repo: str, base: str, sha: str, github, seen: dict | None) -> tuple[int, list[str]]:
+def pr_paths_once(repo: str, base: str, sha: str, github, seen: dict | None) -> tuple[int | str, list[str]]:
     """pr_paths, read once per head into SEEN (judge's run_reads) when given: the app FFI pin rule may ask twice for
     one job, its whole-log reading and its rollup reading."""
     if seen is None:
@@ -5313,7 +5766,17 @@ def pr_paths_once(repo: str, base: str, sha: str, github, seen: dict | None) -> 
     return seen[key]
 
 
-def pr_paths(repo: str, base: str, sha: str, github) -> tuple[int, list[str]]:
+def pr_paths(repo: str, base: str, sha: str, github) -> tuple[int | str, list[str]]:
+    """The PR into BASE with head SHA (its number, or how pr_ref names it when the mirror answered) and every path it
+    changes: from REPO's local mirror first (mirror_pr_paths), else GitHub (_pr_paths_github), the miss counted."""
+    ok, said = from_mirror(repo, lambda mirror: mirror_pr_paths(mirror, base, sha))
+    if ok:
+        return f"the PR at {sha[:12]}", said
+    with mirror_missed(said) if said else contextlib.nullcontext():
+        return _pr_paths_github(repo, base, sha, github)
+
+
+def _pr_paths_github(repo: str, base: str, sha: str, github) -> tuple[int, list[str]]:
     """The open PR into BASE whose head is SHA, and every path it changes, over GraphQL (no REST), page by page.
     Refused when there is no such PR, when its base moves while it is read, or when GitHub lists fewer files than
     the PR changes."""
@@ -5331,11 +5794,11 @@ def pr_paths(repo: str, base: str, sha: str, github) -> tuple[int, list[str]]:
         if pr is None:
             if number is None:
                 raise Refused(f"no PR into {base} has head {sha} to read its changed files from")
-            raise Refused(f"#{number}: no longer a PR into {base} with head {sha} while its files were read")
+            raise Refused(f"{pr_ref(number)}: no longer a PR into {base} with head {sha} while its files were read")
         if number is None:
             number, base_oid = pr.get("number"), pr.get("baseRefOid")
         elif pr.get("baseRefOid") != base_oid:
-            raise Refused(f"#{number}: its base moved from {base_oid} to {pr.get('baseRefOid')} while its files "
+            raise Refused(f"{pr_ref(number)}: its base moved from {base_oid} to {pr.get('baseRefOid')} while its files "
                           "were read")
         files = pr.get("files") or {}
         paths += [node.get("path") for node in files.get("nodes") or [] if isinstance(node.get("path"), str)]
@@ -5344,7 +5807,7 @@ def pr_paths(repo: str, base: str, sha: str, github) -> tuple[int, list[str]]:
         if not info.get("hasNextPage") or not after:
             break
     if info.get("hasNextPage") or len(paths) != pr.get("changedFiles"):
-        raise Refused(f"#{number}: GitHub listed {len(paths)} of its {pr.get('changedFiles')} changed files, too "
+        raise Refused(f"{pr_ref(number)}: GitHub listed {len(paths)} of its {pr.get('changedFiles')} changed files, too "
                       f"few to judge what it changes")
     return number, paths
 
@@ -5566,17 +6029,17 @@ def ffi_pin_step_a(repo: str, base: str, sha: str, name: str, steps: Counter, er
         return None, None
     number, paths = pr_paths_once(repo, base, sha, github, seen)
     if check_code := [path for path in paths if any(touches(path, code) for code in FFI_PIN_CHECK_CODE)]:
-        raise Refused(f"'{name}': its app FFI pin is red, and #{number} changes the app FFI pin check's code "
+        raise Refused(f"'{name}': its app FFI pin is red, and {pr_ref(number)} changes the app FFI pin check's code "
                       f"({'; '.join(check_code[:5])}): a PR never excuses its own red by changing the check; land "
                       "the check change on its own, with the pin check green")
     if moved := [path for path in FFI_PIN_PATHS if path in paths]:
-        why = (f"#{number} changes {moved[0]}: a PR that moves the pin must pin a release built from its own "
+        why = (f"{pr_ref(number)} changes {moved[0]}: a PR that moves the pin must pin a release built from its own "
                "sources")
     elif swift := [path for path in paths if path.endswith(".swift")]:
-        why = (f"#{number} changes Swift ({'; '.join(swift[:5])}): app code may call what the pinned library lacks; "
+        why = (f"{pr_ref(number)} changes Swift ({'; '.join(swift[:5])}): app code may call what the pinned library lacks; "
                "land the Rust alone, then the Swift after the re-pin")
     elif not any(ffi_input(path) for path in paths):
-        why = f"#{number} changes no app FFI input"
+        why = f"{pr_ref(number)} changes no app FFI input"
     else:
         why = None
     published = None
@@ -5586,8 +6049,8 @@ def ffi_pin_step_a(repo: str, base: str, sha: str, name: str, steps: Counter, er
             raise Refused(f"'{name}': its app FFI pin is red, and {why}; nor is its pin a published base release it "
                           f"compiled against: {missing}")
     others = {error for error in errors if not error.startswith(pin)} - {rollup}
-    reason = (f"#{number} {published}" if published is not None else
-              f"#{number} changes app FFI inputs, not {FFI_PIN_FILE}, {FFI_PIN_MANIFEST} or other Swift: a step-A Rust "
+    reason = (f"{pr_ref(number)} {published}" if published is not None else
+              f"{pr_ref(number)} changes app FFI inputs, not {FFI_PIN_FILE}, {FFI_PIN_MANIFEST} or other Swift: a step-A Rust "
               "change, pinned by the release its merge publishes")
     # The rollup must have named the pin as its red check: a rollup that failed before saying so is another red.
     # STEPS are failed_step_keys: the pin's steps alone, each failed once. A step name read twice (a failure and a
@@ -5638,10 +6101,10 @@ def vercel_not_built(repo: str, base: str, sha: str | None, name: str, descripti
         return None
     number, paths = pr_paths(repo, base, sha, github)
     if web := [path for path in paths if path.startswith(VERCEL_TREE)]:
-        raise Refused(f"'{name}': \"{description}\" and #{number} changes {VERCEL_TREE} ({'; '.join(web[:5])}), "
+        raise Refused(f"'{name}': \"{description}\" and {pr_ref(number)} changes {VERCEL_TREE} ({'; '.join(web[:5])}), "
                       "which Vercel deploys")
     return (f"excused '{name}': no result: \"{description}\" (Vercel built nothing), base status "
-            f"{found.get('state')} \"{found.get('description')}\" (a skipped build), and #{number} changes no "
+            f"{found.get('state')} \"{found.get('description')}\" (a skipped build), and {pr_ref(number)} changes no "
             f"{VERCEL_TREE} files")
 
 
@@ -5654,7 +6117,7 @@ def base_status(repo: str, base: str, name: str, state: str, description: str, g
     evidence = evidence or Evidence(repo, base, github)
     commits = evidence.status_commits()
     for commit in commits:
-        statuses = github.json(f"repos/{repo}/commits/{commit}/status?per_page=100").get("statuses") or []
+        statuses = (base_commit_status(repo, commit, github).get("statuses") or [])
         found = next((found for found in statuses if found.get("context") == name), None)
         if found is None:
             continue
@@ -7650,10 +8113,10 @@ def fixed_on_base_pull(repo: str, base: str, sha: str, name: str, merge_base: st
     pull = github.json(f"repos/{repo}/pulls/{number}")
     labels = {str((label or {}).get("name") or "").lower() for label in pull.get("labels") or []}
     if FIXED_ON_BASE_RISK in labels:
-        raise Refused(f"#{number} is {FIXED_ON_BASE_RISK}: it keeps its base merge and a run on the combined tree")
+        raise Refused(f"{pr_ref(number)} is {FIXED_ON_BASE_RISK}: it keeps its base merge and a run on the combined tree")
     if pull.get("state") == "open" and (pull.get("mergeable") is False
                                          or str(pull.get("mergeable_state") or "").lower() == "dirty"):
-        raise Refused(f"GitHub calls #{number} conflicting")
+        raise Refused(f"GitHub calls {pr_ref(number)} conflicting")
     # A paginated read is its list of pages ([[comment, ...], ...]); signed_off reads the items.
     comments = [item for page in github.json(f"repos/{repo}/issues/{number}/comments", paginate=True) or []
                 for item in _evidence.gh_pages.page_items(page)]
@@ -7661,14 +8124,14 @@ def fixed_on_base_pull(repo: str, base: str, sha: str, name: str, merge_base: st
                for item in _evidence.gh_pages.page_items(page)]
     author = (pull.get("user") or {}).get("login") or ""
     if not receipt_grammar().signed_off(comments, reviews, sha, author, pull):
-        raise Refused(f"#{number} has no independent SHIP at its exact head {sha[:12]}")
+        raise Refused(f"{pr_ref(number)} has no independent SHIP at its exact head {sha[:12]}")
     runs = github.json(f"repos/{repo}/commits/{merge_base}/check-runs?check_name={urllib.parse.quote(name, safe='')}&filter=latest&per_page=100")
     seen = actions_check_runs(runs, name)
     if not any(run.get("status") == "completed" and run.get("conclusion") in ("failure", "timed_out") for run in seen):
         raise Refused(f"'{name}' has no red verdict at the merge-base {merge_base[:12]} "
                       f"({', '.join(sorted({str(r.get('conclusion') or r.get('status')) for r in seen})) or 'none'}): "
                       "the base red that would excuse it is not shown there")
-    return f"#{number}, SHIP at {sha[:12]}, red at the merge-base {merge_base[:12]}"
+    return f"{pr_ref(number)}, SHIP at {sha[:12]}, red at the merge-base {merge_base[:12]}"
 
 
 def fixed_on_base(repo: str, base: str, sha: str, name: str, head: "FailedView | Unplaced", base_run: dict,
@@ -8281,7 +8744,7 @@ def guard_group(repo: str, base: str, name: str, job: dict, head: "FailedView | 
     if sha and (files := guard_finding_files(charged)):
         number, paths = pr_paths_once(repo, base, sha, github, seen)
         if mine := sorted(set(files) & set(paths)):
-            raise Refused(f"'{name}': #{number} changes {', '.join(mine)[:300]}, which its red guard steps name "
+            raise Refused(f"'{name}': {pr_ref(number)} changes {', '.join(mine)[:300]}, which its red guard steps name "
                           f"({files[mine[0]][:300]}); a finding in a changed file is never a base red")
     at = f" at {tested_sha(base_run)[:10]}" if tested_sha(base_run) else ""
     return (f"excused '{name}': every red guard step is red on {base} run {base_run['id']}{at} "
@@ -8397,7 +8860,7 @@ def journey(repo: str, base: str, name: str, job: dict, head: "FailedView | Unpl
                       "the base")
     number, paths = pr_paths_once(repo, base, sha, github, seen)
     if own := sorted(path for path in paths if path.startswith(JOURNEY_OWN_FILES)):
-        raise Refused(f"'{name}': #{number} changes {', '.join(own)[:300]}, which defines the journey's steps and "
+        raise Refused(f"'{name}': {pr_ref(number)} changes {', '.join(own)[:300]}, which defines the journey's steps and "
                       f"checks; its red step ({'; '.join(step for step, _ in sorted(mine))[:300]}) is never a base "
                       "red, whatever the base prints")
     _, view, _, _ = base_evidence(repo, base, name, base_run, base_job, github, seen)
@@ -8409,7 +8872,7 @@ def journey(repo: str, base: str, name: str, job: dict, head: "FailedView | Unpl
                       f"{base_run['id']} ({url}): {'; '.join(f'{step} :: {detail}' for step, detail in more)[:600]}")
     at = f" at {tested_sha(base_run)[:10]}" if tested_sha(base_run) else ""
     return (f"excused '{name}': every failed journey step fails the same way on {base} run {base_run['id']}{at} (the "
-            f"newest {base} verdict for it) ({url}), and #{number} changes no journey file: "
+            f"newest {base} verdict for it) ({url}), and {pr_ref(number)} changes no journey file: "
             f"{'; '.join(f'{step} :: {detail}' for step, detail in sorted(mine))[:400]}")
 
 
@@ -8443,9 +8906,12 @@ def compare_window(repo: str, base: str, name: str, head: tuple, head_view: Fail
     head_text = view_text(head_view)
     known = test_reds.flaky_failures(head_text, name, workflow, flake_state) if base == "feat-cmux-next" else {}
     base_tests |= known.keys()
-    verdict = test_reds.classify_any(head_text, [(f"{base} run {run['id']}", view_text(view))
-                                                 for run, view, *_ in window], name,
-                                   flake_state=flake_state if base == "feat-cmux-next" else None, workflow=workflow)
+    ran_tests = ran_tests_in(test_reds.lines_of(head_text))
+    if ran_tests and not head_tests:
+        raise Refused(f"'{name}': its log ran tests but names no failing test; nothing is compared with the base")
+    verdict = test_reds.classify_any(
+        head_text, [(f"{base} run {run['id']}", view_text(view)) for run, view, *_ in window], name,
+        flake_state=flake_state if base == "feat-cmux-next" else None, workflow=workflow)
     if verdict is not None and verdict.own:
         raise Refused(f"'{name}': " + "; ".join(verdict.reasons)[:800])
     # Not a test job (a compile or tool that died on a signal): the base must have died the same way.
@@ -8808,15 +9274,22 @@ def worker_crash(repo: str, name: str, job: dict, github, notes: list | None = N
 
 # Our runner hook's own words when the pool machine under a job is lost mid-step or gone before a step: the step's
 # result is unknown or the step never ran, so the red is the machine's, never the PR's. hq#52781 at 07e0c576
-# (2026-12-09 20:33Z, jobs 148642627461 'Workflow file size' and 148642628452 'Unbounded calls', both on owned-ovh-2)
-# failed on "cmux runner-hook: worker lost: owned-ovh-2 stopped answering mid-step (silent for 51 s) ..." and "the job's
-# machine owned-ovh-2 is gone (its session ended earlier in this job); this step did not run"; the classifier compared
+# (2026-12-09 20:33Z, jobs 148642627461 'Workflow file size' and 148642628452 'Unbounded calls', both on one pool machine)
+# failed on "cmux runner-hook: worker lost: <machine> stopped answering mid-step (silent for 51 s) ..." and "the job's
+# machine <machine> is gone (its session ended earlier in this job); this step did not run"; the classifier compared
 # them with main's green runs ("is not red on main") and the land stopped own_red twice, though each rerun passed.
 # land_judge's runner_lost_job read these words only for deterministic checks. Refused in merge_hold's setup words, the
 # red cmux-gh's land queue reruns once per (head, run) and keeps queued. Detector: tests/test_base_red_excuse_runner_hook_lost.py.
 RUNNER_HOOK_LOST = re.compile(r"##\[error\]\s*(cmux runner-hook: (?:worker lost: |the job's machine \S+ is gone|"
                               r"cannot send the step to the controller|the step channel was lost|"
-                              r"the controller no longer knows this job's step channel)[^\n]*)")
+                              r"the controller no longer knows this job's step channel|"
+                              # prepare_job never got a machine (hq#53012, job 148802399556; its sibling
+                              # 148836881817 also printed "the runner sent no session state"): no step ran.
+                              r"no machine took the job|the runner sent no session state|"
+                              # test_reds' RUNNER_HOOK_START and RUNNER_HOOK_INFRA words (cb08691b7, d0ce11748): each
+                              # is a red this hook names, so each keeps the setup words below, never Infra's.
+                              r"the controller refused the job's lease|cannot open a step channel|"
+                              r"the lease-holding step \S+ ended)[^\n]*)")
 
 
 def runner_hook_lost(log: str | None) -> str | None:
@@ -8843,11 +9316,14 @@ def lost_runner_log(repo: str, name: str, job: dict, github) -> str:
         if why := test_reds.lost_runner(job, notes, str(error)):
             raise infra(name, job, why) from None
         raise
-    if why := test_reds.lost_runner(job, (), text):
-        raise infra(name, job, why)
+    # The hook's own words first: test_reds.lost_runner reads them as infra too (cb08691b7, d0ce11748), but Infra's
+    # words stop the land own_red, and only "refused at setup by its runner" is the land queue's one rerun
+    # (land_judge/rules/base_red.py REFUSED_AT_SETUP).
     if said := runner_hook_lost(text):
         raise Refused(f"'{name}' was refused at setup by its runner (job {job.get('id')}: its pool machine was lost: "
                       f"{said}); it gets re-run, never excused")
+    if why := test_reds.lost_runner(job, (), text):
+        raise infra(name, job, why)
     return text
 
 
@@ -9971,8 +10447,52 @@ def own_file_finding(repo: str, base: str, sha: str, name: str, view: "FailedVie
     mine = sorted(path for path in findings if touched_by(path, changed))
     if not mine:
         return None
-    return (f"'{name}': #{number} changes {', '.join(mine)[:300]}, which its failed step names "
+    return (f"'{name}': {pr_ref(number)} changes {', '.join(mine)[:300]}, which its failed step names "
             f"({findings[mine[0]][:300]}); a finding in a changed file is never a base red")
+
+
+# --- Web complexity's refusal of a trusted policy file: the gate's own design, not a red to compare ---------------
+# web/scripts/check-complexity.mjs runs from the base and, before it scans anything, refuses any merge whose copy of one
+# of its trusted policy files (.github/workflows/web-complexity-trusted.yml, scripts/ci/scope-web-complexity.py, ...)
+# differs from the base's: `complexity gate: PATH is a trusted policy file and must be changed in a separate reviewed
+# update`, exit 2. A PR that changes that file is that separate update, so the job is red on every head of it, and it
+# never runs red on a base push. The classifier compared it with base and could never answer: cmux#74407 (2026-12-10,
+# the guard's -el- runner fix) stopped red_not_excused on "base has no verdict yet", and with a base pass it would
+# stop own_red, a red no push can clear; #74352 and #73285 changed the same file and merged by hand past the same red.
+# The refusal is excused only when it is the job's one gate line, it names a file this PR changes, and the PR changes
+# nothing under web/: the gate stopped before scanning, so a web change beside the policy would go unjudged.
+# Detector: tests/test_base_red_excuse_trusted_policy.py.
+WEB_COMPLEXITY_JOB = "Web complexity"
+TRUSTED_POLICY_REFUSAL = re.compile(r"complexity gate: (\S+) is a trusted policy file and must be changed in a "
+                                    r"separate reviewed update$")
+COMPLEXITY_GATE_LINE = "complexity gate: "
+
+
+def trusted_policy_refusal(log: str) -> str | None:
+    """The trusted policy file Web complexity's log LOG refused, when that refusal is its one `complexity gate:` error
+    line (check-complexity.mjs's fail() exits on the first), else None."""
+    gate = [line.split(COMPLEXITY_GATE_LINE, 1)[1] for line in lines_of(log) if COMPLEXITY_GATE_LINE in line]
+    gate = [COMPLEXITY_GATE_LINE + said for said in gate]
+    if len(gate) != 1 or not (found := TRUSTED_POLICY_REFUSAL.fullmatch(gate[0])):
+        return None
+    return found.group(1)
+
+
+def trusted_policy_verdict(repo: str, base: str, sha: str, name: str, policy: str, github,
+                           run_reads: dict | None) -> str:
+    """The audit line excusing Web complexity's refusal of trusted policy file POLICY at SHA, or Refused: no PR to
+    read, POLICY not among its changes, or a change under web/ the gate never scanned."""
+    number, changed = pr_paths_once(repo, base, sha, github, run_reads)
+    if not touched_by(policy, changed):
+        raise Refused(f"'{name}' refused trusted policy file {policy}, which {pr_ref(number)} does not change: a stale or "
+                      "broken merge, not this PR's policy update; merge the base and re-run it")
+    web = sorted(path for path in changed if path.startswith("web/"))
+    if web:
+        raise Refused(f"'{name}' refused trusted policy file {policy} before scanning, and {pr_ref(number)} also changes "
+                      f"{', '.join(web)[:300]}, which no complexity verdict judged: land the policy change on its own")
+    return (f"excused '{name}': its one red is the gate's refusal of trusted policy file {policy}, which {pr_ref(number)} "
+            "changes on purpose (a separate policy update, red on every head of it by design); the PR changes "
+            "nothing under web/, so no complexity verdict was skipped")
 
 
 def read_head(repo: str, base: str, sha: str, name: str, job: dict, github, run_reads: dict,
@@ -10020,6 +10540,8 @@ def read_head(repo: str, base: str, sha: str, name: str, job: dict, github, run_
             raise Refused(f"'{name}' gave no compile verdict ({said[:300]}) and nothing else compiled {sha}: "
                           "a no-verdict compile is never a base red; re-run it once the fleet answers")
         return Head(f"ignored '{name}': it gave no compile verdict, but {proof} compiled {sha} and passed")
+    if name == WEB_COMPLEXITY_JOB and (policy := trusted_policy_refusal(head_log)) is not None:
+        return Head(trusted_policy_verdict(repo, base, sha, name, policy, github, run_reads))
     if name == FLEET_COMPILE_JOB and any(FLEET_COMPILE_FAIL.match(text) for text in lines_of(head_log)):
         # A pull-request-only job: the fleet's receipts at the merge-base are its base verdict. When they do not
         # excuse it, the job is compared with base runs, as before.
@@ -10165,8 +10687,9 @@ class Evidence:
     run or commit of the branch, and its head is the merge-base and the tip every comparison reads. The parent is BASE's stacked_parent, asked on the first read any path makes (CACHE
     keeps it per judge), so a judge with nothing to compare reads none; each workflow's list is read once per judge."""
 
-    def __init__(self, repo: str, base: str, github, cache: dict | None = None):
+    def __init__(self, repo: str, base: str, github, cache: dict | None = None, head: str | None = None):
         self.repo, self.base, self.github = repo, base, github
+        self.head = head  # the judged head: its compare names the base tip a shared base window is kept at
         self.cache = {} if cache is None else cache
         self.listed: dict[int | str, list[dict]] = {}  # by workflow id, or file name (a BASE_WORKFLOW_FOR caller)
         self.reads: dict[tuple[str, str], dict] = {}  # compares and commits, read once per judge
@@ -10198,6 +10721,11 @@ class Evidence:
         """WORKFLOW's runs, newest first: the base's window (list_base_runs), or the parent's at its head."""
         if workflow not in self.listed:
             if self.parent is None:
+                if (self.head and os.environ.get(BASE_WINDOW_ENV) != "off"
+                        and getattr(self.github, "shares_base_window", False)):
+                    # The judge's one compare (read by before_merge_base anyway) first: its base tip keys the
+                    # host's kept window, so this list is read at most once per tip on the host.
+                    self.diff(self.head)
                 list_base_runs(self.verdict_repo, self.base, workflow, self.github, self.listed)
             else:
                 listed = self.github.json(f"repos/{self.repo}/actions/workflows/{workflow}/runs?"
@@ -10276,10 +10804,10 @@ class Evidence:
         return f"PR #{self.parent.number}'s head {self.parent.head[:12]}"
 
 
-def evidence_source(repo: str, base: str, github, cache: dict) -> Evidence:
+def evidence_source(repo: str, base: str, github, cache: dict, head: str | None = None) -> Evidence:
     """The one Evidence for a judge of a red into BASE: its stacked parent's (stacked_parent) when BASE heads one,
     else BASE's own, told on its first read (Evidence.parent)."""
-    return Evidence(repo, base, github, cache)
+    return Evidence(repo, base, github, cache, head)
 
 
 def stacked_parent_verdicts(name: str, base: str, parent: StackedParent, verdicts, cut=lambda: None):
@@ -10480,7 +11008,7 @@ def base_at_run(repo: str, base: str, sha: str, run: dict, github, seen: dict) -
                      and (when := created(event)) is not None and when > fired)
     if not changed:
         return None
-    return number, None, f"#{number}'s base was changed at {changed[0].isoformat().replace('+00:00', 'Z')}, after it"
+    return number, None, f"{pr_ref(number)}'s base was changed at {changed[0].isoformat().replace('+00:00', 'Z')}, after it"
 
 
 def retargeted_red(repo: str, base: str, sha: str, name: str, job: dict, run: dict, github, seen: dict) -> str | None:
@@ -10516,7 +11044,7 @@ def retargeted_red(repo: str, base: str, sha: str, name: str, job: dict, run: di
     elif old is None and (only := single_branch(docs[0], event)) not in (None, base):
         # The run fired, so its base was the one branch the filter runs for.
         old, how = only, f"{how}; the run fired, so its base was the one branch its filter runs for"
-    ran_for = f"ran for base {old}" if old else f"ran for #{number}'s earlier base"
+    ran_for = f"ran for base {old}" if old else f"ran for {pr_ref(number)}'s earlier base"
     return (f"excused '{name}': run {run.get('id')} ({event}, job {job.get('id')}) {ran_for}, not {base} ({how}); "
             f"{why}, so no run will replace this red")
 
@@ -10585,7 +11113,7 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
     load_rollups(repo, base, github)
     # Where every base verdict below is read, chosen once, before any path (Evidence: the base's own, or a stacked
     # parent's head), and passed to each, so no path reads runs on its own (cmux#41235's review, F1 and F2).
-    evidence = evidence_source(repo, base, github, run_reads)
+    evidence = evidence_source(repo, base, github, run_reads, sha)
     checks = list(checks)
     if repo in WS_CHECK_REPOS and WS_CHECK in checks:
         # Its one gate is the ws-check Actions job, whose verdict is already relative to the merge base.
@@ -10789,6 +11317,8 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
             # the PR run's workflow gave no verdict), not only the one that gave a verdict (#47687's review F1).
             if (cut := search_cut_any(job_reads, (workflow, name), (caller, caller_name))) is not None:
                 raise Refused(cut_refusal(name, base, cut))
+            if (pr_only := pr_only_check_refusal(name, workflow_info, why_not_peers)) is not None:
+                raise Refused(pr_only)
             dispatch = base_dispatch(repo, base, workflow_info, evidence.runs(workflow), github)
             raise Refused(f"'{name}': no {base} run of its workflow has a verdict for it to compare with "
                           + (f"in {vrepo}, where {repo}'s {base} is verified (BASE_VERDICT_REPO), "
