@@ -1616,6 +1616,88 @@ process.exit(child.status ?? 1);
             )
 
 
+def test_custom_node_launcher_env_spawn_target_with_whitespace_keeps_shim_guard(failures: list[str]) -> None:
+    """Whitespace between the call's parenthesis and its env-lookup target must not hide the re-entry.
+
+    PR #79748 review: the env-lookup check matched `(process.env` literally, so
+    `spawnSync( process.env.AGENT, ...)` and a call whose first argument sits
+    on the next line missed it. With a `process.platform` log line such a
+    launcher was classified as the platform-binary boundary and its loop
+    history was cleared before every exec, restarting the re-entry loop.
+    """
+    node_path = ensure_node_on_path()
+    if node_path is None:
+        failures.append("whitespace env spawn target repro requires a Node runtime")
+        return
+    spawn_forms = (
+        ("space after the opening parenthesis", "spawnSync( process.env.AGENT, process.argv.slice(2), {"),
+        ("target on the next line", "spawnSync(\n  process.env.AGENT, process.argv.slice(2), {"),
+    )
+    for label, spawn_line in spawn_forms:
+        with tempfile.TemporaryDirectory(prefix="cmux-79748-env-ws-") as td:
+            root = Path(td)
+            cmux_shim_dir = root / "tmp" / "cmux-cli-shims" / "surface-env-whitespace"
+            custom_dir = root / "custom-bin"
+            for directory in (cmux_shim_dir, custom_dir):
+                directory.mkdir(parents=True, exist_ok=True)
+
+            cmux_shim = cmux_shim_dir / "claude"
+            install_wrapper_copy(cmux_shim)
+
+            # Same env-lookup launcher with a platform log line; only the
+            # whitespace inside the spawn call differs. It self-limits to three
+            # launches so a cleared history shows as a repeated launcher.
+            launcher_path = custom_dir / "agent-whitespace-launcher"
+            write_executable(
+                launcher_path,
+                """#!/usr/bin/env node
+const { spawnSync } = require("node:child_process");
+const hops = Number(process.env.MUXTEST_LAUNCHER_HOPS ?? 0) + 1;
+process.stdout.write(`launcher hop ${hops} on ${process.platform}\\n`);
+if (hops >= 3) process.exit(99);
+const child = __SPAWN_LINE__
+  env: { ...process.env, MUXTEST_LAUNCHER_HOPS: String(hops), PATH: process.env.MUXTEST_LAUNCHER_PATH ?? process.env.PATH },
+  stdio: "inherit",
+});
+process.exit(child.status ?? 1);
+""".replace("__SPAWN_LINE__", spawn_line),
+            )
+
+            inherited_path = os.environ.get("PATH", "/usr/bin:/bin")
+            env = {
+                "HOME": str(root / "home"),
+                "PATH": f"{cmux_shim_dir}:{custom_dir}:{inherited_path}",
+                "CMUX_CLAUDE_WRAPPER_SHIM": str(cmux_shim),
+                "CMUX_CLAUDE_WRAPPER_SHIM_ROOT": str(cmux_shim_dir),
+                "CMUX_SURFACE_ID": "surface-env-whitespace",
+                "CMUX_CLAUDE_HOOKS_DISABLED": "1",
+                "CMUX_CUSTOM_CLAUDE_PATH": str(launcher_path),
+                "AGENT": "claude",
+                "MUXTEST_LAUNCHER_PATH": f"{cmux_shim_dir}:{inherited_path}",
+                "TMPDIR": str(root / "tmp"),
+            }
+            result = subprocess.run(
+                [str(cmux_shim), "hello"],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=5,
+                check=False,
+            )
+
+            combined_output = result.stdout + result.stderr
+            if result.returncode != 126 or "possible infinite claude shim loop" not in combined_output:
+                failures.append(
+                    f"env spawn target launcher with {label} re-entered the shim without the loop guard: "
+                    f"expected exit 126, got {result.returncode}: {combined_output!r}"
+                )
+            elif combined_output.count("launcher hop ") != 1:
+                failures.append(
+                    f"env spawn target launcher with {label} was launched more than once before the guard: "
+                    f"{combined_output!r}"
+                )
+
+
 def main() -> int:
     if ensure_node_on_path() is None:
         print("SKIP: node runtime not found; shim fakes exec node")
@@ -1636,6 +1718,7 @@ def main() -> int:
     test_custom_node_launcher_bare_claude_fallback_past_snippet_keeps_shim_guard(failures)
     test_custom_node_launcher_env_spawn_target_keeps_shim_guard(failures)
     test_custom_node_launcher_env_spawn_target_with_platform_log_keeps_shim_guard(failures)
+    test_custom_node_launcher_env_spawn_target_with_whitespace_keeps_shim_guard(failures)
     test_interactive_finite_shim_chain_does_not_duplicate_hooks(failures)
     test_interactive_spawning_shim_chain_refreshes_claude_pid(failures)
     test_custom_path_reentry_converges_to_one_settings_block(failures)
