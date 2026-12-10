@@ -43,6 +43,9 @@ parser.add_argument("--app", help="an unpacked cmux DEV .app instead of --job")
 parser.add_argument("--tag", required=True)
 parser.add_argument("--cases", default="", help="comma-separated case names (default: all)")
 parser.add_argument("--keep", action="store_true", help="leave the app running at the end")
+parser.add_argument("--frame", default="40,40,1280,860", help="window frame x,y,w,h in points from the screen's top-left")
+parser.add_argument("--theme", default="light", choices=["light", "dark"], help="the theme cmux starts with")
+parser.add_argument("--linger", type=float, default=0, help="seconds to hold each case on screen (for recordings)")
 opts = parser.parse_args()
 
 OUT = os.path.realpath(os.environ.get("NX_ARTIFACTS") or "/tmp/remote-layer-panes-live")
@@ -151,7 +154,8 @@ class Run:
         self.write_config(theme)
         env = dict(os.environ)
         env.update({"CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_NEXT_CONFIG_FILE": self.config, "CMUX_NEXT_STATE_ROOT": self.state_root,
-                    "CMUX_NEXT_TEST_WINDOW_SCREEN": "last", "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1280,860"})
+                    "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_NEXT_TEST_WINDOW_SCREEN": "last",
+                    "CMUX_NEXT_TEST_WINDOW_FRAME": opts.frame})
         log = open(os.path.join(self.dir, "app.log"), "a")
         self.app = subprocess.Popen([BINARY], env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
         say("started app pid", self.app.pid)
@@ -160,6 +164,12 @@ class Run:
         if not rpc("debug.surfaces").get("windows"):
             rpc("action.run", {"action": "newWindow", "origin": "script", "focus": True})
         wait(lambda: rpc("debug.surfaces").get("windows"), 60, 0.5)
+        # Placed with CMUX_NEXT_NO_ACTIVATE (the frame above), so nothing is key yet: the key cases need a key window.
+        # This runs only on a lab capture host, never on a person's Mac.
+        windows = rpc("debug.windows") or {}
+        first = next(iter(windows.get("windows") or []), {})
+        if first.get("id"):
+            rpc("debug.window.focus", {"window": first["id"], "activate": True})
         # A fresh state root: the first workspace settles (the daemon's, adopted by the window) before a tab opens in it.
         last, stable_since = None, time.time()
         deadline = time.time() + 30
@@ -270,9 +280,10 @@ def case(run, name):
         run.record(name, ok, f"{len(run.nodes())} mirrored nodes; VoiceOver press reached the helper")
     elif name == "click":
         press = run.press_button()
+        # The sample counts presses in its log and its tab title: one more than before this click.
+        count = run.log_text().count("button: pressed (") + 1
         run.input("click", **run.center(press))
-        # The sample counts presses in its tab title ("Sample Helper · 2" after VoiceOver's press and this click).
-        ok = run.logged("button: pressed (2)") and wait(lambda: str(run.state().get("title")).endswith("· 2"), 5)
+        ok = run.logged(f"button: pressed ({count})") and wait(lambda: str(run.state().get("title")).endswith(f"· {count}"), 5)
         run.record(name, bool(ok), f"tab title {run.state().get('title')!r}")
     elif name == "checkbox":
         box = run.node(role="AXCheckBox")
@@ -364,10 +375,12 @@ def case(run, name):
         run.input("exit")
     elif name == "resize":
         before = run.state().get("size")
-        rpc("action.run", {"action": "splitRight", "origin": "script", "focus": False})
+        # A pane too narrow to split side by side (a narrow window beside the Chief panel) splits down instead.
+        split = "splitRight" if (before or [0])[0] >= 600 else "splitDown"
+        rpc("action.run", {"action": split, "origin": "script", "focus": False})
         changed = wait(lambda: run.state().get("size") != before and run.settled(), 10)
         ok = changed and run.logged("resize:")
-        run.record(name, bool(ok), f"{before} -> {run.state().get('size')}")
+        run.record(name, bool(ok), f"{split}: {before} -> {run.state().get('size')}")
     elif name in ("dark", "light"):
         run.write_config(name)
         ok = wait(lambda: run.state().get("dark") == (name == "dark"), 10) and run.logged("theme: " + name, 5)
@@ -426,13 +439,14 @@ TagTeardown(APP).install()
 run = Run()
 teardown = TagTeardown(APP, log=say)
 try:
-    run.launch()
+    run.launch(opts.theme)
     for name in chosen:
         try:
             case(run, name)
         except (SystemExit, KeyError, TypeError) as error:
             run.results.append({"case": name, "result": "FAIL", "note": f"error: {error}"})
             say(f"FAIL {name}: error {error}")
+        time.sleep(opts.linger)
 finally:
     if not opts.keep:
         run.quit()
