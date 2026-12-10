@@ -3564,33 +3564,33 @@
       "docsLink": "Lire la documentation",
       "showcases": {
         "split": {
-          "title": "Agents, terminaux et navigateurs dans une seule fenêtre",
-          "body": "Lancez n'importe quoi depuis le composer du nouvel onglet, puis divisez-le à côté de ce sur quoi vous travaillez.",
+          "title": "Une fenêtre. Tous vos agents.",
+          "body": "Demandez, divisez, lancez et naviguez sans la quitter.",
           "label": "cmux : une question à un chat d'agent, puis un terminal et un navigateur en volets",
           "points": {
-            "chats": {
-              "title": "Chats d'agents",
-              "body": " : Claude Code, Codex, OpenCode et Pi, chacun avec son modèle et son niveau d'effort"
+            "ask": {
+              "title": "Demandez tout",
+              "body": "Tapez dans un nouvel onglet et un agent prend le relais."
             },
-            "terminals": {
-              "title": "Terminaux Ghostty",
-              "body": " : lancez n'importe quel agent CLI tel quel, comme codex --yolo"
+            "split": {
+              "title": "Divisez",
+              "body": "⌘D ouvre un volet à droite, ⇧⌘D en dessous."
             },
-            "browser": {
-              "title": "Onglets Chromium",
-              "body": " : avec vos extensions Chrome, votre historique et vos connexions"
+            "terminal": {
+              "title": "N'importe quelle CLI",
+              "body": "Codex, Claude Code ou autre chose, dans un terminal Ghostty."
             },
-            "splits": {
-              "title": "Volets",
-              "body": " : ⌘D divise à droite, ⇧⌘D divise vers le bas"
+            "models": {
+              "title": "Choisissez le modèle",
+              "body": "Opus, Gemini ou GPT, au choix pour chaque chat."
             },
-            "columns": {
-              "title": "Colonnes défilantes",
-              "body": " : colonnes à la Niri, écrans et Spaces"
+            "extensions": {
+              "title": "Vos extensions",
+              "body": "De vrais onglets Chromium avec vos extensions Chrome."
             },
-            "rings": {
-              "title": "Anneaux de notification",
-              "body": " : un point bleu dans la barre latérale quand un agent a besoin de vous"
+            "keepGoing": {
+              "title": "Continuez",
+              "body": "L'agent continue de répondre pendant que vous naviguez."
             }
           }
         },

@@ -3562,33 +3562,33 @@
       "docsLink": "Przeczytaj dokumentację",
       "showcases": {
         "split": {
-          "title": "Agenci, terminale i przeglądarki w jednym oknie",
-          "body": "Zacznij cokolwiek z composera nowej karty, a potem otwórz to w podziale obok tego, nad czym pracujesz.",
+          "title": "Jedno okno. Każdy agent.",
+          "body": "Pytaj, dziel, uruchamiaj i przeglądaj bez wychodzenia z niego.",
           "label": "cmux: pytanie w czacie z agentem, potem terminal i przeglądarka w podziałach",
           "points": {
-            "chats": {
-              "title": "Czaty z agentami",
-              "body": ": Claude Code, Codex, OpenCode i Pi, każdy z własnym modelem i poziomem wysiłku"
+            "ask": {
+              "title": "Zapytaj o cokolwiek",
+              "body": "Wpisz w nowej karcie, a agent zajmie się resztą."
             },
-            "terminals": {
-              "title": "Terminale Ghostty",
-              "body": ": uruchamiaj dowolnego agenta CLI bez zmian, np. codex --yolo"
+            "split": {
+              "title": "Podziel",
+              "body": "⌘D otwiera panel po prawej, ⇧⌘D poniżej."
             },
-            "browser": {
-              "title": "Karty Chromium",
-              "body": ": z Twoimi rozszerzeniami Chrome, historią i zalogowanymi kontami"
+            "terminal": {
+              "title": "Dowolne CLI",
+              "body": "Codex, Claude Code czy cokolwiek innego, w terminalu Ghostty."
             },
-            "splits": {
-              "title": "Podziały",
-              "body": ": ⌘D dzieli w prawo, ⇧⌘D dzieli w dół"
+            "models": {
+              "title": "Wybierz model",
+              "body": "Opus, Gemini lub GPT, osobno dla każdego czatu."
             },
-            "columns": {
-              "title": "Przewijane kolumny",
-              "body": ": kolumny w stylu Niri, ekrany i przestrzenie (Spaces)"
+            "extensions": {
+              "title": "Twoje rozszerzenia",
+              "body": "Prawdziwe karty Chromium z Twoimi rozszerzeniami Chrome."
             },
-            "rings": {
-              "title": "Pierścienie powiadomień",
-              "body": ": niebieska kropka na pasku bocznym, gdy agent Cię potrzebuje"
+            "keepGoing": {
+              "title": "Działaj dalej",
+              "body": "Agent odpowiada dalej, gdy Ty przeglądasz."
             }
           }
         },

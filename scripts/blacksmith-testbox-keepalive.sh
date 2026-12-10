@@ -135,7 +135,9 @@ release_runner() {
     "$HOME/cmux-tui-target/main"|"$HOME/cmux-tui-target/next") ;;
     *)
       printf 'no warm target family linked at cmux-tui/target; nothing to commit\n'
-      sync || true
+      # Bounded: a bare sync flushes every filesystem on a loaded host and
+      # outlasted a 60 s step (cmux run 48254382977, 206 s).
+      timeout -k 5 60 sync || echo "warning: sync did not finish in 60 s" >&2
       phone_home_with_retry completed || echo "warning: could not report completed" >&2
       exit 0 ;;
   esac
@@ -150,7 +152,9 @@ release_runner() {
       "$repo_root" "$target_dir/.cmux-testbox-source-mtimes.tsv" \
       || echo "warning: could not record source mtimes" >&2
   fi
-  sync || true
+  # Flush only the disk that commits, and bound it (see above).
+  timeout -k 5 120 sync -f "$target_dir" \
+    || echo "warning: flushing $target_dir did not finish in 120 s; committing as is" >&2
   phone_home_with_retry completed || echo "warning: could not report completed" >&2
   exit 0
 }

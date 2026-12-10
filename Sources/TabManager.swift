@@ -384,7 +384,7 @@ class TabManager: ObservableObject {
                     )
                 }
                 if let selectedTabId,
-                   tabs.contains(where: { $0.id == selectedTabId }) {
+                   workspacesById[selectedTabId] != nil {
                     let selectedEntry = FocusHistoryEntry(
                         workspaceId: selectedTabId,
                         panelId: lastFocusedPanelByTab[selectedTabId]

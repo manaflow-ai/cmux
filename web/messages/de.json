@@ -3562,33 +3562,33 @@
       "docsLink": "Dokumentation lesen",
       "showcases": {
         "split": {
-          "title": "Agenten, Terminals und Browser in einem Fenster",
-          "body": "Starten Sie alles über den Composer im neuen Tab und teilen Sie es neben dem auf, woran Sie gerade arbeiten.",
+          "title": "Ein Fenster. Jeder Agent.",
+          "body": "Fragen, teilen, ausführen und browsen, ohne es zu verlassen.",
           "label": "cmux: Frage an einen Agent-Chat, dann ein Terminal und ein Browser in Splits",
           "points": {
-            "chats": {
-              "title": "Agent-Chats",
-              "body": ": Claude Code, Codex, OpenCode und Pi, jeweils mit eigenem Modell und eigener Stufe"
+            "ask": {
+              "title": "Frag einfach",
+              "body": "Tippen Sie in einen neuen Tab, und ein Agent übernimmt."
             },
-            "terminals": {
-              "title": "Ghostty-Terminals",
-              "body": ": jeden CLI-Agenten unverändert ausführen, etwa codex --yolo"
+            "split": {
+              "title": "Teilen",
+              "body": "⌘D öffnet einen Bereich rechts, ⇧⌘D darunter."
             },
-            "browser": {
-              "title": "Chromium-Tabs",
-              "body": ": mit Ihren Chrome-Erweiterungen, Ihrem Verlauf und Ihren Logins"
+            "terminal": {
+              "title": "Jede CLI",
+              "body": "Codex, Claude Code oder alles andere, in einem Ghostty-Terminal."
             },
-            "splits": {
-              "title": "Splits",
-              "body": ": ⌘D teilt nach rechts, ⇧⌘D nach unten"
+            "models": {
+              "title": "Modell wählen",
+              "body": "Opus, Gemini oder GPT, pro Chat gewählt."
             },
-            "columns": {
-              "title": "Scrollende Spalten",
-              "body": ": Spalten im Niri-Stil, Screens und Bereiche (Spaces)"
+            "extensions": {
+              "title": "Ihre Erweiterungen",
+              "body": "Echte Chromium-Tabs mit Ihren Chrome-Erweiterungen."
             },
-            "rings": {
-              "title": "Benachrichtigungsringe",
-              "body": ": ein blauer Punkt in der Seitenleiste, wenn ein Agent Sie braucht"
+            "keepGoing": {
+              "title": "Weitermachen",
+              "body": "Der Agent antwortet weiter, während Sie browsen."
             }
           }
         },

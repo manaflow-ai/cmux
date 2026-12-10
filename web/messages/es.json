@@ -3561,33 +3561,33 @@
       "docsLink": "Leer la documentación",
       "showcases": {
         "split": {
-          "title": "Agentes, terminales y navegadores en una sola ventana",
-          "body": "Empieza cualquier cosa desde el composer de la pestaña nueva y divídela junto a lo que estás haciendo.",
+          "title": "Una ventana. Todos tus agentes.",
+          "body": "Pregunta, divide, ejecuta y navega sin salir de ella.",
           "label": "cmux: una pregunta a un chat de agente y luego una terminal y un navegador en divisiones",
           "points": {
-            "chats": {
-              "title": "Chats de agentes",
-              "body": ": Claude Code, Codex, OpenCode y Pi, cada uno con su propio modelo y esfuerzo"
+            "ask": {
+              "title": "Pregunta lo que sea",
+              "body": "Escribe en una pestaña nueva y un agente se encarga."
             },
-            "terminals": {
-              "title": "Terminales Ghostty",
-              "body": ": ejecuta cualquier agente de CLI tal cual, como codex --yolo"
+            "split": {
+              "title": "Divide",
+              "body": "⌘D abre un panel a la derecha, ⇧⌘D debajo."
             },
-            "browser": {
-              "title": "Pestañas de Chromium",
-              "body": ": con tus extensiones de Chrome, tu historial y tus sesiones"
+            "terminal": {
+              "title": "Cualquier CLI",
+              "body": "Codex, Claude Code o lo que quieras, en una terminal Ghostty."
             },
-            "splits": {
-              "title": "Divisiones",
-              "body": ": ⌘D divide a la derecha, ⇧⌘D divide hacia abajo"
+            "models": {
+              "title": "Elige el modelo",
+              "body": "Opus, Gemini o GPT, por cada chat."
             },
-            "columns": {
-              "title": "Columnas con desplazamiento",
-              "body": ": columnas al estilo Niri, pantallas y espacios"
+            "extensions": {
+              "title": "Tus extensiones",
+              "body": "Pestañas reales de Chromium con tus extensiones de Chrome."
             },
-            "rings": {
-              "title": "Anillos de notificación",
-              "body": ": un punto azul en la barra lateral cuando un agente te necesita"
+            "keepGoing": {
+              "title": "Sigue adelante",
+              "body": "El agente sigue respondiendo mientras navegas."
             }
           }
         },

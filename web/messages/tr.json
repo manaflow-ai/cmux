@@ -3560,33 +3560,33 @@
       "docsLink": "Belgeleri okuyun",
       "showcases": {
         "split": {
-          "title": "Ajanlar, terminaller ve tarayıcılar tek pencerede",
-          "body": "Her şeyi yeni sekmedeki yazma alanından başlatın, sonra üzerinde çalıştığınız şeyin yanına bölün.",
+          "title": "Tek pencere. Tüm ajanlar.",
+          "body": "Sorun, bölün, çalıştırın ve gezinin; pencereden çıkmadan.",
           "label": "cmux: bir ajan sohbetine soru sorup ardından bölmelerde terminal ve tarayıcı açmak",
           "points": {
-            "chats": {
-              "title": "Ajan sohbetleri",
-              "body": ": Claude Code, Codex, OpenCode ve Pi, her biri kendi modeli ve efor seviyesiyle"
+            "ask": {
+              "title": "Her şeyi sorun",
+              "body": "Yeni bir sekmeye yazın, gerisini bir ajan halletsin."
             },
-            "terminals": {
-              "title": "Ghostty terminalleri",
-              "body": ": codex --yolo gibi herhangi bir CLI ajanını olduğu gibi çalıştırın"
+            "split": {
+              "title": "Bölün",
+              "body": "⌘D sağda, ⇧⌘D altta bir bölme açar."
             },
-            "browser": {
-              "title": "Chromium sekmeleri",
-              "body": ": Chrome uzantılarınız, geçmişiniz ve oturumlarınızla"
+            "terminal": {
+              "title": "Her CLI",
+              "body": "Codex, Claude Code ya da başka herhangi biri, bir Ghostty terminalinde."
             },
-            "splits": {
-              "title": "Bölmeler",
-              "body": ": ⌘D sağa, ⇧⌘D aşağı böler"
+            "models": {
+              "title": "Modeli seçin",
+              "body": "Opus, Gemini ya da GPT; her sohbet için ayrı."
             },
-            "columns": {
-              "title": "Kayan sütunlar",
-              "body": ": Niri tarzı sütunlar, ekranlar ve alanlar (Spaces)"
+            "extensions": {
+              "title": "Uzantılarınız",
+              "body": "Chrome uzantılarınızla gerçek Chromium sekmeleri."
             },
-            "rings": {
-              "title": "Bildirim halkaları",
-              "body": ": bir ajan size ihtiyaç duyduğunda kenar çubuğunda mavi nokta"
+            "keepGoing": {
+              "title": "Devam edin",
+              "body": "Siz gezinirken ajan yanıtlamaya devam eder."
             }
           }
         },

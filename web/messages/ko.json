@@ -3559,33 +3559,33 @@
       "docsLink": "문서 보기",
       "showcases": {
         "split": {
-          "title": "에이전트, 터미널, 브라우저를 한 창에",
-          "body": "새 탭 컴포저에서 무엇이든 시작하고, 작업 중인 것 옆에 분할로 여세요.",
+          "title": "창 하나에, 모든 에이전트를.",
+          "body": "창을 떠나지 않고 묻고, 나누고, 실행하고, 둘러보세요.",
           "label": "cmux: 에이전트 채팅에 질문한 뒤 터미널과 브라우저를 분할로 열기",
           "points": {
-            "chats": {
-              "title": "에이전트 채팅",
-              "body": ": Claude Code, Codex, OpenCode, Pi, 각각 고유한 모델과 추론 수준으로"
+            "ask": {
+              "title": "무엇이든 묻기",
+              "body": "새 탭에 입력하면 에이전트가 이어받습니다."
             },
-            "terminals": {
-              "title": "Ghostty 터미널",
-              "body": ": codex --yolo 같은 CLI 에이전트를 그대로 실행"
+            "split": {
+              "title": "분할하기",
+              "body": "⌘D는 오른쪽에, ⇧⌘D는 아래에 패널을 엽니다."
             },
-            "browser": {
-              "title": "Chromium 탭",
-              "body": ": Chrome 확장 프로그램, 기록, 로그인까지 그대로"
+            "terminal": {
+              "title": "어떤 CLI든 실행",
+              "body": "Codex, Claude Code 등 무엇이든 Ghostty 터미널에서 실행됩니다."
             },
-            "splits": {
-              "title": "분할",
-              "body": ": ⌘D는 오른쪽으로, ⇧⌘D는 아래로 분할"
+            "models": {
+              "title": "모델 고르기",
+              "body": "Opus, Gemini, GPT를 채팅마다 고르세요."
             },
-            "columns": {
-              "title": "스크롤되는 열",
-              "body": ": Niri 스타일의 열, 스크린, 스페이스"
+            "extensions": {
+              "title": "확장 프로그램 그대로",
+              "body": "Chrome 확장 프로그램이 들어간 진짜 Chromium 탭."
             },
-            "rings": {
-              "title": "알림 링",
-              "body": ": 에이전트가 기다리면 사이드바에 파란 점"
+            "keepGoing": {
+              "title": "멈추지 않기",
+              "body": "둘러보는 동안에도 에이전트는 계속 답합니다."
             }
           }
         },
