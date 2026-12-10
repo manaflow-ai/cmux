@@ -50,6 +50,9 @@ import sys
 SKIP_DIRS = {".git", "target", ".zig-cache", "zig-cache", "zig-out", "node_modules", ".build", "DerivedData", "testbox-benchmark"}
 MANIFEST_VERSION = "cmux-testbox-source-mtimes-v2"
 CPU_RECORD = ".cmux-testbox-cpu"
+# Old restores rewrote the CPU stamp without checking grouped targets. Salt
+# the fingerprint so their stamps force one complete native-output check.
+CPU_RECORD_POLICY = "grouped-targets-v2"
 # Packages whose build script compiles for the host CPU (zig native target).
 NATIVE_CPU_PACKAGES = ("ghostty-vt-sys",)
 # The build script input that makes their output portable, and its value.
@@ -75,7 +78,7 @@ def cpu_fingerprint() -> str:
         return ""
     if not flags:
         return ""
-    return hashlib.sha256(f"{model}\n{flags}".encode()).hexdigest()
+    return hashlib.sha256(f"{CPU_RECORD_POLICY}\n{model}\n{flags}".encode()).hexdigest()
 
 
 def native_output_dirs(target: str):
