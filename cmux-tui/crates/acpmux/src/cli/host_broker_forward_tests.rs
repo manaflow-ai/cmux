@@ -455,11 +455,11 @@ async fn an_ssh_socket_owner_carries_the_call_first_and_the_carrier_takes_over_w
     // Leo: "if ssh is up then ok they can communicate". The home broker's `ssh -R` socket is the
     // first owner; the carrier's machine owner is behind it, in the same forward.
     let dir = tempfile::tempdir().unwrap();
-    let sock = daemon(dir.path(), vec![("datapacket-1", Broker::Good)]);
+    let sock = daemon(dir.path(), vec![("broker-a", Broker::Good)]);
     let ssh = dir.path().join("ssh.sock");
     direct_broker(&ssh);
     let owners = ssh.to_str().unwrap().to_owned();
-    let owners = Arc::new(Owners::new(&[owners, "datapacket-1".to_owned()], None));
+    let owners = Arc::new(Owners::new(&[owners, "broker-a".to_owned()], None));
     assert!(check(ssh.to_str().unwrap(), &sock).await.is_ok(), "the ping runs over the socket");
     assert_eq!(one_call(&owners, &sock, dir.path(), "a.sock").await, "direct:{\"op\":\"call\",\"tool\":\"get\"}\n");
 
@@ -467,7 +467,7 @@ async fn an_ssh_socket_owner_carries_the_call_first_and_the_carrier_takes_over_w
     std::fs::remove_file(&ssh).unwrap();
     assert_eq!(
         one_call(&owners, &sock, dir.path(), "b.sock").await,
-        "datapacket-1:{\"op\":\"call\",\"tool\":\"get\"}\n"
+        "broker-a:{\"op\":\"call\",\"tool\":\"get\"}\n"
     );
     let down = owners.records().into_iter().find(|r| r.owner.ends_with("ssh.sock")).unwrap();
     assert_eq!(down.healthy, Some(false));
@@ -475,7 +475,7 @@ async fn an_ssh_socket_owner_carries_the_call_first_and_the_carrier_takes_over_w
 
 #[test]
 fn only_an_absolute_path_is_a_direct_owner() {
-    assert!(direct_owner("/Users/cmux/.cache/lane-gh/ssh.sock").is_some());
-    assert!(direct_owner("datapacket-1").is_none());
-    assert!(direct_owner("ovh-1").is_none());
+    assert!(direct_owner("/tmp/lane-gh/ssh.sock").is_some());
+    assert!(direct_owner("broker-a").is_none());
+    assert!(direct_owner("broker-b").is_none());
 }

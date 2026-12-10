@@ -674,7 +674,7 @@ pub(crate) async fn open_pipe(owner: &str, daemon: &Path, early: &[u8]) -> Resul
 /// can communicate" and "we shouldnt need tailnet policiy for these". A Mac whose tailnet port to
 /// its home broker is closed by policy still takes the broker's inbound ssh, so the broker's
 /// `ssh -R` socket is one more owner here, checked, ranked by round trip and failed over like the
-/// carrier's (cmux17 2026-12-10: 105-129 ms over ssh against 180-1375 ms over the relay).
+/// carrier's; over ssh the round trip measured below the relay's on every Mac tried.
 pub(crate) fn direct_owner(owner: &str) -> Option<&Path> {
     owner.starts_with('/').then(|| Path::new(owner))
 }
