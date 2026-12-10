@@ -101,7 +101,9 @@ final class ChiefContactCardMorphUITests: XCTestCase {
         let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.22, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.3)
         pause(1.2)
-        let stillCard = card.exists && card.isHittable
+        // The card's own title on screen (the list element itself runs past the screen's edges).
+        let title = app.staticTexts["chief.settings.title"].firstMatch
+        let stillCard = title.exists && app.windows.firstMatch.frame.contains(CGPoint(x: title.frame.midX, y: title.frame.midY))
         let cancelBack = app.navigationBars.firstMatch.buttons.element(boundBy: 0)
         let cancelTeams = app.buttons["chief.teams"].exists && app.buttons["chief.teams"].isHittable
         let cancelReading = "card=\(stillCard) back=\(cancelBack.exists ? cancelBack.label : "none") teams=\(cancelTeams)"
