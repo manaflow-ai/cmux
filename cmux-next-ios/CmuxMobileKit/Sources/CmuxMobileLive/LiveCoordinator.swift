@@ -114,7 +114,7 @@ public final class LiveCoordinator {
             case .paired: self = .allowed
             case .denied: self = .refused
             case .failed(let reason): self = .failed(reason, canRetry: reason != LinkPairing.identityChanged)
-            case .idle: return nil
+            case .idle, .held: return nil
             }
         }
 

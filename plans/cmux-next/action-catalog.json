@@ -46914,10 +46914,10 @@
           {
             "context" : "browserPage",
             "folder" : null,
-            "group" : "navigate",
+            "group" : "inspect",
             "label" : null,
             "parent" : null,
-            "rank" : 3,
+            "rank" : 200,
             "style" : "item"
           }
         ],
@@ -47716,17 +47716,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : null,
-            "group" : "inspect",
-            "label" : null,
-            "parent" : null,
-            "rank" : 201,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -47971,10 +47963,10 @@
           {
             "context" : "browserPage",
             "folder" : null,
-            "group" : "view",
+            "group" : "inspect",
             "label" : null,
             "parent" : null,
-            "rank" : 0,
+            "rank" : 210,
             "style" : "item"
           }
         ],
@@ -48054,10 +48046,10 @@
           {
             "context" : "browserPage",
             "folder" : null,
-            "group" : "view",
+            "group" : "inspect",
             "label" : null,
             "parent" : null,
-            "rank" : 1,
+            "rank" : 211,
             "style" : "item"
           }
         ],
@@ -49432,10 +49424,10 @@
           {
             "context" : "browserPage",
             "folder" : null,
-            "group" : "inspect",
+            "group" : "view",
             "label" : null,
             "parent" : null,
-            "rank" : 99,
+            "rank" : 1,
             "style" : "item"
           }
         ],
@@ -56689,17 +56681,9 @@
         "cli" : {
           "exempt" : "clipboard"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : null,
-            "group" : "navigate",
-            "label" : null,
-            "parent" : null,
-            "rank" : 4,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -56769,17 +56753,9 @@
         "cli" : {
           "exempt" : "guiOnly"
         },
-        "contextMenuExemption" : null,
+        "contextMenuExemption" : "pointerMenuTrim",
         "contextMenus" : [
-          {
-            "context" : "browserPage",
-            "folder" : null,
-            "group" : "navigate",
-            "label" : null,
-            "parent" : null,
-            "rank" : 5,
-            "style" : "item"
-          }
+
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -108508,7 +108484,13 @@
         "palette_tier" : "standard"
       },
       "defaultChord" : null,
-      "defaultShortcut" : null,
+      "defaultShortcut" : {
+        "key" : "b",
+        "modifiers" : [
+          "opt",
+          "cmd"
+        ]
+      },
       "description" : null,
       "focuses" : false,
       "group" : "LayoutActionCatalog",
@@ -108525,9 +108507,13 @@
         "right",
         "show",
         "hide",
-        "frame"
+        "frame",
+        "sidebar",
+        "right sidebar",
+        "dock.json",
+        "controls"
       ],
-      "mainMenu" : null,
+      "mainMenu" : "view",
       "opensWorkspaceContent" : false,
       "paletteTarget" : null,
       "paletteTargetSource" : null,
@@ -108547,7 +108533,9 @@
         "palette" : "offered"
       },
       "surfaces" : [
-        "palette"
+        "palette",
+        "keyboard",
+        "menu"
       ],
       "symbol" : "sidebar.right",
       "targets" : [
@@ -113583,10 +113571,10 @@
           {
             "context" : "browserPage",
             "folder" : null,
-            "group" : "inspect",
+            "group" : "view",
             "label" : null,
             "parent" : null,
-            "rank" : 100,
+            "rank" : 0,
             "style" : "item"
           },
           {
@@ -115399,9 +115387,11 @@
       "isGlobalHotKey" : false,
       "isPersonOnly" : false,
       "keywords" : [
+        "chief",
         "home",
         "sidebar",
         "section",
+        "add",
         "pin",
         "show"
       ],
@@ -115417,9 +115407,17 @@
       "startsTerminal" : false,
       "surfacePlan" : {
         "cli" : "offered",
-        "contextMenuExemption" : "pointerMenuTrim",
+        "contextMenuExemption" : null,
         "contextMenus" : [
-
+          {
+            "context" : "sidebarBackground",
+            "folder" : null,
+            "group" : "view",
+            "label" : null,
+            "parent" : null,
+            "rank" : 99,
+            "style" : "item"
+          }
         ],
         "mcpExemption" : null,
         "palette" : "offered"
@@ -115433,7 +115431,7 @@
       "targets" : [
 
       ],
-      "title" : "Add Chief to Sidebar",
+      "title" : "Show Chief",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
@@ -115467,9 +115465,11 @@
       "isGlobalHotKey" : false,
       "isPersonOnly" : false,
       "keywords" : [
+        "chief",
         "home",
         "sidebar",
         "section",
+        "remove",
         "unpin",
         "hide"
       ],
@@ -115500,7 +115500,7 @@
       "targets" : [
 
       ],
-      "title" : "Remove Chief from Sidebar",
+      "title" : "Hide Chief",
       "waitsForKeyedCreate" : false,
       "waitsForPerson" : false,
       "waitsForResult" : false
@@ -129359,7 +129359,7 @@
       "group" : "inspect",
       "id" : "tools",
       "symbol" : "wrench.and.screwdriver",
-      "title" : "Tools"
+      "title" : "Developer Tools"
     },
     {
       "group" : "close",
