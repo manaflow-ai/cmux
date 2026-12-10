@@ -320,7 +320,7 @@ export function watchDockMotion(
     // the growth draws them where the room-first render did (chat-render-pipeline.md stage 7: a key
     // renders nothing in the transcript; R6: the move on `translate`, one clock). The render was
     // about 23 ms of the key's frame at a 4x throttle (composer-shift-enter-load.test.ts).
-    const start = deferred?.from ?? target.getBoundingClientRect().height;
+    const start = deferred?.from ?? detail.from;
     const whole = detail.to - start;
     // A retarget of a growth whose room is still to take rides on from where the rows are drawn.
     if (typeof rows.animate === "function" && (!rise || deferred) && riseFirst(whole)) {

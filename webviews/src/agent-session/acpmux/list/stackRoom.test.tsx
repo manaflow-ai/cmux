@@ -361,7 +361,7 @@ function fieldGrows(field: HTMLElement, to: number) {
   field.dispatchEvent(
     new dom.window.CustomEvent(FIELD_GROWTH_EVENT, {
       bubbles: true,
-      detail: { to, easing: "ease-out", duration: 60, animation: motion },
+      detail: { from: Number(field.dataset.height), to, easing: "ease-out", duration: 60, animation: motion },
     }),
   );
 }
@@ -1014,6 +1014,9 @@ for (const list of ["shipped", "anchored"] as const) {
           await Promise.resolve();
           expect(reads).toBe(0);
           expect(plays.list).toEqual([]);
+          // The field's animation advances before the deferred callback. Its original start still
+          // defines the rows' whole motion; the shared startTime advances both curves together.
+          chat.stack.draw(100);
           await nextFrame();
         });
         expect(plays.list.map((play) => [play.from, play.to])).toEqual([["0 0px", "0 -44px"]]);

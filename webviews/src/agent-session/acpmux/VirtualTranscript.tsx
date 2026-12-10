@@ -2147,7 +2147,7 @@ function TranscriptView({
       if (!rows || growth?.field !== target) return;
       const tx = transactionOn(rows) ? threadTransaction(rows) : undefined;
       // No render in the key's frame: the rows ride the field up on `translate`, and the room waits for it to land (`deferred` above). A retarget of a growth whose room is still to take rides on from where the rows are drawn.
-      const start = deferred?.from ?? target.getBoundingClientRect().height;
+      const start = deferred?.from ?? detail.from;
       const whole = detail.to - start;
       if (!detail.outside && !tx?.active() && stackMoves.size === 0 && (!rowsMove || deferred) && riseFirst(whole)) {
         const top = rows.getBoundingClientRect().top;
