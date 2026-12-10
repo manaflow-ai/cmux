@@ -373,21 +373,6 @@ pub fn left_behind() -> Vec<Owned> {
         .collect()
 }
 
-/// Whether the daemon's refusal says it has no such session: `session_name::not_found`, a
-/// not-found whose message starts "no session matches", read from the refusal itself, never a
-/// word inside the quoted name. That session reads `gone`, as the socket census reads one its
-/// hub does not hold. Any other failure (a timeout, a daemon gone) leaves the status unknown.
-pub(crate) fn is_no_session(e: &crate::rpc::RpcError) -> bool {
-    e.code == crate::rpc::RpcError::not_found("").code
-        && e.message.starts_with("no session matches ")
-}
-
-/// Whether a request to the daemon failed with its no-such-session refusal ([`is_no_session`]):
-/// the one test every CLI path that reads a session `gone` uses (`ps`, `gc`).
-pub(crate) fn refused_as_no_session(e: &anyhow::Error) -> bool {
-    e.downcast_ref::<crate::client::DaemonError>().is_some_and(|d| is_no_session(&d.0))
-}
-
 /// Session name, status and the next step for a verdict, from the daemon when it answers.
 pub(crate) async fn session_status(client: Option<&Client>, id: &str) -> Option<String> {
     let client = client?;
@@ -599,6 +584,21 @@ pub(crate) fn log_kill(entry: &Value) {
     {
         let _ = writeln!(f, "{entry}");
     }
+}
+
+/// Whether the daemon's refusal says it has no such session: `session_name::not_found`, a
+/// not-found whose message starts "no session matches", read from the refusal itself, never a
+/// word inside the quoted name. That session reads `gone`, as the socket census reads one its
+/// hub does not hold. Any other failure (a timeout, a daemon gone) leaves the status unknown.
+pub(crate) fn is_no_session(e: &crate::rpc::RpcError) -> bool {
+    e.code == crate::rpc::RpcError::not_found("").code
+        && e.message.starts_with("no session matches ")
+}
+
+/// Whether a request to the daemon failed with its no-such-session refusal ([`is_no_session`]):
+/// the one test every CLI path that reads a session `gone` uses (`ps`, `gc`).
+pub(crate) fn refused_as_no_session(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<crate::client::DaemonError>().is_some_and(|d| is_no_session(&d.0))
 }
 
 #[cfg(all(test, acpmux_tests_cli))]

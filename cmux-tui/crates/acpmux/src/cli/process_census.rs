@@ -180,11 +180,10 @@ async fn session_info(client: Option<&Client>, id: &str) -> SessionInfo {
     }
 }
 
-// The no-such-session test lives in process_owner.rs, which Windows builds too (`acpmux ps` and `gc`
-// share it); the census reads it from there.
-#[cfg(test)]
-use crate::process_owner::is_no_session;
-use crate::process_owner::refused_as_no_session;
+// On every platform (process_owner, which Windows builds too, reads them); kept here by name.
+pub(crate) use crate::process_owner::refused_as_no_session;
+#[cfg(all(test, acpmux_tests_cli))] // only the census tests (mod tests below) name it here
+pub(crate) use crate::process_owner::is_no_session;
 
 /// The most of one argument a trimmed census row keeps, and the most arguments it keeps.
 const ARG_KEEP_BYTES: usize = 256;
