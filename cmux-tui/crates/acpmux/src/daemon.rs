@@ -250,7 +250,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     let gauges = crate::gauges::global();
     // Memory stall as PSI from reclaim counters, warm by the time `machine load` asks (RFD 0182 B1).
     crate::host_pressure::mem_stall::start_global();
-    crate::cli::cloud_join::retain_own_machine_consent_requirement()?;
+    crate::cloud_join::retain_own_machine_consent_requirement()?;
     // The CLI restores default SIGPIPE so `acpmux ls | head` ends quietly. A
     // daemon must not die when its launcher or a client goes away mid-write:
     // a closed pipe is an ordinary write error here.
@@ -771,11 +771,11 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // is marked cloned and this box gets its own node key, before the WireGuard transport and
     // the mesh relay read either.
     // Off the async workers: it may wait a bounded while for the join lock.
-    let settled = tokio::task::spawn_blocking(crate::cli::cloud_join::settle_clone_at_start)
+    let settled = tokio::task::spawn_blocking(crate::cloud_join::settle_clone_at_start)
         .await
         .unwrap_or_else(|e| Err(anyhow!("clone check task: {e}")));
     let clone_unsettled = match settled {
-        Ok(crate::cli::cloud_join::CloneCheck::Cloned) => {
+        Ok(crate::cloud_join::CloneCheck::Cloned) => {
             tracing::warn!(
                 "machine credential was copied from another machine: not used here; this machine has a new node key. Paste a new join line to join it."
             );
@@ -786,7 +786,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
             // The copied node key could not be replaced: keep this box off WireGuard for this
             // run rather than answer with the original's identity.
             // Includes a node key recorded as copied (a leave removed the record).
-            let copied = crate::cli::cloud_join::copied_from_another_box();
+            let copied = crate::cloud_join::copied_from_another_box();
             tracing::warn!(copied, "machine clone check failed: {e:#}");
             copied
         }
@@ -908,7 +908,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     hung_holder::step("joined machines");
     // A machine joined before the hub recorded capabilities states them with its own credential,
     // in the background (`cli/cloud_join/self_capabilities.rs`); the start never waits for it.
-    crate::cli::cloud_join::state_capabilities_at_start(&hub.scope);
+    crate::cloud_join::state_capabilities_at_start(&hub.scope);
     // A joined Mac's daemon serves screen shares with no app running (`share_host/`).
     #[cfg(target_os = "macos")]
     crate::share_host::start(&hub.scope);
@@ -1108,7 +1108,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // A fleet host takes a new channel build within a minute (`cli/host_update_watch.rs`), only
     // from the daemon `acpmux.service` runs: one in another home (a test's, a second daemon's) leaves it.
     if home() == crate::config::default_home() {
-        hub.scope.spawn_until_cancelled("channel watch", crate::cli::hosts::watch_channel());
+        hub.scope.spawn_until_cancelled("channel watch", crate::hosts::watch_channel());
     }
     let ws_shutdown = hub.ws_shutdown.clone();
     // Opt-in (`CMUX_TAILNET_CARRIER`): peers of this person's tailnet may also reach the same
