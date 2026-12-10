@@ -6,6 +6,8 @@ full tree's key; no full-key lookup can be served a tree without the Linux binar
 from __future__ import annotations
 
 import hashlib
+import tempfile
+import unittest
 import importlib.util
 import json
 import re
@@ -164,3 +166,38 @@ def test_the_manifest_verifier_leaves_out_linux_only_for_a_darwin_only_variant()
 def test_publish_tree_checks_the_variant_key_not_the_full_key() -> None:
     assert "cmux_tui_tree_key.py --version" in WORKFLOW and "--variant darwin-only} HEAD)\" == \"$KEY\"" in WORKFLOW
     assert 'pin-cmux-tui.sh key --version "$version")" == "$KEY"' not in WORKFLOW
+
+
+class DarwinOnlyVariantTests(unittest.TestCase):
+    def test_a_darwin_only_key_is_never_a_full_key(self) -> None:
+        test_a_darwin_only_key_is_never_a_full_key()
+
+    def test_an_unknown_variant_is_refused(self) -> None:
+        test_an_unknown_variant_is_refused()
+
+    def test_the_workflow_keys_a_branch_dispatch_by_variant_and_skips_the_linux_legs(self) -> None:
+        test_the_workflow_keys_a_branch_dispatch_by_variant_and_skips_the_linux_legs()
+
+    def test_publish_requires_only_the_darwin_artifacts_for_the_variant(self) -> None:
+        test_publish_requires_only_the_darwin_artifacts_for_the_variant()
+
+    def test_a_darwin_only_tree_publishes_without_linux_and_says_so(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            test_a_darwin_only_tree_publishes_without_linux_and_says_so(Path(d))
+
+    def test_a_full_tree_still_requires_every_companion_and_carries_no_variant(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            test_a_full_tree_still_requires_every_companion_and_carries_no_variant(Path(d))
+
+    def test_the_darwin_companion_list_has_no_linux_name(self) -> None:
+        test_the_darwin_companion_list_has_no_linux_name()
+
+    def test_the_manifest_verifier_leaves_out_linux_only_for_a_darwin_only_variant(self) -> None:
+        test_the_manifest_verifier_leaves_out_linux_only_for_a_darwin_only_variant()
+
+    def test_publish_tree_checks_the_variant_key_not_the_full_key(self) -> None:
+        test_publish_tree_checks_the_variant_key_not_the_full_key()
+
+
+if __name__ == "__main__":
+    unittest.main()
