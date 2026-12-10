@@ -731,6 +731,21 @@ pub(crate) fn host_overloaded() -> bool {
     false
 }
 
+/// This host's 1-minute load average per core (`getloadavg`, one sysctl); None when unreadable.
+#[cfg(unix)]
+pub(crate) fn host_load_per_core() -> Option<f64> {
+    let mut load = [0f64; 1];
+    // SAFETY: `load` holds the one sample asked for.
+    let got = unsafe { libc::getloadavg(load.as_mut_ptr(), 1) } == 1;
+    got.then(|| load[0] / host_cores() as f64)
+}
+
+/// This host's 1-minute load average per core; None off unix.
+#[cfg(not(unix))]
+pub(crate) fn host_load_per_core() -> Option<f64> {
+    None
+}
+
 /// This host's cores, read once: `available_parallelism` walks the cgroup's `cpu.max` files up
 /// to the root on Linux (a file open per level), too dear for a check a timer runs.
 #[cfg(unix)]
