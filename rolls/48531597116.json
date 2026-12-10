@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48531597116",
+  "recorded_at": "2026-12-10T11:16:22Z",
+  "reason": "cmux-tui 37c97f1a0b22 changes the image's cmux-tui (pinned d87b5e170237)",
+  "dry_run": false,
+  "cmux_tui": "37c97f1a0b22042559bd9419a61d4f5212e91076",
+  "fixes": [
+    {
+      "sha": "55690bebc8cfba28655cba31f63bff47536f2f1f",
+      "mergedAt": "2026-12-10T01:36:02-08:00",
+      "subject": "acpmux: an Antigravity chat's Stop and Send now stop only the main agent, not its subagents (#79326)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T11:16:22Z",
+    "snapshot_id": "sh-9646c0842a0342ee9eebe977badd0322",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48531597116): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "72c29672b8bf1aa206026047f8296ae943171e88",
+    "image": "cloud-native-auto-37c97f1a-48531597116-1",
+    "revision": "ci-48531597116-1",
+    "at": "2026-12-10T11:16:22Z"
+  },
+  "rolled_back": false
+}
