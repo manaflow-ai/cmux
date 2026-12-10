@@ -203,9 +203,82 @@ async fn a_chat_brought_back_is_not_archived_again_by_the_pass_until_the_hold_en
     // The hold over, the pass takes it as before.
     let past = now_ms() - REARCHIVE_HOLD_MS - 1;
     hub.cold_recent.lock().unwrap().at.insert("old".into(), past);
+    // The disk's copy of the hold (`log_back_lately`): the log came back now, so still held.
+    assert_eq!(hub.cold_pass_after(after), 0);
+    age_log(&root.0, "old", past);
     assert_eq!(hub.cold_pass_after(after), 1);
     assert!(hub.store.is_cold("old"));
     hub.shutdown_all().await;
+}
+
+/// Sets the write time of every file of chat `id`'s log under `root` to `at` (ms).
+fn age_log(root: &Path, id: &str, at: u64) {
+    fn walk(dir: &Path, id: &str, at: std::time::SystemTime, in_log: bool) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let ty = entry.file_type().unwrap();
+            if ty.is_dir() {
+                let parent_is_chat = dir.file_name().is_some_and(|n| n == id);
+                walk(&path, id, at, in_log || (parent_is_chat && name == "events"));
+            } else if ty.is_file() && in_log {
+                let file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
+                file.set_modified(at).unwrap();
+            }
+        }
+    }
+    let at = std::time::UNIX_EPOCH + std::time::Duration::from_millis(at);
+    walk(root, id, at, false);
+}
+
+#[tokio::test]
+async fn a_chat_brought_back_stays_out_of_the_pass_after_a_restart() {
+    // A developer Mac, 2026-12-08..10: `Recent` lived in memory, so each of 45 daemon starts
+    // archived again the chats reads had brought back (about 17k archives, 70% of them in the
+    // 10 minutes after a start). The log's write time keeps the hold across a restart.
+    let root = Root(std::env::temp_dir().join(format!("acpmux-cold-hub-{}", uuid::Uuid::now_v7())));
+    let mut cfg = Config::default();
+    cfg.store.mode = StoreMode::Local;
+    let day = 86_400_000;
+    {
+        let store = crate::store::open(&cfg.store, &root.0).unwrap();
+        chat(&*store, "old", now_ms() - 40 * day, 2);
+        store.flush().unwrap();
+    }
+    let after = std::time::Duration::from_millis(30 * day);
+    {
+        let (_, hub) = open(&root.0);
+        assert_eq!(hub.cold_pass_after(after), 1);
+        let session = hub.resolve("old").unwrap();
+        assert_eq!(hub.history(&session, 10).len(), 2);
+        assert!(!hub.store.is_cold("old"));
+        hub.settle_rehydrated();
+        hub.shutdown_all().await;
+    }
+    // A new daemon: nothing in its `Recent`, the log came back minutes ago.
+    let (_, hub) = open(&root.0);
+    assert!(hub.cold_recent.lock().unwrap().len() == 0);
+    assert_eq!(hub.cold_pass_after(after), 0);
+    assert!(!hub.store.is_cold("old"));
+    // Past the hold, the pass takes it as before.
+    age_log(&root.0, "old", now_ms() - REARCHIVE_HOLD_MS - 1);
+    assert_eq!(hub.cold_pass_after(after), 1);
+    assert!(hub.store.is_cold("old"));
+    hub.shutdown_all().await;
+}
+
+#[test]
+fn log_back_lately_holds_a_log_written_since_its_last_change() {
+    let now = 10 * REARCHIVE_HOLD_MS;
+    // Rehydrated (or compacted) a minute ago, unchanged for days: held.
+    assert!(log_back_lately(Some(now - 60_000), now - 3 * REARCHIVE_HOLD_MS, now));
+    // Written past the hold: not held.
+    assert!(!log_back_lately(Some(now - REARCHIVE_HOLD_MS), 0, now));
+    // A record moved `updated_at` with the write: a change, not a read; the cutoff decides.
+    assert!(!log_back_lately(Some(now - 60_000), now - 60_000, now));
+    // A cold chat has no log to read a time from.
+    assert!(!log_back_lately(None, 0, now));
 }
 
 #[test]
