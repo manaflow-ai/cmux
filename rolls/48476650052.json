@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48476650052",
+  "recorded_at": "2026-12-10T05:53:08Z",
+  "reason": "cmux-tui 683c3dfdd12c changes the image's cmux-tui (pinned 5623e96fa763)",
+  "dry_run": false,
+  "cmux_tui": "683c3dfdd12cc626660bf92ab8de4206e1a591b9",
+  "fixes": [
+    {
+      "sha": "a6a206905e31b595354eccc5c387e33a0fc74dea",
+      "mergedAt": "2026-12-10T04:21:43Z",
+      "subject": "perf(daemon): a finished subagent keeps no message ids in the saved usage tracker (#78984)"
+    },
+    {
+      "sha": "4d6acb3a640be6b6bc1229f49d0cdf0b443db016",
+      "mergedAt": "2026-12-09T20:08:02-08:00",
+      "subject": "CmuxNextDaemon: generate move-tab-to-workspace and machine-listening-tcp from the SDK schema (#78618)"
+    },
+    {
+      "sha": "5d8f80ceffd8de41867231452a95646971b6d479",
+      "mergedAt": "2026-12-10T03:54:28Z",
+      "subject": "acpmux: quiet bg finish notice when the command records its own exit or wrote to a file (#77816)"
+    },
+    {
+      "sha": "e06ece5b628de36e75eeb106f2391a18c2d2905e",
+      "mergedAt": "2026-12-10T03:45:36Z",
+      "subject": "acpmux move: end the arrival wait at once for an idle peer link (#78532)"
+    },
+    {
+      "sha": "e57a283a1dec71cc9b92e3ae16e9e7493545992d",
+      "mergedAt": "2026-12-10T03:41:03Z",
+      "subject": "acpmux: a turn acpmux ends on its own names its cause in the next prompt, never \"user\" (#72179)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T05:53:08Z",
+    "snapshot_id": "sh-da4d7151364f4c8a97fd311d824be95e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48476650052): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "c0b55b47266b9d91f20bb9ed4da71bfd8abe009e",
+    "image": "cloud-native-auto-683c3dfd-48476650052-1",
+    "revision": "ci-48476650052-1",
+    "at": "2026-12-10T05:53:08Z"
+  },
+  "rolled_back": false
+}
