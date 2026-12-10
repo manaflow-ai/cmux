@@ -172,6 +172,7 @@ on:
       - "samples/apps/hello-python/**"
       - "samples/apps/standup/**"
       - "scripts/ci/cargo-test-selected.sh"
+      - "scripts/ci/apt-retry.sh"
       - "scripts/ci/cargo-test-wine.sh"
       - "scripts/ci/cloud_capture_provision.py"
       - "scripts/ci/pinned-shell.sh"
