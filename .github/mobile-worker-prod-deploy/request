@@ -1,3 +1,4 @@
 2026-11-25: device hub closes a Mac socket silent past 90 s, so phones see a cut-off Mac as offline (#55281; cmux#52200)
 2026-11-26: device hub keeps its reap alarm for a Mac socket that never pinged, so that Mac too shows offline on iPhone (#55562; cmux#52200)
 2026-12-08: mobile Worker 0.21.0 to production: iPhone telemetry (POST /v1/diagnostics/telemetry to Axiom) plus the device hub, relay, standby and chunk-cache changes since 0.17.0; 0005_mobile_model_kind applied to production first (PlanetScale deploy request #8)
+2026-12-09: mobile Worker: the telemetry catalog takes the link-quality keys of latency_window (probe, repair, held upload, peak rate and drop counters; cmux#76301), so a shipped iPhone's records with them are accepted, not refused; no migration, API version unchanged (Aziz, 2026-12-09)

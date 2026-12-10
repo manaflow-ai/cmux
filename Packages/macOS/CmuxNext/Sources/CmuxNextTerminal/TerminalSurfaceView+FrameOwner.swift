@@ -1,5 +1,6 @@
 import AppKit
 import CmuxNextDesign
+import CmuxNextTerminalGeometry
 import GhosttyNextKit
 
 /// A terminal's size request while its window's commit owns its frame (``TerminalSurfaceView/place(_:anchor:)``).
@@ -40,10 +41,19 @@ struct TerminalFrameOwnership {
     var resizeGeneration: UInt64 = 0
     /// What waits for the frame drawn at the size a reveal gave it (``TerminalSurfaceView/whenRedrawn(_:)``).
     var revealWaiters: [() -> Void] = []
+    /// The grid that last went to the program from this view (``TerminalSurfaceView/gridGoes(_:)``).
+    var sentGrid: TerminalGridSize?
+    /// A zoom moves this terminal's pane, its grid went to a program that cleared its primary screen at the grid
+    /// before, and no full-screen program draws: the terminal keeps its last picture for the program's repaint
+    /// (``TerminalFramePresenter/keepsForRepaint(_:of:age:)``). Cleared at the zoom's end.
+    var keepsForRepaint = false
     #if DEBUG || CMUX_BENCH_HOOKS
     /// Tests: what ``TerminalSurfaceView/aheadIsDrawn`` answers (false: a renderer that never draws the frame of the
     /// size drawn ahead); nil: what Ghostty says.
     var aheadDrawnForTests: Bool?
+    /// Tests: what ``TerminalSurfaceView/showsNoFrame`` answers (true: a new terminal before its first frame); nil: what
+    /// Ghostty says.
+    var showsNoFrameForTests: Bool?
     /// `debug.motion`'s trace: sizes that showed before their PTY had the grid (``TerminalGridAheadTrace``).
     var gridTrace = TerminalGridAheadTrace()
     #endif
@@ -76,7 +86,8 @@ extension TerminalSurfaceView {
         // A new wanted size is a key press's when its host drew it ahead for it (the host's mark goes after this).
         if frameOwnership.wanted?.size != frame.size { frameOwnership.keyResize = keyPressPlacement }
         frameOwnership.wanted = frame
-        frameOwnership.anchor = anchor
+        // A picture kept for a program's repaint stays on the top edge (``keepAtTopForRepaint()``).
+        frameOwnership.anchor = frameOwnership.keepsForRepaint ? .top : anchor
         guard frameOwnership.inFlight == nil else { return keepOrigin() }
         guard frame.size != bounds.size else {
             if self.frame != frame { self.frame = frame }
@@ -142,11 +153,26 @@ extension TerminalSurfaceView {
 
     private var keyPressPlacement: Bool { (superview as? TerminalHostView)?.aheadOfKeyResize == true }
 
-    /// Sends `pendingAhead` to Ghostty after this turn's pass unless a size is still in flight.
-    func applyAhead() { // perf-hot: 1ms motion-frame (each frame of a key resize, after the pass)
+    /// Nothing of this terminal shows yet: a new terminal before its first frame. Ghostty shows that frame itself, in its
+    /// layer's next display pass, at the size it has then, whatever the view's bounds are; only a terminal that shows a
+    /// frame keeps a frame of another size for its window's commit. So a size given ahead of the bounds now would be the
+    /// first frame's size: the new terminal's first picture, drawn for the next layout, in the bounds of this one (a
+    /// second split that came before the first split's new terminal had shown: its first picture had the height after
+    /// the second split in the pane of the first, until the second split showed).
+    var showsNoFrame: Bool {
+        #if DEBUG || CMUX_BENCH_HOOKS
+        if let unshown = frameOwnership.showsNoFrameForTests { return unshown }
+        #endif
+        return hostFrame(present: false) == GHOSTTY_HOST_FRAME_NONE
+    }
+
+    /// Sends `pendingAhead` to Ghostty after this turn's pass unless a size is still in flight. `unshown`: nothing of
+    /// this terminal shows yet (``showsNoFrame``, read by the caller): no size goes ahead of its bounds, and its
+    /// first frame fits them. The size is dropped; the terminal's next placement asks its own.
+    func applyAhead(unshown: Bool) { // perf-hot: 1ms motion-frame (each frame of a key resize, after the pass)
         guard let size = frameOwnership.pendingAhead else { return }
         frameOwnership.pendingAhead = nil
-        guard surface != nil, isShown, frameOwnership.inFlight == nil, size != bounds.size,
+        guard !unshown, surface != nil, isShown, frameOwnership.inFlight == nil, size != bounds.size,
               size != frameOwnership.wanted?.size else { return }
         let pixels = convertToBacking(size)
         guard pixels.width >= 1, pixels.height >= 1 else { return }
@@ -156,9 +182,9 @@ extension TerminalSurfaceView {
     }
 
     /// A frame just landed short of the wanted size and its spring gave it the next refresh's size this turn: that size
-    /// goes to Ghostty after the pass (``applyAhead()``), and no request for the size wanted now goes before it. A request
-    /// now is drawn for a refresh whose layout already wants the next size, so the spring stayed a refresh behind from its
-    /// first late frame on (review of 5840aea3a603, P1 #1).
+    /// goes to Ghostty after the pass (``applyAhead(unshown:)``), and no request for the size wanted now goes before it.
+    /// A request now is drawn for a refresh whose layout already wants the next size, so the spring stayed a refresh
+    /// behind from its first late frame on (review of 5840aea3a603, P1 #1).
     var drawsAheadAfterLanding: Bool {
         guard let next = frameOwnership.pendingAhead, isShown, frameOwnership.inFlight == nil else { return false }
         return next != bounds.size && next != frameOwnership.wanted?.size
@@ -296,6 +322,20 @@ extension TerminalSurfaceView {
         guard let scale = frameOwnership.scale else { return }
         frameOwnership.scale = nil
         layer?.contentsScale = scale
+    }
+
+    /// A zoom keeps this view's last picture for its program's repaint from now
+    /// (``TerminalFramePresenter/keepsForRepaint(_:of:age:)``): the kept frame goes to the top edge of the wanted frame
+    /// and stays on it until its new size shows. A pane's content rides its pane's top leading corner while the pane
+    /// grows, and the picture stood on that corner of its terminal's area before the zoom, so that edge is where it
+    /// stood, for a pane anywhere in its layout. The bottom edge (``motionAnchor(for:)``: a terminal that gets rows
+    /// with its cursor on its last row) is right for a frame that its new size replaces in the same commit. Kept
+    /// through a zoom it put the picture lower than the pane's clip reached at the zoom's begin, and the pane's upper
+    /// part showed the terminal's background with no text (seen on film, 2026-12-08: the upper of two panes, zoomed
+    /// over a program that clears and repaints late, showed its kept picture in its lower half only).
+    func keepAtTopForRepaint() {
+        frameOwnership.anchor = .top
+        if frameOwnership.inFlight != nil { keepOrigin() }
     }
 
     /// While a size waits, the kept frame rides the wanted frame's anchor edge (the host's area moves on).
