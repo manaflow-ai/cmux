@@ -23,8 +23,8 @@ import Testing
         private let lock = NSLock()
         private var asked: [[String: Any]] = []
         var onPage: (@Sendable () -> Void)?
-        /// Requests that start before this row get 64 KiB of rows whatever size they asked (the
-        /// Mac's byte bound ended the page early: its rows were larger than the first page's).
+        /// A sized request that starts before this row comes 3 rows short (the Mac's byte bound
+        /// ended the page early: its rows were larger than the first page's).
         var cutsShortBefore = 0
         init(count: Int, perPage: Int) {
             daemon = Daemon(count: count, perPage: 100_000)
@@ -38,7 +38,10 @@ import Testing
                 guard params["since"] == nil, let limit = params["limit"] as? Int else { return daemon.answer(json) }
                 let bytes = min(max(params["page_bytes"] as? Int ?? ListPageSizer.floorBytes, ListPageSizer.floorBytes),
                                 ListPageSizer.ceilingBytes)
-                params["limit"] = min(limit, (params["after"] as? Int ?? 0) < cutsShortBefore ? perPage : perPage * bytes / ListPageSizer.floorBytes)
+                params["limit"] = min(limit, perPage * bytes / ListPageSizer.floorBytes)
+                if params["page_bytes"] != nil, (params["after"] as? Int ?? 0) < cutsShortBefore, limit > 6 {
+                    params["limit"] = min(params["limit"] as? Int ?? limit, limit - 3)
+                }
                 params.removeValue(forKey: "page_bytes")
                 onPage?()
                 return daemon.answer(try! JSONSerialization.data(withJSONObject: params))
@@ -96,15 +99,15 @@ import Testing
 
     /// A Mac that gives less than the size asked (its own bound) is asked for the rows it left out.
     @Test func aPageCutShortIsFollowedByItsRest() async throws {
-        let daemon = SizedDaemon(count: 900, perPage: 10)
-        daemon.cutsShortBefore = 500
+        let daemon = SizedDaemon(count: 3_000, perPage: 10)
+        daemon.cutsShortBefore = 400
         let time = Time()
         daemon.onPage = { time.advance(.milliseconds(1)) }
         let reply = try await WorkspaceSync.wholeList(
             params: WholeListSnapshotTests.json([:]), pages: true, snapshots: true, macID: "mac", window: 4,
             sizer: ListPageSizer(elapsed: { time.now })
         ) { daemon.answer($0) }
-        #expect(WholeListSnapshotTests.ids(reply) == Array(0..<900))
+        #expect(WholeListSnapshotTests.ids(reply) == Array(0..<3_000))
         #expect(daemon.requests.contains { ($0["page_bytes"] as? Int ?? 0) > ListPageSizer.floorBytes })
         #expect(daemon.requests.filter { $0["snapshot"] as? Bool == true }.count == 1, "one snapshot: the read never started over")
     }
