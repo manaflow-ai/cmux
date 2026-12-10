@@ -444,6 +444,7 @@ tests/test_ios_appstore_upload_marker.py
 tests/test_ios_ci_profiles.py
 tests/test_ios_fast_verdict_seed.py
 tests/test_ios_gate_screen_diff.py
+tests/test_ios_beta_testflight.py
 tests/test_ios_internal_wait_handoff.py
 tests/test_ios_kit_step_inputs_cover_its_scripts.py
 tests/test_ios_screen_sharing_proof.py
