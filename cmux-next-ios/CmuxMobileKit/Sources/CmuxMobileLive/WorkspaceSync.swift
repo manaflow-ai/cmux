@@ -59,7 +59,9 @@ public final class WorkspaceSync {
     nonisolated static let progressiveRows = 300
     /// Off: a long list is read as before, its events held until the last page (`defaults write` in a dev build; tests).
     nonisolated static var progressiveEnabled: Bool {
-        UserDefaults.standard.object(forKey: "cmuxMobile.workspaces.progressive") as? Bool ?? true
+        // (`bool(forKey:)` reads a launch argument's "NO" too; a cast of its string does not.)
+        UserDefaults.standard.object(forKey: "cmuxMobile.workspaces.progressive") == nil
+            || UserDefaults.standard.bool(forKey: "cmuxMobile.workspaces.progressive")
     }
     /// Metadata-only changes; consumers can update just these workspace rows.
     @ObservationIgnored public var onRows: (@MainActor (DaemonTree, Set<String>, Bool) -> Void)?

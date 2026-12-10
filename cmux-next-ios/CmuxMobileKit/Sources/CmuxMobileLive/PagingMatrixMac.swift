@@ -31,6 +31,8 @@ public enum PagingMatrix {
         /// has not read come to the top, 40 new rows are made of which 20 close again at once, and
         /// 50 rows not read yet are renamed.
         case seamMoves = "seam-moves"
+        /// A recorded tour: rows in view leave the part read, rows never read arrive in view, a row in view is renamed and one closed.
+        case viewportMoves = "viewport-moves"
     }
 
     /// When the batch lands.
@@ -253,6 +255,20 @@ actor PagingMatrixMac: LinkChannel {
             }
             groups.reverse()
             note(.groups)
+        case .viewportMoves:
+            // Rows 2 to 4 of the screen go to the end of the Mac's list (out of the part read).
+            for id in Array(order.dropFirst(1).prefix(3)) { move(id, to: order.count - 1) }
+            // Four rows from far down the list (never read) come to places 2 to 5.
+            for id in Array(order.dropLast(10).suffix(4)) { move(id, to: 1) }
+            // A row in view is renamed, one is closed, and a new workspace opens at the top.
+            if let id = order.dropFirst(6).first {
+                names[id] = "Renamed while the list loads"
+                note(.changed(id))
+                workspaceRevision += 1
+                push(["event": "workspace-renamed", "workspace": id, "workspace_revision": workspaceRevision, "entity": row(id)])
+            }
+            if let id = order.dropFirst(7).first { close(id) }
+            add("New while the list loads")
         case .seamMoves:
             let held = order.filter(delivered.contains)
             let coming = order.filter { !delivered.contains($0) }

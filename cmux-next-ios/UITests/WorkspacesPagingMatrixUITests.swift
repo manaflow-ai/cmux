@@ -32,11 +32,11 @@ final class WorkspacesPagingMatrixUITests: XCTestCase {
     // A 1,488-row Mac, a page (100 rows) every 1.2 s. The Mac makes its change 2.5 s after the
     // named page is asked for, then holds the next page back 4 s so the list can be seen meanwhile.
 
-    /// Before page 2 the Mac moves its first 100 rows (the ones on screen) to the end of its list
-    /// and its last 100 rows to the top: rows on screen leave the part read, rows never read
-    /// arrive. Then the reader goes to the end of the rows read (the "Loading workspaces…" row)
+    /// Before page 2 the Mac moves three rows in view to the end of its list (out of the part
+    /// read), brings four rows from far down (never read) into view, renames a row in view,
+    /// closes one and opens a new one. Then the reader goes to the end of the rows read (the "Loading workspaces…" row)
     /// and stays there while the pages land.
-    @MainActor func testTourLeaveAndArrive() { tours("far-reorder:after-page-1", name: "leave-and-arrive", hold: 4) }
+    @MainActor func testTourLeaveAndArrive() { tours("viewport-moves:after-page-1", name: "leave-and-arrive", hold: 4) }
     /// Before page 2 the Mac adds 40 rows at the top and closes 20 of them, moves 50 rows that
     /// have not come to the top and 50 rows shown to the end, and renames 50 rows that have not come.
     @MainActor func testTourStormBeforePage2() { tours("seam-moves:after-page-1", name: "storm-before-page-2", hold: 4) }
@@ -44,7 +44,7 @@ final class WorkspacesPagingMatrixUITests: XCTestCase {
     /// few screens down and stays there while the storm and the pages land.
     @MainActor func testTourStormMidList() { tours("mixed:middle", name: "storm-mid-list", hold: 4, parks: true) }
     /// The first tour with the progressive read off: the list as it was read before.
-    @MainActor func testTourBefore() { tours("far-reorder:after-page-1", name: "before", hold: 4, progressive: false) }
+    @MainActor func testTourBefore() { tours("viewport-moves:after-page-1", name: "before", hold: 4, progressive: false) }
 
     @MainActor
     private func tours(_ cell: String, name: String, hold: Double, parks: Bool = false, progressive: Bool = true) {
@@ -91,9 +91,9 @@ final class WorkspacesPagingMatrixUITests: XCTestCase {
                 // The Mac's change about 2 s in; the app scrolls to the end of the rows read 2 s
                 // later; the pages go on from about 6 s in, one every 1.2 s.
                 at(0, "1-first-page")
-                at(2.6, "2-after-change")
-                at(5.3, "3-end-of-rows-read")
-                at(8.5, "4-pages-landing-at-end")
+                at(3.2, "2-after-change")
+                at(6.6, "3-end-of-rows-read")
+                at(9.5, "4-pages-landing-at-end")
                 at(13, "5-more-pages")
             }
             XCTAssertEqual(XCTWaiter().wait(for: [done], timeout: 300), .completed, "\(tag): the rig wrote no result")
