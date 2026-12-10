@@ -557,6 +557,44 @@ fn a_snapshot_goes_on_from_the_same_page_on_a_new_connection() {
     mux.shutdown();
 }
 
+/// A reader asks several pages at once, so the daemon serves the last page while earlier ones
+/// are still on the wire. Its link drops before the last pages reach it: on its next connection
+/// it asks the pages it did not get from the same snapshot, the last one included, and gets
+/// them. Released on its last page, the snapshot was gone and the read started over from the
+/// first page (two drop-every-30-s cells of the slow-link matrix, 2026-12-10).
+#[test]
+fn a_reader_that_lost_the_last_pages_reads_them_again_on_its_next_connection() {
+    let (mux, _) = session("snapshot-last-page-lost", 20);
+    let at_snapshot = mac_in_sidebar_order(&mux);
+    let (first_writer, _) = captured_writer();
+    let page = |writer: &MessageWriter, snapshot: &Value, after: usize| {
+        run_on(
+            &mux,
+            writer,
+            json!({"cmd": "list-workspaces", "limit": 4, "after": after, "snapshot": snapshot}),
+        )
+    };
+    let first = page(&first_writer, &json!(true), 0);
+    let id = first["snapshot"].clone();
+    // The window: every later page asked at once and served, the last one too.
+    let served = [4, 8, 12, 16].map(|after| page(&first_writer, &id, after));
+    assert!(served[3].get("next").is_none(), "the daemon served the last page: {}", served[3]);
+    // The reader got the first two pages; the link dropped under the other three.
+    let mut joined = rows(&first);
+    joined.extend(rows(&served[0]));
+    first_writer.close();
+
+    let (next_writer, _) = captured_writer();
+    for after in [8, 12, 16] {
+        let again = page(&next_writer, &id, after);
+        assert_eq!(again.get("snapshot_expired"), None, "page after {after}: {again}");
+        assert_eq!(again["page_tree_revision"], first["page_tree_revision"]);
+        joined.extend(rows(&again));
+    }
+    assert_eq!(joined, at_snapshot, "the pages of both connections are the list at the snapshot");
+    mux.shutdown();
+}
+
 /// The pages of one snapshot read on another live connection (the phone's list channel, beside
 /// the one that subscribed), a snapshot past its age on a new connection, and more snapshots
 /// than the daemon holds: the oldest is gone, the newest is read.
