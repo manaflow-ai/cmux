@@ -42,6 +42,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LINUX_JOB_CEILING_MINUTES = 2880
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 sys.path.insert(0, str(ROOT / "tests"))
+import gh_expressions  # noqa: E402
 import ci_steps  # noqa: E402
 import crate_results  # noqa: E402
 from test_ci_post_merge_checks import BASE, branch_matches, load_workflows, triggers  # noqa: E402
@@ -563,10 +564,11 @@ class NightlyGateTest(unittest.TestCase):
         # web-typecheck stayed red on feat-cmux-next until #62788.
         start, why, (jobs, only) = self.landing(["web/tests/vm-image-pin-cmux-tui.test.ts"])
         self.assertIn("pr-pipeline.yml", start)
-        self.assertIn("runs only python-tests-reading-changes, web-typecheck", why["pr-pipeline.yml"])
-        # python-tests-reading-changes: a Python test reads this web test file (ci/test-reads.txt).
+        self.assertIn("runs only web-typecheck", why["pr-pipeline.yml"])
+        # No python-tests-reading-changes: only this test spells the file, as data, and a path spelled as data is
+        # not a read (scripts/ci/focused_tests.py, #76039).
         # The web test shards read web/ too (#67105).
-        self.assertEqual((jobs, only), (["linux"], ["python-tests-reading-changes", "web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4"]))
+        self.assertEqual((jobs, only), (["linux"], ["web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4"]))
         start, why, (jobs, only) = self.landing(["docs/x.md"])
         self.assertNotIn("web-typecheck", only)
 
@@ -804,7 +806,7 @@ class NightlyGateTest(unittest.TestCase):
                 # python-tests-reading-changes (inputs_from ci/test-reads.txt) joins when a Python test reads the file,
                 # shell-guards-reading-changes (inputs_from ci/shell-guard-reads.txt, #70777) when a shell guard does.
                 expected = {"cmux-tui/crates/cmux-terminal-projection/src/lib.rs":
-                                ["egress-scan-guards", "python-tests-reading-changes", "persisted-formats",
+                                ["egress-scan-guards", "persisted-formats",
                                  "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
                                  "ios-link-echo-budget", "phone-speed-icount"],
                             "cmux-tui/Cargo.lock": ["python-tests-reading-changes", "rust-notices", "ios-link-echo-budget",
@@ -872,6 +874,7 @@ PIPELINE_NO_PULL_REQUEST = "github.event_name != 'pull_request'"
 PIPELINE_RUNS_ON_FORKS = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == "
                           "'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && "
                           "'ubuntu-24.04' || ")
+# These jobs are measured over 8 GiB under their callers, so they read the L overflow label first (#78288).
 PIPELINE_LINUX_RUNS_ON = (PIPELINE_RUNS_ON_FORKS
                           + "github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || "
                           + "github.event_name == 'pull_request' && vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
@@ -2629,8 +2632,9 @@ class PipelineTest(unittest.TestCase):
                 wf = yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
                 self.assertIn("pull_request", wf.get("on", wf.get(True)))
                 # An agent gate (#67787) may wrap it: `${{ (<agent author>) && (<the condition>) }}`.
-                cond = re.sub(r"^\$\{\{ \(!startsWith\(github\.event_name, 'pull_request'\) \|\| \(.*?\)\)\) && \(",
-                              "${{ ", wf["jobs"][job]["if"])
+                whole = gh_expressions.STRIPPED.fullmatch(wf["jobs"][job]["if"])
+                cond = wf["jobs"][job]["if"] if whole is None else "${{ " + re.sub(
+                    r"^\(!startsWith\(github\.event_name, 'pull_request'\) \|\| \(.*?\)\)\) && \(", "", whole.group(1))
                 self.assertTrue(cond.startswith(
                     "${{ (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next') && "),
                     wf["jobs"][job]["if"])
@@ -3017,7 +3021,7 @@ class MacJobTest(unittest.TestCase):
         self.assertTrue(first.endswith("exit 0; }"), first)
         # head-compile.sh's verdict tests on macOS awk (the compile-check-fleet job reads verdicts on a Mac): routed by
         # their own named files alone, no glob and no Swift tier, so the router has nothing to narrow.
-        named_only = {"chat-renderer-placement", "lifecycle-accounts-walk"}
+        named_only = {"chat-renderer-placement", "chat-renderer-placement-reserved", "lifecycle-accounts-walk"}
         own_files = {"head-compile-verdicts-macos"}
         own_inputs = {"ci-target-graph"}
         # The stable Assets.car check (#72876) runs actool on a Mac: routed by its script, its test and the asset
@@ -4228,7 +4232,11 @@ class BaseLinuxShards(unittest.TestCase):
         self.assertIn("CMUX_NEXT_BASE_LINUX_COALESCE", coalesce["with"]["no_coalesce"])
 
         linux = wf["jobs"]["linux"]
-        self.assertEqual(linux["needs"], "coalesce")
+        # ci-infra-overlay lays cmux-infra's scripts/ci copy before the job reads it (RFD 0284 step 2, #78543); it
+        # gates nothing, so coalesce stays the one job that decides whether the window runs.
+        needs = [linux["needs"]] if isinstance(linux["needs"], str) else linux["needs"]
+        self.assertIn("coalesce", needs)
+        self.assertLessEqual(set(needs), {"coalesce", "ci-infra-overlay"}, needs)
         self.assertIn("needs.coalesce.outputs.run != 'false'", linux["if"])
 
         record = wf["jobs"]["record"]

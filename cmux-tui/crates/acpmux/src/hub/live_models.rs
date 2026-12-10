@@ -50,7 +50,7 @@ fn target(cfg: &Config, name: &str, cli: Cli) -> anyhow::Result<Target> {
     let (argv, env) = match cli {
         Cli::Claude => (profile.argv.clone(), profile.env.clone()),
         Cli::Codex if crate::codex_app_server::is_profile_launch(&profile.argv) => {
-            crate::cli::harness_login::catalog_launch(cfg, name, profile)?
+            crate::harness_login::catalog_launch(cfg, name, profile)?
         }
         Cli::Codex => {
             let bin = profile
