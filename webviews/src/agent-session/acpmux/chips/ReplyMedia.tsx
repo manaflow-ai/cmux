@@ -561,8 +561,8 @@ export function VideoThumbnail({
       startedRef.current = true;
       dismiss();
       setStarted(true);
+      // The sound stays as the row's Mute set it.
       const handoffTime = onPlay?.(element);
-      element.muted = false;
       if (handoffTime !== undefined) element.currentTime = handoffTime;
     };
     element.addEventListener("play", started);
@@ -601,7 +601,8 @@ export function VideoThumbnail({
         src={src}
         controls={started && !bar}
         controlsList="nofullscreen"
-        muted={!started}
+        // Under the viewer's row nothing previews it muted: its Mute shows the sound it will play with.
+        muted={!started && !bar}
         playsInline
         preload="metadata"
         aria-label={name}

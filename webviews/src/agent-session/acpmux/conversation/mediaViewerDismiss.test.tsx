@@ -245,7 +245,9 @@ test("the viewer's Play starts it with sound, as the poster's would, and M mutes
   const document = render(<VideoViewer src="clip.mp4" name="clip.mp4" onError={() => {}} onClose={() => {}} />);
   const view = document.defaultView!;
   const element = video(document);
-  expect(element.muted).toBe(true);
+  // Never a muted preview here: Mute shows the sound it will play with.
+  expect(element.muted).toBe(false);
+  expect(document.querySelector(".acpmux-image-viewer .cv-playback__mute")?.getAttribute("aria-pressed")).toBe("false");
   act(() => {
     element.dispatchEvent(new view.Event("play"));
   });
