@@ -509,6 +509,16 @@ extension LiveCoordinator {
                     await ready.client.close()
                     return
                 }
+                // The phone kept this Mac's list and its link is up: the setup already asked what
+                // changed since (`KeptList`), one round trip when nothing did. The kept rows are not
+                // dimmed while that answer is on its way (`holdRows`, at most `rowsHoldGrace`); a
+                // Mac that does not answer within it, or a bind that fails, dims them.
+                // A hold spent by an earlier outage does not count against it: this link is new and
+                // the Mac on it was asked.
+                if ready.since, !cached.isEmpty {
+                    rowsHoldSpent.remove(macID)
+                    holdRows(macID)
+                }
                 await session.workspaces.bind(ready, macID: macID, cached: cached, owner: link)
             } else {
                 let daemon = try await link.openChannel(service: "daemon", args: DeflatedMessage.channelArgs)
