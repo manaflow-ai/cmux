@@ -481,10 +481,7 @@ public final class TerminalHostView: NSView {
         let bottom = CGRect(x: bounds.midX, y: terminalBounds.minY + 12, width: 0, height: 0)
         let banner = statusLabel.banner.map { label in
             place(label, maxWidth: bounds.width - 24) { size in
-                let y = label.showsMark && buttons.isEmpty
-                    ? self.terminalBounds.midY - size.height / 2
-                    : self.terminalBounds.minY + 12
-                return CGPoint(x: (self.bounds.width - size.width) / 2, y: y)
+                CGPoint(x: (self.bounds.width - size.width) / 2, y: label.showsMark && buttons.isEmpty ? self.terminalBounds.midY - size.height / 2 : self.terminalBounds.minY + 12)
             }
         } ?? bottom
         for button in buttons {
