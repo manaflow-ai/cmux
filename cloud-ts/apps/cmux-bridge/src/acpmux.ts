@@ -97,6 +97,18 @@ export type Summary = {
   lane?: { state?: string; title?: string };
 };
 
+/**
+ * Whether a chat has a turn running or a prompt waiting: its lane is `working` or `input` (acpmux hub/views.rs
+ * `lane`: working, input, failed, lost or idle), or a prompt is queued. A lane that is `failed` or `lost` has no
+ * turn running: its last turn ended. Reading every state but `idle` as running refused every move of a chat whose
+ * last turn failed ("busy: a turn is running in this chat") for good; the move-to-Cloud probe failed that way on
+ * every run from 2026-12-09.
+ */
+export function laneWorking(s: Pick<Summary, "lane" | "queued">): boolean {
+  const state = s.lane?.state;
+  return state === "working" || state === "input" || (s.queued ?? 0) > 0;
+}
+
 /** Every row of `_acpmux/sessions`: a list too large for one acpmux message comes in pages, each with the
  * `nextCursor` of the rest, read from that cursor (optchat-chief acpmux.rs `whole_list`, acpmux
  * `Client::whole_list`). Only the first page was read, so a chat past it was "no chat ... on this
@@ -200,7 +212,7 @@ export class AcpmuxSocket implements LocalChats {
       cwd: s.cwd,
       title: s.nameGiven ? s.name : s.lane?.title,
       ...(s.model ? { model: s.model } : {}),
-      working: (s.lane?.state !== undefined && s.lane.state !== "idle") || (s.queued ?? 0) > 0,
+      working: laneWorking(s),
     };
   }
 
