@@ -55,7 +55,10 @@ final class TopBackOneTapUITests: XCTestCase {
                 let keyboard = app.keyboards.firstMatch
                 XCTAssertTrue(keyboard.waitForExistence(timeout: 8), "\(step): no keyboard")
                 attach(app, "\(step)-keyboard-up")
-                let back = app.buttons["Back"].firstMatch
+                // The navigation bar's own Back on a pushed workspace (it morphs out of the list's
+                // bar); the kit's drawn one where a page has none (a split view's detail).
+                let barBack = app.navigationBars.buttons.element(boundBy: 0)
+                let back = barBack.exists ? barBack : app.buttons["Back"].firstMatch
                 let above = back.exists && back.isHittable && back.frame.maxY < keyboard.frame.minY
                 print("CMUX_TOP_BACK \(step) back=\(back.exists ? "\(back.frame)" : "none") keyboard=\(keyboard.frame): \(above ? "above" : "HIDDEN")")
                 XCTAssertTrue(above, "\(step): Back is not above the keyboard (\(back.frame) vs \(keyboard.frame))")

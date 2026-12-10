@@ -2265,10 +2265,11 @@ public final class ImmersiveOnboardingController {
                 }
                 if mods == [.command], (key == "l" || event.keyCode == 37) {
                     if state.nextRequiredShortcutID == "visitWebsite" {
+                        state.host?.performTourShortcut("focusLocation")
                         Task { [weak self] in
                             self?.syncOmnibarCoachmarkVisibility()
                         }
-                        return false
+                        return true
                     }
                     state.triggerTourShortcut("focusLocation")
                     return true
