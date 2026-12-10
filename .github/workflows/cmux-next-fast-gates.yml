@@ -411,6 +411,13 @@ jobs:
           SPARSE: *verifier-sparse
         run: *pool-checkout
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "(github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && steps.resolve.outputs.gone != 'true'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Whether this pull request touches an input of any gate (scripts/ci/fast-check-inputs.json). One that touches
       # none skips the gates job before it takes a 16 vCPU runner, and post writes success at its base: every gate
       # judges only what the change adds in its inputs, so it would have passed. The push-time jobs each gate copies
@@ -727,6 +734,12 @@ jobs:
           SPARSE: *gates-sparse
         run: *pool-checkout
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Merge with the base
         id: prepare
         timeout-minutes: 8
@@ -961,6 +974,12 @@ jobs:
           SPARSE: *compile-route-sparse
         run: *pool-checkout
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Route the change to the compile checks
         working-directory: ${{ startsWith(runner.name, 'cmux-runner-pool-') && '.' || '.ci-sparse/fast-gates-compile-route' }}
         id: route
@@ -1028,6 +1047,13 @@ jobs:
           SPARSE: ""
         run: *pool-checkout
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && format('{0}', vars.CI_FAST_STATIC_CHECKS_CONTROLLER) != '0'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # Controller-placed static checks: read the verdict the build controller ran on the fleet pool before
       # running the guards on this runner; any missing or unavailable answer falls back to Actions below.
       - name: Read controller static checks verdict
@@ -1149,6 +1175,12 @@ jobs:
           SPARSE: *compile-swift-sparse
         run: *pool-checkout
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: The build fleet's Debug compile of the app at the head
         timeout-minutes: 22
         env:
@@ -1245,6 +1277,13 @@ jobs:
           SPARSE: *compile-route-sparse
         run: *pool-checkout
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'workflow_dispatch'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # The dispatch's packages: the pull request's files on the base's plan (compile_test_plan.py, as compile-route).
       - name: Plan the test targets (dispatch)
         id: plan
@@ -1383,6 +1422,13 @@ jobs:
           SPARSE: ""
         run: *pool-checkout
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'workflow_dispatch'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Merge with the base (dispatch)
         if: ${{ github.event_name == 'workflow_dispatch' }}
         timeout-minutes: 8
@@ -1882,6 +1928,12 @@ jobs:
           SPARSE: ""
         run: *pool-checkout
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Merge with the base
         id: merge
         timeout-minutes: 8
@@ -1988,6 +2040,13 @@ jobs:
           SPARSE: ""
         run: *pool-checkout
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'workflow_dispatch'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Merge with the base (dispatch)
         if: ${{ github.event_name == 'workflow_dispatch' }}
         timeout-minutes: 8
@@ -2044,6 +2103,13 @@ jobs:
           SPARSE: ""
         run: *pool-checkout
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "github.event_name == 'workflow_dispatch'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Merge with the base (dispatch)
         if: ${{ github.event_name == 'workflow_dispatch' }}
         timeout-minutes: 8
@@ -2145,6 +2211,12 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Merge with the base
         env:
           PR: ${{ inputs.pr }}
