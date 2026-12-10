@@ -62,6 +62,13 @@ def workflow() -> dict:
     return yaml.safe_load(inline_scripts(WORKFLOW.read_text(encoding="utf-8")))
 
 
+def run_body(step: dict) -> str:
+    """A step's run text; a `bash scripts/ci/nightly-steps/X.sh` step (#79079 moved inline bodies there) reads X.sh."""
+    run = str(step.get("run") or "")
+    m = re.fullmatch(r"\s*bash (scripts/ci/nightly-steps/[\w.-]+\.sh)\s*", run)
+    return (ROOT / m.group(1)).read_text(encoding="utf-8") if m else run
+
+
 def one_line(value) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip()
 
@@ -304,7 +311,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
         blobs = [yaml.safe_dump(s) for s in steps]
         first, second, sparkle = (names.index(n) for n in self.STRAY_CHECKS)
         for index in (first, second, sparkle):
-            self.assertIn("refuse_stray_processes.py", steps[index].get("run", ""))
+            self.assertIn("refuse_stray_processes.py", run_body(steps[index]))
             self.assertNotIn("secrets.", blobs[index])
         signing = [i for i, b in enumerate(blobs) if self.SIGNING_SECRET.search(b)]
         # The base warm checkout mints a read-only installation token before the first build fence. It uses the
@@ -335,8 +342,8 @@ class NightlyNextOneJobTests(unittest.TestCase):
         for i in pkg:
             fence = steps[i - 1]
             self.assertEqual(fence.get("id"), "one-pkg-fence")
-            self.assertIn("refuse_stray_processes.py", fence.get("run", ""))
-            self.assertIn('"$PUBLISH_TOOLING/ci/nightly-steps/next-pkg.sh"', steps[i].get("run", ""))
+            self.assertIn("refuse_stray_processes.py", run_body(fence))
+            self.assertIn('"$PUBLISH_TOOLING/ci/nightly-steps/next-pkg.sh"', run_body(steps[i]))
             self.assertNotIn("APPLE_CERTIFICATE", blobs[i])
             self.assertFalse([n for n in names[second:i] if n in self.BUNDLE_RUNNERS])
         hand = steps[names.index("Hand the deltas job its inputs")]
@@ -379,7 +386,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
         hand = next(step for step in one_steps if step.get("name") == "Hand the deltas job its inputs")
         self.assertEqual(hand.get("id"), "deltas-inputs")
         for name in ("build", "dmg", "dmg_release", "appcast", "min_system"):
-            self.assertIn(f'echo "{name}=', hand.get("run", ""))
+            self.assertIn(f'echo "{name}=', run_body(hand))
         job = jobs["nightly-next-deltas"]
         self.assertIn("nightly-next-one", job.get("needs") or [])
         self.assertIn("needs.nightly-next-one.outputs.feed_written == 'true'", one_line(job.get("if")))
@@ -409,19 +416,22 @@ class NightlyNextOneJobTests(unittest.TestCase):
         upload = names.index("Upload the deltas and give the live item its deltas")
         self.assertEqual(names[0], "Hold the whole Mac before any credential")
         self.assertEqual(steps[select].get("working-directory"), ".nightly-next-deltas")
-        self.assertIn("select-ci-xcode.sh", steps[select].get("run", ""))
+        self.assertIn("select-ci-xcode.sh", run_body(steps[select]))
         self.assertLess(select, sdk)
         self.assertLess(sdk, stray)
-        self.assertIn("refuse_stray_processes.py", steps[stray].get("run", ""))
+        self.assertIn("refuse_stray_processes.py", run_body(steps[stray]))
         secrets = [i for i, b in enumerate(blobs) if "secrets." in b]
-        # The pinned CI-infra bootstrap runs twice before publication; the hold above keeps both
-        # secret-backed bootstrap steps behind the whole-Mac claim as well.
-        self.assertEqual(secrets, [3, 5, read_r2, build, upload])
+        # The pinned CI-infra bootstrap runs once, after the job's last checkout (cmux-infra
+        # cmux/live_ref_steps.py), and reads no secret (tests/test_nightly_overlay_tokenless.py).
+        bootstrap = names.index("Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)")
+        self.assertEqual(names.count(names[bootstrap]), 1)
+        self.assertEqual(secrets, [read_r2, build, upload])
+        self.assertLess(0, bootstrap)
         self.assertEqual(
             set(re.findall(r"secrets\.([A-Za-z0-9_]+)", blobs[read_r2])),
             {"NIGHTLY_NEXT_R2_ACCESS_KEY_ID", "NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY", "NIGHTLY_NEXT_R2_ACCOUNT_ID"},
         )
-        self.assertIn("deltas-dmg-from-r2.sh", steps[read_r2].get("run", ""))
+        self.assertIn("deltas-dmg-from-r2.sh", run_body(steps[read_r2]))
         self.assertEqual((steps[read_r2].get("env") or {}).get("DMG_SHA256"),
                          "${{ needs.nightly-next-one.outputs.deltas_dmg_sha256 }}")
         self.assertIs(steps[read_r2].get("continue-on-error"), True)
@@ -431,8 +441,8 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertLess(stray, build)
         self.assertRegex(blobs[build], self.SPARKLE_SECRET)
         self.assertIsNone(re.search(r"secrets\.(APPLE_|ASC_API_)", blobs[build]))
-        self.assertIn("appcast-with-nearest-deltas.sh after-feed", steps[build].get("run", ""))
-        self.assertIn("republish-deltas-upload-next-appcasts.sh", steps[upload].get("run", ""))
+        self.assertIn("appcast-with-nearest-deltas.sh after-feed", run_body(steps[build]))
+        self.assertIn("republish-deltas-upload-next-appcasts.sh", run_body(steps[upload]))
         self.assertEqual((steps[upload].get("env") or {}).get("DELTAS_ONLY_WHILE_NEWEST"), "1")
         wipe = names.index("Wipe this job's credentials and temp files")
         remove = names.index("Remove this job's checkout, DMG and deltas")
@@ -447,8 +457,8 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertEqual(one_line(steps[wipe].get("if")), "always()")
         prebuilt = next(s for s in steps if s.get("name") == "Point the deltas job at the keyless prebuild")
         self.assertLess(names.index(prebuilt['name']), build)
-        self.assertIn('echo "NIGHTLY_NEXT_PREBUILT=$HOME/.cmux-nightly-next-prebuilt" >> "$GITHUB_ENV"', prebuilt['run'])
-        self.assertIn('echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"', prebuilt['run'],
+        self.assertIn('echo "NIGHTLY_NEXT_PREBUILT=$HOME/.cmux-nightly-next-prebuilt" >> "$GITHUB_ENV"', run_body(prebuilt))
+        self.assertIn('echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"', run_body(prebuilt),
                       "mktemp keys must be inside the final wipe even after an interrupted signer")
         # Its own directory only: the kept build workspace beside it stays as nightly-next-one left it.
         for step in steps:
@@ -536,7 +546,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
         switch = (generate.get("env") or {}).get("NIGHTLY_NEXT_DELTAS_AFTER_FEED")
         self.assertTrue(switch)
         self.assertEqual((wait.get("env") or {}).get("NIGHTLY_NEXT_DELTAS_AFTER_FEED"), switch)
-        self.assertIn("deltas-join", wait.get("run", ""))
+        self.assertIn("deltas-join", run_body(wait))
 
     def test_keyless_deltas_start_before_the_notary_wait(self) -> None:
         steps = self.job.get("steps") or []
@@ -545,7 +555,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
         notarize = names.index("Notarize app ticket through final DMG")
         self.assertLess(start, notarize)
         step = steps[start]
-        self.assertIn("deltas-start", step.get("run", ""))
+        self.assertIn("deltas-start", run_body(step))
         self.assertNotIn("steps.notarize-nightly.outputs", step.get("if", ""))
         self.assertEqual((step.get("env") or {}).get("SHOULD_PUBLISH"), "${{ needs.decide.outputs.should_publish }}")
 
@@ -581,7 +591,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertEqual(steps[mark]["env"]["KEY"], key)
         split = workflow()["jobs"]["build-nightly-ghostty-cli-helper"]["steps"]
         for install_steps in (steps, split):
-            install = next(s for s in install_steps if s.get("name") == "Install Zig")["run"]
+            install = run_body(next(s for s in install_steps if s.get("name") == "Install Zig"))
             cache = 'export ZIG_TARBALL_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/cmux/zig-tarballs"'
             self.assertLess(install.index(cache), install.index("./scripts/install-zig-ci.sh"))
         self.assertGreater(int(self.job["env"]["ZIG_DOWNLOAD_BUDGET_SECONDS"]), 480)

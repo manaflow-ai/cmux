@@ -41,6 +41,10 @@ class NightlyShelfWarmTarget(unittest.TestCase):
         body = step(self.shelf, "Keep the shelf build in the runner's stable target dir")
         self.assertIn("runner.environment == 'self-hosted'", body)
         self.assertIn("continue-on-error: true", body)
+        # #79079 moved the run body verbatim into scripts/ci/nightly-steps/inline-NN-*.sh: read it there.
+        moved = re.search(r"run: bash (scripts/ci/nightly-steps/[\w.-]+\.sh)\s*$", body)
+        if moved:
+            body = (ROOT / moved.group(1)).read_text(encoding="utf-8")
         self.assertIn("source scripts/ci/fleet-rust-cache.sh", body)
         self.assertIn('fleet_rust_target_dir app-store-shelf "" "$PWD/cmux-tui"', body)
         # An empty target dir in the workspace would take the link inside it.
