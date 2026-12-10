@@ -126,7 +126,7 @@ jobs:
     needs: [route]
     if: ${{ !cancelled() && needs.route.result == 'success' && needs.route.outputs.swift == 'true' }}
     # A thin cmux-ci client: the fleet controller is tailnet-only, so it runs on the gateway runner.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (linux-pickers-gone gateway)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (linux-pickers-gone gateway)
     # The client waits up to QUEUE_WAIT_S (20 min) queued plus 3600 s running, with slack.
     timeout-minutes: 90
     # checks: read lets the job see the fleet verdict already posted on its head (the step below).
@@ -336,6 +336,19 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          # The helper scripts and Cargo workspaces are the complete source set for this job. Keeping the
+          # checkout sparse removes unrelated app/web history and makes the checkout proportional to what it builds.
+          sparse-checkout: |
+            /.cargo/
+            /.github/actions/runner-cargo-home/
+            /.github/actions/setup-cmux-tui-rust/
+            /Native/DiffSidecar/
+            /Native/OptChat/
+            /cmux-next-ios/rust/
+            /cmux-tui/
+            /scripts/
           submodules: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.cache.outputs.cache-hit != 'true'"

@@ -104,6 +104,7 @@ MODES = {"swift-live": "live", "rust-swap": "live", "web-live": "live", "rebuild
 WEB_LIVE_PREFIX = "webviews/src/"
 KEEP_WARM_OWNER = "keep-warm"
 BASE_BRANCH = "feat-cmux-next"
+START_BELOW_RATIO = 0.5
 
 
 def log(msg: str) -> None:
@@ -281,6 +282,8 @@ def all_slots(hosts: list[str]) -> list[dict]:
             for s in out["slots"]:
                 s["host"] = host
                 s["load"] = out.get("load")
+                s["capacity"] = out.get("capacity")
+                s["disk"] = out.get("disk")
                 slots.append(s)
         else:
             slots.append({"host": host, "slot": None, "error": out.get("error") if isinstance(out, dict) else str(out)})
@@ -331,7 +334,12 @@ def choose(slots: list[dict], branch: str | None) -> dict | None:
     if not ready:
         return None
     def key(s):
-        return (slot_phase(s)[0] == "busy", s.get("branch") != branch, (s.get("load") or [99])[0])
+        capacity = s.get("capacity") or {}
+        cpu = capacity.get("cpu") or {}
+        ratio = cpu.get("load_ratio")
+        if ratio is None:
+            ratio = (s.get("load") or [99])[0]
+        return (slot_phase(s)[0] == "busy", s.get("branch") != branch, ratio)
     return sorted(ready, key=key)[0]
 
 
@@ -458,9 +466,17 @@ def cmd_status(args) -> int:
         phase, detail = slot_phase(s)
         word = {"free": "free", "down": "free (app down)"}.get(phase, phase.upper())
         verdict = f"{word} {detail}".strip() if phase not in ("free", "down") else (f"{word} ({detail})" if detail else word)
+        capacity = s.get("capacity") or {}
+        cpu = capacity.get("cpu") or {}
+        ram = capacity.get("ram") or {}
+        ratio = cpu.get("load_ratio")
+        ratio_text = f"{ratio:.2f}x" if isinstance(ratio, (int, float)) else "?"
+        ram_text = f"{ram.get('available_gb')} / {ram.get('total_gb')} GiB" if ram.get("total_gb") else "?"
         print(f"{s['host']}/{s['slot']}  {verdict}  "
               f"{s.get('branch')} @ {str(s.get('sha'))[:12]} (built {str(s.get('built_sha'))[:12]})  "
-              f"last: {last.get('rung')} {last.get('total_s')} s  load {s.get('load')}")
+              f"last: {last.get('rung')} {last.get('total_s')} s  "
+              f"cpu {cpu.get('load', s.get('load'))} ({ratio_text}, start < {cpu.get('start_below_ratio', START_BELOW_RATIO):.2f}x)  "
+              f"RAM {ram_text}")
     return 0
 
 
@@ -694,6 +710,43 @@ def cargo_out(p) -> Path:
     return p["cargo"] / ("debug" if profile == "dev" else profile)
 
 
+def host_capacity() -> dict:
+    """Return measured CPU and RAM headroom for status and build admission."""
+    load = list(os.getloadavg())
+    cores = os.cpu_count() or 1
+    load_ratio = load[0] / cores
+
+    def sysconf_positive(name: str) -> int | None:
+        try:
+            value = os.sysconf(name)
+        except (AttributeError, OSError, ValueError):
+            return None
+        return value if isinstance(value, int) and value > 0 else None
+
+    page_size = sysconf_positive("SC_PAGE_SIZE")
+    total_pages = sysconf_positive("SC_PHYS_PAGES")
+    available_pages = sysconf_positive("SC_AVPHYS_PAGES")
+
+    def gib(pages: int | None) -> float | None:
+        if pages is None or page_size is None:
+            return None
+        return round(page_size * pages / (1024 ** 3), 2)
+
+    return {
+        "cpu": {
+            "load": load,
+            "cores": cores,
+            "load_ratio": round(load_ratio, 3),
+            "start_below_ratio": START_BELOW_RATIO,
+            "startable": load_ratio < START_BELOW_RATIO,
+        },
+        "ram": {
+            "total_gb": gib(total_pages),
+            "available_gb": gib(available_pages),
+        },
+    }
+
+
 def host_idle(state) -> bool:
     """Nobody else is building here: the 1-minute load is under half the cores. Then a push takes every core at
     normal priority; otherwise it is niced and capped at the slot's --cores (RFD 0106)."""
@@ -701,17 +754,68 @@ def host_idle(state) -> bool:
         return False
     if os.environ.get("LOOP_PRIORITY") == "full":
         return True
-    return os.getloadavg()[0] < (os.cpu_count() or 8) * 0.5
+    return host_capacity()["cpu"]["startable"]
 
 
 def jobs(state) -> int:
     return (os.cpu_count() or 8) if state.get("_idle") else int(state.get("cores") or 6)
 
 
+WASM_TARGET = "wasm32-unknown-unknown"
+FAILED_LEASE_S = 300  # how long a lease whose build failed holds its slot unless renewed
+
+
+def slot_rustup_home(p) -> str | None:
+    """A writable RUSTUP_HOME for the slot when the host's toolchain cannot take the wasm target, else None.
+
+    The webview bundle builds cmux-github-refs for wasm32 (webviews/scripts/gen-github-refs-wasm.mjs runs `rustup
+    target add` when the target is missing). On a Mac whose rustup toolchains link into the fleet's read-only
+    toolchain volume (/Users/Shared/cmux-toolchain/current), that add fails with "Read-only file system", and every
+    slot build at the tip failed: one slot Mac's keep-warm and leases, 2026-12-10, so its slots stayed off the tip and
+    a lease at a fresh PR was a failed full rebuild. Such a host gets a slot-owned rustup home beside the slot caches,
+    the cmux-tui channel and the target installed there once; a host whose toolchain has the target, or can add it,
+    is left as it is."""
+    try:
+        text = (p["checkout"] / "cmux-tui/rust-toolchain.toml").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    import re
+    m = re.search(r'(?m)^channel\s*=\s*"([^"]+)"', text)
+    if not m:
+        return None
+    channel = m.group(1)
+    name = f"{channel}-aarch64-apple-darwin"
+    have = Path(os.environ.get("RUSTUP_HOME") or Path.home() / ".rustup") / "toolchains" / name
+    rustlib = have.resolve() / "lib" / "rustlib"
+    if (rustlib / WASM_TARGET / "lib").is_dir() or (rustlib.is_dir() and os.access(rustlib, os.W_OK)):
+        return None
+    home = p["cache"].parent / "rustup"
+    if (home / "toolchains" / name / "lib" / "rustlib" / WASM_TARGET / "lib").is_dir():
+        return str(home)
+    rustup = shutil.which("rustup") or str(Path.home() / ".cargo/bin/rustup")
+    env = dict(os.environ, RUSTUP_HOME=str(home))
+    log(f"{name} is read-only here and lacks {WASM_TARGET}: installing it into {home} once")
+    try:
+        done = subprocess.run([rustup, "toolchain", "install", channel, "--profile", "minimal", "--component",
+                               "clippy", "--component", "rustfmt", "--target", WASM_TARGET, "--no-self-update"],
+                              env=env, capture_output=True, text=True, timeout=1800)
+        if done.returncode == 0:
+            subprocess.run([rustup, "default", channel], env=env, capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as failure:
+        log(f"slot rustup home: {failure}")
+        return None
+    if done.returncode:
+        log(f"slot rustup home: install failed: {(done.stderr or done.stdout)[-300:]}")
+        return None
+    return str(home)
+
+
 def build_env(p, state) -> dict:
     """The environment every build step runs in: the xcodebuild shim first on PATH, its -jobs from LOOP_JOBS."""
     ensure_shim(p, state)
     env = dict(os.environ)
+    if rustup_home := slot_rustup_home(p):
+        env["RUSTUP_HOME"] = rustup_home
     env["PATH"] = f"{p['bin']}:{Path.home()}/.local/bin:{TOOLCHAIN_BIN}:/opt/homebrew/bin:{env.get('PATH', '')}"
     env["LOOP_JOBS"] = str(jobs(state))
     env["CARGO_BUILD_JOBS"] = str(jobs(state))
@@ -729,7 +833,7 @@ def build_env(p, state) -> dict:
 
 
 def low_priority(argv: list[str], state: dict | None = None) -> list[str]:
-    if state is not None and state.get("_idle"):
+    if state is not None and (state.get("_idle") or state.get("_interactive")):
         return argv
     prefix = ["nice", "-n", "10"]
     if os.environ.get("LOOP_BACKGROUND") == "1":
@@ -1518,6 +1622,12 @@ def remote_apply(args) -> int:
         os.environ["LOOP_BACKGROUND"] = "1"
     state["_idle"] = host_idle(state)
     out["priority"] = "full" if state["_idle"] else "low"
+    if not state["_idle"] and lease and not args.background:
+        # Someone waits on a lease's build and on its holder's pushes: it runs at normal priority on the slot's own
+        # cores (the -j cap stays the slot's, RFD 0106), never niced under the host's CI. Niced at load 25-40 on a
+        # 14-core CI Mac, a lease took 24 min at p50 and 52 at p95 (two slot Macs, 2026-12-09..10).
+        state["_interactive"] = True
+        out["priority"] = "slot-cores"
     # The lease's own holder waits for its lease's setup (or its own earlier push) to let go of the slot, never a
     # refusal (2026-12-09: a holder's push right after its lease built read "slot busy (lease NAME)"). The lease's
     # setup itself (owner "lease NAME") and everyone else keep the immediate refusal.
@@ -2296,6 +2406,16 @@ def _remote_lease(args) -> int:
                          start_new_session=True)
         out["web"] = "starting"
     out["remote_total_s"] = round(time.monotonic() - T, 2)
+    if not out["ok"]:
+        # A failed lease keeps the slot only FAILED_LEASE_S unless renewed: `warm-slot lease` is told it failed (exit
+        # 1) and remembers no lease, so the slot read leased to nobody for its whole TTL (one slot, 2026-12-10, a PR
+        # whose build failed). A holder who pushes a fix (`loop push --lease`, `warm-slot edit`) renews it.
+        with LeaseLock(p):
+            held = read_lease(p)
+            if held and held.get("id") == args.id:
+                held["expires_at"] = min(held.get("expires_at") or 0, time.time() + FAILED_LEASE_S)
+                write_lease(p, held)
+                out["expires_at"] = held["expires_at"]
     print(json.dumps(out))
     return 0 if out["ok"] else 1
 
@@ -2378,8 +2498,10 @@ def remote_status(args) -> int:
         stamp = (state.get("last") or {}).get("ts") or (state.get("setup") or {}).get("ts")
         state["updated_at"] = stamp
         slots.append(state)
+    capacity = host_capacity()
     free = free_gb()
-    out = {"host": os.uname().nodename, "load": list(os.getloadavg()), "cores": os.cpu_count(), "slots": slots,
+    out = {"host": os.uname().nodename, "load": capacity["cpu"]["load"], "cores": capacity["cpu"]["cores"],
+           "capacity": capacity, "slots": slots,
            "disk": {"free_gb": round(free, 1), "floor_gb": DISK_FLOOR_GB, "low": free < DISK_FLOOR_GB}}
     print(json.dumps(out) if args.json else json.dumps(out, indent=2))
     return 0

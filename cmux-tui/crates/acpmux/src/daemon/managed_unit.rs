@@ -39,7 +39,7 @@ where
     Fut: std::future::Future<Output = Result<T>>,
 {
     let installed =
-        dirs::home_dir().is_some_and(|home| crate::cli::daemon_service::unit_path(&home).exists());
+        dirs::home_dir().is_some_and(|home| crate::daemon_service::unit_path(&home).exists());
     managed_unit_connect_in(systemctl, installed, UNIT_SILENT_PATIENCE, current_home, path, connect)
         .await
 }
