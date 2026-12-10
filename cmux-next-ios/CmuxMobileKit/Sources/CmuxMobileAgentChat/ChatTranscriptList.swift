@@ -865,7 +865,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             steady.landed = { [weak self] ids in self?.layoutsReady(ids) }
         }
         // Which knob values this open ran with (the dashboard shows it as a marker beside the frame numbers).
-        ChatPerfSignal.event("chat.knobs", "steadybudget=\(ChatSteadyHeights.budgetsBeforeMeasure ? "before" : "after")")
+        ChatPerfSignal.event("chat.knobs", "steadybudget=\(ChatSteadyHeights.budgetsBeforeMeasure ? "before" : "after") open=\(AgentChatStore.latchesOpen ? "latch" : "off")")
         observe()
         reload()
     }

@@ -60,5 +60,6 @@ extension DevSwitches {
         .debugCaretTrace,
         .chatIndicator,
         .chatSteadyBudget,
+        .chatOpen,
     ]
 }

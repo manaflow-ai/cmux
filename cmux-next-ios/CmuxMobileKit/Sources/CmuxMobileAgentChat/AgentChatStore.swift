@@ -398,6 +398,10 @@ public final class AgentChatStore {
     /// Set by the composer when it took its place without motion (the chat opened on its
     /// history): the bottom stack's next height lands at once too (then cleared).
     @ObservationIgnored var placeBottomStackInstantly = false
+    /// The chat's first turns came in a replayed batch (`devswitch.chat.open` = `latch`). Unlike
+    /// `lastChangeWasReplay`, the `.historyLoading(false)` or `.status` that follows the batch
+    /// does not clear it: the composer reads it when SwiftUI next evaluates, then clears it.
+    @ObservationIgnored var openedOnHistory = false
     private var currentMessageID: String?
     /// Retained output belongs to the failed attempt, even when chunks carry no message ID.
     private var startsNewAttempt = false
@@ -1072,11 +1076,18 @@ public final class AgentChatStore {
     }
 
     func apply(_ event: AgentSessionEvent) {
+        let hadTurns = hasTurns
         applyEvent(event)
         spillIfOffScreen()
         refreshDerived()
+        if !hadTurns, hasTurns, lastChangeWasReplay, Self.latchesOpen { openedOnHistory = true }
         // A record after a reattach can end `.disconnected` without a `.status` event.
         updateQuietStatus()
+    }
+
+    /// `devswitch.chat.open` = `latch`; every build keeps today's behavior unless it says so.
+    nonisolated static var latchesOpen: Bool {
+        UserDefaults.standard.string(forKey: DevSwitch.chatOpen.key) == "latch"
     }
 
     private func applyEvent(_ event: AgentSessionEvent) {

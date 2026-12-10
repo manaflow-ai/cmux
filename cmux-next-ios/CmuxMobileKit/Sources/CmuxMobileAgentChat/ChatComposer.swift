@@ -190,7 +190,9 @@ struct ChatComposer: View {
         .onChange(of: collapsedTarget, initial: true) { _, target in
             // A chat opening on its history (a replayed batch brought its first turns)
             // shows the collapsed composer at once, not the empty chat's composer collapsing.
-            let opened = store.lastChangeWasReplay && placedCollapsible == false && collapsible
+            // `openedOnHistory` outlives the events that follow the batch (`devswitch.chat.open`).
+            let opened = (store.lastChangeWasReplay || store.openedOnHistory) && placedCollapsible == false && collapsible
+            store.openedOnHistory = false
             placedCollapsible = collapsible
             guard shownCollapsed != target else { return }
             if shownCollapsed == nil || opened {
