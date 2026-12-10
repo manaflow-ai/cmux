@@ -185,16 +185,11 @@ export function useListDock(
     }
     let last = NO_DOCK;
     /// `toGrow`: what the prompt field has yet to grow, in px (under 0: to shrink).
-    /// How far the stack reaches over the view's foot once the field has grown `toGrow` px more: two
-    /// rects, no render.
-    const reach = (toGrow: number) => {
+    const measure = (fromObserver: boolean, toGrow = 0) => {
       const stack = targetDock.getBoundingClientRect();
       const box = view.getBoundingClientRect();
       const drawn = stack.height > 0 ? Math.max(0, Math.min(stack.height, box.bottom - stack.top)) : 0;
-      return { stack, box, drawn, space: drawn > 0 ? drawn + toGrow : 0 };
-    };
-    const measure = (fromObserver: boolean, toGrow = 0) => {
-      const { stack, box, drawn, space } = reach(toGrow);
+      const space = drawn > 0 ? drawn + toGrow : 0;
       const holes = drawn > 0 ? dockClearStops(dockClearSpans(targetDock, box.bottom)) : "";
       const height = Math.max(0, stack.height) + toGrow;
       // Its parts are read only while it reaches over the view: in the page's flow it is no room.
@@ -209,9 +204,13 @@ export function useListDock(
     };
     measure(false);
     let toGrow = () => 0;
+    let settle = () => {};
     // Two queries and no layout while the queue is as read.
     shown.queue = () => {
-      if (dockQueued(targetDock) !== last.queued || shown.chat !== last.chat) measure(false, toGrow());
+      if (dockQueued(targetDock) !== last.queued || shown.chat !== last.chat) {
+        settle();
+        measure(false, toGrow());
+      }
     };
     const unmounted = () => {
       shown.queue = undefined;
@@ -219,10 +218,14 @@ export function useListDock(
     if (typeof ResizeObserver === "undefined") return unmounted;
     const motion = watchDockMotion(targetDock, view, (yet) => measure(true, yet), list);
     toGrow = motion.toGrow;
+    settle = motion.settle;
     const stackObserver = new ResizeObserver(motion.resized);
     stackObserver.observe(targetDock);
     // The view's own resize moves the stack's reach with no motion of the stack's.
-    const viewObserver = new ResizeObserver(() => measure(true, motion.toGrow()));
+    const viewObserver = new ResizeObserver(() => {
+      motion.settle();
+      measure(true, motion.toGrow());
+    });
     viewObserver.observe(view);
     return () => {
       stackObserver.disconnect();
