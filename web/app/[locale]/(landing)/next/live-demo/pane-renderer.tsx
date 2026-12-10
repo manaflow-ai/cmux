@@ -412,7 +412,9 @@ function PaneLeafView({ pane, cb }: { pane: PaneLeaf; cb: PaneRenderCallbacks })
         )}
 
         {activeTab.kind === "newtab" && (
+          // Keyed by tab: each New Tab is its own composer, and opening one runs its focus-on-open.
           <NewTabPane
+            key={activeTab.id}
             embedded
             compact={cb.totalPanes > 1}
             project={cb.project}
