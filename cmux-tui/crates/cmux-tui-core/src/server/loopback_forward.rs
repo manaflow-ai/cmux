@@ -829,8 +829,8 @@ fn open(
     } else {
         None
     };
-    let remote_egress_allowed = allowed
-        && mux.control_clients().supports_capability(client, REMOTE_EGRESS_CAPABILITY);
+    let remote_egress_allowed =
+        allowed && mux.control_clients().supports_capability(client, REMOTE_EGRESS_CAPABILITY);
     let target = classify_target(&host).map(ForwardTarget::Loopback).or_else(|| {
         remote_egress_allowed
             .then(|| egress::classify_egress_host(&host).map(ForwardTarget::RemoteEgress))
@@ -903,22 +903,22 @@ fn connect_and_start(
     let started = Instant::now();
     let mut failure = OpenError::Refused;
     let mut connected = None;
-    let (candidates, is_loopback) = match target {
-        ForwardTarget::Loopback(loopback) => (loopback.candidates(port), true),
-        ForwardTarget::RemoteEgress(ref remote_host) => match egress::resolve_egress_addrs(remote_host, port) {
-            Ok(addrs) => (addrs, false),
+    let (candidates, peer_allowed): (_, fn(IpAddr) -> bool) = match target {
+        ForwardTarget::Loopback(loopback) => {
+            (loopback.candidates(port), |ip| ip.to_canonical().is_loopback())
+        }
+        ForwardTarget::RemoteEgress(ref name) => match egress::resolve_egress_addrs(name, port) {
+            Ok(addrs) => (addrs, egress::egress_ip_allowed),
             Err(()) => {
                 failure = OpenError::DeniedHost;
-                (Vec::new(), false)
+                (Vec::new(), egress::egress_ip_allowed)
             }
         },
     };
     for address in candidates {
         match TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) {
             Ok(socket) => {
-                let peer_ok = socket.peer_addr().is_ok_and(|peer| {
-                    if is_loopback { peer.ip().to_canonical().is_loopback() } else { egress::egress_ip_allowed(peer.ip()) }
-                });
+                let peer_ok = socket.peer_addr().is_ok_and(|peer| peer_allowed(peer.ip()));
                 if peer_ok {
                     connected = Some((socket, address));
                     break;
@@ -1172,7 +1172,7 @@ pub(super) fn open_for_test(
         stream,
         "127.0.0.1".into(),
         port,
-        target,
+        ForwardTarget::Loopback(target),
         DEFAULT_CLIENT_WINDOW,
         writer.clone(),
     );
