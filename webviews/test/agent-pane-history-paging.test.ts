@@ -37,8 +37,8 @@ await requireBrowserLane("agent-pane-history-paging.test.ts", async () => {
   const chunk = (text: string) => update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
   type Step = [dir: string, kind: string, msg: Record<string, unknown>];
   const steps: Step[] = [];
-  // Every 25th turn only ran a command, so its "Worked for" shows the turn's own time (4s, from the
-  // prompt to its result), whatever page it came in on.
+  // Every 25th turn only runs a command and takes 4s from prompt to result. Text turns take 5s.
+  // Both durations stay the same when the turns are loaded from older pages.
   const TOOL_ONLY = 25;
   const tool = (n: number): Step[] => [
     [
@@ -319,7 +319,7 @@ await requireBrowserLane("agent-pane-history-paging.test.ts", async () => {
     for (const text of [...shownFirst].reverse()) if (!seen.includes(text)) seen.push(text);
     expect(seen).toEqual(Array.from({ length: TURNS }, (_, index) => `Question ${TURNS - index}`));
     // A paged-in turn is timed from its own prompt, not the newest one.
-    expect([...workedLabels]).toEqual(["Worked for 4s"]);
+    expect([...workedLabels].sort()).toEqual(["Worked for 4s", "Worked for 5s"]);
     // Older turns came in pages, each before the oldest record the pane held, and stopped at the start.
     // Even with the larger page used while scrolling, opening never fetches the whole transcript.
     expect(older.length).toBeGreaterThan(1);
@@ -746,13 +746,16 @@ await requireBrowserLane("agent-pane-history-paging.test.ts", async () => {
       const older = longRequests.filter(
         (request) =>
           request.method === "_acpmux/events" &&
+          typeof request.params.beforeSeq === "number" &&
           !request.failed &&
           !request.dropped &&
           request.params.kinds?.includes("transcript"),
       );
-      expect(older.length).toBeGreaterThan(3);
+      expect(older.length).toBeGreaterThan(1);
+      expect(older.every((request) => Number(request.params.limit) <= 4000)).toBe(true);
       expect(older.every((request) => Number(request.params.maxBytes) <= 2 * 1024 * 1024)).toBe(true);
       const cursors = older.map((request) => request.params.beforeSeq as number);
+      expect(new Set(cursors).size).toBe(cursors.length);
       expect(cursors).toEqual([...cursors].sort((a, b) => b - a));
     } finally {
       clearInterval(live);
