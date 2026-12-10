@@ -110,6 +110,34 @@ class CollectFloorGuard(unittest.TestCase):
             self.assertEqual(cache.read_text(), '{"number": 1}\n', "a quota-blocked restart emptied the cache")
             self.assertEqual(cursor.read_text(), "2026-08-02 abc")
 
+    def test_the_guard_allows_pages_and_later_checks_use_the_real_page_cost(self):
+        # Preflight 32 - estimate 21 >= floor 10 allows page 1; page 1 leaves 27 at cost 5, so 27 - 5 allows page 2.
+        pr = {"number": 7, "title": "t", "mergedAt": "2026-08-01T00:00:00Z", "author": {"login": "a"},
+              "commits": {"nodes": []}, "reviewThreads": {"nodes": []}}
+        responses = [(27, True, "c1"), (22, False, None)]
+        calls = []
+
+        def fake_graphql(query, variables):
+            if "search(" not in query:
+                return {"rateLimit": {"cost": 1, "remaining": 32, "resetAt": "2026-01-01T00:00:00Z"}}
+            calls.append(variables)
+            remaining, more, end = responses[len(calls) - 1]
+            data = page(remaining, 5)
+            data["search"] = {"issueCount": 2, "pageInfo": {"hasNextPage": more, "endCursor": end}, "nodes": [pr]}
+            return data
+
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / "cache.jsonl"
+            args = argparse.Namespace(
+                repo="manaflow-ai/cmux", since="2026-08-01", until="2026-08-02", window_days=2,
+                cache=str(cache), page=20, max_pages=2, floor=10, restart=False, command="collect",
+            )
+            with mock.patch.object(review_history, "graphql", fake_graphql), contextlib.redirect_stderr(io.StringIO()):
+                review_history.collect(args)
+            self.assertEqual([c["after"] for c in calls], [None, "c1"])
+            self.assertEqual(len(cache.read_text().splitlines()), 2)
+            self.assertEqual(Path(directory, "cache.jsonl.cursor").read_text(), "2026-08-03")
+
 
 if __name__ == "__main__":
     unittest.main()
