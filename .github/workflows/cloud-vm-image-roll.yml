@@ -540,7 +540,7 @@ jobs:
   # qcow2-revoke deletes the token when the export ends.
   # Grant and revoke take the roll's deploy label like every other roll job: they sit inside the serial
   # cloud-vm-image-roll group, so a wait for the shared cmux-linux pool held every later roll after promote had shipped
-  # (48576301446: 24 min; 48584356841: 13+ min with 66/66 cmux-linux runners busy and the deploy pool idle).
+  # (48576301446: 24 min; 48584356841: 13+ min while the deploy pool was idle).
   qcow2-grant:
     needs: [plan, bake]
     if: needs.plan.outputs.roll == 'true' && needs.bake.result == 'success' && needs.bake.outputs.candidate != '' && github.ref == 'refs/heads/feat-cmux-next'
