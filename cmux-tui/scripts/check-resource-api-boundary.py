@@ -3576,6 +3576,11 @@ def _scan_region(
             # browser; only the dash-prefixed compatibility flag is exempt.
             if match.group(0) == "surface" and region[max(0, match.start() - 2):match.start()] == "--":
                 continue
+            # `cmux welcome` resolves its shortcut rows from the action
+            # catalog, whose stable key-binding id for a new terminal tab is
+            # `newSurface` (a persisted config key, not public vocabulary).
+            if match.group(0) == "newSurface" and path.as_posix().endswith("crates/cmux-tui/src/cli/welcome.rs"):
+                continue
             # A terminal identity variable's name (`CMUX_SURFACE_ID`) is a
             # process-environment key the terminal carries, not vocabulary.
             if match.group(0) in terminal_env_names:
