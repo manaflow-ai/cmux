@@ -1,12 +1,12 @@
 public import AppKit
-import CmuxNextDesign
+public import CmuxNextDesign
 
 /// The Quick Agent Chat panel: a borderless composer floating over any app
 /// and every Space. Unlike `ActiveAppKeyPanel` it takes the keys while cmux
 /// is in the background, without activating cmux, so the summoning hot key
 /// leaves the user in their app.
 public final class QuickComposerPanel: NSPanel, QuickComposerWindow, NSWindowDelegate {
-    static let size = CGSize(width: 680, height: 220)
+    static let size = CGSize(width: 680, height: 176)
 
     public var onResignKey: (() -> Void)?
     public var onCancel: (() -> Void)?
@@ -70,7 +70,7 @@ public final class QuickComposerPanel: NSPanel, QuickComposerWindow, NSWindowDel
         }
         // The floating chat stays where it was moved to; summoned on another screen, it opens where it was left there.
         if !isVisible, let screen = Self.screenUnderPointer() {
-            let composer = Self.placement(size: holdsChat ? Self.size : frame.size, in: screen.visibleFrame)
+            let composer = Self.placement(size: Self.size, in: screen.visibleFrame)
             let display = FloatingChatFrames.display(screen)
             if !holdsChat {
                 setFrame(composer, display: false)
@@ -88,14 +88,12 @@ public final class QuickComposerPanel: NSPanel, QuickComposerWindow, NSWindowDel
         orderOut(nil)
     }
 
-    /// Horizontally centered, its top a quarter of the way down `visible`,
-    /// kept inside it.
+    /// Horizontally and vertically centered inside `visible`.
     static func placement(size: CGSize, in visible: CGRect) -> CGRect {
         let width = min(size.width, visible.width)
         let height = min(size.height, visible.height)
         let x = visible.midX - width / 2
-        let top = visible.maxY - visible.height / 4
-        let y = max(visible.minY, top - height)
+        let y = visible.midY - height / 2
         return CGRect(x: x.rounded(), y: y.rounded(), width: width, height: height)
     }
 

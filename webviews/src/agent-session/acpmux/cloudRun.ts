@@ -179,6 +179,23 @@ export function pickOnlyNewChat(page: {
   );
 }
 
+/// Start Agent's quick panel offers Cloud (when Cloud v2 is enabled) before the first prompt, so it
+/// can inherit Cloud from the active Cloud chat or `lastNewChatPlace()` like Cmd-N / Cmd-D / Cmd-Shift-D.
+export function quickCloudOfferable(page: {
+  quick: boolean;
+  fresh: boolean;
+  onOtherMachine: boolean;
+  sessionId?: string;
+  summarySessionId?: string;
+  switching: boolean;
+  selectionPending: boolean;
+  cloudV2: boolean;
+}): boolean {
+  if (!page.quick || !page.fresh || page.onOtherMachine || !page.cloudV2 || page.selectionPending) return false;
+  if (!page.sessionId && !page.summarySessionId) return true;
+  return Boolean(page.sessionId) && (page.summarySessionId === page.sessionId || page.switching);
+}
+
 /// The host's answer: ok, or a code with the host's words. `retryable`: retrying can help (machine
 /// didn't connect, copy timed out), so the card offers Retry.
 export type CloudStartAnswer =

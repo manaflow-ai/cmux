@@ -37,9 +37,9 @@ export function QuickSurface({
   useFloatingKeys(floating);
   const holding = floating?.state.holding === true;
   const [root, setRoot] = useState<HTMLDivElement | null>(null);
-  // The panel is a bottom-aligned column, so its asks and composer rest at its foot, where the app's
-  // toasts rest, with or without a thread above: the app's toasts lift above the whole stack and
-  // never cover it (toastAvoidance.ts), and the composer never moves for them.
+  // The empty launcher centers its composer and key hints vertically; once a transcript or floating
+  // chat sits above, it bottom-aligns so asks and composer rest at the foot where the app's toasts
+  // avoid them (toastAvoidance.ts).
   useEffect(() => (root ? reportToastAvoidance(root, quickBottomStack) : undefined), [root]);
   if (floating && holding && floating.state.collapsed)
     return (
