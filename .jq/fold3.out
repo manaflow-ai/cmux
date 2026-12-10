@@ -1,0 +1,6 @@
+cmux-ci: COMMAND was one shell string, so it runs as `bash -c 'cd webviews && bun test test/chat-flow-shift-budget-browser.test.ts'`
+lane-gh ci: refused: cmux-ci through the broker needs credential host-gh (a token per call cannot reach the checks' host repo)
+{
+ "ok": false,
+ "error": "refused: cmux-ci through the broker needs credential host-gh (a token per call cannot reach the checks' host repo)"
+}
