@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48568438711",
+  "recorded_at": "2026-12-10T14:42:15Z",
+  "reason": "cmux-tui 50525cd081b3 changes the image's cmux-tui (pinned 1d8b51f75f7b)",
+  "dry_run": false,
+  "cmux_tui": "50525cd081b3689dc0caa19e237281a1a939cdab",
+  "fixes": [
+    {
+      "sha": "2a02d352442c5c2335dcbfe9a0d7889c0a3bdd85",
+      "mergedAt": "2026-12-10T13:29:13Z",
+      "subject": "cmux-encode: ultra's spend ceiling, a QP ceiling that follows the rate (#79054)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T14:42:15Z",
+    "snapshot_id": "sh-79f10fba773644d0a629859acd616467",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48568438711): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "06dd717ad8e70e5cf7e98e8be4b230494c7ad730",
+    "image": "cloud-native-auto-50525cd0-48568438711-1",
+    "revision": "ci-48568438711-1",
+    "at": "2026-12-10T14:42:15Z"
+  },
+  "rolled_back": false
+}
