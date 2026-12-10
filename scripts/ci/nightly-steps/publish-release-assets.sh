@@ -8,20 +8,19 @@
 # Every wait in this job (notes, assets, archive, gh) shares one hour
 # (GH_BUDGET_WAIT_MAX_SECONDS), so the job's 120 minutes keep 60 for the work.
 set -euo pipefail
-# The preceding choose step records only variants whose artifacts and tested
-# digests belong to this run. This lets nightly-next publish Intel when its
-# optional leg passes while retaining the previous Intel feed when it fails.
-if [ -n "${NIGHTLY_PUBLISH_VARIANTS:-}" ]; then
-  read -ra variants <<< "$NIGHTLY_PUBLISH_VARIANTS"
-elif [ "${NIGHTLY_TRACK:-}" = rc ]; then
+# RC publishes universal + arm64 + x86_64 and the legacy universal alias (decide.cjs).
+# Nightly and nightly-next stay arm64-only (Intel, universal and legacy names keep their last build).
+if [ "${NIGHTLY_TRACK:-}" = rc ]; then
   variants=(arm64 x86_64 universal)
+  aliases=(
+    "${CHANNEL_DMG_PREFIX}-arm64.dmg"
+    "${CHANNEL_DMG_PREFIX}-x86_64.dmg"
+    "${CHANNEL_DMG_PREFIX}-universal.dmg"
+    "${CHANNEL_DMG_PREFIX}.dmg"
+  )
 else
   variants=(arm64)
-fi
-aliases=()
-for variant in "${variants[@]}"; do aliases+=("${CHANNEL_DMG_PREFIX}-${variant}.dmg"); done
-if [[ " ${variants[*]} " == *" universal "* ]]; then
-  aliases+=("${CHANNEL_DMG_PREFIX}.dmg")
+  aliases=("${CHANNEL_DMG_PREFIX}-arm64.dmg")
 fi
 args=()
 for variant in "${variants[@]}"; do
