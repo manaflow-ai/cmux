@@ -76,11 +76,18 @@ fn history_now() -> bool {
 }
 
 /// [`level_of`] of the settings file as it is now.
-fn level_now() -> Option<i32> {
-    match crate::user_settings::read() {
-        crate::user_settings::Settings::Parsed(doc) => level_of(&doc),
-        _ => None,
+fn level_from_settings(settings: &crate::user_settings::Settings) -> Option<i32> {
+    match settings {
+        crate::user_settings::Settings::Parsed(doc) => level_of(doc),
+        // No settings file means the documented defaults apply. A malformed or unreadable file
+        // stays fail-closed so a torn write cannot enable background compression unexpectedly.
+        crate::user_settings::Settings::Missing => Some(crate::store::cold_segments::DEFAULT_LEVEL),
+        crate::user_settings::Settings::Unreadable(_) => None,
     }
+}
+
+fn level_now() -> Option<i32> {
+    level_from_settings(&crate::user_settings::read())
 }
 
 impl Hub {

@@ -70,10 +70,10 @@ fn the_history_setting_is_on_unless_false() {
     assert!(!history_of(&json!({"agents": {"chats": {"coldSegmentsHistory": false}}})));
 }
 
-/// Off unless the settings say so, at level 3 unless they name one from 1 to 19; flat and
-/// nested keys alike.
+/// On by default at level 3, unless disabled or given a level from 1 to 19; flat and nested keys
+/// alike.
 #[test]
-fn the_setting_is_off_by_default_and_names_the_level() {
+fn the_setting_is_on_by_default_and_names_the_level() {
     assert_eq!(level_of(&json!({})), Some(3));
     assert_eq!(level_of(&json!({"agents.chats.coldSegments": false})), None);
     assert_eq!(level_of(&json!({"agents.chats.coldSegmentsLevel": 9})), Some(9));
@@ -86,6 +86,19 @@ fn the_setting_is_off_by_default_and_names_the_level() {
         level_of(&json!({"agents.chats.coldSegments": true, "agents.chats.coldSegmentsLevel": 40})),
         Some(3)
     );
+}
+
+#[test]
+fn a_missing_settings_file_uses_the_default_but_an_unreadable_one_stays_off() {
+    use crate::user_settings::Settings;
+
+    assert_eq!(level_from_settings(&Settings::Missing), Some(3));
+    assert_eq!(level_from_settings(&Settings::Parsed(json!({}))), Some(3));
+    assert_eq!(
+        level_from_settings(&Settings::Parsed(json!({"agents.chats.coldSegments": false}))),
+        None
+    );
+    assert_eq!(level_from_settings(&Settings::Unreadable("half-written".into())), None);
 }
 
 /// With the setting off a seal moves nothing; on, the one worker moves every sealed segment as
