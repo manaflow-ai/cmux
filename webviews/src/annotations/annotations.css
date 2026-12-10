@@ -75,6 +75,17 @@
   z-index: var(--layer-overlay);
   pointer-events: none;
 }
+/* Markers anchored in the scroller of their words (AnnotationOverlay's useScrollerLayers): a layer at the
+   scrolled content's top left, so the compositor moves each marker with its text while it scrolls and no
+   script places it per frame (Leo, 2026-12-09: "make it follow the scroll"). Clipped by the scroller and
+   drawn under what sits over it (the composer dock). */
+.cv-annotation-markers.cv-annotation-markers--anchored {
+  position: absolute;
+  inset: 0 auto auto 0;
+  width: 0;
+  height: 0;
+  z-index: var(--layer-raised);
+}
 .cv-annotation-marker {
   position: absolute;
   z-index: var(--layer-raised);
