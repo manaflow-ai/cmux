@@ -43,8 +43,8 @@ use crate::platform::transport;
 
 const COMMAND: &str = "loopback-splice";
 
+/// Unknown fields are ignored, so a newer bridge's line still reaches an older daemon.
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Line {
     #[serde(default)]
     id: Option<Value>,
@@ -157,9 +157,7 @@ impl Request {
         // The whole name decides, as for `loopback-open`; only the audit record is cut short.
         let target = classify_target(&host).map(ForwardTarget::Loopback).or_else(|| {
             (allowed && egress)
-                .then(|| {
-                    super::egress::classify_egress_host(&host).map(ForwardTarget::RemoteEgress)
-                })
+                .then(|| super::classify_egress_host(&host).map(ForwardTarget::RemoteEgress))
                 .flatten()
         });
         let host: String = host.chars().take(MAX_HOST_BYTES).collect();

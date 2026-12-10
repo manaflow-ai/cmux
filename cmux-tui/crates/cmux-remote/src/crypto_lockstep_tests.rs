@@ -105,8 +105,7 @@ fn hello(early: Vec<String>, grant: Option<String>) -> ClientHello {
         resume: BTreeMap::new(),
         grant,
         early,
-        tunnel_resume: false,
-        link_probe: false,
+        ..ClientHello::default()
     }
 }
 

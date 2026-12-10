@@ -453,6 +453,7 @@ struct ClientPrelude {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(Default))]
 struct ClientHello {
     device_name: String,
     resume: BTreeMap<Lane, u64>,
