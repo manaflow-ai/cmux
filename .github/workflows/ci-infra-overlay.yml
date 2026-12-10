@@ -46,10 +46,15 @@ jobs:
           d="$RUNNER_TEMP/ci-infra"; rm -rf "$d"; mkdir -p "$d"; cd "$d"
           git init -q && git remote add origin https://github.com/manaflow-ai/cmux-infra.git
           git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CI_INFRA_TOKEN" | base64 | tr -d '\n')"
-          git sparse-checkout set --no-cone /cmux/scripts/ci/
+          git sparse-checkout set --no-cone /cmux/scripts/ci/ /cmux/tests/ /cmux/infra-only.txt
           if timeout 120 git fetch -q --depth 1 --filter=blob:none origin "$ref" && timeout 60 git checkout -q FETCH_HEAD; then
             echo "ref=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
             echo "cmux-infra $(git rev-parse --short=12 FETCH_HEAD) ($ref) cmux/scripts/ci: $(find cmux/scripts/ci -type f | wc -l) files"
+            # The copied guard tests ride the same ref (design step 1): files cmux never gets (infra-only.txt) stay out.
+            if [ -d cmux/tests ]; then
+              grep -E '^tests/' cmux/infra-only.txt 2>/dev/null | while IFS= read -r f; do rm -rf "cmux/$f"; done || true
+              echo "tests=1" >> "$GITHUB_OUTPUT"
+            fi
           else
             echo "::error::cmux-infra $ref fetch failed: jobs run cmux's own scripts/ci (RFD 0284)"
           fi
@@ -65,3 +70,14 @@ jobs:
           overwrite: true
           include-hidden-files: true
           if-no-files-found: error
+      - name: Upload its copied tests for this run's jobs (one day)
+        if: steps.fetch.outputs.tests == '1'
+        timeout-minutes: 3
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ci-infra-tests-${{ inputs.name }}
+          path: ${{ runner.temp }}/ci-infra/cmux/tests
+          retention-days: 1  # retention-class: handoff
+          overwrite: true
+          include-hidden-files: true
+          if-no-files-found: warn
