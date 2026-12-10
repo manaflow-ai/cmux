@@ -44,7 +44,9 @@
 # file://), CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS, CMUX_NIGHTLY_APP_FFI_POLL_SECONDS (default 30),
 # CMUX_APP_FFI_PIN_REMOTE (the fetch remote when the checkout has no origin),
 # CMUX_NIGHTLY_APP_FFI_FROM_SOURCE (default 1; 0 keeps the failure when no release is published),
-# CMUX_NIGHTLY_APP_FFI_BUILD (tests: a command that prints "zip PATH" and "checksum HEX" instead of compiling),
+# CMUX_NIGHTLY_APP_FFI_BUILD (tests: a command that prints "zip PATH" and "checksum HEX" instead of compiling;
+# it gets CMUX_APP_FFI_ARCHS), CMUX_NIGHTLY_APP_FFI_ARCHS or NIGHTLY_COMPILE_ARCHS (the from-source slices, default
+# arm64; an RC's "arm64 x86_64" builds universal),
 # CMUX_SWIFTPM_ARTIFACT_CACHE (tests: the artifacts directory to seed; unset uses SwiftPM's own),
 # CMUX_SWIFTPM_ARTIFACT_STORE (tests: the checksum-keyed store; unset uses the host's).
 set -euo pipefail
@@ -68,6 +70,15 @@ manifest=Packages/macOS/CmuxNext/Package.swift
 release_base="${CMUX_APP_FFI_RELEASE_BASE:-https://github.com/manaflow-ai/cmux/releases/download}"
 wait_s="${CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS:-0}"
 built_index="${CMUX_APP_FFI_BUILT_INDEX:-${HOME:-/tmp}/Library/Caches/cmux-app-ffi-built}"
+# The slices this build links. An RC compiles universal (decide's compile_archs, NIGHTLY_COMPILE_ARCHS "arm64 x86_64"),
+# so its from-source FFI needs an x86_64 slice too: rc/v2.0.0 run 48504326134 (2026-12-10) built an arm64-only
+# libcmux_app_ffi.dylib here and the x86_64 link failed on every _cmux_* and _acpmux_client_* symbol.
+ffi_archs="${CMUX_NIGHTLY_APP_FFI_ARCHS:-${NIGHTLY_COMPILE_ARCHS:-arm64}}"
+ffi_archs="$(printf '%s\n' ${ffi_archs//,/ } | sed 's/^aarch64$/arm64/' | sort -u | paste -sd, -)"
+[[ "$ffi_archs" =~ ^(arm64|x86_64)(,(arm64|x86_64))*$ ]] || { echo "error: unsupported app FFI architectures '$ffi_archs'" >&2; exit 2; }
+# A kept from-source zip holds the slices it was built with: an arm64-only one is never reused for a universal build.
+ffi_kept_suffix=""
+[[ "$ffi_archs" == arm64 ]] || ffi_kept_suffix="-${ffi_archs//,/_}"
 (( check_only )) && wait_s=0
 poll_s="${CMUX_NIGHTLY_APP_FFI_POLL_SECONDS:-30}"
 remote=origin
@@ -84,11 +95,15 @@ compile_app_ffi_zip() {
     export PATH="$HOME/.cargo/bin:$PATH"
   fi
   command -v cargo >/dev/null 2>&1 || { echo "error: cargo is not available to build CCmuxAppFFI from source" >&2; exit 1; }
+  if [[ "$ffi_archs" == *x86_64* ]]; then
+    # build-app-ffi.sh refuses a Rust target the toolchain lacks; an arm64 builder has no x86_64 std by default.
+    (cd cmux-tui && rustup target add x86_64-apple-darwin aarch64-apple-darwin) >&2
+  fi
   out="${CMUX_NIGHTLY_APP_FFI_OUT:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/nightly-app-ffi-$$}"
   rm -rf "$out"
   mkdir -p "$out"
   CMUX_APP_FFI_OUT="$out" \
-    CMUX_APP_FFI_ARCHS="${CMUX_NIGHTLY_APP_FFI_ARCHS:-arm64}" \
+    CMUX_APP_FFI_ARCHS="$ffi_archs" \
     CMUX_APP_FFI_PERSIST_TARGET="${CMUX_APP_FFI_PERSIST_TARGET:-1}" \
     bash scripts/cmux-next/build-app-ffi.sh >&2
   bash scripts/cmux-next/stamp-app-ffi-mtimes.sh "$out/CCmuxAppFFI.xcframework" "$last" >&2
@@ -104,7 +119,7 @@ pin_built_from_source() {
   local build_out zip_path checksum url
   build_out="$(mktemp)"
   echo "app FFI tip pin: no release of cmux-app-ffi-${last:0:12} was published within ${wait_s} s; building CCmuxAppFFI from this checkout" >&2
-  local kept="$built_index/$last" kept_sum=""
+  local kept="$built_index/$last$ffi_kept_suffix" kept_sum=""
   [[ -f "$kept/checksum" && -f "$kept/$asset" ]] && kept_sum="$(tr -d '[:space:]' < "$kept/checksum")"
   if [[ "$kept_sum" =~ ^[0-9a-f]{64}$ && "$(shasum -a 256 "$kept/$asset" | awk '{print $1}')" == "$kept_sum" ]]; then
     # BUILT_FFI_KEPT: the FFI inputs are those of $last, so an earlier from-source build of $last on this host is
@@ -112,7 +127,7 @@ pin_built_from_source() {
     echo "app FFI tip pin: reusing this host's earlier from-source build of cmux-app-ffi-${last:0:12} ($kept_sum)" >&2
     printf 'zip %s\nchecksum %s\n' "$kept/$asset" "$kept_sum" >"$build_out"
   elif [[ -n "${CMUX_NIGHTLY_APP_FFI_BUILD:-}" ]]; then
-    bash "$CMUX_NIGHTLY_APP_FFI_BUILD" >"$build_out"
+    CMUX_APP_FFI_ARCHS="$ffi_archs" bash "$CMUX_NIGHTLY_APP_FFI_BUILD" >"$build_out"
   else
     compile_app_ffi_zip >"$build_out"
   fi

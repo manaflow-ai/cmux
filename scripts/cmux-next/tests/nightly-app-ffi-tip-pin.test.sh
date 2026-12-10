@@ -71,6 +71,7 @@ set -euo pipefail
 mkdir -p "$stubdir"
 printf 'built-from-checkout\n' > "$stubdir/CCmuxAppFFI.xcframework.zip"
 git rev-parse HEAD > "$stubdir/built-head"
+printf '%s\n' "\${CMUX_APP_FFI_ARCHS:-}" > "$stubdir/built-archs"
 sum="\$(shasum -a 256 "$stubdir/CCmuxAppFFI.xcframework.zip" | awk '{print \$1}')"
 printf 'zip %s\nchecksum %s\n' "$stubdir/CCmuxAppFFI.xcframework.zip" "\$sum"
 EOF
@@ -127,6 +128,19 @@ out="$(run)" || fail "the kept from-source FFI was not reused: $out"
 [[ "$out" == *"reusing this host's earlier from-source build of cmux-app-ffi-${v2:0:12}"* ]] || fail "no reuse line: $out"
 [[ "$(pinned)" == "$v2 $built_sum" ]] || fail "the reused pin is not the kept build: $(pinned)"
 [[ "$out" != *"waiting up to 1200"* ]] || fail "the default still waits for a release: $out"
+git -C "$repo" checkout -q -- Packages
+
+# An RC compiles universal (NIGHTLY_COMPILE_ARCHS "arm64 x86_64", rc/v2.0.0 run 48504326134): the arm64-only kept
+# zip above is never linked (the failing stub proves it compiles), and the compile asks for both slices.
+out="$(NIGHTLY_COMPILE_ARCHS="arm64 x86_64" run)" && fail "a universal build reused the arm64-only kept FFI: $out"
+git -C "$repo" checkout -q -- Packages
+out="$(NIGHTLY_COMPILE_ARCHS="arm64 x86_64" CMUX_NIGHTLY_APP_FFI_BUILD="$stub" run)" \
+  || fail "a universal build did not compile the FFI from source: $out"
+[[ "$(cat "$stubdir/built-archs")" == "arm64,x86_64" ]] || fail "the universal compile asked for '$(cat "$stubdir/built-archs")'"
+git -C "$repo" checkout -q -- Packages
+# The universal zip is kept under its own key: the next universal build of the same sources reuses it.
+out="$(NIGHTLY_COMPILE_ARCHS="arm64 x86_64" run)" || fail "the kept universal FFI was not reused: $out"
+[[ "$out" == *"reusing this host's earlier from-source build"* ]] || fail "no universal reuse line: $out"
 git -C "$repo" checkout -q -- Packages
 
 # The release of the push's later commit (same FFI sources) is taken when the change's own tag is absent.
