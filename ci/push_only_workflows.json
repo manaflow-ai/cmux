@@ -22,6 +22,10 @@
       "step": "app-platform",
       "why": "Pull requests run the same gate as the app-platform step (pr-pipeline.yml); this keeps the base and dispatch runs."
     },
+    "app-pointer-shadow.yml": {
+      "kind": "advisory",
+      "why": "Shadow NIGHTLY pointer (RFD 0217): each landing writes one feed row from the newest notarized landed commit; it needs a landed commit, so a PR has nothing to point at, and nothing waits on it."
+    },
     "app-store-shelf-cargo-seed.yml": {
       "kind": "seed",
       "why": "Saves the shelf check's compiled dependencies for pull requests to restore."
