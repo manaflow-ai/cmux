@@ -247,7 +247,7 @@ fn linux_harness_cpu_ticks_reads_one_process_record() {
 /// The default flip sits behind its flag until a real device tested it: off gives `normal` back,
 /// and the flag never changes a class something named.
 #[test]
-fn the_dynamic_default_has_a_flag_that_turns_it_back_to_normal() {
+fn the_default_flag_does_not_override_a_named_class() {
     assert_eq!(flagged_default(DEFAULT, None), CpuClass::Dynamic);
     assert_eq!(flagged_default(DEFAULT, Some("1")), CpuClass::Dynamic);
     for off in ["0", "off", " OFF ", "false"] {
