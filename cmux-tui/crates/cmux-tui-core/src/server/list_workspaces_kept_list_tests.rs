@@ -352,6 +352,11 @@ fn a_cursor_is_answered_after_more_changes_than_the_old_ring_held() {
     let (_, whole) = whole_read(&mac, &digesting());
     line("300 changes, each read by another client", cost.path, &cost, &whole, &cell, now.len());
     assert!(cell.clean(), "{cell:?}: {}", first_difference(&kept.rows, &now));
+    eprintln!(
+        "LIST-RING | workspaces {} | record bytes {} |",
+        now.len(),
+        mac.mux.workspace_delta.record_bytes()
+    );
     assert!(mac.mux.workspace_delta.record_bytes() < 64 * count().max(64));
     mac.mux.shutdown();
 }
