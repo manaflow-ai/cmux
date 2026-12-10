@@ -430,6 +430,73 @@ struct NewTabOwedFrameTests {
         if owing { #expect(view.owesNewTabFrame, "fixture: the page paid its frame") }
     }
 
+    /// A page moved into a new workspace's stand-in pane while it owes its frame: the move waits, out of the window, for
+    /// that frame (no kept drawn frame: the page came from where pages wait). The window's hold has it draw out of
+    /// sight. It drew at its pane's size, still owing. Returns once that frame came.
+    private func pageMovedIntoAStandInDuringAHold() async throws -> (view: AgentPaneView, chromium: FakeChromiumPage, frames: Frames, pane: Pane, window: NSWindow) {
+        let (view, chromium, frames) = try await makePage(chromium: true)
+        let fake = try #require(chromium)
+        #expect(view.prepareNewTab(Self.there))
+        try #require(view.owesNewTabFrame && frames.asked.count == 1)
+        let window = makeWindow(Self.size)
+        let standIn = Pane(frame: NSRect(origin: .zero, size: Self.size))
+        window.contentView?.addSubview(standIn)
+        view.coverMove(in: standIn, size: Self.size, limit: .seconds(3)) { _ in }
+        standIn.addSubview(view)
+        view.frame = standIn.bounds
+        view.layoutSubtreeIfNeeded()
+        try #require(view.holdsPageAway, "fixture: the page that owes its frame showed in the stand-in's pane")
+        try #require(view.drawUnseenForPaintHold(), "fixture: the page does not draw out of sight for the window's hold")
+        let asked = Date().addingTimeInterval(5)
+        while sizeWaits(fake) < 1, Date() < asked { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(sizeWaits(fake) == 1)
+        try await Task.sleep(for: .milliseconds(200)) // its frame at the pane's size came, the screen before
+        try #require(view.holdsPageAway && view.owesNewTabFrame)
+        return (view, fake, frames, standIn, window)
+    }
+
+    /// A run of New Workspace keys: the window's hold reaches its limit just after the page in the new workspace drew
+    /// the frame it owed, while its move asks once more for a frame at its pane's size. It drew its new screen there
+    /// already: it shows as the hold ends, not the pane's bare ground until that last answer (6 refreshes in a take).
+    @Test func aPageThatPaidItsFrameShowsWhenTheHoldEndsBeforeItsMovesLastAnswer() async throws {
+        let (view, _, frames, _, window) = try await pageMovedIntoAStandInDuringAHold()
+        defer { window.close() }
+        frames.draw()
+        frames.draw()
+        try #require(!view.owesNewTabFrame, "fixture: the page still owes its frame")
+
+        // The hold's limit passes in the same turn: the move's last answer has not come.
+        view.endDrawingUnseen()
+        view.layoutSubtreeIfNeeded()
+        #expect(!view.holdsPageAway, "the hold ended and the new pane shows its bare ground until the move's last answer")
+        #expect(view.pageContent.frame == view.topBar.pageFrame(in: view.bounds))
+    }
+
+    /// A run of New Workspace keys: the daemon's pane takes over a stand-in whose page still waits for the frame it
+    /// owes. The takeover keeps what the page drew, as any other; then the hold reaches its limit before that frame. The
+    /// page shows with what it drew at its pane's size, not the pane's bare ground until its frame (11 refreshes).
+    @Test func aStandInsPageTakenOverWhileItsMoveWaitsKeepsWhatItDrewWhenTheHoldEnds() async throws {
+        let (view, _, _, standIn, window) = try await pageMovedIntoAStandInDuringAHold()
+        defer { window.close() }
+
+        // The daemon's pane takes the tab over while the move still waits.
+        let taken = Pane(frame: NSRect(origin: .zero, size: Self.size))
+        window.contentView?.addSubview(taken)
+        view.coverMove(in: taken, size: Self.size, limit: .seconds(3), keepsDrawnFrame: true) { _ in }
+        view.removeFromSuperview()
+        standIn.removeFromSuperview()
+        taken.addSubview(view)
+        view.frame = taken.bounds
+        view.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(200)) // its frame at the new pane's size, still the screen before
+        try #require(view.holdsPageAway && view.owesNewTabFrame)
+
+        view.endDrawingUnseen()
+        view.layoutSubtreeIfNeeded()
+        #expect(!view.holdsPageAway, "the hold ended and the taken-over pane shows its bare ground until the page's frame")
+        #expect(view.pageContent.frame == view.topBar.pageFrame(in: view.bounds))
+    }
+
     @Test func aChromiumPageThatDrewItsScreenShowsInItsPanesFirstLayout() async throws {
         let (view, chromium, frames) = try await makePage(chromium: true)
         let fake = try #require(chromium)
