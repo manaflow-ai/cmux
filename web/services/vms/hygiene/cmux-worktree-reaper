@@ -119,9 +119,26 @@ report() { printf '%-6s %-9s %s  %s\n' "$1" "$2" "$3" "${4:-}"; }
 # every worktree counts as live.
 held="$state_dir/held"
 if [ -d /proc/self/fd ]; then
+  readlink_many=0
+  [ "$(readlink /proc/self/cwd /proc/self/cwd 2>/dev/null | grep -c '^/')" = 2 ] && readlink_many=1
   for p in /proc/[0-9]*; do
-    readlink "$p/cwd" 2>/dev/null; readlink "$p/exe" 2>/dev/null
-    for fd in "$p"/fd/*; do readlink "$fd" 2>/dev/null; done
+    # On a shared Linux runner, another user's /proc entries are not useful
+    # to this non-root reaper and their fd paths are commonly unreadable.
+    # Skipping them also avoids paying for every unrelated process. When
+    # readlink accepts multiple paths, batch at most 2048 per process so a
+    # process with many descriptors does not spawn one child per descriptor.
+    [ -O "$p" ] || continue
+    if [ "$readlink_many" = 1 ]; then
+      paths=("$p/cwd" "$p/exe" "$p"/fd/*)
+      i=0
+      while [ "$i" -lt "${#paths[@]}" ]; do
+        readlink "${paths[@]:i:2048}" 2>/dev/null
+        i=$((i + 2048))
+      done
+    else
+      readlink "$p/cwd" 2>/dev/null; readlink "$p/exe" 2>/dev/null
+      for fd in "$p"/fd/*; do readlink "$fd" 2>/dev/null; done
+    fi
   done | grep '^/' | sort -u > "$held"
 elif command -v lsof >/dev/null 2>&1; then
   lsof -n -F n 2>/dev/null | sed -n 's/^n//p' | grep '^/' | sort -u > "$held"
