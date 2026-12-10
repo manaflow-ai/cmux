@@ -3254,18 +3254,24 @@ class MergedTreeCompile(unittest.TestCase):
         for path in ("Packages/macOS/CmuxNext/CEFShim/src/shim_history_actor.mm", "Packages/macOS/X/Sources/C/a.c",
                      "Packages/macOS/X/Sources/C/include/a.h", "Packages/macOS/X/Sources/C/module.modulemap"):
             self.assertEqual(route([path])["swift"], "true", path)
-        # CmuxNext links local Shared packages too; their source and manifest changes
-        # must compile the app rather than waiting for a post-merge nightly build.
-        for path in ("Packages/Shared/CmuxTheme/Sources/CmuxTheme/AppTheme.swift",
-                     "Packages/Shared/CmuxTheme/Package.swift",
-                     "Packages/Shared/CmuxTheme/Sources/C/include/a.h",
-                     "Packages/Shared/CmuxTheme/README.md"):
-            expected = "false" if path.endswith("README.md") else "true"
-            self.assertEqual(route([path])["swift"], expected, path)
         self.assertEqual(route(["Packages/macOS/CmuxNext/README.md"])["swift"], "false")
         # webviews/ has its own typecheck (the fast-gates job's webviews checks): no TypeScript route.
         self.assertEqual(route(["webviews/src/a.ts", "docs/x.md"]),
                          {"swift": "false", "rust": "false", "locks": "false", "ts_workspaces": ""})
+
+    def test_shared_package_compile_inputs_route_like_macos_packages(self):
+        # CmuxNext links local Shared packages; their native sources and package
+        # metadata must reach the compile gate, while documentation must not.
+        inputs = ("Sources/Theme.swift", "Package.swift", "Package.resolved",
+                  "Sources/C/a.m", "Sources/C/a.mm", "Sources/C/a.c",
+                  "Sources/C/a.cc", "Sources/C/a.cpp", "Sources/C/a.h",
+                  "Sources/C/a.hpp", "Sources/C/module.modulemap")
+        for tree in ("macOS", "Shared"):
+            for relative in inputs + ("README.md",):
+                path = f"Packages/{tree}/Example/{relative}"
+                with self.subTest(path=path):
+                    expected = "false" if relative == "README.md" else "true"
+                    self.assertEqual(self.module.compile_route([path])["swift"], expected)
 
     def test_no_file_list_runs_both_compiles(self):
         self.assertEqual(self.module.compile_route(None),
