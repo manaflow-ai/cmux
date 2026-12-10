@@ -84,7 +84,7 @@ run() { # extra args go to the tip-pin script; a release path that compiles hits
     CMUX_APP_FFI_STORE="${CMUX_APP_FFI_STORE:-${CMUX_APP_FFI_BUILT_INDEX:-$cache.built}}" \
     CMUX_TOOLCHAIN_STORE="${CMUX_TOOLCHAIN_STORE:-$tmp/toolchain}" \
     CMUX_SEED_SRC_ROOT="$tmp/seed-source" \
-    CMUX_NIGHTLY_APP_FFI_ARCHS="${CMUX_NIGHTLY_APP_FFI_ARCHS:-arm64}" \
+    CMUX_NIGHTLY_APP_FFI_ARCHS="${CMUX_NIGHTLY_APP_FFI_ARCHS-arm64}" \
     CMUX_NIGHTLY_APP_FFI_BUILD="${CMUX_NIGHTLY_APP_FFI_BUILD:-$failbuild}" \
     bash scripts/cmux-next/nightly-app-ffi-tip-pin.sh "$@" 2>&1)
 }
@@ -154,6 +154,11 @@ out="$(CMUX_NIGHTLY_APP_FFI_ARCHS='arm64 x86_64' CMUX_NIGHTLY_APP_FFI_BUILD="$st
 universal_sum="$(pinned | awk '{print $2}')"
 git -C "$repo" checkout -q -- Packages
 out="$(CMUX_NIGHTLY_APP_FFI_ARCHS='x86_64 arm64 arm64' run)" || fail "reordered architecture set missed: $out"
+git -C "$repo" checkout -q -- Packages
+# An RC names no FFI set: its NIGHTLY_COMPILE_ARCHS "arm64 x86_64" picks the universal one (the failing stub proves
+# no arm64-only build ran), as rc/v2.0.0 run 48504326134 needed.
+out="$(CMUX_NIGHTLY_APP_FFI_ARCHS= NIGHTLY_COMPILE_ARCHS='arm64 x86_64' run)" || fail "an RC's compile set was not universal: $out"
+[[ "$(pinned | awk '{print $2}')" == "$universal_sum" ]] || fail "an RC linked a non-universal FFI: $(pinned)"
 [[ "$(pinned)" == "$v2 $universal_sum" ]] || fail "wrong universal artifact"
 git -C "$repo" checkout -q -- Packages
 out="$(CMUX_NIGHTLY_APP_FFI_ARCHS='x86_64,aarch64' run)" || fail "comma-separated architecture aliases missed: $out"
