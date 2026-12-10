@@ -65,6 +65,11 @@ MAX_ATTEMPTS = 3
 CONFLICT_TITLE = "immutable-r2-conflict"
 TREE_PREFLIGHT_JOB = "cmux-tui tree preflight"
 RETRIED_BRANCHES = ("feat-cmux-next", "nightly-next")
+# QUEUED_LEG_STALL: cmux-tui-artifacts.yml's queued-leg watch fails this step, then cancels its run, when a build leg
+# waited 15 min with no runner and no leg ran (scripts/ci/cmux_tui_queued_leg_watch.py). Its rerun is attempt 2, where
+# the legs take the retry runner. 2026-12-10: the NIGHTLY's darwin leg sat 65 min queued on a label no runner took.
+STALL_WATCH_JOB = "watch the build legs for a stalled queue"
+STALL_WATCH_STEP = "Watch for a build leg queued past its bound"
 TREE_PUBLISH_JOBS = ("publish tree-addressed cmux-tui", "publish pull request tree-addressed cmux-tui")
 # A Rust compile error, the same detector as feat-cmux-next's cmux_tui_tree_handoff.compile_error_failure (the channel
 # heal and tree requests hold on it): a build leg's log names a coded rustc error that is not a runner's cache or
@@ -156,6 +161,13 @@ def superseded(run: dict, newest: dict | None) -> bool:
                 and int(newest.get("id") or 0) > int(run.get("id") or 0))
 
 
+def stall_cancelled(jobs: list[dict]) -> bool:
+    """Whether the queued-leg watch marked this run: its watch step failed (it cancels the run next)."""
+    return any(job.get("name") == STALL_WATCH_JOB and any(
+        st.get("name") == STALL_WATCH_STEP and st.get("conclusion") == "failure" for st in job.get("steps") or [])
+        for job in jobs)
+
+
 def decide(run: dict, jobs: list[dict], annotations: dict[int, list[dict]], newest: dict | None = None,
            previous: list[dict] | None = None, compile_red: bool = False) -> Decision:
     """Pure policy: what to do with one workflow run.
@@ -164,6 +176,13 @@ def decide(run: dict, jobs: list[dict], annotations: dict[int, list[dict]], newe
     PREVIOUS is the jobs of the run's attempt before this one (None on attempt 1 or when it could not be read).
     """
     branch = run.get("head_branch") or ""
+    if (run.get("status") == "completed" and run.get("conclusion") == "cancelled" and run.get("event") == "push"
+            and branch in RETRIED_BRANCHES and stall_cancelled(jobs)):
+        attempt = int(run.get("run_attempt") or 1)
+        if attempt >= MAX_ATTEMPTS:
+            return Decision("skip", f"attempt {attempt} reached the cap of {MAX_ATTEMPTS}")
+        return Decision("rerun-failed-jobs", "the queued-leg watch cancelled it: a build leg waited past its bound "
+                                             "with no runner; attempt 2 takes the retry runner")
     # A cancelled feat-cmux-next tree run whose cancelled jobs never got a runner lost its queue, not its
     # build: "Re-run failed jobs" reruns them on attempt 2, which takes the Blacksmith route (the workflow's
     # documented way out of a stuck owned queue). Every feat-cmux-next tip needs its tree and mac-live.json.

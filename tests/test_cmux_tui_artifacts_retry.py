@@ -259,6 +259,21 @@ class RetryPolicyTests(unittest.TestCase):
         self.assertEqual(retry.decide(run(conclusion="cancelled"), [job(2, "cancelled")], {}).action, "skip")
 
 
+    def test_a_run_the_queued_leg_watch_cancelled_is_retried(self):
+        watch = {**started(7, "failure"), "name": retry.STALL_WATCH_JOB,
+                 "steps": [{"name": retry.STALL_WATCH_STEP, "conclusion": "failure"}]}
+        linux = started(8, "success")
+        for branch in ("nightly-next", "feat-cmux-next"):
+            with self.subTest(branch=branch):
+                decision = retry.decide(run(conclusion="cancelled", head_branch=branch),
+                                        tree_jobs(watch, linux, job(2, "cancelled")), {})
+                self.assertEqual(decision.action, "rerun-failed-jobs")
+        # A person's cancel (no watch marker) of a nightly-next run with a started job is left as it is.
+        self.assertEqual(retry.decide(run(conclusion="cancelled", head_branch="nightly-next"),
+                                      tree_jobs(linux, started(2, "cancelled")), {}).action, "skip")
+        self.assertEqual(retry.decide(run(conclusion="cancelled", head_branch="nightly-next", run_attempt=3),
+                                      tree_jobs(watch, job(2, "cancelled")), {}).action, "skip")
+
 COMPILE_LOG = ("2026-11-23T20:45:31.0255786Z error[E0599]: no method named `lock_or_recover` found for struct `ChatLocks`\n"
                "2026-11-23T20:45:31.0263638Z error: could not compile `acpmux` (lib) due to 1 previous error\n")
 LEG = {"id": 5, "name": "build / build aarch64-unknown-linux-musl", "conclusion": "failure"}
