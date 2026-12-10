@@ -766,7 +766,9 @@ jobs:
           [[ "$HELPER_ARCHS" == *arm64* && "$HELPER_ARCHS" == *x86_64* ]]
           frameworks="build-universal/Build/Products/Release/cmux.app/Contents/Frameworks"
           for lib in libcmux_app_ffi.dylib libcmux_cef_shim.dylib 'Chromium Embedded Framework.framework/Chromium Embedded Framework'; do
-            /usr/bin/lipo "$frameworks/$lib" -verify_arch arm64 x86_64
+            for arch in arm64 x86_64; do
+              /usr/bin/lipo "$frameworks/$lib" -verify_arch "$arch"
+            done
           done
           # bin/cmux is the cmux-tui binary; cmux-tui and acpmux are symlinks to it.
           # The cmux-next helpers bundled after the build (see "Bundle the OptChat Chief ...").
