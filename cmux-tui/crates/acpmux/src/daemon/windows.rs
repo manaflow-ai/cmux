@@ -32,11 +32,11 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::Threading::{
-    CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW, CREATE_SUSPENDED,
+    CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP, CREATE_NO_WINDOW,
     CREATE_UNICODE_ENVIRONMENT, CreateProcessW, DeleteProcThreadAttributeList,
     EXTENDED_STARTUPINFO_PRESENT, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
     PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROCESS_INFORMATION, STARTF_USESTDHANDLES, STARTUPINFOEXW,
-    TerminateProcess, UpdateProcThreadAttribute,
+    UpdateProcThreadAttribute,
 };
 
 /// The handle a `--ready-fd` / `--person-key-fd` value names: a standard
@@ -237,15 +237,10 @@ impl Drop for AttributeList {
     }
 }
 
-/// Starts the daemon and waits up to `budget` for its readiness line
-/// (empty when it exited first). An anonymous pipe has no async read, so a
-/// plain thread reads the line: on a timeout it is left behind and never
-/// holds up runtime teardown (a blocking-pool task would).
-pub(super) async fn start_daemon(
-    home: &Path,
-    prefix: &[OsString],
-    budget: std::time::Duration,
-) -> Result<String> {
+/// Starts the daemon and waits for its readiness line (empty when it exited
+/// first). An anonymous pipe has no async read, so a plain thread reads the
+/// line. The child owns the write end, making EOF the dead-peer signal.
+pub(super) async fn start_daemon(home: &Path, prefix: &[OsString]) -> Result<String> {
     let reader = spawn_detached(home, prefix)?;
     let (tx, rx) = tokio::sync::oneshot::channel();
     std::thread::Builder::new()
@@ -257,30 +252,39 @@ pub(super) async fn start_daemon(
             let _ = tx.send(line);
         })
         .context("wait for acpmux daemon")?;
-    let deadline = tokio::time::Instant::now() + budget;
-    match tokio::time::timeout_at(deadline, rx).await {
-        Ok(line) => {
-            let line = line.unwrap_or_default();
-            if line.trim().is_empty() {
-                wait_for_winner(home, deadline).await;
+    let mut rx = rx;
+    let line = loop {
+        match tokio::time::timeout(crate::daemon::START_BUDGET, &mut rx).await {
+            Ok(line) => break line.unwrap_or_default(),
+            Err(_) => {
+                return Err(anyhow!(
+                    "daemon did not come up at {} within {:?}; see {}",
+                    crate::config::socket_path().display(),
+                    crate::daemon::START_BUDGET,
+                    home.join("daemon.log").display()
+                ));
             }
-            Ok(line)
         }
-        Err(_) => Err(anyhow!(
-            "daemon did not come up at {} within {budget:?}; see {}",
+    };
+    if line.trim().is_empty() && !wait_for_winner(home).await {
+        return Err(anyhow!(
+            "daemon did not come up at {} within {:?}; see {}",
             crate::config::socket_path().display(),
+            crate::daemon::START_BUDGET,
             home.join("daemon.log").display()
-        )),
+        ));
     }
+    Ok(line)
 }
 
 /// The started daemon exited first, usually because another start's daemon
 /// holds `daemon.lock`; that daemon may not have bound its socket yet. While
-/// a daemon holds the lock and the socket file is missing, wait (at most
-/// until `deadline`), so the caller's one connect finds it.
-async fn wait_for_winner(home: &Path, deadline: tokio::time::Instant) {
+/// a daemon holds the lock and the socket file is missing, wait so the
+/// caller's one connect finds it. A released lock is the dead-peer signal.
+async fn wait_for_winner(home: &Path) -> bool {
     let socket = crate::config::socket_path();
     let lock = home.join("daemon.lock");
+    let deadline = tokio::time::Instant::now() + crate::daemon::START_BUDGET;
     while !socket.exists() && tokio::time::Instant::now() < deadline {
         // A 1-byte read at offset 0 tests daemon.lock without taking it, so
         // this wait never makes another start's daemon lose the lock. While
@@ -296,10 +300,11 @@ async fn wait_for_winner(home: &Path, deadline: tokio::time::Instant) {
             read.is_err_and(|e| e.raw_os_error() == Some(ERROR_LOCK_VIOLATION as i32))
         });
         if !held {
-            return;
+            return false;
         }
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
     }
+    socket.exists()
 }
 
 /// Standard handles and further inherited handles of a detached child.
@@ -314,7 +319,7 @@ struct Inherit<'a> {
 /// only the handles in `inherit` reach it, in its own process group with a
 /// hidden console, out of this process's job when the job allows it, in
 /// `home` with this process's environment plus ACPMUX_HOME and `env`.
-/// `more_flags` adds creation flags (CREATE_SUSPENDED for the router).
+/// `more_flags` adds creation flags.
 /// Returns the child's process handle.
 fn spawn_this(
     home: &Path,
@@ -418,23 +423,4 @@ pub(super) fn spawn_detached(home: &Path, prefix: &[OsString]) -> Result<File> {
     // Close this process's copy so end of file means the daemon closed it.
     drop(writer);
     Ok(reader)
-}
-
-/// Starts `<exe> router serve` detached for this home, with
-/// `CMUX_ROUTER_BUILD`; its output goes nowhere, as on Unix. It starts
-/// suspended and resumes in a new kill-on-close job (`crate::job::Job`)
-/// this daemon holds: Windows ends the router when the daemon's last handle
-/// to the job closes, on any exit, a crash included (the owner FIFO's role
-/// on Unix).
-pub(super) fn spawn_router(home: &Path, build: &str) -> std::io::Result<crate::job::Job> {
-    let nul_in = std::fs::OpenOptions::new().read(true).open("NUL")?;
-    let nul_out = std::fs::OpenOptions::new().write(true).open("NUL")?;
-    let args = ["router", "serve"].map(OsStr::new);
-    let inherit = Inherit { stdin: &nul_in, stdout: &nul_out, stderr: &nul_out, extra: &[] };
-    let env = [("CMUX_ROUTER_BUILD", OsStr::new(build))];
-    let process = spawn_this(home, &args, &env, inherit, CREATE_SUSPENDED)?;
-    crate::job::Job::contain(process.as_raw_handle()).inspect_err(|_| {
-        // SAFETY: the process handle CreateProcessW returned, owned here.
-        unsafe { TerminateProcess(process.as_raw_handle(), 1) };
-    })
 }

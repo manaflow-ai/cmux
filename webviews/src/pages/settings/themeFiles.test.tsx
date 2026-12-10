@@ -7,7 +7,8 @@ import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { changeValue, click, fire, ops, renderPage } = await import("./testing");
+const { changeValue, click, fire, ops, renderCard } = await import("./testing");
+const { ThemeStudio } = await import("./components/ThemeStudio");
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -23,7 +24,7 @@ const previewed = (page: Rendered) =>
 const edited = { "appearance.theme": "Dracula", "appearance.themeEdits": { "Dracula/background": "#101010" } };
 
 test("Save as Ghostty Theme saves the previewed theme with its edits and picks it", async () => {
-  page = await renderPage({ path: "/settings/theme", mock: { values: edited } });
+  page = await renderCard(<ThemeStudio />, { mock: { values: edited } });
   await click(action(page, "save"));
   const field = files(page).querySelector<HTMLInputElement>("input")!;
   expect(field.value).toBe("Dracula Custom");
@@ -39,8 +40,7 @@ test("Save as Ghostty Theme saves the previewed theme with its edits and picks i
 });
 
 test("saving while following the system replaces only the side in view", async () => {
-  page = await renderPage({
-    path: "/settings/theme",
+  page = await renderCard(<ThemeStudio />, {
     mock: { values: { "appearance.theme": "light:Apple System Colors Light,dark:Dracula" } },
   });
   const shown = previewed(page)!;
@@ -54,7 +54,7 @@ test("saving while following the system replaces only the side in view", async (
 });
 
 test("a name in use asks inline, and Replace saves over it", async () => {
-  page = await renderPage({ path: "/settings/theme", mock: { values: edited } });
+  page = await renderCard(<ThemeStudio />, { mock: { values: edited } });
   for (let round = 0; round < 2; round++) {
     await click(action(page, "save"));
     await changeValue(files(page).querySelector<HTMLInputElement>("input")!, "Dracula Custom");
@@ -72,7 +72,7 @@ test("a name in use asks inline, and Replace saves over it", async () => {
 });
 
 test("a refused name shows inline and writes nothing", async () => {
-  page = await renderPage({ path: "/settings/theme", mock: { values: edited } });
+  page = await renderCard(<ThemeStudio />, { mock: { values: edited } });
   await click(action(page, "save"));
   await changeValue(files(page).querySelector<HTMLInputElement>("input")!, "a/b");
   await fire(files(page).querySelector("form")!, "submit");
@@ -81,8 +81,7 @@ test("a refused name shows inline and writes nothing", async () => {
 });
 
 test("Import Theme File copies the picked file in and picks it; a name in use replaces only when asked", async () => {
-  page = await renderPage({
-    path: "/settings/theme",
+  page = await renderCard(<ThemeStudio />, {
     setup: (provider) => {
       const dracula = provider.themeColors.find((theme) => theme.name === "Dracula")!;
       provider.importable = { ...dracula, name: "Night Owl", background: "#011627" };

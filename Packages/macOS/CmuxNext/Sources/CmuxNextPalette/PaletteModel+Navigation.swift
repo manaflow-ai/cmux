@@ -13,7 +13,17 @@ extension PaletteModel {
         defer { isDraining = false }
         while !queue.isEmpty {
             let next = queue.removeFirst()
+            let previousLevelID = nav.top?.id
+            let previousQuery = nav.top?.query
             let effects = navigation.reduce(&nav, next)
+            // A held Cmd-W belongs to the page and query where it was pressed.
+            // Cancel before effects start a replacement search; a refresh of
+            // the same page and query still honors the pending close.
+            if nav.top?.id != previousLevelID || nav.top?.query != previousQuery {
+                pendingClose = false
+            }
+            // Replacing a page in place can keep both its level and query.
+            if case .restart = next { pendingClose = false }
             for effect in effects { perform(effect) }
         }
         mirror()
@@ -43,8 +53,6 @@ extension PaletteModel {
             let command = runCommand == .submitAlternate ? (item.alternate ?? item.primary) : item.primary
             runCommand = .submit
             run(command, of: item)
-        case .openActions:
-            _ = openActionsMenu()
         case .dismiss:
             onDismiss?()
         case .announceEntered(let scope), .announceLeft(let scope):
@@ -129,7 +137,7 @@ extension PaletteModel {
             PaletteScopeChip(levelIndex: index, scope: level.scope, title: chipTitle(scope: level.scope, page: pages[level.id]),
                              symbol: chipSymbol(scope: level.scope, page: pages[level.id]))
         }
-        keywordHint = navigation.config.keywordEntry
+        keywordHint = usesScopeShortcuts && navigation.config.keywordEntry
             ? navigation.graph.child(of: top.scope, keyword: top.query).map {
                 PaletteScopeChip(levelIndex: nav.depth, scope: $0.id, title: $0.title, symbol: $0.symbol)
             }
@@ -145,6 +153,7 @@ extension PaletteModel {
             isTextInput = false
             fieldHint = page.hint
             pageCrumbs = page.crumbs.map(\.title)
+            pageTokens = page.tokens
         case .textInput(let spec):
             pageTitle = spec.title
             placeholder = spec.placeholder
@@ -152,6 +161,7 @@ extension PaletteModel {
             isTextInput = true
             fieldHint = nil
             pageCrumbs = []
+            pageTokens = []
         }
     }
 

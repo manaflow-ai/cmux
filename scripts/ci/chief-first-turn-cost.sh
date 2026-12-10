@@ -4,25 +4,30 @@
 # optchat-chief host, the brain's own acpmux with Claude Code) on a scratch
 # brain against a local Messages API stand-in that answers with one canned
 # reply, records the first turn's requests, counts their input tokens through
-# the team subrouter (count_tokens) and fails when one is over the limit.
+# the team account gateway (count_tokens) and fails when one is over the limit.
 #   cmux-ci run --class isolated --script scripts/ci/chief-first-turn-cost.sh --ref SHA \
-#     --arg=count_url=http://HOST:PORT [--arg=limit=50000] [--arg=claude=X.Y.Z] \
-#     [--arg=force_full_tools=1] [--arg=turns=N] [--arg=real=1 --arg=min_hit=PCT] --timeout 6000
+#     --arg=count_url=http://HOST:PORT [--arg=scenario=smoke|coordinator|mcp] [--arg=limit=50000] [--arg=claude=X.Y.Z] \
+#     [--arg=force_full_tools=1] [--arg=turns=N] [--arg=real=1 --arg=min_hit=PCT] [--arg=ready_path=/PATH] --timeout 6000
+# ready_path= is the route's readiness path (its operator's private config names it; this public file does not).
+# Without it there is no ready check: real=1 relies on the tiny probe request alone.
 # count_url= is a Claude route that needs no credential (a router that signs
 # requests itself); only count_tokens goes there, never a turn (except real=1).
+# Use the model pool gateway by its tailnet IP on port 4016 (fleet workers do not resolve
+# its name); the old account gateway on :31415 answers 502 to every Claude request.
+# real=1 sends one tiny request first and stops (exit 3) when it gets a 5xx.
 # force_full_tools=1 proves the guard red: Claude Code gets a --settings file
 # with ENABLE_TOOL_SEARCH=false (it wins over the turn's project
 # settings), which is the behavior before session_dir::TURN_SETTINGS_ENV: every
 # cmux MCP tool loads with the turn.
 # turns=N (1-6) sends the smoke scenario's first N turns (s01..sNN) to one brain.
 # real=1 (cx-d7a4d) runs those turns on the real model through count_url (the team
-# subrouter; it signs requests itself) instead of the stand-in, then prints one
+# account gateway; it signs requests itself) instead of the stand-in, then prints one
 # CHIEF-TURN-CACHE line per turn with its usage and cache hit (cache_read /
 # (input + cache_read + cache_write), spec 5a.5) and fails when a warm turn (2..N)
 # is under min_hit percent (min_hit=0: measure only). No count_tokens step then.
 # real=1 reports each reply's correctness but does not check it, and a route that
 # fails mid-run exits 1 (a failed turn), not 3.
-# A failed count_tokens (the team subrouter answers 502 on purpose) falls back
+# A failed count_tokens (the team account gateway answers 502 on purpose) falls back
 # to a byte estimate with a WARNING line; the limit still applies. With real=1
 # the first turn's provider usage (input + cache read + cache write) must stay
 # under the limit too.
@@ -31,25 +36,34 @@
 # Output: FIRST-TURN-COST lines; files under .build/chief-first-turn.
 set -euo pipefail
 count_url=""
+scenario="smoke"
 limit=50000
 claude_version="2.1.300"
 force_full_tools=0
 turns=1
 real=0
 min_hit=0
+ready_path=""
 for arg in "$@"; do
   case "$arg" in
     count_url=*) count_url="${arg#count_url=}" ;;
+    scenario=*) scenario="${arg#scenario=}" ;;
     limit=*) limit="${arg#limit=}" ;;
     claude=*) claude_version="${arg#claude=}" ;;
     force_full_tools=*) force_full_tools="${arg#force_full_tools=}" ;;
     turns=*) turns="${arg#turns=}" ;;
     real=*) real="${arg#real=}" ;;
     min_hit=*) min_hit="${arg#min_hit=}" ;;
+    ready_path=*) ready_path="${arg#ready_path=}" ;;
     *) echo "chief-first-turn-cost.sh: unknown argument $arg" >&2; exit 2 ;;
   esac
 done
 [[ "$count_url" =~ ^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$ ]] || { echo "chief-first-turn-cost.sh: count_url=http://HOST[:PORT] is required" >&2; exit 2; }
+[[ "$scenario" =~ ^(smoke|coordinator|mcp)$ ]] || { echo "chief-first-turn-cost.sh: scenario=smoke|coordinator|mcp" >&2; exit 2; }
+if [[ "$scenario" =~ ^(coordinator|mcp)$ && "$real" != 1 ]]; then
+  echo "chief-first-turn-cost.sh: scenario=$scenario requires real=1" >&2
+  exit 2
+fi
 [[ "$limit" =~ ^[1-9][0-9]{2,6}$ ]] || { echo "chief-first-turn-cost.sh: limit is a token count" >&2; exit 2; }
 [[ "$claude_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "chief-first-turn-cost.sh: claude=X.Y.Z" >&2; exit 2; }
 [[ "$force_full_tools" =~ ^[01]$ ]] || { echo "chief-first-turn-cost.sh: force_full_tools=0|1" >&2; exit 2; }
@@ -62,12 +76,21 @@ work="$root/.build/chief-first-turn"
 rm -rf "$work"
 mkdir -p "$work/bin" "$work/home/.local/bin" "$work/cap"
 echo "FIRST-TURN-COST-MACHINE host=$(scutil --get ComputerName 2>/dev/null || hostname) rev=$(git rev-parse HEAD) limit=$limit force_full_tools=$force_full_tools turns=$turns real=$real min_hit=$min_hit"
-ready="$(curl -sS -m 10 -o /dev/null -w '%{http_code}' "$count_url/_subrouter/ready" || true)"
+ready=unchecked
+if [[ -n "$ready_path" ]]; then
+  [[ "$ready_path" =~ ^/[A-Za-z0-9._/-]*$ ]] || { echo "chief-first-turn-cost.sh: ready_path=/PATH" >&2; exit 2; }
+  ready="$(curl -sS -m 10 -o /dev/null -w '%{http_code}' "$count_url$ready_path" || true)"
+fi
 if [[ "$real" == 1 ]]; then
   # The turns run on this route: it must be up.
   if [[ "$ready" == 503 ]]; then echo "FIRST-TURN-COST the route $count_url answered 503. Stop: the route is down." >&2; exit 3; fi
-  [[ "$ready" == 200 ]] || { echo "FIRST-TURN-COST the route $count_url is not reachable from this worker ($ready)" >&2; exit 1; }
-elif [[ "$ready" != 200 ]]; then
+  [[ "$ready" == 200 || "$ready" == unchecked ]] || { echo "FIRST-TURN-COST the route $count_url is not reachable from this worker ($ready)" >&2; exit 1; }
+  # Ready says nothing about Claude: the old account gateway answered 200 here while every
+  # request got 502 (2026-11-09), and each turn then waited out its timeout.
+  probe_status=0
+  python3 -I Native/OptChat/optchat-chief/measure/first_turn_cost.py probe --url "$count_url" || probe_status=$?
+  [[ "$probe_status" == 0 ]] || exit "$probe_status"
+elif [[ "$ready" != 200 && "$ready" != unchecked ]]; then
   # The stand-in runs the turn; count_tokens falls back to the byte estimate.
   echo "FIRST-TURN-COST WARNING the route $count_url answered $ready to ready; count_tokens may fall back to the byte estimate" >&2
 fi
@@ -81,7 +104,7 @@ scripts/cmux-next/build-acpmux.sh --output "$work/bin/acpmux"
 scripts/cmux-next/build-optchat-chief.sh --output "$work/bin/optchat-chief"
 key="$(python3 scripts/ci/cmux_tui_tree_key.py HEAD)"
 tree="${CMUX_TUI_PIN_BASE:-https://files.cmux.com/cmux-tui}/tree/$key"
-if curl -fsSL --proto '=https' "$tree/cmux-tui-aarch64-apple-darwin" -o "$work/bin/cmux-tui"; then
+if curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --proto '=https' "$tree/cmux-tui-aarch64-apple-darwin" -o "$work/bin/cmux-tui"; then
   sum="$(curl -fsSL --proto '=https' "$tree/cmux-tui-aarch64-apple-darwin.sha256" | awk '{print $1}')"
   [[ "$(shasum -a 256 "$work/bin/cmux-tui" | awk '{print $1}')" == "$sum" ]] || { echo "FIRST-TURN-COST cmux-tui sha256 mismatch ($key)" >&2; exit 1; }
   echo "FIRST-TURN-COST-BIN cmux-tui published tree $key"
@@ -101,9 +124,9 @@ git rev-parse HEAD > "$work/bin/REV"
 # release manifest), under the step only; a fresh HOME keeps the worker's own
 # settings and logins out of the run.
 dl="https://downloads.claude.ai/claude-code-releases/$claude_version"
-curl -fsSL --proto '=https' -m 60 "$dl/manifest.json" -o "$work/claude-manifest.json"
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --proto '=https' -m 60 "$dl/manifest.json" -o "$work/claude-manifest.json"
 want="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["platforms"]["darwin-arm64"]["checksum"])' "$work/claude-manifest.json")"
-curl -fsSL --proto '=https' -m 600 "$dl/darwin-arm64/claude" -o "$work/claude"
+curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 --proto '=https' -m 600 "$dl/darwin-arm64/claude" -o "$work/claude"
 [[ "$(shasum -a 256 "$work/claude" | awk '{print $1}')" == "$want" ]] || { echo "FIRST-TURN-COST claude $claude_version sha256 mismatch" >&2; exit 1; }
 chmod 755 "$work/claude"
 if [[ "$force_full_tools" == 1 ]]; then
@@ -143,23 +166,47 @@ trap 'exit 130' INT
 trap 'exit 129' HUP
 only="$(seq -f 's%02g' 1 "$turns" | paste -sd, -)"
 if [[ "$real" == 1 ]]; then
-  # The real model through the subrouter (it signs; the key is a placeholder).
+  # The real model through the account gateway (it signs; the key is a placeholder).
   base_url="$count_url"
   api_key="sk-ant-placeholder-the-router-signs"
 else
-  python3 -I Native/OptChat/optchat-chief/measure/first_turn_cost.py proxy "$work/cap" > "$work/proxy.log" 2>&1 &
+  # The stand-in prints its port once it listens. Wait for that line or for the
+  # stand-in to end (its stdout closes), not a fixed 10 s: a slow start on one host
+  # (cx-rkzfny: a 35 s reverse DNS lookup) failed with nothing to show. 300 s bounds a hung start.
+  mkfifo "$work/proxy.out"
+  python3 -I Native/OptChat/optchat-chief/measure/first_turn_cost.py proxy "$work/cap" > "$work/proxy.out" 2> "$work/proxy.log" &
   proxy_pid=$!
-  for _ in $(seq 1 100); do [[ -s "$work/cap/port" ]] && break; sleep 0.1; done
-  [[ -s "$work/cap/port" ]] || { echo "FIRST-TURN-COST the stand-in did not start" >&2; cat "$work/proxy.log" >&2; exit 1; }
-  base_url="http://127.0.0.1:$(cat "$work/cap/port")"
+  # Held open until the step ends, so later output from the stand-in never meets a closed pipe.
+  exec 7< "$work/proxy.out"
+  proxy_port=""
+  proxy_started=$SECONDS
+  IFS= read -r -t 300 proxy_port <&7 || true
+  if [[ ! "$proxy_port" =~ ^[0-9]+$ ]]; then
+    # The read timed out, or the stand-in closed its stdout as it ended. Steps run under
+    # bash 3.2, whose read exits 1 in both cases, so the time it took says which.
+    if (( SECONDS - proxy_started >= 299 )); then
+      proxy_end="still running after $((SECONDS - proxy_started)) s"
+    else
+      proxy_status=0
+      wait "$proxy_pid" || proxy_status=$?
+      proxy_end="exited with status $proxy_status after $((SECONDS - proxy_started)) s"
+    fi
+    echo "FIRST-TURN-COST the stand-in did not start: $proxy_end; python3 is $(command -v python3 || echo missing) ($(python3 -V 2>&1 || true))" >&2
+    cat "$work/proxy.log" >&2
+    exit 1
+  fi
+  echo "FIRST-TURN-COST-PROXY port $proxy_port after $((SECONDS - proxy_started)) s"
+  base_url="http://127.0.0.1:$proxy_port"
   api_key="sk-ant-placeholder-no-model-runs"
 fi
 
 status=0
-HOME="$work/home" python3 Native/OptChat/optchat-chief/measure/chief_driver.py --scenario smoke --only "$only" \
+# No GitHub workflow runs this script: agents run it by hand on the fleet. Without real=1 the route is the local stand-in.
+route_env=(--env "ANTHROPIC_BASE_URL=$base_url" --env "ANTHROPIC_API_KEY=$api_key")  # no-llm-ok: not run by CI; stand-in unless real=1 by hand
+HOME="$work/home" python3 Native/OptChat/optchat-chief/measure/chief_driver.py --scenario "$scenario" --only "$only" \
   --out "$work/run" --bins "$work/bin" --turn-timeout 600 \
-  --env "ANTHROPIC_BASE_URL=$base_url" --env "ANTHROPIC_API_KEY=$api_key" \
-  --env "CLAUDE_CONFIG_DIR=$work/home/.claude" --env "DISABLE_AUTOUPDATER=1" > "$work/driver.log" 2>&1 &
+  "${route_env[@]}" \
+  --env "CLAUDE_CONFIG_DIR=$work/home/.claude" --env "DISABLE_AUTOUPDATER=1" > "$work/driver.log" 2>&1 7<&- &
 driver_pid=$!
 wait "$driver_pid" || status=$?
 driver_pid=""
@@ -168,6 +215,23 @@ if [[ "$status" != 0 ]]; then echo "FIRST-TURN-COST the driver failed ($status)"
 if ! grep -q "acpmux cleanup: .*no process holds its locks" "$work/driver.log"; then
   echo "FIRST-TURN-COST acpmux cleanup not confirmed: $(grep "acpmux cleanup" "$work/driver.log" || echo 'no cleanup line')" >&2
   status=1
+fi
+# mcp (docs/chief-mcp-hub.md): chat sentences add MCP servers, run a task, get an event.
+if [[ "$scenario" == mcp ]]; then
+  grep -E '^\[chief .*\] MCP' "$work/driver.log" || true
+  if grep -q 'MCP-PROOF .*=FAIL' "$work/driver.log" || ! grep -q 'MCP-PROOF' "$work/driver.log"; then status=1; fi
+  exit "$status"
+fi
+if [[ "$scenario" == coordinator ]]; then
+  grep '^\[chief .*\] COORDINATOR ' "$work/driver.log" || true
+  if ! grep -q '^\[chief .*\] COORDINATOR owner_reply_posted=PASS' "$work/driver.log" \
+      || ! grep -q '^\[chief .*\] COORDINATOR ping_readback=PASS' "$work/driver.log" \
+      || ! grep -q '^\[chief .*\] COORDINATOR provenance_sender=PASS' "$work/driver.log" \
+      || ! grep -q '^\[chief .*\] COORDINATOR tool_list=' "$work/driver.log" \
+      || ! grep -q '^\[chief .*\] COORDINATOR ask_send_refused=PASS' "$work/driver.log"; then
+    status=1
+  fi
+  exit "$status"
 fi
 if [[ "$real" == 1 ]]; then
   # Every turn must have ended; then one line per turn from the driver's
@@ -234,7 +298,7 @@ fi
 count_status=0
 count_timeout=120
 # A route that is not ready: fall back to the estimate quickly.
-if [[ "$ready" != 200 ]]; then count_timeout=10; fi
+if [[ "$ready" != 200 && "$ready" != unchecked ]]; then count_timeout=10; fi
 python3 -I Native/OptChat/optchat-chief/measure/first_turn_cost.py count "$work/cap" --url "$count_url" --limit "$limit" --timeout "$count_timeout" || count_status=$?
 if [[ "$count_status" == 3 || "$count_status" == 4 ]]; then
   echo "FIRST-TURN-COST router failure (exit $count_status); the turn's own status was $status" >&2

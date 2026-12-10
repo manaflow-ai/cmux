@@ -11,6 +11,15 @@ pub(super) fn hide_peers_from_peer(reply: &mut Value) {
     if let Some(peers) = reply.get_mut("peers").filter(|p| p.is_array()) {
         *peers = Value::Array(Vec::new());
     }
+    // `status`'s shadow verdicts name this host's peers (`shadow_admission.rs`).
+    if let Some(obj) = reply.as_object_mut() {
+        obj.remove("shadowAdmission");
+    }
+    // Nor the peer a `peer_add`/`peer_reconnect`/`peer_lease` wait saw (`Hub::wait_for_peer`):
+    // the wait says whether it settled and how long it took, not that peer's row.
+    if let Some(wait) = reply.get_mut("wait").and_then(Value::as_object_mut) {
+        wait.remove("peer");
+    }
 }
 
 /// Nor does a `peer_unreachable` refusal name one to a peer daemon's connection: the request it
@@ -21,12 +30,13 @@ pub(super) fn hide_unreachable_peer(e: crate::rpc::RpcError) -> crate::rpc::RpcE
     if reason != Some("peer_unreachable") {
         return e;
     }
-    crate::rpc::RpcError::internal("peer_unreachable: the request was not sent; retry later")
-        .with_data(serde_json::json!({
+    crate::rpc::RpcError::internal("peer_unreachable: the request was not sent").with_data(
+        serde_json::json!({
             "reason": "peer_unreachable",
             "retryable": true,
             "detail": "the request was not sent",
-        }))
+        }),
+    )
 }
 
 /// A remote-origin (Web) connection never learns a token: not the
@@ -36,6 +46,9 @@ pub(super) fn hide_unreachable_peer(e: crate::rpc::RpcError) -> crate::rpc::RpcE
 pub(super) fn redact_for_remote(method: &str, reply: &mut Value) {
     if let Some(obj) = reply.as_object_mut() {
         obj.remove("webUrl");
+        // Every host's load, as the shadow verdict read it: the peers' resources stay on the
+        // unix socket, as `redact_peer_row` keeps them.
+        obj.remove("shadowAdmission");
     }
     if method == "_acpmux/harnesses" {
         hide_harness_contents(reply);
@@ -55,17 +68,12 @@ pub(super) fn redact_for_remote(method: &str, reply: &mut Value) {
         hide_defaults_view(reply);
     }
     if let Some(peers) = reply.get_mut("peers").and_then(Value::as_array_mut) {
-        for peer in peers {
-            if let Some(url) = peer.get("url").and_then(Value::as_str) {
-                peer.set("url", Value::String(url_without_secrets(url)));
-            }
-            // The machines' resources (`peer_health.rs`) stay on the unix
-            // socket: `_acpmux/peers`, `status`, `peer_add`/`remove`/`reconnect`.
-            if let Some(row) = peer.as_object_mut() {
-                row.remove("health");
-                row.remove("healthAt");
-            }
-        }
+        peers.iter_mut().for_each(redact_peer_row);
+    }
+    // The peer a `peer_add`/`peer_reconnect`/`peer_lease` wait saw (`Hub::wait_for_peer`) is
+    // the same row, redacted the same way.
+    if let Some(peer) = reply.get_mut("wait").and_then(|w| w.get_mut("peer")) {
+        redact_peer_row(peer);
     }
     // Nor in `_acpmux/peer_status`, which asks each peer live: a peer's row
     // says whether it answered, how fast and on which build, not its numbers.
@@ -83,10 +91,36 @@ pub(super) fn redact_for_remote(method: &str, reply: &mut Value) {
     }
 }
 
+/// One peer row (`Peer::summary`) as a remote origin reads it: its URL without userinfo, query
+/// or fragment, and without the machine's resources (`peer_health.rs`), which stay on the unix
+/// socket: `_acpmux/peers`, `status`, `peer_add`/`remove`/`reconnect`.
+fn redact_peer_row(peer: &mut Value) {
+    if let Some(url) = peer.get("url").and_then(Value::as_str) {
+        peer.set("url", Value::String(url_without_secrets(url)));
+    }
+    if let Some(row) = peer.as_object_mut() {
+        row.remove("health");
+        row.remove("healthAt");
+    }
+}
+
 /// The `_acpmux/host_health` fields a peer's `peer_status` row copies that
 /// are its resources, and what its health loop found wrong (`problems`).
-const PEER_RESOURCES: [&str; 9] =
-    ["cpus", "load", "ram", "swap", "disk", "pressure", "liveSessions", "uptimeSecs", "problems"];
+const PEER_RESOURCES: [&str; 13] = [
+    "cpus",
+    "load",
+    "ram",
+    "swap",
+    "disk",
+    "pressure",
+    "pressureAgeMs",
+    "liveSessions",
+    "uptimeSecs",
+    "problems",
+    "power",
+    "network",
+    "autoCloud",
+];
 
 /// A harness catalog without values that shape its process. The app and Web
 /// clients need the picker metadata, not literal argv or environment values.
@@ -221,94 +255,6 @@ pub(crate) fn url_without_secrets(url: &str) -> String {
     format!("{scheme}://{host}{path}")
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn remote_harness_view_hides_nested_commands_and_raw_failures() {
-        const SENTINEL: &str = "remote-private-harness-detail";
-        let mut reply = json!({
-            "harnesses": {"private": {
-                "argv": ["agent", SENTINEL],
-                "env": {"PRIVATE_TOKEN": SENTINEL},
-                "sessions": {"adapter": "jsonl", "resume": {"argv": ["agent", SENTINEL]}},
-                "description": format!("route https://user:{SENTINEL}@example.invalid"),
-                "unavailable": format!("launcher failed: {SENTINEL}"),
-                "probeError": format!("probe failed: {SENTINEL}"),
-            }},
-            "defaults": {"private": {"env": {"PRIVATE_TOKEN": SENTINEL}}},
-        });
-        redact_for_remote("_acpmux/harnesses", &mut reply);
-        let text = reply.to_string();
-        assert!(!text.contains(SENTINEL), "remote harness view leaked process details: {text}");
-        let profile = &reply["harnesses"]["private"];
-        assert_eq!(profile["hasSessions"], true);
-        assert_eq!(profile["unavailable"], "unavailable");
-        assert_eq!(profile["probeError"], "unavailable");
-    }
-
-    #[test]
-    fn remote_defaults_hide_env_for_one_family() {
-        let mut reply = json!({
-            "kind": "family",
-            "model": "claude-opus",
-            "env": {"ANTHROPIC_API_KEY": "canary"},
-        });
-
-        redact_for_remote("_acpmux/defaults", &mut reply);
-
-        assert_eq!(reply["model"], "claude-opus");
-        assert_eq!(reply["hasEnv"], true);
-        assert!(reply.get("env").is_none());
-        assert!(!reply.to_string().contains("canary"));
-    }
-
-    #[test]
-    fn remote_defaults_hide_env_in_all_families() {
-        let mut reply = json!({
-            "families": {
-                "claude": {"env": {"ROUTER_KEY": "canary"}},
-                "codex": {"model": "gpt-6.1-sol", "env": {}},
-                "env": {"model": "gpt-6.1-sol", "env": {"FAMILY_KEY": "canary"}},
-            },
-            "defaults": {
-                "claude": {"env": {"OPENAI_API_KEY": "canary"}},
-                "env": {"env": {"OTHER_KEY": "canary"}},
-            },
-        });
-
-        redact_for_remote("_acpmux/defaults", &mut reply);
-
-        assert_eq!(reply["families"]["claude"]["hasEnv"], true);
-        assert_eq!(reply["families"]["codex"]["hasEnv"], false);
-        assert_eq!(reply["families"]["env"]["hasEnv"], true);
-        assert_eq!(reply["defaults"]["claude"]["hasEnv"], true);
-        assert_eq!(reply["defaults"]["env"]["hasEnv"], true);
-        assert!(!reply.to_string().contains("canary"));
-        assert!(!reply.to_string().contains("API_KEY"));
-    }
-
-    #[test]
-    fn remote_harnesses_hide_profile_and_inline_defaults_env() {
-        let mut reply = json!({
-            "harnesses": {
-                "fake": {
-                    "env": {"PROFILE_KEY": "canary"},
-                    "defaults": {"env": {"DEFAULT_KEY": "canary"}},
-                },
-            },
-            "defaults": {
-                "fake": {"env": {"TOP_LEVEL_KEY": "canary"}},
-            },
-        });
-
-        redact_for_remote("_acpmux/harnesses", &mut reply);
-
-        assert_eq!(reply["harnesses"]["fake"]["hasEnv"], true);
-        assert_eq!(reply["harnesses"]["fake"]["defaults"]["hasEnv"], true);
-        assert_eq!(reply["defaults"]["fake"]["hasEnv"], true);
-        assert!(!reply.to_string().contains("canary"));
-    }
-}
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "redact_tests.rs"]
+mod tests;

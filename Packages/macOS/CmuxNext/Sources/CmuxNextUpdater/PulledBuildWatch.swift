@@ -1,3 +1,4 @@
+import CmuxEgress
 import CmuxUpdater
 public import Foundation
 import Observation
@@ -45,8 +46,8 @@ nonisolated public struct PulledBuild: Equatable, Sendable, Decodable {
 
 /// The feed's pulled list (nightly train, section 2), read at launch and after every Sparkle update
 /// cycle (scheduled, launch, wake, or asked for); nothing polls. A pulled build never shows a banner
-/// or a rollback choice (Leo 2026-10-29: "why the fuck am I even getting a thing that I can download
-/// that I can just— that was pulled in the first place? Just fucking cancel it"): the updater drops
+/// or a rollback choice (Leo 2026-10-29: "why am I even getting a thing that I can download
+/// that I can just— that was pulled in the first place? Just cancel it"): the updater drops
 /// a staged pulled build and gets the newest good one, and a running pulled build updates to the
 /// newest good one (``UpdaterService/followPulled()``).
 @MainActor
@@ -66,6 +67,10 @@ public final class PulledBuildWatch {
     /// Reads one list (replaced by tests).
     @ObservationIgnored var fetch: @Sendable (URL) async -> Data?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    /// When every pulled list last answered (a read with a failed list is not counted), on ``now``.
+    @ObservationIgnored public private(set) var lastReadAt: Date?
+    /// The wall clock ``lastReadAt`` reads (tests set their own).
+    @ObservationIgnored var now: () -> Date = { Date() }
 
     init(build: String, feedURL: @escaping () -> String,
          fetch: @escaping @Sendable (URL) async -> Data? = PulledBuildWatch.download) {
@@ -82,6 +87,7 @@ public final class PulledBuildWatch {
                       guard let updater else { return "" }
                       return updater.testFeedURL ?? updater.identity.feed().url
                   })
+        now = updater.now
     }
 
     /// Reads the pulled list at launch and after every update cycle `controller` finishes.
@@ -97,13 +103,18 @@ public final class PulledBuildWatch {
         if let refreshTask { return refreshTask }
         let urls = PulledBuild.listURLs(feedURL: feedURL()), fetch = fetch, build = build
         let task = Task { [weak self] in
-            var read: [PulledBuild] = []
-            for url in urls {
-                guard let data = await fetch(url) else { continue }
-                read += PulledBuild.decode(data)
+            // Every list at once, so a read waits one request's time (a legacy feed has two).
+            let lists = await withTaskGroup(of: (Int, Data?).self) { group in
+                for (index, url) in urls.enumerated() { group.addTask { (index, await fetch(url)) } }
+                var lists = [Data?](repeating: nil, count: urls.count)
+                for await (index, data) in group { lists[index] = data }
+                return lists
             }
+            let read = lists.compactMap { $0 }.flatMap(PulledBuild.decode)
             guard let self else { return }
             self.refreshTask = nil
+            // A feed with no pulled list (a loopback test feed) has nothing to read: the read is whole.
+            if lists.allSatisfy({ $0 != nil }) { self.lastReadAt = self.now() }
             // A pulled build stays pulled for the life of this process: a read that fails, in whole
             // or for one of its lists, never forgets one (the feed never un-pulls a build).
             var all = self.pulledBuilds
@@ -126,7 +137,7 @@ public final class PulledBuildWatch {
     nonisolated static func download(_ url: URL) async -> Data? {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
         request.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        guard let (data, response) = try? await CmuxEgress.shared(site: "CmuxNextUpdater.PulledBuildWatch").data(for: request),
               (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return data
     }

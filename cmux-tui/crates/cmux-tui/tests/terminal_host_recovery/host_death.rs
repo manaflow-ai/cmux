@@ -420,6 +420,9 @@ mod restored_end;
 #[path = "pty_custody.rs"]
 mod pty_custody;
 
+#[path = "host_link_recover.rs"]
+mod host_link_recover;
+
 #[path = "owner_idle_exit.rs"]
 mod owner_idle_exit;
 
@@ -435,8 +438,20 @@ mod dead_host_restart;
 #[path = "terminal_respawn.rs"]
 mod terminal_respawn;
 
+#[path = "program_resume.rs"]
+mod program_resume;
+
 #[path = "output_store.rs"]
 mod output_store;
+
+#[path = "lazy_start.rs"]
+mod lazy_start;
+
+#[path = "kill_all_restore.rs"]
+mod kill_all_restore;
+
+#[path = "reboot_scrollback.rs"]
+mod reboot_scrollback;
 
 #[path = "archive_on_close.rs"]
 mod archive_on_close;

@@ -9,7 +9,7 @@ import Testing
 /// (`NSToolbarFullScreenWindow`) a child of the window. The overlay layer took it for a
 /// Chromium page and stayed in page mode (planes in the overlay panel, divider catcher panels,
 /// page syncs and order checks on every event) for as long as the window was in full screen.
-@MainActor @Suite(.serialized, .closesItsWindows) struct FullScreenTitlebarPageModeTests {
+@MainActor @Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct FullScreenTitlebarPageModeTests {
     private func window() -> ShellWindow {
         _ = NSApplication.shared
         let window = ShellWindow(contentRect: CGRect(x: 200, y: 200, width: 800, height: 500), styleMask: [.titled, .resizable],
@@ -42,9 +42,10 @@ import Testing
     }
 
     @Test func aRealFullScreenTitlebarIsNotAPage() throws {
-        let type = try #require(NSClassFromString("NSToolbarFullScreenWindow") as? NSWindow.Type)
+        let type = try Self.standaloneTitlebarClass()
         let titlebar = type.init(contentRect: CGRect(x: 0, y: 0, width: 800, height: 28), styleMask: [.borderless],
                                  backing: .buffered, defer: true)
+        defer { titlebar.closeAfterTest() }
         // Bools only: a failing #expect describes its operands, and this class's description
         // asks for its full screen owner, which a standalone one does not have.
         let isPage = WindowOverlayHost.isPageWindow(titlebar)

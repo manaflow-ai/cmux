@@ -1,3 +1,5 @@
+import Foundation
+
 extension MainFrameBudget {
     /// Per-frame budgets of the budgeted classes.
     ///
@@ -38,6 +40,10 @@ extension MainFrameBudget {
         /// display, commit) stays under it: past 4 ms of render, the scheduled work gets less.
         public var passTarget: Duration = .milliseconds(8)
 
+        /// The longest background work waits in a row for a frame with idle time before it runs
+        /// anyway (Chrome's idle task timeout): a spare still refills under constant load.
+        public var idleTimeout: Duration = .milliseconds(300)
+
         /// The budget of `workClass`; nil for the unbudgeted classes.
         public func budget(_ workClass: MainWorkClass) -> Duration? {
             switch workClass {
@@ -47,5 +53,24 @@ extension MainFrameBudget {
             case .background: background
             }
         }
+    }
+
+    static func index(_ workClass: MainWorkClass) -> Int? {
+        switch workClass {
+        case .input, .frame: nil
+        case .visible: 0
+        case .automation: 1
+        case .background: 2
+        }
+    }
+
+    /// `duration` in whole nanoseconds (negative durations count as zero).
+    public static func nanos(_ duration: Duration) -> UInt64 {
+        let (seconds, attoseconds) = duration.components
+        return UInt64(clamping: seconds) &* 1_000_000_000 &+ UInt64(clamping: attoseconds / 1_000_000_000)
+    }
+
+    static func milliseconds(_ nanos: UInt64) -> String {
+        String(format: "%.2f", Double(nanos) / 1_000_000)
     }
 }

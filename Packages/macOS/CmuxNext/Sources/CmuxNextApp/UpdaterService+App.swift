@@ -17,33 +17,28 @@ extension UpdaterService {
     /// "Simulate pending update" (DEV and NIGHTLY; elsewhere it stays off).
     func attach(sheet: UpdateSheetController, services: AppServices, simulating: @escaping @MainActor @Sendable () -> Bool) {
         presentUpdateUI = { [weak services] in sheet.present(in: services?.windows.active?.window) }
-        willRelaunch = { [weak services] in services?.quit.origins.record(.explicit(.keep)) }
-        relaunchBehind = { [weak services] willQuit, declined, inFront in
-            let behind = UpdateRelaunchBehind(app: Bundle.main.bundleURL, bundleIdentifier: Bundle.main.bundleIdentifier ?? "")
-            // A quit the user refuses (a quit dialog's Cancel) stops the helper and stages the update again.
-            services?.quit.onQuitRefused = { behind.quitRefused() }
-            behind.start(willQuit: willQuit, declined: declined, inFront: inFront)
-        }
-        relaunchBlockers = { [weak self, weak services, activity = UpdateAgentActivity(environment: QuitAgents.environment(services))] in services.map { activity.applying(to: $0.machines.local.currentRelaunchBlockers(quietInput: self?.idleInstallQuiet)) } ?? .daemonUnavailable }
-        // The click: the windows leave the screen at once (S1); a failed
-        // install brings them back.
+        useReopenHelpers(app: Bundle.main.bundleURL, bundleIdentifier: Bundle.main.bundleIdentifier ?? "") { [weak services] stop in services?.quit.onQuitRefused = { stop() } }
+        onNextQuitRefused = { [weak services] action in services?.quit.onQuitRefused = action }
+        let activity = UpdateAgentActivity(environment: QuitAgents.environment(services))
+        relaunchBlockers = { [weak self, weak services, activity] in services.map { activity.applying(to: $0.machines.local.currentRelaunchBlockers(quietInput: self?.idleInstallQuiet)) } ?? .daemonUnavailable }
+        // Before the settings apply (`apply(_:)`): Update When Idle installs nothing without its gate (UpdateIdleGate).
+        let idle = UpdateIdleGate(activity: activity, daemon: services.machines.local) { [weak services] in services?.agentTabs.unsentDrafts.count }
+        useIdleGate(idle.answer, nextCheck: idle.nextCheck)
+        // Restart to Update is a plain quit and relaunch, no afterimage (Leo, 2026-11-24: "not the wannabe smooth transition thing"):
+        // the windows leave as the quit starts, the relaunched app restores them the normal way; a failed install brings them back (`UpdateWindowHandoff`).
         let handoff = UpdateWindowHandoff(unsaved: services.quitUnsaved)
-        willInstallStaged = { _ = handoff.hide() }
-        installAbandoned = { handoff.restore() }
+        willRelaunch = { [weak services] in services?.quit.origins.record(.explicit(.keep)); services?.windows.keepsOrder = true; services?.windows.captureGeometry(); services?.windows.recordSaver.layoutCache.flushNow(force: true) }
+        handoff.savesBeforeLeaving = { [weak services] in if let services { await services.windows.recordSaver.launchRecord.flush(); services.windows.recordSaver.launchImages.windowsChanged(); await services.windows.recordSaver.launchImages.captureForQuit(); await services.windows.recordSaver.launchRecord.flush(); await AgentQuitFiles.saveImages(services.agentTabs) { AgentQuitFiles.isIncognito($0, in: services) }; await services.cache.savePageFramesForQuit() } }; handoff.pausesPictures = { [weak services] in services?.launchImages.pictures?.stop() }; handoff.cameBack = { [weak services] in services?.windows.keepsOrder = false; services?.launchImages.pictures?.resume() }; handoff.attach(to: self)
         isSheetPresented = { sheet.isPresented }
         sheet.onDismiss = { [weak self] in self?.updateSheetClosed() }
         // The check's progress and result show on the sidebar's notice card; with the
         // active window's sidebar hidden (or no window) nothing would show, so the sheet
         // answers instead (never a check with no visible feedback).
         showsIndicator = { [weak services] in (services?.windows.active).map { !$0.state.sidebarHidden } ?? false }
-        openChangelog = { [weak services] in
-            return services.map { ChangelogPageTab.open($0) } ?? false
-        }
+        openChangelog = { [weak services] in services.map { ChangelogPageTab.open($0) } ?? false }
         // "See What's New" on the Updated card: the React changelog page
         // for the releases this update crossed (`#/?from=&to=`).
-        openChangelogSpan = { [weak services] from, to in
-            return services.map { ChangelogPageTab.open($0, from: from, to: to) } ?? false
-        }
+        openChangelogSpan = { [weak services] from, to, target in services.map { ChangelogPageTab.open($0, from: from, to: to, at: target) } ?? false }
         openReleaseNotesURL = { [weak services] url in
             guard let services, url.scheme == "https" else { return false }
             SidebarCardFeed.openUpdateLink(url, services: services)
@@ -61,6 +56,7 @@ extension UpdaterService {
         }
         attachTips(registry: services.registry)
         UpdateSimulation(updater: self).follow(simulating)
+        attachInstallCheck(host: services.agentTabs.host) { [weak services] title, body in services?.daemon.send("install check notice") { try await $0.notify(title: title, body: body, level: .error, source: NotificationSource.cli.rawValue) } }
         #if DEBUG || CMUX_BENCH_HOOKS
         UpdateHarnessProbe.install(updater: self)
         #endif
@@ -71,7 +67,7 @@ extension UpdaterService {
     /// (local only); a return to cmux may pick the next day's tip.
     func attachTips(registry: ActionRegistry) {
         runTipAction = { [weak registry] action in
-            guard TipCatalog.all.contains(where: { $0.action == action }) else { return }
+            guard TipCatalog.actions.contains(action) else { return }
             _ = registry?.perform(ActionID(rawValue: action), invocation: ActionInvocation(origin: .user))
         }
         registry.runObserver = { [weak self] id, invocation in
@@ -87,18 +83,7 @@ extension UpdaterService {
         settingsObservation?.cancel()
         // The update card's Automatic Updates box and the tip card's Never Show Tips write the
         // same settings as Settings (UPDATE-CARD); the change returns through the observation below.
-        writeSetting = { [weak self, weak settings] setting, on in
-            guard let settings else { return }
-            let log = self?.log, path = setting == .tips ? SidebarSectionsSetting.tipsPath : UpdatesSettings.downloadAutomaticallyPath
-            // task-owner: one settings write that ends by itself; nothing to cancel.
-            Task { @MainActor in
-                do {
-                    try await settings.setSetting(at: path, to: .bool(on), by: .user)
-                } catch {
-                    log?.append("\(path.joined(separator: ".")) not written: \(error)")
-                }
-            }
-        }
+        writesSettings(to: settings)
         settingsObservation = Task { [weak self, weak settings] in
             guard let settings else { return }
             await settings.waitForLoad(atLeast: 1)
@@ -108,22 +93,11 @@ extension UpdaterService {
                 self?.apply(updates)
                 let whatsNewEnabled = updates.showWhatsNew
                 if self?.whatsNew.isItemEnabled != whatsNewEnabled { self?.whatsNew.isItemEnabled = whatsNewEnabled }
+                if self?.whatsNew.isItemEnabledKnown == false { self?.whatsNew.isItemEnabledKnown = true }
                 if self?.tipsEnabled != tips { self?.tipsEnabled = tips }
                 self?.announcementsFetch = announcements.fetch
                 if self?.announcementsEnabled != announcements.enabled { self?.announcementsEnabled = announcements.enabled }
             }
         }
-    }
-
-    func apply(_ updates: UpdatesSettings) {
-        WebUpdates.shared.follow(updates)
-        let preferences = UpdatePreferences(
-            installOnQuit: updates.installOnQuit,
-            notify: UpdateNotifyMode(rawValue: updates.notify.rawValue) ?? .badge,
-            keepPreviousVersions: updates.keepPreviousVersions)
-        if self.preferences != preferences { self.preferences = preferences }
-        configure(checkAutomatically: updates.checkAutomatically, checkInterval: updates.checkIntervalSeconds,
-                  downloadAutomatically: updates.downloadAutomatically,
-                  metered: UpdateMeteredMode(rawValue: updates.meteredNetwork.rawValue) ?? .deferLowData, ring: updates.channel.rawValue, idleInstall: (updates.idleInstallMaxWaitSeconds, updates.idleInstallQuietSeconds))
     }
 }

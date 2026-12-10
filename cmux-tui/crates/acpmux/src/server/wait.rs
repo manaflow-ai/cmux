@@ -2,11 +2,19 @@
 //! state sequence is read before the first check, every hub event
 //! re-evaluates, and peer sessions are re-read once a second, so a change
 //! between "list" and "subscribe" cannot be missed.
+//!
+//! `until: ["promptOutcome"]`, `sessionId` and `promptId` instead await that
+//! accepted prompt's ledger result (`requests.rs`), without submitting work.
+//! The explicit until value makes older daemons reject an unsupported query.
 
 use super::*;
 use crate::no_panic::JsonExt;
 use std::collections::HashMap;
 use std::time::Duration;
+
+/// On a wait's row: a turn still comes for the session with nothing more sent
+/// (`Hub::work_coming`), so it is not ready yet.
+pub const WORK_COMING: &str = "workComing";
 
 /// What a caller can wait for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,11 +51,16 @@ impl Until {
         // A sub-session whose prompt waits for a run slot (`hub/subsession_runs.rs`) has work
         // to do: it is not ready, nor done.
         let slot = s.get("waitsForSlot").and_then(Value::as_bool).unwrap_or(false);
+        // A turn still comes for it with nothing more sent (`Hub::work_coming`: a message the
+        // outbox has not delivered, an inbox message that wakes it): not ready, nor done.
+        let coming = s.get(WORK_COMING).and_then(Value::as_bool).unwrap_or(false);
         match self {
-            Self::Ready => status != "running" && status != "waiting" && !pending && !turn && !slot,
+            Self::Ready => {
+                status != "running" && status != "waiting" && !pending && !turn && !slot && !coming
+            }
             Self::Permission => pending || status == "waiting",
             Self::Closed => status == "closed",
-            Self::Done => unread && status != "running" && status != "waiting" && !slot,
+            Self::Done => unread && status != "running" && status != "waiting" && !slot && !coming,
             Self::Running => status == "running" || status == "waiting" || turn,
         }
     }
@@ -101,7 +114,11 @@ impl TurnEnded {
 /// state sequence the resolution must exceed), `timeoutMs`, and `turnEnded`
 /// (`{turnId, startedAt}`: a session also resolves once that turn ended,
 /// `turnEnded`).
-pub(super) async fn wait(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
+pub(super) async fn wait(
+    hub: &Arc<Hub>,
+    params: &Value,
+    caller: Option<&str>,
+) -> Result<Value, RpcError> {
     let until: Vec<Until> = match params.get("until").and_then(Value::as_array) {
         Some(a) if !a.is_empty() => a
             .iter()
@@ -133,7 +150,7 @@ pub(super) async fn wait(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcErr
         .unwrap_or_default();
     let mut ids: Vec<String> = Vec::new();
     if keys.is_empty() {
-        for s in hub.all_session_summaries() {
+        for s in hub.live_session_summaries() {
             let slot = s.get("waitsForSlot").and_then(Value::as_bool).unwrap_or(false);
             if (Until::Running.matches(&s) || slot)
                 && let Some(id) = s.get("sessionId").and_then(Value::as_str)
@@ -146,8 +163,12 @@ pub(super) async fn wait(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcErr
             match hub.resolve(k) {
                 Ok(s) => ids.push(s.id.clone()),
                 Err(_) => {
-                    let (_, id, _) = hub
+                    // A peer's, else a chat the hub lists for another machine of this person
+                    // (`hub/mesh_book.rs`), whose state each heartbeat's book read updates.
+                    let id = hub
                         .resolve_remote(k)
+                        .map(|(_, id, _)| id)
+                        .or_else(|| hub.mesh_book_resolve(k))
                         .ok_or_else(|| RpcError::not_found(format!("no session matches {k:?}")))?;
                     ids.push(id);
                 }
@@ -158,6 +179,25 @@ pub(super) async fn wait(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcErr
         return Ok(json!({"sessions": [], "timedOut": false, "resolved": []}));
     }
     let mut events = hub.subscribe();
+    // A caller must name a lane and wait for completion, not merely watch global activity.
+    let completion =
+        turn_ended.is_some() || until.iter().any(|u| matches!(u, Until::Ready | Until::Done));
+    let completion_ids: Vec<String> = ids
+        .iter()
+        .filter(|id| {
+            turn_ended.as_ref().is_none_or(|ended| {
+                hub.resolve(id)
+                    .ok()
+                    .and_then(|s| s.turn())
+                    .is_some_and(|t| t.turn_id == ended.turn_id)
+            })
+        })
+        .cloned()
+        .collect();
+    let named = if completion && !keys.is_empty() { caller } else { None };
+    let _lane_wait = hub.lane_report_wait(named, &completion_ids);
+    // While it waits, what it waits on runs at its class (`hub/wait_edges.rs`, RFD 0182 B9).
+    let _wait_edge = hub.wait_edge(named, &ids);
     // Counted from its subscription until it answers or its request ends.
     let _open = OpenWait::new(&hub.open_waits);
     let deadline = timeout.map(|t| tokio::time::Instant::now() + t);
@@ -166,16 +206,22 @@ pub(super) async fn wait(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcErr
     // Since when each chat's row has said its failed turn's retry is being decided.
     let mut deciding: HashMap<String, tokio::time::Instant> = HashMap::new();
     let mut evaluate = |hub: &Hub| -> (Vec<Value>, Vec<Value>) {
+        hub.wait_evaluations.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let now = tokio::time::Instant::now();
         let summaries = hub.session_summaries_of(&ids);
         let mut rows = Vec::new();
         let mut resolved = Vec::new();
         for id in &ids {
             // `get`, not `remove`: two keys can name one chat (its name and its id).
-            let s = summaries
-                .get(id)
-                .cloned()
+            // A chat that moved away is waited on where it runs (`hub/moved_forward.rs`),
+            // not by its tombstone here, which is closed.
+            let mut s = hub
+                .moved_row(id)
+                .or_else(|| summaries.get(id).cloned())
                 .unwrap_or_else(|| json!({"sessionId": id, "status": "closed", "missing": true}));
+            if hub.work_coming(id) {
+                s.set(WORK_COMING, json!(true));
+            }
             let seq_ok = after
                 .get(id)
                 .map(|a| s.get("stateSeq").and_then(Value::as_u64).unwrap_or(0) > *a)
@@ -209,6 +255,19 @@ pub(super) async fn wait(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcErr
         let (rows, resolved) = evaluate(hub);
         let finished = if all { resolved.len() == ids.len() } else { !resolved.is_empty() };
         if finished {
+            if !keys.is_empty() {
+                let consumed: Vec<Value> = resolved
+                    .iter()
+                    .filter(|row| {
+                        turn_ended.as_ref().is_none_or(|ended| {
+                            row.pointer("/lastTurn/turnId").and_then(Value::as_str)
+                                == Some(ended.turn_id.as_str())
+                        })
+                    })
+                    .cloned()
+                    .collect();
+                hub.lane_report_wait_read(caller, &consumed);
+            }
             return Ok(json!({"sessions": rows, "resolved": resolved, "timedOut": false}));
         }
         let poll = tokio::time::sleep(std::time::Duration::from_millis(1000));
@@ -220,7 +279,8 @@ pub(super) async fn wait(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcErr
                     r = events.recv() => match r {
                         // Another chat's record changes none of these: the poll still
                         // catches a change that logs no record.
-                        Ok(ev) if !concerns(&ev, &ids) => continue,
+                        // A chunk of streamed output changes no row a wait reads.
+                        Ok(ev) if !concerns(&ev, &ids) || streamed(&ev) => continue,
                         Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => break,
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => {
                             // Daemon shutting down.
@@ -277,8 +337,23 @@ fn holds_for_retry(
 
 /// Whether `ev` is a record of one of the chats `ids` names, a peer's by its id or its row's.
 fn concerns(ev: &crate::hub::HubEvent, ids: &[String]) -> bool {
-    let row = ev.remote.as_ref().and_then(|r| r.summary.get("sessionId")).and_then(Value::as_str);
+    let row = ev.remote.as_ref().and_then(|r| r.summary.session_id());
     ids.iter().any(|id| *id == ev.session_id || Some(id.as_str()) == row)
+}
+
+/// Whether `ev` is a chunk of a chat's streamed output (its reply, its thinking, a replayed
+/// prompt). It changes none of the fields a wait reads (status, pending permissions, unread, the
+/// running and the last turn, the waited slot): every such change logs a record of its own
+/// (`status`, `turn_result`, `background_turn`, ...), and the 1 s poll reads one that logs none.
+/// So a streaming chat costs its waiters nothing per token (HOT PATH AUDIT area F, row A1).
+// perf-hot: 0.1us acpmux-wait-wake (every record any chat logs, per open wait)
+fn streamed(ev: &crate::hub::HubEvent) -> bool {
+    let kind = ev.record.kind.as_str();
+    ev.remote.is_none()
+        && matches!(
+            kind.strip_suffix(".replay").unwrap_or(kind),
+            "agent_message_chunk" | "agent_thought_chunk" | "user_message_chunk"
+        )
 }
 
 /// One `_acpmux/wait` in `Hub::open_waits` while it lives.
@@ -297,73 +372,18 @@ impl Drop for OpenWait<'_> {
     }
 }
 
-#[cfg(test)]
-mod retry_deciding_tests {
-    use super::*;
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "wait_retry_deciding_tests.rs"]
+mod retry_deciding_tests;
 
-    /// A row whose failed turn's retry is being decided holds a wait's answer, for at most
-    /// `RETRY_DECIDING_MAX` from when the wait first saw it so; any other row holds nothing.
-    #[test]
-    fn a_row_deciding_its_retry_holds_a_wait_for_a_bounded_time() {
-        let mut since = HashMap::new();
-        let t0 = tokio::time::Instant::now();
-        let deciding = json!({"status": "ready", "turn": null, "retryDeciding": true});
-        let mut holds = |s: &Value, at| holds_for_retry(s, since.entry("s".to_owned()), at);
-        assert!(holds(&deciding, t0));
-        assert!(holds(&deciding, t0 + Duration::from_secs(4)));
-        assert!(!holds(&deciding, t0 + RETRY_DECIDING_MAX), "bounded");
-        // Settled, then deciding again (its retry failed too): counted afresh.
-        let settled = json!({"status": "ready", "turn": null, "retry": {"attempt": 1}});
-        assert!(!holds(&settled, t0 + Duration::from_secs(6)));
-        assert!(holds(&deciding, t0 + Duration::from_secs(7)));
-        for s in [
-            json!({"status": "running", "turn": {"turnId": "t2"}, "retryDeciding": true}),
-            json!({"status": "closed", "turn": null, "retryDeciding": true}),
-            json!({"status": "closed", "missing": true, "retryDeciding": true}),
-            json!({"status": "unreachable", "stale": true, "turn": null, "retryDeciding": true}),
-            json!({"status": "ready", "turn": null}),
-        ] {
-            let mut since = HashMap::new();
-            assert!(!holds_for_retry(&s, since.entry("s".to_owned()), t0), "{s}");
-        }
-    }
-}
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "wait_agent_messaging_tests.rs"]
+mod agent_messaging_tests;
 
-#[cfg(test)]
-mod turn_ended_tests {
-    use super::*;
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "wait_turn_ended_tests.rs"]
+mod turn_ended_tests;
 
-    fn ended(s: Value) -> bool {
-        let t = TurnEnded::parse(Some(&json!({"turnId": "t1", "startedAt": 100}))).unwrap();
-        t.matches(&s)
-    }
-
-    #[test]
-    fn a_turn_has_ended_once_its_end_is_recorded_or_the_session_cannot_end_it() {
-        let running = json!({"status": "running", "turn": {"turnId": "t1"}, "lastTurn": {"turnId": "t0", "endedAt": 90}});
-        assert!(!ended(running), "still running");
-        // Taken out of the session, its end not recorded yet: not yet.
-        let between =
-            json!({"status": "running", "turn": null, "lastTurn": {"turnId": "t0", "endedAt": 90}});
-        assert!(!ended(between), "its end is not recorded yet");
-        // The turn before it ended in the millisecond it started.
-        let last = json!({"turnId": "t0", "endedAt": 100});
-        let tie = json!({"status": "running", "turn": {"turnId": "t1"}, "lastTurn": last.clone()});
-        assert!(!ended(tie), "it runs");
-        let tie = json!({"status": "running", "turn": null, "lastTurn": last});
-        assert!(!ended(tie), "its end is not recorded yet, in the same millisecond");
-        let recorded = json!({"status": "waiting", "turn": null, "lastTurn": {"turnId": "t1", "endedAt": 120}});
-        assert!(ended(recorded), "recorded, while a background ask waits");
-        let later =
-            json!({"status": "ready", "turn": null, "lastTurn": {"turnId": "t2", "endedAt": 150}});
-        assert!(ended(later), "a later turn ended since");
-        let next = json!({"status": "running", "turn": {"turnId": "t2"}, "lastTurn": null});
-        assert!(ended(next), "another turn runs");
-        assert!(ended(json!({"status": "closed", "turn": null})));
-        assert!(ended(json!({"sessionId": "s", "status": "closed", "missing": true})));
-        let lost = json!({"status": "unreachable", "stale": true, "turn": {"turnId": "t1"}});
-        assert!(ended(lost), "its machine is unreachable");
-        assert!(TurnEnded::parse(Some(&json!({"turnId": ""}))).is_none());
-        assert!(TurnEnded::parse(None).is_none());
-    }
-}
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "wait_stream_tests.rs"]
+mod wait_stream_tests;

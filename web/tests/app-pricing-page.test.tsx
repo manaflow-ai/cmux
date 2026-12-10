@@ -120,23 +120,23 @@ describe("app pricing page", () => {
     expect(html).toContain("/user/mo");
     expect(html).toContain("$50");
     expect(html).toContain("$200");
-    expect(html).toContain("$10");
-    expect(html).toContain("Get Go");
+    expect(html).toContain("$15");
+    expect(html).toContain("Get Plus");
     expect(html).toContain("For individuals");
     expect(html).toContain("For teams and businesses");
     expect(html).toContain("Get Max");
-    expect(html).toContain("Up to 5 Cloud VMs sharing 80 vCPUs and 160 GB RAM");
+    expect(html).toContain("Cloud VMs with no count cap, metered beyond the included usage; Max unlocks");
     expect(html).toContain("Largest Cloud VM");
     expect(html).toContain("$60/user/mo");
     expect(html).toContain(
-      "Up to 5 Cloud VMs sharing 20 vCPUs and 40 GB RAM",
+      "Cloud VMs with no count cap, metered beyond the included usage; one VM can use up to 16 GB RAM / 8 vCPU",
     );
     expect(html).toContain('<p class="mt-5 text-sm font-medium">Includes:</p>');
     expect(html).not.toContain('style="min-height:4rem"');
     expect(html).toContain("text-3xl font-medium tabular-nums tracking-tight");
     expect(html).toContain("md:grid-cols-2 lg:grid-cols-4");
-    expect(html).toContain("$10");
-    expect(html).toContain("Get Go");
+    expect(html).toContain("$15");
+    expect(html).toContain("Get Plus");
     expect(html).toContain("For individuals");
     expect(html).toContain("For teams and businesses");
     expect(html).toContain("plan%253Dpro");
@@ -158,6 +158,13 @@ describe("app pricing page", () => {
     try {
       const first = await readInitialMain(reader);
       expect(first.includes("$50") && first.includes("$200")).toBe(true);
+      expect(first).toContain("Get Plus");
+      expect(first).toMatch(/<div aria-hidden="true" class="invisible [^"]*col-start-1 row-start-1/);
+      expect(first).not.toContain('role="status"');
+      expect(first).toContain("md:grid-cols-2 lg:grid-cols-4");
+      expect(first).toMatch(/<h2[^>]*>Plus<\/h2>/);
+      expect(first).toContain("25% repeat(6,12.5%)");
+      expect(first).not.toMatch(/href="[^"]*(?:plan=go|plan%3Dgo|plan%253Dgo)/i);
       expect(first.includes("animate-pulse")).toBe(false);
       expect(first.includes("/api/billing/checkout")).toBe(false);
       expect(first.includes("/api/billing/portal")).toBe(false);
@@ -310,7 +317,7 @@ describe("app pricing page", () => {
       "http://localhost:9210/api/billing/checkout?plan=pro&amp;cmux_external_browser=1&amp;cmux_scheme=cmux-dev-test",
     );
     expect(html).toContain("Current plan");
-    expect(html).not.toContain("not signed in.");
+    expect(html).not.toContain('role="status"');
   });
 
   test("hides the billing portal link for Pro users in App Store distribution mode", async () => {
@@ -346,7 +353,8 @@ describe("app pricing page", () => {
     // The settled personal plans (the streamed placeholder carries checkout links).
     const card = Array.from(html.matchAll(/aria-labelledby="individual-pricing-category"[\s\S]*?<\/section>/g), (match) => match[0])
       .find((section) => section.includes("Manage in the App Store")) ?? "";
-    expect(card.match(/Manage in the App Store/g)).toHaveLength(2);
+    // Plus, Pro and Max: every personal card is managed in the App Store.
+    expect(card.match(/Manage in the App Store/g)).toHaveLength(3);
     expect(card).not.toContain("/api/billing/portal");
     expect(card).not.toContain("/api/billing/checkout");
     expect(card).not.toContain("Get Max");
@@ -377,6 +385,22 @@ describe("app pricing page", () => {
     expect(html).not.toContain("api/billing/portal?flow=switch_plan");
     expect(html).toContain("Get Max");
   });
+
+  for (const plan of ["pro", "max"] as const) {
+    test(`offers Plus checkout to a ${plan} subscriber`, async () => {
+      stackConfigured = true;
+      currentUser = proUser;
+      stripeSubscriptionRows = [{ id: `sub_${plan}`, plan }];
+
+      const html = await renderSettled(await AppPricingPage({
+        searchParams: Promise.resolve({ cmux_app: "1", cmux_scheme: "cmux-dev-test" }),
+      }));
+
+      expect(html).toContain("Current plan");
+      expect(html).toMatch(/api\/billing\/checkout\?plan=go[^"]*"[^>]*><span>Get Plus/);
+      expect(html).toContain("md:grid-cols-2 lg:grid-cols-4");
+    });
+  }
 
   test("routes a granted Pro user's Max CTA through checkout", async () => {
     stackConfigured = true;

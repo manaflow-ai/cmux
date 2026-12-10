@@ -1,7 +1,10 @@
 import AppKit
+import CmuxNextActions
+import CmuxNextAppCore
 import CmuxNextBrowser
 import CmuxNextBrowserTabs
 import CmuxNextDaemon
+import CmuxNextLayout
 
 // Incognito windows (user decision 2026-09-30): a whole window whose
 // browser pages use one off-the-record browser profile (Chromium in-memory
@@ -41,19 +44,19 @@ extension WindowManager {
             EphemeralWorkspaces.newIncognitoWorkspace(self, window: windowID, address: address, choice: choice, space: space)
             return windowID
         }
-        // Claimed before anything else runs: the pending claim keeps the
-        // session alive until the window opens.
+        // Claimed before anything else runs: the pending claim keeps the session alive until the window opens.
         let key = WorkspaceKey.generate()
         claimNew(workspaceID: key.rawValue, window: windowID)
+        recordIncognitoWorkspaces() // the ledger has it before the daemon creates it
         Task { [services] in
             guard let connection = daemon.connection else {
-                pendingClaims[key.rawValue] = nil
+                claims.pending[key.rawValue] = nil
                 return endIncognitoSessionIfUnused()
             }
             do {
-                _ = try await WorkspaceCreation.create(key, name: nil, on: connection, repair: services.emptyWorkspaces) { created in
+                _ = try await WorkspaceCreation.create(key, name: nil, on: connection, repair: services.emptyWorkspaces, terminalFirst: false) { created in
                     if let space { try await pinToIncognitoSpace(key, space, on: daemon) }
-                    let terminal = try await connection.createTerminal(in: created, cwd: daemon.defaultCwd ?? NSHomeDirectory())
+                    let terminal = try await WorkspaceCreation.firstTerminal(in: created, cwd: NewTerminalStart.defaultFolder(on: daemon) ?? NSHomeDirectory(), on: connection)
                     if let pane = terminal.pane {
                         _ = try await browserTabs.open(choice, in: pane, on: daemon, url: address, incognito: true)
                         if let surface = terminal.surface { try await connection.closeTab(surface) }
@@ -62,7 +65,7 @@ extension WindowManager {
                 }
             } catch {
                 daemon.logger.error("new incognito window failed: \(String(describing: error), privacy: .public)")
-                pendingClaims[key.rawValue] = nil
+                claims.pending[key.rawValue] = nil
                 endIncognitoSessionIfUnused()
             }
         }
@@ -84,17 +87,25 @@ extension WindowManager {
         let value = registry.value
         if value.discarding.contains(workspaceID) || EphemeralWorkspaces.isEphemeral(workspaceID, self) { return true }
         if let owner = value.owner(of: workspaceID) { return value.isIncognito(owner) }
-        return pendingClaims[workspaceID].map(value.isIncognito) ?? false
+        return claims.pending[workspaceID].map(value.isIncognito) ?? false
+    }
+
+    /// `isIncognito(workspace:)` from this workspace's own facts (no workspace list or whole registry read, F6).
+    func isIncognito(workspace w: WorkspaceModel) -> Bool {
+        w.ephemeral || (registry.incognitoByWorkspace[w.id] ?? claims.pending[w.id].map(registry.value.isIncognito) ?? false)
     }
 
     /// True when window `windowID` is incognito.
     func isIncognito(window windowID: String) -> Bool {
         registry.value.isIncognito(windowID)
     }
+    /// The windows stage 0's launch images keep: open, not incognito (`WindowLaunchImages`).
+    var launchImageWindows: [(id: String, window: NSWindow)] { controllers.compactMap { c in c.window.flatMap { isIncognito(window: c.state.id) ? nil : (c.state.id, $0) } } }
 
     /// The browser profile a page of `workspaceID` uses: the incognito
     /// session's for an incognito window, else nil (the caller's default).
     func browserProfile(forWorkspace workspaceID: String?) -> BrowserProfileID? {
+        if let own = workspaceID.flatMap(agentIncognito.profile(forWorkspace:)) { return own } // an agent session's own
         guard let workspaceID, isIncognito(workspace: workspaceID) else { return nil }
         return incognitoProfile()
     }
@@ -118,9 +129,8 @@ extension WindowManager {
         let value = registry.value
         var ids = value.discarding
         for window in value.windows where value.isIncognito(window.id) { ids.formUnion(window.workspaceIDs) }
-        for (workspace, window) in pendingClaims where value.isIncognito(window) { ids.insert(workspace) }
-        // The daemon closes ephemeral workspaces itself; the ledger keeps
-        // only incognito workspaces it does not know as such.
+        for (workspace, window) in claims.pending where value.isIncognito(window) { ids.insert(workspace) }
+        // The daemon closes ephemeral workspaces itself; the ledger keeps only incognito workspaces it does not know as such.
         incognitoLedger.record(ids.filter { !EphemeralWorkspaces.isEphemeral($0, self) }, spaces: Set(incognitoSpaces.values.map(\.rawValue)))
     }
 
@@ -135,7 +145,7 @@ extension WindowManager {
     /// the space, as Delete Space closes the workspaces only that space shows. Nothing of it is kept.
     func endIncognitoSpacesIfUnused() {
         let value = registry.value
-        let open = Set(value.windows.filter { $0.isOpen }.map(\.id)).union(pendingClaims.values).union(pendingEphemeralWindows)
+        let open = Set(value.windows.filter { $0.isOpen }.map(\.id)).union(claims.pending.values).union(pendingEphemeralWindows)
         for (window, space) in incognitoSpaces where !open.contains(window) {
             incognitoSpaces[window] = nil
             services.machines.local.send("delete-profile") { _ = try await $0.deleteProfile(space, moveTo: nil) }
@@ -146,8 +156,8 @@ extension WindowManager {
         endIncognitoSpacesIfUnused()
         guard let profile = incognitoSession else { return }
         let value = registry.value
-        let open = value.windows.contains { value.isIncognito($0.id) }
-        let pending = pendingClaims.values.contains(where: value.isIncognito) || !pendingEphemeralWindows.isEmpty
+        let open = value.windows.contains { value.isIncognito($0.id) && !agentIncognito.isSessionWindow($0.id) }
+        let pending = claims.pending.values.contains(where: value.isIncognito) || !pendingEphemeralWindows.isEmpty
         guard !open, !pending else { return }
         incognitoSession = nil
         incognitoHistoryReset?()
@@ -219,12 +229,13 @@ extension WindowManager {
 
     /// The window a workspace is shown in, for move checks.
     func windowID(ofWorkspace workspaceID: String) -> String? {
-        registry.value.owner(of: workspaceID) ?? pendingClaims[workspaceID]
+        registry.value.owner(of: workspaceID) ?? claims.pending[workspaceID]
     }
 
     /// True when moving content of workspace `source` into workspace
     /// `target` would cross between an incognito window and a normal one.
     func crossesIncognito(from source: String?, to target: String?) -> Bool {
+        if let crossed = agentIncognito.crossing(from: source, to: target) { return crossed } // never in or out of an agent's own
         guard let source, let target else { return false }
         return isIncognito(workspace: source) != isIncognito(workspace: target)
     }
@@ -232,7 +243,61 @@ extension WindowManager {
     /// True when moving content of workspace `source` into (a new workspace
     /// of) window `windowID` would cross kinds.
     func crossesIncognito(from source: String?, toWindow windowID: String) -> Bool {
-        guard let source else { return false }
-        return isIncognito(workspace: source) != isIncognito(window: windowID)
+        guard let source else { return agentIncognito.session(ofWindow: windowID) != nil }
+        return agentIncognito.crosses([source], toWindow: windowID) || isIncognito(workspace: source) != isIncognito(window: windowID)
+    }
+}
+
+// An agent session's own incognito workspace (`AgentIncognitoSessions`): made without focus, in a window kept behind.
+extension WindowManager {
+    /// The first pane of session `id`'s workspace, made in the background on first use (again after it closed).
+    func agentIncognitoPane(session id: String) async throws(AutomationTabError) -> PaneModel {
+        if let pane = agentSessionPane(id) { return pane }
+        if let pending = agentIncognito.pendingCreates[id] { await pending.value } else {
+            let daemon = services.daemon
+            // The daemon closes ephemeral workspaces itself after a crash: only one with state resources.
+            guard EphemeralWorkspaces.localDaemonServes(self), let connection = daemon.connection else { throw .unavailable }
+            let window = agentIncognito.newWindow(for: id)
+            registry.apply { $0.markIncognito(window); return WindowRegistry.Changes() }
+            behindWindows.insert(window)
+            agentIncognito.beginCreating(id)
+            let task = Task { [weak self] in
+                guard let self else { return }
+                defer { agentIncognito.endCreating(id); agentIncognito.pendingCreates[id] = nil; reconcileMembership() }
+                do {
+                    guard let (workspace, _) = try await daemon.createdWorkspace(on: connection, ephemeral: true, focus: false, placed: { [] })
+                    else { return }
+                    // The session ended meanwhile: its workspace goes at once.
+                    guard agentIncognito.window(of: id) == window else { return await closeAgentWorkspace(workspace.id) }
+                    agentIncognito.attach(workspace: workspace.id, to: id)
+                    // Without view-change permission the window opens behind, never key, and selects nothing else.
+                    ActionRunScope.carrying(ActionRunScope(origin: .script, allowsViewChange: false)) { claimNew(workspaceID: workspace.id, window: window) }
+                    recordIncognitoWorkspaces()
+                } catch {
+                    daemon.logger.error("agent incognito workspace failed: \(String(describing: error), privacy: .public)")
+                }
+            }
+            agentIncognito.pendingCreates[id] = task
+            await task.value
+        }
+        guard let pane = agentSessionPane(id) else { throw .unavailable }
+        return pane
+    }
+
+    private func agentSessionPane(_ id: String) -> PaneModel? {
+        agentIncognito.workspace(of: id).flatMap { services.daemon.store.workspace(id: $0) }?.screens.flatMap(\.panes).first
+    }
+
+    /// Closes a session's workspace (its terminals end with it); returns once the daemon answered.
+    func closeAgentWorkspace(_ id: String) async {
+        guard let (workspace, daemon) = services.machines.workspace(id: id), let key = workspace.key, let connection = daemon.connection else { return }
+        do { try await WorkspaceClose.close(key, terminals: WorkspaceClose.closing(workspace, on: daemon), on: connection) } catch {
+            daemon.logger.error("agent incognito workspace close failed: \(String(describing: error), privacy: .public)")
+        }
+    }
+
+    /// `WindowRegistry.crossesIncognito`, and into or out of an agent session's own window.
+    func crossesKinds(_ ids: [String], to windowID: String) -> Bool {
+        registry.value.crossesIncognito(ids, to: windowID) || agentIncognito.crosses(ids, toWindow: windowID)
     }
 }

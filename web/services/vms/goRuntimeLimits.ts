@@ -2,8 +2,9 @@ import { and, asc, inArray, or, sql, eq } from "drizzle-orm";
 import * as Effect from "effect/Effect";
 import { cloudDb } from "../../db/client";
 import { cloudVms } from "../../db/schema";
-import { getGoVmUsage } from "./goUsage";
-import { GO_PAUSE_INTENT_KEY, pauseBudgetVm, pauseGoVm } from "./goPause";
+import { VM_ADDRESS_RELEASE_KEY } from "./addressRelease";
+import { GO_UNLIMITED_RUNTIME_METADATA_KEY } from "./goUsage";
+import { GO_PAUSE_INTENT_KEY, pauseBudgetVm } from "./goPause";
 import { VmDatabaseError } from "./errors";
 import { getPlanBudgetUsage, planBudgetsEnforced, type PlanBudgetUsage } from "./planUsage";
 import { VmProviderGateway } from "./providerGateway";
@@ -11,8 +12,8 @@ import { VmRepository, type CloudVmRow } from "./repository";
 
 /**
  * The minute job stops compute only after a durable runtime total reaches its
- * cap: Go's VM-hours, and the Pro and Max compute allowances. One allowance
- * read per user per run covers all of that user's running machines.
+ * cap, when Pro and Max budgets are enabled. Plus has no hour cap; clear
+ * legacy provider caps and stale pause intents once per machine.
  */
 export function enforceGoRuntimeLimits() {
   return Effect.gen(function* () {
@@ -22,6 +23,8 @@ export function enforceGoRuntimeLimits() {
       try: () => cloudDb().select().from(cloudVms).where(and(
         inArray(cloudVms.billingPlanId, planBudgetsEnforced() ? ["go", "pro", "max"] : ["go"]),
         or(eq(cloudVms.status, "running"), sql`${cloudVms.providerMetadata}->'cmuxGoPauseIntent' is not null and ${cloudVms.providerMetadata}->'cmuxGoPauseIntent' <> 'null'::jsonb`),
+        // A parked machine has no provider machine to budget (addressRelease.ts).
+        sql`not (coalesce(${cloudVms.providerMetadata}, '{}'::jsonb) ? ${VM_ADDRESS_RELEASE_KEY}::text)`,
       )).orderBy(asc(cloudVms.updatedAt)),
       catch: (cause) => new VmDatabaseError({ operation: "go_runtime_candidates", cause }),
     });
@@ -53,17 +56,15 @@ export function enforceGoRuntimeLimits() {
         yield* pauseBudgetVm(repo, providers, vm, vm.providerVmId, budget.usedComputeSeconds);
         return "paused" as const;
       }
-      const usage = yield* Effect.tryPromise({
-        try: () => getGoVmUsage(vm.userId),
-        catch: (cause) => new VmDatabaseError({ operation: "go_runtime_usage", cause }),
-      });
-      if (!usage) {
-        if (pending) yield* clearIntent(vm);
-        return "skipped" as const;
+      if (vm.providerMetadata[GO_UNLIMITED_RUNTIME_METADATA_KEY] === true && !pending) return "skipped" as const;
+      if (!providers.setRuntimeBudget || !repo.mergeProviderMetadata) {
+        return yield* Effect.fail(new VmDatabaseError({ operation: "clear_starter_runtime_cap", cause: "Runtime cap cleanup is unavailable" }));
       }
-      if (!pending && usage.remainingSeconds > 0) return "skipped" as const;
-      yield* pauseGoVm(repo, providers, vm, vm.providerVmId, usage?.usedSeconds);
-      return "paused" as const;
+      yield* providers.setRuntimeBudget(vm.provider, vm.providerVmId, null);
+      yield* repo.mergeProviderMetadata({ id: vm.id, patch: {
+        [GO_PAUSE_INTENT_KEY]: null, [GO_UNLIMITED_RUNTIME_METADATA_KEY]: true,
+      } });
+      return "skipped" as const;
     }).pipe(Effect.catchAll((error) => Effect.sync(() => {
       console.error("[VM] runtime allowance enforcement failed", { vmId: vm.id, error });
       return "error" as const;

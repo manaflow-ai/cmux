@@ -38,6 +38,8 @@ import urllib.parse
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
+import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind (Local Network prompt): tools/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / "scripts" / "ci" / "nightly_sign_admit.py"
@@ -309,6 +311,30 @@ class AdmitCase(unittest.TestCase):
     def test_producer_without_a_digest_record_is_refused(self) -> None:
         data = scenario("main")
         data["annotations"][200] = [a for a in data["annotations"][200] if a["title"] != "nightly-prepared-app"]
+        self.assert_refused(self.run_tool(data), "recorded 0 prepared app digests")
+
+    def test_a_no_op_fallback_leg_takes_the_primary_legs_digest(self) -> None:
+        # After a successful primary the fallback leg (prepare-nightly-variant) reuses the
+        # primary's upload and records no digest; the primary leg's record is the producer's.
+        data = scenario("main")
+        record = data["annotations"][200][1]
+        data["annotations"][200] = [a for a in data["annotations"][200] if a["title"] != "nightly-prepared-app"]
+        data["jobs"].append({"id": 290, "name": "prepare-nightly-variant-primary (arm64)", "conclusion": "success",
+                             "run_id": RUN_ID, "head_sha": HEAD, "run_attempt": ATTEMPT})
+        data["annotations"][290] = [copy.deepcopy(record)]
+        result = self.run_tool(data)
+        self.assert_admitted(result, data, "nightly", "nightly")
+        admission = json.loads((result["out"] / "admission.json").read_text(encoding="utf-8"))
+        self.assertIn({"variant": "arm64", "job_id": 290},
+                      [{"variant": v["variant"], "job_id": v["job_id"]} for v in admission["variants"]])
+
+    def test_a_failed_primary_leg_lends_no_digest(self) -> None:
+        data = scenario("main")
+        record = data["annotations"][200][1]
+        data["annotations"][200] = [a for a in data["annotations"][200] if a["title"] != "nightly-prepared-app"]
+        data["jobs"].append({"id": 290, "name": "prepare-nightly-variant-primary (arm64)", "conclusion": "failure",
+                             "run_id": RUN_ID, "head_sha": HEAD, "run_attempt": ATTEMPT})
+        data["annotations"][290] = [copy.deepcopy(record)]
         self.assert_refused(self.run_tool(data), "recorded 0 prepared app digests")
 
     def test_producer_with_two_digest_records_is_refused(self) -> None:

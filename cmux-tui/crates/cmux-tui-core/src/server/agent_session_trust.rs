@@ -21,6 +21,13 @@
 //! (the routed operations) cannot vouch for that answer, so it reaches no
 //! Cloud VM's trust. The tab may already have a session.
 //!
+//! The Mac app's own tab (`app_host`, `agent-session-trust-app-tab-v1`): with
+//! `app_host` the tab is one of that app's (`install:<id>`), exactly the tabs
+//! an `agent-session-start` with that `app_host` reaches, bound or not. A
+//! phone's Trust Folder then lands in the acpmux that start reads trust from
+//! (this daemon's), on the same line as the start, so the start that follows
+//! the person's answer finds it.
+//!
 //! Folder rule, as for a chat on the Mac (`workspace.agent_start.get`): a
 //! trust answer for `/` or a folder above this user's home folder is refused
 //! (`agent_session.above_home`), and the home folder itself is trusted only
@@ -35,14 +42,19 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::agent_session_start::app_tab::{app_host_valid, app_tab_startable};
 use super::agent_session_start::{connect, store_host, vm_word};
 use super::{MessageWriter, Refusal, SurfaceId, ok, refuse};
 use crate::mux::Mux;
+use crate::server::agent_session_attach::agent_session_start::MuxAgentSessionStartExt;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::state::conversation_tabs_store::ConversationTabRecord;
 
 pub const AGENT_SESSION_TRUST_CAPABILITY: &str = "agent-session-trust-v1";
 /// `vm_kind` on `agent-session-trust`, as on `agent-session-start`.
 pub const AGENT_SESSION_TRUST_VM_KIND_CAPABILITY: &str = "agent-session-trust-vm-kind-v1";
+/// `app_host` on `agent-session-trust`: the Mac app's own tab, as on `agent-session-start`.
+pub const AGENT_SESSION_TRUST_APP_TAB_CAPABILITY: &str = "agent-session-trust-app-tab-v1";
 
 const MAX_CWD_BYTES: usize = 4096;
 const CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -83,6 +95,10 @@ pub(super) struct TrustParams {
     /// explicit `null` is a word, and refuses).
     #[serde(default, deserialize_with = "crate::server::command_args::present_nullable")]
     vm_kind: Option<Option<String>>,
+    /// The Mac app whose own tab this is (`install:<id>`), as on
+    /// `agent-session-start` (`agent-session-trust-app-tab-v1`).
+    #[serde(default)]
+    app_host: Option<String>,
 }
 
 impl TrustParams {
@@ -95,6 +111,7 @@ impl TrustParams {
                 .level
                 .as_deref()
                 .is_none_or(|level| matches!(level, "trusted" | "untrusted" | "unknown"))
+            && self.app_host.as_deref().is_none_or(app_host_valid)
     }
 }
 
@@ -102,6 +119,7 @@ impl TrustParams {
 /// trust and the acpmux socket).
 pub(super) fn trust(
     mux: &Arc<Mux>,
+    client: u64,
     id: Option<Value>,
     socket: PathBuf,
     params: TrustParams,
@@ -110,10 +128,10 @@ pub(super) fn trust(
     if !params.valid() {
         return refuse(writer, id, Refusal::BadRequest);
     }
-    if let Err(refusal) = mux.agent_host_gate(vm_word(&params.vm_kind)) {
+    if let Err(refusal) = mux.agent_host_gate(client, vm_word(&params.vm_kind)) {
         return refuse(writer, id, refusal);
     }
-    if !own_agent_tab(mux, params.surface) {
+    if !trust_tab(mux, params.surface, params.app_host.as_deref()) {
         return refuse(writer, id, Refusal::UnknownTab);
     }
     let Some(slot) = CallSlot::take() else {
@@ -139,8 +157,20 @@ pub(super) fn trust(
     true
 }
 
+/// The tab a trust call answers for: with `app_host`, an agent tab of that
+/// app's, bound or not (the tabs an app tab start reaches, whose bound refusal
+/// names the session to attach to); else an agent tab of this store.
+fn trust_tab(mux: &Mux, surface: SurfaceId, app_host: Option<&str>) -> bool {
+    match app_host {
+        Some(app_host) => {
+            matches!(app_tab_startable(mux, surface, app_host), Ok(_) | Err((Refusal::Bound, _)))
+        }
+        None => own_agent_tab(mux, surface),
+    }
+}
+
 /// True when `surface` is an agent tab whose record names this store.
-fn own_agent_tab(mux: &Mux, surface: SurfaceId) -> bool {
+pub(super) fn own_agent_tab(mux: &Mux, surface: SurfaceId) -> bool {
     let Some(runtime) = mux.surface(surface) else { return false };
     matches!(
         mux.conversation_tab_of(&runtime),
@@ -152,20 +182,113 @@ fn own_agent_tab(mux: &Mux, surface: SurfaceId) -> bool {
 /// shared with `agent-session-start`: `/` and the folders above this user's
 /// home folder are refused, the home folder needs `home_confirmed`. Fails
 /// closed: with no home folder known, every folder needs `home_confirmed`.
+/// The rule itself is `cmux_agent_pane_policy::home_rule`, which acpmux's
+/// `acp.trust.set` from a phone, a Web client or a peer also applies.
 pub(super) fn home_rule(cwd: &str, home_confirmed: bool) -> Result<(), Refusal> {
+    use cmux_agent_pane_policy::home_rule::{HomeRefusal, judge};
     let canonical = |path: &std::path::Path| std::fs::canonicalize(path).ok();
     // A folder that does not exist is acpmux's to refuse.
     let Some(cwd) = canonical(cwd.as_ref()) else { return Ok(()) };
-    if cwd.parent().is_none() {
-        return Err(Refusal::AboveHome);
+    let home = crate::platform::home_dir().and_then(|home| canonical(&home));
+    judge(&cwd, home.as_deref(), home_confirmed).map_err(|refusal| match refusal {
+        HomeRefusal::AboveHome => Refusal::AboveHome,
+        HomeRefusal::HomeUnconfirmed => Refusal::HomeUnconfirmed,
+    })
+}
+
+/// Whether a call runs on the caller's own Cloud VM: the machine kind gate
+/// reads a Cloud VM and the caller's `vm_kind` is exactly `owner`, the Cloud API's
+/// answer for it, which it gives the machine's creator alone (also on a team
+/// VM, #28788). The machine kind gate ran before, so a word it refused never
+/// reaches here.
+pub(super) fn callers_own_cloud_vm(mux: &Mux, vm_kind: &Option<Option<String>>) -> bool {
+    vm_word(vm_kind) == Some("owner") && mux.control_clients().agent_sessions.starts.on_cloud_vm()
+}
+
+/// The folder a start on the caller's own Cloud VM runs in when no folder was
+/// selected. It is made per chat under `~/chats/<chat-id>` so separate chats
+/// never share state. An older caller that supplied the home folder without a
+/// confirmation is treated as the same no-folder choice; an explicitly chosen
+/// folder (including Use Home Folder) is preserved.
+///
+/// `agent-session-prewarm` resolves its folder with this too, so a no-folder chat's agent warms
+/// in the very folder its start then runs in (agent_session_prewarm.rs).
+pub(super) fn owner_cloud_cwd(
+    own: bool,
+    cwd: Option<&str>,
+    home_confirmed: bool,
+    chat_id: u64,
+) -> Option<String> {
+    owner_cloud_cwd_in(crate::platform::home_dir().as_deref(), own, cwd, home_confirmed, chat_id)
+}
+
+/// [`owner_cloud_cwd`] under `home` (tests use a temporary one).
+pub(super) fn owner_cloud_cwd_in(
+    home: Option<&std::path::Path>,
+    own: bool,
+    cwd: Option<&str>,
+    home_confirmed: bool,
+    chat_id: u64,
+) -> Option<String> {
+    if !own || home_confirmed {
+        return None;
     }
-    let Some(home) = crate::platform::home_dir().and_then(|home| canonical(&home)) else {
-        return if home_confirmed { Ok(()) } else { Err(Refusal::HomeUnconfirmed) };
+    let home = home?;
+    let no_folder = match cwd {
+        None => true,
+        Some(cwd) => std::fs::canonicalize(home)
+            .ok()
+            .zip(std::fs::canonicalize(cwd).ok())
+            .is_some_and(|(home, cwd)| home == cwd),
     };
-    if cwd == home {
-        return if home_confirmed { Ok(()) } else { Err(Refusal::HomeUnconfirmed) };
+    no_folder
+        .then(|| super::agent_session_folders::own_chat_folder(home, chat_id))
+        .flatten()
+        .map(|path| path.to_string_lossy().into_owned())
+}
+
+/// acpmux's trust answer (`acp.trust.get`) for the caller's own Cloud VM:
+/// the machine's own work folder (`$HOME/work`, exactly) is the person's, so
+/// with no decision of acpmux's and no agent holding it untrusted it reads
+/// trusted, as acpmux answers a folder cmux made (`decided`, `auto`:
+/// `cloud_work`), and a new chat there starts with no trust question. The
+/// rule widens an unknown only: a person's "Don't trust" (a decision) and an
+/// agent's own untrusted level still win, and it never applies to another
+/// folder, another machine or a caller without the owner word.
+pub(super) fn owner_cloud_trust(own: bool, mut answer: Value) -> Value {
+    if !own || answer.get("decided").and_then(Value::as_bool) == Some(true) {
+        return answer;
     }
-    if home.starts_with(&cwd) { Err(Refusal::AboveHome) } else { Ok(()) }
+    let untrusted = |name: &str| {
+        answer.pointer(&format!("/harnesses/{name}")).and_then(Value::as_str) == Some("untrusted")
+    };
+    if untrusted("claude") || untrusted("codex") {
+        return answer;
+    }
+    let canonical = |path: &str| std::fs::canonicalize(path).ok();
+    let work = super::agent_session_folders::own_work_folder(false);
+    let at_work = answer.get("cwd").and_then(Value::as_str).and_then(canonical);
+    let chat_root = crate::platform::home_dir().and_then(|home| {
+        std::fs::canonicalize(home)
+            .ok()
+            .map(|home| home.join(super::agent_session_folders::CHAT_FOLDER))
+    });
+    let at_chat = answer.get("cwd").and_then(Value::as_str).and_then(canonical);
+    let in_chat = chat_root.as_ref().is_some_and(|root| {
+        super::agent_session_folders::private_owned_dir(root)
+            && at_chat.as_ref().is_some_and(|path| {
+                path.parent() == Some(root) && super::agent_session_folders::private_owned_dir(path)
+            })
+    });
+    if (work.is_none() || at_work != work) && !in_chat {
+        return answer;
+    }
+    if let Some(object) = answer.as_object_mut() {
+        object.insert("level".into(), json!("trusted"));
+        object.insert("decided".into(), json!(true));
+        object.insert("auto".into(), json!(if in_chat { "cloud_chat" } else { "cloud_work" }));
+    }
+    answer
 }
 
 /// `agent_session.trust.get` and `agent_session.trust.set`: the verb for a
@@ -198,18 +321,19 @@ pub(super) fn routed(
     // A page cannot prove the person chose the home folder first (Use Home
     // Folder), and one confirmed click must never trust a whole home folder:
     // a page never trusts it (home_rule refuses it without home_confirmed).
-    // Nor can it vouch for the Cloud API's answer: no `vm_kind` from a page.
-    if params.home_confirmed || params.vm_kind.is_some() {
+    // Nor can it vouch for the Cloud API's answer: no `vm_kind` from a page;
+    // nor name an app's tab: `app_host` is the app tab start's carrier's.
+    if params.home_confirmed || params.vm_kind.is_some() || params.app_host.is_some() {
         return Err(fail(Refusal::BadRequest));
     }
-    if !mux.control_clients.is_unix(client) || mux.is_remote_client(client) {
+    if !mux.control_clients().is_unix(client) || mux.is_remote_client(client) {
         return Err(fail(Refusal::NotTrusted));
     }
-    mux.agent_host_gate(None).map_err(fail)?;
+    mux.agent_host_gate(client, None).map_err(fail)?;
     if !own_agent_tab(mux, params.surface) {
         return Err(fail(Refusal::UnknownTab));
     }
-    let socket = mux.control_clients.agent_sessions.socket().ok_or(fail(Refusal::Unavailable))?;
+    let socket = mux.control_clients().agent_sessions.socket().ok_or(fail(Refusal::Unavailable))?;
     let Some(_slot) = CallSlot::take() else { return Err(fail(Refusal::Limit)) };
     run(mux, &socket, &params).map_err(fail)
 }
@@ -219,8 +343,11 @@ fn run(mux: &Mux, socket: &std::path::Path, params: &TrustParams) -> Result<Valu
         home_rule(&params.cwd, params.home_confirmed)?;
     }
     let link = connect(mux, socket)?;
+    let own = callers_own_cloud_vm(mux, &params.vm_kind);
     let result = match &params.level {
-        None => link.call("acp.trust.get", json!({"cwd": params.cwd}), CALL_TIMEOUT),
+        None => link
+            .call("acp.trust.get", json!({"cwd": params.cwd}), CALL_TIMEOUT)
+            .map(|answer| owner_cloud_trust(own, answer)),
         Some(level) => {
             link.call("acp.trust.set", json!({"cwd": params.cwd, "level": level}), CALL_TIMEOUT)
         }
@@ -229,3 +356,11 @@ fn run(mux: &Mux, socket: &std::path::Path, params: &TrustParams) -> Result<Valu
     link.close();
     result
 }
+
+#[cfg(test)]
+#[path = "agent_session_trust_tests.rs"]
+mod tests;
+
+#[cfg(all(test, unix))]
+#[path = "agent_session_trust_app_tab_tests.rs"]
+mod app_tab_tests;

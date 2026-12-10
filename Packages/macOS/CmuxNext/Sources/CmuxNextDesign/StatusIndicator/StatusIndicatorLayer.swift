@@ -39,24 +39,25 @@ public final class StatusIndicatorLayer {
         /// scope). `color` overrides the loading color
         /// (`appearance.statusIndicator.color`).
         public static func current(loading color: ThemeRGB?) -> Colors {
-            Colors(loading: color?.nsColor.cgColor ?? Palette.textSecondary.cgColor,
-                   attention: Palette.attention.cgColor,
-                   danger: Palette.danger.cgColor,
-                   success: Palette.success.cgColor,
-                   accent: Palette.textPrimary.cgColor,
-                   working: Palette.accentFill.cgColor)
+            var colors = Colors(loading: color?.nsColor.cgColor ?? Palette.textSecondary.cgColor,
+                                attention: Palette.statusAttention.cgColor, // the one needs-input dot
+                                danger: Palette.danger.cgColor,
+                                success: Palette.success.cgColor,
+                                accent: Palette.textPrimary.cgColor,
+                                working: Palette.accentFill.cgColor)
+            colors.spinner = ThemeContext.active?.spinnerInk.nsColor.cgColor
+            return colors
         }
 
         /// The sidebar's status colors (Lawrence msg 11983: "blue, orange/yellow for needs attention,
-        /// and red for errors"): unread ``Palette/statusUnread``, needs attention
-        /// ``Palette/statusAttention`` and errors ``Palette/statusError``, the system colors, so
-        /// light and dark match and each color means one thing in every row. Call inside the
-        /// host's drawing appearance.
+        /// and red for errors"): unread ``Palette/statusUnread`` and errors ``Palette/statusError``,
+        /// the system colors, so light and dark match and each color means one thing in every row.
+        /// Needs attention is ``Palette/statusAttention`` in every host already (`current`), the
+        /// tab strip's yellow dot. Call inside the host's drawing appearance.
         /// - Parameter color: Overrides the loading color (`appearance.statusIndicator.color`).
-        /// - Returns: The theme's colors with the three status colors replaced.
+        /// - Returns: The theme's colors with the unread and error colors replaced.
         public static func status(loading color: ThemeRGB?) -> Colors {
             var colors = current(loading: color)
-            colors.attention = Palette.statusAttention.cgColor
             colors.danger = Palette.statusError.cgColor
             colors.unread = Palette.statusUnread.cgColor
             return colors
@@ -64,6 +65,10 @@ public final class StatusIndicatorLayer {
 
         /// The unread dot's color; nil draws ``Palette/notificationBlue``.
         public var unread: CGColor?
+
+        /// The spinner's color (``ThemeTokens/spinnerInk``, set in a theme scope); nil draws
+        /// `accent` (else `loading`) at 66%.
+        public var spinner: CGColor?
 
         /// The default unread dot: ``Palette/notificationBlue``.
         static var defaultUnread: CGColor { Palette.notificationBlue.cgColor }
@@ -76,7 +81,7 @@ public final class StatusIndicatorLayer {
             case .danger: danger
             case .success: success
             case .accent: accent ?? loading
-            case .spinner: (accent ?? loading).copy(alpha: (accent ?? loading).alpha * 0.66) ?? loading
+            case .spinner: spinner ?? (accent ?? loading).copy(alpha: (accent ?? loading).alpha * 0.66) ?? loading
             case .unread: unread ?? Self.defaultUnread
             case .working: working ?? accent ?? loading
             }
@@ -90,6 +95,10 @@ public final class StatusIndicatorLayer {
     }
 
     private(set) var glyphLayer: CAShapeLayer?
+    /// The inputs the sublayers were last built from (``relayout()`` skips a build with the same).
+    private var built: BuildInputs?
+    /// Glyph builds, for tests.
+    private(set) var glyphBuilds = 0
     private var trackLayer: CAShapeLayer?
     private(set) var nativeLayer: CALayer?
     /// The pixel side the native mask was rendered for.
@@ -103,6 +112,16 @@ public final class StatusIndicatorLayer {
     /// (`StatusIndicatorLayer+Mark`), and what its mask was drawn for.
     var markLayer: CALayer?
     var markKey: StatusMarkKey?
+    /// Centered unread dot drawn inside the spinner ring (`StatusIndicatorLayer+UnreadOverlay`).
+    var centerDotLayer: CAShapeLayer?
+    /// Optional unread cue combined onto an active spinner (`StatusIndicatorLayer+UnreadOverlay`).
+    public var unreadOverlay: StatusIndicatorUnreadOverlay = .none {
+        didSet {
+            guard unreadOverlay != oldValue else { return }
+            if unreadOverlay == .centerDot || oldValue == .centerDot { if plan.glyph != .none { rebuild() } else { removeCenterDot() } }
+            applyColors()
+        }
+    }
 
     /// The time base every loop counts its phase from (``SpinnerClock``); tests pass fixed times.
     public let clock: SpinnerClock
@@ -169,7 +188,11 @@ public final class StatusIndicatorLayer {
         self.plan = plan
         self.config = config
         layer.isHidden = plan.glyph == .none
-        if glyphChanged { rebuild() }
+        if glyphChanged {
+            // A settle still playing belongs to the glyph it was for, also when neither glyph loops.
+            removeSettle()
+            rebuild()
+        }
         applyColors()
         // New loop timing or pulse depth: restart the running animation.
         if configChanged { removeAllAnimations() }
@@ -184,19 +207,58 @@ public final class StatusIndicatorLayer {
         // same in the flipped tab strip and in plain views.
         let flipped = hostIsFlipped ?? layer.superlayer?.contentsAreFlipped() ?? false
         if layer.isGeometryFlipped != flipped { layer.isGeometryFlipped = flipped }
-        rebuild()
+        // A host lays out after every apply (a sidebar row's status flip); at the frame, scale and
+        // flip the glyph was built for, building it again only drew the same shape again.
+        if built != buildInputs { rebuild(); applyColors() }
         updateAnimation()
+    }
+
+    /// What ``rebuild()`` builds from: the glyph and config, the square it fills and the space it
+    /// draws in. Equal inputs build the same sublayers.
+    private struct BuildInputs: Equatable {
+        var glyph: StatusIndicatorPlan.Glyph
+        var config: StatusIndicatorConfig
+        var rect: CGRect
+        var scale: CGFloat
+        var flipped: Bool
+        var unreadOverlay: StatusIndicatorUnreadOverlay
+    }
+
+    private var buildInputs: BuildInputs {
+        BuildInputs(glyph: plan.glyph, config: config, rect: glyphRect, scale: contentsScale, flipped: layer.isGeometryFlipped,
+                    unreadOverlay: unreadOverlay)
     }
 
     // MARK: Geometry
 
-    /// The square the glyph fills: the host's bounds scaled by the setting.
+    /// The diameter a dot glyph (the `.dot` glyph, or a mark drawing ``StaticStatusGlyph/dot``) paints,
+    /// centered in the host whatever the host's size; nil paints it at its share of the host. A host
+    /// whose dots share a column sets one diameter for them all (the sidebar's `statusDotSize`,
+    /// Lawrence msg 19696: "dots are different size now which is very bad").
+    public var dotDiameter: CGFloat? {
+        didSet { if dotDiameter != oldValue, plan.glyph != .none { rebuild() } }
+    }
+
+    /// The share of its square the dot art fills (12 of the art's 20 units), measured once.
+    private static let dotArtShare = StaticStatusGlyph.dot.path(in: CGRect(x: 0, y: 0, width: 1, height: 1)).boundingBoxOfPath.width
+
+    /// The square the glyph fills: the host's bounds scaled by the setting, or, for a dot with a
+    /// ``dotDiameter``, the square in which the dot paints that diameter.
     var glyphRect: CGRect {
-        let side = min(bounds.width, bounds.height) * config.settings.scale
+        var side = min(bounds.width, bounds.height) * config.settings.scale
+        if let dotDiameter {
+            switch plan.glyph {
+            case .dot where config.dotScale > 0: side = dotDiameter / CGFloat(config.dotScale)
+            case .mark(.vector(.dot)) where Self.dotArtShare > 0: side = dotDiameter / Self.dotArtShare
+            default: break
+            }
+        }
         return CGRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side)
     }
 
     private func rebuild() {
+        built = buildInputs
+        glyphBuilds &+= 1
         let rect = glyphRect
         let thickness = config.settings.thickness
         if case .mark = plan.glyph {} else { removeMark() }
@@ -266,6 +328,7 @@ public final class StatusIndicatorLayer {
             removeGlyph(); removeTrack(); removeNative(); removeBraille(); removeDots()
             buildMark(mark, in: rect)
         }
+        rebuildUnreadOverlay(in: rect)
     }
 
     // MARK: Sublayers
@@ -338,29 +401,14 @@ public final class StatusIndicatorLayer {
         return braille
     }
 
-    private func removeGlyph() {
-        glyphLayer?.removeFromSuperlayer()
-        glyphLayer = nil
-    }
-
-    private func removeTrack() {
-        trackLayer?.removeFromSuperlayer()
-        trackLayer = nil
-    }
-
-    private func removeNative() {
-        nativeLayer?.removeFromSuperlayer()
-        nativeLayer = nil
-        nativeSide = 0
-    }
-
-    private func removeBraille() {
-        brailleLayer?.removeFromSuperlayer()
-        brailleLayer = nil
-        brailleFrames = []
-    }
+    private func removeGlyph() { glyphLayer?.removeFromSuperlayer(); glyphLayer = nil }
+    private func removeTrack() { trackLayer?.removeFromSuperlayer(); trackLayer = nil }
+    private func removeNative() { nativeLayer?.removeFromSuperlayer(); nativeLayer = nil; nativeSide = 0 }
+    private func removeBraille() { brailleLayer?.removeFromSuperlayer(); brailleLayer = nil; brailleFrames = [] }
 
     private func removeAllAnimations() {
+        // A settle still playing (StatusIndicatorLayer+Settle) must not scale the glyph that replaces it.
+        removeSettle()
         glyphLayer?.removeAllAnimations()
         markLayer?.removeAllAnimations()
         nativeLayer?.removeAllAnimations()
@@ -372,7 +420,7 @@ public final class StatusIndicatorLayer {
 
     private func applyColors() {
         guard let colors else { return }
-        let color = colors.color(for: plan.tint)
+        let color = resolvedGlyphColor(in: colors)
         markLayer?.backgroundColor = color
         switch plan.glyph {
         case .dot:
@@ -386,6 +434,7 @@ public final class StatusIndicatorLayer {
         nativeLayer?.backgroundColor = color
         brailleLayer?.backgroundColor = color
         (dotsLayer?.sublayers?.first as? CAShapeLayer)?.fillColor = color
+        applyUnreadOverlayColor(colors)
     }
 
     private func updateAnimation() {
@@ -396,7 +445,7 @@ public final class StatusIndicatorLayer {
         let animation: CAAnimation? = switch wanted {
         case .spin: Motion.indicators.spinAnimation()
         case .step: Motion.indicators.stepAnimation(steps: config.nativeSteps)
-        case .pulse: Motion.indicators.pulseAnimation(low: Float(config.pulseLow))
+        case .pulse: pulseAnimation()
         case .frames: Motion.indicators.framesAnimation(brailleFrames)
         case .wave: waveAnimation()
         case .breathe: Motion.indicators.breathAnimation(low: Float(config.breathLow))

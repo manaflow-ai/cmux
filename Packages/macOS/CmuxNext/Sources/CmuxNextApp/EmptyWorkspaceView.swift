@@ -1,12 +1,13 @@
 import AppKit
 import CmuxNextDesign
 
-/// The deliberate empty state for a workspace with no panes.
-///
-/// A workspace may be created by another client without its first terminal,
-/// or may be waiting for the user after a prior terminal was closed. When its
-/// first terminal failed to start, it says why under the title (cx-tzlqb).
-final class EmptyWorkspaceView: NSView {
+/// The empty state of a workspace with no pane: a blank page, no wordmark or title. On this Mac a new
+/// one opens its composer instead (`EmptyWorkspaceRepair.check`, `opensFirstTab`). A failed first
+/// tab says why and that Return tries again (cx-tzlqb).
+/// With no pane there is no tab strip, so its top row is titlebar space: a
+/// press there moves the window (Leo, 2026-11-03: "i also can't drag from
+/// this top area at all").
+final class EmptyWorkspaceView: NSView, TitlebarPressDeciding {
     var onNew: (() -> Void)?
     /// Why the workspace's first terminal did not start; nil hides the line.
     var failure: String? {
@@ -17,7 +18,6 @@ final class EmptyWorkspaceView: NSView {
         }
     }
 
-    private let titleLabel = ChromeLabel(labelWithString: EmptyWorkspaceStrings.title)
     private let detailLabel = NSTextField(wrappingLabelWithString: "")
 
     override init(frame frameRect: NSRect) {
@@ -38,10 +38,6 @@ final class EmptyWorkspaceView: NSView {
     override var acceptsFirstResponder: Bool { true }
 
     private func build() {
-        let title = titleLabel
-        title.font = Typography.header
-        title.alignment = .center
-
         let detail = detailLabel
         detail.font = Typography.body
         detail.alignment = .center
@@ -50,7 +46,7 @@ final class EmptyWorkspaceView: NSView {
         detail.isHidden = true
         detail.preferredMaxLayoutWidth = 520
 
-        let stack = NSStackView(views: [title, detail])
+        let stack = NSStackView(views: [detail])
         stack.orientation = .vertical
         stack.spacing = Metrics.space3
         stack.alignment = .centerX
@@ -86,10 +82,7 @@ final class EmptyWorkspaceView: NSView {
     /// Colors resolve in this view's theme scope (its workspace's theme), and
     /// again when the theme or the window changes.
     private func applyColors() {
-        performWithTheme {
-            titleLabel.textColor = Palette.textPrimary
-            detailLabel.textColor = Palette.textSecondary
-        }
+        performWithTheme { detailLabel.textColor = Palette.textSecondary }
     }
 
     override func keyDown(with event: NSEvent) {
@@ -107,6 +100,9 @@ final class EmptyWorkspaceView: NSView {
         }
         return super.performKeyEquivalent(with: event)
     }
+
+    /// `TitlebarDragPolicy` asks only for points in the top row.
+    func titlebarPress(atWindowPoint windowPoint: CGPoint) -> TitlebarPress { .movesWindow }
 
     private static func isPlainReturn(_ event: NSEvent) -> Bool {
         (event.keyCode == 36 || event.keyCode == 76)

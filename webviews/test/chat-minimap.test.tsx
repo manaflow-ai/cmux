@@ -9,7 +9,8 @@
 import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { turnView } from "../src/agent-session/acpmux/conversation/turns";
+import { settleReact } from "./support/domTeardown";
+import { drawShippedList } from "./support/shippedList";
 setDefaultTimeout(120_000);
 
 // prettier-ignore
@@ -50,6 +51,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+const { turnView } = await import("../src/agent-session/acpmux/conversation/turns");
 
 // jsdom has no layout: a 600 px viewport in a 1040 px pane, and a scroll offset.
 const VIEWPORT = 600;
@@ -78,14 +80,16 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 const { setChatDisplay } = await import("../src/agent-session/acpmux/chatDisplay");
-const { REDRAW_MS, ChatMinimap } = await import("../src/agent-session/acpmux/chatMinimap/ChatMinimap");
+const { ChatMinimap } = await import("../src/agent-session/acpmux/chatMinimap/ChatMinimap");
+const { REDRAW_MS } = await import("../src/agent-session/acpmux/chatMinimap/chatMinimapModel");
 const { setBookmarkTransport } = await import("../src/agent-session/acpmux/threadMinimap/bookmarks");
 const noBookmarks = async (sessionId: string) => ({ sessionId, bookmarks: [] });
 setBookmarkTransport({ get: noBookmarks, set: noBookmarks });
 
-afterAll(() => {
+afterAll(async () => {
   setChatDisplay({});
   setBookmarkTransport(undefined);
+  await settleReact();
   dom.window.close();
   for (const [key, had, value] of saved) if (had) scope[key] = value; else delete scope[key]; // prettier-ignore
   if (stringsBefore) strings.__cmuxPaneStrings = stringsBefore; else delete strings.__cmuxPaneStrings; // prettier-ignore
@@ -308,6 +312,11 @@ test("off by default; on, but not with Full Width or a column too wide for the r
 });
 
 test("a reply that starts streaming freezes the box where the view is: the first follow leaves it", async () => {
+  // The follow is played by hand here: a content height given to the scroller and an offset set at
+  // its end. The anchored list's engine writes the follow's offset itself, from its own layout in a
+  // DOM without one, so this stand-in is the shipped list's. The box reads only the scroller, on
+  // either list.
+  const shippedList = drawShippedList(dom.window);
   setChatDisplay({ "agentPane.display.vscodeMinimap": true });
   const pane = await mount();
   try {
@@ -331,6 +340,7 @@ test("a reply that starts streaming freezes the box where the view is: the first
     expect(pane.box().style.transform).not.toBe(frozen);
   } finally {
     await pane.done();
+    shippedList();
     setChatDisplay({});
   }
 });
@@ -365,6 +375,47 @@ test("the scrollbar's value is the share scrolled of the real range, focused or 
     expect(value()).toBe("0");
     await key("ArrowDown");
     expect(value()).toBe(String(Math.round((100 * 40) / (page.height - VIEWPORT))));
+  } finally {
+    await pane.done();
+    setChatDisplay({});
+  }
+});
+
+test("absolute minimap keys clear a fractional origin while relative keys keep it", async () => {
+  setChatDisplay({ "agentPane.display.vscodeMinimap": true });
+  const pane = await mount();
+  const { layoutScrollTop, scrollOrigin, writeAnchorScrollTop } =
+    await import("../src/agent-session/acpmux/conversation/scrollCoordinates");
+  try {
+    await pane.render("Done.");
+    await act(async () => flushFrames());
+    const node = pane.scroller();
+    const page = content(node, 1000);
+    let physical = 200;
+    Object.defineProperty(node, "scrollTop", {
+      configurable: true,
+      get: () => Math.min(physical, page.height - VIEWPORT),
+      set: (value: number) => {
+        physical = Math.round(value);
+      },
+    });
+    const control = pane.host.querySelector<HTMLElement>(".acpmux-chat-minimap [role=scrollbar]")!;
+    const key = (name: string) =>
+      act(async () => {
+        control.dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: name, bubbles: true }));
+      });
+    writeAnchorScrollTop(node, 200.25);
+    expect(scrollOrigin(node)).toBe(-0.25);
+    await key("ArrowDown");
+    expect(layoutScrollTop(node)).toBe(240.25);
+    expect(scrollOrigin(node)).toBe(-0.25);
+    await key("Home");
+    expect(layoutScrollTop(node)).toBe(0);
+    expect(scrollOrigin(node)).toBe(0);
+    writeAnchorScrollTop(node, 200.25);
+    await key("End");
+    expect(layoutScrollTop(node)).toBe(page.height - VIEWPORT);
+    expect(scrollOrigin(node)).toBe(0);
   } finally {
     await pane.done();
     setChatDisplay({});
@@ -412,6 +463,11 @@ test("unmounting cancels the view box's pending frame", async () => {
 });
 
 test("a press on the frozen box grabs it where it is drawn: the transcript does not jump", async () => {
+  // The follow is played by hand here: a content height given to the scroller and an offset set at
+  // its end. The anchored list's engine writes the follow's offset itself, from its own layout in a
+  // DOM without one, so this stand-in is the shipped list's. The box reads only the scroller, on
+  // either list.
+  const shippedList = drawShippedList(dom.window);
   setChatDisplay({ "agentPane.display.vscodeMinimap": true });
   const pane = await mount();
   try {
@@ -432,9 +488,42 @@ test("a press on the frozen box grabs it where it is drawn: the transcript does 
     expect(pane.scroller().scrollTop).toBe(at);
   } finally {
     await pane.done();
+    shippedList();
     setChatDisplay({});
   }
 });
+
+// A drag released where the page never hears it (over another window, or after the window lost
+// focus mid-drag) ends too: on the window's own blur, or on the first move with no button down. A
+// later move over the map seeks nothing.
+for (const missed of ["the window's blur", "a move with no button down"] as const)
+  test(`a drag released where the page never hears it ends on ${missed}: a later move seeks nothing`, async () => {
+    setChatDisplay({ "agentPane.display.vscodeMinimap": true });
+    const pane = await mount();
+    try {
+      await pane.render("Done.");
+      await act(async () => flushFrames());
+      content(pane.scroller(), 20_000);
+      pane.scroller().scrollTop = 0;
+      const track = pane.host.querySelector<HTMLElement>(".acpmux-chat-minimap__track")!;
+      const event = (type: string, clientY: number, buttons: number) =>
+        act(async () => void track.dispatchEvent(new dom.window.MouseEvent(type, { bubbles: true, button: 0, clientY, buttons }))); // prettier-ignore
+      await event("pointerdown", 300, 1);
+      expect(track.hasAttribute("data-dragging")).toBe(true);
+      if (missed === "the window's blur") {
+        await act(async () => void dom.window.dispatchEvent(new dom.window.FocusEvent("blur")));
+        // A move with a button down: only the blur can have ended the drag.
+        await event("pointermove", 20, 1);
+      } else await event("pointermove", 20, 0);
+      expect(track.hasAttribute("data-dragging")).toBe(false);
+      const at = pane.scroller().scrollTop;
+      await event("pointermove", 100, 1);
+      expect(pane.scroller().scrollTop).toBe(at);
+    } finally {
+      await pane.done();
+      setChatDisplay({});
+    }
+  });
 
 test("with the setting off the minimap reads no row", async () => {
   const host = document.createElement("div");

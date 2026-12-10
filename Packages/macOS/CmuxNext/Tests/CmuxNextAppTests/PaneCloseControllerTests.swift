@@ -5,6 +5,7 @@ import CmuxNextBridge
 @testable import CmuxNextDaemon
 import CmuxNextDesign
 @testable import CmuxNextLayout
+import CmuxNextTestSupport
 import Foundation
 import Testing
 
@@ -15,6 +16,7 @@ import Testing
 ///   history; close-focus.md), the same pane the daemon's tree without the pane would get.
 /// - Overlapping closes under fit-screen: the shown widths are always what the closes still pending
 ///   leave, whatever order their echoes or refusals come in, and the widths go out once.
+@Suite(.closesItsWindows)
 @MainActor struct PaneCloseControllerTests {
     private static func pane(_ id: UInt64) -> PaneSnapshot {
         PaneSnapshot(id: DaemonPaneID(rawValue: id), tabs: [TabSnapshot(surface: SurfaceID(rawValue: id), title: "~")])
@@ -29,6 +31,15 @@ import Testing
     /// A split screen (no columns) with `layout`.
     private static func tree(_ layout: LayoutNode) -> DaemonTree {
         let screen = ScreenSnapshot(id: 1, layout: layout, panes: layout.paneIDs.map { pane($0.rawValue) })
+        return DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: nil, name: "w1", screens: [screen])])
+    }
+
+    /// A split screen whose pane `id` holds `tabs[id]` tabs (one by default), for other suites.
+    static func splitTree(_ layout: LayoutNode, tabs: [UInt64: Int] = [:]) -> DaemonTree {
+        let panes = layout.paneIDs.map { id in
+            PaneSnapshot(id: id, tabs: (0..<(tabs[id.rawValue] ?? 1)).map { TabSnapshot(surface: SurfaceID(rawValue: id.rawValue * 100 + UInt64($0)), title: "~") })
+        }
+        let screen = ScreenSnapshot(id: 1, layout: layout, panes: panes)
         return DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: nil, name: "w1", screens: [screen])])
     }
 
@@ -106,21 +117,17 @@ import Testing
         }
 
         var ratioIntents: [String] {
-            intents.compactMap { intent in
-                guard case let .setSplitRatio(split, ratio, _, .ended) = intent else { return nil }
-                return "\(split.rawValue)=\(String(format: "%.4f", ratio))"
-            }
+            intents.flatMap(\.endedRatioChanges).map { "\($0.0.rawValue)=\(String(format: "%.4f", $0.1))" }
         }
+
+        var layout: ScreenLayout? { content.layoutModel.screens.first?.layout }
 
         func width(_ column: UInt64) -> Double? {
             content.layoutModel.screens.first?.layout.columns.first { $0.id == LayoutColumnID("column:\(column)") }?.width
         }
 
         var widthIntents: [String] {
-            intents.compactMap { intent in
-                guard case let .setColumnWidth(column, _, width, _, .ended) = intent else { return nil }
-                return "\(column.rawValue)=\(width)"
-            }
+            intents.flatMap(\.endedWidthChanges).map { "\($0.0.rawValue)=\($0.1)" }
         }
     }
 
@@ -141,7 +148,45 @@ import Testing
         #expect(shown.content.focus.state.pane == (try shown.key(3)), "the echo moved the focus")
     }
 
-    /// `layout.closeFocus`: the previous neighbour (default) or the most recently focused pane.
+    /// Issue 38194: with no `layout.closeFocus` set, Cmd-W on the focused pane of a split returns to
+    /// the pane the user used last, as cmux classic's Bonsplit does (`SplitViewController.closePane`),
+    /// not to the pane before it in layout order. `H(1, V(2, 3))`, focus 1, 3, then 2: closing 2
+    /// focuses 3 (classic), not 1 (the previous neighbour).
+    @Test func theDefaultCloseFocusIsClassicsMostRecentPane() throws {
+        #expect(DesignSettings().closeFocus == .mostRecent)
+        let layout = LayoutNode.split(id: nil, resourceID: nil, direction: .right, ratio: 0.5, a: .leaf(1),
+                                      b: .split(id: nil, resourceID: nil, direction: .down, ratio: 0.5, a: .leaf(2), b: .leaf(3)))
+        let shown = try Shown(tree: Self.tree(layout))
+        defer { shown.end() }
+        shown.content.focus.closeFocus = { DesignSettings().closeFocus }
+        try shown.focus(1)
+        try shown.focus(3)
+        try shown.focus(2)
+        _ = try #require(try shown.controller(2).showPaneClose())
+        #expect(shown.content.focus.state.pane == (try shown.key(3)), "focus: \(String(describing: shown.content.focus.state.pane))")
+        #expect(shown.content.layoutModel.focusedPane?.rawValue == (try shown.key(3)))
+        shown.echo(.split(id: nil, resourceID: nil, direction: .right, ratio: 0.5, a: .leaf(1), b: .leaf(3)))
+        #expect(shown.content.focus.state.pane == (try shown.key(3)), "the echo moved the focus")
+    }
+
+    /// Issue 38194, columns: closing the focused middle column returns to the column used before it
+    /// (classic), here the right one, not the left neighbour.
+    @Test func theDefaultCloseFocusReturnsToTheLastUsedColumn() throws {
+        let columns = [ColumnSnapshot(id: 10, width: 0.34, layout: .leaf(1)), ColumnSnapshot(id: 11, width: 0.33, layout: .leaf(2)),
+                       ColumnSnapshot(id: 12, width: 0.33, layout: .leaf(3))]
+        let shown = try Shown(columns)
+        defer { shown.end() }
+        shown.content.focus.closeFocus = { DesignSettings().closeFocus }
+        try shown.focus(1)
+        try shown.focus(3)
+        try shown.focus(2)
+        _ = try #require(try shown.controller(2).showPaneClose())
+        #expect(shown.content.focus.state.pane == (try shown.key(3)), "focus: \(String(describing: shown.content.focus.state.pane))")
+        shown.echo([columns[0], columns[2]])
+        #expect(shown.content.focus.state.pane == (try shown.key(3)), "the echo moved the focus")
+    }
+
+    /// `layout.closeFocus`: the previous neighbour or the most recently focused pane (default).
     @Test(arguments: zip([CloseFocusPolicy.previousNeighbor, .mostRecent], [UInt64(1), 3]))
     func theFocusFollowsTheCloseFocusSetting(policy: CloseFocusPolicy, expected: UInt64) throws {
         let columns = [ColumnSnapshot(id: 10, width: 0.34, layout: .leaf(1)), ColumnSnapshot(id: 11, width: 0.33, layout: .leaf(2)),
@@ -325,6 +370,116 @@ import Testing
         #expect(shown.ratioIntents == ["split:1=0.5000"], "sent \(shown.ratioIntents)")
     }
 
+    // MARK: Rows
+
+    private static func row(_ id: UInt64, _ height: Int, _ layout: LayoutNode) -> RowSnapshot {
+        RowSnapshot(id: DaemonRowID(rawValue: id), height: height, layout: layout)
+    }
+
+    /// A column of `rows` as cmux-tui sends it (`LayoutColumn::normalize_rows`, `fold`): the compat
+    /// chain folds rows 2..n into Down splits whose ids are the row ids and whose ratios are the
+    /// heights above over the heights through, in f32; one row is a plain column with that row's tree.
+    private static func column(_ id: UInt64, width: Double, rows: [RowSnapshot]) -> ColumnSnapshot {
+        guard rows.count > 1 else { return ColumnSnapshot(id: DaemonColumnID(rawValue: id), width: width, layout: rows[0].layout) }
+        var layout = rows[0].layout
+        var before = Float(rows[0].height)
+        for row in rows.dropFirst() {
+            let height = Float(row.height)
+            layout = .split(id: DaemonSplitID(rawValue: row.id.rawValue), resourceID: nil, direction: .down,
+                            ratio: Double(before / (before + height)), a: layout, b: row.layout)
+            before += height
+        }
+        return ColumnSnapshot(id: DaemonColumnID(rawValue: id), width: width, layout: layout, rows: rows)
+    }
+
+    private static func right(_ split: UInt64, _ ratio: Double, _ a: LayoutNode, _ b: LayoutNode) -> LayoutNode {
+        .split(id: DaemonSplitID(rawValue: split), resourceID: nil, direction: .right, ratio: ratio, a: a, b: b)
+    }
+
+    /// Rows beside c11 (p3): row 21 (p1, 500) over row 22 (p2, 500) in c10.
+    private static let rowStrip = [column(10, width: 0.5, rows: [row(21, 500, .leaf(1)), row(22, 500, .leaf(2))]),
+                                   ColumnSnapshot(id: 11, width: 0.5, layout: .leaf(3))]
+
+    /// The bottom row's only pane closes: it leaves in the key's turn (it used to wait for the
+    /// daemon's tree), c10 is a plain column of p1, and the daemon's echo shows exactly that.
+    @Test func aRowsOnlyPaneLeavesInTheKeysTurnAndItsEchoShowsTheSame() throws {
+        let shown = try Shown(Self.rowStrip)
+        defer { shown.end() }
+        let closing = LayoutPaneID(try shown.key(2))
+        _ = try #require(try shown.controller(2).showPaneClose(), "the row's pane waited for the daemon's tree")
+        let shownLayout = try #require(shown.layout)
+        #expect(!shownLayout.contains(closing))
+        let column = try #require(shownLayout.columns.first { $0.id == LayoutColumnID("column:10") })
+        let kept = LayoutPaneID(try shown.key(1))
+        #expect(column.rows.isEmpty && column.root == .leaf(kept), "c10: \(column)")
+        shown.echo([ColumnSnapshot(id: 10, width: 0.5, layout: .leaf(1)), Self.rowStrip[1]])
+        #expect(shown.layout == shownLayout, "the echo moved the layout: \(String(describing: shown.layout)) after \(shownLayout)")
+    }
+
+    /// A lone column of three rows: the top row's pane closes (the next row is the top, its id and
+    /// height kept; the chain refolds), then, after its echo, the bottom row's: the column is the
+    /// screen's split tree again. Each echo shows what the close showed.
+    @Test func closingRowsOfALoneColumnShowWhatTheDaemonsTreeShows() throws {
+        let middle = Self.right(30, 0.5, .leaf(2), .leaf(3))
+        let shown = try Shown([Self.column(10, width: 1, rows: [Self.row(21, 300, .leaf(1)), Self.row(22, 300, middle), Self.row(23, 400, .leaf(4))])])
+        defer { shown.end() }
+        _ = try #require(try shown.controller(1).showPaneClose(), "the top row's pane waited for the daemon's tree")
+        let afterTop = try #require(shown.layout)
+        let column = try #require(afterTop.columns.first)
+        #expect(column.rows.map(\.id.rawValue) == ["row:22", "row:23"] && column.rows.map(\.height) == [300, 400], "rows: \(column.rows)")
+        shown.echo([Self.column(10, width: 1, rows: [Self.row(22, 300, middle), Self.row(23, 400, .leaf(4))])])
+        #expect(shown.layout == afterTop, "the echo moved the layout: \(String(describing: shown.layout)) after \(afterTop)")
+
+        _ = try #require(try shown.controller(4).showPaneClose(), "the bottom row's pane waited for the daemon's tree")
+        let afterBottom = try #require(shown.layout)
+        guard case let .splits(root) = afterBottom else { Issue.record("not a split tree: \(afterBottom)"); return }
+        let left = [LayoutPaneID(try shown.key(2)), LayoutPaneID(try shown.key(3))]
+        #expect(root.panes == left)
+        shown.echo(middle)
+        #expect(shown.layout == afterBottom, "the echo moved the layout: \(String(describing: shown.layout)) after \(afterBottom)")
+    }
+
+    /// Under even sizing, a pane leaving a row's split chain gives the chain even halves in the
+    /// key's turn; the daemon's echo (the old ratio) keeps them, and the ratio goes once.
+    @Test func aPaneLeavingARowsChainEvensTheChainThroughItsEcho() throws {
+        let chain = Self.right(31, 1.0 / 3, .leaf(1), Self.right(32, 0.5, .leaf(2), .leaf(3)))
+        let shown = try Shown([Self.column(10, width: 1, rows: [Self.row(21, 500, chain), Self.row(22, 500, .leaf(4))])])
+        defer { shown.end() }
+        _ = try #require(try shown.controller(3).showPaneClose())
+        #expect(Self.near(shown.ratio(31), 0.5), "s31 \(String(describing: shown.ratio(31)))")
+        shown.echo([Self.column(10, width: 1, rows: [Self.row(21, 500, Self.right(31, 1.0 / 3, .leaf(1), .leaf(2))), Self.row(22, 500, .leaf(4))])])
+        #expect(Self.near(shown.ratio(31), 0.5), "the echo resized s31 to \(String(describing: shown.ratio(31)))")
+        #expect(shown.ratioIntents == ["split:31=0.5000"], "sent \(shown.ratioIntents)")
+    }
+
+    /// Close to gone from the shown layout, 20 rounds each: the pane leaving with the daemon's tree
+    /// (the echo's apply alone, without the daemon's round trip) against the close in the key's turn.
+    @Test func aRowsPaneLeavesFasterThanTheDaemonsTreeBringsIt() throws {
+        func millis(_ duration: Duration) -> Double { Double(duration.components.attoseconds) / 1e15 + Double(duration.components.seconds) * 1e3 }
+        var echo: [Double] = [], key: [Double] = []
+        for _ in 0..<20 {
+            let before = try Shown(Self.rowStrip)
+            let gone = LayoutPaneID(try before.key(2))
+            let start = ContinuousClock.now
+            before.echo([ColumnSnapshot(id: 10, width: 0.5, layout: .leaf(1)), Self.rowStrip[1]])
+            echo.append(millis(ContinuousClock.now - start))
+            #expect(before.layout?.contains(gone) == false)
+            before.end()
+
+            let after = try Shown(Self.rowStrip)
+            let closing = LayoutPaneID(try after.key(2))
+            let controller = try after.controller(2)
+            let begin = ContinuousClock.now
+            _ = controller.showPaneClose()
+            key.append(millis(ContinuousClock.now - begin))
+            #expect(after.layout?.contains(closing) == false)
+            after.end()
+        }
+        func percentile(_ values: [Double], _ p: Double) -> Double { values.sorted()[min(values.count - 1, Int(Double(values.count) * p))] }
+        print(String(format: "pane-close-rows: daemon's tree p50 %.3f ms p95 %.3f ms; key's turn p50 %.3f ms p95 %.3f ms",
+                     percentile(echo, 0.5), percentile(echo, 0.95), percentile(key, 0.5), percentile(key, 0.95)))
+    }
+
     /// The first close refused while the second is pending: c13 comes back, and c11 and c13 share.
     @Test func aRefusedFirstCloseLeavesTheSecondClosesWidths() throws {
         let (shown, first, _) = try Self.closingTwo()
@@ -333,5 +488,120 @@ import Testing
         #expect(shown.width(11) == 0.5 && shown.width(13) == 0.5 && shown.width(12) == nil,
                 "c11 \(String(describing: shown.width(11))), c13 \(String(describing: shown.width(13)))")
         #expect(shown.widthIntents.isEmpty)
+    }
+
+    /// A refused close of the focused pane restores focus to it unless the user moved focus meanwhile.
+    @Test func aRefusedFocusedCloseRestoresFocusUnlessTheUserMovedElsewhere() throws {
+        let columns = [ColumnSnapshot(id: 10, width: 0.5, layout: .leaf(1)), ColumnSnapshot(id: 11, width: 0.5, layout: .leaf(2))]
+        let shown = try Shown(columns)
+        defer { shown.end() }
+        try shown.focus(2)
+        let closing = try shown.controller(2)
+        shown.held = [closing]
+        let first = try #require(closing.showPaneClose())
+        #expect(shown.content.focus.state.pane == (try shown.key(1)))
+        closing.finishPaneClose(first, failed: true)
+        #expect(shown.content.focus.state.pane == (try shown.key(2)))
+        #expect(shown.content.layoutModel.focusedPane?.rawValue == (try shown.key(2)))
+
+        // If the user explicitly focuses pane 1 while the close is in flight, refusal keeps pane 1.
+        let second = try #require(closing.showPaneClose())
+        shown.content.focus.send(.focusPane(try shown.key(1), source: .mouse))
+        closing.finishPaneClose(second, failed: true)
+        #expect(shown.content.focus.state.pane == (try shown.key(1)))
+    }
+
+    /// Stand-in close successors from `showPaneClose` and `apply(screens:)` must not fire `enterAttention`
+    /// ahead of `FocusCoordinator`'s authoritative `focus(_:notify:false)` pick, and must fire it once when
+    /// that pick matches the stand-in.
+    @Test func standInCloseFocusDefersEntrySideEffectsUntilAuthoritativeFocus() throws {
+        let tree = SplitNode.split("x", axis: .horizontal, ratio: 0.5, a: .leaf("a"),
+                                   b: .split("y", axis: .vertical, ratio: 0.5, a: .leaf("b"), b: .leaf("c")))
+        let model = LayoutModel(screens: [LayoutScreen(id: "s", name: "s", layout: .splits(tree))],
+                                activeScreenID: "s", focusedPane: "b")
+        model.setAttention(["a": AttentionMark(generation: 1), "c": AttentionMark(generation: 2)], readByEntry: [])
+        var read: [LayoutPaneID] = []
+        model.readsAttentionOnEntry = { pane, _ in read.append(pane); return true }
+        let close = try #require(model.showPaneClose("b"))
+        #expect(close.successor == "c" && model.focusedPane == "c")
+        #expect(read.isEmpty, "stand-in fired enterAttention: \(read)")
+        model.focus("a", notify: false)
+        #expect(read == ["a"])
+
+        // When the authoritative pick matches `apply(screens:)`'s stand-in, side effects still run once.
+        let nonOpt = LayoutModel(screens: [LayoutScreen(id: "s", name: "s", layout: .splits(tree))],
+                                 activeScreenID: "s", focusedPane: "b")
+        nonOpt.setAttention(["a": AttentionMark(generation: 1)], readByEntry: [])
+        var nonOptRead: [LayoutPaneID] = []
+        nonOpt.readsAttentionOnEntry = { pane, _ in nonOptRead.append(pane); return true }
+        nonOpt.apply(screens: [LayoutScreen(id: "s", name: "s", layout: .splits(
+            .split("x", axis: .horizontal, ratio: 0.5, a: .leaf("a"), b: .leaf("c"))))])
+        #expect(nonOpt.focusedPane == "a" && nonOptRead.isEmpty)
+        nonOpt.focus("a", notify: false)
+        nonOpt.focus("a", notify: false)
+        #expect(nonOptRead == ["a"])
+    }
+
+    /// `focusTopology()` populates direct split siblings per row/column tree (never across folded rows).
+    @Test func focusTopologyEncodesDirectSplitSiblings() throws {
+        let layout = LayoutNode.split(id: nil, resourceID: nil, direction: .right, ratio: 0.5, a: .leaf(1),
+                                      b: .split(id: nil, resourceID: nil, direction: .down, ratio: 0.5, a: .leaf(2), b: .leaf(3)))
+        let shown = try Shown(tree: Self.tree(layout))
+        defer { shown.end() }
+        let siblings = try #require(shown.content.focusTopology().screens.first?.first?.siblings)
+        let (k1, k2, k3) = (try shown.key(1), try shown.key(2), try shown.key(3))
+        #expect(siblings == [k1: k2, k2: k3, k3: k2])
+
+        let rows = try Shown([Self.column(10, width: 1, rows: [Self.row(21, 300, .leaf(1)), Self.row(22, 300, .leaf(2)), Self.row(23, 400, .leaf(3))])])
+        defer { rows.end() }
+        #expect(rows.content.focusTopology().screens.first?.first?.siblings.isEmpty == true)
+    }
+
+    /// Handed-off holds rekey their remembered close focus generation so a refusal still restores focus,
+    /// settled closes ignore stale transactions and clear once a post-settlement snapshot still contains
+    /// the pane, and a refused non-view-changing close keeps `LayoutModel.focusedPane` aligned with `FocusCoordinator`.
+    @Test func paneCloseHandoffSettleAndNonViewChangingRefusalStayConsistent() throws {
+        let columns = [ColumnSnapshot(id: 10, width: 0.5, layout: .leaf(1)), ColumnSnapshot(id: 11, width: 0.5, layout: .leaf(2))]
+        let shown = try Shown(columns)
+        defer { shown.end() }
+        let (k1, k2) = (try shown.key(1), try shown.key(2))
+        try shown.focus(2)
+        let closing = try shown.controller(2)
+        shown.held = [closing]
+
+        // Handoff preserves closedGenerations across the replacement PendingPaneClose.
+        let initial = try #require(closing.showPaneClose())
+        #expect(shown.content.focus.state.pane == k1)
+        shown.content.layoutModel.handOffPaneClose(closing.layoutPaneID)
+        let adopted = try #require(closing.showPaneClose())
+        // Stale settle from the pre-handoff transaction must not settle the adopted hold.
+        shown.content.layoutModel.settlePaneClose(initial)
+        shown.echo(columns)
+        #expect(shown.content.layoutModel.isClosing(closing.layoutPaneID))
+        // Refusing the adopted close restores focus to pane 2.
+        closing.finishPaneClose(adopted, failed: true)
+        #expect(shown.content.focus.state.pane == k2)
+        #expect(shown.content.layoutModel.focusedPane?.rawValue == k2)
+
+        // Settled close clears on the next snapshot even if the daemon kept the pane.
+        let settled = try #require(closing.showPaneClose())
+        shown.echo(columns)
+        #expect(shown.content.layoutModel.isClosing(closing.layoutPaneID), "pre-settlement snapshot dropped hold")
+        closing.finishPaneClose(settled, failed: false)
+        shown.echo(columns)
+        #expect(!shown.content.layoutModel.isClosing(closing.layoutPaneID), "post-settlement snapshot left pane hidden")
+        #expect(shown.layout?.contains(closing.layoutPaneID) == true)
+
+        // Refused non-view-changing close (CLI/MCP without focus: true) must not desync layout focus from FocusCoordinator.
+        try shown.focus(2)
+        let cliClose = try #require(ActionRunScope.carrying(ActionRunScope(origin: .cli, allowsViewChange: false)) {
+            closing.showPaneClose()
+        })
+        #expect(shown.content.focus.state.pane == k1)
+        ActionRunScope.carrying(ActionRunScope(origin: .cli, allowsViewChange: false)) {
+            closing.finishPaneClose(cliClose, failed: true)
+        }
+        #expect(shown.content.focus.state.pane == k1)
+        #expect(shown.content.layoutModel.focusedPane?.rawValue == k1)
     }
 }

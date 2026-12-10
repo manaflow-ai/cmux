@@ -3,6 +3,7 @@ import CmuxNextActions
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDesign
+import CmuxNextNotifications
 import Observation
 
 /// The notifications panel (`showNotifications`, ⌘I): the daemon's
@@ -18,7 +19,19 @@ final class NotificationsPanelController {
     private let context: AppActionContext
     private var panel: NotificationsPanel?
     private let motion = CornerPanelMotion()
-    private let card = NotificationsPanelView()
+    /// The panel's view, made on first open (REOPEN-F7: building it in AppActions.bind cost 13 ms before the first frame).
+    private var card: NotificationsPanelView {
+        if let cardView { return cardView }
+        let card = NotificationsPanelView()
+        card.onMarkAllRead = { [weak self] in self?.perform("markAllNotificationsRead", nil) }
+        card.onClearAll = { [weak self] in self?.perform("clearAllNotifications", nil) }
+        card.list.open = { [weak self] row in self?.perform("notificationOpen", row) }
+        card.list.dismiss = { [weak self] row in self?.perform("notificationDismiss", row) }
+        card.list.rowMenu = { [weak self] row in self?.menu(for: row) ?? NSMenu() }
+        cardView = card
+        return card
+    }
+    private(set) var cardView: NotificationsPanelView?
     private(set) var rows: [NotificationsPanelRow] = []
     /// Whether the open panel has its first ledger reply.
     private var loaded = false
@@ -27,11 +40,7 @@ final class NotificationsPanelController {
     /// Bumped per reload, so a slow reply never replaces a newer one.
     private var generation = 0
 
-    init(context: AppActionContext) {
-        self.context = context
-        card.onMarkAllRead = { [weak self] in self?.perform("markAllNotificationsRead", nil) }
-        card.onClearAll = { [weak self] in self?.perform("clearAllNotifications", nil) }
-    }
+    init(context: AppActionContext) { self.context = context }
 
     var isShown: Bool { (panel?.isVisible ?? false) && !motion.isClosing }
 
@@ -161,17 +170,10 @@ final class NotificationsPanelController {
         render()
     }
 
+    /// Shows the rows: the list keeps the views of rows that did not change.
     private func render() {
-        let now = Date()
-        let views = rows.map { row in
-            NotificationRowView(row: row, now: now, callbacks: .init(
-                open: { [weak self] in self?.perform("notificationOpen", row) },
-                dismiss: { [weak self] in self?.perform("notificationDismiss", row) },
-                menu: { [weak self] in self?.menu(for: row) ?? NSMenu() }
-            ))
-        }
-        let height = card.show(views, loaded: loaded)
-        card.select(selection.index(in: rows))
+        let height = card.show(rows, loaded: loaded, now: Date())
+        card.select(selection.id)
         guard let panel, panel.isVisible else { return }
         let top = panel.frame.maxY
         let frame = NSRect(x: panel.frame.minX, y: top - height, width: NotificationsPanelView.width, height: height)
@@ -189,10 +191,9 @@ final class NotificationsPanelController {
 
     private func menu(for row: NotificationsPanelRow) -> NSMenu {
         let menu = NSMenu()
-        // The rows come from the catalog's `.notification` placements; a
-        // read row has nothing to mark.
-        let catalog = ContextMenuCatalog.shared
-        let ids = catalog.referencedIDs(catalog.entries(for: .notification)).filter { row.unread || $0 != "notificationToggleRead" }
+        // The rows come from the catalog's `.notification` placements, as the person arranged
+        // them (Settings > Menus); a read row has nothing to mark.
+        let ids = ContextMenuCatalog.shared.referencedIDs(context.registry.contextMenuEntries(for: .notification)).filter { row.unread || $0 != "notificationToggleRead" }
         for id in ids {
             let handler = MenuHandler { [weak self] in self?.perform(id, row) }
             let item = NSMenuItem(title: context.registry.descriptor(for: id)?.title ?? id.rawValue,
@@ -202,22 +203,25 @@ final class NotificationsPanelController {
             item.representedObject = handler
             menu.addItem(item)
         }
+        context.registry.appendCustomizeItem(to: menu, for: .notification)
         return menu
     }
 
     // MARK: Keyboard
 
-    /// Escape closes; Up and Down select; Return opens; Delete dismisses.
+    /// Escape closes; Up and Down select; Return opens; Delete clears the selected row, Cmd-Delete all.
     private func handleKey(_ event: NSEvent) -> Bool {
         // A closing panel that kept the keys (no visible window to hand them to) takes none.
-        guard isShown, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty else { return false }
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if isShown, modifiers == .command, [51, 117].contains(event.keyCode), !rows.isEmpty { perform("clearAllNotifications", nil); return true }
+        guard isShown, modifiers.isEmpty else { return false }
         let selected = selection.index(in: rows).map { rows[$0] }
         switch event.keyCode {
         case 53:
             close()
         case 125, 126:
             selection.move(by: event.keyCode == 125 ? 1 : -1, in: rows)
-            card.select(selection.index(in: rows))
+            card.select(selection.id)
         case 36, 76:
             guard let selected else { return false }
             perform("notificationOpen", selected)

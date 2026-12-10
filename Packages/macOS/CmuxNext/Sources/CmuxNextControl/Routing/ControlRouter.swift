@@ -28,16 +28,20 @@ public final class ControlRouter: Sendable {
         /// (``ControlRouter/debugMethodsAllowed``). A release router drops
         /// every `debug.*` registration, so no release build serves one.
         public var allowsDebugMethods: Bool
+        /// How long a method that acts on a pane waits for the launch layout (``ControlRouter/settledLayout(method:)``).
+        public var layoutSettleDeadline: Duration
 
         public init(requestDeadline: Duration = .seconds(2), terminalStartDeadline: Duration = ControlRouter.terminalStartDeadline,
                     queueLimits: MainActorWorkQueue.Limits = MainActorWorkQueue.Limits(),
                     batchOpLimit: Int = ControlRouter.batchOpLimit,
-                    allowsDebugMethods: Bool = ControlRouter.debugMethodsAllowed) {
+                    allowsDebugMethods: Bool = ControlRouter.debugMethodsAllowed,
+                    layoutSettleDeadline: Duration = ControlRouter.layoutSettleLimit) {
             self.requestDeadline = requestDeadline
             self.terminalStartDeadline = terminalStartDeadline
             self.queueLimits = queueLimits
             self.batchOpLimit = batchOpLimit
             self.allowsDebugMethods = allowsDebugMethods
+            self.layoutSettleDeadline = layoutSettleDeadline
         }
     }
 
@@ -141,16 +145,6 @@ public final class ControlRouter: Sendable {
         }
     }
 
-    /// Installs the v1 plain-text handler; it returns nil for lines it does not know.
-    public func registerV1(_ handler: @escaping @Sendable (String) async -> String?) {
-        state.withLock { $0.v1Handler = handler }
-    }
-
-    /// Installs the error for unregistered methods; nil keeps `method_not_found`.
-    public func registerUnknownMethod(_ handler: @escaping @Sendable (String) -> ControlError?) {
-        state.withLock { $0.unknownMethod = handler }
-    }
-
     var targetResolver: TargetResolver? { state.withLock { $0.targetResolver } }
 
     /// Installs the `after: "sync"` barrier: a round trip to the local
@@ -175,10 +169,13 @@ public final class ControlRouter: Sendable {
     /// `action.catalog.changed` on `events.stream`, so a client that mirrors
     /// the actions (`cmux mcp serve`) re-reads `action.list` instead of
     /// polling it. Context-bit changes (`updateContextMask`) are not changes.
-    public func updateCatalog(_ catalog: ControlCatalog) {
+    ///
+    /// - Parameter actionsChanged: Whether the actions differ from the published ones, when the caller
+    ///   knows (the registry bridge after it patched a reason); nil compares every action.
+    public func updateCatalog(_ catalog: ControlCatalog, actionsChanged: Bool? = nil) {
         var changed = false
         snapshots.publish { snapshot in
-            changed = snapshot.catalog.actions != catalog.actions
+            changed = actionsChanged ?? (snapshot.catalog.actions != catalog.actions)
             snapshot.catalog = catalog
         }
         guard changed else { return }
@@ -263,14 +260,22 @@ public final class ControlRouter: Sendable {
         var snapshot = await snapshots.fresh()
         let startsTerminal = method.startsTerminal(request, snapshot)
         let limit = method.limitOverride?(request, snapshot) ?? method.fixedLimit ?? (startsTerminal ? configuration.terminalStartDeadline : configuration.requestDeadline)
-        let (deadline, engineStartMark) = (ContinuousClock.now + limit, MainThreadEngineStart.shared.total)
+        var (deadline, engineStartMark) = (ContinuousClock.now + limit, MainThreadEngineStart.shared.total)
         let progress = ControlCallProgress()
         do {
             // Read barrier (state-ownership.md 4.3): answer from a snapshot
             // that covers the caller's earlier writes.
             // `debug.hangs` reads its own `after` (a hang log cursor).
             if request.method != "debug.hangs", let after = request.params["after"], !after.isNull {
-                snapshot = try await readBarrier(after, method: request.method, deadline: deadline)
+                snapshot = try await readBarrier(after, method: request.method, limit: limit)
+                // The request's own time starts once the barrier answered: a loaded daemon's
+                // late answer is not the method's time (#32724).
+                (deadline, engineStartMark) = (ContinuousClock.now + limit, MainThreadEngineStart.shared.total)
+            }
+            // Launch barrier: a method that acts on a pane waits until no launch step can retire the pane it resolves.
+            if snapshot.topology.isSettling, Self.layoutDependentMethods.contains(request.method) {
+                snapshot = try await settledLayout(method: request.method)
+                (deadline, engineStartMark) = (ContinuousClock.now + limit, MainThreadEngineStart.shared.total)
             }
             var call = ControlCall(request: request, snapshot: snapshot, connection: connection,
                                    deadline: deadline, startsTerminal: startsTerminal, progress: progress, engineStartMark: engineStartMark)
@@ -278,6 +283,8 @@ public final class ControlRouter: Sendable {
             return .success(try await Self.run(method, call, queue: workQueue))
         } catch let error as ControlError {
             return .failure(error.annotated(progress: progress))
+        } catch is SettingsWriterDisconnected {
+            return .failure(.settingsDisconnected())
         } catch {
             return .failure(ControlError(code: "internal_error", message: String(describing: error)))
         }
@@ -297,7 +304,7 @@ public final class ControlRouter: Sendable {
         return ControlError(
             code: "method_not_found",
             message: ControlStrings.format("control.error.unknownMethodOlderCLI",
-                                           "Unknown method %1$@. A cmux CLI that is older than this app (or from another cmux app) sends methods this app does not have; this app's CLI is %2$@",
+                                           "Unknown method %1$@: this cmux CLI is older than this app. Use %2$@",
                                            method, cli),
             data: ["method": .string(method), "app_cli_path": .string(cli)])
     }
@@ -313,7 +320,8 @@ public final class ControlRouter: Sendable {
         case .mainActor(let body):
             let expired = ControlError.timeout(call.method, after: max(call.deadline - .now, .zero))
             let reply = try await queue.run(connection: call.connection, method: call.method, owner: method.owner, workClass: method.workClass,
-                                            deadline: call.deadline, countingFrom: call.engineStartMark) {
+                                            marksSnapshotStale: method.marksSnapshotStale, deadline: call.deadline,
+                                            countingFrom: call.engineStartMark) {
                 // The request may have answered `not_run` already.
                 guard call.progress.begin() else { throw expired }
                 return try body(call)

@@ -1,5 +1,6 @@
 public import Foundation
 public import Observation
+import CmuxNextWakeups
 
 /// Every device that can reach this computer, for Settings > Devices and the Add Device card
 /// (plans/cmux-next/add-device-DESIGN.md 2.4-2.6): `cmux device list` (acpmux peers and pairings,
@@ -22,21 +23,42 @@ public final class DeviceDirectory {
     /// Sets a paired client machine's Full-access setting (acpmux `_acpmux/pair_set`, by pairing
     /// id); true when acpmux took it. Nil (tests that never set it): every set fails.
     @ObservationIgnored private let pairSet: ((String, Bool) async -> Bool)?
+    /// A removed acpmux peer's `[user@]host`: the app forgets its SSH machine there too, so one
+    /// Remove takes the computer out of the sidebar as well (HQ #4877 break 8). Nil: nothing more.
+    @ObservationIgnored private let peerRemoved: ((String) async -> Void)?
     @ObservationIgnored private var reading = false
+    /// The last read a peer link change started (``refreshForPeerChange()``); tests wait on it.
+    @ObservationIgnored private(set) var peerRead: Task<Void, Never>?
+    /// Pending from a peer-change read's start for ``peerReadEvery``: changes then wait for one trailing read.
+    @ObservationIgnored private let peerReadWindow: DemandTimer
+    /// A peer changed after the window's read started, so the window's end reads again.
+    @ObservationIgnored private var peerChangedInWindow = false
+    /// The least time between two reads that peer link changes start. One read costs `cmux-tui device list`
+    /// (which runs `tailscale status`, and on a Mac with Tailscale's app that runs `lsof`) and `device audit`.
+    /// On a busy Mac (2026-11-26), with a dozen cloud machines' links coming and going, the NIGHTLY
+    /// started 38 `device list` and 18 `lsof -c IPNExtension` a minute this way.
+    public var peerReadEvery: Duration = .seconds(15)
 
     /// - Parameters:
     ///   - run: The app's own `cmux-tui` run (tests pass fixture JSON).
     ///   - removePhone: The Mac's phone pairing's remove.
     ///   - setFullAccess: acpmux's `pair_set` over a connection proven as the person.
+    ///   - peerRemoved: Called with a removed peer's ssh `[user@]host` after its remove succeeded.
+    ///   - peerReadClock: The clock of ``peerReadEvery`` (tests pass a manual one).
     public init(run: @escaping ([String]) async -> Data?, removePhone: @escaping (String) async -> Void,
-                setFullAccess: ((String, Bool) async -> Bool)? = nil) {
+                setFullAccess: ((String, Bool) async -> Bool)? = nil, peerRemoved: ((String) async -> Void)? = nil,
+                peerReadClock: any Clock<Duration> = ContinuousClock()) {
         self.run = run
         self.removePhone = removePhone
         pairSet = setFullAccess
+        self.peerRemoved = peerRemoved
+        peerReadWindow = DemandTimer(owner: "devices.peer-read", clock: peerReadClock)
     }
 
     /// The id prefix of a phone row (its pairing lives in the Mac app, not in the CLI's stores).
     public static let phonePrefix = "phone:"
+    /// The id prefix of an acpmux peer row (`peer:NAME`).
+    public static let peerPrefix = "peer:"
     /// The id prefix of an acpmux pairing row, the only kind with a Full-access setting.
     public static let pairedPrefix = "paired:"
 
@@ -66,6 +88,35 @@ public final class DeviceDirectory {
         }
     }
 
+    /// The read a peer that connects, drops or is added asks for: at most one per ``peerReadEvery``, and
+    /// changes inside that window share one trailing read, so the list still ends on the last state. A
+    /// person's own asks (Settings opening, an add or a remove) read at once through ``refresh()``.
+    public func refreshForPeerChange() {
+        guard !peerReadWindow.isScheduled else {
+            peerChangedInWindow = true
+            return
+        }
+        // task-owner: one peer-change read, held in `peerRead`; it ends when the read returns.
+        peerRead = Task { [weak self] in
+            // A change made before this read starts is in it.
+            self?.peerChangedInWindow = false
+            await self?.refresh()
+        }
+        peerReadWindow.schedule(after: peerReadEvery, reason: "peer-change window") { @MainActor [weak self] in
+            guard let self, peerChangedInWindow else { return }
+            refreshForPeerChange()
+        }
+    }
+
+    /// Reads `cmux device list` alone and returns the listing (the last one when this read fails): Screen
+    /// Sharing's refusal of a machine it does not list reads why that machine offers no screen.
+    public func readDevices() async -> DeviceListing? {
+        if let data = await run(["device", "list", "--json"]), let listing = try? DeviceListing.parse(data) {
+            self.listing = listing
+        }
+        return listing
+    }
+
     /// Reads again and returns the listing (the Add Device card's network way).
     public func read() async -> DeviceListing? {
         await refresh()
@@ -81,10 +132,55 @@ public final class DeviceDirectory {
             lastError = nil
             return nil
         }
+        // A peer's ssh route is read before the remove takes it out of the list.
+        let peer = id.hasPrefix(Self.peerPrefix) && peerRemoved != nil
+            ? await sshPeers().first { Self.peerPrefix + $0.name == id } : nil
         let ok = await run(["device", "remove", id, "--yes", "--json"]) != nil
         lastError = ok ? nil : AddDeviceStrings.removeFailed
+        if ok, let peer { await peerRemoved?(peer.destination) }
         await refresh()
         return lastError
+    }
+
+    /// An acpmux peer this computer dials over ssh: its name and the `[user@]host` its `ssh://` URL
+    /// reaches.
+    public nonisolated struct SSHPeer: Equatable, Sendable {
+        public var name: String
+        public var destination: String
+
+        public init(name: String, destination: String) {
+            self.name = name
+            self.destination = destination
+        }
+    }
+
+    /// The acpmux peers reached over ssh (`acp host ls --json`); empty when the CLI failed.
+    public func sshPeers() async -> [SSHPeer] {
+        guard let data = await run(["acp", "host", "ls", "--json"]) else { return [] }
+        return Self.sshPeers(data)
+    }
+
+    /// The peers of an `acp host ls --json` answer (`{"peers":[{"name","url"},...]}`) whose URL is
+    /// `ssh://`.
+    public nonisolated static func sshPeers(_ data: Data) -> [SSHPeer] {
+        let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        return ((object?["peers"] as? [[String: Any]]) ?? []).compactMap { peer in
+            guard let name = peer["name"] as? String, !name.isEmpty, let url = peer["url"] as? String,
+                  let target = HostCandidate.sshTarget(peerURL: url) else { return nil }
+            return SSHPeer(name: name, destination: target.destination)
+        }
+    }
+
+    /// Removes the acpmux peers `matches` picks by their ssh `[user@]host` (`acp host rm`), then
+    /// reads again: a forgotten SSH machine's peer goes with it (HQ #4877 break 8).
+    public func removePeers(where matches: (String) -> Bool) async {
+        var removed = false
+        // The predicate is asked right before each remove, after every await before it.
+        for peer in await sshPeers() where matches(peer.destination) {
+            _ = await run(["acp", "host", "rm", peer.name, "--json"])
+            removed = true
+        }
+        if removed { await refresh() }
     }
 
     /// Lets a paired client machine or phone run chats here in Full access, or stops it (at once:
@@ -115,7 +211,7 @@ public final class DeviceDirectory {
             return DeviceListRow(id: Self.phonePrefix + phone.id, title: phone.name,
                       subtitle: [AddDeviceStrings.phoneRole, AddDeviceStrings.state(phone.connected ? "connected" : "offline")].joined(separator: " · "),
                       detail: nil, state: phone.connected ? "connected" : "offline", removable: true,
-                      fullAccess: fullAccess, fullAccessHelp: fullAccess == nil ? nil : AddDeviceStrings.fullAccessHelp)
+                      fullAccess: fullAccess, fullAccessHelp: fullAccess == nil ? nil : AddDeviceStrings.phoneFullAccessHelp)
         }
         return rows
     }

@@ -94,7 +94,30 @@ pub fn is_owner_message(summary: &Summary, message: &Message) -> bool {
 
 /// [`is_owner_message`] for an explicit owner participant id (a placed Cloud
 /// brain uses its `user_...` owner rather than the local `user_local`).
+/// A message another agent sent through the owner's CLI (its
+/// `client_msg_id` names that agent, `cmux_conversation::agent_sender`) is
+/// that agent's, never the owner's, whoever posted it.
 pub fn is_owner_message_as(summary: &Summary, message: &Message, owner: &str) -> bool {
+    agent_sender_as(summary, message, owner).is_none()
+        && is_owner_author_as(summary, message, owner)
+}
+
+/// The acpmux session that sent `message` through the owner's CLI, when the
+/// owner (or one of their devices) posted it and its `client_msg_id` names
+/// one. Another author's marker names nobody: a person who forges it gains
+/// nothing (their message is not the owner's either way).
+pub fn agent_sender_as(
+    summary: &Summary,
+    message: &Message,
+    owner: &str,
+) -> Option<cmux_conversation::agent_sender::AgentSender> {
+    let sender = cmux_conversation::agent_sender::of_client_msg_id(&message.client_msg_id)?;
+    is_owner_author_as(summary, message, owner).then_some(sender)
+}
+
+/// Whether the owner (or one of their paired devices) posted `message`,
+/// whatever it says it carries.
+pub fn is_owner_author_as(summary: &Summary, message: &Message, owner: &str) -> bool {
     summary.participants.iter().any(|p| {
         p.id == message.author
             && p.kind == ParticipantKind::Human
@@ -176,13 +199,31 @@ pub fn wakes_as(
     mentioned || message.reply_to.as_ref().is_some_and(|r| is_mux_message(&r.message_id))
 }
 
-/// The plain text of a message (text parts joined by newlines).
+/// The plain text of a message: its text parts and the URL of each link
+/// card, in part order, joined by newlines. A link card's URL is not in
+/// any text part (Home and the line rule move it into the card), so
+/// without it a link-only message read as empty and never reached the
+/// Chief, and "<link>" then "fix this" read as just "fix this".
 pub fn message_text(message: &Message) -> String {
+    let texts: Vec<&str> = message
+        .parts
+        .iter()
+        .filter_map(|part| match part {
+            Part::Text { text, .. } if !text.is_empty() => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
     message
         .parts
         .iter()
         .filter_map(|part| match part {
             Part::Text { text, .. } if !text.is_empty() => Some(text.as_str()),
+            // A URL a text part already carries is not repeated.
+            Part::LinkPreview { url, .. }
+                if !url.is_empty() && !texts.iter().any(|t| t.contains(url.as_str())) =>
+            {
+                Some(url.as_str())
+            }
             _ => None,
         })
         .collect::<Vec<_>>()

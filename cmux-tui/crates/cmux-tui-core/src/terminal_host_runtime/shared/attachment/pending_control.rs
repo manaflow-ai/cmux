@@ -53,7 +53,7 @@ impl HostAttachment {
         frame.version = self.protocol_version;
         frame.request_id = request_id;
         let write_result = {
-            let mut writer = self.writer.lock().recover_poison();
+            let mut writer = self.direct_writer_until(Some(deadline));
             let result = write_frame(&mut *writer, &frame).map_err(protocol_io_error);
             if result.is_err() {
                 let _ = writer.shutdown(std::net::Shutdown::Both);
@@ -132,7 +132,7 @@ impl HostAttachment {
         if !self.record.supports_clear_history {
             return Ok(None);
         }
-        let payload = crate::server::encode_terminal_host_clear_history(fallback_key)
+        let payload = crate::protocol_key::encode_terminal_host_clear_history(fallback_key)
             .map_err(ClearHistoryFailure::known_not_delivered)?;
         let pending = self.begin_control_request(
             MessageKind::ClearHistory,

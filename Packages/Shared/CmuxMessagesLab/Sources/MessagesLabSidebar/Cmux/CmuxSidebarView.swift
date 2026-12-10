@@ -115,11 +115,17 @@ public final class CmuxSidebarView: NSView {
     /// there). The host changes its order and calls `show` before returning, so the tiles land
     /// from where they were drawn. A tile dragged onto the list goes to `onSetPinned(false, _)`.
     public var onPlacePinned: (String, Int) -> Void = { _, _ in }
+    /// A row or tile drag left the list sideways (the conversation's id, the pointer on screen): true takes
+    /// it over (cmux: the Chief dragged into the app's sidebar); the list puts the drag back and stops.
+    public var onDragOut: (String, CGPoint) -> Bool = { _, _ in false }
     /// Mark as Read (true) on an unread conversation, Mark as Unread (false) on a read one.
     public var onSetRead: (Bool, String) -> Void = { _, _ in }
     /// Host items for a conversation's context menu after Pin and Read (MessagesLab v1.1
     /// `menuItemsFor`; Hide Alerts and Delete are left out until cmux can do them).
     public var menuItems: (String) -> [NSMenuItem] = { _ in [] }
+    /// Delete Conversation… (the row's menu, after the host's items) and a left swipe's Delete;
+    /// nil: neither is offered. The host asks first and decides what a delete does.
+    public var onDelete: ((String) -> Void)?
     /// An extra search section under the conversations for a query (nil: none), asked once
     /// per keystroke; a later keystroke cancels the answer.
     public var searchSection: (String) -> CmuxSidebarSearchSection? = { _ in nil }
@@ -154,6 +160,29 @@ public final class CmuxSidebarView: NSView {
 
     let controller = SidebarController()
     private let link = SidebarLink()
+    /// The hover x of the ``closableID`` row (CmuxSidebarRowClose.swift).
+    private(set) lazy var rowClose = CmuxSidebarRowClose(list: self)
+
+    /// The row that shows an x at its trailing edge while the pointer is over it, as Messages'
+    /// New Message row does; nil (the default) shows it on no row. The avatar-only list and a
+    /// pinned tile never show it.
+    public var closableID: String? {
+        get { rowClose.rowID }
+        set { rowClose.rowID = newValue }
+    }
+    /// The ``closableID`` row's x was clicked (its id). The host removes the row.
+    public var onClose: (String) -> Void {
+        get { rowClose.onClose }
+        set { rowClose.onClose = newValue }
+    }
+    /// The x's tooltip and accessibility label ("Close New Message").
+    public var closeTitle: String {
+        get { rowClose.button.accessibilityLabel() ?? "" }
+        set {
+            rowClose.button.setSidebarToolTip(newValue)
+            rowClose.button.setAccessibilityLabel(newValue)
+        }
+    }
     /// The list's scroll view, for the host's scroller style (cmux's scrollers are thin overlays).
     public var scrollView: NSScrollView { controller.scrollView }
     public private(set) var entries: [CmuxSidebarEntry] = []
@@ -175,6 +204,13 @@ public final class CmuxSidebarView: NSView {
         // Reduce Motion changes (the system setting or the host's pin) still or restart the typing
         // bubbles already pulsing (CmuxSidebarView+Motion.swift).
         motionObservers = observeReduceMotion()
+        _ = rowClose
+    }
+
+    public override func layout() {
+        super.layout()
+        // A width change can make the list avatar-only (no x) or move the row's trailing edge.
+        rowClose.refresh()
     }
 
     /// The Reduce Motion observers (weak: a closed view's turn is a no-op).
@@ -226,6 +262,7 @@ public final class CmuxSidebarView: NSView {
         if !Self.animatesMovement { SidebarMotion.enabled = false }
         defer { SidebarMotion.enabled = listMotion }
         controller.reloadData()
+        rowClose.refresh()
     }
 
     /// The search field's text.
@@ -255,6 +292,20 @@ public final class CmuxSidebarView: NSView {
     public var unreadOnly: Bool {
         get { controller.filter == .unread }
         set { controller.filter = newValue ? .unread : .all }
+    }
+
+    /// The empty list's Show All was clicked: the filter is off (``unreadOnly`` is false) and the
+    /// host's own filter controls follow.
+    public var onShowAll: (() -> Void)? {
+        get { controller.onShowAll }
+        set { controller.onShowAll = newValue }
+    }
+
+    /// Points added to the empty list's text (No Results, No Unread Chats and Show All): the host's
+    /// sidebar Text Size step. 0, the default, keeps MessagesLab's sizes.
+    public var emptyTextStep: CGFloat {
+        get { controller.emptyTextStep }
+        set { controller.emptyTextStep = newValue }
     }
 
     /// Ends a search: the field empties and the list shows every conversation again.
@@ -331,7 +382,7 @@ public struct CmuxSidebarSearchSection: Hashable, Sendable {
 /// The controller's data source, delegate and search provider (it holds them weakly).
 @MainActor
 private final class SidebarLink: @preconcurrency SidebarDataSource, @preconcurrency SidebarDelegate, @preconcurrency SidebarSearchProvider,
-    @preconcurrency SidebarPinPlacing {
+    @preconcurrency SidebarPinPlacing, @preconcurrency SidebarDragOutHandling {
     weak var owner: CmuxSidebarView?
 
     func sidebarSnapshot(_ sidebar: SidebarController) -> ConversationListSnapshot {
@@ -343,14 +394,19 @@ private final class SidebarLink: @preconcurrency SidebarDataSource, @preconcurre
     func sidebar(_ sidebar: SidebarController, setPinned pinned: Bool, for id: ConversationID) { owner?.onSetPinned(pinned, id) }
     func sidebar(_ sidebar: SidebarController, setRead read: Bool, for id: ConversationID) { owner?.onSetRead(read, id) }
     func sidebar(_ sidebar: SidebarController, place id: ConversationID, at index: Int) { owner?.onPlacePinned(id, index) }
+    func sidebar(_ sidebar: SidebarController, dragOut id: ConversationID, at screenPoint: CGPoint) -> Bool {
+        owner?.onDragOut(id, screenPoint) ?? false
+    }
     // v1.2: MessagesLab's own tile reorder reports its drop here; the same placement as a pin drag.
     func sidebar(_ sidebar: SidebarController, movePinned id: ConversationID, to index: Int) { owner?.onPlacePinned(id, index) }
     // Pin, and Mark as Read on an unread conversation or Mark as Unread on a read one (the
     // controller picks the title from the entry's unread count; the host keeps the mark). Hide
     // Alerts and Delete need owner support first: no item that does nothing.
     func sidebar(_ sidebar: SidebarController, actionsFor id: ConversationID) -> SidebarActions {
-        owner?.entries.contains { $0.id == id } == true ? [.pin, .markRead] : [.pin]
+        guard let owner, owner.entries.contains(where: { $0.id == id }) else { return [.pin] }
+        return owner.onDelete == nil ? [.pin, .markRead] : [.pin, .markRead, .delete]
     }
+    func sidebar(_ sidebar: SidebarController, delete id: ConversationID) { owner?.onDelete?(id) }
     func sidebar(_ sidebar: SidebarController, menuItemsFor id: ConversationID) -> [NSMenuItem] { owner?.menuItems(id) ?? [] }
 
     func sidebar(_ sidebar: SidebarController, search request: SidebarSearchRequest) {
@@ -368,17 +424,26 @@ private final class SidebarLink: @preconcurrency SidebarDataSource, @preconcurre
 /// A context-menu item that runs a closure (the host's `menuItems`; MessagesLab's
 /// `SidebarMenuItem` is not public).
 public final class CmuxSidebarMenuItem: NSMenuItem {
-    private let handler: () -> Void
+    private var handler: (() -> Void)?
 
-    public init(title: String, image: NSImage? = nil, handler: @escaping () -> Void) {
+    /// Convenience, so the item keeps NSMenuItem's designated initializers: AppKit's copy of the item (or of its
+    /// menu) sends -init to this class, and with an own designated init that traps (manaflow-ai/cmux#72444).
+    public convenience init(title: String, image: NSImage? = nil, handler: @escaping () -> Void) {
+        self.init(title: title, action: #selector(CmuxSidebarMenuItem.run), keyEquivalent: "")
         self.handler = handler
-        super.init(title: title, action: #selector(run), keyEquivalent: "")
         target = self
         self.image = image
     }
 
-    @available(*, unavailable)
-    required init(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    /// A copy runs the same handler, targeting itself.
+    public override func copy(with zone: NSZone? = nil) -> Any {
+        let copy = super.copy(with: zone)
+        if let item = copy as? CmuxSidebarMenuItem {
+            item.handler = handler
+            if target === self { item.target = item }
+        }
+        return copy
+    }
 
-    @objc private func run() { handler() }
+    @objc private func run() { handler?() }
 }

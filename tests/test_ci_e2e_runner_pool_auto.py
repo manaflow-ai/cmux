@@ -16,8 +16,12 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import sys
 from pathlib import Path
+from unittest import mock
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -55,14 +59,64 @@ def test_an_auto_pick_with_no_owned_mac_free_names_a_blacksmith_pool() -> None:
     assert code == 0 and label and not label.startswith("glaeda-"), (code, label)
 
 
+AWS = "glaeda-aws-std-xcode-26.6"
+MINI = "glaeda-std-xcode-26.6"
+
+
+def frame_pacing_pick(labels: list[str], *, busy: tuple[str, ...] = (), fork: bool = False,
+                      gui_setting: str | None = None) -> str:
+    """Drive the workflow's actual gate environment through the real observer and picker."""
+    workflow = yaml.safe_load((ROOT / ".github/workflows/cmux-next-frame-pacing.yml").read_text())
+    gate = next(step for step in workflow["jobs"]["gate"]["steps"] if step.get("id") == "decide")
+    env = {key: str(value) for key, value in gate["env"].items() if "${{" not in str(value)}
+    env.update({"GH_REPO": "manaflow-ai/cmux", "GITHUB_REPOSITORY": "manaflow-ai/cmux",
+                "ROUTE_TOKEN": "fixture", "FORK_PULL_REQUEST": str(fork).lower()})
+    if gui_setting is not None:
+        env["CMUX_CI_GUI_REQUIRED"] = gui_setting
+    runners = [{"name": label, "status": "online", "busy": label in busy,
+                "labels": [{"name": label}]} for label in labels]
+    with mock.patch.object(simple_pool_picker.LiveState, "runners", return_value=runners), \
+         mock.patch.object(simple_pool_picker.LiveState, "snapshot", return_value={}), \
+         contextlib.redirect_stdout(io.StringIO()) as out:
+        code = e2e_runner_pool.main(
+            ["--requested", "auto", "--owned", "1", "--owned-slots", json.dumps(dict.fromkeys(labels, 1)),
+             "--pr-xcode-app", "/Applications/Xcode_26.6.app"], env=env)
+    assert code == 0
+    return out.getvalue().strip()
+
+
+def test_frame_pacing_skips_an_idle_headless_pool() -> None:
+    label = frame_pacing_pick([AWS])
+    assert not label.startswith("glaeda-"), label
+
+
+def test_frame_pacing_selects_available_gui_pool_beside_headless_pool() -> None:
+    assert frame_pacing_pick([AWS, MINI]) == MINI
+
+
+def test_frame_pacing_skips_when_gui_pool_is_busy_even_with_headless_capacity() -> None:
+    label = frame_pacing_pick([AWS, MINI], busy=(MINI,))
+    assert not label.startswith("glaeda-"), label
+
+
+def test_frame_pacing_fork_never_selects_owned_pool() -> None:
+    label = frame_pacing_pick([AWS, MINI], fork=True)
+    assert not label.startswith("glaeda-"), label
+
+
+def test_non_gui_work_can_still_select_headless_capacity() -> None:
+    assert frame_pacing_pick([AWS], gui_setting="false") == AWS
+
+
+def load_tests(loader, tests, pattern):
+    """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
+    import unittest
+    tests.addTests(unittest.FunctionTestCase(f) for n, f in sorted(globals().items())
+                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
+    return tests
+
+
 if __name__ == "__main__":
-    failures = 0
-    for name, test in list(globals().items()):
-        if name.startswith("test_") and callable(test):
-            try:
-                test()
-                print(f"ok {name}")
-            except Exception as error:  # a NameError is the regression this guards
-                failures += 1
-                print(f"FAIL {name}: {type(error).__name__}: {error}")
-    sys.exit(1 if failures else 0)
+    import unittest
+
+    unittest.main()

@@ -69,23 +69,36 @@ final class SidebarDecorationView: NSView {
         let layer = gap
         let spring = MotionSpring.move
         let visible = frame != nil
-        let wasVisible = layer.opacity > 0
+        let shownOpacity = layer.animation(forKey: "opacity") != nil
+            ? ((Motion.presentationValue(layer, "opacity") as? NSNumber)?.floatValue ?? layer.opacity)
+            : layer.opacity
+        let wasVisible = shownOpacity > 0.001
         if let frame {
             let position = NSValue(point: CGPoint(x: frame.midX, y: frame.midY))
             let bounds = NSValue(rect: CGRect(origin: .zero, size: frame.size))
-            if animated && wasVisible && layer.frame != frame {
-                Motion.sidebar.set(layer, "position", to: position, spring: spring)
-                Motion.sidebar.set(layer, "bounds", to: bounds, spring: spring)
+            if animated && wasVisible {
+                if layer.frame != frame {
+                    Motion.sidebar.set(layer, "position", to: position, spring: spring)
+                    Motion.sidebar.set(layer, "bounds", to: bounds, spring: spring)
+                }
             } else {
+                layer.removeAnimation(forKey: "position")
+                layer.removeAnimation(forKey: "bounds")
                 Motion.sidebar.transaction(nil) { layer.frame = frame }
             }
+        } else if !animated {
+            layer.removeAnimation(forKey: "position")
+            layer.removeAnimation(forKey: "bounds")
         }
         let opacity: Float = visible ? 1 : 0
-        guard layer.opacity != opacity else { return }
-        if animated {
-            Motion.sidebar.set(layer, "opacity", to: opacity, fade: visible ? .fadeIn : .fadeOut)
-        } else {
-            Motion.sidebar.transaction(nil) { layer.opacity = opacity }
+        if !animated {
+            layer.removeAnimation(forKey: "opacity")
+            if layer.opacity != opacity {
+                Motion.sidebar.transaction(nil) { layer.opacity = opacity }
+            }
+            return
         }
+        guard layer.opacity != opacity else { return }
+        Motion.sidebar.set(layer, "opacity", to: opacity, fade: visible ? .fadeIn : .fadeOut)
     }
 }

@@ -8,6 +8,8 @@
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxPermission } from "../src/agent-session/acpmux/model";
+import { settleReact } from "./support/domTeardown";
+import { hoverTooltip } from "./support/hoverTooltip";
 
 const dom = new JSDOM("<!doctype html><div id=root></div><textarea id=elsewhere></textarea>", {
   url: "http://localhost/",
@@ -29,7 +31,8 @@ const domClasses = Object.getOwnPropertyNames(dom.window).filter(
   (key) => /^(HTML|SVG|CSS|Document|Event|KeyboardEvent)/.test(key) && !(key in globals),
 );
 for (const key of domClasses) globals[key] = (dom.window as unknown as Record<string, unknown>)[key];
-afterAll(() => {
+afterAll(async () => {
+  await settleReact();
   for (const [key, had, value] of saved) {
     if (had) globals[key] = value;
     else delete globals[key];
@@ -176,7 +179,11 @@ test("keys act only with nothing focused or focus in the card", () => {
   // A focused button keeps its own Return; a digit still answers.
   expect(key("Enter", button)).toBeUndefined();
   expect(key("3", button)).toBe("deny");
-  // Modifiers, repeats and input methods never answer.
+  // ⌘↩ allows once, as Claude desktop's "Allow ⌘↩", on a focused button too; never in a field.
+  expect(key("Enter", doc.body, { metaKey: true })).toBe("allow_once");
+  expect(key("Enter", button, { metaKey: true })).toBe("allow_once");
+  expect(key("Enter", field, { metaKey: true })).toBeUndefined();
+  // Other modifiers, repeats and input methods never answer.
   expect(key("1", doc.body, { metaKey: true })).toBeUndefined();
   expect(key("1", doc.body, { repeat: true })).toBeUndefined();
   expect(key("Enter", doc.body, { isComposing: true })).toBeUndefined();
@@ -189,10 +196,17 @@ test("keys act only with nothing focused or focus in the card", () => {
     );
   expect(open("Escape", doc.body)).toBe("closeFeedback");
   expect(open("1", doc.body)).toBeUndefined();
+  expect(
+    permissionKeyAction(
+      { key: "Enter", target: doc.body, metaKey: true, ctrlKey: false, altKey: false, shiftKey: false },
+      card,
+      true,
+    ),
+  ).toBeUndefined();
   button.remove();
 });
 
-async function mount(permission: AcpmuxPermission, harness = "claude") {
+async function mount(permission: AcpmuxPermission, harness = "claude", fullAccessMode?: string) {
   const host = dom.window.document.getElementById("root")!;
   const root = createRoot(host);
   const answers: string[] = [];
@@ -202,6 +216,7 @@ async function mount(permission: AcpmuxPermission, harness = "claude") {
       <PermissionCard
         permission={permission}
         harness={harness}
+        fullAccessMode={fullAccessMode}
         onAnswer={(id) => answers.push(id)}
         onDenyWithFeedback={async (id, text) => {
           denials.push([id, text]);
@@ -225,26 +240,32 @@ async function mount(permission: AcpmuxPermission, harness = "claude") {
   return { host, answers, denials, press, click, buttons, unmount: () => act(async () => root.unmount()) };
 }
 
-test("the card draws the title, the clamped command and the three buttons, and expands", async () => {
+// Unified C2 (Lucas, 2026-11-29): the whole command sits in the card's well, which scrolls; no two-line
+// clamp and no "Show full command". Expand shows in the header only while the well holds more than it
+// shows (jsdom lays nothing out, so it is absent here).
+test("the card draws the title, the whole command in its well and the three buttons", async () => {
   const card = await mount(bash());
   expect(card.host.querySelector(".acpmux-permission-request-label")?.textContent).toBe("Run the web checks");
-  expect(card.host.textContent).not.toContain("bash -c '");
-  expect(card.host.querySelector(".acpmux-permission-command-preview")?.textContent).toBe(
-    "cd webviews && bun run check",
-  );
+  expect(card.host.querySelector(".acpmux-permission-request-label")?.textContent).not.toContain("bash -c '");
+  // The script a bash -c wrapper runs, as the old preview read it, whole and trimmed.
+  expect(card.host.querySelector(".acpmux-ask-well .acpmux-ask-code")?.textContent).toBe(unwrapShell(SCRIPT).trim());
+  expect(card.host.querySelector(".acpmux-permission-command-preview")).toBeNull();
+  expect(card.host.querySelector(".acpmux-permission-command-toggle")).toBeNull();
+  expect(card.host.querySelector(".acpmux-ask-expand")).toBeNull();
   expect(card.host.querySelector(".ui-glass")).not.toBeNull();
-  expect(card.buttons()).toEqual(["Allow once", "Always allow", "Deny"]);
-  await card.click(".acpmux-permission-command-toggle");
-  expect(card.host.querySelector(".acpmux-permission-command-full")?.textContent).toBe(SCRIPT);
-  expect(card.host.querySelector(".acpmux-permission-command-toggle")?.textContent).toBe("Hide full command");
+  expect(card.buttons()).toEqual(["Deny", "Always Allow", "Allow"]);
   await card.unmount();
 });
 
-test("the card labels the scoped target once, on its line, and every answer is described by it", async () => {
+// Unified C2: no scope line. The target is the title's hover and a screen-reader-only description of
+// every answer.
+test("the card names the scoped target in the title's hover, and every answer is described by it", async () => {
   const card = await mount(bash({ permissionId: "scoped", scope: { kind: "app", value: "Calculator" } }));
-  expect(card.host.querySelector(".acpmux-permission-scope")?.textContent).toBe("In Calculator");
-  const target = card.host.querySelector<HTMLElement>(".acpmux-permission-scope span")!;
-  for (const label of ["Allow once", "Always allow", "Deny"]) {
+  expect(card.host.querySelector(".acpmux-permission-scope")).toBeNull();
+  expect(await hoverTooltip(card.host.querySelector(".acpmux-ask-title-text")!)).toBe("Calculator");
+  const target = card.host.querySelector<HTMLElement>('.acpmux-permission-sr-only[data-scope-kind="app"]')!;
+  expect(target.textContent).toBe("In Calculator");
+  for (const label of ["Allow", "Always Allow", "Deny"]) {
     const button = card.host.querySelector(`[aria-label="${label}"]`)!;
     expect(button.textContent).not.toContain("Calculator");
     expect(button.getAttribute("aria-describedby")).toBe(target.id);
@@ -257,29 +278,29 @@ test("the card labels the scoped target once, on its line, and every answer is d
 // repeated as a line under Deny.
 const RULE =
   "Allow Read(//Users/you/media/reel/**), Bash(rm -f /Users/you/media/reel/*.tmp), Bash(ffmpeg:*) for this session";
-test("a long rule shows once, on the scope line, never in a button, and describes Always allow", async () => {
+test("a long rule is Always Allow's hover and description, never in a button or a line", async () => {
   const card = await mount(
     bash({ permissionId: "rule", rule: RULE, scope: { kind: "directory", value: "/Users/you/media/reel" } }),
   );
-  expect(card.buttons()).toEqual(["Allow once", "Always allow", "Deny"]);
+  expect(card.buttons()).toEqual(["Deny", "Always Allow", "Allow"]);
   const buttons = [...card.host.querySelectorAll(".acpmux-permission-buttons button")];
   expect(buttons.map((button) => button.querySelector(".acpmux-permission-action-label")?.textContent)).toEqual([
-    "Allow once",
-    "Always allow",
     "Deny",
+    "Always Allow",
+    "Allow",
   ]);
   for (const button of buttons) expect(button.textContent).not.toContain("ffmpeg");
-  const lines = card.host.querySelectorAll(".acpmux-permission-scope");
-  expect(lines.length).toBe(1);
-  expect(lines[0]!.textContent).toBe(`In /Users/you/media/reel · ${RULE}`);
-  expect(lines[0]!.getAttribute("title")).toBe(`In /Users/you/media/reel · ${RULE}`);
-  // The rule is drawn exactly once in the whole card.
+  // Unified C2: no scope line; the rule and the target are read once, from screen-reader-only spans.
+  expect(card.host.querySelector(".acpmux-permission-scope")).toBeNull();
+  const notes = [...card.host.querySelectorAll<HTMLElement>(".acpmux-permission-sr-only")];
+  const target = notes.find((note) => note.textContent === "In /Users/you/media/reel")!;
+  const rule = notes.find((note) => note.textContent === RULE)!;
   expect(card.host.textContent!.split(RULE).length - 1).toBe(1);
-  const [target, rule] = [...lines[0]!.querySelectorAll("span")];
-  const always = card.host.querySelector('[aria-label="Always allow"]')!;
-  expect(always.getAttribute("aria-describedby")).toBe(`${target!.id} ${rule!.id}`);
+  const always = card.host.querySelector('[aria-label="Always Allow"]')!;
+  expect(always.getAttribute("aria-describedby")).toBe(`${target.id} ${rule.id}`);
   expect(always.getAttribute("title")).toBe(RULE);
-  expect(card.host.querySelector('[aria-label="Allow once"]')?.getAttribute("aria-describedby")).toBe(target!.id);
+  expect(card.host.querySelector('[aria-label="Allow"]')?.getAttribute("aria-describedby")).toBe(target.id);
+  expect(await hoverTooltip(card.host.querySelector(".acpmux-ask-title-text")!)).toBe("/Users/you/media/reel");
   await card.unmount();
 });
 
@@ -302,12 +323,12 @@ test("long agent labels get short buttons from their ACP kind, in one row, and t
     }),
     "codex",
   );
-  expect(card.buttons()).toEqual(["Allow once", "Always allow", "Deny", "Always deny"]);
+  expect(card.buttons()).toEqual(["Always deny", "Deny", "Always Allow", "Allow"]);
   expect(card.host.querySelectorAll(".acpmux-permission-buttons").length).toBe(1);
   // Sized to their labels: no equal-width grid and no per-card answer count drives the row.
   expect(card.host.querySelector<HTMLElement>(".acpmux-permission-buttons")!.getAttribute("style")).toBeNull();
-  // The Always allow's own long name is its scope, on the line; the other's is its hover title.
-  expect(card.host.querySelector(".acpmux-permission-scope")?.textContent).toBe(
+  // The Always allow's own long name is its scope, its hover title; the other's is its hover title.
+  expect(card.host.querySelector('[aria-label="Always Allow"]')?.getAttribute("title")).toBe(
     "Yes, and don't ask again for commands that start with `npm run`",
   );
   expect(card.host.querySelector('[aria-label="Always deny"]')?.getAttribute("title")).toBe(
@@ -323,21 +344,21 @@ test("long agent labels get short buttons from their ACP kind, in one row, and t
 });
 
 test("an extra option keeps a short agent name, else its kind's label, else its name", () => {
-  const taken = new Set(["Allow once", "Always allow", "Deny"]);
+  const taken = new Set(["Allow once", "Always Allow", "Deny"]);
   const label = (name: string, kind?: string) =>
     optionButtonLabel({ id: "o", name, kind, allow: false }, translate, taken);
   expect(label("Show me the plan", "custom")).toBe("Show me the plan");
   expect(label("No, continue without running it", "reject_always")).toBe("Always deny");
   // A kind another button already names is numbered, never the agent's long text.
   expect(label("No, and tell the agent what to do instead", "reject_once")).toBe("Deny 2");
-  expect(label("Allow Read(/Users/you/project/**) for this session", "allow_always")).toBe("Always allow 2");
+  expect(label("Allow Read(/Users/you/project/**) for this session", "allow_always")).toBe("Always Allow 2");
   expect(
     optionButtonLabel(
       { id: "o", name: "Allow Read(/Users/you/other/**) for this session", kind: "allow_always", allow: true },
       translate,
-      new Set([...taken, "Always allow 2"]),
+      new Set([...taken, "Always Allow 2"]),
     ),
-  ).toBe("Always allow 3");
+  ).toBe("Always Allow 3");
   // Only a kind the pane has no word for keeps its long name, which the button cuts.
   expect(label("Show me the whole plan before running anything", "custom")).toBe(
     "Show me the whole plan before running anything",
@@ -401,25 +422,76 @@ test("an ask without an Always allow option draws no such button and 2 does noth
       ],
     }),
   );
-  expect(card.buttons()).toEqual(["Allow once", "Deny"]);
+  expect(card.buttons()).toEqual(["Deny", "Allow"]);
   await card.press("2");
   expect(card.answers).toEqual([]);
   await card.unmount();
 });
 
-test("the answer row is content-width buttons, never stretched to equal cells", async () => {
+test("the answer row is content-width buttons on the surface's actions row, never stretched to equal cells", async () => {
   const { readFileSync } = await import("node:fs");
-  const css = readFileSync(new URL("../src/agent-session/acpmux/styles.css", import.meta.url), "utf8");
+  const css = readFileSync(new URL("../src/ui/surface/surface.css", import.meta.url), "utf8");
   const rule = (selector: string) => {
-    const at = css.indexOf(`${selector}{`);
+    const at = css.indexOf(`${selector} {`);
     expect(at).toBeGreaterThanOrEqual(0);
     return css.slice(at, css.indexOf("}", at));
   };
-  const row = rule(".acpmux-permission-ask .acpmux-permission-buttons");
-  expect(row).toContain("display:flex");
+  const row = rule(".ui-surface-actions");
+  expect(row).toContain("display: flex");
   expect(row).not.toContain("grid");
   expect(row).not.toContain("1fr");
-  const button = rule(".acpmux-permission-ask .acpmux-permission-buttons button");
-  expect(button).toContain("flex:none");
-  expect(button).toContain("align-items:baseline");
+  // Deny keeps the leading edge, the allows the trailing one, as Claude desktop's card.
+  expect(rule(".ui-surface-actions-end")).toContain("margin-inline-start: auto");
+});
+
+// Leo 2026-11-04: "a temporary one-time sort of ask for, like if for whatever reason there's the
+// bypass permissions, it doesn't bypass every single thing ... We need to have that proper
+// rendering as well." In Bypass permissions an ask that still comes says the mode doesn't cover it.
+test("in the chat's highest mode an ask that still comes says the mode doesn't cover it, once", async () => {
+  const stillAsks: AcpmuxPermission = {
+    permissionId: "still-asks",
+    kind: "fetch",
+    title: "Open developer.apple.com/account in the browser",
+    pending: true,
+    options: [
+      { id: "allow_once", name: "Answer", kind: "allow_once", allow: true },
+      { id: "reject_once", name: "Reject", kind: "reject_once", allow: false },
+    ],
+  };
+  const line = (host: Element) => host.querySelectorAll(".acpmux-permission-one-time");
+
+  const plain = await mount(stillAsks);
+  expect(line(plain.host)).toHaveLength(0);
+  await plain.unmount();
+
+  const bypass = await mount(stillAsks, "claude", "Bypass permissions");
+  expect(line(bypass.host)).toHaveLength(1);
+  expect(line(bypass.host)[0]!.textContent).toBe(
+    translate("permission.fullAccessStillAsks", { mode: "Bypass permissions" }),
+  );
+  expect(line(bypass.host)[0]!.textContent).toContain("Bypass permissions");
+  expect(bypass.buttons()).toEqual([translate("permission.deny"), translate("permission.allow")]);
+  await bypass.press("1");
+  expect(bypass.answers).toEqual(["allow_once"]);
+  await bypass.unmount();
+
+  // No one-time allow offered: the line says only that the ask needs an answer.
+  const denyOnly = await mount(
+    { ...stillAsks, permissionId: "deny-only", options: [stillAsks.options[1]!] },
+    "codex",
+    "Full access",
+  );
+  expect(line(denyOnly.host)[0]!.textContent).toBe(
+    translate("permission.fullAccessStillAsksNoOnce", { mode: "Full access" }),
+  );
+  await denyOnly.unmount();
+
+  // An answered ask (a record) draws no line.
+  const answered = await mount(
+    { ...stillAsks, permissionId: "answered", pending: false },
+    "claude",
+    "Bypass permissions",
+  );
+  expect(line(answered.host)).toHaveLength(0);
+  await answered.unmount();
 });

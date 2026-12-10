@@ -14,8 +14,26 @@ extension ConversationViewController {
             return "ok"
         case "send":
             guard composer.hasContent else { return "error empty" }
+            guard !composer.isPreparingAttachments else { return "error preparing" }
             composerDidTapSend(composer)
             return "ok"
+        case "video":
+            // A movie file attached as Files hands one over: its card, prepared, then ready.
+            guard parts.count > 1 else { return "error no file" }
+            let url = URL(fileURLWithPath: parts.dropFirst().joined(separator: " "))
+            return ConversationMediaDelegate.queueVideo(url, in: composer) ? "ok" : "error not a movie"
+        case "play":
+            // The newest video in view plays, as a tap on it does.
+            let cells = collectionView.visibleCells.compactMap { $0 as? MessageCell }.sorted { $0.frame.maxY > $1.frame.maxY }
+            for cell in cells {
+                guard let model = cell.model else { continue }
+                let media = model.message.mediaAttachments
+                if let index = media.lastIndex(where: { $0.kind == .video }), index < cell.imageViews.count {
+                    playVideo(media[index], from: cell.imageViews[index])
+                    return "ok"
+                }
+            }
+            return "error no video"
         case "viewer":
             let cells = collectionView.visibleCells.compactMap { $0 as? MessageCell }.sorted { $0.frame.maxY > $1.frame.maxY }
             guard let imageView = cells.lazy.compactMap({ $0.imageViews.last { !$0.isHidden && $0.image != nil } }).first else { return "error no photo" }
@@ -114,6 +132,29 @@ extension ConversationViewController {
         case "endtextselect":
             endTextSelection()
             return "ok"
+        case "replyselection":
+            // The selection menu's Reply with Selection, optionally over
+            // `location,length` of the bubble's text first.
+            guard let selection = textSelection else { return "error no text selection" }
+            let bounds = argument.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+            if bounds.count == 2 { selection.selectedRange = NSRange(location: bounds[0], length: bounds[1]) }
+            guard onReplyWithSelection != nil else { return "error no reply hook" }
+            return selection.replyWithSelection() ? "ok" : "error nothing to quote"
+        case "replystate":
+            return "replying=\(replyTarget?.id ?? "none") composer=\(composer.text.replacingOccurrences(of: "\n", with: "|"))"
+        case "textsize":
+            // Reads (no argument) or sets the host text size (a
+            // `ConversationTextSize` case, or `system`).
+            if !argument.isEmpty {
+                if argument == "system" {
+                    textSize = nil
+                } else if let size = ConversationTextSize(rawValue: argument) {
+                    textSize = size
+                } else {
+                    return "error unknown size"
+                }
+            }
+            return "size=\(textSize?.rawValue ?? "system") body=\(ConversationTheme.bubbleFont.pointSize)"
         case "forward":
             guard isSelecting, !selectedRowIDs.isEmpty else { return "error nothing selected" }
             forwardSelection()

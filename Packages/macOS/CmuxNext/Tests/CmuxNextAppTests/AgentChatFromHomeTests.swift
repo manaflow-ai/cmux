@@ -5,9 +5,9 @@ import CmuxNextDaemon
 import Foundation
 import Testing
 
-/// cx-bun: New Agent Chat and Add Harness… over a top page (the window's workspace is parked and
-/// shows no pane) open a new workspace with the chat. Before, both waited for a pane the parked
-/// workspace never shows and were refused ("No pane is focused").
+/// cx-bun: New Agent Chat over a top page (the window's workspace is parked and shows no pane)
+/// opens a new workspace with the chat. Before, it waited for a pane the parked workspace never
+/// shows and was refused ("No pane is focused").
 ///
 /// Since the docked Home (cx-ebm.59.5) Home is no longer a top page: it is the store's home
 /// workspace, hq-ec's page in a left chat dock and a normal workspace on its right. So the chat
@@ -19,7 +19,6 @@ struct AgentChatFromHomeTests {
         ("palette.newAgentChat", ActionOrigin.user, true),
         ("palette.newAgentChat", ActionOrigin.cli, true),
         ("palette.newAgentChat", ActionOrigin.cli, false),
-        ("palette.addHarness", ActionOrigin.user, true),
     ])
     func overATopPageTheActionOpensANewWorkspace(_ action: String, _ origin: ActionOrigin, _ focus: Bool) async throws {
         try await PasswordManagerRouteTests.withApp { services, _ in
@@ -66,6 +65,32 @@ struct AgentChatFromHomeTests {
             try await PasswordManagerRouteTests.until({ tabCount() > tabs }, report: { "\(tabCount()) tabs, was \(tabs)" })
             #expect(Set(services.daemon.store.workspaces.map(\.id)) == workspaces, "no workspace of its own")
             #expect(window.state.workspaceID == home.id && window.state.page == nil, "the window stays on Home")
+        }
+    }
+
+    /// A top-page transition publishes its page before parking the old content. The action must
+    /// follow the page route during that interval instead of opening in the stale focused pane.
+    @Test func duringTopPageTransitionTheChatOpensANewWorkspace() async throws {
+        try await PasswordManagerRouteTests.withApp { services, _ in
+            let window = try #require(services.windows.active)
+            let oldContent = try #require(window.content)
+            let oldWorkspace = oldContent.workspace
+            let before = Set(services.daemon.store.workspaces.map(\.id))
+
+            window.state.page = .page(.history)
+            #expect(window.focusedPane != nil, "the transition keeps the old pane mounted briefly")
+            #expect(services.registry.perform(
+                "palette.newAgentChat",
+                invocation: ActionInvocation(origin: .cli)
+            ))
+
+            try await PasswordManagerRouteTests.until {
+                services.daemon.store.workspaces.contains { !before.contains($0.id) }
+            }
+            let created = try #require(services.daemon.store.workspaces.first { !before.contains($0.id) })
+            #expect(created.id != oldWorkspace.id, "a top-page invocation must not use the stale pane")
+            // A CLI invocation does not request focus, so the top page may remain shown while
+            // the new workspace is created. Placement is established by the new workspace itself.
         }
     }
 }

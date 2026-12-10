@@ -27,6 +27,8 @@ struct ContextMenuStandardTests {
                 nested += levels(children, path: "\(path) › \(id.rawValue)")
             case .folder(let folder, let children):
                 nested += levels(children, path: "\(path) › \(folder.title)")
+            case .group(let group, let children):
+                nested += levels(children, path: "\(path) › \(group.title)")
             }
         }
         return [(path, ids)] + nested
@@ -69,9 +71,9 @@ struct ContextMenuStandardTests {
         }
     }
 
-    /// The tab bar's +: the kinds of tab (Mac Screen too), then the ways to pick one. The catalog
-    /// also places Inspect Element (#24707) last, in its own group; the app leaves that row out
-    /// until Debug Settings' UI pointer inspector is on (PointerInspectorMenuGateTests).
+    /// The tab bar's +: the kinds of tab (New Cloud Chat under New Agent Chat, #48202), then the ways to pick one. No Screen Sharing: it is
+    /// palette-only (``ActionID/isPaletteOnly``, Lawrence 2026-12-07). No Point at Element: the + is not an object to point at
+    /// (InspectElementScopeTests).
     @Test func newTabMenuListsTheKindsFirst() {
         let entries = menus.entries(for: .newTab)
         let ids = entries.map { entry -> String in
@@ -81,8 +83,7 @@ struct ContextMenuStandardTests {
             default: "?"
             }
         }
-        #expect(ids == ["newSurface", "openBrowser.chromium", "palette.newAgentChat", "macScreen.open", "—", "browserProfile.newTab", "newTab.page",
-                        "—", "agentPane.togglePointerInspector"])
+        #expect(ids == ["newSurface", "openBrowser.chromium", "palette.newAgentChat", "palette.newCloudChat", "—", "browserProfile.newTab", "newTab.page"])
     }
 
     /// Delete, Remove and Forget rows (a trash icon) end their menu, after a separator.

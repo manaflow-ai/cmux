@@ -72,13 +72,13 @@ import CmuxNextAccounts
         #expect(StripeCheckoutMode(url: welcome) == .unknown)
     }
 
-    @Test func liveCheckoutIsRefusedUntilTurnedOn() throws {
+    @Test func liveCheckoutPolicyGatingAndShippedDefault() throws {
         let live = try #require(URL(string: "https://checkout.stripe.com/c/pay/cs_live_a1B2"))
         let test = try #require(URL(string: "https://checkout.stripe.com/c/pay/cs_test_a1B2"))
         #expect(BillingLivePolicy(liveCheckout: false).refuses(live))
         #expect(!BillingLivePolicy(liveCheckout: false).refuses(test))
         #expect(!BillingLivePolicy(liveCheckout: true).refuses(live))
-        #expect(BillingLivePolicy.shipped.liveCheckout == false)
+        #expect(BillingLivePolicy.shipped.liveCheckout == true)
     }
 
     @Test func checkoutBodyCarriesOnlyThePlanAndTheTeam() throws {
@@ -88,7 +88,15 @@ import CmuxNextAccounts
         let team = try BillingCheckoutRequest(plan: "team", team: " t_1 ").body
         #expect(team["plan"] as? String == "team")
         #expect(team["teamId"] as? String == "t_1")
-        #expect(throws: BillingCheckoutRequest.Invalid.self) { try BillingCheckoutRequest(plan: "go", team: nil) }
+        #expect(throws: BillingCheckoutRequest.Invalid.self) { try BillingCheckoutRequest(plan: "enterprise", team: nil) }
         #expect(throws: BillingCheckoutRequest.Invalid.self) { try BillingCheckoutRequest(plan: "team", team: nil) }
+    }
+
+    /// cmux Plus ($15/mo) is a classic plan cmux NEXT sells too; web billing keeps its plan id `go`.
+    @Test func plusChecksOutAsTheGoPlanId() throws {
+        let plus = try BillingCheckoutRequest(plan: "go", team: "t_ignored").body
+        #expect(Set(plus.keys) == ["plan"])
+        #expect(plus["plan"] as? String == "go")
+        #expect(BillingStrings.planName("go") == "cmux Plus")
     }
 }

@@ -5,6 +5,7 @@ import CmuxHomeCore
 import ImageIO
 import Testing
 import UniformTypeIdentifiers
+import CmuxNextTestSupport
 
 /// Lawrence 2026-10-20: "I want people to drag images into Chief properly."
 ///
@@ -15,7 +16,7 @@ import UniformTypeIdentifiers
 /// `draggingEntered`, a few `draggingUpdated`, `performDragOperation` and `draggingEnded`. What the
 /// drag carries is a value the intake reads (`drop.contents`): the CI Macs' pasteboard server answers
 /// reads inconsistently (`HomePasteAnywhereTests`), and the user's drag and clipboard are never touched.
-@MainActor @Suite(.serialized, .timeLimit(.minutes(3))) struct HomeImageDropTests {
+@MainActor @Suite(.closesItsWindows, .serialized, .timeLimit(.minutes(3))) struct HomeImageDropTests {
     /// One drag session: a private pasteboard, its sequence number and the pointer in window coordinates.
     @MainActor final class Drag: NSObject, NSDraggingInfo {
         let draggingPasteboard = NSPasteboard(name: NSPasteboard.Name("cmux.home-drop-test.\(UUID().uuidString)"))
@@ -185,7 +186,7 @@ import UniformTypeIdentifiers
             return out
         }
 
-        func close() { window.orderOut(nil) }
+        func close() { window.closeWithHomePopovers() }
     }
 
     private static func wait(_ limit: Duration = .seconds(10), until done: () -> Bool) async {
@@ -291,7 +292,7 @@ import UniformTypeIdentifiers
                 #expect(highlighted && cleared, "\(container) \(place): the drop highlight showed \(highlighted), stayed \(!cleared)")
                 #expect(dropped, "\(container) \(place): \(batch.count) files were not taken")
                 #expect(h.drafted.count == batch.count, "\(container) \(place): \(batch.count) files, the draft holds \(h.drafted)")
-                h.transcript.removeDraftAttachments(h.transcript.draftAttachmentHashes)
+                h.transcript.removeDraftAttachments(h.transcript.draftAttachmentIDs)
             }
         }
     }
@@ -358,5 +359,34 @@ import UniformTypeIdentifiers
             #expect(operation != .copy && !dropped && !highlighted, "\(place): a link drag was taken or highlighted")
         }
         #expect(h.drafted.isEmpty)
+    }
+
+    /// Leo 2026-11-29: "i wonder if similar things happen with drag and drop attachments. i feel like
+    /// they do." A drag over the conversation list asks the split for its target on every move, and
+    /// AppKit waits on the main thread for each answer: the split walks the chat column once per drag,
+    /// not once per move, and a new drag finds its target again.
+    @Test(arguments: [Container.homeTab, .dock])
+    func aDragOverTheListFindsItsConversationOncePerDrag(_ container: Container) async throws {
+        let urls = try Self.files()
+        let h = try await Self.harness(container)
+        defer { h.close() }
+        let list = try #require(h.list, "\(container) shows no list")
+        let board = Board(fileURLs: [try #require(urls.first)])
+        h.showConversation()
+        h.transcript.drop.contents = { _ in board }
+        let split = try #require(h.destination(over: list, for: board.types) as? HomeSidebarSplitView,
+                                 "\(container): the list's drags do not reach the split")
+        for sequence in 1...2 {
+            let drag = Drag(sequence: 7_000 + sequence, at: .zero, in: h.window)
+            defer { drag.release() }
+            let before = split.dropTargetWalks
+            let entered = split.draggingEntered(drag)
+            var moved: NSDragOperation = []
+            for _ in 0..<80 { moved = split.draggingUpdated(drag) }
+            split.draggingExited(drag)
+            #expect(entered == .copy && moved == .copy, "\(container) drag \(sequence): entered \(entered), moved \(moved)")
+            #expect(split.dropTargetWalks - before == 1, "\(container) drag \(sequence): \(split.dropTargetWalks - before) walks for 80 moves")
+        }
+        #expect(!h.transcript.drop.highlight.isShowing)
     }
 }

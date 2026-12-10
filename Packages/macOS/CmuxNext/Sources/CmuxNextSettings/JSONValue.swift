@@ -2,7 +2,7 @@ public import Foundation
 
 /// A JSON value. Used for cmux.json documents and for the control socket's
 /// wire format, so both agree on one representation.
-public enum JSONValue: Sendable, Hashable {
+public enum JSONValue: Sendable, Hashable, Codable {
     case null
     case bool(Bool)
     case number(Double)
@@ -11,6 +11,35 @@ public enum JSONValue: Sendable, Hashable {
     case object([String: JSONValue])
 
     public init(_ value: Int) { self = .number(Double(value)) }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            self = .null
+        } else if let value = try? container.decode(Bool.self) {
+            self = .bool(value)
+        } else if let value = try? container.decode(Double.self) {
+            self = .number(value)
+        } else if let value = try? container.decode(String.self) {
+            self = .string(value)
+        } else if let value = try? container.decode([JSONValue].self) {
+            self = .array(value)
+        } else {
+            self = .object(try container.decode([String: JSONValue].self))
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .null: try container.encodeNil()
+        case .bool(let value): try container.encode(value)
+        case .number(let value): try container.encode(value)
+        case .string(let value): try container.encode(value)
+        case .array(let value): try container.encode(value)
+        case .object(let value): try container.encode(value)
+        }
+    }
 
     public subscript(key: String) -> JSONValue? {
         if case .object(let members) = self { return members[key] }
@@ -50,6 +79,15 @@ public enum JSONValue: Sendable, Hashable {
 
     public var isNull: Bool { self == .null }
 
+    /// The value, or nil for JSON `null`: a read that treats an explicit `null` as absent. Write this, never
+    /// `flatMap { $0.isNull ? nil : $0 }`: `JSONValue` is `ExpressibleByNilLiteral`, so that `nil` can type as
+    /// `.null` and the closure hands the `null` straight back (#72495: a density action's unset of
+    /// `appearance.customDensity` reached the schema check as `null` and was refused).
+    public var nonNull: JSONValue? {
+        if case .null = self { return Optional.none }
+        return self
+    }
+
     /// The value at a key path, or nil when any step is missing.
     public func value(at path: [String]) -> JSONValue? {
         var current = self
@@ -58,6 +96,18 @@ public enum JSONValue: Sendable, Hashable {
             current = next
         }
         return current
+    }
+
+    /// A copy holding only the values at `paths` (and the objects on the way to them): what a
+    /// rules call that reads those keys needs. The settings file's root is 160 KB for some people;
+    /// sent whole over the Rust bridge per row it hung the main thread for seconds (thread
+    /// p1795759419, cmux#59531). An empty object when none is set.
+    public func keeping(_ paths: [[String]]) -> JSONValue {
+        var kept = JSONValue.object([:])
+        for path in paths {
+            if let value = value(at: path) { kept = kept.setting(value, at: path) }
+        }
+        return kept
     }
 
     // MARK: - Foundation bridging
@@ -94,6 +144,15 @@ public enum JSONValue: Sendable, Hashable {
         default:
             return nil
         }
+    }
+
+    /// `values` as an array, each value encoded on its own: one `encoder` refuses (a non-finite number, say) becomes
+    /// `failed(value, error)` in its place instead of failing the whole array, so a list can still be read past it.
+    public static func array<Value: Encodable>(encodingEach values: [Value], with encoder: JSONEncoder,
+                                               failed: (Value, any Error) -> JSONValue) -> JSONValue {
+        .array(values.map { value in
+            do { return try parse(encoder.encode(value)) } catch { return failed(value, error) }
+        })
     }
 
     /// The `JSONSerialization`-compatible object graph.

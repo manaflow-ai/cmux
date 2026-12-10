@@ -68,3 +68,24 @@ public struct ComposerSubmit: Equatable, Sendable {
     /// Whether Return waits (it follows a paste or typed text: `enterWait`).
     public var delaysEnter: Bool { enterWait != nil }
 }
+
+/// What the composer's send circle does now (SPEC 10.2): text plus Return with a draft or
+/// attachments; with nothing typed over a full-screen app (a coding agent's permission menu,
+/// "Press Enter to continue", a pager) a bare Return, shown as Return; nothing at a shell prompt,
+/// where a stray tap would stack blank prompts and the key row's ⏎ is the bare Return (classic
+/// parity, `verify/composer-classic-parity.md`). Portable, unit tested.
+public enum ComposerSendAction: Equatable, Sendable {
+    case send
+    case bareReturn
+    case none
+
+    public init(draft: String, attachments: Int, fullScreenApp: Bool) {
+        if !draft.isEmpty || attachments > 0 {
+            self = .send
+        } else {
+            self = fullScreenApp ? .bareReturn : .none
+        }
+    }
+
+    public var isEnabled: Bool { self != .none }
+}

@@ -12,7 +12,7 @@ extension AgentTurnStateStore {
     /// The session that started the one `summary` describes (`startedBy`, else `spawnedBy`, as
     /// ``RemoteAgentSessionLinks`` reads a peer's); nil for a session a person or a client started,
     /// and never the session itself. Without `spawnedBy` a chat its agent made with `acpmux new`
-    /// showed in the tray and the Inspector, but a click on it was refused (`chat.offer.refused`).
+    /// showed in the tray and Session Info, but a click on it was refused (`chat.offer.refused`).
     public nonisolated static func startedBy(summary: [String: Any]) -> String? {
         let parent = ["startedBy", "spawnedBy"].lazy
             .compactMap { (summary[$0] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -37,17 +37,25 @@ extension AgentTurnStateStore {
         if let record = sessions[session] {
             record.startedBy = parent
         } else if let parent {
-            let record = Session()
+            let record = record(session)
             record.source = source
             record.startedBy = parent
-            sessions[session] = record
         }
     }
 
-    /// Replaces the links of every session of `source`'s watch with its page's.
-    public func replaceStartedBy(_ links: [String: String], source: String = AgentTurnStateStore.localSource) {
+    /// Replaces the links of every session of `source`'s watch with its page's, but the `keeping` ones.
+    public func replaceStartedBy(_ links: [String: String], source: String = AgentTurnStateStore.localSource, keeping: Set<String> = [],
+                                 only: Set<String>? = nil) {
+        // A follow on an open watch (`only`): just the rows it changed, as ``replace(states:only:)``.
+        if let only {
+            for id in only where !keeping.contains(id) {
+                let held = sessions[id].map { $0.source == source && $0.startedBy != nil } ?? false
+                if held || links[id] != nil { setStartedBy(links[id], session: id, source: source) }
+            }
+            return
+        }
         let own = sessions.compactMap { $0.value.source == source && $0.value.startedBy != nil ? $0.key : nil }
-        for id in Set(own).union(links.keys) { setStartedBy(links[id], session: id, source: source) }
+        for id in Set(own).union(links.keys) where !keeping.contains(id) { setStartedBy(links[id], session: id, source: source) }
     }
 
     // MARK: Reads

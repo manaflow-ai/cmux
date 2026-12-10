@@ -4,10 +4,12 @@ import CmuxMobileChief
 import CmuxMobileLive
 import CmuxMobileModel
 import CmuxMobileNotifications
+import CmuxMobileScreenSharing
 import CmuxMobileSettings
+import CmuxSurfaceLatency
 import Foundation
-import Observation
 import OSLog
+import Observation
 import UIKit
 import UserNotifications
 
@@ -22,11 +24,15 @@ public struct NotificationRoute: Equatable, Sendable {
     public var workspaceID: String?
     public var tabID: String?
     public var conversationID: String?
+    /// A Cloud notification retains its machine and team; it is never resolved
+    /// as a local acpmux session with a coincidentally equal id.
+    public var cloud: CloudChatAttention?
     /// A cmux link the person opened (kind `link`): resolved by the Mac's public ids, not a push's.
     public var link: CmuxLink?
 
     public init(kind: String, mac: String? = nil, sessionID: String? = nil, workspaceID: String? = nil, tabID: String? = nil,
-                conversationID: String? = nil, link: CmuxLink? = nil) {
+                conversationID: String? = nil, link: CmuxLink? = nil, cloud: CloudChatAttention? = nil) {
+        self.cloud = cloud
         self.link = link
         self.kind = kind
         self.mac = mac
@@ -48,6 +54,12 @@ public struct NotificationRoute: Equatable, Sendable {
 
     /// Reads `userInfo["cmuxMobile"]`; nil for anything else.
     init?(userInfo: [AnyHashable: Any]) {
+        if let cloud = CloudChatAttention(userInfo: userInfo) {
+            // No Cloud on the iPhone for now (CloudGate): a Cloud push routes nowhere.
+            guard CloudGate.enabled else { return nil }
+            self.init(kind: "cloud", cloud: cloud)
+            return
+        }
         guard let payload = PushPayload(userInfo: userInfo) else { return nil }
         self.init(payload)
     }
@@ -68,11 +80,20 @@ public final class NotificationRouter {
     /// How long a route waits for its Mac's tree before it settles for the Feed.
     static let waitBudget: Duration = .seconds(10)
     @ObservationIgnored var clock: any Clock<Duration> = ContinuousClock()
+    /// Each new tap owns a separate timeout, even if it names the same route.
+    @ObservationIgnored private(set) var routeGeneration: UInt64 = 0
+    @ObservationIgnored private var expiryTask: Task<Void, Never>?
     /// Settings → Require Face ID has the app locked (AppLock): replies that
-    /// need Face ID wait, so the two prompts never overlap.
+    /// wait until it is unlocked.
     public internal(set) var appLocked = false {
-        didSet { if !appLocked { PushReplies.shared.appStateChanged() } }
+        didSet {
+            if !appLocked { PushReplies.shared.appStateChanged() }
+            // The terminals give the Mac its size back while the lock covers the app.
+            if appLocked != oldValue { NotificationCenter.default.post(name: Self.appLockChanged, object: nil) }
+        }
     }
+    /// Posted when `appLocked` changes.
+    static let appLockChanged = Notification.Name("dev.cmux.mobile.appLockChanged")
     /// Set by the shell: whether this route's screen is what the user is looking at.
     @ObservationIgnored var isShowing: (NotificationRoute) -> Bool = { _ in false }
 
@@ -93,17 +114,29 @@ public final class NotificationRouter {
         set(NotificationRoute(kind: "link", link: link))
     }
 
-    /// Waits for `route`, at most `waitBudget`: then it is tried once more, as expired.
+    /// Each tap owns a fresh wait budget. Cancelling an earlier route also
+    /// releases its timeout task; the generation guards a late clock callback.
     func set(_ route: NotificationRoute?, at now: ContinuousClock.Instant = .now) {
+        routeGeneration &+= 1
+        expiryTask?.cancel()
+        expiryTask = nil
         pending = route
         pendingSince = route == nil ? nil : now
         guard let route else { return }
+        let generation = routeGeneration
         let clock = clock
-        Task { @MainActor [weak self] in
-            try? await clock.sleep(for: Self.waitBudget)
-            guard let self, self.pending == route else { return }
-            self.expired += 1
+        expiryTask = Task { @MainActor [weak self] in
+            do { try await clock.sleep(for: Self.waitBudget) }
+            catch { return }
+            self?.expireIfCurrent(route, generation: generation)
         }
+    }
+
+    /// Called by the owning timeout. Equality of routes alone cannot identify
+    /// a tap: two taps on the same notification have different waiting budgets.
+    func expireIfCurrent(_ route: NotificationRoute, generation: UInt64) {
+        guard routeGeneration == generation, pending == route else { return }
+        expired += 1
     }
 
     /// Bumped when a waiting route's budget ends (the shell then opens the Feed).
@@ -124,28 +157,98 @@ public final class NotificationRouter {
     }
 }
 
+/// Whether an iPhone installation can register with APNs. A permission
+/// changed in the iOS Settings app is just as valid as an in-app grant.
+enum APNsRegistrationDecision {
+    static func shouldRegister(push: Bool, authorization: UNAuthorizationStatus) -> Bool {
+        push && [.authorized, .provisional, .ephemeral].contains(authorization)
+    }
+}
+
+/// The scene-based app delegate does not get applicationDidBecomeActive.
+/// Observe UIApplication's foreground notification once and use the exact
+/// same authorization check at launch and on return from iOS Settings.
+@MainActor
+final class APNsActivationObserver {
+    private let center: NotificationCenter
+    private let refresh: @MainActor () -> Void
+    private var token: NSObjectProtocol?
+
+    init(center: NotificationCenter = .default, refresh: @escaping @MainActor () -> Void) {
+        self.center = center
+        self.refresh = refresh
+    }
+
+    func start() {
+        guard token == nil else { return }
+        token = center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refresh() }
+        }
+        refresh()
+    }
+
+    func stop() {
+        if let token { center.removeObserver(token) }
+        token = nil
+    }
+}
+
 /// The app delegate: remote-notification registration and notification
 /// presentation, taps and buttons. Notification permission is asked in setup
-/// (or Settings → Notifications); once granted, every launch registers so the
-/// token stays current.
+/// (or Settings → Notifications); on launch and each foreground return,
+/// register whenever the OS currently permits it.
 @MainActor
 public final class CmuxMobileAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    private var apnsObserver: APNsActivationObserver?
+
     public func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
         // The App Group resolves once, off the main thread (its lookup is a synchronous XPC).
         PushAppGroup.prime()
         PushReplies.shared.registerCategories()
+        // One notification per Chief reply: the Mac's push when this phone gets them, else the app's own alert.
+        ChiefAlerts.shared.macPushesReplies = { PushRegistration.shared.receivesChiefPushes }
         // A cmux link tapped in a chat, the Feed or Chief opens here, not in Safari.
         CmuxLinkOpener.shared.handler = { NotificationRouter.shared.open(link: $0) }
+        // Mute Chat Notifications: the chats muted on this phone, in the store the notification
+        // extension reads. One task off the main thread reads the list, then writes each change
+        // in order (only the newest waiting one), so a quick mute and unmute ends as the person left it.
+        let mutes = PushChatMutes.live()
+        let (changes, saving) = AsyncStream<Set<String>>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        ChatMuteList.shared.save = { saving.yield($0) }
+        Task.detached(priority: .utility) {
+            let stored = mutes.muted()
+            await MainActor.run { ChatMuteList.shared.load(stored) }
+            for await keys in changes { mutes.save(keys) }
+        }
         #if DEBUG && targetEnvironment(simulator)
         SimulatedServiceExtension.deliverIfAsked()
         SimulatedServiceExtension.registerStandInTokenIfAsked()
         #endif
-        Task {
-            let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
-            if BuildCapabilities.current.push, [.authorized, .provisional, .ephemeral].contains(status) { application.registerForRemoteNotifications() }
-        }
+        // Returning from iOS Settings can be the *first* time permission is on
+        // in this process. Registration is idempotent and refreshes the token.
+        let observer = APNsActivationObserver { [weak self] in self?.registerPushIfAllowed() }
+        apnsObserver = observer
+        observer.start()
         return true
+    }
+
+    private func registerPushIfAllowed() {
+        guard BuildCapabilities.current.push else { return }
+        Task { @MainActor in
+            let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+            let registers = APNsRegistrationDecision.shouldRegister(push: true, authorization: status)
+            log.info("APNs: authorization \(status.rawValue, privacy: .public), asks for a token: \(registers, privacy: .public)")
+            if registers {
+                UIApplication.shared.registerForRemoteNotifications()
+            }
+        }
+    }
+
+    /// Portrait on a phone's screen everywhere but a Mac's shared screen, which turns with the
+    /// phone; an unfolded foldable's screen turns everywhere.
+    public func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        ScreenSharingOrientation.shared.allowed(in: window)
     }
 
     public func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
@@ -163,8 +266,15 @@ public final class CmuxMobileAppDelegate: NSObject, UIApplicationDelegate, UNUse
     public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                                    withCompletionHandler completionHandler: @escaping @Sendable (UNNotificationPresentationOptions) -> Void) {
         let route = NotificationRoute(userInfo: notification.request.content.userInfo)
+        let payload = PushPayload(userInfo: notification.request.content.userInfo)
+        let chatMac = payload?.kind == .chief || payload?.kind == .terminal ? nil : payload?.mac
+        let chatSession = payload?.sessionId
         Task { @MainActor in
             let showing = route.map { NotificationRouter.shared.isShowing($0) } ?? false
+            // A chat muted on this phone (Mute Chat Notifications): into Notification Center only.
+            if let chatMac, let chatSession, ChatMuteList.shared.isMuted(mac: chatMac, session: chatSession) {
+                return completionHandler(showing ? [] : [.list])
+            }
             completionHandler(showing ? [] : [.banner, .list, .sound])
         }
     }
@@ -179,9 +289,24 @@ public final class CmuxMobileAppDelegate: NSObject, UIApplicationDelegate, UNUse
     /// NotificationDelegateThreadTests fails if the handler leaves the main thread.
     public nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                                    withCompletionHandler completionHandler: @escaping @Sendable () -> Void) {
+        // The `push_open` latency surface (OBSERVABILITY.md): the system stamps `date` when it delivers
+        // a notification, and a tap on the notification itself opens the app.
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            SurfaceLatencyReporter.shared.recordPushOpen(deliveredAt: response.notification.date)
+        }
         // Only Sendable values cross to the main actor.
         let content = response.notification.request.content
         let userInfo = content.userInfo
+        // Cloud pushes navigate only. Approval/reply buttons keep the existing
+        // signed Mac payload path below; no Cloud payload can authorize one.
+        if let cloud = CloudChatAttention(userInfo: userInfo) {
+            let opens = response.actionIdentifier == UNNotificationDefaultActionIdentifier
+            Task { @MainActor in
+                if opens, CloudGate.enabled { NotificationRouter.shared.set(NotificationRoute(kind: "cloud", cloud: cloud)) }
+                completionHandler()
+            }
+            return
+        }
         // The app's own Chief alert (ChiefAlerts): it carries no `cmuxMobile`
         // payload, so the trust gate refused it and the tap opened nothing.
         if let route = ChiefAlerts.route(userInfo: userInfo, actionIdentifier: response.actionIdentifier) {
@@ -202,8 +327,11 @@ public final class CmuxMobileAppDelegate: NSObject, UIApplicationDelegate, UNUse
         // Reply sends what the long look's "+" attached to this notification with its text.
         let requestID = response.notification.request.identifier
         let reply = response.actionIdentifier == PushAction.reply.identifier
+        let opened = response.actionIdentifier == UNNotificationDefaultActionIdentifier
         Task { @MainActor in
             if reply { read.attachments = await PushReplies.stagedAttachments(for: requestID) }
+            // An option row, Submit or answer in the long look of a build without the App Group.
+            if opened { read.handover = await PushReplies.handedOver(for: requestID) }
             await PushReplies.shared.handle(read)
             completionHandler()
         }
@@ -232,9 +360,12 @@ final class LiveDeviceDirectory: SettingsDeviceDirectory {
         let own = live.ownDeviceIDs
         var out: [SettingsDevice] = []
         for device in all where device.kind == "mac" {
-            out.append(SettingsDevice(ids: [device.deviceId], kind: .mac, name: device.name, online: device.online ?? false,
-                                      lastSeenAt: device.lastSeenDate, addedAt: device.createdDate, isThisDevice: false, receivesNotifications: false,
-                                      machineID: device.machineId, teamID: device.teamId))
+            // An online Mac that said it sleeps is asleep (``MacPresenceReading``), as on every other surface.
+            let reading = device.reading
+            out.append(SettingsDevice(ids: [device.deviceId], kind: .mac, name: device.name, online: reading.isOnline,
+                                      lastSeenAt: device.lastSeenOrOfflineDate, addedAt: device.createdDate,
+                                      isThisDevice: false, receivesNotifications: false,
+                                      machineID: device.machineId, teamID: device.teamId, offlineReason: reading.offlineReason))
         }
         let phones = all.filter { $0.kind == "phone" }
         let presence = phones.filter { $0.name.hasSuffix(Self.presenceSuffix) }
@@ -270,11 +401,6 @@ final class LiveDeviceDirectory: SettingsDeviceDirectory {
     func removeThisPhoneFromMacs() async {
         await live?.removeThisPhoneFromMacs()
     }
-
-    func openPairingCode(_ text: String) -> Bool {
-        guard let live, let invite = PairInvite(text: text) else { return false }
-        return live.accept(invite)
-    }
 }
 #endif
 
@@ -296,7 +422,7 @@ final class MockDeviceDirectory: SettingsDeviceDirectory {
         store.teams.flatMap(\.macs).reduce(into: [SettingsDevice]()) { out, mac in
             guard !out.contains(where: { $0.id == mac.id }) else { return }
             out.append(SettingsDevice(ids: [mac.id], kind: .mac, name: mac.name, online: mac.isOnline, lastSeenAt: mac.lastSeenAt,
-                                      isThisDevice: false, receivesNotifications: false))
+                                      isThisDevice: false, receivesNotifications: false, offlineReason: mac.offlineReason))
         }
     }
 

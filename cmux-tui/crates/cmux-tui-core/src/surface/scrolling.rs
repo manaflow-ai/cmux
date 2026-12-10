@@ -9,6 +9,11 @@ impl Surface {
         Ok(())
     }
 
+    /// [`Self::scroll_delta`], returning whether the terminal viewport moved.
+    pub(crate) fn scroll_delta_moved(&self, delta: isize) -> anyhow::Result<bool> {
+        Ok(self.apply_scroll_delta(None, delta)?.is_some_and(|(_, moved)| moved))
+    }
+
     /// Scroll only this placement's in-process frontend viewport. Byte-mode
     /// frontends own the equivalent state in their terminal mirror.
     pub fn view_scroll_delta(&self, delta: isize) -> anyhow::Result<Option<Scrollbar>> {
@@ -78,14 +83,16 @@ impl Surface {
         expected: Scrollbar,
         delta: isize,
     ) -> anyhow::Result<Option<Scrollbar>> {
-        self.apply_scroll_delta(Some(expected), delta)
+        Ok(self.apply_scroll_delta(Some(expected), delta)?.and_then(|(scrollbar, _)| scrollbar))
     }
 
+    /// Scroll the terminal viewport. `None` when `expected` no longer
+    /// matches; otherwise the scrollbar after the move and whether it moved.
     pub(super) fn apply_scroll_delta(
         &self,
         expected: Option<Scrollbar>,
         delta: isize,
-    ) -> anyhow::Result<Option<Scrollbar>> {
+    ) -> anyhow::Result<Option<(Option<Scrollbar>, bool)>> {
         let Some(pty) = self.as_pty() else {
             anyhow::bail!("browser surface does not have a VT terminal");
         };
@@ -102,17 +109,17 @@ impl Surface {
             } else {
                 broadcast_render_scroll_locked(pty, after);
                 let generation = pty.render_generation.fetch_add(1, Ordering::AcqRel) + 1;
-                let _ = pty.build_frame_locked(&mut term, generation, false);
+                let _ = pty.build_frame_locked(&mut term, generation, true);
                 Some(after)
             };
             (term.scrollbar(), changed)
         };
-        if let Some((offset, at_bottom)) = changed
+        if changed.is_some()
             && let Some(mux) = pty.mux.upgrade()
         {
-            mux.emit_terminal_scroll(pty.event_surface_id, offset, at_bottom);
+            pty.frame_requests.flush_scroll(&mux, pty.event_surface_id);
         }
-        Ok(scrollbar)
+        Ok(Some((scrollbar, changed.is_some())))
     }
 
     pub fn scroll_to_bottom(&self) -> anyhow::Result<()> {
@@ -129,14 +136,14 @@ impl Surface {
             } else {
                 broadcast_render_scroll_locked(pty, after);
                 let generation = pty.render_generation.fetch_add(1, Ordering::AcqRel) + 1;
-                let _ = pty.build_frame_locked(&mut term, generation, false);
+                let _ = pty.build_frame_locked(&mut term, generation, true);
                 Some(after)
             }
         };
-        if let Some((offset, at_bottom)) = changed
+        if changed.is_some()
             && let Some(mux) = pty.mux.upgrade()
         {
-            mux.emit_terminal_scroll(pty.event_surface_id, offset, at_bottom);
+            pty.frame_requests.flush_scroll(&mux, pty.event_surface_id);
         }
         Ok(())
     }
@@ -144,6 +151,9 @@ impl Surface {
 
 pub(super) fn broadcast_render_scroll_locked(pty: &PtySurface, position: (u64, bool)) {
     let (offset, at_bottom) = position;
+    // Both streams record the same transition under the terminal lock.
+    // Bus publication waits until no terminal or geometry lock is held.
+    pty.frame_requests.defer_scroll(offset, at_bottom);
     let mut render = pty.render.lock().unwrap();
     render.taps.retain(|tap| tap.send(RenderAttachFrame::ScrollChanged { offset, at_bottom }));
 }

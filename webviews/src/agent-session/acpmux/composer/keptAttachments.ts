@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { ComposerAttachment } from "../attachments";
+import { appendAttachments } from "./attachmentIntakeModel";
 import { holdWebSwap } from "../../../pages/shared/webSwap";
+import { holdSwapReveal } from "../../../pages/shared/swapHandoff";
 
 /// Where the host keeps each chat's unsent chips (AgentPaneDraftAttachments.swift), so reopening
 /// the chat, restoring it from the archive or relaunching after a crash brings them back with the
@@ -17,15 +19,37 @@ export type KeptAttachments = {
 export const KEPT_ATTACHMENTS_SETTLE_MS = 300;
 
 /// The chips a chat keeps: a shell run's chip stays with its page (its output fills when the prompt goes).
-/// A video's poster and frames stay too: the host reads them again when the chip comes back
-/// (composer/videoAttachments.ts), so a draft write never carries them.
+/// A video's poster, frames and transcript stay too: the host reads them again when the chip comes
+/// back (composer/videoAttachments.ts), so a draft write never carries them.
 export function keptChips(attachments: readonly ComposerAttachment[]): ComposerAttachment[] {
   return attachments.flatMap((chip) => {
     if (chip.shellRun) return [];
-    if (!chip.video) return [chip];
-    const { video: _video, ...kept } = chip;
+    if (!chip.video && !chip.transcript) return [chip];
+    const { video: _video, transcript: _transcript, ...kept } = chip;
     return [kept];
   });
+}
+
+/// Each chat's handoffs still going (keepElsewhere), so the next waits for them.
+const handoffs = new Map<string, Promise<void>>();
+
+/// Adds `chips` to chat `chat`'s kept chips: a file whose read ended after the composer left that
+/// chat (attachmentIntake.ts `elsewhere`). A batch's chips are ready at their own times, so one
+/// chat's handoffs go one after another: each reads what the last wrote, never over it.
+export function keepElsewhere(store: KeptAttachments, chat: string, chips: ComposerAttachment[]): Promise<void> {
+  const next = (handoffs.get(chat) ?? Promise.resolve())
+    .then(() => store.read(chat))
+    .catch(() => [])
+    .then((kept) => store.write(chat, appendAttachments(kept, chips)))
+    .then(
+      () => undefined,
+      () => undefined,
+    );
+  handoffs.set(chat, next);
+  void next.then(() => {
+    if (handoffs.get(chat) === next) handoffs.delete(chat);
+  });
+  return next;
 }
 
 type Pending = { sessionId: string; chips: ComposerAttachment[]; timer: ReturnType<typeof setTimeout> };
@@ -40,7 +64,7 @@ export function useKeptAttachments(
   setAttachments: (update: (current: ComposerAttachment[]) => ComposerAttachment[]) => void,
   store: KeptAttachments | undefined,
   carrying: () => boolean,
-): void {
+): boolean {
   const [readFor, setReadFor] = useState<string>();
   /// The chips' ids the host holds for the chat as last written, and which of them it has contents for.
   const written = useRef<{ sessionId?: string; ids: string; stored: Set<string> }>({ ids: "", stored: new Set() });
@@ -111,6 +135,8 @@ export function useKeptAttachments(
     // The last chat's chips reach the host before this chat's are read.
     flush();
     const keepHeld = carry.current();
+    // Not read until this read answers: a chat shown again reads its chips again.
+    setReadFor(undefined);
     let current = true;
     void store
       .read(sessionId)
@@ -196,6 +222,18 @@ export function useKeptAttachments(
     [],
   );
 
+  // GRACEFUL-SWAP: a swapped-in page stays under the host's still until the chat's kept chips are
+  // read back: the host's read can answer after the DOM went quiet, and a chip row arriving then
+  // pushed the composer up after the page showed (Leo 2026-11-22: "no shift, no anything").
+  useEffect(
+    () =>
+      holdSwapReveal(() => {
+        const { sessionId, readFor, store } = shown.current;
+        return sessionId && store && readFor !== sessionId ? "composer.chips-unread" : null;
+      }),
+    [],
+  );
+
   // A page closing or going away (its tab closed, the chat archived) with a write still resting
   // sends it now: the web page may be gone before React unmounts anything.
   useEffect(() => {
@@ -211,6 +249,14 @@ export function useKeptAttachments(
       flushNow.current();
     };
   }, []);
+  // Whether the chat's own chips were read: until then a read still out sets them over what the
+  // prompt holds (a stash restored meanwhile would lose its chips).
+  return !sessionId || !store || readFor === sessionId;
 }
 
-const signature = (chips: readonly ComposerAttachment[]) => chips.map((chip) => chip.id).join("\n");
+/// What a write would change: each chip's id; its source, which the host may say a moment after
+/// the chip appears (composer/attachmentSources.ts); and its paths, since a file's full-resolution
+/// original may finish uploading after the preview chip was already saved (SW-00). Only short
+/// metadata: image data and long pasted text still travel once, never on every render.
+const signature = (chips: readonly ComposerAttachment[]) =>
+  JSON.stringify(chips.map((chip) => [chip.id, chip.source ?? null, chip.path, chip.originalPath, chip.originalName]));

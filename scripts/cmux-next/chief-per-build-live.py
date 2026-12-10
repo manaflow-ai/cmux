@@ -70,7 +70,9 @@ BUNDLE_B = "com.cmuxterm.app.debug"
 B_KEY_HASH = "650e93e3"
 B_SOCKET = f"/tmp/cmux-debug--{B_KEY_HASH}.sock"
 B_SESSION = f"cmux-app--{B_KEY_HASH}"
-B_STATE = os.path.expanduser("~/Library/Application Support/cmux/builds/com.cmuxterm.app.debug")
+B_STATE = os.path.expanduser("~/Library/Application Support/cmux-next/builds/com.cmuxterm.app.debug")
+# The same key's folder of a build from before NEXT's own folder: B moves it to B_STATE at launch.
+B_STATE_OLD = os.path.expanduser("~/Library/Application Support/cmux/builds/com.cmuxterm.app.debug")
 NEXT_NIGHTLY = "com.cmuxterm.app.nightly.cmux-next"
 B_HOME = os.path.join(ROOT, NEXT_NIGHTLY)
 ACPMUX_ROOT = os.path.join(SCRATCH, "acpmux")
@@ -336,6 +338,8 @@ def copy_as_b(src):
     subprocess.run(["ditto", src, dst], check=True)
     plist = os.path.join(dst, "Contents/Info.plist")
     subprocess.run(["/usr/libexec/PlistBuddy", "-c", f"Set :CFBundleIdentifier {BUNDLE_B}", plist], check=True)
+    if subprocess.run(["/usr/libexec/PlistBuddy", "-c", f"Set :CrProductDirName {BUNDLE_B}/Chromium", plist], capture_output=True).returncode != 0:
+        subprocess.run(["/usr/libexec/PlistBuddy", "-c", f"Add :CrProductDirName string {BUNDLE_B}/Chromium", plist], check=True)
     for key in ("CMUX_TAG", "CMUX_BUNDLE_ID", "CMUX_SOCKET_PATH"):
         subprocess.run(["/usr/libexec/PlistBuddy", "-c", f"Delete :LSEnvironment:{key}", plist], capture_output=True)
     signed = subprocess.run(["codesign", "--force", "--deep", "--sign", "-", dst], capture_output=True, text=True)
@@ -414,7 +418,7 @@ try:
         failed = failed or 2
         raise SystemExit
     b_owned = True
-    b_state_new = not os.path.exists(B_STATE)
+    b_state_new = not os.path.lexists(B_STATE) and not os.path.lexists(B_STATE_OLD)
     b.launch({"CMUX_NEXT_CHIEF_ROOT": ROOT, "CMUX_NEXT_CHIEF_BUILD_ID": NEXT_NIGHTLY,
               "CMUX_NEXT_ACPMUX_ROOT": ACPMUX_ROOT})
     b_brain = wait(lambda: brain_pid(B_HOME), 180)

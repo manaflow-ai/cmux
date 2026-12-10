@@ -1,9 +1,9 @@
 // The drop overlay's state (Lawrence 2026-10-21: "make sure dropping files/photos has super beautiful
-// well designed responsive indicator too"). A drag with files over the agent pane lays a glass sheet
-// over the whole chat (composer/DropOverlay.tsx, dropOverlay.css): it says what the drag holds ("3
-// photos", "PDF"), lifts and brightens while the pointer is over the chat, says plainly when the
-// chat cannot take what is dragged, and on a drop flies into the composer, where the files become
-// chips. The state comes from the one document-level drop contract (attachments.ts
+// well designed responsive indicator too"; Leo 2026-10-23: "i think we could do claude + themed
+// ring?"). A drag with files over the agent pane rings the composer's box in the accent
+// (composer/DropOverlay.tsx, dropOverlay.css): faint over the pane, full over the chat, the danger
+// color with its reason when the chat cannot take what is dragged; on a drop it fades as the files
+// become chips. The state comes from the one document-level drop contract (attachments.ts
 // installFileDropLifecycle), so the overlay and the intake never disagree about a drag.
 import { dragHasFiles } from "../attachments";
 
@@ -22,8 +22,7 @@ export type DragSummary = {
 
 /// The overlay's phase. `armed`: a file drag is over the pane but not over the chat itself (the
 /// header, the session list); `over`: over the chat, where a drop attaches; `refused`: over the
-/// chat with nothing it can take; `landing`: the drop happened and the sheet flies into the
-/// composer, then hides.
+/// chat with nothing it can take; `landing`: the drop happened and the ring fades, then hides.
 export type DropPhase = "hidden" | "armed" | "over" | "refused" | "landing";
 
 export type DropOverlayState = { phase: "hidden" } | { phase: Exclude<DropPhase, "hidden">; summary: DragSummary };
@@ -37,7 +36,8 @@ type TransferLike = { types: readonly string[] | DOMStringList; items?: ArrayLik
 /// which the overlay leaves to the field under the pointer).
 export function summarizeDrag(transfer: TransferLike | null, allowImages: boolean): DragSummary | undefined {
   if (!dragHasFiles(transfer as DataTransfer | null)) return undefined;
-  const items = transfer?.items ? Array.from(transfer.items).filter((item) => item.kind === "file") : [];
+  const list = transfer?.items;
+  const items = list ? Array.from(list).filter((item) => item.kind === "file") : [];
   const types = items.map((item) => item.type.toLowerCase());
   const known = types.length > 0 && types.every(Boolean);
   const kind: DragKind =
@@ -70,31 +70,103 @@ export function sameDropState(a: DropOverlayState, b: DropOverlayState): boolean
 /// Whether a point is over `zone`'s box (the chat column), in client coordinates.
 export function pointInside(zone: Element | null | undefined, x: number, y: number): boolean {
   if (!zone) return true;
-  const box = zone.getBoundingClientRect();
+  return insideBox(zone.getBoundingClientRect(), x, y);
+}
+
+function insideBox(box: DOMRect, x: number, y: number): boolean {
   if (box.width === 0 && box.height === 0) return true;
   return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
 }
 
+/// Whether `box` (the composer's box a drop lands in) is one the person can see and drop on: in the
+/// page, under no `inert`, and drawn (no `display: none`, no `visibility: hidden` on it or above it).
+/// A drag highlights only the box that will take the drop: New Tab keeps the chat view built and
+/// parked under it (`visibility: hidden`, `inert`; App.tsx `parked`), and that parked composer's
+/// intake hears the same document drag, so without this its ring drew over the empty, unseen chat
+/// area beside New Tab's own box (cmux#66531). No box: nothing here takes a drop.
+export function shownForDrop(box: Element | null | undefined): boolean {
+  if (!box?.isConnected) return false;
+  if (box.closest("[inert]")) return false;
+  const check = (box as Element & { checkVisibility?(options?: { visibilityProperty?: boolean }): boolean })
+    .checkVisibility;
+  if (typeof check === "function") return check.call(box, { visibilityProperty: true });
+  const view = box.ownerDocument.defaultView;
+  if (!view) return true;
+  for (let node: Element | null = box; node; node = node.parentElement) {
+    const style = view.getComputedStyle(node);
+    if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse") return false;
+  }
+  return true;
+}
+
 /// The overlay's step for one drag event (the drop contract's `onActiveChange`): the next state,
-/// and, for a refused drag, the event's `dropEffect` set to `none` so the pointer shows no drop and
-/// the drop never fires. `zone` is the chat column; a point outside it arms the overlay only.
+/// and the event's `dropEffect`: `copy` for a drag the chat takes, so the pointer carries the system's
+/// copy + (Leo 2026-10-23: "claude has blue ring and the apple +"), `none` for a refused one, so the
+/// pointer shows no drop and the drop never fires. `zone` is the chat column; a point outside it arms the overlay only.
 export function stepDropOverlay(
   current: DropOverlayState,
   active: boolean,
   event: DragEvent | undefined,
   allowImages: boolean,
   zone: Element | null | undefined,
+  memo?: DragMemo,
 ): DropOverlayState {
-  if (!active) return current.phase === "landing" ? current : HIDDEN_DROP;
-  const summary = summarizeDrag(event?.dataTransfer ?? null, allowImages);
+  if (!active) {
+    memo?.clear();
+    return current.phase === "landing" ? current : HIDDEN_DROP;
+  }
+  const summary = memo
+    ? memo.summary(event?.dataTransfer ?? null, allowImages)
+    : summarizeDrag(event?.dataTransfer ?? null, allowImages);
   // A dragenter's point is where the drag came in; a dragover's is the pointer.
-  const inside = event ? pointInside(zone, event.clientX, event.clientY) : true;
+  const inside = event
+    ? memo
+      ? memo.inside(zone, event.clientX, event.clientY)
+      : pointInside(zone, event.clientX, event.clientY)
+    : true;
   const next = dragOverlayState(summary, inside);
-  if (next.phase === "refused" && event?.dataTransfer) event.dataTransfer.dropEffect = "none";
+  if (event?.dataTransfer) event.dataTransfer.dropEffect = next.phase === "refused" ? "none" : "copy";
   return sameDropState(current, next) ? current : next;
 }
 
-/// The state after a drop: the sheet flies into the composer, carrying what the drag showed.
+/// What one drag's `dragover`s share (Leo 2026-11-29: "i wonder if similar things happen with drag and
+/// drop attachments. i feel like they do."). A drag fires a `dragover` about 20 times a second, and
+/// every composer on the page (a chat parked under New Tab too) hears each one: before, each one read
+/// the drag's items again, the chat column's box (`getBoundingClientRect`, a forced layout when the
+/// page is dirty) and whether the composer's box is shown (`checkVisibility`, a style pass). None of
+/// those change while the pointer moves, so each is read once per drag and per composer; `clear` (the
+/// drag left, dropped or ended) forgets them, so the next drag reads them fresh.
+export class DragMemo {
+  private summarized: { allowImages: boolean; value: DragSummary | undefined } | undefined;
+  private zoneBox: { zone: Element; box: DOMRect } | undefined;
+  private shownBox: { box: Element | null | undefined; shown: boolean } | undefined;
+
+  summary(transfer: TransferLike | null, allowImages: boolean): DragSummary | undefined {
+    if (this.summarized?.allowImages !== allowImages) {
+      this.summarized = { allowImages, value: summarizeDrag(transfer, allowImages) };
+    }
+    return this.summarized.value;
+  }
+
+  inside(zone: Element | null | undefined, x: number, y: number): boolean {
+    if (!zone) return true;
+    if (this.zoneBox?.zone !== zone) this.zoneBox = { zone, box: zone.getBoundingClientRect() };
+    return insideBox(this.zoneBox.box, x, y);
+  }
+
+  shown(box: Element | null | undefined): boolean {
+    if (!this.shownBox || this.shownBox.box !== box) this.shownBox = { box, shown: shownForDrop(box) };
+    return this.shownBox.shown;
+  }
+
+  clear(): void {
+    this.summarized = undefined;
+    this.zoneBox = undefined;
+    this.shownBox = undefined;
+  }
+}
+
+/// The state after a drop: the ring fades as the files land, carrying what the drag showed.
 export function landDropOverlay(current: DropOverlayState, files: readonly File[]): DropOverlayState {
   const summary =
     current.phase === "hidden"
@@ -112,4 +184,24 @@ function summarizeFiles(files: readonly File[]): DragSummary {
         ? "pdfs"
         : "files";
   return { count: files.length, kind, refused: false };
+}
+
+/// How long a landing may wait for its fade's animationend before it ends anyway: the fade's
+/// `animation-duration` and a margin. A fade that never ends (cancelled, or held by a webview too
+/// busy or hidden to run it) would hold the ring up until the next drag (Leo, 2026-11-29: "due to
+/// lag this composer light bar thing with attachments or whatever got super broken it's just
+/// staying now"). `null`: no animation runs, so the landing ends now.
+export function landingDeadlineMs(animationName: string, animationDuration: string): number | null {
+  if (!animationName || animationName === "none") return null;
+  const longest = Math.max(0, ...animationDuration.split(",").map(durationMs));
+  return Math.min(LANDING_DEADLINE_CAP_MS, longest + LANDING_DEADLINE_MARGIN_MS);
+}
+const LANDING_DEADLINE_MARGIN_MS = 250;
+const LANDING_DEADLINE_CAP_MS = 2000;
+
+function durationMs(value: string): number {
+  const text = value.trim();
+  const amount = Number.parseFloat(text);
+  if (!Number.isFinite(amount)) return 0;
+  return text.endsWith("ms") ? amount : amount * 1000;
 }

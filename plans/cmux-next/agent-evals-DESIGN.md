@@ -45,7 +45,7 @@ in a cmux terminal to open, run, read or organize something, does the agent
   unknown; the adapter table takes it in one entry when someone names it.
 - An agent without a working login is reported `no_login` and skipped. The
   runner never starts a login flow. Claude Code and Codex use the existing
-  subrouter route; no new cost or account.
+  account gateway route; no new cost or account.
 
 ## Isolation (never the user's live workspaces)
 
@@ -219,7 +219,7 @@ it ships.
   (`blacksmith-4vcpu-ubuntu-2404`; no manaflow-ai job selects a
   GitHub-hosted runner), on every push to feat-cmux-next touching
   `Native/OptChat/**` or the cmux-chief / cmux-conversation crates.
-  Deterministic cases gate. Model cases reach the team subrouter through
+  Deterministic cases gate. Model cases reach the team account gateway through
   the tailnet (`tag:ci` may reach port 31415), gate at an 80% pass rate
   (`vars.CHIEF_EVAL_MIN_PASS`), and are skipped with a warning when
   `chief_eval preflight` finds the route down. The table goes to the job
@@ -243,6 +243,7 @@ it ships.
 | replies | a672 | reply ledger: a tapback answers, stop/sleep refused over an unanswered message |
 | tone | a25575 | plain answers: no filler intro or offer of help, no apology string to a frustrated person, results not narrated steps |
 | delegation | a25575 | build and test work goes to a subagent, one per independent ask; the Chief does not run it itself |
+| teleport | a963 | "teleport to the cloud / to a mini / come back" in chat: the Chief dry-runs and moves itself, asks the person nothing |
 
 ### Tracked numbers (summary.json)
 
@@ -254,7 +255,7 @@ lines in the view a turn read).
 ### Baseline and first fixes (2026-10-26)
 
 claude-opus-5-5 at medium effort, judge claude-sonnet-5, sr2 gateway, run on
-the cmux-lawrence mini (the subrouter answered 502 that day).
+the cmux-lawrence mini (the account gateway answered 502 that day).
 
 | run | cases x repeats | pass | wall | turn p50 / p90 | tokens/turn | cache hit | retry turns |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -292,5 +293,5 @@ on the tailnet: the only GitHub OIDC trust credential for `tag:ci`
 skips its model cases with a warning. It needs a federated credential for
 `repo:manaflow-ai/cmux:ref:refs/heads/feat-cmux-next` (tag `tag:ci`, scope
 `auth_keys`) set as `vars.TS_CHIEF_EVALS_OIDC_CLIENT_ID`/`_AUDIENCE`. The
-subrouter itself answered 502 during this work (the sr2 gateway worked).
+account gateway itself answered 502 during this work (the sr2 gateway worked).
 Until then the model cases run on a mini: `evals/run.sh` on cmux-lawrence.

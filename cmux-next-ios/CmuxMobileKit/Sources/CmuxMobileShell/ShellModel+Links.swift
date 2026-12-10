@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxMobileAgentChat
+import CmuxMobileChief
 import CmuxMobileDesign
 import CmuxMobileModel
 import OSLog
@@ -22,8 +23,12 @@ extension NotificationTarget {
             workspaces.first { $0.resourceID == resourceID }
         }
         func tab(where matches: (WorkspaceTab) -> Bool) -> (Workspace, WorkspaceTab)? {
-            for workspace in workspaces {
-                if let tab = workspace.tabs.first(where: matches) { return (workspace, tab) }
+            // The workspaces whose tabs are in memory first (the ones used last, where a link
+            // most often points); only a link to none of them reads the others' tabs from disk.
+            for inMemory in [true, false] {
+                for workspace in workspaces where workspace.contentsInMemory == inMemory {
+                    if let tab = workspace.tabs.first(where: matches) { return (workspace, tab) }
+                }
             }
             return nil
         }
@@ -47,11 +52,23 @@ extension NotificationTarget {
                 ?? tab { $0.linkIDs?.harnessSession == session && knownHarness($0.harness) == nil }
             return running.map { .workspace(id: $0.0.id, tabID: $0.1.id) }
         case .group(_, let id):
+            // A cloud group: no Cloud on the iPhone for now (CloudGate), so it names nothing here.
+            guard CloudGate.enabled else { return nil }
             guard let id else { return .workspaces }
             return workspace(id).map { .workspace(id: $0.id, tabID: nil) }
-        case .conversation:
-            return .chief
+        case .conversation(let conversationID, _):
+            // The same destination as a Chief notification, which already
+            // knows how to open a named Cloud or Mac Home conversation.
+            return .chief(conversationID: conversationID)
         }
+    }
+
+    /// Home links carry only the conversation id. Resolve it against the
+    /// currently loaded Cloud Chief, Mac Chief and Mac Home list; an absent
+    /// conversation is never silently replaced with a different Chief.
+    static func knowsHomeConversation(_ id: String, macChief: String?, cloudChief: String?,
+                                      homeChief: String?, homeRows: Set<String>) -> Bool {
+        id == macChief || id == cloudChief || id == homeChief || homeRows.contains(id)
     }
 
     /// The harness a reported agent names, or nil for one we do not know
@@ -65,7 +82,7 @@ extension NotificationTarget {
     /// Said when a link names nothing the phone lists (its Mac is offline, the
     /// tab closed, or it is on another account's Mac).
     static func linkNotFoundToast() -> CmuxMobileToast {
-        CmuxMobileToast(symbol: "link", text: String(localized: "Couldn't find that link on your Macs."))
+        CmuxMobileToast(symbol: ToastSymbol.warning, text: String(localized: "Couldn't find that link on your Macs."))
     }
 }
 
@@ -78,6 +95,22 @@ extension ShellModel {
         cancelRestore()
         let target = NotificationTarget.resolve(link, workspaces: store.activeWorkspaces) { [live] session in
             live?.destination(sessionID: session, workspaceID: nil, tabID: nil)
+        }
+        if case .conversation(let conversationID, _) = link.target {
+            let sources = ChiefSources.shared
+            let feed = MacHomeFeed.shared
+            let known = NotificationTarget.knowsHomeConversation(
+                conversationID, macChief: sources.mac.conversationID, cloudChief: sources.cloud.conversationID,
+                homeChief: feed.macChiefID, homeRows: Set(feed.rows?.map(\.id) ?? []))
+            if !known {
+                // The Mac Home list and Cloud Chief may still be loading on a
+                // cold launch. Wait for the route's bounded budget, then say
+                // which link failed instead of opening an unrelated Chief.
+                if !NotificationRouter.shared.isExpired() { return false }
+                toast = NotificationTarget.linkNotFoundToast()
+                theme.haptics.error()
+                return true
+            }
         }
         guard let target else {
             if !NotificationRouter.shared.isExpired(), macsStillLoading { return false }
@@ -95,7 +128,7 @@ extension ShellModel {
     /// way), or the live link is not attached yet. An idle Mac nothing dials is
     /// not waited for.
     private var macsStillLoading: Bool {
-        guard !mockMode else { return false }
+        guard !mockMode, !reviewDemo else { return false }
         if live == nil, auth.isSignedIn { return true }
         return (store.activeTeam?.macs ?? []).contains { mac in
             switch store.macDataPhase(mac.id) {

@@ -5,11 +5,12 @@
 //! and block the agent until the command exits, so this helper never waits
 //! for the journal commit in the provider's process: it reads the payload,
 //! hands the request to a detached child, and exits once the child has
-//! written the request to the server socket. Waiting for that write, and not
-//! for the receipt, keeps two properties: events reach the server in
-//! provider order, and a server that stops accepting requests applies
-//! backpressure to the provider instead of spawning an unbounded number of
-//! retrying children. The child waits for the receipt and retries.
+//! written the request to the server socket or queued it behind the agent's
+//! earlier events. The child puts the event in the agent's queue on disk;
+//! one child per agent sends that queue in order over one connection and
+//! waits for each receipt (`journal_append`), so events reach the server in
+//! provider order, a busy server never costs an event, and a busy server
+//! never faces more than one retrying child per agent.
 
 use std::env;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -27,11 +28,9 @@ const MAX_NATIVE_PAYLOAD_BYTES: u64 = 1024 * 1024;
 const MAX_REQUEST_ID_BYTES: usize = 128;
 const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
-const SOCKET_TIMEOUT: Duration = Duration::from_secs(4);
-/// Bound on the provider-facing wait for the child's "request written"
-/// signal. The child itself gives up at `SOCKET_TIMEOUT` and closes the pipe,
-/// so this only fires if the child is stuck; the margin keeps the child's own
-/// deadline authoritative.
+/// Bound on the provider-facing wait for the child's "request written or
+/// queued" signal: a liveness bound, so a slow server never holds the agent's
+/// tool call longer. The child keeps the event queued and sends it anyway.
 const HANDOFF_WAIT: Duration = Duration::from_secs(5);
 /// codex kills SessionEnd hooks at 3s (its hard cap). The provider-facing
 /// process must report an unconfirmed handoff before that instead of being
@@ -56,7 +55,22 @@ fn main() -> ExitCode {
 /// Runs the helper with `arguments` (argv without the program name).
 /// `exe_prefix` is the argv that re-enters this mode through `current_exe`:
 /// empty for the standalone helper, `["__agent-hook"]` inside cmux-tui.
+#[allow(
+    clippy::indexing_slicing,
+    reason = "positions come from the value's own length or search, so they are in range"
+)]
 pub(crate) fn run_cli(arguments: Vec<String>, exe_prefix: &[&str]) -> ExitCode {
+    if let [mode] = arguments.as_slice()
+        && let Some(source) = mode.strip_prefix("--plugin-stream=")
+    {
+        return match plugin_stream::serve(source) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("cmux-tui-hook: {error:#}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if arguments.len() == 1 && arguments[0] == DETACHED_MODE_ARG {
         return match detached_child_from_stdin() {
             Ok(()) => ExitCode::SUCCESS,
@@ -113,39 +127,117 @@ fn run_reading(
     exe_prefix: &[&str],
     payload: impl FnOnce() -> anyhow::Result<Value>,
 ) -> anyhow::Result<()> {
-    let inbox = inbox::Delivery::for_event(&args.source, &args.native_event);
+    // Before anything that can wait: the agent has its answer inside the
+    // timeout it was installed with, whatever runs long below.
+    answer_deadline::arm(
+        cmux_tui_hooks::installed_hook_wait(&args.source, &args.native_event),
+        answers_with_an_object(&args.source, &args.native_event),
+    );
+    let native = payload()?;
+    let session = native.get("session_id").and_then(Value::as_str).map(str::to_owned);
+    let session = session.as_deref();
+    // A Claude that another Claude of this terminal started (plugin_copy.rs)
+    // still waits for the repository below; it only reports nothing.
+    let nested = plugin_copy::claimed_elsewhere(&args.source, session, |name| env::var_os(name));
+    // Every session start and end goes in the ledger, inside cmux or not
+    // (docs/program-resume.md), before anything that may stand down. The
+    // terminal it names, and the OSC 7577 report to it, only when that
+    // terminal is this session's own: not a nested agent's, nor one a shared
+    // Codex app-server inherited from the shell that started it.
+    let own_terminal =
+        !nested && !inherited_route_is_untrusted(&args.source, |name| env::var_os(name));
+    session_ledger::record_hook_event(&args.source, &args.native_event, &native, own_terminal);
+    if !nested
+        && plugin_copy::stands_down(&args.source, &args.native_event, session, |name| {
+            env::var_os(name)
+        })
+    {
+        inbox::print_nothing(inbox::Delivery::for_event(&args.source, &args.native_event));
+        return Ok(());
+    }
+    #[cfg(unix)]
+    let barrier =
+        args.native_event == "PreToolUse" && matches!(args.source.as_str(), "claude" | "codex");
+    #[cfg(unix)]
+    if barrier {
+        answer_deadline::hold_barrier(
+            &cmux_git::native_hook::denial("it did not finish inside the hook's timeout")
+                .to_string(),
+        );
+    }
+    #[cfg(unix)]
+    if let Err(error) = cmux_git::native_hook::wait(
+        &args.source,
+        &args.native_event,
+        &native,
+        cmux_git::native_hook::WAIT,
+    ) {
+        // Output a provider decision, not a journal failure that the shell
+        // wrapper may discard. No ready lease survives this pre-tool hook.
+        let denial = cmux_git::native_hook::denial(&error.to_string());
+        answer_deadline::answer(|| println!("{denial}"));
+        return Ok(());
+    }
+    #[cfg(unix)]
+    answer_deadline::barrier_cleared();
+    if nested {
+        inbox::print_nothing(inbox::Delivery::for_event(&args.source, &args.native_event));
+        return Ok(());
+    }
+    plugin_copy::claim_terminal(&args.source, &args.native_event, session, |name| {
+        env::var_os(name)
+    });
+    let result = run_after_ready(&args, exe_prefix, native);
+    if result.is_err()
+        && args.native_event == "PreToolUse"
+        && matches!(args.source.as_str(), "claude" | "codex")
+    {
+        // Repository readiness is the only blocking part of this hook. Once
+        // it passed, journal delivery is telemetry and must not deny a tool.
+        answer_deadline::answer(|| println!("{{}}"));
+        return Ok(());
+    }
+    result
+}
+
+/// Whether the agent reads one JSON object from this hook (its command
+/// prints `{}` itself only when the helper fails): the events that deliver
+/// messages, the session context, and the pre-tool gate. The rest print
+/// nothing; their command echoes the object.
+fn answers_with_an_object(source: &str, native_event: &str) -> bool {
+    inbox::Delivery::for_event(source, native_event).is_some()
+        || session_context::applies(source, native_event, |name| env::var_os(name))
+        || (native_event == "PreToolUse" && matches!(source, "claude" | "codex"))
+}
+
+fn run_after_ready(args: &Args, exe_prefix: &[&str], native: Value) -> anyhow::Result<()> {
+    let inbox = inbox::Delivery::for_event(&args.source, &args.native_event).or_else(|| {
+        session_context::applies(&args.source, &args.native_event, |name| env::var_os(name))
+            .then_some(inbox::Delivery::SessionContext)
+    });
     if shadowed_by_grok(&args.source, env::var_os("GROK_HOOK_EVENT").as_deref()) {
-        drain_native_payload()?;
         inbox::print_nothing(inbox);
         return Ok(());
     }
     if inherited_route_is_untrusted(&args.source, |name| env::var_os(name)) {
-        drain_native_payload()?;
         inbox::print_nothing(inbox);
         return Ok(());
     }
     let (socket, terminal) = match session_route(&args.source) {
         Some(route) => route,
         None => {
-            drain_native_payload()?;
             inbox::print_nothing(inbox);
             return Ok(());
         }
     };
-    let native = payload()?;
     let start_source = native.get("source").and_then(Value::as_str).unwrap_or("").to_owned();
-    // Read before the journal event redacts it; it travels beside the event, never inside it.
-    let live = cmux_tui_core::agent_hook_live_fields(&args.source, &args.native_event, &native);
-    let mut ingress = cmux_tui_core::agent_hook_journal_ingress(
-        &args.source,
-        &args.native_event,
-        terminal.as_deref(),
-        native,
-    )?;
-    cmux_tui_core::stamp_agent_hook_observed_now(&mut ingress);
-    let event = serde_json::to_value(ingress)?;
-    let (request_id, encoded) = encode_request(event, live)?;
-    let handoff = handoff_wait(&args.source, &args.native_event);
+    let delivery = plugin_stream::one_shot_identity(&args.source);
+    let (request_id, encoded) =
+        encode_native(&args.source, &args.native_event, terminal.as_deref(), native, delivery)?;
+    // The handoff takes no more than the time left: past it the agent has
+    // its answer, and the child delivers the event anyway.
+    let handoff = handoff_wait(&args.source, &args.native_event)
+        .min(answer_deadline::within(HANDOFF_WAIT).saturating_duration_since(Instant::now()));
     match detach::append_detached(&socket, &request_id, &encoded, handoff, exe_prefix)? {
         Handoff::Sent => {}
         Handoff::ChildExited => bail!("hook child gave up before writing the journal request"),
@@ -159,6 +251,9 @@ fn run_reading(
     match inbox {
         Some(inbox::Delivery::SessionBanner) => {
             inbox::session_banner(terminal.as_deref(), &start_source);
+        }
+        Some(inbox::Delivery::SessionContext) => {
+            session_context::print(&socket, terminal.as_deref());
         }
         Some(inbox) => inbox::deliver(inbox, &socket, terminal.as_deref()),
         None => {}
@@ -186,13 +281,56 @@ fn inherited_route_is_untrusted(
         && cmux_tui_core::platform::descends_from_codex_app_server_daemon()
 }
 
+/// The hook's answer inside the agent's timeout for it.
+#[path = "cmux-tui-hook/answer_deadline.rs"]
+mod answer_deadline;
+
+/// One agent's queue of hook events on disk.
+#[path = "cmux-tui-hook/hook_spool.rs"]
+mod hook_spool;
+
+/// Hands back `server` (the daemon's, now serving `socket`) after starting a
+/// thread that sends the agent hook events a stop or crash left queued for
+/// the session: the new owner picks them up (R2), instead of waiting for
+/// some agent's next hook.
+#[allow(
+    dead_code,
+    reason = "only the daemon (cmux-tui main) calls it; the standalone helper builds this file too"
+)]
+pub(crate) fn resume<Server>(server: Server, socket: &Path) -> Server {
+    let socket = socket.to_path_buf();
+    let _ = std::thread::Builder::new()
+        .name("hook-queues".into())
+        .spawn(move || journal_append::send_session_queues(&socket));
+    server
+}
+/// One journal append over the session socket, with its retries.
+#[path = "cmux-tui-hook/journal_append.rs"]
+mod journal_append;
+use journal_append::{
+    AppendAttemptError, append_with_receipt, connect_before, read_before, remaining_before,
+    write_before,
+};
+
 /// Agent messages handed over as the hook's output.
 #[path = "cmux-tui-hook/inbox.rs"]
 mod inbox;
 
+/// The Claude Code plugin's copy of the hooks, beside an installed copy.
+#[path = "cmux-tui-hook/plugin_copy.rs"]
+mod plugin_copy;
+
+/// The agent session ledger: every session start and end, in cmux or not.
+#[path = "cmux-tui-hook/session_ledger.rs"]
+pub(crate) mod session_ledger;
+
 /// cmux's line under Claude Code's startup banner: how the session compacts.
 #[path = "cmux-tui-hook/session_banner.rs"]
 mod session_banner;
+
+/// Where the agent runs, for the model at session start.
+#[path = "cmux-tui-hook/session_context.rs"]
+pub(crate) mod session_context;
 
 /// The session socket and terminal that receive this event: the terminal's
 /// own `CMUX_TUI_*` values; for an agent that clears its hooks' environment
@@ -238,8 +376,8 @@ mod ancestor_route;
 enum Handoff {
     /// The child wrote the full request to the server socket.
     Sent,
-    /// The child exited without writing the request (no listener, or it gave
-    /// up at `SOCKET_TIMEOUT`).
+    /// The child exited without writing or queueing the request (no
+    /// listener).
     ChildExited,
     /// The bound elapsed first; the child is still trying on its own.
     TimedOut,
@@ -258,8 +396,17 @@ impl DetachedChildGuard {
         Self(Some(child))
     }
 
-    fn child_mut(&mut self) -> &mut std::process::Child {
-        self.0.as_mut().expect("detached child guard is occupied")
+    fn child_mut(&mut self) -> Option<&mut std::process::Child> {
+        self.0.as_mut()
+    }
+
+    /// The child's exit status, if it has exited. An emptied guard (only `release` empties it, and it
+    /// consumes the guard) reads as a status-query error, which the caller settles without waiting.
+    fn try_wait(&mut self) -> io::Result<Option<std::process::ExitStatus>> {
+        match self.0.as_mut() {
+            Some(child) => child.try_wait(),
+            None => Err(io::Error::other("detached child guard is empty")),
+        }
     }
 
     /// Release the process handle without waiting. The detached child owns
@@ -285,11 +432,11 @@ impl Drop for DetachedChildGuard {
 /// returns. A child that already exited is reaped and its stdout reader is
 /// joined. A child that is still running must continue waiting for its receipt,
 /// so its process handle and reader are explicitly released instead of being
-/// handed to a thread that would die with this one-shot process. The child has
-/// its own `SOCKET_TIMEOUT` deadline; the OS owns its eventual orphaned
-/// lifetime after this process exits.
+/// handed to a thread that would die with this one-shot process. The child
+/// ends when the agent's queue is empty or the session is gone; the OS owns
+/// its eventual orphaned lifetime after this process exits.
 fn settle_detached_child(mut child: DetachedChildGuard, reader: std::thread::JoinHandle<()>) {
-    let status = child.child_mut().try_wait();
+    let status = child.try_wait();
     match status {
         Ok(Some(_)) => {
             child.release();
@@ -316,7 +463,9 @@ fn settle_detached_child(mut child: DetachedChildGuard, reader: std::thread::Joi
 }
 
 fn handoff_wait(source: &str, native_event: &str) -> Duration {
-    if source == "codex" && native_event == "SessionEnd" {
+    // Codex SessionStart also reads the session context after the handoff
+    // (session_context.rs, 1.5 s), all inside the 5 s hook timeout.
+    if source == "codex" && matches!(native_event, "SessionEnd" | "SessionStart") {
         CODEX_SESSION_END_HANDOFF_WAIT
     } else {
         HANDOFF_WAIT
@@ -354,8 +503,8 @@ fn detached_child_from_stdin() -> anyhow::Result<()> {
 fn read_detached_request_id(reader: &mut impl BufRead) -> anyhow::Result<String> {
     // Allow an optional carriage return before the required newline. The
     // delimiter itself is not part of the request id byte limit.
-    let line_limit =
-        MAX_REQUEST_ID_BYTES.checked_add(2).expect("detached request id limit fits usize");
+    const LINE_LIMIT: usize = MAX_REQUEST_ID_BYTES + 2;
+    let line_limit = LINE_LIMIT;
     let mut line = String::new();
     let bytes_read =
         reader.take(line_limit as u64).read_line(&mut line).context("read detached request id")?;
@@ -379,10 +528,6 @@ fn read_detached_request_id(reader: &mut impl BufRead) -> anyhow::Result<String>
 
 fn shadowed_by_grok(source: &str, grok_hook_event: Option<&std::ffi::OsStr>) -> bool {
     matches!(source, "claude" | "cursor") && grok_hook_event.is_some_and(|value| !value.is_empty())
-}
-
-fn drain_native_payload() -> io::Result<()> {
-    io::copy(&mut io::stdin().take(MAX_NATIVE_PAYLOAD_BYTES + 1), &mut io::sink()).map(|_| ())
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> anyhow::Result<Args> {
@@ -415,6 +560,32 @@ fn read_native_payload(reader: impl Read) -> anyhow::Result<Value> {
     Ok(json!({"encoding":"base64","data":BASE64.encode(bytes)}))
 }
 
+#[path = "cmux-tui-hook/plugin_stream.rs"]
+mod plugin_stream;
+
+fn encode_native(
+    source: &str,
+    native_event: &str,
+    terminal: Option<&str>,
+    native: Value,
+    delivery: Option<(u64, String)>,
+) -> anyhow::Result<(String, Vec<u8>)> {
+    let live = cmux_tui_core::agent_hook_live_fields(source, native_event, &native);
+    let mut ingress =
+        cmux_tui_core::agent_hook_journal_ingress(source, native_event, terminal, native)?;
+    if let Some((time, key)) = delivery {
+        cmux_tui_core::stamp_agent_hook_observed_at(&mut ingress, time);
+        encode_identified_request(
+            serde_json::to_value(ingress)?,
+            live,
+            (format!("request_{key}"), format!("mutation_{key}")),
+        )
+    } else {
+        cmux_tui_core::stamp_agent_hook_observed_now(&mut ingress);
+        encode_request(serde_json::to_value(ingress)?, live)
+    }
+}
+
 /// `live` holds a turn-start hook's prompt for the hover card and a finished turn's last
 /// message for its banner (`agent_hook_live_fields`): the daemon keeps them in memory only
 /// (`session.journal.append` `live_prompt`, `live_reply`), never in the journal.
@@ -422,7 +593,14 @@ fn encode_request(
     event: Value,
     live: serde_json::Map<String, Value>,
 ) -> anyhow::Result<(String, Vec<u8>)> {
-    let (request_id, idempotency_key) = random_identifiers()?;
+    encode_identified_request(event, live, random_identifiers()?)
+}
+
+fn encode_identified_request(
+    event: Value,
+    live: serde_json::Map<String, Value>,
+    (request_id, idempotency_key): (String, String),
+) -> anyhow::Result<(String, Vec<u8>)> {
     let mut params = json!({"machine":"current","session":"current","event":event});
     if let Some(object) = params.as_object_mut() {
         object.extend(live);
@@ -443,269 +621,6 @@ fn encode_request(
     Ok((request_id, encoded))
 }
 
-/// Sends the request and waits for the journal receipt, retrying until
-/// `SOCKET_TIMEOUT`. `on_sent` runs each time the full request has been
-/// written to the server, so the parent can stop waiting for ordering.
-fn append_with_receipt(
-    socket: &Path,
-    request_id: &str,
-    encoded: &[u8],
-    on_sent: &dyn Fn(),
-) -> anyhow::Result<()> {
-    // A daemon from before `live_prompt` refuses unknown parameters: the event goes once more
-    // without the prompt, so a version skew never loses a turn start (the prompt is optional).
-    let mut current = std::borrow::Cow::Borrowed(encoded);
-    retry_until(SOCKET_TIMEOUT, |deadline| {
-        match append_once(socket, &current, request_id, deadline, on_sent) {
-            Err(AppendAttemptError::Fatal(error))
-                if error.to_string().contains("unknown parameters") =>
-            {
-                match without_live_prompt(&current) {
-                    Some(stripped) => {
-                        current = std::borrow::Cow::Owned(stripped);
-                        Err(AppendAttemptError::Retryable(error))
-                    }
-                    None => Err(AppendAttemptError::Fatal(error)),
-                }
-            }
-            other => other,
-        }
-    })
-}
-
-/// `encoded` (one request line) without its memory-only fields (`live_prompt`, `live_reply`,
-/// `live_question`); nil when it has none.
-fn without_live_prompt(encoded: &[u8]) -> Option<Vec<u8>> {
-    let mut request: Value = serde_json::from_slice(encoded).ok()?;
-    let params = request.get_mut("params")?.as_object_mut()?;
-    let removed = ["live_prompt", "live_reply", "live_question"]
-        .into_iter()
-        .filter(|field| params.remove(*field).is_some())
-        .count();
-    if removed == 0 {
-        return None;
-    }
-    let mut line = serde_json::to_vec(&request).ok()?;
-    line.push(b'\n');
-    Some(line)
-}
-
-#[derive(Debug)]
-enum AppendAttemptError {
-    Retryable(anyhow::Error),
-    Fatal(anyhow::Error),
-}
-
-fn retry_until<T>(
-    timeout: Duration,
-    mut attempt: impl FnMut(Instant) -> Result<T, AppendAttemptError>,
-) -> anyhow::Result<T> {
-    let deadline = Instant::now() + timeout;
-    let mut last_error = None;
-    loop {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            let error = last_error.unwrap_or_else(|| anyhow!("journal append timed out"));
-            return Err(error).context(format!(
-                "journal append was not acknowledged within {} ms",
-                timeout.as_millis()
-            ));
-        }
-        match attempt(deadline) {
-            Ok(value) => return Ok(value),
-            Err(AppendAttemptError::Fatal(error)) => return Err(error),
-            Err(AppendAttemptError::Retryable(error)) => {
-                last_error = Some(error);
-                // Admission reopens as short-lived clients finish. Yielding lets
-                // the server make progress without adding a timer to hook paths.
-                std::thread::yield_now();
-            }
-        }
-    }
-}
-
-fn append_once(
-    socket: &Path,
-    encoded: &[u8],
-    request_id: &str,
-    deadline: Instant,
-    on_sent: &dyn Fn(),
-) -> Result<(), AppendAttemptError> {
-    let mut stream = connect_before(socket, deadline)?;
-    // Bound the receipt read now, while the peer is surely still connected:
-    // once a server has answered and closed, macOS refuses SO_RCVTIMEO with
-    // EINVAL although the answer is still readable.
-    stream
-        .set_read_timeout(Some(remaining_before(deadline)?))
-        .map_err(|error| AppendAttemptError::Retryable(error.into()))?;
-    write_before(&mut *stream, encoded, deadline)?;
-    on_sent();
-    let response = read_before(stream, deadline)?;
-    let response: Value = serde_json::from_slice(&response)
-        .map_err(|error| AppendAttemptError::Fatal(error.into()))?;
-    if response.get("protocol").and_then(Value::as_str) != Some("cmux.protocol/2")
-        || response.get("type").and_then(Value::as_str) != Some("response")
-    {
-        return Err(AppendAttemptError::Fatal(anyhow!(
-            "journal append returned an invalid response envelope"
-        )));
-    }
-    if response.get("id").and_then(Value::as_str) != Some(request_id) {
-        return Err(AppendAttemptError::Fatal(anyhow!(
-            "journal append returned a mismatched request id"
-        )));
-    }
-    if response.get("ok").and_then(Value::as_bool) != Some(true) {
-        let error = response
-            .get("error")
-            .and_then(|error| error.get("message"))
-            .and_then(Value::as_str)
-            .unwrap_or("journal append failed");
-        let error = anyhow!(error.to_owned());
-        return Err(
-            if response
-                .get("error")
-                .and_then(|error| error.get("retryable"))
-                .and_then(Value::as_bool)
-                == Some(true)
-            {
-                AppendAttemptError::Retryable(error)
-            } else {
-                AppendAttemptError::Fatal(error)
-            },
-        );
-    }
-    Ok(())
-}
-
-fn remaining_before(deadline: Instant) -> Result<Duration, AppendAttemptError> {
-    let remaining = deadline.saturating_duration_since(Instant::now());
-    if remaining.is_zero() {
-        Err(AppendAttemptError::Retryable(anyhow!("journal append deadline expired")))
-    } else {
-        Ok(remaining)
-    }
-}
-
-fn connect_before(
-    socket: &Path,
-    deadline: Instant,
-) -> Result<Box<dyn transport::Stream>, AppendAttemptError> {
-    let remaining = remaining_before(deadline)?;
-    let socket = socket.to_path_buf();
-    let display = socket.display().to_string();
-    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-    let connector = std::thread::Builder::new()
-        .name("journal-hook-connect".into())
-        .spawn(move || {
-            let _ = sender.send(transport::connect(&socket));
-        })
-        .map_err(|error| AppendAttemptError::Retryable(error.into()))?;
-    let result = match receiver.recv_timeout(remaining) {
-        Ok(result) => {
-            let _ = connector.join();
-            result
-        }
-        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-            let _ = connector.join();
-            return Err(AppendAttemptError::Retryable(anyhow!(
-                "journal socket connector stopped without a result"
-            )));
-        }
-        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-            // This helper is a short-lived process. Dropping the join handle is
-            // safe here because retry_until immediately reaches the same final
-            // deadline and main exits, which terminates the blocked connector.
-            drop(connector);
-            return Err(AppendAttemptError::Retryable(anyhow!("connect to {display} timed out")));
-        }
-    };
-    result.map_err(|error| {
-        let transient = matches!(
-            error.kind(),
-            io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
-        );
-        let error = anyhow!(error).context(format!("connect to {display}"));
-        if transient {
-            AppendAttemptError::Retryable(error)
-        } else {
-            // No listener means this terminal is no longer attached to a live
-            // cmux-tui. Retrying a stale path only delays synchronous providers.
-            AppendAttemptError::Fatal(error)
-        }
-    })
-}
-
-fn write_before(
-    stream: &mut dyn transport::Stream,
-    encoded: &[u8],
-    deadline: Instant,
-) -> Result<(), AppendAttemptError> {
-    let mut offset = 0;
-    while offset < encoded.len() {
-        stream
-            .set_write_timeout(Some(remaining_before(deadline)?))
-            .map_err(|error| AppendAttemptError::Retryable(error.into()))?;
-        match stream.write(&encoded[offset..]) {
-            Ok(0) => {
-                return Err(AppendAttemptError::Retryable(
-                    io::Error::from(io::ErrorKind::WriteZero).into(),
-                ));
-            }
-            Ok(written) => offset += written,
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            Err(error) => return Err(AppendAttemptError::Retryable(error.into())),
-        }
-    }
-    loop {
-        // The request is fully written. A fast server may already have
-        // answered and closed, which makes macOS refuse the option; the
-        // timeout set for the writes still bounds the flush.
-        let _ = stream.set_write_timeout(Some(remaining_before(deadline)?));
-        match stream.flush() {
-            Ok(()) => return Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-            Err(error) => return Err(AppendAttemptError::Retryable(error.into())),
-        }
-    }
-}
-
-fn read_before(
-    stream: Box<dyn transport::Stream>,
-    deadline: Instant,
-) -> Result<Vec<u8>, AppendAttemptError> {
-    let mut reader = BufReader::new(stream);
-    let mut response = Vec::new();
-    loop {
-        // Shrink the bound toward the deadline. A refusal means the server
-        // already closed (macOS EINVAL), so the read cannot block; the
-        // timeout set before the request was written still applies.
-        let _ = reader.get_ref().set_read_timeout(Some(remaining_before(deadline)?));
-        let available =
-            reader.fill_buf().map_err(|error| AppendAttemptError::Retryable(error.into()))?;
-        if available.is_empty() {
-            return Err(AppendAttemptError::Retryable(anyhow!(
-                "journal append closed without a complete response"
-            )));
-        }
-        let consumed = available
-            .iter()
-            .position(|byte| *byte == b'\n')
-            .map_or(available.len(), |newline| newline + 1);
-        if response.len().saturating_add(consumed) > MAX_RESPONSE_BYTES {
-            return Err(AppendAttemptError::Fatal(anyhow!(
-                "journal append response exceeds 16 MiB"
-            )));
-        }
-        let complete = available[consumed - 1] == b'\n';
-        response.extend_from_slice(&available[..consumed]);
-        reader.consume(consumed);
-        if complete {
-            return Ok(response);
-        }
-    }
-}
-
 #[cfg(any())]
 mod detach {
     use std::io;
@@ -720,8 +635,8 @@ mod detach {
     /// child has written the request (normally milliseconds) or has given up
     /// on delivering it. Ordering and backpressure both follow from that: the
     /// next provider hook cannot start until this request is in the server's
-    /// socket buffer, and a server that stops accepting stalls the provider
-    /// for at most the child's `SOCKET_TIMEOUT` instead of fanning out.
+    /// socket buffer or queued behind the agent's earlier events, and a server
+    /// that stops accepting stalls the provider for at most `handoff_wait`.
     pub(super) fn append_detached(
         socket: &Path,
         request_id: &str,
@@ -871,15 +786,19 @@ mod detach {
         }
         let mut child =
             super::DetachedChildGuard::new(command.spawn().context("spawn detached hook child")?);
-        let mut stdin =
-            child.child_mut().stdin.take().context("detached hook child has no stdin")?;
+        let mut stdin = child
+            .child_mut()
+            .and_then(|child| child.stdin.take())
+            .context("detached hook child has no stdin")?;
         stdin.write_all(request_id.as_bytes())?;
         stdin.write_all(b"\n")?;
         stdin.write_all(encoded)?;
         stdin.flush()?;
         drop(stdin);
-        let mut stdout =
-            child.child_mut().stdout.take().context("detached hook child has no stdout")?;
+        let mut stdout = child
+            .child_mut()
+            .and_then(|child| child.stdout.take())
+            .context("detached hook child has no stdout")?;
         let (sender, receiver) = mpsc::channel();
         let reader = std::thread::spawn(move || {
             let mut byte = [0_u8; 1];
@@ -935,10 +854,14 @@ mod detach {
         configure_detached_command(&mut command);
         let mut child =
             super::DetachedChildGuard::new(command.spawn().context("spawn detached hook child")?);
-        let mut stdin =
-            child.child_mut().stdin.take().context("detached hook child has no stdin")?;
-        let mut stdout =
-            child.child_mut().stdout.take().context("detached hook child has no stdout")?;
+        let mut stdin = child
+            .child_mut()
+            .and_then(|child| child.stdin.take())
+            .context("detached hook child has no stdin")?;
+        let mut stdout = child
+            .child_mut()
+            .and_then(|child| child.stdout.take())
+            .context("detached hook child has no stdout")?;
         stdin.write_all(request_id.as_bytes())?;
         stdin.write_all(b"\n")?;
         stdin.write_all(encoded)?;
@@ -979,212 +902,13 @@ fn random_identifiers() -> anyhow::Result<(String, String)> {
     let mut suffix = String::with_capacity(32);
     const HEX: &[u8; 16] = b"0123456789abcdef";
     for byte in bytes {
-        suffix.push(char::from(HEX[usize::from(byte >> 4)]));
-        suffix.push(char::from(HEX[usize::from(byte & 0x0f)]));
+        for nibble in [byte >> 4, byte & 0x0f] {
+            suffix.extend(HEX.get(usize::from(nibble)).map(|digit| char::from(*digit)));
+        }
     }
     Ok((format!("request_{suffix}"), format!("mutation_{suffix}")))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A server may answer and close before the hook child reads. macOS then
-    /// refuses `setsockopt(SO_RCVTIMEO)` with EINVAL although the receipt is
-    /// still readable; treating that as a failed attempt re-sent the event,
-    /// so the journal received it twice and out of order.
-    #[cfg(unix)]
-    #[test]
-    fn codex_hook_receipt_from_a_server_that_already_closed_is_still_read() {
-        let (client, mut server) = std::os::unix::net::UnixStream::pair().unwrap();
-        server.write_all(b"{\"type\":\"response\"}\n").unwrap();
-        drop(server);
-        let deadline = Instant::now() + Duration::from_secs(2);
-        match read_before(Box::new(client), deadline) {
-            Ok(response) => assert_eq!(response, b"{\"type\":\"response\"}\n"),
-            Err(AppendAttemptError::Retryable(error) | AppendAttemptError::Fatal(error)) => {
-                panic!("the written receipt was not read: {error:#}")
-            }
-        }
-    }
-
-    fn cmux_environ(pid: u32) -> Option<std::collections::HashMap<String, String>> {
-        let environment = |terminal: &str| {
-            Some(
-                [("CMUX_TUI_SOCKET", "/run/cmux.sock"), ("CMUX_TUI_TERMINAL_ID", terminal)]
-                    .map(|(key, value)| (key.to_owned(), value.to_owned()))
-                    .into(),
-            )
-        };
-        match pid {
-            10 => environment("term_other_window"),
-            11 => environment("term_shows_pane"),
-            12 => environment("term_recent"),
-            // A plain SSH client: no cmux-tui terminal.
-            13 => Some([("SSH_TTY".to_owned(), "/dev/pts/3".to_owned())].into()),
-            _ => None,
-        }
-    }
-
-    #[test]
-    fn tmux_route_prefers_the_client_showing_the_pane() {
-        let clients = "10\t500\t$1\t\t@2\n11\t100\t$1\t\t@1\n12\t900\t$7\t\t@9\n";
-        let route = tmux_route::select("$1\t\t@1\n", clients, cmux_environ).unwrap();
-        assert_eq!(route.terminal, "term_shows_pane");
-        assert_eq!(route.socket, PathBuf::from("/run/cmux.sock"));
-    }
-
-    #[test]
-    fn tmux_route_falls_back_to_the_most_recent_client_of_the_session_group() {
-        // Client 13 shows the pane but is a plain SSH client; 12 attaches a
-        // grouped session and is newer than 10.
-        let clients = "13\t999\t$1\tgrp\t@1\n10\t500\t$1\tgrp\t@2\n12\t900\t$7\tgrp\t@9\n";
-        let route = tmux_route::select("$1\tgrp\t@1", clients, cmux_environ).unwrap();
-        assert_eq!(route.terminal, "term_recent");
-    }
-
-    #[test]
-    fn tmux_route_ignores_other_sessions_and_non_cmux_clients() {
-        let clients = "12\t900\t$7\t\t@9\n13\t999\t$1\t\t@1\n";
-        assert_eq!(tmux_route::select("$1\t\t@1", clients, cmux_environ), None);
-        assert_eq!(tmux_route::select("", clients, cmux_environ), None);
-        assert_eq!(tmux_route::select("$1\t\t@1", "garbage\n1\t0\t$1\t\t@1\n", cmux_environ), None);
-    }
-
-    /// claude `SessionStart` carries cmux's startup line as `systemMessage`
-    /// (shown to the person, never added to the model's context); with no
-    /// line it is the empty object the installed command expects.
-    #[test]
-    fn claude_session_start_writes_the_startup_line_as_a_system_message() {
-        let delivery = inbox::Delivery::for_event("claude", "SessionStart")
-            .expect("claude SessionStart writes cmux's startup line");
-        assert_eq!(delivery.output(None), json!({}));
-        assert_eq!(delivery.output(Some("line")), json!({"systemMessage": "line"}));
-        assert_eq!(inbox::Delivery::for_event("codex", "SessionStart"), None);
-    }
-
-    #[test]
-    fn codex_session_end_handoff_stays_below_the_codex_hook_cap() {
-        assert!(handoff_wait("codex", "SessionEnd") < Duration::from_secs(3));
-        assert!(handoff_wait("codex", "Stop") > SOCKET_TIMEOUT);
-        assert!(handoff_wait("claude", "SessionEnd") > SOCKET_TIMEOUT);
-    }
-
-    #[test]
-    fn parses_short_positional_source_and_event() {
-        assert_eq!(
-            parse_args(["codex", "Stop"].map(str::to_owned)).unwrap(),
-            Args { source: "codex".into(), native_event: "Stop".into() }
-        );
-    }
-
-    #[test]
-    fn grok_compatibility_events_are_deduplicated_inside_the_helper() {
-        use std::ffi::OsStr;
-
-        assert!(shadowed_by_grok("claude", Some(OsStr::new("Stop"))));
-        assert!(shadowed_by_grok("cursor", Some(OsStr::new("stop"))));
-        assert!(!shadowed_by_grok("codex", Some(OsStr::new("Stop"))));
-        assert!(!shadowed_by_grok("claude", None));
-    }
-
-    #[test]
-    fn invalid_utf8_is_retained_as_base64() {
-        let native = read_native_payload(&[0xff, 0x00][..]).unwrap();
-        assert_eq!(native, json!({"encoding":"base64","data":"/wA="}));
-    }
-
-    #[test]
-    fn bounded_detached_request_id_preserves_uuid_and_payload() {
-        use std::io::Cursor;
-
-        let request_id = "550e8400-e29b-41d4-a716-446655440000";
-        let mut reader =
-            BufReader::new(Cursor::new(format!("{request_id}\n{{\"event\":\"Stop\"}}")));
-        assert_eq!(read_detached_request_id(&mut reader).unwrap(), request_id);
-
-        let mut payload = Vec::new();
-        reader.read_to_end(&mut payload).unwrap();
-        assert_eq!(payload, br#"{"event":"Stop"}"#);
-    }
-
-    #[test]
-    fn bounded_detached_request_id_accepts_maximum_length_with_crlf() {
-        use std::io::Cursor;
-
-        let request_id = "x".repeat(MAX_REQUEST_ID_BYTES);
-        let mut input = request_id.as_bytes().to_vec();
-        input.extend_from_slice(b"\r\n{}");
-        let mut reader = BufReader::new(Cursor::new(input));
-        assert_eq!(read_detached_request_id(&mut reader).unwrap(), request_id);
-
-        let mut payload = Vec::new();
-        reader.read_to_end(&mut payload).unwrap();
-        assert_eq!(payload, b"{}");
-    }
-
-    #[test]
-    fn bounded_detached_request_id_rejects_an_unterminated_line() {
-        use std::io::Cursor;
-
-        let mut reader = BufReader::new(Cursor::new(b"550e8400-e29b-41d4-a716-446655440000"));
-        let error = read_detached_request_id(&mut reader).unwrap_err();
-        assert_eq!(error.to_string(), "detached request id is missing newline delimiter");
-    }
-
-    #[test]
-    fn bounded_detached_request_id_rejects_an_oversized_line() {
-        use std::io::Cursor;
-
-        let mut input = vec![b'x'; MAX_REQUEST_ID_BYTES + 1];
-        input.push(b'\n');
-        let mut reader = BufReader::new(Cursor::new(input));
-        let error = read_detached_request_id(&mut reader).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            format!("detached request id exceeds {MAX_REQUEST_ID_BYTES} bytes")
-        );
-    }
-
-    #[test]
-    fn retries_transient_admission_loss_within_one_bounded_receipt_window() {
-        let mut attempts = 0;
-        retry_until(Duration::from_millis(100), |_| {
-            attempts += 1;
-            if attempts < 3 {
-                Err(AppendAttemptError::Retryable(anyhow!("connection dropped")))
-            } else {
-                Ok(())
-            }
-        })
-        .unwrap();
-        assert_eq!(attempts, 3);
-    }
-
-    #[test]
-    fn does_not_retry_a_durable_rejection() {
-        let mut attempts = 0;
-        let error = retry_until(Duration::from_millis(100), |_| {
-            attempts += 1;
-            Err::<(), _>(AppendAttemptError::Fatal(anyhow!("invalid event")))
-        })
-        .unwrap_err();
-        assert_eq!(attempts, 1);
-        assert_eq!(error.to_string(), "invalid event");
-    }
-
-    #[test]
-    fn missing_session_socket_is_immediately_inactive() {
-        let root = tempfile::tempdir().unwrap();
-        let socket = root.path().join("missing.sock");
-        let result = append_once(
-            &socket,
-            b"{}\n",
-            "request_missing_socket",
-            Instant::now() + Duration::from_millis(100),
-            &|| {},
-        );
-
-        assert!(matches!(result, Err(AppendAttemptError::Fatal(_))));
-    }
-}
+#[path = "cmux-tui-hook/tests.rs"]
+mod tests;

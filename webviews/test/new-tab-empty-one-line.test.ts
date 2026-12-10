@@ -79,14 +79,22 @@ await requireBrowserLane("new-tab-empty-one-line.test.ts", async () => {
       const sizes = await page.evaluate(() => {
         const box = document.querySelector<HTMLElement>(".nt-box")!;
         const row = document.querySelector<HTMLElement>(".nt-input")!;
-        const field = document.querySelector<HTMLTextAreaElement>(".nt-field")!;
-        const style = getComputedStyle(field);
+        // MarkdownField keeps the New Tab insets on its `.nt-field` wrapper and the line height on
+        // its editable (`.acpmux-md`), as the textarea carried both; its value is read through the
+        // field's handle.
+        const field = document.querySelector(".nt-field") as HTMLElement & {
+          acpmuxMarkdownField?: { value(): string };
+        };
+        const inset = getComputedStyle(field);
+        const text = getComputedStyle(field.querySelector<HTMLElement>(".acpmux-md")!);
         return {
-          value: field.value,
+          value: field.acpmuxMarkdownField?.value(),
           split: document.querySelector(".nt-foot") !== null,
           box: box.getBoundingClientRect().height,
           row: row.getBoundingClientRect().height,
-          oneLine: parseFloat(style.lineHeight) + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom),
+          oneLine: parseFloat(text.lineHeight) + parseFloat(inset.paddingTop) + parseFloat(inset.paddingBottom),
+          // The card's bar under the field: the grid's second row (screen.css, --uc-bar-h).
+          bar: parseFloat(getComputedStyle(row).gridTemplateRows.split(" ")[1] ?? "0"),
           send: !!row.querySelector(".nt-send"),
         };
       });
@@ -95,16 +103,24 @@ await requireBrowserLane("new-tab-empty-one-line.test.ts", async () => {
         `new-tab-empty-one-line ${engine}: box ${sizes.box}px, row ${sizes.row}px, one line ${sizes.oneLine}px`,
       );
       expect(sizes.value).toBe("");
-      // The fixture is the split this checks: its chips are in the quiet row under the box.
+      // The fixture is the split this checks: its chips are in the card's bar.
       expect(sizes.split).toBe(true);
-      // Send ends the field's row, and the box is that one row.
+      // The card is the field's one line and the bar under it, which holds Send.
       expect(sizes.send).toBe(true);
+      expect(sizes.bar).toBeGreaterThan(0);
       expect(Math.abs(sizes.box - sizes.row)).toBeLessThanOrEqual(1);
-      expect(Math.abs(sizes.row - sizes.oneLine)).toBeLessThanOrEqual(1);
+      expect(Math.abs(sizes.row - sizes.oneLine - sizes.bar)).toBeLessThanOrEqual(1);
     });
 
     for (const surface of [
-      { name: "the New Tab field", entry: "agent-pane.new-tab", variant: "minimal-default", field: ".nt-field" },
+      // The New Tab field is MarkdownField: its editable, as the chat composer's (the wrapper's text
+      // also holds the placeholder).
+      {
+        name: "the New Tab field",
+        entry: "agent-pane.new-tab",
+        variant: "minimal-default",
+        field: ".nt-field .acpmux-md",
+      },
       { name: "the chat composer", entry: "agent-pane.composer", variant: "idle", field: ".acpmux-md" },
     ]) {
       test(`${engine}: a burst of Backspace in ${surface.name} deletes every key`, async () => {

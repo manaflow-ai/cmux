@@ -20,11 +20,24 @@ pane), `page_ms` (the first frame after the page's first contentful paint or loa
 main-thread spans (cef.create_window, cef.tab_add, ...) and the frame intervals with the display's
 refresh period. The summary gives p50/p95/max per case and the refresh rate: judge in frames.
 
+Three arms of the new Chromium tab (`--arms`, default all; bench_arms.py), each reported with p50/p95/p99/max of
+visible_ms, page_ms and key_ms:
+
+  warm   the light cold_pane runs: Cmd-Shift-L in a fresh pane after `settle()` (until the spare
+         Chromium window is live)
+  quick  two quick presses, per round in a fresh terminal workspace: Cmd-Shift-L (debug.key, not timed), then at
+         once the timed Cmd-Shift-L, with no wait for the spare window to refill
+  cold   cold, no wait: the launch's first Cmd-Shift-L right after the socket answers (no first-workspace wait,
+         no warm-up wait), and per round the timed Cmd-Shift-L right after `debug.cef drop_spare` closed the spare
+
+The bench's HEADLINE is the WORST arm (a missed run first, else the highest p95, then the highest max), printed as
+`HEADLINE cef-tab visible_ms = <arm> arm ...`; the warm arm alone never stands for the bench.
+
 `--sessions light,stress`: after the light rounds, builds STRESS (scripts/cmux-next/perf-stress-session.py:
 60 workspaces, the measured one 14 panes x 6 tabs, 10 others with Chromium pages, 10 printing
 terminals) and runs the cases that need no split in the measured workspace's focused pane.
 
-Not a CI gate (Lawrence 2026-10-23): run it yourself on a fleet GUI host, before and after a change:
+Not a CI gate (Lawrence 2026-10-23, since lifted): run it yourself on a fleet GUI host, before and after a change:
   nx-remote --needs gui --app-from-fleet cmux --tag T --ref SHA -- \\
     python3 scripts/cmux-next/cef-tab-bench.py --tag "$NX_APP_TAG" --app "$NX_APP" --out "$NX_ARTIFACTS" --sessions light,stress
 or, building the app in the step:
@@ -33,7 +46,13 @@ or, building the app in the step:
 Local, on a built app (never on a laptop in use):
   cef-tab-bench.py --tag T --app "<...>/cmux DEV T.app" [--rounds 6] [--sessions light,stress] [--json F]
 """
-import argparse, glob, json, os, signal, socket, subprocess, sys, tempfile, time
+import argparse, glob, json, os, signal, subprocess, sys, tempfile, time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # bench_arms, also under `python3 -I`
+from bench_debug_rpc import debug_rpc  # noqa: E402
+import bench_arms  # noqa: E402
+from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+from state_wait import wait_stable, wait_until  # noqa: E402
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", required=True)
@@ -43,7 +62,17 @@ parser.add_argument("--cases", default="cold_pane,warm_pane,second_pane,third_pa
 parser.add_argument("--sessions", default="light", help="light, stress, or both (comma list, in that order)")
 parser.add_argument("--profile", type=int, default=0, help="after the light rounds: N profiled new tabs per engine under a Time Profiler (main-thread top frames)")
 parser.add_argument("--spare-cost", action="store_true", help="after the light rounds: the spare Chromium window's resident memory")
+parser.add_argument("--arms", default="warm,quick,cold",
+                    help="the arms to time (bench_arms.py): warm (the cold_pane runs), quick (a press right after a "
+                         "press), cold (the launch's first press, and a press right after the spare was dropped)")
 parser.add_argument("--budget-ms", type=float, default=10.0, help="visible p95 target (reported, not enforced)")
+parser.add_argument("--tunable", action="append", default=[], metavar="KEY=JSON",
+                    help="a Debug Settings value for this run (repeatable), e.g. browserPage.sparePage=true: the arms of an A/B")
+parser.add_argument("--inactive", action="store_true",
+                    help="type with the app inactive and no key window, as the fleet launches it (no person can type so)")
+parser.add_argument("--type", default="qwz",
+                    help="characters typed at once after each blank Cmd-Shift-L, through the real key path: focus_ms (the omnibar edits, as "
+                         "first responder), typed_ms (it shows them) and typed_text (a key lost or typed twice); empty: none")
 parser.add_argument("--out", default="/tmp")
 parser.add_argument("--json")
 opts = parser.parse_args()
@@ -62,27 +91,15 @@ CLI_ENV = {"HOME": os.environ["HOME"], "PATH": "/usr/bin:/bin", "TMPDIR": os.env
            "CMUX_SOCKET_PATH": SOCKET, "CMUX_QUIET": "1", "CMUX_TAG": TAG,
            "CMUX_BUNDLE_ID": f"com.cmuxterm.app.debug.{TAG}", "CMUX_BUNDLED_CLI_PATH": CLI}
 CASES = [c for c in opts.cases.split(",") if c]
+ARMS = [a for a in opts.arms.split(",") if a]
+if set(ARMS) - set(bench_arms.ARMS):
+    parser.error(f"--arms: one of {', '.join(bench_arms.ARMS)}")
 LAUNCHED = []
 app = None
 
 
 def rpc(method, params=None, timeout=30):
-    try:
-        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        conn.settimeout(timeout)
-        conn.connect(SOCKET)
-        conn.sendall((json.dumps({"id": 1, "method": method, "params": params or {}}) + "\n").encode())
-        buf = b""
-        while not buf.endswith(b"\n"):
-            chunk = conn.recv(1 << 20)
-            if not chunk:
-                break
-            buf += chunk
-        conn.close()
-        reply = json.loads(buf)
-        return reply.get("result") if reply.get("ok") else {"error": reply.get("error")}
-    except (OSError, ValueError) as error:
-        return {"error": str(error)}
+    return debug_rpc(SOCKET, method, params, timeout)
 
 
 def action(name, args=None, timeout=60, focus=True):
@@ -143,8 +160,28 @@ def terminal_workspace(name):
     if isinstance(reply, dict) and reply.get("error"):
         print("newTab:", json.dumps(reply)[:300], flush=True)
     ok = wait(lambda: (focused() or {}).get("kind") == "terminal", 30)
-    time.sleep(0.8)  # test harness: shell prompt
+    shell_prompt("the new workspace's shell prompt")
     return ok
+
+
+def shell_prompt(what):
+    """Until the focused terminal shows text (the shell's prompt) and it holds still. Best effort: a pane that shows a
+    New Tab page has no text to read, and a timeout is logged."""
+    if (focused() or {}).get("kind") != "terminal":
+        return
+    read = lambda: ((rpc("surface.read_text") or {}).get("text") or "").rstrip()
+    if wait_until(read, what, timeout=10, interval=0.05, raise_on_timeout=False) is None:
+        print(f"no text in the terminal: {what}", flush=True)
+        return
+    wait_stable(read, what, timeout=10, interval=0.1, reads=3, raise_on_timeout=False)
+
+
+def web_pages():
+    """Chromium web pages the app holds (not its own cmux-page:// views); None in a build without debug.cef_pages."""
+    pages = (rpc("debug.cef_pages") or {}).get("pages")
+    if not isinstance(pages, list):
+        return None
+    return sum(1 for p in pages if not str(p.get("origin", "")).startswith("cmux-page://"))
 
 
 def split(window):
@@ -152,12 +189,42 @@ def split(window):
     before = {p.get("pane") for p in panes()}
     key("d", ["command"], window)
     ok = wait(lambda: (focused() or {}).get("pane") not in before and len(panes()) > len(before), 15)
-    time.sleep(0.6)  # test harness: shell prompt in the new pane
+    shell_prompt("the shell prompt in the new pane")
     return ok
 
 
 def settle():
-    time.sleep(1.2)  # test harness: the page loads and Chromium goes idle before the next input
+    """Before the next input: the spare Chromium window is live again (the next press finds it ready). Best effort:
+    a build or tunable with no spare never says live, which is logged."""
+    state = lambda: (rpc("debug.cef") or {}).get("spare_window")
+    if wait_until(lambda: state() == "live", "a live spare Chromium window", timeout=15, interval=0.05,
+                  raise_on_timeout=False) is None:
+        print(f"settle: spare_window={state()!r}, not live after 15 s", flush=True)
+
+
+def create(params, case, session, rnd, arm=None):
+    """One timed `bench_create` (the key goes through the real key path in the app), annotated and printed."""
+    if opts.type and not params.get("url") and not params.get("type"):
+        params = {**params, "type": opts.type}
+    if params.get("type") and not opts.inactive:
+        # A person types into an active app with a key window: an inactive app (the fleet launch) drops the replayed keys
+        # of its first cold Chromium tab (round 0, a1227 probes A/B), which no person can hit.
+        rpc("debug.window.focus", {"window": window_key(), "activate": True})
+    result = rpc("debug.new_tab", params, timeout=30) or {}
+    result.update(result.get("omnibar") or {})  # focus_ms, typed_ms, typed_text, focused_at_end
+    result.update({"case": case, "session": session, "round": rnd})
+    if arm:
+        result["arm"] = arm
+    result["visible_frame"] = frame_of(result, "visible_ms")
+    result["page_frame"] = frame_of(result, "page_ms")
+    spans = [s for s in result.get("spans") or [] if s.get("name", "").startswith("cef.") or s.get("ms", 0) >= 2]
+    print(f"{session} r{rnd} {case}: engine={result.get('engine')} key={result.get('key_ms')} "
+          f"visible={result.get('visible_ms')} (frame {result['visible_frame']}) chrome={result.get('chrome_ms')} focus={result.get('focus_ms')} typed={result.get('typed_ms')} "
+          f"text={result.get('typed_text')!r} focused_end={result.get('focused_at_end')} page={result.get('page_ms')} "
+          f"spare_after={result.get('spare_window')} webkit_spare={result.get('webkit_spare')}/{result.get('webkit_spare_taken')} confirmed={result.get('confirmed_ms')} "
+          f"refresh={(result.get('frames') or {}).get('refresh_ms')} "
+          f"spans={[(s['name'], round(s['at'], 1), round(s['ms'], 1)) for s in spans][:12]} err={result.get('error')}", flush=True)
+    return result
 
 
 def bench_case(case, window, session, rnd):
@@ -171,18 +238,75 @@ def bench_case(case, window, session, rnd):
         params.update({"run": "openBrowser.webkit"})
     elif case == "webkit_url":
         params.update({"run": "openBrowser.webkit", "url": "file://" + PAGE})
-    result = rpc("debug.new_tab", params, timeout=30) or {}
-    result.update({"case": case, "session": session, "round": rnd})
-    result["visible_frame"] = frame_of(result, "visible_ms")
-    result["page_frame"] = frame_of(result, "page_ms")
-    spans = [s for s in result.get("spans") or [] if s.get("name", "").startswith("cef.") or s.get("ms", 0) >= 2]
-    print(f"{session} r{rnd} {case}: engine={result.get('engine')} key={result.get('key_ms')} "
-          f"visible={result.get('visible_ms')} (frame {result['visible_frame']}) chrome={result.get('chrome_ms')} page={result.get('page_ms')} "
-          f"spare_after={result.get('spare_window')} confirmed={result.get('confirmed_ms')} "
-          f"refresh={(result.get('frames') or {}).get('refresh_ms')} "
-          f"spans={[(s['name'], round(s['at'], 1), round(s['ms'], 1)) for s in spans][:12]} err={result.get('error')}", flush=True)
+    result = create(params, case, session, rnd)
     settle()
     return result
+
+
+NEW_BROWSER = {"action": "bench_create", "command": "new_browser"}
+
+
+def arm_quick(window, rnd):
+    """Two quick presses in a fresh terminal workspace: the first Cmd-Shift-L (debug.key, not timed) takes the ready
+    spare, the timed one follows at once, before the spare window can refill."""
+    if not terminal_workspace(f"cef-tab-quick-{rnd}"):
+        return {"case": "arm_quick", "session": "light", "round": rnd, "arm": "quick", "error": "no focused terminal"}
+    settle()
+    key("l", ["command", "shift"], window)
+    result = create(NEW_BROWSER, "arm_quick", "light", rnd, arm="quick")
+    close_workspace()
+    return result
+
+
+def arm_cold_dropped(rnd):
+    """In a fresh terminal workspace, the spare Chromium window closed (`debug.cef drop_spare`), then at once the timed
+    Cmd-Shift-L: the spare was consumed and nothing waited for its refill."""
+    if not terminal_workspace(f"cef-tab-cold-{rnd}"):
+        return {"case": "arm_cold", "session": "light", "round": rnd, "arm": "cold", "error": "no focused terminal"}
+    settle()
+    rpc("debug.cef", {"drop_spare": True})
+    result = create(NEW_BROWSER, "arm_cold", "light", rnd, arm="cold")
+    close_workspace()
+    return result
+
+
+def arm_cold_launch(window):
+    """The launch's first Cmd-Shift-L: as soon as a terminal is focused after the socket answered, with no
+    first-workspace wait, no shell prompt wait and no warm-up wait. Cmd-W closes the new tab (the launch's
+    workspace stays, so the window keeps a workspace)."""
+    if (focused() or {}).get("kind") != "terminal":
+        action("newTab", {"name": "cef-tab-cold-launch"}, focus=True)
+        if not wait(lambda: (focused() or {}).get("kind") == "terminal", 30, step=0.02):
+            return {"case": "arm_cold_launch", "session": "light", "round": -1, "arm": "cold", "error": "no focused terminal"}
+    result = create(NEW_BROWSER, "arm_cold_launch", "light", -1, arm="cold")
+    result["launch"] = True
+    if result.get("visible_ms") is not None:
+        key("w", ["command"], window)
+    return result
+
+
+def close_workspace():
+    before_panes = {p.get("pane") for p in panes()}
+    before_pages = web_pages()
+    action("closeWorkspace", {"confirm": True})
+    # The workspace's panes leave the window, then its Chromium pages close (their count drops and holds).
+    wait_until(lambda: not before_panes & {p.get("pane") for p in panes()}, "the closed workspace's panes to go",
+               timeout=15, raise_on_timeout=False)
+    if before_pages:
+        wait_until(lambda: (web_pages() or 0) < before_pages, "the closed workspace's pages to close", timeout=15,
+                   raise_on_timeout=False)
+    wait_stable(web_pages, "the page count after the close", timeout=10, interval=0.1, reads=3, raise_on_timeout=False)
+
+
+def arm_samples(rows, metric):
+    """{arm: samples} of `metric`: warm is the light cold_pane runs, quick and cold the arm runs."""
+    out = {}
+    if "warm" in ARMS:
+        out["warm"] = [r.get(metric) for r in rows if r.get("session") == "light" and r.get("case") == "cold_pane"]
+    for arm in ("quick", "cold"):
+        if arm in ARMS:
+            out[arm] = [r.get(metric) for r in rows if r.get("arm") == arm]
+    return out
 
 
 def bench_session(session, window):
@@ -192,8 +316,12 @@ def bench_session(session, window):
             sys.exit("no focused terminal: " + json.dumps(panes())[:800])
         for case in CASES:
             rows.append(bench_case(case, window, session, rnd))
-        action("closeWorkspace", {"confirm": True})
-        time.sleep(0.8)  # test harness: the workspace's pages close
+        close_workspace()
+        if session == "light" and "quick" in ARMS:
+            rows.append(arm_quick(window, rnd))
+        if session == "light" and "cold" in ARMS:
+            rows.append(arm_cold_dropped(rnd))
+            settle()  # the next round's warm press finds the spare the cold press asked for
     return rows
 
 
@@ -254,10 +382,16 @@ def spare_cost():
     live = wait(lambda: (rpc("debug.cef") or {}).get("spare_window") == "live", 60, step=0.5)
     if not live:
         return {"spare": (rpc("debug.cef") or {}).get("spare_window"), "note": "no live spare"}
-    time.sleep(3)  # test harness: the spare's renderer settles
+    # The spare's renderer settles: the process count and resident memory (5 MB steps) hold for 2 s.
+    steady = lambda: (lambda mb, count: (count, round(mb / 5)))(*app_rss_mb())
+    wait_stable(steady, "the app's memory with the spare up", timeout=30, interval=0.5, reads=5, raise_on_timeout=False)
     with_spare = app_rss_mb()
     rpc("debug.cef", {"drop_spare": True})
-    time.sleep(5)  # test harness: the spare's renderer exits
+    # The spare's renderer exits: one process fewer, then memory holds again.
+    if wait_until(lambda: app_rss_mb()[1] < with_spare[1], "the spare's renderer to exit", timeout=20,
+                  interval=0.2, raise_on_timeout=False) is None:
+        print("SPARE-COST: no process left after drop_spare", flush=True)
+    wait_stable(steady, "the app's memory without the spare", timeout=30, interval=0.5, reads=5, raise_on_timeout=False)
     without = app_rss_mb()
     cost = {"with_spare_mb": with_spare[0], "with_spare_processes": with_spare[1], "without_mb": without[0],
             "without_processes": without[1], "spare_mb": round(with_spare[0] - without[0], 1)}
@@ -328,7 +462,7 @@ def profile_new_tabs(window, count):
         try:
             out[label] = profile_summary(trace, f"new-tab-{label}")
         except Exception as error:  # a failed export must not lose the timings
-            print(f"profile export failed: {error!r}", flush=True)
+            safe_print(f"profile export failed: {error!r}", flush=True)
         action("closeWorkspace", {"confirm": True})
         time.sleep(0.8)  # test harness: the workspace's pages close
     return out
@@ -350,6 +484,11 @@ def summary(rows):
                 "visible_frame_p95": pct([r.get("visible_frame") for r in sel], .95),
                 "chrome_p50": pct([r.get("chrome_ms") for r in sel], .5),
                 "chrome_p95": pct([r.get("chrome_ms") for r in sel], .95),
+                "focus_p50": pct([r.get("focus_ms") for r in sel], .5),
+                "focus_p95": pct([r.get("focus_ms") for r in sel], .95),
+                "typed_p50": pct([r.get("typed_ms") for r in sel], .5),
+                "typed_p95": pct([r.get("typed_ms") for r in sel], .95),
+                "typed_lost": sum(1 for r in sel if r.get("typed_text") is not None and r.get("typed_text") != (opts.type or None)),
                 "page_p50": pct([r.get("page_ms") for r in sel], .5),
                 "page_p95": pct([r.get("page_ms") for r in sel], .95),
                 "create_window_ms_p95": pct([sum(s["ms"] for s in r.get("spans") or [] if s.get("name") == "cef.create_window") or None
@@ -396,15 +535,27 @@ def main():
            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_NEXT_SOCKET_MODE": "automation",
            "CMUX_NEXT_TEST_WINDOW_SCREEN": "last", "CMUX_NEXT_CONFIG_FILE": CONFIG,
            "CMUX_NEXT_GHOSTTY_CONFIG": os.path.join(SCRATCH, "ghostty"), "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1400,900"}
+    if opts.tunable:
+        # The build reads its Debug Settings from this file (DebugSettingsService), as chromium-host-bench.py does.
+        tunables = os.path.join(SCRATCH, "debug-tunables.json")
+        values = {k: json.loads(v) for k, v in (item.split("=", 1) for item in opts.tunable)}
+        json.dump({"version": 1, "values": values}, open(tunables, "w"))
+        env["CMUX_NEXT_DEBUG_TUNABLES_FILE"] = tunables
+        print(f"tunables: {values}", flush=True)
     os.makedirs(opts.out, exist_ok=True)
     log = open(os.path.join(opts.out, f"app-{TAG}.log"), "a")
     app = subprocess.Popen([BINARY], env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
     LAUNCHED.append(app.pid)
     if not wait(lambda: os.path.exists(SOCKET) and (rpc("debug.windows") or {}).get("windows"), 120):
         sys.exit("the tagged app did not come up")
-    time.sleep(2)  # test harness: first workspace
     window = window_key()
     rows, stress, spare, profiles = [], None, None, None
+    if "cold" in ARMS:
+        rows.append(arm_cold_launch(window))  # before any wait: the cold arm's launch press
+    # The first workspace: a focused pane, and its shell prompt holding still.
+    if not wait(lambda: focused(), 30):
+        print("no focused pane in the first workspace", flush=True)
+    shell_prompt("the first workspace's shell prompt")
     for session in [s for s in opts.sessions.split(",") if s]:
         if session == "stress":
             stress = build_stress()
@@ -419,12 +570,19 @@ def main():
     result = {"tag": TAG, "host": os.uname().nodename, "cpus": os.cpu_count(), "stress_session": stress, "spare_cost": spare, "profiles": profiles,
               "budget_visible_ms": opts.budget_ms, "summary": summary(rows), "runs": rows,
               "cef": {k: cef.get(k) for k in ("spare_window", "start_steps", "likely", "state") if k in cef}}
+    print("", flush=True)
+    result["arms"] = {metric: bench_arms.report("cef-tab", metric, "ms", arm_samples(rows, metric), out=lambda line: print(line, flush=True))
+                      for metric in ("visible_ms", "focus_ms", "typed_ms", "page_ms", "key_ms")}
+    result["headline"] = {"metric": "visible_ms", "arm": result["arms"]["visible_ms"]["headline"], "rule": bench_arms.RULE}
     print("\nSUMMARY", json.dumps(result["summary"], indent=1), flush=True)
     print(f"\n| session/case | n | visible p50 | visible p95 | frame p95 | chrome p95 | page p50 | page p95 | create_window p95 | "
           f"tab_add p95 | refresh |\n|---|---|---|---|---|---|---|---|---|---|---|")
     for name, s in result["summary"].items():
         print(f"| {name} | {s['n']} | {s['visible_p50']} | {s['visible_p95']} | {s['visible_frame_p95']} | {s['chrome_p95']} | {s['page_p50']} | "
               f"{s['page_p95']} | {s['create_window_ms_p95']} | {s['tab_add_ms_p95']} | {s['refresh_ms']} |")
+    print("\n| session/case | focus p50 | focus p95 | typed p50 | typed p95 | typed lost |\n|---|---|---|---|---|---|")
+    for name, s in result["summary"].items():
+        print(f"| {name} | {s['focus_p50']} | {s['focus_p95']} | {s['typed_p50']} | {s['typed_p95']} | {s['typed_lost']} |")
     over = [k for k, v in result["summary"].items() if v["missed"] or (v["visible_p95"] or 1e9) > opts.budget_ms]
     print("CEF-TAB", f"OVER {opts.budget_ms} ms: " + ", ".join(over) if over else "WITHIN", flush=True)
     if opts.json:

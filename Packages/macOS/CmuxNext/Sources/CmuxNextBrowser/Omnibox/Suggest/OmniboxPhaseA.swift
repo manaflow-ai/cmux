@@ -12,12 +12,13 @@ public nonisolated struct OmniboxLocalQuery: Sendable {
     /// Enabled sources, in tie-break order.
     public var sources: [OmniboxSource]
     public var inlineAutocomplete: Bool
-    /// Open tabs of the profile, without the tab that asks.
-    public var tabs: [OmniboxTabRow]
+    /// The tab that asks: never offered as its own Switch to Tab row. The open tabs themselves are the index's
+    /// (`OmniboxLocalIndex.setOpenTab`), kept as tabs open, navigate and close; a query carries none of them.
+    public var excludedTab: String?
     public var now: Date
 
     public init(generation: UInt64, gate: OmniboxGenerationGate, text: String, resolver: OmniboxResolver, maxRows: Int = 8,
-                sources: [OmniboxSource] = OmniboxSource.defaultOrder, inlineAutocomplete: Bool = true, tabs: [OmniboxTabRow] = [],
+                sources: [OmniboxSource] = OmniboxSource.defaultOrder, inlineAutocomplete: Bool = true, excludedTab: String? = nil,
                 now: Date = Date()) {
         self.generation = generation
         self.gate = gate
@@ -26,7 +27,7 @@ public nonisolated struct OmniboxLocalQuery: Sendable {
         self.maxRows = maxRows
         self.sources = sources
         self.inlineAutocomplete = inlineAutocomplete
-        self.tabs = tabs
+        self.excludedTab = excludedTab
         self.now = now
     }
 }
@@ -42,9 +43,9 @@ public nonisolated struct OmniboxPhaseA {
     static let bookmarkLimit = 4
     static let tabLimit = 3
 
-    /// The local rows for `query`. `tabKeys` maps a tab row's dedupe key to its tab.
+    /// The local rows for `query`. `tabKeys` maps a tab row's dedupe key to the open tabs on it, in key order.
     public static func rows(for query: OmniboxLocalQuery, history: OmniboxQuickIndex, bookmarks: OmniboxQuickIndex,
-                            tabs: OmniboxQuickIndex, tabKeys: [String: String]) -> [BrowserSuggestion] {
+                            tabs: OmniboxQuickIndex, tabKeys: [String: [String]]) -> [BrowserSuggestion] {
         let text = query.text
         let typed = Self.primary(for: text, resolver: query.resolver)
         var result = typed.map { [$0] } ?? []
@@ -52,7 +53,10 @@ public nonisolated struct OmniboxPhaseA {
             result.append(alternative)
         }
         let leading = result.count
-        guard !text.isEmpty, text.utf16.count <= OmniboxText.maxInputLength else { return result }
+        if text.isEmpty {
+            return Self.zeroPrefixRows(for: query, history: history, bookmarks: bookmarks, tabs: tabs, tabKeys: tabKeys)
+        }
+        guard text.utf16.count <= OmniboxText.maxInputLength else { return result }
         var candidates: [(row: BrowserSuggestion, key: String, order: Int, inline: Bool)] = []
         for (order, source) in query.sources.enumerated() {
             switch source {
@@ -65,11 +69,15 @@ public nonisolated struct OmniboxPhaseA {
                     candidates.append((Self.row(match, kind: .bookmark), match.key, order, match.allowsInlineCompletion))
                 }
             case .tabs:
-                for match in tabs.search(text, now: query.now, limit: tabLimit) {
+                // One more match than shown when the asking tab may take one: it is never its own row.
+                var offered = 0
+                for match in tabs.search(text, now: query.now, limit: tabLimit + (query.excludedTab == nil ? 0 : 1)) where offered < tabLimit {
+                    guard let key = tabKeys[match.key]?.first(where: { $0 != query.excludedTab }) else { continue }
                     var tab = Self.row(match, kind: .switchToTab)
                     tab.detail = Strings.switchToTab
-                    tab.tabKey = tabKeys[match.key]
-                    if tab.tabKey != nil { candidates.append((tab, match.key, order, false)) }
+                    tab.tabKey = key
+                    candidates.append((tab, match.key, order, false))
+                    offered += 1
                 }
             case .calculator:
                 if let answer = OmniboxCalculator.row(for: text) { candidates.append((answer, "answer:" + answer.title, order, false)) }
@@ -119,6 +127,7 @@ public nonisolated struct OmniboxPhaseA {
             return nil
         }
         row.inlineCompletable = false
+        row.isWhatYouTyped = true
         return row
     }
 
@@ -129,6 +138,7 @@ public nonisolated struct OmniboxPhaseA {
         var row = BrowserSuggestion(kind: .search, title: alternative.query, detail: Strings.searchWith(engine: resolver.searchEngine.name),
                                     url: alternative.url, score: 999)
         row.inlineCompletable = false
+        row.isWhatYouTyped = true
         return row
     }
 
@@ -149,6 +159,49 @@ public nonisolated struct OmniboxPhaseA {
             let key = BrowserHistoryRanker.dedupeKey(for: row.url)
             let fresh = row.kind == .switchToTab ? seenTabs.insert(key).inserted : seen.insert(key).inserted
             if fresh { result.append(row) }
+        }
+        return result
+    }
+
+    /// Recent local rows shown immediately when the omnibar takes focus with no typed query: history by recency first,
+    /// then bookmarks and other open tabs to fill up to `query.maxRows`. Never inline-completable.
+    private static func zeroPrefixRows(for query: OmniboxLocalQuery, history: OmniboxQuickIndex,
+                                       bookmarks: OmniboxQuickIndex, tabs: OmniboxQuickIndex,
+                                       tabKeys: [String: [String]]) -> [BrowserSuggestion] {
+        guard query.maxRows > 0 else { return [] }
+        var result: [BrowserSuggestion] = []
+        var seen = Set<String>()
+        var seenTabs = Set<String>()
+        if query.sources.contains(.history) {
+            for match in history.recent(now: query.now, limit: query.maxRows) where result.count < query.maxRows {
+                guard seen.insert(match.key).inserted else { continue }
+                var chosen = Self.row(match, kind: .history)
+                chosen.inlineCompletable = false
+                result.append(chosen)
+            }
+        }
+        if query.sources.contains(.bookmarks), result.count < query.maxRows {
+            for match in bookmarks.recent(now: query.now, limit: bookmarkLimit) where result.count < query.maxRows {
+                guard seen.insert(match.key).inserted else { continue }
+                var chosen = Self.row(match, kind: .bookmark)
+                chosen.inlineCompletable = false
+                result.append(chosen)
+            }
+        }
+        if query.sources.contains(.tabs), result.count < query.maxRows {
+            var offered = 0
+            for match in tabs.recent(now: query.now, limit: tabLimit + (query.excludedTab == nil ? 0 : 1))
+                where offered < tabLimit && result.count < query.maxRows {
+                guard let key = tabKeys[match.key]?.first(where: { $0 != query.excludedTab }),
+                      seenTabs.insert(match.key).inserted,
+                      !seen.contains(match.key) else { continue }
+                var tab = Self.row(match, kind: .switchToTab)
+                tab.detail = Strings.switchToTab
+                tab.tabKey = key
+                tab.inlineCompletable = false
+                result.append(tab)
+                offered += 1
+            }
         }
         return result
     }

@@ -13,7 +13,7 @@ had accepted, stapled and launch-tested each build.
 import re
 import sys
 from pathlib import Path
-from nightly_workflow_text import nightly_text
+from nightly_workflow_text import nightly_text, write_out_step_aliases
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
@@ -21,7 +21,7 @@ CHECKERS = ("verify-app-bundle-licenses.sh", "notarize-nightly-dmg.sh", "resume-
 INIT = "init-submodule.sh ghostty-next"
 EXEMPT: set[str] = set()
 
-text = nightly_text()
+text = write_out_step_aliases(nightly_text())
 jobs_text = text[text.index("\njobs:\n"):]
 blocks = dict(re.findall(r"^  ([A-Za-z0-9_-]+):\n(.*?)(?=^  [A-Za-z0-9_-]+:\n|\Z)", jobs_text, re.MULTILINE | re.DOTALL))
 
@@ -42,6 +42,12 @@ for name, body in blocks.items():
 for name in ("build-sign-notarize-nightly", "recover-nightly-next-notarization"):
     if name not in checked:
         failures.append(f"{name} no longer runs the license check; update this test")
+
+# cmux NEXT RCs (rc/**) run the same license check: the init step must not be gated to nightly-next alone
+# (rc/v2.0.0 run 48045073524 failed "ghostty-next/build.zig.zon: missing" after Apple accepted the build).
+for match in re.finditer(r"name: Initialize cmux-next notices submodule\n\s+(?:#.*\n\s+)*if: (.*)\n", text):
+    if "rc/" not in match.group(1):
+        failures.append(f"the ghostty-next init step is gated to `{match.group(1)}`; rc/** RC builds need it too")
 
 if failures:
     print("FAIL: nightly notices submodule\n  " + "\n  ".join(failures))

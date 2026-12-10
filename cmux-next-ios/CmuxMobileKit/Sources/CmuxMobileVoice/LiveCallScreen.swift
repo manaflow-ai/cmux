@@ -2,6 +2,7 @@
 import CmuxMobileChief
 import CmuxMobileDesign
 import CmuxMobileRealtime
+import CmuxTelemetryUplink
 import SwiftUI
 import UIKit
 
@@ -29,28 +30,29 @@ public struct LiveCallScreen: View {
         self.openKeySettings = openKeySettings
     }
 
-    private var chiefName: String {
-        let chief = ChiefSources.shared.primary
-        let name = chief.title ?? chief.identity.title
-        return name.isEmpty ? "Chief" : name
-    }
+    /// The Chief this call is to (never the default Chief when another was called).
+    private var chiefName: String { call.chiefName }
 
-    private var avatarText: String { ChiefSources.shared.primary.avatar }
+    private var avatarText: String { call.chiefAvatar }
 
     private var failure: VoiceCallFailure? {
         if case let .ended(failure) = session.phase { return failure }
         return nil
     }
 
-    public var body: some View {
+    public var body: some View { screenBody.tracksFeatureUsage(.voice) }
+
+    @ViewBuilder private var screenBody: some View {
         VStack(spacing: 0) {
-            topBar
-            header
-                .padding(.top, 8)
             if session.hasEnded, let failure {
+                topChrome
                 failureView(failure)
             } else {
+                // The header is the captions' top bar, so the captions scrolling under it take the
+                // system's soft scroll edge (no mask drawn by hand at the top, Aziz 2026-12-05).
                 captions
+                    .safeAreaBar(edge: .top, spacing: 0) { topChrome }
+                    .scrollEdgeEffectStyle(.soft, for: .top)
             }
             if typing, session.isLive { composer }
             controls
@@ -70,6 +72,14 @@ public struct LiveCallScreen: View {
     }
 
     // MARK: Top
+
+    private var topChrome: some View {
+        VStack(spacing: 0) {
+            topBar
+            header
+                .padding(.top, 8)
+        }
+    }
 
     private var topBar: some View {
         HStack {
@@ -106,7 +116,7 @@ public struct LiveCallScreen: View {
                 LiveCallAvatar(text: avatarText, speaking: session.chiefSpeaking, listening: session.userSpeaking,
                                reduceMotion: reduceMotion)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.cmuxPressFill)
             .disabled(!session.chiefSpeaking)
             .accessibilityLabel(chiefName)
             .accessibilityHint(session.chiefSpeaking ? LiveCallText.interruptHint : "")
@@ -127,7 +137,7 @@ public struct LiveCallScreen: View {
             }
             .font(.subheadline)
             .foregroundStyle(.secondary)
-            .animation(theme.motion.smooth.animation, value: statusLine)
+            .animation(theme.motion.smooth.animation.unlessReduceMotion, value: statusLine)
         }
     }
 
@@ -172,14 +182,16 @@ public struct LiveCallScreen: View {
             // The newest caption stays in view when the keyboard opens or closes.
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
-            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08),
+            // The bottom fades out above the controls (kept as drawn, Aziz 2026-12-06: only the top
+            // edge is the system's).
+            .mask(LinearGradient(stops: [.init(color: .black, location: 0),
                                          .init(color: .black, location: 0.94), .init(color: .clear, location: 1)],
                                  startPoint: .top, endPoint: .bottom))
-            .onChange(of: session.lines.last?.text) { _, _ in
-                withAnimation(theme.motion.smooth.animation) { proxy.scrollTo("end", anchor: .bottom) }
-            }
+            // A caption growing word by word stays on the bottom through the size-change
+            // anchor above; an animated scroll per word fought it (and each one ran a scroll
+            // animation for every token). A new line still scrolls into view once.
             .onChange(of: session.lines.count) { _, _ in
-                withAnimation(theme.motion.smooth.animation) { proxy.scrollTo("end", anchor: .bottom) }
+                withAnimation(theme.motion.smooth.animation.unlessReduceMotion) { proxy.scrollTo("end", anchor: .bottom) }
             }
         }
         .accessibilityIdentifier("chief.call.captions")
@@ -200,6 +212,7 @@ public struct LiveCallScreen: View {
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+                .textSelection(.enabled)
                 .accessibilityIdentifier("chief.call.failure")
             Spacer()
         }
@@ -282,7 +295,7 @@ public struct LiveCallScreen: View {
                 }
                 LiveCallControl(symbol: "keyboard", title: LiveCallText.keyboard, on: typing,
                                 identifier: "chief.call.keyboard") {
-                    withAnimation(theme.motion.snappy.animation) { typing.toggle() }
+                    withAnimation(theme.motion.snappy.animation.unlessReduceMotion) { typing.toggle() }
                 }
                 .disabled(!session.isLive)
                 LiveCallControl(symbol: "phone.down.fill", title: LiveCallText.end, on: false, tint: .red,
@@ -322,8 +335,8 @@ private struct LiveCallAvatar: View {
             }
             .frame(width: 160, height: 160)
         }
-        .animation(theme.motion.smooth.animation, value: listening)
-        .animation(theme.motion.smooth.animation, value: speaking)
+        .animation(theme.motion.smooth.animation.unlessReduceMotion, value: listening)
+        .animation(theme.motion.smooth.animation.unlessReduceMotion, value: speaking)
     }
 }
 
@@ -400,7 +413,7 @@ private struct LiveCallControl: View {
             .frame(maxWidth: .infinity)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.cmuxPressFill)
         .accessibilityLabel(title)
         .accessibilityValue(tint == nil ? (on ? Text(LiveCallText.on) : Text(LiveCallText.off)) : Text(verbatim: ""))
         .accessibilityIdentifier(identifier)
@@ -428,7 +441,9 @@ public struct LiveCallPill: View {
         self.session = session
     }
 
-    public var body: some View {
+    public var body: some View { screenBody.tracksFeatureUsage(.voice) }
+
+    @ViewBuilder private var screenBody: some View {
         Button {
             call.isMinimized = false
         } label: {
@@ -445,10 +460,10 @@ public struct LiveCallPill: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 16)
             .padding(.vertical, 9)
-            .background(Color.green, in: .capsule)
+            .cmuxMobilePressBackground(Color.green, in: .capsule)
             .shadow(color: .black.opacity(0.2), radius: 8, y: 2)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.cmuxPressFillInLabel)
         .accessibilityLabel(LiveCallText.pillAccessibility)
         .accessibilityIdentifier("chief.call.pill")
     }
@@ -461,7 +476,7 @@ extension VoiceCallFailure {
         case .keyMissing, .keyRejected: "key"
         case .quota: "creditcard"
         case .network, .dropped: "wifi.exclamationmark"
-        case .modelUnavailable, .refused: "exclamationmark.triangle"
+        case .modelUnavailable, .refused, .server: "exclamationmark.triangle"
         }
     }
 
@@ -472,7 +487,7 @@ extension VoiceCallFailure {
         case .keyRejected: LiveCallText.failKeyRejected
         case .quota: LiveCallText.failQuota
         case .modelUnavailable: LiveCallText.failModel
-        case .refused: LiveCallText.failRefused
+        case .refused, .server: LiveCallText.failRefused
         case .network: LiveCallText.failNetwork
         case .dropped: LiveCallText.failDropped
         }
@@ -484,12 +499,15 @@ extension VoiceCallFailure {
         case .keyMissing, .keyRejected: LiveCallText.failKeyDetail
         case let .quota(message), let .modelUnavailable(message), let .refused(message), let .network(message): message
         case .dropped: LiveCallText.failDroppedDetail
+        case let .server(_, requestID):
+            [LiveCallText.failServerDetail, requestID.map(LiveCallText.requestID)]
+                .compactMap { $0 }.joined(separator: "\n")
         }
     }
 
     var retries: Bool {
         switch self {
-        case .network, .dropped, .refused, .quota: true
+        case .network, .dropped, .refused, .quota, .server: true
         case .microphoneDenied, .keyMissing, .keyRejected, .modelUnavailable: false
         }
     }

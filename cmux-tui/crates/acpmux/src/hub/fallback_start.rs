@@ -48,7 +48,7 @@ impl Hub {
         turn_id: &str,
         back: bool,
     ) {
-        let from = session.meta().harness;
+        let from = session.read_meta(|m| m.harness.clone());
         let mut msg = json!({"from": from, "to": to, "reason": reason, "turnId": turn_id});
         if back {
             msg.set("back", json!(true));
@@ -102,15 +102,18 @@ impl Hub {
     fn failed_over_from(&self, id: &str, current: &str) -> Option<String> {
         let mut from = None;
         let skip = |dir: &[u8], kind: &[u8]| dir != b"mux" || kind != b"failover";
-        let _ = self.store.scan_back(id, 0, u64::MAX, &skip, &mut |rec| {
-            if rec.kind != "failover" {
-                return true;
-            }
-            let back = rec.msg.get("back").and_then(Value::as_bool).unwrap_or(false);
-            if !back && rec.msg.get("to").and_then(Value::as_str) == Some(current) {
-                from = rec.msg.get("from").and_then(Value::as_str).map(str::to_owned);
-            }
-            false
+        // The whole log with no failover: off the runtime's workers (`qos::off_worker`).
+        let _ = crate::qos::off_worker(|| {
+            self.store.scan_back(id, 0, u64::MAX, &skip, &mut |rec| {
+                if rec.kind != "failover" {
+                    return true;
+                }
+                let back = rec.msg.get("back").and_then(Value::as_bool).unwrap_or(false);
+                if !back && rec.msg.get("to").and_then(Value::as_str) == Some(current) {
+                    from = rec.msg.get("from").and_then(Value::as_str).map(str::to_owned);
+                }
+                false
+            })
         });
         from
     }
@@ -124,8 +127,11 @@ pub(super) struct ConversationMark {
     agent_session_id: Option<String>,
     agent_session_family: Option<String>,
     previous_agent_session_ids: Vec<String>,
+    retired_agent_session_ids: Vec<String>,
     claude_unstored: bool,
+    claude_unstored_work: bool,
     claude_profile: Option<String>,
+    fork_start: Option<crate::store::ForkStart>,
     rehydrate: bool,
 }
 
@@ -136,8 +142,11 @@ impl ConversationMark {
             agent_session_id: m.agent_session_id.clone(),
             agent_session_family: m.agent_session_family.clone(),
             previous_agent_session_ids: m.previous_agent_session_ids.clone(),
+            retired_agent_session_ids: m.retired_agent_session_ids.clone(),
             claude_unstored: m.claude_unstored,
+            claude_unstored_work: m.claude_unstored_work,
             claude_profile: m.claude_profile.clone(),
+            fork_start: m.fork_start.clone(),
             rehydrate: session.rehydrate.load(std::sync::atomic::Ordering::SeqCst),
         }
     }
@@ -149,8 +158,11 @@ impl ConversationMark {
             m.agent_session_id = self.agent_session_id;
             m.agent_session_family = self.agent_session_family;
             m.previous_agent_session_ids = self.previous_agent_session_ids;
+            m.retired_agent_session_ids = self.retired_agent_session_ids;
             m.claude_unstored = self.claude_unstored;
+            m.claude_unstored_work = self.claude_unstored_work;
             m.claude_profile = self.claude_profile;
+            m.fork_start = self.fork_start;
         }
         session.rehydrate.store(self.rehydrate, std::sync::atomic::Ordering::SeqCst);
     }
@@ -190,34 +202,6 @@ pub(super) fn say_fallback(e: &mut RpcError) {
     );
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_turn_error_names_the_fallback_that_could_not_start() {
-        let e = RpcError::new(-32603, "agent process closed");
-        let mut out =
-            fallback_not_started(&e, "claude", "cmux", "the local CodeRouter is not running");
-        // The message stays the agent's own until the turn ends, so it still reads as a dead
-        // process (`recovery::dead_process`), whose stderr line `finish_turn` adds.
-        assert_eq!(out.message, "agent process closed");
-        assert!(crate::recovery::dead_process(&out));
-        assert_eq!(out.data.as_ref().unwrap()[NOTE_KEY]["profile"], "cmux");
-        say_fallback(&mut out);
-        assert!(out.message.starts_with("agent process closed"), "{}", out.message);
-        assert!(out.message.contains("cmux cannot start"), "{}", out.message);
-        assert!(out.message.contains("CodeRouter is not running"), "{}", out.message);
-        assert!(out.message.contains("stays on claude"), "{}", out.message);
-        // Data the error had stays.
-        let e = e.with_data(json!({"reason": "limit"}));
-        let out = fallback_not_started(&e, "claude", "cmux", "down");
-        let data = out.data.unwrap();
-        assert_eq!(data["reason"], "limit");
-        assert_eq!(data[NOTE_KEY]["error"], "down");
-        // An error no fallback marked keeps its message.
-        let mut plain = RpcError::new(-32603, "agent process closed");
-        say_fallback(&mut plain);
-        assert_eq!(plain.message, "agent process closed");
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "fallback_start_tests.rs"]
+mod tests;

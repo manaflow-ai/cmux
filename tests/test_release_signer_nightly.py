@@ -51,6 +51,7 @@ class IdentityTests(unittest.TestCase):
         self.plist = self.tmp / "Info.plist"
         self.base = {
             "CFBundleName": "cmux", "CFBundleDisplayName": "cmux", "CFBundleIdentifier": "com.cmuxterm.app",
+            "CrProductDirName": "com.cmuxterm.app/Chromium",
             "CFBundleURLTypes": [{"CFBundleURLName": "com.cmuxterm.app", "CFBundleURLSchemes": ["cmux"]},
                                  {"CFBundleURLName": "com.cmuxterm.app.auth", "CFBundleURLSchemes": ["cmux"]}],
             "SUPublicEDKey": "old", "SUFeedURL": "https://old", "CFBundleShortVersionString": "1.0.0",
@@ -61,10 +62,29 @@ class IdentityTests(unittest.TestCase):
                         SPARKLE_PUBLIC_KEY="IOPItMLjtc4NsROTNZ6a/jsUW+C4fcicl6SNjVVvzRM=",
                         NIGHTLY_MARKETING_VERSION="1.2.3-nightly.9", NIGHTLY_BUILD="99", SHORT_SHA="abc1234")
 
-    def stamp(self, plist, fmt=plistlib.FMT_BINARY, **env):
+    def stamp(self, plist, fmt=plistlib.FMT_BINARY, flags=(), **env):
         self.plist.write_bytes(plistlib.dumps(plist, fmt=fmt))
-        return subprocess.run(["python3", "-I", str(IDENTITY), str(self.plist)], env=dict(self.env, **env),
-                              capture_output=True, text=True)
+        return subprocess.run(["python3", "-I", str(IDENTITY), *flags, str(self.plist)], env=dict(self.env, **env),
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL)
+
+    def test_legacy_stamps_the_nightly_identity_without_the_callback_override(self):
+        # nightly.yml legacy-signer-app: the values scripts/ci/nightly-next-legacy-identity.sh sets on a Mac.
+        feed = "https://files-next.cmux.com/nightly-next/appcast-arm64.xml"
+        result = self.stamp(dict(self.base, LSEnvironment={"OTHER": "1", "CMUX_AUTH_CALLBACK_SCHEME": "cmux"}),
+                            flags=("--legacy",), CHANNEL_APP_NAME="cmux NIGHTLY",
+                            CHANNEL_BUNDLE_ID="com.cmuxterm.app.nightly", CHANNEL_URL_SCHEME="cmux-nightly",
+                            FEED_URL=feed)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = plistlib.loads(self.plist.read_bytes())
+        self.assertEqual((out["CFBundleName"], out["CFBundleDisplayName"], out["CFBundleIdentifier"]),
+                         ("cmux NIGHTLY", "cmux NIGHTLY", "com.cmuxterm.app.nightly"))
+        self.assertEqual(out["CrProductDirName"], "com.cmuxterm.app.nightly/Chromium")
+        self.assertEqual(out["CFBundleURLTypes"][1]["CFBundleURLSchemes"], ["cmux-nightly"])
+        self.assertEqual(out["LSEnvironment"], {"OTHER": "1"})
+        self.assertEqual(out["SUFeedURL"], feed)
+        self.assertEqual(out["SUPublicEDKey"], self.env["SPARKLE_PUBLIC_KEY"])
+        self.assertFalse(out["SUAllowsAutomaticUpdates"])
+        self.assertEqual((out["CFBundleVersion"], out["CMUXCommit"]), ("99", "abc1234"))
 
     def test_stamps_every_entry_and_keeps_the_format(self):
         result = self.stamp(self.base)
@@ -73,11 +93,13 @@ class IdentityTests(unittest.TestCase):
         out = plistlib.loads(self.plist.read_bytes())
         self.assertEqual((out["CFBundleName"], out["CFBundleDisplayName"], out["CFBundleIdentifier"]),
                          ("cmux NEXT", "cmux NEXT", "com.cmuxterm.app.nightly.cmux-next"))
+        self.assertEqual(out["CrProductDirName"], "com.cmuxterm.app.nightly.cmux-next/Chromium")
         self.assertEqual(out["CFBundleURLTypes"][1]["CFBundleURLSchemes"], ["cmux-next"])
         self.assertEqual(out["CFBundleURLTypes"][0]["CFBundleURLSchemes"], ["cmux"])
         self.assertEqual(out["LSEnvironment"], {"CMUX_AUTH_CALLBACK_SCHEME": "cmux-next"})
         self.assertEqual(out["SUPublicEDKey"], self.env["SPARKLE_PUBLIC_KEY"])
         self.assertEqual(out["SUFeedURL"], self.env["FEED_URL"])
+        self.assertFalse(out["SUAllowsAutomaticUpdates"])
         self.assertEqual((out["CFBundleShortVersionString"], out["CFBundleVersion"], out["CMUXCommit"]),
                          ("1.2.3-nightly.9", "99", "abc1234"))
         # Delete + Add moves the entry last, as PlistBuddy does.
@@ -90,6 +112,16 @@ class IdentityTests(unittest.TestCase):
         self.assertTrue(self.plist.read_bytes().startswith(b"<?xml"))
         self.assertEqual(plistlib.loads(self.plist.read_bytes())["LSEnvironment"],
                          {"OTHER": "1", "CMUX_AUTH_CALLBACK_SCHEME": "cmux-next"})
+
+    def test_adds_the_policy_to_a_historical_plist_without_it(self):
+        plist = dict(self.base)
+        plist.pop("SUAllowsAutomaticUpdates", None)
+        plist.pop("CrProductDirName", None)
+        result = self.stamp(plist)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = plistlib.loads(self.plist.read_bytes())
+        self.assertFalse(out["SUAllowsAutomaticUpdates"])
+        self.assertEqual(out["CrProductDirName"], "com.cmuxterm.app.nightly.cmux-next/Chromium")
 
     def test_refuses_a_second_url_type_that_is_not_auth(self):
         plist = dict(self.base)
@@ -135,7 +167,7 @@ class NotarizeAppTests(unittest.TestCase):
 
     def run_script(self, **env):
         return subprocess.run(["bash", str(NOTARIZE_APP), str(self.app), str(self.tmp / "notary.log")],
-                              env=dict(self.env, **env), capture_output=True, text=True)
+                              env=dict(self.env, **env), capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def calls(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
@@ -170,7 +202,7 @@ class NotarizeAppTests(unittest.TestCase):
 
     def test_refuses_a_path_that_is_not_a_bundle(self):
         result = subprocess.run(["bash", str(NOTARIZE_APP), str(self.tmp / "missing.app"), str(self.tmp / "l")],
-                                env=self.env, capture_output=True, text=True)
+                                env=self.env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(self.log.exists())
 

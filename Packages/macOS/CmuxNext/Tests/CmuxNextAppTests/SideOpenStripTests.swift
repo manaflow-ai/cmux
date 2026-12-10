@@ -62,6 +62,16 @@ import Testing
         return pane.stripModel.tabs.compactMap { item in pane.pane.tabs.first { $0.id == item.id.rawValue }?.surface }
     }
 
+    /// A pane not in a window yet has its placeholder frame, not a width: it sets no chat floor, so its link
+    /// still splits to the right (fleet runs of #28044 at 8e520360 and caf8e69e: it opened in place).
+    @Test func aPaneNotInAWindowIsUnmeasured() throws {
+        let (_, pane, state) = try Self.pane()
+        defer { withExtendedLifetime(state) { pane.teardown() } }
+        #expect(pane.view.window == nil)
+        #expect(pane.view.bounds.width > 0, "fixture: the placeholder frame has a width")
+        #expect(LinkOpener.width(of: pane) == nil, "a windowless pane's placeholder width was taken for a measure")
+    }
+
     @Test func aLinkOpenedToTheRightNeverShowsInTheLeftPanesStrip() throws {
         let (services, pane, state) = try Self.pane()
         defer { withExtendedLifetime(state) { pane.teardown() } }
@@ -84,8 +94,8 @@ import Testing
         #expect(services.daemon.store.workspaces.first?.screens.first?.panes.first { $0.handle == Self.right }?.tabs.map(\.surface) == [Self.link])
     }
 
-    /// Leo 2026-10-29: "I open a link, or whatever the fuck, and it opens up on the right by default. Then just
-    /// open it up on the fucking right. Stop playing the animation that it's opening up a new tab on the main pane."
+    /// Leo 2026-10-29: "I open a link, or whatever, and it opens up on the right by default. Then just
+    /// open it up on the right. Stop playing the animation that it's opening up a new tab on the main pane."
     /// What Home's pinned dock opens is made in the dock and moved to a column on its right (``HomeDockOpens``):
     /// the dock's strip never lists it on the way, so Home shows no tab bar and no tab growing in, and the tab
     /// first opens on the right.

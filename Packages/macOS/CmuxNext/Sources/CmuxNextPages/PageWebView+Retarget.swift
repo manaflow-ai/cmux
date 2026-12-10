@@ -20,10 +20,12 @@ extension PageWebView {
         guard isPooled, PageServedHosts.pooledDescriptors.contains(descriptor), PageWebView.servedRoot(for: descriptor) != nil else {
             return false
         }
+        chromiumSession?.questionKeys?.invalidate()
         router.rebind(descriptor: descriptor, routes: routes)
         // The new claim gets no gesture the person made for the previous one.
         (webView as? PageWKWebView)?.forgetUserActivation()
         self.descriptor = descriptor
+        followsChatZoom = descriptor.followsChatZoom
         self.dynamicResources = dynamicResources
         // A drop handler belongs to the claim that set it (Settings takes image drops).
         fileDrop = nil
@@ -33,8 +35,11 @@ extension PageWebView {
         touched = false
         reinstallPageScripts(documentAttributes: documentAttributes)
         installDocumentStartTheme()
+        allowHealthInjection()
         let target = descriptor.url(route: route)
-        guard let current = webView.url, Self.sameDocumentURL(current, target) else {
+        // A document still on its way in (a web update reloading the parked spare) would start parked and never be
+        // claimed, so Settings stayed blank (cmux#73974): load the claimed page, which starts after the scripts above.
+        guard let current = webView.url, Self.sameDocumentURL(current, target), !navigationPending else {
             noteLoadedClaim()
             loaded = false
             paintedUptime = nil // the new document has not painted; a pane holds until it does
@@ -62,6 +67,7 @@ extension PageWebView {
 
     /// Clears the router before an untouched host is parked for another claim.
     func resetPooledPage() async {
+        chromiumSession?.questionKeys?.invalidate()
         router.rebind(descriptor: descriptor, routes: [])
         (webView as? PageWKWebView)?.forgetUserActivation()
         dynamicResources = nil

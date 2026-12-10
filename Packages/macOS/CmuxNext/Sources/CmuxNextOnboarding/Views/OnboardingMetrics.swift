@@ -1,14 +1,25 @@
 import AppKit
+import CmuxNextCompat
 import CmuxNextDesign
 
-/// Sizes and type for the onboarding window: one calm size, system font.
+/// Type for the native onboarding panels (the helper drag panel): system font.
 enum OnboardingMetrics {
-    static let windowSize = NSSize(width: 640, height: 520)
-    /// Margin around everything.
-    static let margin: CGFloat = 40
-    static var titleFont: NSFont { Typography.system(size: 22, weight: .semibold) }
-    static var bodyFont: NSFont { Typography.system(size: 13) }
-    static var captionFont: NSFont { Typography.system(size: 11) }
+    /// The type scale's steps, so every panel follows Interface Size.
+    static var bodyFont: NSFont { Typography.system(size: TypeScale.body) }
+}
+
+extension OnboardingModel.Step {
+    /// The tool window's fixed content size: one calm size, a smaller one for Computer Use and a taller
+    /// one for Make cmux Yours (cmux#49636: five densities, two rows of backgrounds, Opacity and Material;
+    /// 720 since the Where chats run row, cmux#51876: at 620 Opacity and Material sat over Skip and Continue, and
+    /// the intro walk probe, webviews/scripts/intro-walk.mjs, walks at this size and checks the footer is clickable).
+    var windowSize: NSSize {
+        switch self {
+        case .computerUse: NSSize(width: 520, height: 480)
+        case .makeItYours: NSSize(width: 640, height: 720)
+        default: NSSize(width: 640, height: 520)
+        }
+    }
 }
 
 /// Label factory: non-editable, theme colors, wraps when `lines` is not 1.
@@ -36,18 +47,24 @@ enum OnboardingLabel {
 final class RenderLoop {
     private let render: () -> Void
     private var active = true
+    /// The armed registration, cancelled with the loop (a cancelled loop left it in every registrar it read).
+    private var registration: CancellableTracking.Held?
 
     init(_ render: @escaping () -> Void) {
         self.render = render
         arm()
     }
 
-    func cancel() { active = false }
+    func cancel() {
+        active = false
+        registration = nil // its end cancels it
+    }
 
     private func arm() {
         guard active else { return }
-        withObservationTracking(render) { [weak self] in
+        registration = nil
+        registration = CancellableTracking.track(render) { [weak self] in
             Task { @MainActor in self?.arm() }
-        }
+        }.registration.held
     }
 }

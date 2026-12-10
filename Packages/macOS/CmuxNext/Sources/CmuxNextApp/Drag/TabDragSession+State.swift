@@ -3,6 +3,7 @@ import CmuxNextWakeups
 import CmuxNextBridge
 import CmuxNextDaemon
 import CmuxNextDesign
+import CmuxNextSidebar
 import CmuxNextTabs
 import QuartzCore
 
@@ -52,6 +53,8 @@ extension TabDragSession {
         var pointerVelocity = CGVector.zero
         var lastPointerSample: (point: CGPoint, time: CFTimeInterval)?
         var winner: Winner?
+        /// Completes only this drop's optimistic destination presentation.
+        var settleDrop: (@MainActor (Bool) -> Void)?
         var outcome: TabDragOutcome = .cancel
         /// What the pointer previews now; `outcome` is its outcome.
         var resolution = TabDropResolution(preview: .none, outcome: .cancel)
@@ -64,6 +67,8 @@ extension TabDragSession {
         var presentation: Presentation = .none
         var monitor: Any?
         var link: FrameClient?
+        /// The trackpad tick each time the drop moves to a new slot (`TabDragHapticSlot`).
+        var haptics = DragReorderHaptics<TabDragHapticSlot>(pattern: TabDragHapticSlot.pattern)
         /// Every surface that answered during this drag, told once at the end.
         var touched: [ObjectIdentifier: any TabDropTargetProviding] = [:]
         var adapters: [ObjectIdentifier: (sidebar: SidebarTabDropTarget, layout: LayoutTabDropTarget)] = [:]

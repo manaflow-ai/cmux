@@ -1,3 +1,5 @@
+#if canImport(Security)
+// Code signatures are Apple-only; a Linux build has no signature checker.
 public import Foundation
 import Security
 
@@ -21,8 +23,10 @@ public struct SecCodeChromiumRuntimeSignatureChecker: ChromiumRuntimeSignatureCh
             throw .signature("requirement for \(teamID)")
         }
         let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSStrictValidate | kSecCSCheckNestedCode)
+        // concurrency-allow: the ChromiumRuntimeInstaller actor calls it during an install, never main
         guard SecStaticCodeCheckValidity(code, flags, requirement) == errSecSuccess else {
             throw .signature(item.lastPathComponent)
         }
     }
 }
+#endif

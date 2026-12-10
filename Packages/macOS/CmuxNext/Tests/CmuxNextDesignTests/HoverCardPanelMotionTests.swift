@@ -1,5 +1,6 @@
 import AppKit
 @testable import CmuxNextDesign
+import CmuxNextTestSupport
 import Testing
 
 /// Lawrence 2026-10-18: "the card needs proper fade in and translation animation (when hover to
@@ -7,7 +8,7 @@ import Testing
 /// out while it fades in; a retarget puts the window at the new place at once (R131: a
 /// window-frame slide trailed the pointer) and slides the card there inside the window, at most
 /// `HoverCardPanel.travel` points; Reduce Motion keeps only the fades.
-@MainActor @Suite(.serialized) struct HoverCardPanelMotionTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct HoverCardPanelMotionTests {
     private static let rowHeight: CGFloat = 40
 
     private struct Fixture {
@@ -42,7 +43,7 @@ import Testing
         }
 
         func tearDown() {
-            panel.orderOut(nil)
+            panel.closeAfterTest()
             parent.close()
         }
     }
@@ -95,11 +96,18 @@ import Testing
         #expect(f.slideStart == HoverCardPanel.entryVector(for: .beside), "the first show did not move in")
         #expect(abs(f.panel.cardFrame.maxY - f.anchor(0).maxY) < 0.5, "the card is not top-aligned with its row")
 
-        // The next row: the window is at the new place in this frame, and the card slides
-        // there from one row up (it keeps its top edge), instead of hiding and reappearing.
+        // Re-targeting before the entry slide commits continues from the uncommitted entry offset.
+        let entry = HoverCardPanel.entryVector(for: .beside)
         f.present(row: 1, sliding: true)
         #expect(abs(f.panel.cardFrame.maxY - f.anchor(1).maxY) < 0.5, "the window trails its target")
-        let start = try #require(f.slideStart, "the retarget jumped instead of sliding")
+        let interrupted = try #require(f.slideStart, "the retarget jumped instead of sliding")
+        #expect(abs(interrupted.dy - Self.rowHeight) < 0.5 && abs(interrupted.dx - entry.dx) < 0.5, "the interrupted slide starts at \(interrupted)")
+
+        // Once the entry slide has settled, retargeting to the next row slides purely vertically.
+        f.panel.contentView?.layer?.removeAnimation(forKey: "sublayerTransform")
+        f.present(row: 2, sliding: true)
+        #expect(abs(f.panel.cardFrame.maxY - f.anchor(2).maxY) < 0.5, "the window trails its target")
+        let start = try #require(f.slideStart, "the settled retarget jumped instead of sliding")
         #expect(abs(start.dy - Self.rowHeight) < 0.5 && abs(start.dx) < 0.5, "the slide starts at \(start)")
 
         // Far away (a row five down): the slide carries the card at most `travel` points.

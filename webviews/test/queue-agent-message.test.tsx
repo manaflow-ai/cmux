@@ -1,7 +1,7 @@
 // Another agent's message waiting in the queue is no composer-queue row (Leo, 2026-10-25: "I don't
 // know why these things are queued up. It's kind of strange."): the transcript draws it at once as
-// its received line with no "Read after this turn" (Leo, 2026-10-29: "why the fuck do you guys keep
-// doing this fucking bullshit with the red after this turn?"), and a message's ⋯ menu, never the
+// its received line with no "Read after this turn" (Leo, 2026-10-29: "why do you guys keep
+// doing this nonsense with the red after this turn?"), and a message's ⋯ menu, never the
 // queue row's (conversation/QueuedMessageCard.tsx). The queue's rows, its fold and its "N more queued" count are the person's own
 // prompts alone (ComposerQueue.tsx).
 import { afterAll, expect, test } from "bun:test";
@@ -10,7 +10,7 @@ import path from "node:path";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
-import { translatorFor } from "../src/agent-session/acpmux/i18n";
+import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -45,6 +45,7 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+const { translatorFor } = await import("../src/agent-session/acpmux/i18n");
 const host = dom.window.document.getElementById("root")!;
 const style = dom.window.document.createElement("style");
 style.textContent = readFileSync(
@@ -54,12 +55,9 @@ style.textContent = readFileSync(
 dom.window.document.head.append(style);
 let root: Root | undefined;
 
-afterAll(() => {
+afterAll(async () => {
   act(() => root?.unmount());
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
-  }
+  await teardownDom(saved, { scope });
 });
 
 const { createRoot } = await import("react-dom/client");
@@ -229,15 +227,17 @@ test("an agent's waiting message: its line, no Read after this turn, a message's
   expect(host.textContent).not.toContain("Read after this turn");
   expect(host.querySelector(".acpmux-queued, .cv-spinner, [data-spinner]")).toBeNull();
   expect(host.querySelector(".cv-received__text")).toBeNull();
-  await act(async () => host.querySelector<HTMLButtonElement>("button.cv-disclosure__toggle")!.click());
+  await act(async () => host.querySelector<HTMLButtonElement>("button.cv-agentmsg__toggle")!.click());
   expect(host.querySelector(".cv-received__text")?.textContent).toContain("CI is green on #24001");
   // The sender's name opens its chat.
   await act(async () => host.querySelector<HTMLButtonElement>("button.cv-received__from")!.click());
   expect(calls).toEqual(["open s-1"]);
 
-  // Copy is the line's icon, in the same group as the ⋯, as on a delivered message's line.
+  // Another session's message: the ⋯ alone in its group, no hover Copy and no Pin (Leo, 2026-10-30:
+  // "all these weird button stuff from messages from other sessions... weird to be able to pin them").
   const group = host.querySelector(".cv-received__hover .cv-received-actions")!;
-  expect(group.querySelector(`[aria-label="${t("turn.copy")}"]`)).not.toBeNull();
+  expect(group.querySelector(`[aria-label="${t("turn.copy")}"]`)).toBeNull();
+  expect(group.querySelector(".cv-message-pin")).toBeNull();
   expect(group.querySelector('[data-menu="waiting-message"]')).not.toBeNull();
   expect(host.querySelectorAll(".cv-received-actions")).toHaveLength(1);
   await openMenu();
@@ -292,10 +292,11 @@ test("a message sent now offers no second Send now, and never the person's queue
 });
 
 // Leo, 2026-10-29: "removing the \"read after this step\" maybe and the odd gap betwene the pin and
-// the ellipsis and the redundant \"open chat\"". A delivered message with a steer the agent has not
-// read: its age, Copy, Retry, Pin and ⋯ are ONE group, so ⋯ sits one gap after Pin, not a second
-// group's margin away; no Read after this step, no Open chat.
-test("a delivered steer's ⋯ is in the same action group as Pin, with no Read after this step or Open chat", async () => {
+// the ellipsis and the redundant \"open chat\""; 2026-10-30: "all these weird button stuff from
+// messages from other sessions... weird to be able to pin them etc". A delivered message with a
+// steer the agent has not read: its age, Retry and ⋯ are ONE group; no Pin, no hover Copy, no Read
+// after this step, no Open chat.
+test("a delivered steer's ⋯ is in its one action group, with no Pin, Copy, Read after this step or Open chat", async () => {
   const { SteerWaitingActions } = await import("../src/agent-session/acpmux/conversation/QueuedMessageCard");
   const { IncomingMessageLine } = await import("../src/agent-session/acpmux/conversation/IncomingMessageCard");
   const { ReceivedActions } = await import("../src/agent-session/acpmux/conversation/MessageActions");
@@ -306,13 +307,7 @@ test("a delivered steer's ⋯ is in the same action group as Pin, with no Read a
       id="steer-row"
       message={message}
       onOpen={() => {}}
-      actions={
-        <ReceivedActions
-          row={row as never}
-          text={message.text}
-          more={<SteerWaitingActions promptId="p-8" send={() => {}} />}
-        />
-      }
+      actions={<ReceivedActions row={row as never} more={<SteerWaitingActions promptId="p-8" send={() => {}} />} />}
     />,
   );
   const groups = host.querySelectorAll(".cv-received-actions");
@@ -320,6 +315,9 @@ test("a delivered steer's ⋯ is in the same action group as Pin, with no Read a
   const footer = groups[0]!.querySelector(".cv-message-footer-row")!;
   expect(footer.querySelector('[data-menu="waiting-message"]')?.closest(".cv-message-footer-row")).toBe(footer);
   expect(host.textContent).not.toContain("Read after this step");
+  expect(host.textContent).not.toContain(t("subsession.openChat"));
+  expect(host.querySelector(".cv-message-pin")).toBeNull();
+  expect(footer.querySelector(`[aria-label="${t("turn.copy")}"]`)).toBeNull();
   expect(host.querySelector(".cv-disclosure__open, .cv-received__queued")).toBeNull();
 });
 
