@@ -66,7 +66,7 @@ declare global {
   interface Window {
     attachmentSample: Sample;
     attachmentStart: number;
-    attachmentOriginalStaged?: boolean;
+    attachmentUploadSettled?: boolean;
   }
 }
 
@@ -85,13 +85,20 @@ async function trial(page: Page, url: string, file: string, click: boolean, { ge
   });
   await page.locator("#bench-file").setInputFiles(file);
   await page.evaluate(
-    ({ click, gesture }) => {
+    ({ click, gesture, nativePath }) => {
       const host = window;
       const actions = window.cmuxAcpmuxActions!;
       const send = actions["chat.send"]!;
       actions["chat.send"] = (params) => {
         if (!Array.isArray(params.attachments) || !params.attachments.length)
           throw new Error("sent without attachment");
+        if (
+          !nativePath &&
+          !params.attachments.some(
+            (block) => block.type === "image" && typeof block.data === "string" && block.data.length > 0,
+          )
+        )
+          throw new Error("sent without image preview");
         host.attachmentSample.dispatchMs = performance.now() - host.attachmentStart;
         return send(params);
       };
@@ -130,7 +137,7 @@ async function trial(page: Page, url: string, file: string, click: boolean, { ge
         document.body.dispatchEvent(new DragEvent("drop", { dataTransfer: data, bubbles: true, cancelable: true }));
       }
     },
-    { click, gesture },
+    { click, gesture, nativePath },
   );
   await page.waitForFunction(
     (click) => {
@@ -142,15 +149,17 @@ async function trial(page: Page, url: string, file: string, click: boolean, { ge
     click,
     { timeout: 30_000 },
   );
-  // An image preview and Send can be ready before its original finishes uploading. Keep their
-  // recorded times, then wait for that separate transfer before inspecting/resetting host counts.
-  if (!nativePath) await page.waitForFunction(() => window.attachmentOriginalStaged, undefined, { timeout: 30_000 });
+  // Sending a preview cancels its unfinished original. Wait for that cancellation or the original's
+  // completion before inspecting/resetting host counts, without adding it to the readiness timing.
+  if (!nativePath) await page.waitForFunction(() => window.attachmentUploadSettled, undefined, { timeout: 30_000 });
   return page.evaluate(() => window.attachmentSample);
 }
 
 let fixture = "";
 let intakeCase: IntakeCase = cases[0]!;
 let nativeLookups = 0;
+let uploadFinished = false;
+let uploadCancelled = false;
 let staged: number | undefined;
 let size = 0;
 let chunks = 0;
@@ -219,7 +228,13 @@ try {
             if (staged === undefined) throw new Error("missing stage");
             closeSync(staged);
             staged = undefined;
+            uploadFinished = true;
             return Response.json({ path: stagedPath });
+          case "chat.upload.cancel":
+            if (staged !== undefined) closeSync(staged);
+            staged = undefined;
+            uploadCancelled = true;
+            return Response.json(null);
           default:
             throw new Error("unexpected host method " + method);
         }
@@ -248,6 +263,7 @@ try {
           chunks: number;
           stagedBytes: number;
           base64Chars: number;
+          cancelled: boolean;
         })[] = [];
         await page.addInitScript(() => {
           localStorage.clear();
@@ -261,7 +277,8 @@ try {
             });
             if (!response.ok) throw new Error(method + " failed: " + response.status);
             const value = await response.json();
-            if (method === "chat.upload.finish") window.attachmentOriginalStaged = true;
+            if (method === "chat.upload.finish" || method === "chat.upload.cancel")
+              window.attachmentUploadSettled = true;
             return { ok: true, value };
           }
           Object.assign(window, {
@@ -278,13 +295,23 @@ try {
         for (let round = 0; round <= rounds; round++)
           for (const click of [false, true]) {
             size = chunks = base64Chars = nativeLookups = 0;
+            uploadFinished = uploadCancelled = false;
             const url = server.url.href + (ext === "zip" ? "?mock&noCwd" : "?mock");
             const sample = await trial(page, url, fixture, click, intakeCase);
             if (simulationFailure) throw new Error(simulationFailure);
             if (nativeLookups !== 1) throw new Error("expected one native path lookup, got " + nativeLookups);
-            if (nativePath ? chunks !== 0 : chunks === 0 || size !== bytes)
-              throw new Error("wrong attachment byte path: " + JSON.stringify({ nativePath, chunks, size, bytes }));
-            if (round > 0) rows.push({ ...sample, click, chunks, base64Chars, stagedBytes: size });
+            const wrongPath = nativePath
+              ? chunks !== 0 || uploadFinished || uploadCancelled
+              : uploadFinished
+                ? chunks === 0 || size !== bytes
+                : !click || !uploadCancelled || size > bytes;
+            if (wrongPath)
+              throw new Error(
+                "wrong attachment byte path: " +
+                  JSON.stringify({ nativePath, click, chunks, size, bytes, uploadFinished, uploadCancelled }),
+              );
+            if (round > 0)
+              rows.push({ ...sample, click, chunks, base64Chars, stagedBytes: size, cancelled: uploadCancelled });
           }
         await page.close();
         const median = (metric: keyof Sample, click: boolean) => {
@@ -311,6 +338,7 @@ try {
             maxChunks: Math.max(...rows.map((row) => row.chunks)),
             maxStagedBytes: Math.max(...rows.map((row) => row.stagedBytes)),
             maxBase64Chars: Math.max(...rows.map((row) => row.base64Chars)),
+            cancelledSends: rows.filter((row) => row.click && row.cancelled).length,
           }),
         );
       }
