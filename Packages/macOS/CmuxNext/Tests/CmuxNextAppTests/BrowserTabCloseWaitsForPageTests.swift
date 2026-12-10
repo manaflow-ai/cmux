@@ -138,13 +138,19 @@ struct BrowserTabCloseWaitsForPageTests {
             let id = ids[1]
             let undo = try #require(services.closedTabs?.undoToasts)
             undo.pageHides.limit = .milliseconds(300)
-            undo.pageDecidesClose = { _, tab in tab.rawValue == id }
+            var decisionCount = 0
+            undo.pageDecidesClose = { _, tab in
+                if tab.rawValue == id { decisionCount += 1; return true }
+                return false
+            }
 
             #expect(services.registry.perform("closeTab", invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: id), origin: .user)))
             #expect(!pane.orderedIDs.map(\.rawValue).contains(id))
             try await PinnedPageTests.until({ store.liveTreeLists(tab: id) == false }, within: .seconds(5),
                                             report: { "the silent page's tab never closed: \(pane.orderedIDs)" })
             #expect(!pane.orderedIDs.map(\.rawValue).contains(id), "the silent page's tab came back")
+            try await Task.sleep(for: .milliseconds(700))
+            #expect(decisionCount == 1, "the timeout re-entered the page-close path \(decisionCount) times")
         }
     }
 

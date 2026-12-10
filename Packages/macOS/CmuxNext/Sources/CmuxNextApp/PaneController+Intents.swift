@@ -261,9 +261,9 @@ extension PaneController {
     /// store (`DaemonStore.intendClose`), the same log as the creates: they stay
     /// out until the daemon's records drop them, and come back only when the
     /// daemon refused the close (tab-spam-race).
-    func close(_ ids: [StripTabID]) {
+    func close(_ ids: [StripTabID], userClose: Bool? = nil) {
         guard let prepared = prepareClose(ids) else { return }
-        Self.send([prepared], from: self, userClose: CloseUndoToasts.isUserClose)
+        Self.send([prepared], from: self, userClose: userClose ?? CloseUndoToasts.isUserClose)
     }
 
     /// The local half of a close of `ids`: app-local tabs and tabs still being
