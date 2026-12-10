@@ -812,7 +812,11 @@ fi
 if (( phone_api )) && [[ -f "$repo/cmux-next-ios/rust/crates/cmux-mobile-host/Cargo.toml" ]]; then
   phone_api_dir=cmux-next-ios/rust/crates/cmux-mobile-api
   phone_api_files=("$phone_api_dir/phone-api.json" "$phone_api_dir/phone-api.surface.json")
-  if ! command -v cargo >/dev/null 2>&1; then
+  if [[ ! -f "$repo/cmux-next-ios/rust/crates/cmux-mobile-host/tests/phone_api_contract.rs" ]]; then
+    # #73277 put cmux-mobile-host back to 11-22, before this test: asking cargo for it failed the step ("no test
+    # target named phone_api_contract", run 48434772571). The repair comes back with the test.
+    echo "left: $phone_api_dir/phone-api.json not regenerated (cmux-mobile-host has no phone_api_contract test)"
+  elif ! command -v cargo >/dev/null 2>&1; then
     echo "left: $phone_api_dir/phone-api.json not regenerated (no cargo on PATH)"
   else
     phone_log="$(mktemp)"
