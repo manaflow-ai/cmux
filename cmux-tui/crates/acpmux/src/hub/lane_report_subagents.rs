@@ -87,7 +87,7 @@ fn from_session(p: &Value) -> Option<&str> {
 fn subagent_of(p: &Value) -> Option<Value> {
     let sub = p.get(crate::prompt_provenance::FROM_SUBAGENT)?;
     let word = |key: &str| {
-        sub.get(key).and_then(Value::as_str).filter(|w| crate::cli::sender::subagent_word(w))
+        sub.get(key).and_then(Value::as_str).filter(|w| crate::sender::subagent_word(w))
     };
     let (id, kind) = (word("id")?, word("type")?);
     Some(json!({"id": id, "type": kind}))
