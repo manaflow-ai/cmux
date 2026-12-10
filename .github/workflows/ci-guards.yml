@@ -1320,6 +1320,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_base_coalesce_direct_push.py
 
+      - name: Check that the NIGHTLY pointer shadow stops itself inside its step timeout
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_app_pointer_shadow_budget.py
+
       - name: Check that a cmux-rd-host change runs its macOS clippy and tests
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_rd_host_macos_route.py
@@ -1758,6 +1762,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_runner_set.py
 
+      - name: Validate the RFD 0135 gates matrix starts no leg that skips its gate
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_rfd0135_gates_workflow.py
+
       - name: Validate fast checks fail over from stalled labels
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_fast_checks_failover.py
@@ -2065,6 +2073,10 @@ jobs:
       - name: Validate the same-head compile wait
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_same_head_compile_wait.py
+
+      - name: Validate the head compile report cancels a no-verdict run past a spent REST bucket
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_head_compile_workflow.py
 
       - name: Validate a mirror checkout keeps history
         if: ${{ !cancelled() && matrix.group == 'ci' }}

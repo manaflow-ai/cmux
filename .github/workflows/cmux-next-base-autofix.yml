@@ -199,7 +199,7 @@ jobs:
     with:
       name: cmux-next-base-autofix
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # At most one run repairs per window (Once per window, above). A held run is cancelled here, and every
   # other job needs this one's run output, so a cancel that fails still skips them.
@@ -276,9 +276,36 @@ jobs:
           sparse-checkout-cone-mode: false
 
       # A read-only token of the push App, so the rulesets' current_user_can_bypass answers for the App that pushes.
+      - name: Take a CI pool token over the routing App (app-token)
+        id: app-token-pool
+        if: ${{ vars.CMUX_NEXT_BASE_AUTOFIX == '1' && format('{0}', vars.CMUX_NEXT_BASE_AUTOFIX_PUSH_PREFLIGHT) != '0' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          # Leo, 2026-12-10: "we need that to be useing all our apps". Reads take a pool App token
+          # by headroom; none over POOL_FLOOR mints the App below as before. Writes keep their App.
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "1000"
+        run: &pool-pick |
+          set -u
+          # weight = calls left per second to the hour's reset; a weighted draw spreads jobs over the pool Apps
+          now=$(date +%s); toks=(); scores=(); total=0; best=""
+          for t in $POOL_TOKENS; do
+            rl=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null | tr -d ' \n')
+            left=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
+            reset=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"reset":\([0-9]*\).*/\1/p')
+            [ "${left:--1}" -gt "$POOL_FLOOR" ] || continue
+            win=$(( ${reset:-0} - now )); [ "$win" -gt 0 ] || win=3600; [ "$win" -ge 60 ] || win=60
+            s=$(( left * 1000 / win + 1 )); toks+=("$t"); scores+=("$s"); total=$(( total + s ))
+          done
+          if [ "$total" -gt 0 ]; then
+            r=$(( (RANDOM * 32768 + RANDOM) % total ))
+            for i in "${!toks[@]}"; do r=$(( r - scores[i] )); if [ "$r" -lt 0 ]; then best=${toks[i]}; break; fi; done
+          fi
+          if [ -n "$best" ]; then echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"; fi
       - name: Mint the App's read token
-        id: app-token
-        if: vars.CMUX_NEXT_BASE_AUTOFIX == '1' && format('{0}', vars.CMUX_NEXT_BASE_AUTOFIX_PUSH_PREFLIGHT) != '0'
+        id: app-token-mint
+        if: ${{ (vars.CMUX_NEXT_BASE_AUTOFIX == '1' && format('{0}', vars.CMUX_NEXT_BASE_AUTOFIX_PUSH_PREFLIGHT) != '0') && steps.app-token-pool.outputs.token == '' }}
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -288,6 +315,13 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-contents: read
+      - name: App token (app-token)
+        id: app-token
+        if: ${{ vars.CMUX_NEXT_BASE_AUTOFIX == '1' && format('{0}', vars.CMUX_NEXT_BASE_AUTOFIX_PUSH_PREFLIGHT) != '0' }}
+        env:
+          POOL: ${{ steps.app-token-pool.outputs.token }}
+          MINT: ${{ steps.app-token-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
       # A dry run (CMUX_NEXT_BASE_AUTOFIX is not 1) pushes nothing, so it has no token here and repairs as before.
       - name: Will the push land
@@ -1521,7 +1555,11 @@ jobs:
     concurrency:
       group: cmux-next-base-autofix-${{ github.ref_name }}${{ ((needs.pushed-exports.outputs.hit == 'true' && needs.pushed-exports.outputs.exports || needs.action-exports.outputs.exports) == 'true' || needs.action-exports-linux.outputs.exports == 'true' || needs.settings-exports-linux.outputs.exports == 'true') && format('-exports-{0}', github.run_id) || '' }}
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: holds a contents write token for feat-cmux-next
+    # cmux-need-secret-repair, not cmux-need-secret: this job peaks at 22.4 GiB, and a one-job runner on a label can
+    # be handed any queued job of it, so the owned hosts book the label's largest queued job for every runner they
+    # start there (owned_elastic_runners match_need). On 2026-12-10 that booked 22.5 GiB for each 0.5-core, 1 GiB
+    # attribution or guard job on cmux-need-secret, and its queue sat at 300-600 with idle hosts refusing on memory.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-repair' }} # ephemeral-required: holds a contents write token for feat-cmux-next
     # 20 minutes of repair and push, plus the compile gate's wait (base-autofix-compile-gate.sh, 40 min) when a repair changes Swift.
     timeout-minutes: 65
     permissions:
