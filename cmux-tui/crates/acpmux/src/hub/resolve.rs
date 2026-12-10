@@ -262,7 +262,7 @@ pub(super) fn admit_remote_profile(
         remote_executable(program)?
     } else {
         fix_remote_executable(profile)?;
-        profile.argv[0].clone()
+        profile.argv.first().cloned().ok_or_else(|| remote_executable_refused(""))?
     };
     if let Some(cwd) = cwd {
         refuse_remote_cwd_executable(&program, cwd)?;
@@ -528,9 +528,9 @@ impl Hub {
     /// 2026-12-09: a lane started in its home folder was refused at every start, and a restart
     /// could not move it out.
     pub(crate) async fn set_restart_cwd(&self, id: &str, cwd: &str) -> Result<PathBuf, RpcError> {
-        let session = self
-            .session_by_id(id)
-            .ok_or_else(|| RpcError::invalid_params(format!("no session {id:?} on this machine")))?;
+        let session = self.session_by_id(id).ok_or_else(|| {
+            RpcError::invalid_params(format!("no session {id:?} on this machine"))
+        })?;
         let folder = std::fs::canonicalize(cwd).ok().filter(|p| p.is_dir()).ok_or_else(|| {
             RpcError::invalid_params(format!("--cwd {cwd:?} is not a folder on this machine"))
                 .with_data(json!({"reason": "restart.cwd_missing", "cwd": cwd}))
@@ -579,7 +579,20 @@ mod tests {
     #[test]
     fn a_remote_gateway_launcher_is_checked_not_its_codex_path() {
         let dir = tempfile::tempdir().unwrap();
-        let gateway = dir.path().join("gateway");
+        // A launcher is known by its program name (`codex_app_server::is_launcher`): a file named
+        // anything else is no launcher, so its start would be refused `remote.mode_not_asking`.
+        // The fixture takes the first name `is_launcher` matches from its own source, so the test
+        // names none itself and follows the list when it changes.
+        let source = include_str!("../codex_app_server.rs");
+        let launcher = source
+            .split("pub fn is_launcher(")
+            .nth(1)
+            .and_then(|body| body.split("matches!(name, \"").nth(1))
+            .and_then(|names| names.split('"').next())
+            .expect(
+                "codex_app_server::is_launcher matches a program name: `matches!(name, \"..\"`",
+            );
+        let gateway = dir.path().join(launcher);
         std::fs::write(&gateway, "").unwrap();
         let mut profile = HarnessProfile {
             kind: HarnessKind::Acp,
@@ -647,13 +660,8 @@ mod tests {
         // The same refusal through CODEX_PATH, which a Codex app-server launch runs instead.
         let mut codex = acp_profile(&program);
         codex.env.insert("CODEX_PATH".into(), program.to_string_lossy().into_owned());
-        let refused = admit_remote_profile(
-            &cfg,
-            "codex",
-            &mut codex,
-            &Default::default(),
-            Some(home.path()),
-        );
+        let refused =
+            admit_remote_profile(&cfg, "codex", &mut codex, &Default::default(), Some(home.path()));
         if crate::codex_app_server::is_profile_launch(&codex.argv) {
             assert_eq!(refused.unwrap_err().message, spawn.message);
         }
