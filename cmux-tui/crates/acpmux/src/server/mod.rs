@@ -31,8 +31,8 @@ pub use windows_socket::{UnixListener, bind_unix, serve_unix};
 // One module per line, in alphabetical order (with its attributes above it), so two pull
 // requests that each add a module touch different lines and merge without a conflict.
 mod abi_down;
-mod account_sign_in;
-mod accounts;
+pub(crate) mod account_sign_in;
+pub(crate) mod accounts;
 #[cfg(test)]
 #[path = "ack_latency_bench.rs"]
 mod ack_latency_bench;
@@ -62,6 +62,9 @@ pub(crate) mod channels;
 #[cfg(test)]
 #[path = "chat_window_activity_tests.rs"]
 mod chat_window_activity_tests;
+#[cfg(test)]
+#[path = "chat_window_supersede_tests.rs"]
+mod chat_window_supersede_tests;
 mod chat_windows;
 #[cfg(test)]
 #[path = "chatgpt_import_tests.rs"]
@@ -193,7 +196,7 @@ mod outbox_broker;
 mod pairing;
 mod parked_waits;
 mod paused_files;
-pub mod peer_auth;
+pub use crate::peer_auth;
 mod peer_demand_wait;
 mod peer_forward;
 mod peer_presence;
@@ -224,6 +227,7 @@ pub(crate) mod remote_guard;
 mod reply_size_tests;
 #[cfg(test)]
 mod request_admission_tests;
+mod request_supersede;
 mod requests;
 mod review_queue;
 mod routes;

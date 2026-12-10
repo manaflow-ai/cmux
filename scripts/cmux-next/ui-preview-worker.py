@@ -272,7 +272,17 @@ def drop_stale_build_trees(pkg: Path) -> list[Path]:
 # The warm .build/out's ceiling. One debug-info-free build of the shell and its packages sits well under it; swiftbuild
 # never prunes out/, so only many commits' leftovers reach it. Past it the tree goes and the next look builds cold, so a
 # preview Mac holds at most one capped tree per package.
-BUILD_OUT_CAP_BYTES = 8 * 1024**3
+# 4 GiB, under the host sweeps' 5 GiB cap on the same tree (state_caps ui_preview), so the worker prunes itself before a
+# sweep has to (swiftbuild never prunes out/, and a preview Mac regrew it quickly under the old 8 GiB ceiling).
+# UI_PREVIEW_BUILD_CAP_GIB overrides it per host.
+def _cap_bytes() -> int:
+    try:
+        return int(float(os.environ.get("UI_PREVIEW_BUILD_CAP_GIB", "4")) * 1024**3)
+    except ValueError:
+        return 4 * 1024**3
+
+
+BUILD_OUT_CAP_BYTES = _cap_bytes()
 
 
 def tree_bytes(path: Path) -> int:
@@ -1280,8 +1290,12 @@ class Worker:
         if freed := cap_build_out(pkg):
             log(f"removed {pkg / '.build/out'}: {freed / 1024**3:.1f} GiB, over its {BUILD_OUT_CAP_BYTES // 1024**3} GiB cap")
             cold = True
+        bound = COLD_BUILD_SECONDS if cold else BUILD_SECONDS
+        log(f"swift build {product}{' (cold)' if cold else ''}: starting, bound {bound} s")
+        began = time.monotonic()
         run(["swift", "build", *SWIFT_BUILD_FLAGS, "--product", product], cwd=pkg,
-            timeout=COLD_BUILD_SECONDS if cold else BUILD_SECONDS, what=f"the {product} swift build")
+            timeout=bound, what=f"the {product} swift build")
+        log(f"swift build {product}: done in {time.monotonic() - began:.1f} s")
 
     def ensure_ghosttykit(self) -> None:
         """The prebuilt GhosttyKit.xcframework for the tree's ghostty pin (the sparse tree has no submodule): kept
@@ -1823,13 +1837,22 @@ class Worker:
             except LookError as err:
                 errors.append(f"swift: {err}")
             # The heavy scene hosts warm too (the app library's cold build is minutes), so a push to their module
-            # finds an incremental build; one that fails here leaves the leaf shell warm.
+            # finds an incremental build; one that fails here leaves the leaf shell warm. A build that runs past its
+            # bound skips the hosts after it (2026-12-10): each shares the app library's cold build, so the next one
+            # would run as long, and a gallery push step sat 37 min in these builds, silent, until the fleet's
+            # run-time limit killed it.
+            slow = None
             for product in dict.fromkeys(HEAVY_SCENES.values()):
+                if slow:
+                    errors.append(f"swift {product}: skipped: {slow}")
+                    continue
                 try:
                     with stages(f"swift_{product}"):
                         self.build_shell(cold=True, product=product)
                 except LookError as err:
                     errors.append(f"swift {product}: {err}")
+                    if " ran past " in str(err):
+                        slow = f"the {product} build ran past its bound"
         if web:
             try:
                 g = self.web

@@ -124,7 +124,7 @@ public nonisolated struct HomeChiefLocalEngine: HomeChiefEngineSource {
         }
         guard let connection = await connection() else { throw .localUnreachable }
         do {
-            return try await Self.applied(files) { () async throws(HomeChiefEngineError) -> ChiefEngineReport in
+            return try await files.snapshot { () async throws(HomeChiefEngineError) -> ChiefEngineReport in
                 try await HomeChiefEngineSet.send(fields, on: connection, chief: chief)
             }
         } catch .unreachable {
@@ -134,16 +134,6 @@ public nonisolated struct HomeChiefLocalEngine: HomeChiefEngineSource {
             guard await startBrain(true) else { throw .localUnreachable }
             return try await setOnceStarted(fields)
         }
-    }
-
-    /// The card after a set: `send`'s report over the files as the brain left them. The brain writes
-    /// engine.json before it answers, so the files are read after `send`; read before it (the
-    /// receiver of `.offering` is evaluated first), a harness pick showed the old harness, model and
-    /// effort beside the new engine ("Default (OpenCode)" right after picking OpenCode).
-    static func applied(_ files: HomeChiefFiles,
-                        _ send: () async throws(HomeChiefEngineError) -> ChiefEngineReport) async throws(HomeChiefEngineError) -> HomeChiefSnapshot {
-        let report = try await send()
-        return files.snapshot().offering(report)
     }
 
     /// Sends `fields` again, spaced by a jittered backoff, until the starting brain answers or the shared connection
@@ -156,7 +146,7 @@ public nonisolated struct HomeChiefLocalEngine: HomeChiefEngineSource {
             do { try await backoff.wait(owner: "HomeChiefLocalEngine.setOnceStarted") } catch { break }
             guard let connection = await connection() else { continue }
             do {
-                return try await Self.applied(files) { () async throws(HomeChiefEngineError) -> ChiefEngineReport in
+                return try await files.snapshot { () async throws(HomeChiefEngineError) -> ChiefEngineReport in
                     try await HomeChiefEngineSet.send(fields, on: connection, chief: chief)
                 }
             } catch .unreachable {

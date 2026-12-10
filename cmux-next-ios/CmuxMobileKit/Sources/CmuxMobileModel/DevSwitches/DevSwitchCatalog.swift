@@ -58,5 +58,9 @@ extension DevSwitches {
         .workspacesKnob,
         .tabsPageMenu,
         .debugCaretTrace,
+        .chatIndicator,
+        .workspacesDeflate,
+        .workspacesOmitEmpty,
+        .workspacesSlim,
     ]
 }

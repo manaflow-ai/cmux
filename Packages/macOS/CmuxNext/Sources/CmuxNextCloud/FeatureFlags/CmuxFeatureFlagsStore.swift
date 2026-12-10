@@ -21,17 +21,19 @@ public final class CmuxFeatureFlagsStore {
     public private(set) var snapshot: CmuxFeatureFlagsSnapshot
     public private(set) var hasLoadedRemote = false
 
-    @ObservationIgnored private let apiBaseURL: @MainActor () -> URL?
-    @ObservationIgnored private let accessToken: (@MainActor () async -> String?)?
-    @ObservationIgnored private let telemetryAllowed: @MainActor () -> Bool
-    @ObservationIgnored private let channel: String
-    @ObservationIgnored private let appVersion: String
+    @ObservationIgnored let apiBaseURL: @MainActor () -> URL?
+    @ObservationIgnored let accessToken: (@MainActor () async -> String?)?
+    @ObservationIgnored let telemetryAllowed: @MainActor () -> Bool
+    @ObservationIgnored let crashInstallID: String?
+    @ObservationIgnored let commit: String?
+    @ObservationIgnored let channel: String
+    @ObservationIgnored let appVersion: String
     @ObservationIgnored private let osVersion: String
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let cacheKey: String
-    @ObservationIgnored private let installID: String
-    @ObservationIgnored private let localOverrides: [String: CmuxEvaluatedFlag.Value]
-    @ObservationIgnored private let transport: CmuxFeatureFlagsTransport
+    @ObservationIgnored let installID: String
+    @ObservationIgnored let localOverrides: [String: CmuxEvaluatedFlag.Value]
+    @ObservationIgnored let transport: CmuxFeatureFlagsTransport
     @ObservationIgnored private var reportedExposures: Set<String> = []
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var lastRefreshStartedUptime: TimeInterval?
@@ -41,6 +43,8 @@ public final class CmuxFeatureFlagsStore {
         apiBaseURL: @escaping @MainActor () -> URL?,
         accessToken: (@MainActor () async -> String?)? = nil,
         telemetryAllowed: @escaping @MainActor () -> Bool = { false },
+        crashInstallID: String? = nil,
+        commit: String? = nil,
         channel: String = CmuxFeatureFlagsStore.detectChannel(),
         appVersion: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0",
         osVersion: String = ProcessInfo.processInfo.operatingSystemVersionString,
@@ -51,6 +55,8 @@ public final class CmuxFeatureFlagsStore {
         self.apiBaseURL = apiBaseURL
         self.accessToken = accessToken
         self.telemetryAllowed = telemetryAllowed
+        self.crashInstallID = crashInstallID
+        self.commit = commit.map { String($0.prefix(12)) }
         self.channel = channel
         self.appVersion = appVersion
         self.osVersion = osVersion
@@ -83,6 +89,20 @@ public final class CmuxFeatureFlagsStore {
         return snapshot.flags[flag.key]?.value.boolValue ?? flag.defaultBool
     }
 
+    /// Whether a release gate (``CmuxFeatureFlag/releaseGates``) is open, without an exposure. Dev builds keep every
+    /// gate open so local work and UI tests still reach Cloud, Particle and pricing; nightly, rc and stable follow
+    /// the server, closed until it says otherwise. `CMUX_FEATURE_FLAGS` wins in every build.
+    public func released(_ flag: CmuxFeatureFlag) -> Bool {
+        if let override = localOverrides[flag.key]?.boolValue { return override }
+        if channel == "dev" { return true }
+        return snapshot.flags[flag.key]?.value.boolValue ?? flag.defaultBool
+    }
+
+    /// Every release gate by its page key (`cloudRelease`), each explicitly `true` or `false`.
+    public func releaseGateValues() -> [String: Bool] {
+        Dictionary(uniqueKeysWithValues: CmuxFeatureFlag.releaseGates.map { ($0.pageKey, released($0.flag)) })
+    }
+
     /// Evaluates a boolean flag and emits a lazy deduped exposure once remote or cached flag data is present.
     public func bool(_ flag: CmuxFeatureFlag) -> Bool {
         if let override = localOverrides[flag.key]?.boolValue {
@@ -96,13 +116,22 @@ public final class CmuxFeatureFlagsStore {
         return value
     }
 
+    /// Reads a string/multivariate flag without emitting an exposure event (e.g. for state hydration before a screen is reached).
+    public func peekString(_ flag: CmuxFeatureFlag) -> String? {
+        if let override = localOverrides[flag.key]?.stringValue {
+            return override
+        }
+        let evaluated = snapshot.flags[flag.key]
+        return evaluated?.value.stringValue ?? evaluated?.variant ?? flag.defaultString
+    }
+
     /// Evaluates a string/multivariate flag and emits a lazy deduped exposure once remote or cached flag data is present.
     public func string(_ flag: CmuxFeatureFlag) -> String? {
         if let override = localOverrides[flag.key]?.stringValue {
             return override
         }
         let evaluated = snapshot.flags[flag.key]
-        let value = evaluated?.variant ?? evaluated?.value.stringValue ?? flag.defaultString
+        let value = evaluated?.value.stringValue ?? evaluated?.variant ?? flag.defaultString
         if let value, hasLoadedRemote || evaluated != nil {
             recordExposureIfNeeded(key: flag.key, value: .string(value), evaluated: evaluated)
         }
@@ -134,6 +163,11 @@ public final class CmuxFeatureFlagsStore {
         refreshInBackground()
     }
 
+    func allowedAPIBaseURL() -> URL? {
+        guard let base = apiBaseURL(), Self.isAllowedOrigin(base) else { return nil }
+        return base
+    }
+
     private static func isAllowedOrigin(_ url: URL) -> Bool {
         if url.scheme == "https" { return true }
         return url.scheme == "http" && (url.host == "127.0.0.1" || url.host == "localhost")
@@ -143,7 +177,7 @@ public final class CmuxFeatureFlagsStore {
     @discardableResult
     public func refresh() async -> Bool {
         lastRefreshStartedUptime = ProcessInfo.processInfo.systemUptime
-        guard let base = apiBaseURL(), Self.isAllowedOrigin(base) else {
+        guard let base = allowedAPIBaseURL() else {
             return false
         }
         let token = await accessToken?()
@@ -151,6 +185,8 @@ public final class CmuxFeatureFlagsStore {
         let payload = CmuxFeatureFlagsWire.EvalPayload(
             distinctId: installID,
             installId: installID,
+            crashInstallId: telemetryAllowed() ? crashInstallID : nil,
+            commit: commit,
             channel: channel,
             platform: "macos",
             appVersion: appVersion,
@@ -172,16 +208,19 @@ public final class CmuxFeatureFlagsStore {
 
     private func recordExposureIfNeeded(key: String, value: CmuxEvaluatedFlag.Value, evaluated: CmuxEvaluatedFlag?) {
         guard telemetryAllowed() else { return }
-        guard let base = apiBaseURL(), Self.isAllowedOrigin(base) else { return }
+        guard let base = allowedAPIBaseURL() else { return }
         let dedupeKey = "\(key)|\(evaluated?.revision ?? 0)|\(value)"
         guard reportedExposures.insert(dedupeKey).inserted else { return }
 
         let batch = CmuxFeatureFlagsWire.ExposureBatch(
             distinctId: installID,
             installId: installID,
+            crashInstallId: crashInstallID,
+            commit: commit,
             channel: channel,
             platform: "macos",
             appVersion: appVersion,
+            flags: effectiveFlagValues(),
             exposures: [
                 CmuxFeatureFlagsWire.ExposureEntry(
                     key: key,
@@ -193,9 +232,14 @@ public final class CmuxFeatureFlagsStore {
                 )
             ]
         )
+        let accessToken = self.accessToken
         let transport = self.transport
-        Task.detached(priority: .utility) {
-            await CmuxFeatureFlagsWire.sendExposure(base: base, batch: batch, transport: transport)
+        // task-owner: fire-and-forget exposure post with 5s timeout; no cancellation handle needed.
+        Task {
+            let token = await accessToken?()
+            await Task.detached(priority: .utility) {
+                await CmuxFeatureFlagsWire.sendExposure(base: base, token: token, batch: batch, transport: transport)
+            }.value
         }
     }
 

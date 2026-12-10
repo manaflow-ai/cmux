@@ -55,6 +55,16 @@ import Testing
         #expect(NavigationPath(chiefConversation: "conv-infra", feed: feed).count == 1)
     }
 
+    @Test func theDemosMacChiefRowIsTheConversationItsMockChiefOpens() {
+        // New Message's demo seeds the Mac's rows before or after its mock Chief opens. Either way the
+        // Chief row is the mock's own conversation, so it stays the main Chief once the session has its id.
+        let feed = MacHomeFeed()
+        feed.seedNewMessageRows(macID: "mac-1")
+        #expect(feed.macChiefID == ChiefMockBackend.conversationID)
+        #expect(feed.rows?.contains { $0.id == ChiefMockBackend.conversationID && $0.kind == .chief } == true)
+        #expect(NavigationPath(chiefConversation: ChiefMockBackend.conversationID, feed: feed).isEmpty)
+    }
+
     // MARK: The top toast
 
     @Test func theToastSaysOneThingMostPressingFirst() {
@@ -70,6 +80,16 @@ import Testing
             == .unavailable(reason: "Not started", retrying: true, canRetry: false))
         // Chief answers: no toast.
         #expect(ChiefNotice.make(link: false, noMac: false, unavailable: nil, retrying: false, canRetry: true) == nil)
+    }
+
+    // MARK: The header on the bar's row
+
+    @Test func theHeaderSitsOnTheNavigationBarsRow() {
+        // iPhone 17 Pro: the status bar ends at 62, the bar at 116: the header rises a bar's height.
+        #expect(ChiefConversationContainer.barLift(shownTop: 116, windowTop: 62) == 54)
+        // No bar (hidden): it stays.
+        #expect(ChiefConversationContainer.barLift(shownTop: 62, windowTop: 62) == 0)
+        #expect(ChiefConversationContainer.barLift(shownTop: 20, windowTop: 62) == 0)
     }
 
     // MARK: The message box over the tab bar

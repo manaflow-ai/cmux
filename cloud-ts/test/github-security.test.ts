@@ -233,45 +233,200 @@ describe("security: control plane hardening", () => {
       if (ask.repo === "acme/blocked") return { code: "no_access", detail: "policy_denied", message: "blocked by team policy" };
       return { code: "no_access", detail: "repo_not_granted" };
     });
-    const t = h.thread("pol", { repo: { owner: "acme", name: "app" } });
-    await h.feature.setLogin(t.sessionId, "ghp_person");
+    const tCovered = h.thread("pol_cov", { repo: { owner: "acme", name: "covered" } });
+    const tBlocked = h.thread("pol_blk", { repo: { owner: "acme", name: "blocked" } });
+    const tUncovered = h.thread("pol_unc", { repo: { owner: "elsewhere", name: "mine" } });
+    for (const id of [tCovered.id, tBlocked.id, tUncovered.id]) {
+      const r = await h.call("PUT /v1/github/threads/:id/login", {
+        params: { id },
+        body: { proxy: { proxy: true, user: "octocat", host: "github.com" } },
+      });
+      expect(r.status).toBe(200);
+    }
 
     // App wins when covered
-    expect(await h.feature.credentialFor({ teamId: "t1", repo: "acme/covered", sessionId: t.sessionId })).toMatchObject({
+    expect(await h.feature.credentialFor({ teamId: "t1", repo: "acme/covered", sessionId: tCovered.sessionId })).toMatchObject({
       source: "app",
       token: "ghs_app_covered",
     });
+    expect((await h.call<GithubThreadStatus>("GET /v1/github/threads/:id", { params: { id: tCovered.id } })).body).toMatchObject({
+      source: "app",
+      needs: null,
+    });
 
-    // Explicit team policy denial MUST NOT be bypassed by personal login!
-    await expect(h.feature.credentialFor({ teamId: "t1", repo: "acme/blocked", sessionId: t.sessionId })).rejects.toMatchObject({
+    // Explicit team policy denial MUST NOT be bypassed by Mac reverse proxy!
+    await expect(h.feature.credentialFor({ teamId: "t1", repo: "acme/blocked", sessionId: tBlocked.sessionId })).rejects.toMatchObject({
       code: "no_access",
       detail: "policy_denied",
     });
+    expect((await h.call<GithubThreadStatus>("GET /v1/github/threads/:id", { params: { id: tBlocked.id } })).body).toMatchObject({
+      source: null,
+      needs: "no_access",
+    });
 
-    // Uncovered repo (repo_not_granted) falls back to personal login
-    expect(await h.feature.credentialFor({ teamId: "t1", repo: "elsewhere/mine", sessionId: t.sessionId })).toMatchObject({
+    // Uncovered repo (repo_not_granted) falls back to Mac reverse proxy (zero raw tokens!)
+    expect((await h.call<GithubThreadStatus>("GET /v1/github/threads/:id", { params: { id: tUncovered.id } })).body).toMatchObject({
+      githubLogin: "carried",
+      githubUser: "octocat",
+      proxy: true,
       source: "login",
-      token: "ghp_person",
+      needs: null,
     });
   });
 
-  test("personal tokens are NEVER persisted in SQLite even when CLOUD_TS_SEAL_KEY is set, and GIT_TOKEN is NEVER in session env", async () => {
+  test("personal tokens are stripped/ignored, NEVER persisted in SQLite even with CLOUD_TS_SEAL_KEY, and GIT_TOKEN is NEVER in session env", async () => {
     const h = harness({ ...ENV, CLOUD_TS_SEAL_KEY: "0".repeat(64) });
     const t = h.thread("noleak", { repo: { owner: "elsewhere", name: "mine" } });
-    const res = await h.feature.beforeSessionStart!(
-      { thread: t, machine: h.ctx.control.getMachine("m1")!, req: { agent: "echo", github: { token: "ghp_person" } } as CreateThreadRequest & GithubThreadOptions },
+    const legacyReq = {
+      agent: "echo",
+      github: { token: "ghp_person", accounts: [{ host: "github.com", user: "octocat", token: "ghp_person", active: true }] },
+    } as unknown as CreateThreadRequest & GithubThreadOptions;
+    const legacyRes = await h.feature.beforeSessionStart!(
+      { thread: t, machine: h.ctx.control.getMachine("m1")!, req: legacyReq },
       h.ctx,
     );
-    expect(res?.env?.CLOUD_TS_GITHUB_SESSION).toBe(t.sessionId);
+    // Legacy token/accounts are stripped and ignored (never carried or stored).
+    expect(legacyRes).toBeUndefined();
+    expect(legacyReq.github).toEqual({});
+    expect((await h.call<GithubThreadStatus>("GET /v1/github/threads/:id", { params: { id: t.id } })).body).toMatchObject({
+      githubLogin: "none",
+      githubUser: null,
+      source: null,
+    });
+
+    // Mac reverse proxy mode sets non-secret metadata only (NEVER GIT_TOKEN).
+    const tProxy = h.thread("noleak_proxy", { repo: { owner: "elsewhere", name: "mine" } });
+    const res = await h.feature.beforeSessionStart!(
+      {
+        thread: tProxy,
+        machine: h.ctx.control.getMachine("m1")!,
+        req: { agent: "echo", github: { proxy: { proxy: true, user: "octocat", host: "github.com" } } } as CreateThreadRequest & GithubThreadOptions,
+      },
+      h.ctx,
+    );
+    expect(res?.env?.CLOUD_TS_GITHUB_SESSION).toBe(tProxy.sessionId);
+    expect(res?.env?.CLOUD_TS_GITHUB_PROXY).toBe("1");
     expect(res?.env?.GIT_TOKEN).toBeUndefined();
     expect(JSON.stringify(res ?? {})).not.toContain("ghp_person");
 
-    // Verify zero personal login rows exist in SQLite sealed table
+    // Verify zero personal login or device rows exist in SQLite sealed table
     const tables = h.sql.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'").map((r) => r.name);
     for (const table of tables) {
       const rows = JSON.stringify(h.sql.all(`SELECT * FROM "${table}"`));
       expect(rows).not.toContain("github.logins");
+      expect(rows).not.toContain("github.devices");
       expect(rows).not.toContain("ghp_person");
+    }
+  });
+
+  test("security regressions: PUT .../login rejects raw token/accounts (400), /v1/github/device is gone, onMachineExt token always refuses, provider never returns raw token", async () => {
+    const sent: { machineId: string; m: ToMachine }[] = [];
+    const nowMs = Date.parse("2026-12-01T00:00:00Z");
+    const gh = fakeGithub(() => nowMs);
+    const feature = githubFeature({ fetch: gh.fetch, now: () => nowMs });
+    const threads = new Map<string, ThreadInfo>();
+    const machines = new Map<string, MachineInfo>([
+      ["m1", { id: "m1", name: "m1", size: "sm", state: "ready", driver: "local", createdAt: 0, lastActiveAt: 0, pooled: false, teamId: "t1" }],
+    ]);
+    const sql = new BunSql(":memory:");
+    const ctx = {
+      sql,
+      env: ENV,
+      control: {
+        getThread: (id: string) => threads.get(id),
+        listThreads: () => [...threads.values()],
+        getMachine: (id: string) => machines.get(id),
+      },
+      sendToMachine: (machineId: string, m: ToMachine) => (sent.push({ machineId, m }), true),
+      requestMachine: async () => ({}),
+      routeTag: () => "",
+      waitUntil: () => {},
+    } as unknown as FeatureCtx;
+    await feature.init!(ctx);
+    const routes = feature.routes!(ctx);
+    try {
+      // 1. POST /v1/github/device and GET /v1/github/device/:pollId are completely gone.
+      expect(routes["POST /v1/github/device"]).toBeUndefined();
+      expect(routes["GET /v1/github/device/:pollId"]).toBeUndefined();
+
+      // Connect App 101 so acme/app is App-covered.
+      const callRoute = async <T>(key: string, o: { url?: string; body?: unknown; params?: Record<string, string> } = {}) => {
+        const url = new URL(o.url ?? "http://cloud.test/x");
+        const req = new Request(url, {
+          method: key.split(" ")[0],
+          body: o.body === undefined ? undefined : JSON.stringify(o.body),
+          headers: { accept: "application/json" },
+        }) as RouteRequest;
+        Object.defineProperty(req, "params", { value: o.params ?? {} });
+        const r = routes[key]!;
+        const handler: RouteHandler = typeof r === "function" ? r : r.handler;
+        const principal = typeof r === "function" ? { kind: "user" as const, userId: "u1", teamId: "t1", role: "admin" as const } : null;
+        const res = await handler(req, { principal, url });
+        return { status: res.status, body: (await res.json().catch(() => null)) as T };
+      };
+      const conn = await callRoute<{ state: string }>("POST /v1/github/connect");
+      expect(
+        (await callRoute("GET /v1/github/callback", { url: `http://cloud.test/v1/github/callback?installation_id=101&setup_action=install&state=${conn.body.state}&code=good-code` }))
+          .status,
+      ).toBe(200);
+
+      const t: ThreadInfo = {
+        id: "th_reg",
+        title: "reg",
+        machineId: "m1",
+        sessionId: "s_reg",
+        agent: "echo",
+        model: null,
+        createdAt: 0,
+        lastSeq: 0,
+        status: "idle",
+        marks: {},
+        teamId: "t1",
+        repo: { owner: "acme", name: "app" },
+      } as ThreadInfo;
+      threads.set(t.id, t);
+
+      // 2. PUT /v1/github/threads/:id/login rejects { token } and { accounts } with HTTP 400.
+      const expectedErr = { error: "raw GitHub tokens are not accepted; use Mac GitHub proxy or the cmux GitHub App" };
+      const rejToken = await callRoute("PUT /v1/github/threads/:id/login", { params: { id: t.id }, body: { token: "ghp_person" } });
+      expect(rejToken.status).toBe(400);
+      expect(rejToken.body).toEqual(expectedErr);
+
+      const rejAccounts = await callRoute("PUT /v1/github/threads/:id/login", {
+        params: { id: t.id },
+        body: { accounts: [{ host: "github.com", user: "octocat", token: "ghp_person", active: true }] },
+      });
+      expect(rejAccounts.status).toBe(400);
+      expect(rejAccounts.body).toEqual(expectedErr);
+
+      const rejMixed = await callRoute("PUT /v1/github/threads/:id/login", {
+        params: { id: t.id },
+        body: { token: "ghp_person", proxy: { proxy: true, user: "octocat", host: "github.com" } },
+      });
+      expect(rejMixed.status).toBe(400);
+      expect(rejMixed.body).toEqual(expectedErr);
+
+      // 3. onMachineExt type: "token" ALWAYS refuses with code: "no_access" and ZERO token!
+      feature.onMachineExt!("m1", { op: "ext", ns: GITHUB_NS, type: "token", id: "req_1", body: { repo: "acme/app", sessionId: t.sessionId } }, ctx);
+      const reply = sent.pop()!.m as Extract<ToMachine, { op: "ext" }>;
+      expect(reply).toEqual({
+        op: "ext",
+        ns: GITHUB_NS,
+        type: "token.result",
+        id: "req_1",
+        body: {
+          error: "direct VM GitHub token minting has been removed; use transparent egress or Mac reverse proxy",
+          code: "no_access",
+          repo: "acme/app",
+        },
+      });
+      expect("token" in (reply.body as Record<string, unknown>)).toBe(false);
+
+      // 4. repo.ensure GitCredentialProvider NEVER returns a raw token to a VM (even without transparent egress env).
+      const cred = await gitCredential(ctx, { url: `${WEB}/acme/app.git`, teamId: "t1", userId: "u1", sessionId: t.sessionId, machineId: "m1" });
+      expect(cred).toBeNull();
+    } finally {
+      feature.shutdown?.(ctx);
     }
   });
 });
@@ -697,8 +852,9 @@ describe("security: PlatformEdge (CLOUD_TS_GITHUB_EDGE_URL) zero-token zero-expi
       expect(sealedRows.map((r) => r.v).join("\n")).not.toContain("ghp_NeverStoreThisInPlainSqlite123456");
       expect(sealedRows.map((r) => r.v).join("\n")).not.toContain("super-secret-env-val");
 
-      // Plant a legacy github.logins row in `sealed` and a legacy plaintext gitToken in `env_environments` to test startup scrubbing.
+      // Plant legacy github.logins and github.devices rows in `sealed` and a legacy plaintext gitToken in `env_environments` to test startup scrubbing.
       app1.control.ctx.sql.run("INSERT OR REPLACE INTO sealed (store, k, v, at) VALUES ('github.logins', 'sess_old', 'stale-ciphertext', ?)", Date.now());
+      app1.control.ctx.sql.run("INSERT OR REPLACE INTO sealed (store, k, v, at) VALUES ('github.devices', 'dev_old', 'stale-device', ?)", Date.now());
       const cur = JSON.parse(envRows[0]!.json) as Record<string, unknown>;
       cur.gitToken = "ghp_LegacyPlaintextToken9876543210";
       app1.control.ctx.sql.run("UPDATE env_environments SET json = ? WHERE id = ?", JSON.stringify(cur), envId);
@@ -706,7 +862,7 @@ describe("security: PlatformEdge (CLOUD_TS_GITHUB_EDGE_URL) zero-token zero-expi
       app1.stop();
     }
 
-    // Second boot against the same SQLite DB: legacy github.logins purged AND legacy plaintext gitToken scrubbed.
+    // Second boot against the same SQLite DB: legacy github.logins/github.devices purged AND legacy plaintext gitToken scrubbed.
     const app2 = await start({
       port: 0,
       dataDir,
@@ -718,7 +874,7 @@ describe("security: PlatformEdge (CLOUD_TS_GITHUB_EDGE_URL) zero-token zero-expi
       env: { ...process.env, CLOUD_TS_SEAL_KEY: sealKey },
     });
     try {
-      const legacyLogins = app2.control.ctx.sql.all<{ k: string }>("SELECT k FROM sealed WHERE store = 'github.logins'");
+      const legacyLogins = app2.control.ctx.sql.all<{ k: string }>("SELECT k FROM sealed WHERE store IN ('github.logins', 'github.devices')");
       expect(legacyLogins).toHaveLength(0);
 
       const scrubbedRows = app2.control.ctx.sql.all<{ json: string }>("SELECT json FROM env_environments");
@@ -876,7 +1032,7 @@ describe("security: transparent network-boundary GitHub egress (CLOUD_TS_GITHUB_
       const normalEnv = await normalH.feature.machineEnv!(dummyMachine, normalH.ctx);
       expect(normalEnv[GITHUB_ENV.transparentEgress]).toBeUndefined();
 
-      // With transparent egress enabled, provider returns null so repo.ensure sends ZERO raw App tokens into the VM.
+      // Provider NEVER returns raw App tokens to VMs (neither with nor without transparent egress flag).
       const transparentCred = await gitCredential(transparentH.ctx, {
         url: `${WEB}/acme/app.git`,
         teamId: "t1",
@@ -884,13 +1040,12 @@ describe("security: transparent network-boundary GitHub egress (CLOUD_TS_GITHUB_
       });
       expect(transparentCred).toBeNull();
 
-      // With transparent egress disabled, provider returns the App token as before.
       const normalCred = await gitCredential(normalH.ctx, {
         url: `${WEB}/acme/app.git`,
         teamId: "t1",
         userId: "u1",
       });
-      expect(normalCred?.token).toStartWith("ghs_101_app_");
+      expect(normalCred).toBeNull();
     } finally {
       transparentH.feature.shutdown?.(transparentH.ctx);
       normalH.feature.shutdown?.(normalH.ctx);

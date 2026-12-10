@@ -1,7 +1,6 @@
 import CmuxNextAgentPane
 import CmuxNextPages
 import CmuxNextAgentUpdates
-import CmuxNextHomeModel
 import CmuxNextSettings
 import Foundation
 import Observation
@@ -132,6 +131,11 @@ final class AgentHarnessCenter {
         try await call(.models)
     }
 
+    /// `_acpmux/connections` as the daemon answers it (Settings > Models' connections).
+    func connections() async throws -> JSONValue {
+        try await call(.connections)
+    }
+
     /// `_acpmux/harnesses` as the daemon answers it (the Chief editor's backend list).
     func harnessList() async throws -> JSONValue {
         try await call(.list)
@@ -172,14 +176,6 @@ final class AgentHarnessCenter {
         try await call(.list)["harnesses"]?.objectValue.map { Array($0.keys) } ?? []
     }
 
-    /// The Chief card's check of a new harness (one real hello turn through `_acpmux/harness/doctor`):
-    /// whether a Chief turn can run on `id`. See ``chiefCheckPassed(_:profile:)``.
-    func chiefCheck(id: String) async -> Bool {
-        guard let report = try? await doctor(id: id) else { return false }
-        let profile = (try? await call(.list))?["harnesses"]?[id]
-        return Self.chiefCheckPassed(report, profile: profile)
-    }
-
     /// Whether a doctor `report` lets a Chief switch to the harness. The doctor speaks ACP to the
     /// profile's own command; Codex's `codex app-server` speaks its own protocol, which acpmux runs
     /// through its in-process bridge, so the doctor failed Codex every time ("unknown variant
@@ -195,53 +191,13 @@ final class AgentHarnessCenter {
         return !set("probeError") && !set("unavailable")
     }
 
-    /// The daemon's harnesses a Chief's own turns can run on, for the Chief Settings picker. Not
-    /// offered: the Chief harness (family `chief`, the person's chat with a Chief), terminal-only
-    /// harnesses and ones acpmux marks unavailable, which the brain refuses (`harness_gate`);
-    /// `cloud-v2`, which carries chats to cmux Cloud rather than running a model; another harness
-    /// whose probe failed (not signed in: `gemini`, `openrouter`), while an official engine stays so
-    /// its sign-in hint shows; and a second name for one launch: acpmux keeps `codex-acp` and
-    /// `codex-app-server` as aliases of the `codex` bridge, and `github-copilot` and `openrouter`
-    /// are opencode with a default model, which OpenCode's Model picker already offers.
-    func chiefEngines() async throws -> [String] {
-        Self.chiefEngines(in: try await call(.list)["harnesses"]?.objectValue ?? [:])
-    }
-
-    /// Families that are not a model a Chief turn runs on.
-    nonisolated static let notChiefEngines: Set<String> = ["chief", "cloud-v2"]
-
-    /// ``chiefEngines()`` over one `_acpmux/harnesses` `harnesses` object, sorted by id. Of profiles
-    /// that launch the same command (kind, argv and env), the official engine's id is kept, else
-    /// the shortest id.
-    nonisolated static func chiefEngines(in harnesses: [String: JSONValue]) -> [String] {
-        let official = Set(ChiefBackend.official.map(\.id))
-        let runnable = harnesses.filter { id, profile in
-            let set = { (key: String) in profile[key].map { $0 != .null && $0 != .bool(false) } ?? false }
-            let family = profile["family"]?.stringValue ?? id
-            return !notChiefEngines.contains(family) && !notChiefEngines.contains(id)
-                && profile["kind"]?.stringValue != "terminal" && !set("unavailable")
-                && (official.contains(id) || !set("probeError"))
-        }
-        // What a profile launches; nil (never an alias) when the daemon did not send its argv.
-        func launch(_ profile: JSONValue) -> JSONValue? {
-            guard let argv = profile["argv"], argv.arrayValue?.isEmpty == false else { return nil }
-            return .array([profile["kind"] ?? .null, argv, profile["env"] ?? .null])
-        }
-        // The canonical name first: an official engine, then the shortest id, then by id.
-        let ordered = runnable.keys.sorted { a, b in
-            let rank = { (id: String) in (official.contains(id) ? 0 : 1, id.count) }
-            return rank(a) != rank(b) ? rank(a) < rank(b) : a < b
-        }
-        var launches: [JSONValue] = []
-        var kept: [String] = []
-        for id in ordered {
-            if let target = runnable[id].flatMap(launch) {
-                if launches.contains(target) { continue }
-                launches.append(target)
-            }
-            kept.append(id)
-        }
-        return kept.sorted()
+    /// The Chief card's doctor `report` with ``chiefCheckPassed(_:profile:)``'s verdict as its `ok`,
+    /// the field the card reads (webviews `parseDoctor`); the steps stay as the doctor wrote them.
+    nonisolated static func chiefDoctorReport(_ report: JSONValue, profile: JSONValue?) -> JSONValue {
+        guard report["ok"]?.boolValue != true, chiefCheckPassed(report, profile: profile),
+              var fields = report.objectValue else { return report }
+        fields["ok"] = .bool(true)
+        return .object(fields)
     }
 
     /// `_acpmux/harness/health` (cx-ny85): the daemon's last check of every harness.

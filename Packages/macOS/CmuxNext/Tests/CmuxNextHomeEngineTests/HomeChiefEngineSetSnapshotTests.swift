@@ -16,7 +16,7 @@ import Testing
         let report = try JSONDecoder().decode(ChiefEngineReport.self, from: Data(#"""
         {"engine": {"harness": "opencode"}, "choice": {"harness": "opencode"}}
         """#.utf8))
-        let snapshot = try await HomeChiefLocalEngine.applied(HomeChiefFiles(muxHome: home)) {
+        let snapshot = try await HomeChiefFiles(muxHome: home).snapshot {
             () async throws(HomeChiefEngineError) -> ChiefEngineReport in
             // The brain saves the pick, then answers.
             try? Data(#"{"harness": "opencode"}"#.utf8).write(to: engine)

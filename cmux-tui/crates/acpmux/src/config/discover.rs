@@ -376,6 +376,9 @@ pub fn discover_harnesses_from(
         // (antigravity.google/docs/ide/extensions/acp). Without `agy`, the
         // ACP Registry's `agy_acp_server.par` still takes `antigravity`.
         ("antigravity", "agy"),
+        // Kiro CLI (Amazon's `kiro-cli`) speaks ACP itself: `kiro-cli acp`
+        // (kiro.dev/docs/cli/acp/).
+        ("kiro", "kiro-cli"),
     ] {
         // An ~/.acpx entry keeps its name, except the reserved Claude names:
         // `claude` and `claude-sr` are acpmux's own Claude Code adapter
@@ -398,7 +401,7 @@ pub fn discover_harnesses_from(
                 "omp" => (HarnessKind::Acp, vec![path, "acp".into()]),
                 "prime-agent" => (HarnessKind::Acp, vec![path, "--mode".into(), "acp".into()]),
                 "grok" => (HarnessKind::Acp, vec![path, "agent".into(), "stdio".into()]),
-                "cursor-agent" | "hermes" | "agy" | "openclaw" => {
+                "cursor-agent" | "hermes" | "agy" | "openclaw" | "kiro-cli" => {
                     (HarnessKind::Acp, vec![path, "acp".into()])
                 }
                 "gemini" => (HarnessKind::Acp, vec![path, "--experimental-acp".into()]),
@@ -594,6 +597,10 @@ mod hermes_tests;
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_antigravity_tests.rs"]
 mod antigravity_tests;
+
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "discover_kiro_tests.rs"]
+mod kiro_tests;
 
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "discover_discoverable_tests.rs"]

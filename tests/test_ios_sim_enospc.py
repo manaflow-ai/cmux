@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A full disk in a cmux-next-ios-sim.sh step is the host's fault: no verdict, exit 75 (scripts/ci/ios_sim_enospc.py).
 
-2026-12-04: on cmux10s-mac-mini a UI test's app install found no space and xcodebuild retried it for 3490 s, then the
+2026-12-04: on a fleet mini a UI test's app install found no space and xcodebuild retried it for 3490 s, then the
 step failed as the commit's. The watch stops such a step at a full disk, and cleanup turns its exit into 75 with "No
 space left on device" in the summary, the build-fleet controller's no-verdict exit and disk_full class.
 
@@ -30,7 +30,7 @@ import ios_sim_enospc  # noqa: E402
 
 TOOL = ROOT / "scripts" / "ci" / "ios_sim_enospc.py"
 SIM = ROOT / "scripts" / "ci" / "cmux-next-ios-sim.sh"
-# The cmux10s-mac-mini install failure, as xcodebuild logged it (2026-12-04, ios-live cmux10s/3, ui-test.log).
+# That mini's install failure, as xcodebuild logged it (2026-12-04, ios-live slot 3, ui-test.log).
 CMUX10S = ("IDELaunchReport: Launching CmuxMobileApp Finished with error: App installation failed: Unable to Install "
            "“cmux”\nFailure Reason: This app can’t be installed because there isn’t enough storage. "
            "Delete one or more apps, or manage your storage in Settings.\nDomain: MIInstallerErrorDomain\n")
@@ -155,7 +155,7 @@ class Watch(unittest.TestCase):
         env = dict(os.environ, PYTHONPATH=str(self.tmp / "site"), FAKE_FREE_FILE=str(self.free))
         # Not -I: the sitecustomize that fakes statvfs is on PYTHONPATH.
         watch = subprocess.Popen([sys.executable, str(TOOL), "watch", "--dir", str(self.work), "--pid", str(step.pid),
-                                  "--interval", "0.2", "--grace", "2"], stderr=subprocess.PIPE, text=True, env=env)
+                                  "--interval", "0.2", "--grace", "2"], stderr=subprocess.PIPE, text=True, env=env, stdin=subprocess.DEVNULL)
         self.addCleanup(lambda: watch.poll() is None and watch.kill())
         return step, int((self.tmp / "kid").read_text()), watch
 

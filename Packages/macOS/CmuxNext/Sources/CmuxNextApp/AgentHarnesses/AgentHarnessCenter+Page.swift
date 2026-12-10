@@ -94,8 +94,12 @@ extension AgentHarnessCenter: ChiefBackendHarnesses {
         return try await add(request)["id"]?.stringValue ?? backend.id
     }
 
+    /// The Chief card's check of a harness: the doctor's report, passed when its one failure is
+    /// Codex's app-server protocol and acpmux's own probe found no error (``chiefDoctorReport(_:profile:)``).
     func doctorChiefBackend(id: String, extra: [String: any Sendable]) async throws -> JSONValue {
-        try await doctor(id: id, extra: extra)
+        let report = try await doctor(id: id, extra: extra)
+        guard report["ok"]?.boolValue != true else { return report }
+        return Self.chiefDoctorReport(report, profile: (try? await harnessList())?["harnesses"]?[id])
     }
 
     func chiefBackendError(_ error: any Error) -> PageError {

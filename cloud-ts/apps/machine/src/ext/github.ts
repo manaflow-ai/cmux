@@ -6,29 +6,22 @@ import {
   GITHUB_ENV,
   GITHUB_NS,
   GITHUB_PROXY_PLACEHOLDER_TOKEN,
-  GITHUB_TOKEN_USER,
   type GitIdentity,
-  type GithubAccessDetail,
   type GithubAccountInfo,
-  type GithubErrorCode,
   type GithubForget,
   type GithubMachineStatus,
   type GithubProxyRequest,
   type GithubProxyResponse,
   type GithubProxySession,
-  type GithubTokenError,
-  type GithubTokenRequest,
-  type GithubTokenResult,
   cleanGitIdentity,
   parseRepoPath,
 } from "@cloud-ts/protocol/ext/github";
 import type { MachineApi, MachineExt } from "./types.ts";
 
-// git and gh on the machine, with ZERO static tokens on disk (`hosts.yml` is never written)
-// and ZERO static boot-time `$GIT_TOKEN` / `$GH_TOKEN` reliance (zero expiry failures on
-// multi-day/week sessions).
+// git and gh on the machine, with ZERO GitHub tokens ever entering the VM (no `hosts.yml`
+// on disk, no static `$GIT_TOKEN` / `$GH_TOKEN`, and no direct VM token minting).
 //
-// Four modes of operation, all per-request and zero-disk-secret:
+// Zero-token modes of operation:
 //   1. Transparent Network-Boundary Egress (`CLOUD_TS_GITHUB_TRANSPARENT_EGRESS=1`): Freestyle
 //      Outbound TLS rules steer `https://github.com` and `https://api.github.com` directly through
 //      PlatformEdge — git connects directly with no blanket insteadOf rewrite and gh passes only a
@@ -42,13 +35,7 @@ import type { MachineApi, MachineExt } from "./types.ts";
 //      (or per-repo rewrites when coexisting with transparent egress) and routes `gh` through it,
 //      relaying `proxy.request` / `proxy.response` over the control plane to the person's Mac —
 //      ZERO tokens in the VM or control plane.
-//   4. Control-plane App tokens: `git-credential-cloud-ts` and the `gh` wrapper ask this process
-//      over a unix socket on every operation; short-lived repo-scoped App tokens are refreshed
-//      in memory before expiry (10-minute margin) and never written to disk.
 
-const REFRESH_BEFORE_MS = 10 * 60_000;
-const LOGIN_CACHE_MS = 5 * 60_000;
-const ASK_TIMEOUT_MS = 30_000;
 const PROXY_TIMEOUT_MS = 65_000;
 const HELPER = "git-credential-cloud-ts";
 
@@ -222,8 +209,6 @@ case "$ans" in
       fi
     fi
     exec "$real" "$@" ;;
-  ?*)
-    GH_TOKEN="$ans" exec "$real" "$@" ;;
 esac
 exec "$real" "$@"
 `;
@@ -313,7 +298,6 @@ const helperCommand = (p: GithubPaths) => (/^[\w./-]+$/.test(p.helper) ? p.helpe
 
 export type GitProxy = { origin: string; protocol: string; host: string; prefix: string; helpers: string[] };
 
-let proxies: GitProxy[] = [];
 /** Active loopback proxy origin (`http://127.0.0.1:<port>`) when Mac proxy or PlatformEdge is active. */
 let activeLoopbackProxyOrigin: string | null = null;
 /** When non-null (transparent egress + Mac proxy coexistence), rewrite ONLY these repos through loopback. */
@@ -430,7 +414,6 @@ export function wireGitProxies(
   } catch (e) {
     process.stderr.write(`[machine] github: git proxy wiring: ${(e as Error).message}\n`);
   }
-  proxies = found;
   return found;
 }
 
@@ -474,33 +457,6 @@ export function applyGitIdentity(home: string, identity: GitIdentity | undefined
 // Only the machine agent wires itself; a test or tool that imports this file does not.
 const wired = process.env.CLOUD_TS_MACHINE_ID ? installGithubWiring(process.env.CLOUD_TS_HOME ?? homedir()) : null;
 
-type Cached = { cred: GithubTokenResult; at: number };
-class TokenRefused extends Error {
-  constructor(
-    message: string,
-    readonly code: GithubErrorCode | undefined,
-    readonly detail: GithubAccessDetail | undefined,
-  ) {
-    super(message);
-  }
-}
-
-export function refusalLine(kind: "credential" | "gh", repo: string | null, e: Error): string {
-  const r = e instanceof TokenRefused ? e : undefined;
-  const tag =
-    r?.code === "not_connected"
-      ? "github.not_connected"
-      : r?.code === "no_access"
-        ? r.detail === "repo_not_granted" || r.detail === "policy_denied"
-          ? "policy.denied"
-          : "policy.denied owner_not_connected"
-        : null;
-  const msg = e.message.replace(/\s+/g, " ").replace(/\.$/, "");
-  if (!tag) return `cloud-ts: ${msg}`;
-  return `cmux github ${kind}: ${repo ?? "-"}: ${tag.split(" ")[0]}: ${msg}. Next: Connect GitHub with \`cmux accounts github-connect\`, then run this again. [${tag}]`;
-}
-
-type Pending = { resolve: (c: GithubTokenResult) => void; reject: (e: Error) => void; timer: Timer };
 type PendingProxy = { resolve: (r: GithubProxyResponse) => void; reject: (e: Error) => void; timer: Timer };
 
 const real = (p: string) => {
@@ -515,9 +471,6 @@ const STRIP_EDGE_RES_HEADERS = new Set(["authorization", "cookie", "set-cookie",
 
 class GithubExt implements MachineExt {
   readonly ns = GITHUB_NS;
-  private cache = new Map<string, Cached>(); // `${sessionId}|${repo}`
-  private inflight = new Map<string, Promise<GithubTokenResult>>();
-  private pending = new Map<string, Pending>();
   private pendingProxy = new Map<string, PendingProxy>();
   private server: ReturnType<typeof Bun.serve> | null = null;
   private proxyServer: ReturnType<typeof Bun.serve> | null = null;
@@ -605,9 +558,7 @@ class GithubExt implements MachineExt {
           try {
             return new Response(await this.local(f));
           } catch (e) {
-            const op = f.get("op");
-            const repo = op === "token" ? parseRepoPath(f.get("input")) : parseRepoPath(/^path=(.*)$/m.exec(f.get("input") ?? "")?.[1]);
-            return new Response(`error=${refusalLine(op === "token" ? "gh" : "credential", repo, e as Error)}\n`);
+            return new Response(`error=cloud-ts: ${(e as Error).message.replace(/\s+/g, " ")}\n`);
           }
         },
       });
@@ -834,7 +785,7 @@ class GithubExt implements MachineExt {
     return new Response(payload, { status: res.status, headers });
   }
 
-  /** One request from the helper or the gh wrapper. The answer is the script's stdout. */
+  /** One request from the helper or the gh wrapper. NEVER pulls or returns raw GitHub tokens. */
   private async local(f: URLSearchParams): Promise<string> {
     const op = f.get("op");
     const input = f.get("input") ?? "";
@@ -853,51 +804,14 @@ class GithubExt implements MachineExt {
       if (this.transparentEgressEnabled()) {
         return "transparent=1";
       }
-      // PlatformEdge loopback mode: route gh straight through the zero-token loopback proxy!
+      // PlatformEdge loopback mode: route gh straight through the zero-token loopback proxy.
       if (this.activeEdge()) {
         return `proxy=${this.ensureLoopbackProxy()}`;
       }
-      // Control-plane App token mode: fetch a fresh short-lived token per invocation (never stale).
-      return (await this.credential(repo, sessionId)).token;
-    }
-    // Multi-host GHE tokens are never stored or handed out on the VM.
-    if (op === "hosts-get" || op === "hosts-erase") return "";
-    // git's credential protocol: key=value lines.
-    const attrs = new Map(
-      input
-        .split("\n")
-        .map((l) => l.split(/=(.*)/s) as [string, string | undefined])
-        .filter(([k, v]) => k && v !== undefined)
-        .map(([k, v]) => [k, v!] as const),
-    );
-    const gh = githubOrigin();
-    let path = attrs.get("path");
-    let proxied = false;
-    if (attrs.get("protocol") !== gh.protocol || attrs.get("host")?.toLowerCase() !== gh.host) {
-      const via = proxies.find((x) => x.protocol === attrs.get("protocol") && x.host === attrs.get("host")?.toLowerCase() && (path ?? "").startsWith(x.prefix));
-      if (!via) return "";
-      path = path!.slice(via.prefix.length);
-      proxied = true;
-    }
-    const repo = parseRepoPath(path);
-    if (op === "erase") {
-      this.cache.delete(`${sessionId ?? ""}|${repo ?? ""}`);
       return "";
     }
-    if (op !== "get") return "";
-    // Under transparent network-boundary egress, never pull a raw GitHub token into the VM:
-    // Freestyle Outbound TLS injects auth at the network boundary.
-    if (this.transparentEgressEnabled()) return "";
-    let c: GithubTokenResult;
-    try {
-      c = await this.credential(repo, sessionId);
-    } catch (e) {
-      // NEVER fall back to handing out a personal token when the control plane refuses the repo!
-      if (proxied) return "";
-      throw e;
-    }
-    const expiry = c.expiresAt ? `password_expiry_utc=${Math.floor(c.expiresAt / 1000)}\n` : "";
-    return `username=${GITHUB_TOKEN_USER}\npassword=${c.token}\n${expiry}`;
+    // NEVER pull raw GitHub tokens into the VM for git credential get/erase or multi-host GHE.
+    return "";
   }
 
   /** The session a git or gh run belongs to: named by its env, else the session whose folder holds its cwd. */
@@ -913,53 +827,8 @@ class GithubExt implements MachineExt {
     return best?.id;
   }
 
-  private fresh(c: Cached): boolean {
-    return c.cred.expiresAt ? c.cred.expiresAt - Date.now() > REFRESH_BEFORE_MS : Date.now() - c.at < LOGIN_CACHE_MS;
-  }
-
-  credential(repo: string | null, sessionId: string | undefined): Promise<GithubTokenResult> {
-    const key = `${sessionId ?? ""}|${repo ?? ""}`;
-    const have = this.cache.get(key);
-    if (have && this.fresh(have)) return Promise.resolve(have.cred);
-    let p = this.inflight.get(key);
-    if (!p) {
-      p = this.ask({ repo: repo ?? undefined, sessionId })
-        .then((cred) => {
-          this.cache.set(key, { cred, at: Date.now() });
-          return cred;
-        })
-        .finally(() => this.inflight.delete(key));
-      this.inflight.set(key, p);
-    }
-    return p;
-  }
-
-  private ask(body: GithubTokenRequest): Promise<GithubTokenResult> {
-    const api = this.api;
-    if (!api) return Promise.reject(new Error("the machine agent is not ready"));
-    const id = newId("ghq");
-    return new Promise<GithubTokenResult>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error("the control plane did not answer"));
-      }, ASK_TIMEOUT_MS);
-      this.pending.set(id, { resolve, reject, timer });
-      api.send({ op: "ext", ns: GITHUB_NS, type: "token", id, body });
-    });
-  }
-
   handle(msg: Parameters<MachineExt["handle"]>[0], api: MachineApi) {
     switch (msg.type) {
-      case "token.result": {
-        const w = msg.id ? this.pending.get(msg.id) : undefined;
-        if (!w) return;
-        this.pending.delete(msg.id!);
-        clearTimeout(w.timer);
-        const b = (msg.body ?? {}) as Partial<GithubTokenResult & GithubTokenError>;
-        if (typeof b.token === "string") w.resolve(b as GithubTokenResult);
-        else w.reject(new TokenRefused(b.error ?? "no token", b.code, b.detail));
-        return;
-      }
       case "proxy.response": {
         const b = (msg.body ?? {}) as Partial<GithubProxyResponse>;
         const id = (typeof b.id === "string" && b.id) || msg.id;
@@ -995,10 +864,6 @@ class GithubExt implements MachineExt {
       }
       case "forget": {
         const b = (msg.body ?? {}) as GithubForget;
-        for (const k of [...this.cache.keys()]) {
-          const [s, r] = k.split("|");
-          if ((b.sessionId === undefined || s === b.sessionId) && (b.repo === undefined || r === b.repo)) this.cache.delete(k);
-        }
         if (b.sessionId !== undefined && !b.keepAccounts && b.repo === undefined) {
           this.proxySessions.delete(b.sessionId);
           this.syncProxyWiring();
@@ -1017,8 +882,7 @@ class GithubExt implements MachineExt {
         return;
       }
       case "seal": {
-        // Before a snapshot: drop all cached tokens, clear proxy state, and ensure zero tokens on disk.
-        this.cache.clear();
+        // Before a snapshot: clear proxy state and ensure zero tokens on disk.
         this.proxySessions.clear();
         this.syncProxyWiring();
         this.cleanLegacySyncedGh();
@@ -1036,7 +900,7 @@ class GithubExt implements MachineExt {
           installed: !!this.server,
           binDir: p.binDir,
           sock: p.sock,
-          cached: this.cache.size,
+          cached: 0,
           ghConfigDir: p.ghConfigDir,
           accounts,
           proxyUrl: activeLoopbackProxyOrigin,
@@ -1055,7 +919,6 @@ class GithubExt implements MachineExt {
     activeLoopbackProxyOrigin = null;
     activeLoopbackProxyRepos = null;
     if (this.paths) rmSync(this.paths.sock, { force: true });
-    for (const w of this.pending.values()) clearTimeout(w.timer);
     for (const w of this.pendingProxy.values()) clearTimeout(w.timer);
   }
 }

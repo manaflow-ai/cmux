@@ -76,7 +76,7 @@ final class PaletteScopeChipView: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         label.stringValue = chip.title
-        icon.image = PaletteText.symbol(chip.symbol, size: Metrics.smallIconSize)
+        icon.image = PaletteText.symbol(chip.symbol, size: Metrics.iconSize)
         rule.wantsLayer = true
         rule.isHidden = style != .header || !isTop
         [icon, label, rule].forEach(addSubview)
@@ -93,15 +93,23 @@ final class PaletteScopeChipView: NSView {
 
     nonisolated override var isFlipped: Bool { true }
 
-    /// The icon's square: measured and laid out with the same value.
-    static var iconBox: CGFloat { Metrics.smallIconSize + Metrics.space1 }
+    /// The icon's square: matches row glyphs (`Metrics.iconSize`) so the scope chip icon lines up with the list below.
+    static var iconBox: CGFloat { Metrics.iconSize }
+
+    /// Leading padding inside a `.token` chip: aligns the chip's leading icon with `PaletteLayout.gutter`
+    /// while the chip itself sits `PaletteLayout.scopeChipInset` from the card's leading edge.
+    private var tokenLeadingPadding: CGFloat { max(Metrics.space3, PaletteLayout.gutter - PaletteLayout.scopeChipInset) }
+    /// Trailing padding inside a `.token` chip: gives the label optical clearance from the concentric corner curve.
+    private var tokenTrailingPadding: CGFloat { max(tokenLeadingPadding, Metrics.space4 + Metrics.space2) }
 
     var preferredHeight: CGFloat {
-        style == .token ? PaletteText.height(label) + Metrics.space2 * 2 : max(PaletteText.height(label), Metrics.iconSize)
+        style == .token
+            ? max(PaletteText.height(label) + Metrics.space2, PaletteLayout.searchHeight - PaletteLayout.scopeChipInset * 2)
+            : max(PaletteText.height(label), Metrics.iconSize)
     }
 
     var fittingWidth: CGFloat {
-        let padding = style == .token ? Metrics.space3 * 2 : 0
+        let padding = style == .token ? tokenLeadingPadding + tokenTrailingPadding : 0
         let ruleSpace = rule.isHidden ? 0 : Metrics.space4 + Metrics.dividerThickness
         return padding + Self.iconBox + Metrics.space2 + PaletteText.fittingWidth(label) + ruleSpace
     }
@@ -134,20 +142,22 @@ final class PaletteScopeChipView: NSView {
                 }
                 layer?.borderColor = Palette.separator.cgColor
                 layer?.borderWidth = ink.outlined ? Metrics.dividerThickness : 0
-                layer?.cornerRadius = Metrics.buttonCornerRadius(fitting: bounds.size)
+                layer?.cornerCurve = .continuous
+                layer?.cornerRadius = PaletteLayout.scopeChipCornerRadius(fitting: bounds.size)
             } else {
                 layer?.backgroundColor = nil
                 layer?.borderWidth = 0
             }
         }
-        let inset = style == .token ? Metrics.space3 : 0
+        let leadingInset = style == .token ? tokenLeadingPadding : 0
+        let trailingInset = style == .token ? tokenTrailingPadding : 0
         let iconSize = Self.iconBox
-        icon.frame = NSRect(x: inset, y: (bounds.height - iconSize) / 2, width: iconSize, height: iconSize)
+        icon.frame = NSRect(x: leadingInset, y: (bounds.height - iconSize) / 2, width: iconSize, height: iconSize)
         let labelHeight = PaletteText.height(label)
         let ruleSpace = rule.isHidden ? 0 : Metrics.space4 + Metrics.dividerThickness
         let labelX = icon.frame.maxX + Metrics.space2
         label.frame = pixelAligned(NSRect(x: labelX, y: (bounds.height - labelHeight) / 2,
-                                          width: max(0, bounds.width - labelX - inset - ruleSpace), height: labelHeight))
+                                          width: max(0, bounds.width - labelX - trailingInset - ruleSpace), height: labelHeight))
         let ruleHeight = Metrics.iconSize
         rule.frame = NSRect(x: bounds.width - Metrics.dividerThickness, y: (bounds.height - ruleHeight) / 2,
                             width: Metrics.dividerThickness, height: ruleHeight)
