@@ -112,6 +112,9 @@ class TestOnlyChanges(unittest.TestCase):
     def test_the_measured_test_only_heads_build_nothing(self) -> None:
         if not (ROOT / "webviews").is_dir():
             self.skipTest("webviews/ is not checked out (sparse checkout)")
+        if cp.partial_clone(ROOT):
+            # router_web answers None on a blob-filtered clone (Changed test files run's checkout); its own test covers that.
+            self.skipTest("this checkout filters blobs, so router_web does not scan webviews/ imports here")
         files = ["webviews/test/new-tab-pick-ignores-started-chats.test.tsx",
                  "webviews/src/agent-session/acpmux/question/askRendererMatrix.test.ts",
                  "webviews/bench/chat-open-ab.sh"]
