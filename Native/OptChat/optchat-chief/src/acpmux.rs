@@ -51,6 +51,9 @@ pub struct SessionSpec {
 /// compactor nodes), valued with its home id; its children never carry it
 /// (they keep `mux.parent`). Quit counts and endAgents exclude these.
 pub const CHIEF_TAG: &str = "cmux.chief";
+/// acpmux's tag naming the session that answers for a short-lived one (acpmux `reply_to.rs`):
+/// on each turn, this Chief's stable session (`brain/chief_inbox.rs`).
+pub const REPLY_TO_TAG: &str = "session.reply_to";
 /// `turn` or `compactor`, next to `cmux.chief`.
 pub const CHIEF_ROLE_TAG: &str = "cmux.chief.role";
 /// The compactor's `cmux.chief.role`.
