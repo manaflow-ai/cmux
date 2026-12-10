@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from queue import Queue
 from threading import Event
+from time import monotonic
 import unittest
 from unittest.mock import Mock, call, patch
 
@@ -34,6 +35,25 @@ class RelaunchLogTest(unittest.TestCase):
         self.assertEqual(events.get_nowait(), paint)
         self.assertTrue(events.empty())
         self.assertTrue(ready.is_set())
+
+    def test_paint_timestamp_accepts_unified_log_offsets(self):
+        expected = bench.datetime.fromisoformat("2026-12-10T15:18:31.888271+00:00").timestamp()
+        for timestamp in (
+            "2026-12-10 15:18:31.888271+0000",
+            "2026-12-10 15:18:31.888271+00:00",
+            "2026-12-10 07:18:31.888271-0800",
+        ):
+            with self.subTest(timestamp=timestamp):
+                events = Queue()
+                events.put({
+                    "eventMessage": "chat-open painted ms=1 seen=true session=fixture",
+                    "timestamp": timestamp,
+                })
+
+                paint = bench.wait_for_paint(events, "fixture", expected - 1, monotonic() + 1)
+
+                self.assertEqual(paint["status"], "painted")
+                self.assertEqual(paint["paint_epoch"], expected)
 
 
 class NativeWorkspaceFrameTest(unittest.TestCase):
