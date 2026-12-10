@@ -192,6 +192,22 @@ CLA_ACTION_PINNED_SUCCESSORS = [
     manaflow-ai/cla-github-action@0e326dccffce7a67ee8ed2bf6e78edea34167ab0
     a6bbe50d018907d223beef3ee830e9812cdbdff713bd2567c313eb3b1562e6c2
   ].freeze,
+  # The comment-write-quota successor of the lander-bot allowlist cla.yml
+  # (2026-12-09): action 699ae41 (manaflow-ai/cla-github-action#29)
+  # takes the signed verdict from reads, so when every author has signed and
+  # only the PR comment write is refused by GITHUB_TOKEN's spent budget, it
+  # warns and passes instead of failing (cmux#78517 run 48293107810 and
+  # #78518 run 48293135998: "Error occured when creating a pull request
+  # comment", reset 1564 s away). Unsigned authors and other write failures
+  # still fail. Only the action pin changes. Listed between the read-token and
+  # rate-limit-wait entries so the transition matrix keeps reading the first
+  # and the last.
+  %w[
+    manaflow-ai/cla-github-action@3b78ca23b6d5da6243e24b0b57baf5dca6ad9085
+    ad54e9097ec6c429f6d593d429b1b1539642934bb021d2bf05d83d489ef8cd10
+    manaflow-ai/cla-github-action@699ae41df2aa47a9780c4e05b31bf3305b70a726
+    b33bf5e31fd6e0b4c7524834e67c446319febad626461b8b4158a1c915d7a6f2
+  ].freeze,
   # The rate-limit-wait successor (2026-11-25): action 3b78ca2 waits for
   # GitHub's retry-after or x-ratelimit-reset (capped at 420 s, inside the
   # 10 minute job) when GITHUB_TOKEN and every CLA_READ_TOKEN are spent,
@@ -405,7 +421,7 @@ EXPECTED_GUARD_WORKFLOW_DIGEST = "7b9c67a121e79df4453f198adbf6db390b584171960536
 # The guard workflow remains pinned to its reviewed immutable bytes. The CLA
 # policy itself is validated structurally, then authorized by an exact-head
 # trusted review.
-EXPECTED_GUARD_SCRIPT_DIGEST = "d835bbe1e57c366c4f65fb51bbe21b23103143268b5910c82be6181c9245f917"
+EXPECTED_GUARD_SCRIPT_DIGEST = "67045d2ef8970886c7ae5ea29c1cb118fff57bd3d476bf4c15615d8ea8cb5b6f"
 # Migration marker for the base v2 guard validator. That validator requires
 # the literal EXPECTED_WORKFLOW_DIGEST while it checks this candidate. The v3
 # validator does not use this inert marker for policy authorization.
@@ -1643,6 +1659,7 @@ def run_action_transition_regression_matrix!
   successor_ref, successor_from, successor_to = CLA_ACTION_RUNNER_SUCCESSOR_PINS.fetch(0)
   read_from_ref, read_from, read_to_ref, read_to = CLA_ACTION_PINNED_SUCCESSORS.fetch(0)
   wait_from_ref, wait_from, wait_to_ref, wait_to = CLA_ACTION_PINNED_SUCCESSORS.fetch(-1)
+  quota_from_ref, quota_from, quota_to_ref, quota_to = CLA_ACTION_PINNED_SUCCESSORS.fetch(1)
   gate_ref, gate_from, gate_to = CLA_ACTION_RUNNER_SUCCESSOR_PINS.fetch(-1)
   need_ref, need_from, need_to = CLA_ACTION_RUNNER_SUCCESSOR_PINS.fetch(-2)
   final = CLA_ACTION_FINAL
@@ -1694,6 +1711,14 @@ def run_action_transition_regression_matrix!
     ["rate-limit wait action with unpinned bytes", wait_from_ref, wait_to_ref, true, wait_from, nil, nil, false, "0" * 64],
     ["rate-limit wait with helper", wait_from_ref, wait_to_ref, true, wait_from, "1" * 64, LEGACY_CLA_HELPER_PATH, false, wait_to],
     ["rate-limit wait to variable-free gate", gate_ref, gate_ref, true, gate_from, nil, nil, true, gate_to],
+    ["lander allowlist to comment-write quota", quota_from_ref, quota_to_ref, true, quota_from, nil, nil, true, quota_to],
+    ["comment-write quota no-op", quota_to_ref, quota_to_ref, false, quota_to, nil, nil, true],
+    ["comment-write quota to final", quota_to_ref, final, true, quota_to, nil, nil, true],
+    ["comment-write quota reverted", quota_to_ref, quota_from_ref, true, quota_to, nil, nil, false, quota_from],
+    ["comment-write quota bytes under the old action", quota_from_ref, quota_from_ref, true, quota_from, nil, nil, false, quota_to],
+    ["comment-write quota action with unpinned bytes", quota_from_ref, quota_to_ref, true, quota_from, nil, nil, false, "0" * 64],
+    ["comment-write quota from unreviewed base", quota_from_ref, quota_to_ref, true, "0" * 64, nil, nil, false, quota_to],
+    ["comment-write quota with helper", quota_from_ref, quota_to_ref, true, quota_from, "1" * 64, LEGACY_CLA_HELPER_PATH, false, quota_to],
     ["variable-free gate no-op", gate_ref, gate_ref, false, gate_to, nil, nil, true],
     ["variable-free gate to final", gate_ref, final, true, gate_to, nil, nil, true],
     ["variable-free gate reverted", gate_ref, gate_ref, true, gate_to, nil, nil, false, gate_from],
