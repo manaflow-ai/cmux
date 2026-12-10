@@ -45,9 +45,8 @@ build() {
   mkdir -p "$logs"
   uptime >> "$out/host.txt"
   CMUX_BUILD_METRICS_DIR="$logs" CMUX_BUILD_METRICS_OUTPUT="$logs/metrics.json" \
-    /usr/bin/time -lp scripts/cmux-next/check-release-compile.sh \
-    ${flags[@]+"${flags[@]}"} "$derived" 2>"$logs/stderr.log" || status=$?
-  cat "$logs/stderr.log" >&2
+    /usr/bin/time -lp -o "$logs/resources.txt" scripts/cmux-next/check-release-compile.sh \
+    ${flags[@]+"${flags[@]}"} "$derived" || status=$?
   # A missing timer record cannot become a zero time.
   awk -v config="$configuration" -v phase="$phase" -v status="$status" '
     /^real [0-9]+[.][0-9]+$/ { wall = $2; user = sys = rss = "" }
@@ -59,7 +58,7 @@ build() {
       printf "%s\t%s\t%s\t%s\t%s\t%s\n", config, phase, status, wall, cpu, rss
       if (wall == "" || cpu == "" || rss == "") exit 1
     }
-  ' "$logs/stderr.log" | tee -a "$out/measurements.tsv" || return 1
+  ' "$logs/resources.txt" | tee -a "$out/measurements.tsv" || return 1
   if [[ "$status" == 0 ]]; then
     find "$derived/Build/Products" -type f \
       \( -name CmuxNextApp -o -name libCmuxNextApp.dylib \) \
