@@ -23,12 +23,14 @@ import Testing
     func anOrderPassAfterAReconcileChangesNothing(count: Int) {
         var (registry, live) = registry(count)
         // The daemons' order with four new workspaces in it: one claimed for window b, one for a window not open yet,
-        // one nobody claimed and one held. Two listed workspaces closed.
-        var order = live
+        // one nobody claimed and one held. Two listed workspaces closed: the daemons list them no more (an id still in
+        // the order is live to the rule, which files it again as an orphan).
+        let closed: Set<String> = ["ws0", "ws1"]
+        var order = live.filter { !closed.contains($0) }
         order.insert("claimed", at: count / 2)
         order.insert("opens", at: 1)
         order += ["orphan", "held"]
-        registry.reconcile(live: order, dead: ["ws0", "ws1"], placements: ["claimed": "b", "opens": "c"], held: ["held"], fallbackWindow: "a")
+        registry.reconcile(live: order, dead: closed, placements: ["claimed": "b", "opens": "c"], held: ["held"], fallbackWindow: "a")
         #expect(registry.owner(of: "claimed") == "b", "fixture: the claimed workspace is not in its window")
         #expect(registry.owner(of: "held") == nil && registry.owner(of: "ws0") == nil, "fixture: a held or closed workspace is listed")
 
