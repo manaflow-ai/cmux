@@ -56,7 +56,8 @@ function sources() {
 // reads it (--sysroot in the wasm target's RUSTFLAGS). The host toolchain is untouched.
 function overlaySysroot(run, target) {
   const sysroot = run("rustc", ["--print", "sysroot"]).trim();
-  if (existsSync(join(sysroot, "lib", "rustlib", TARGET, "lib")) && !process.env.CMUX_GITHUB_REFS_WASM_OVERLAY) return null;
+  if (existsSync(join(sysroot, "lib", "rustlib", TARGET, "lib")) && !process.env.CMUX_GITHUB_REFS_WASM_OVERLAY)
+    return null;
   const channel = /^\s*channel\s*=\s*"([^"]+)"/m.exec(readFileSync(join(tui, "rust-toolchain.toml"), "utf8"))?.[1];
   if (!channel) throw new Error(`no channel in cmux-tui/rust-toolchain.toml for the ${TARGET} rust-std`);
   const root = join(target, "wasm-sysroot", channel);
@@ -73,7 +74,9 @@ function overlaySysroot(run, target) {
   try {
     const archive = join(tmp, `${name}.tar.xz`);
     const get = (from, to) =>
-      execFileSync("curl", ["-fsSL", "--retry", "3", "--max-time", "300", "-o", to, from], { stdio: ["ignore", "inherit", "inherit"] });
+      execFileSync("curl", ["-fsSL", "--retry", "3", "--max-time", "300", "-o", to, from], {
+        stdio: ["ignore", "inherit", "inherit"],
+      });
     get(url, archive);
     get(`${url}.sha256`, `${archive}.sha256`);
     const want = readFileSync(`${archive}.sha256`, "utf8").trim().split(/\s+/)[0];
@@ -84,7 +87,9 @@ function overlaySysroot(run, target) {
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
-  console.warn(`gen-github-refs-wasm: the ${channel} toolchain at ${sysroot} has no ${TARGET} and cannot take one; built with ${url} unpacked in ${root}`);
+  console.warn(
+    `gen-github-refs-wasm: the ${channel} toolchain at ${sysroot} has no ${TARGET} and cannot take one; built with ${url} unpacked in ${root}`,
+  );
   return root;
 }
 
