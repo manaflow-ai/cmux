@@ -128,6 +128,31 @@ class StableKeyHolder {
   }
 }
 
+/// Whether a row's size change moves the scroll offset by the same amount, so the rows in view stay still.
+/// virtual-core's default compensates a first measurement whose row starts above the offset, but a re-measurement
+/// only while the reader is not scrolling up. Scrolling up a chat of tool calls is when rows above the view re-measure
+/// most (a tool body, highlight or fold drawn after the row's first frame), so with the default each one moved every
+/// row in view by its delta, against the wheel: the hitch Leo described from Lucas's screen (2026-12-10, "a lot of tool
+/// calls in the transcript e.g. from gemini and scrolling up will cause hitches up and down a little bit"). Here a
+/// re-measured row wholly above the offset is compensated in every direction. The write goes through the library's
+/// own adjustment, which WebKit wheels and iOS gestures already hold as an offset until a write is safe, so momentum
+/// is not interrupted. A row that spans the top edge is left to the default rule: its growth is below the anchor.
+export function adjustsScrollOnResize(
+  item: Pick<VirtualItem, "key" | "start" | "size">,
+  scrollOffset: number,
+  firstMeasure: boolean,
+): boolean {
+  return firstMeasure ? item.start < scrollOffset : item.start + item.size <= scrollOffset;
+}
+
+export function resizeMovesScroll(
+  item: VirtualItem,
+  _delta: number,
+  instance: Virtualizer<HTMLDivElement, Element>,
+): boolean {
+  return adjustsScrollOnResize(item, instance.getScrollOffset(), !instance.itemSizeCache.has(item.key));
+}
+
 /**
  * Thin wrapper around `@tanstack/react-virtual` chat end-anchored mode (`anchorTo: "end"`).
  * Lives under `src/ui/` alongside `VirtualList.tsx` so React Compiler can optimize transcript
@@ -190,6 +215,12 @@ export function useChatVirtualizer(options: ChatVirtualizerOptions): ChatVirtual
       }
     },
   });
+
+  // virtual-core reads the size-change rule from the instance, not from its options. `remeasureMounted` swaps it
+  // out and back while it runs.
+  useLayoutEffect(() => {
+    virtualizer.shouldAdjustScrollPositionOnItemSizeChange = resizeMovesScroll;
+  }, [virtualizer]);
 
   // Bound `itemSizeCache` to live row keys so long-running chats that shed older records never
   // accumulate unbounded dead string keys in the JS heap.
