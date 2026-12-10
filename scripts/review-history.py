@@ -119,6 +119,9 @@ def collect(args: argparse.Namespace) -> int:
     until = date.fromisoformat(args.until) if args.until else date.today()
     pages = 0
     quota = graphql(RATE_ONLY, {})["rateLimit"]  # one point, no search page: --floor holds from the first page
+    # The preflight's own cost says nothing about a search page; until one has run, assume the node
+    # upper bound (page PRs x 101 nodes / 100 = page + 1 for page <= 100). Later pages use the last real cost.
+    quota = {**quota, "cost": args.page + 1}
     with cache.open("a") as out:
         while pages < args.max_pages:
             if quota["remaining"] - quota["cost"] < args.floor:
