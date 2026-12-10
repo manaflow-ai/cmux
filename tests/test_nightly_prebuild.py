@@ -181,7 +181,7 @@ class SignOnlyDownload(unittest.TestCase):
     it, 3 of 16 ranges were reset, and one failed try ended the run. A sign-only take has no compile to fall back on, so a
     download that fails outright is tried again within the sign-only budget."""
 
-    def run_take(self, tries, spend=60, size=None):
+    def run_take(self, tries, spend=60, size=None, signer_only=True):
         clock = {"t": 0.0}
         seen = []
 
@@ -206,7 +206,7 @@ class SignOnlyDownload(unittest.TestCase):
                 patch.dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_ENV=str(github_env)),
                 patch.object(pb, "STAGING", root / "staging"),
                 patch.object(pb, "take_wait", return_value=("ready", "")),
-                patch.object(pb, "sign_only", return_value=True),
+                patch.object(pb, "sign_only", return_value=signer_only),
                 patch.object(pb, "archive_size", return_value=size),
                 patch.object(pb, "check_handoff", return_value={"sha256": "x", "source_sha": "y"}),
                 patch.object(pb, "source_sha", return_value="y"),
@@ -249,7 +249,7 @@ class SignOnlyDownload(unittest.TestCase):
     def test_download_bound_scales_with_the_archive(self):
         self.assertEqual(pb.download_bound(None), pb.DOWNLOAD_WAIT_SECONDS)
         self.assertEqual(pb.download_bound(1_000_000), pb.DOWNLOAD_WAIT_SECONDS)
-        big = 712_104_879
+        big = 2_848_000_000  # the 2848 MB archive of run 48542727643: past the 10 min floor
         self.assertEqual(pb.download_bound(big), pb.DOWNLOAD_SLACK_SECONDS + big / pb.DOWNLOAD_MIN_BYTES_PER_SECOND)
         self.assertGreater(pb.download_bound(big), 300)
 
@@ -277,6 +277,24 @@ class SignOnlyDownload(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(seen, [pb.SIGN_ONLY_DOWNLOAD_WAIT_SECONDS])
         self.assertIn("timed out", log)
+
+    def test_a_ready_app_is_downloaded_again_not_recompiled(self):
+        # Run 48542727643: the blob download was reset, the one try's 120 s ran out, and the signer recompiled a ready
+        # app. A take that may compile now tries again within DOWNLOAD_WAIT_SECONDS too.
+        code, output, log, seen, _ = self.run_take(["exit", "ok"], signer_only=False)
+        self.assertEqual(code, 0)
+        self.assertEqual(output, "hit=true\n")
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen[0], pb.DOWNLOAD_WAIT_SECONDS)
+        self.assertIn("a ready app is downloaded again, not compiled", log)
+
+    def test_a_take_that_may_compile_compiles_once_its_budget_is_spent(self):
+        code, output, log, seen, spent = self.run_take(["exit"], signer_only=False)
+        self.assertEqual(code, 0)
+        self.assertEqual(output, "hit=false\n")
+        self.assertIn(f"tries used the {pb.DOWNLOAD_WAIT_SECONDS}s download budget", log)
+        self.assertLessEqual(spent, pb.DOWNLOAD_WAIT_SECONDS + pb.POLL_SECONDS + 60)
+        self.assertLess(pb.DOWNLOAD_WAIT_SECONDS, pb.SIGN_ONLY_DOWNLOAD_WAIT_SECONDS)
 
 
 class HandoffContract(unittest.TestCase):

@@ -166,13 +166,10 @@ REJUDGE_MAX = 25
 # Each entry: outputs (globs), generator, check (the command that exits non-zero when the committed output differs
 # from a fresh run), ci (the file under scripts/ci or .github/workflows that runs that check on every base push).
 # tests/test_ci_ui_proof_verdict.py CheckedOutputsTest holds every entry to its check and its CI.
-CHECKED_OUTPUTS = (
-    {"outputs": ("Native/OptChat/optchat-chief/inspector/index.html",),
-     "generator": "scripts/cmux-next/build-optchat-inspector-web.sh",
-     "check": "scripts/cmux-next/build-optchat-inspector-web.sh --check",
-     # web-bundle-matrix.yml runs it on every feat-cmux-next push; build-web-bundles.sh in every nightly build.
-     "ci": "scripts/ci/web-bundle-matrix.sh"},
-)
+# tests/test_ui_proof_checked_outputs.py holds the rule with a patched-in entry. The Chief memory inspector page
+# (cmux#78596's case) left the list with cmux#78641: it is ignored build output (RFD 0048), so no pull request
+# changes it.
+CHECKED_OUTPUTS: tuple = ()
 REGENERATED = "Regenerated output a CI check holds to its generator, no look needed"
 
 
