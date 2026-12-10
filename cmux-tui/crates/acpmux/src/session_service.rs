@@ -212,11 +212,12 @@ impl SessionGate for ConfiguredSessionGate {
         // machines): this machine's own read of the hub's book must list the dialer too.
         // A machine that just joined reaches here before the hub's next book does: wait for
         // the book a few seconds rather than refuse the dialer.
-        // A miss asks for a fresh read rather than waiting for the timed one
-        // (`Hub::mesh_book_find_fresh`).
+        // A miss asks for a fresh read rather than waiting for the timed one, then waits for a
+        // dialer a read dropped a moment ago (`Hub::mesh_book_find_settled`).
         let listed = hub
-            .mesh_book_find_fresh(BOOK_WAIT, |machines| machines.get(from).cloned())
+            .mesh_book_find_settled(from, false, BOOK_WAIT)
             .await
+            .map(|(_, host)| host)
             .ok_or(());
         let Ok(host) = listed else {
             return Err(ServiceRefusal::new(
