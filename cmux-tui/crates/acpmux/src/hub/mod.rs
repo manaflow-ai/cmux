@@ -428,6 +428,7 @@ pub(crate) mod settled_view;
 mod shared;
 mod turns_file;
 pub use shared::Shared;
+mod cut_cause;
 #[cfg(test)]
 mod shared_row_tests;
 mod shutdown;
@@ -765,13 +766,7 @@ impl WaitReason {
     }
 }
 
-/// True when a permission request is an agent's question (`questions.rs`): what tells the
-/// person about it says the agent asks, never that it needs a permission.
-pub(crate) fn is_question(request: &Value) -> bool {
-    questions::needs_person(request)
-}
-
-pub(crate) use questions::question_prompt;
+pub(crate) use questions::{is_question, question_prompt};
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -905,9 +900,9 @@ pub struct TurnInfo {
     /// second copy of the prompt hear this turn (`turns.rs` `pending_turn`).
     pub accepted: bool,
     /// The paired device that sent this Web turn while every Web prompt and steer in it came from
-    /// it (`Hub::owner_phone_full_access` reads it again), or the app-pane phone that started this
-    /// Local turn (`Hub::turn_device`); None for another Local turn, one another client touched and
-    /// one recovered after a restart. Narrowed beside `control`, under the turn lock (P1-F1).
+    /// it (`Hub::owner_phone_full_access` reads it again), or the phone served as the app that
+    /// sent this Local turn (`Hub::turn_device`), after a restart too; None for the Mac app's own
+    /// and one another client touched. Narrowed beside `control`, under the turn lock (P1-F1).
     pub device: Option<String>,
 }
 
