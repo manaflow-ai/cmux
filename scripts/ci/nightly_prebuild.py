@@ -78,10 +78,6 @@ RUN_WAIT_SECONDS = 25 * 60
 # The shared downloader gives mandatory artifacts much longer retries. This optional transfer normally takes seconds
 # (see download-run-artifact.py) and must leave time for the signer to compile if it stalls.
 DOWNLOAD_WAIT_SECONDS = 120
-# When the signer may not compile (the off-signer build, Leo 2026-12-08), a timed-out download fails the nightly, so
-# there is no compile to leave time for: the download gets the mandatory artifacts' budget. Run 48486480319's
-# nightly-next-one failed at 120 s on an archive its prebuild took 146 s to upload.
-SIGN_ONLY_DOWNLOAD_WAIT_SECONDS = 15 * 60
 POLL_SECONDS = 15
 # A failed API read (a 5xx, a spent token bucket's 403, a timeout) is asked again until reads have failed this long
 # in a row; only then does nightly-next-one compile itself. One failed read used to end the wait at once: run
@@ -502,13 +498,8 @@ def main(argv: list[str] | None = None) -> int:
     shutil.rmtree(STAGING, ignore_errors=True)  # a cancelled run's leftover would make install's rename fail
     deadline = time.monotonic() + RUN_WAIT_SECONDS
     verdict, why = take_wait(api_fetch, repo, run_id)
-    signer_only = None
     if verdict == "ready":
-        signer_only = sign_only(api_fetch, repo, run_id)
-        if signer_only:
-            timeout = SIGN_ONLY_DOWNLOAD_WAIT_SECONDS
-        else:
-            timeout = min(DOWNLOAD_WAIT_SECONDS, deadline - time.monotonic())
+        timeout = min(DOWNLOAD_WAIT_SECONDS, deadline - time.monotonic())
         try:
             if timeout <= 0:
                 raise reuse.reuse.Miss("the handoff wait ended before downloading the archive")
@@ -524,7 +515,7 @@ def main(argv: list[str] | None = None) -> int:
         emit("hit", "true")
         with open(os.environ["GITHUB_ENV"], "a") as handle:
             handle.write("CMUX_PREBUILT_APP=1\n")
-    elif signer_only if signer_only is not None else sign_only(api_fetch, repo, run_id):
+    elif sign_only(api_fetch, repo, run_id):
         # Leo, 2026-12-08: signer Macs do nothing but sign. vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER=off brings back the
         # signer compile.
         print(f"::error title=nightly prebuild::no verified app from {BUILD_JOB} ({why}); the signer does not compile. "

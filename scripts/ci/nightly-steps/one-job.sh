@@ -130,7 +130,7 @@ case "${1:-}" in
     while IFS= read -r line; do
       export "${line?}"
       printf '%s\n' "$line" >> "${GITHUB_ENV:-/dev/null}"
-    done < <(printf '%s\n' "$lines")
+    done <<< "$lines"
     python3 "$(dirname "$0")/../background_build.py" start --state "$RUNNER_TEMP/nightly-helper-builds" verify-final-dmg \
       -- bash "$(dirname "$0")/verify-final-dmg.sh"
     ;;

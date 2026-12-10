@@ -196,9 +196,10 @@ github_egress_probe >&2
 seed_build_root_package_cache() {
   local seed="$build_root/scripts/ci/swiftpm_prefetch_binary_artifacts.py"
   [[ "$(uname -s)" == Darwin && -f "$seed" && -d "$build_root/Packages/macOS/CmuxNext" ]] || return 0
-  # shellcheck source=scripts/ci/lib/swiftpm-seed.sh
-  source scripts/ci/lib/swiftpm-seed.sh
-  swiftpm_seed_package_cache "$build_root" "$build_root/.spm-cache/.package-cache"
+  echo "==> Seeding the build root's SwiftPM cache ($build_root/.spm-cache/.package-cache/artifacts)"
+  CMUX_SWIFTPM_PIN_CHECKOUTS="$build_root/.spm-cache/checkouts" \
+    python3 "$seed" --package-path "$build_root/Packages/macOS/CmuxNext" \
+      --cache "$build_root/.spm-cache/.package-cache/artifacts" || true
   # A from-source CCmuxAppFFI and its published archive can carry different checksums at the same URL.
   # Verify the pinned archive and clear the superseded workspace record before SwiftPM resolves it.
   python3 "$seed" --prepare-app-ffi "$build_root/Packages/macOS/CmuxNext" "$build_root/.spm-cache" || \
