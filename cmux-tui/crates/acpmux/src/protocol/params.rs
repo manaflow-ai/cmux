@@ -354,8 +354,9 @@ keyed! {
     SubsessionLimitsParams: ["sessionId", "maxRunning", "workspaceId"];
     /// `acp.trust.get`.
     TrustGetParams: ["cwd", "sessionId", "peer"];
-    /// `acp.trust.set`.
-    TrustSetParams: ["cwd", "level", "sessionId", "peer"];
+    /// `acp.trust.set`. `homeConfirmed`: the person chose the home folder as the chat's folder
+    /// (`server/remote_guard/home_rule.rs`).
+    TrustSetParams: ["cwd", "level", "sessionId", "peer", "homeConfirmed"];
     /// `_acpmux/warm`.
     WarmParams: ["sessionIds", "limit"];
     /// `_acpmux/watch_take_over`.

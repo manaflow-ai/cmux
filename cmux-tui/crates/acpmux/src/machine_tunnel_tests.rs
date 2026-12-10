@@ -120,7 +120,7 @@ fn reason(error: &RpcError) -> &str {
 }
 
 fn public_of(dir: &Path) -> String {
-    crate::cli::mesh_node_key::load_or_create_at(dir).unwrap().public_key_b64()
+    crate::mesh_node_key::load_or_create_at(dir).unwrap().public_key_b64()
 }
 
 #[tokio::test]
@@ -206,7 +206,7 @@ async fn a_pending_rekey_is_finished_even_with_peers() {
     let dir = tempfile::tempdir().unwrap();
     let _ = public_of(dir.path());
     let lock = KeyHolder::acquire(dir.path()).unwrap();
-    crate::cli::mesh_node_key::write_pending_held(dir.path(), &lock, &[9u8; 32]).unwrap();
+    crate::mesh_node_key::write_pending_held(dir.path(), &lock, &[9u8; 32]).unwrap();
     drop(lock);
     let candidate = pending_public(dir.path()).unwrap();
     let platform = platform(dir.path().into(), None, takes_the_key).await;
@@ -459,18 +459,18 @@ async fn an_attach_finishes_a_pending_rekey_the_link_put_off_adopting() {
     let link = dir.path().join("link");
     std::fs::create_dir_all(&link).unwrap();
     std::fs::write(link.join("config.json"), r#"{"install":"inst_a","port":0}"#).unwrap();
-    crate::cli::mesh_node_key::record_link_home(&link, Some(dir.path())).unwrap();
+    crate::mesh_node_key::record_link_home(&link, Some(dir.path())).unwrap();
     let platform = platform(dir.path().into(), None, takes_the_key).await;
     let target = machine(&platform.origin);
     let rekeys = tokio::sync::Mutex::new(());
     // A rekey whose answer was lost left its candidate.
     let lock = KeyHolder::acquire(dir.path()).unwrap();
-    crate::cli::mesh_node_key::write_pending_held(dir.path(), &lock, &[9u8; 32]).unwrap();
+    crate::mesh_node_key::write_pending_held(dir.path(), &lock, &[9u8; 32]).unwrap();
     drop(lock);
     let candidate = pending_public(dir.path()).unwrap();
-    assert!(crate::cli::mesh_node_key::rekey_pending(dir.path()));
+    assert!(crate::mesh_node_key::rekey_pending(dir.path()));
     assert!(
-        !crate::cli::mesh_node_key::link_serves_node_key(Some(&link), dir.path()),
+        !crate::mesh_node_key::link_serves_node_key(Some(&link), dir.path()),
         "the link does not adopt while the rekey is pending"
     );
     let finished = finish_pending_rekey(&rekeys, &target, dir.path(), None, TOKEN, |_| Ok(()))
@@ -479,8 +479,8 @@ async fn an_attach_finishes_a_pending_rekey_the_link_put_off_adopting() {
         .unwrap();
     assert_eq!(pending_outcome(&finished)["wgPublicKey"], json!(candidate));
     assert_eq!(public_of(dir.path()), candidate);
-    assert!(!crate::cli::mesh_node_key::rekey_pending(dir.path()));
-    assert!(crate::cli::mesh_node_key::link_serves_node_key(Some(&link), dir.path()));
+    assert!(!crate::mesh_node_key::rekey_pending(dir.path()));
+    assert!(crate::mesh_node_key::link_serves_node_key(Some(&link), dir.path()));
 }
 
 #[tokio::test]
@@ -553,7 +553,7 @@ async fn a_rekey_is_refused_while_an_adoption_depends_on_the_key() {
         assert_eq!(std::fs::read(KeyFile::Node.path_in(dir.path())).unwrap(), key_bytes);
         // A pending rekey, as an attach finishes it first: refused the same way.
         let lock = KeyHolder::acquire(dir.path()).unwrap();
-        crate::cli::mesh_node_key::write_pending_held(dir.path(), &lock, &[9u8; 32]).unwrap();
+        crate::mesh_node_key::write_pending_held(dir.path(), &lock, &[9u8; 32]).unwrap();
         drop(lock);
         let refused = finish_pending_rekey(
             &rekeys,
