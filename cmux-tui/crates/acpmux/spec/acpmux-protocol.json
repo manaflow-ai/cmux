@@ -11496,8 +11496,12 @@
         "_meta": {
           "$ref": "#/types/RequestMeta"
         },
+        "endsOwner": true,
+        "endsTerminal": true,
         "ifLive": true,
-        "sessionId": true
+        "sessionId": true,
+        "stopsWork": true,
+        "waitWhileLive": true
       },
       "type": "object"
     },
