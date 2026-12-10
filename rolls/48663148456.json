@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48663148456",
+  "recorded_at": "2026-12-10T22:45:23Z",
+  "reason": "cmux-tui 84dc93ef0527 changes the image's cmux-tui (pinned deff98a9dee3)",
+  "dry_run": false,
+  "cmux_tui": "84dc93ef052737be6a17c1a548fc755a982b51e1",
+  "fixes": [
+    {
+      "sha": "1fc3d518b0329e2dd7652f86e4f19dc423f03edf",
+      "mergedAt": "2026-12-10T21:10:37Z",
+      "subject": "acpmux: broker control reads cheap, streams free slots once answered, creates jump routine calls (#79624)"
+    },
+    {
+      "sha": "f461cfda9c3570ee017e198a3db9469d897c99d6",
+      "mergedAt": "2026-12-10T21:03:21Z",
+      "subject": "acpmux: a quiet kept circuit rides through instead of being replaced at 500 ms (#79508)"
+    },
+    {
+      "sha": "b42686d0f24e292a0ab52a9cae7cd73fc3cf7f8a",
+      "mergedAt": "2026-12-10T20:58:18Z",
+      "subject": "Regenerate the app-host schema index from current action exports (#79590)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T22:45:23Z",
+    "snapshot_id": "sh-5df901fdcc4f4a7ab8d9fc7c65cfdbd4",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48663148456): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "3b31cf385ac2a4af6da65fb173c6bb0dc8ea321f",
+    "image": "cloud-native-auto-84dc93ef-48663148456-1",
+    "revision": "ci-48663148456-1",
+    "at": "2026-12-10T22:45:23Z"
+  },
+  "rolled_back": false
+}
