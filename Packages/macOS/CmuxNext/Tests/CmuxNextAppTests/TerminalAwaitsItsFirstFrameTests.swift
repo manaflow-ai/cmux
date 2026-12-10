@@ -50,6 +50,13 @@ import Testing
             return condition()
         }
 
+        /// Its daemon's replay of `screen` reaches it and its output lane has parsed it.
+        func parses(_ screen: String) async throws {
+            io.send(.replay(Data(screen.utf8)))
+            try #require(await settles { session.showsContent }, "the replay never reached the terminal")
+            await session.surfaceView.lane?.drained()
+        }
+
         func close() {
             io.finish()
             session.close()
@@ -170,5 +177,26 @@ import Testing
         try await EvictedTerminalRevealFrameTests.drawn(terminal.session)
         #expect(await terminal.settles { pane.pane.paintHold.kept == nil }, "the terminal drew its first frame and the pane still kept the tab before")
         #expect(terminal.presents.count > 0)
+    }
+
+    /// A terminal attached only when it is first shown (a tab the load made and nobody showed, revealed by a close): its
+    /// renderer drew its first frame before its daemon's replay was in its screen, an empty screen with a cursor, and the
+    /// pane showed that frame for a few refreshes before the text. The wait goes on to a frame drawn after the screen's
+    /// contents were parsed. Counts only.
+    @Test func aFrameDrawnBeforeTheScreensContentsDoesNotEndTheWait() async throws {
+        let pane = Pane(), terminal = Terminal()
+        defer { terminal.close(); pane.tearDown() }
+        try #require(terminal.session.surfaceView.surface != nil, "libghostty created no surface")
+        let (before, _) = Self.swapped(to: terminal, in: pane)
+        try #require(pane.pane.paintHold.kept === before, "the pane dropped the tab it showed for a terminal with no frame")
+        terminal.shows(sequence: 1) // its renderer's first frame: no contents yet, a cursor alone
+        for _ in 0..<8 { terminal.session.surfaceView.framePresenter?.pass(); await Task.yield() }
+        #expect(pane.pane.paintHold.kept === before, "a frame drawn before the screen's contents arrived ended the wait: an empty screen with a cursor showed")
+        try await terminal.parses("you@mac ~ % ls\r\nREADME.md\r\nyou@mac ~ % ")
+        var sequence: UInt64 = 1
+        #expect(await terminal.settles { sequence += 1; terminal.shows(sequence: sequence); return pane.pane.paintHold.kept == nil },
+                "frames drawn after the screen's contents were parsed showed and the pane still kept the tab before")
+        pane.pane.layoutSubtreeIfNeeded()
+        #expect(pane.shown.contains { $0 === terminal.host } && !pane.shown.contains { $0 === before })
     }
 }
