@@ -355,6 +355,7 @@ pub(super) const fn operation_owner(operation: ResourceOperation) -> OperationOw
         | ResourceOperation::ChiefProfileList
         | ResourceOperation::ChiefProfileGet
         | ResourceOperation::ChiefProfileCreate
+        | ResourceOperation::ChiefProfileClone
         | ResourceOperation::ChiefProfileAdopt
         | ResourceOperation::ChiefProfileUpdate
         | ResourceOperation::ChiefProfileDelete
