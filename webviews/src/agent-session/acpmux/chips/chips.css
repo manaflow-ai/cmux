@@ -684,8 +684,23 @@ button.cv-thumb:focus-visible {
 .cv-playback__loop {
   background: var(--ds-surface-inset);
 }
-.cv-playback__play {
+.cv-playback__play,
+.cv-playback__mute {
   background: var(--ds-surface-inset);
+}
+/* The video viewer's row (VideoViewer): the scrub bar across, the clock, then the existing controls. */
+.cv-media-viewer__controls .cv-playback {
+  max-width: min(100%, 960px);
+}
+/* The video viewer shows the same clip over the pane: the inline copy under it is hidden, so it never
+ * shows through the lightbox scrim as a second player (MediaPlayer `expanded`). */
+.cv-media.is-expanded > .cv-media__frame,
+.cv-media.is-expanded > .cv-media__actions {
+  visibility: hidden;
+}
+/* Under the viewer's own row a click on the video plays or pauses it. */
+.cv-media-stage .cv-media__frame.is-playing video {
+  cursor: default;
 }
 .cv-playback__scrub {
   flex: 1;

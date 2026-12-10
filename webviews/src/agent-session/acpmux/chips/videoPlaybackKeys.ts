@@ -27,6 +27,18 @@ export function applyPlaybackKey(key: PlaybackKey, videos: HTMLVideoElement[]): 
       for (const video of videos) video.loop = loop;
       return true;
     }
+    case "mute": {
+      // The lead carries the sound; a compare viewer's second clip stays muted.
+      lead.muted = !lead.muted;
+      return true;
+    }
+    case "seek": {
+      const duration = Number.isFinite(lead.duration) ? lead.duration : undefined;
+      const time = Math.max(0, Math.min(lead.currentTime + key.seconds, duration ?? Infinity));
+      for (const video of videos)
+        video.currentTime = Math.min(time, Number.isFinite(video.duration) ? video.duration : time);
+      return true;
+    }
   }
 }
 
@@ -37,6 +49,8 @@ export function onPlaybackKeyDown(event: KeyboardEvent<HTMLElement>, videos: () 
   if (!key) return;
   const target = event.target as HTMLElement | null;
   if (key.kind === "toggle" && target?.closest("button, input, video")) return;
+  // The scrub's own arrows move it; the dialog's arrows seek everywhere else.
+  if (key.kind === "seek" && target?.closest("input")) return;
   if (applyPlaybackKey(key, videos())) {
     event.preventDefault();
     event.stopPropagation();

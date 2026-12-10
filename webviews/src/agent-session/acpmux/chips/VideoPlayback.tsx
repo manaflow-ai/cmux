@@ -18,9 +18,25 @@ import { rangeDrag } from "../../../ui/rangeRelease";
 
 /// What the bar shows of the lead clip, read when it changes. A snapshot in state, never read off the
 /// element while rendering: React Compiler memoizes such reads on the element, which does not change.
-type VideoSnapshot = { present: boolean; rate: number; loop: boolean; paused: boolean; time: number; duration: number };
+type VideoSnapshot = {
+  present: boolean;
+  rate: number;
+  loop: boolean;
+  paused: boolean;
+  muted: boolean;
+  time: number;
+  duration: number;
+};
 
-const NO_VIDEO: VideoSnapshot = { present: false, rate: 1, loop: false, paused: true, time: 0, duration: 0 };
+const NO_VIDEO: VideoSnapshot = {
+  present: false,
+  rate: 1,
+  loop: false,
+  paused: true,
+  muted: false,
+  time: 0,
+  duration: 0,
+};
 
 function snapshotOf(video: HTMLVideoElement | undefined): VideoSnapshot {
   if (!video) return NO_VIDEO;
@@ -29,6 +45,7 @@ function snapshotOf(video: HTMLVideoElement | undefined): VideoSnapshot {
     rate: video.playbackRate,
     loop: video.loop,
     paused: video.paused,
+    muted: video.muted,
     time: video.currentTime,
     duration: Number.isFinite(video.duration) ? video.duration : 0,
   };
@@ -40,7 +57,17 @@ function useVideoState(videos: () => HTMLVideoElement[]): VideoSnapshot {
   useEffect(() => {
     const list = videos();
     const update = () => setSnapshot(snapshotOf(list[0]));
-    const events = ["ratechange", "play", "pause", "timeupdate", "seeked", "loadedmetadata", "durationchange"];
+    const events = [
+      "ratechange",
+      "play",
+      "pause",
+      "timeupdate",
+      "seeking",
+      "seeked",
+      "loadedmetadata",
+      "durationchange",
+      "volumechange",
+    ];
     for (const video of list) for (const name of events) video.addEventListener(name, update);
     // `loop` is an attribute, not an event: watch it so the toggle shows what the element does.
     const observer = typeof MutationObserver === "undefined" ? undefined : new MutationObserver(update);
@@ -54,9 +81,11 @@ function useVideoState(videos: () => HTMLVideoElement[]): VideoSnapshot {
   return snapshot;
 }
 
-/// Speed, frame step and loop for `videos` (the first leads). `transport` adds play, a scrub bar
-/// and the clock, for the compare viewer, whose clips have no native bar. `videos` changes identity
-/// when its elements do.
+/// Speed, frame step and loop for `videos` (the first leads). `transport` adds play, a scrub bar,
+/// the clock and sound, for a viewer whose clips have no native bar (the video viewer, the compare
+/// viewer). The scrub seeks on a click or a drag; Left and Right on it move a frame's worth of the
+/// range's step (the dialog's own Left and Right move five seconds). `videos` changes identity when
+/// its elements do.
 export function PlaybackBar({ videos, transport = false }: { videos: () => HTMLVideoElement[]; transport?: boolean }) {
   const t = useT();
   const state = useVideoState(videos);
@@ -100,6 +129,17 @@ export function PlaybackBar({ videos, transport = false }: { videos: () => HTMLV
           <span className="cv-playback__clock" aria-hidden="true">
             {clockTime(state.time)} / {clockTime(state.duration)}
           </span>
+          <button
+            type="button"
+            className="cv-playback__button cv-playback__mute"
+            aria-pressed={state.muted}
+            aria-label={t("media.mute")}
+            title={`${t("media.mute")} (M)`}
+            disabled={!lead}
+            onClick={() => apply({ kind: "mute" })}
+          >
+            <SoundGlyph muted={state.muted} />
+          </button>
         </>
       )}
       <fieldset className="cv-playback__group" aria-label={t("media.speed")}>
@@ -328,6 +368,29 @@ function StepGlyph({ direction }: { direction: -1 | 1 }) {
     >
       <path d="M3 2.5v9l6-4.5z" fill="currentColor" />
       <rect x={10} y={2.5} width={1.6} height={9} rx={0.8} fill="currentColor" />
+    </svg>
+  );
+}
+
+function SoundGlyph({ muted }: { muted: boolean }) {
+  return (
+    <svg
+      width={14}
+      height={14}
+      viewBox="0 0 14 14"
+      aria-hidden="true"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.4}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      <path d="M2 5.2h2.2L7.2 2.6v8.8L4.2 8.8H2z" fill="currentColor" />
+      {muted ? (
+        <path d="M9.4 5.2l3.2 3.6M12.6 5.2l-3.2 3.6" />
+      ) : (
+        <path d="M9.4 4.6a3.2 3.2 0 0 1 0 4.8M11 3a5.4 5.4 0 0 1 0 8" />
+      )}
     </svg>
   );
 }

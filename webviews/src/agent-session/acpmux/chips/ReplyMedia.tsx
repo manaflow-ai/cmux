@@ -268,7 +268,11 @@ export function MediaPlayer({
     );
   const open = mediaOpenRequest(source);
   return (
-    <span ref={media} className={`cv-media is-video${short ? " has-short-video" : ""}`} data-path={path}>
+    <span
+      ref={media}
+      className={`cv-media is-video${short ? " has-short-video" : ""}${expanded ? " is-expanded" : ""}`}
+      data-path={path}
+    >
       <VideoThumbnail
         src={src}
         name={name}
@@ -427,10 +431,11 @@ export function VideoViewer({
             onError={onError}
             videoRef={forwardRef}
             onPlay={onPlay}
+            bar
           />
         </div>
         <div className="cv-media-viewer__controls">
-          <PlaybackBar videos={videos} />
+          <PlaybackBar videos={videos} transport />
         </div>
       </div>
     </Dialog>
@@ -469,6 +474,7 @@ export function VideoThumbnail({
   onError,
   onPlay,
   videoRef,
+  bar = false,
 }: {
   src: string;
   name: string;
@@ -478,6 +484,10 @@ export function VideoThumbnail({
   /** Called before explicit playback starts; return a position to continue from. */
   onPlay?(element: HTMLVideoElement): number | undefined;
   videoRef?(element: HTMLVideoElement | null): void;
+  /// The viewer's own row plays, scrubs and shows the clock (VideoPlayback.tsx PlaybackBar
+  /// `transport`): no native bar, no hover preview, a click on the video plays or pauses it, and a
+  /// play the row starts counts as the person's Play (sound, the handoff position).
+  bar?: boolean;
 }) {
   const t = useT();
   const video = useRef<HTMLVideoElement>(null);
@@ -490,7 +500,7 @@ export function VideoThumbnail({
   const [duration, setDuration] = useState<string | undefined>();
   /// Its metadata (and so its own size) has loaded: until then it holds the reserved box (chips.css).
   const [sized, setSized] = useState(false);
-  const previewAllowed = useMediaPreviewAllowed();
+  const previewAllowed = useMediaPreviewAllowed() && !bar;
   const { shown, hover: setHover, dismiss } = useHoverIntent<boolean>({ delay: MEDIA_PREVIEW_DWELL });
   const previewing = previewAllowed && shown === true;
 
@@ -541,6 +551,23 @@ export function VideoThumbnail({
       void element.play()?.catch(() => {});
     });
   };
+  // Under the viewer's row, its Play (or Space) starts the element directly: that is the person's
+  // Play, so take the poster away, give it sound and continue from the handoff position.
+  useEffect(() => {
+    const element = video.current;
+    if (!bar || !element) return;
+    const started = () => {
+      if (startedRef.current) return;
+      startedRef.current = true;
+      dismiss();
+      setStarted(true);
+      const handoffTime = onPlay?.(element);
+      element.muted = false;
+      if (handoffTime !== undefined) element.currentTime = handoffTime;
+    };
+    element.addEventListener("play", started);
+    return () => element.removeEventListener("play", started);
+  }, [bar, dismiss, onPlay]);
   // A play that never gets data fails, as an error does: its owner says so (a sent tile: Quick Look,
   // then "Can't play here"; a reply: its name and Load), never a native spinner turning forever.
   const failRef = useRef(onError);
@@ -572,7 +599,7 @@ export function VideoThumbnail({
           videoRef?.(element);
         }}
         src={src}
-        controls={started}
+        controls={started && !bar}
         controlsList="nofullscreen"
         muted={!started}
         playsInline
@@ -580,6 +607,15 @@ export function VideoThumbnail({
         aria-label={name}
         data-unsized={sized ? undefined : ""}
         onError={onError}
+        onClick={
+          bar && started
+            ? (event) => {
+                const element = event.currentTarget;
+                if (element.paused) void element.play()?.catch(() => {});
+                else element.pause();
+              }
+            : undefined
+        }
         onLoadedMetadata={(event) => {
           const element = event.currentTarget;
           setSized(true);
