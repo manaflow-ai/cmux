@@ -23692,6 +23692,29 @@
     "vi": "Thiết bị đã kết nối…",
     "zh-Hans": "已连接的设备…",
     "zh-Hant": "已連接的裝置…"
+   },
+   "action.usage.open": {
+    "ar": "الاستخدام والفوترة",
+    "bs": "Korištenje i naplata",
+    "da": "Forbrug og fakturering",
+    "de": "Nutzung & Abrechnung",
+    "en": "Usage & Billing",
+    "es": "Uso y facturación",
+    "fr": "Utilisation et facturation",
+    "it": "Utilizzo e fatturazione",
+    "ja": "使用状況と請求",
+    "km": "ការប្រើប្រាស់ និងវិក្កយបត្រ",
+    "ko": "사용량 및 결제",
+    "nb": "Bruk og fakturering",
+    "pl": "Użycie i rozliczenia",
+    "pt-BR": "Uso e cobrança",
+    "ru": "Использование и оплата",
+    "th": "การใช้งานและการเรียกเก็บเงิน",
+    "tr": "Kullanım ve Faturalandırma",
+    "uk": "Використання й оплата",
+    "vi": "Mức sử dụng và thanh toán",
+    "zh-Hans": "用量与账单",
+    "zh-Hant": "用量與帳單"
    }
   },
   "AgentChatMenu": {
