@@ -2,8 +2,15 @@ import { useContext, useEffect, useRef, useState } from "react";
 import type { CloudEnvironment } from "../../../pages/cloud/environmentModel";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator, Submenu } from "../../../ui/Menu";
 import { cloudMachinesHost, refreshCloudMachines, useCloudPlan, useCloudTeams } from "../cloudMachines";
-import { AUTO_ENVIRONMENT, environmentForStart } from "../cloudEnvironmentChoice";
-import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend, isCloudSize, type CloudPlanId } from "../cloudPlans";
+import { environmentForStart } from "../cloudEnvironmentChoice";
+import {
+  CLOUD_PLAN_IDS,
+  CLOUD_PLANS,
+  cloudPlanFromReply,
+  cloudPlanHoldsSend,
+  isCloudSize,
+  type CloudPlanId,
+} from "../cloudPlans";
 import { LockIcon } from "../GitHubIcons";
 import { useT } from "../i18n";
 import { openAppLink, settingsLink } from "../links";
@@ -13,7 +20,7 @@ import { OnNewTab } from "../newTabComposer";
 import { cloudOptionsFace, cloudSizeCompact } from "./cloudOptionsModel";
 import { useDefaultCloudSize } from "./defaultSize";
 import { MachineSizeSection } from "./MachineSizeSection";
-import { folderDisplayName, matchingFolderEnvironment, publishCloudEnvironments, quickEnvironment } from "./envQuick";
+import { folderDisplayName, matchingFolderEnvironment, quickEnvironment, refreshCloudEnvironments } from "./envQuick";
 import { TeamSection } from "./TeamSection";
 import type { CloudOptionsPick, CloudOptionsState } from "./types";
 import "./cloudOptionsLock.css";
@@ -28,6 +35,7 @@ const SETTINGS_PATHS = {
   machineSize: "machines/cloud.defaultMachineSize",
 } as const;
 type SettingsSection = keyof typeof SETTINGS_PATHS;
+const UNREAD_PLAN = cloudPlanFromReply(undefined);
 
 function SubmenuRowLabel({ icon, label, value }: { icon: string; label: string; value?: string }) {
   return (
@@ -86,7 +94,12 @@ export function CloudOptionsMenu({
   const newTab = useContext(OnNewTab);
   const [open, setOpen] = useState(false);
   const teams = useCloudTeams();
-  const plan = useCloudPlan();
+  const activePlan = useCloudPlan();
+  const activeTeam = teams.find((team) => team.active);
+  const selectedTeam = teams.find((team) => team.id === value.team);
+  const scopedTeam = selectedTeam && selectedTeam.id !== activeTeam?.id ? selectedTeam.id : undefined;
+  // The observed subscription describes the active team. The bridge checks the picked team's plan on Send.
+  const plan = scopedTeam ? UNREAD_PLAN : activePlan;
   const label = t("cloudOptions.label");
   const pickedFace = cloudOptionsFace(value, teams);
   const name = pickedFace ? `${label}: ${pickedFace}` : label;
@@ -98,14 +111,14 @@ export function CloudOptionsMenu({
   const handleChange = (patch: Partial<CloudOptionsState>) => {
     onChange(patch);
   };
-  const currentTeam =
-    (value.team ? teams.find((team) => team.id === value.team)?.name : undefined) ??
-    teams.find((team) => team.active)?.name;
+  const currentTeam = selectedTeam?.name ?? activeTeam?.name;
   // The size the chat starts with when it picks none (Settings > Machines > Default Machine Size).
   const defaultSize = useDefaultCloudSize();
   const sizeValue = cloudSizeCompact(isCloudSize(value.size) ? value.size : defaultSize);
 
-  const envScopeKey = `${value.environment ?? ""}|${cwd ?? ""}|${repo ?? ""}`;
+  const team = selectedTeam?.id ?? activeTeam?.id;
+  const environment = !value.team || selectedTeam ? value.environment : undefined;
+  const envScopeKey = JSON.stringify([team, environment, cwd, repo]);
   const [envLookup, setEnvLookup] = useState<{
     key: string;
     matched: CloudEnvironment | null;
@@ -120,29 +133,33 @@ export function CloudOptionsMenu({
     if (!open || locked) return;
     const mine = ++envReadSeq.current;
     const scopeKey = envScopeKey;
-    void call("cloud.environment.list", {})
-      .then((list) => {
-        if (mine !== envReadSeq.current) return;
-        const environments = Array.isArray(list) ? (list as CloudEnvironment[]) : [];
-        publishCloudEnvironments(environments);
-        const matched = matchingFolderEnvironment(environments, cwd, repo) ?? null;
-        const active = quickEnvironment(environments, value.environment, cwd, repo) ?? null;
-        setEnvLookup({ key: scopeKey, matched, active });
-      })
-      .catch(() => {
-        if (mine === envReadSeq.current) setEnvLookup({ key: scopeKey, matched: null, active: null });
-      });
-  }, [call, cwd, envScopeKey, locked, open, repo, value.environment]);
+    void refreshCloudEnvironments(call, 10_000, team).then((environments) => {
+      if (mine !== envReadSeq.current) return;
+      const matched = matchingFolderEnvironment(environments, cwd, repo) ?? null;
+      const active = quickEnvironment(environments, environment, cwd, repo) ?? null;
+      setEnvLookup({ key: scopeKey, matched, active });
+    });
+    return () => {
+      ++envReadSeq.current;
+    };
+  }, [call, cwd, environment, envScopeKey, locked, open, repo, team]);
 
   // The app's own Open Settings on the named page (`action.run` openSettings, on the person's click in the pane: a
   // pick in the popup panel counts too, AgentPaneView+Popup). A script-made `<scheme>://settings/…` link is only the
   // fallback for a page with no app (the gallery, the mock).
   // `environment`: Settings > Environments opens directly on that project's subpage and exact section (`?focus=<token>`).
-  const openSettings = (section: SettingsSection, environment?: string) => {
+  const openSettings = (section: SettingsSection, environment?: string, team?: string) => {
     setOpen(false);
-    call("action.run", { id: "openSettings", section, ...(environment ? { environment } : {}) }).catch(() =>
-      openAppLink(settingsLink(environment ? `${SETTINGS_PATHS[section]}/${environment}` : SETTINGS_PATHS[section])),
-    );
+    void call("action.run", {
+      id: "openSettings",
+      section,
+      ...(environment ? { environment } : {}),
+      ...(team ? { team } : {}),
+    }).catch(() => {
+      if (!team) {
+        openAppLink(settingsLink(environment ? `${SETTINGS_PATHS[section]}/${environment}` : SETTINGS_PATHS[section]));
+      }
+    });
   };
 
   // Opens Settings > Environments directly on the chat's selected project/folder (or Default when No folder)
@@ -153,22 +170,18 @@ export function CloudOptionsMenu({
   const openEnvironmentSetup = (part: ProjectSetupPart) => {
     setOpen(false);
     const target =
-      value.environment && value.environment !== AUTO_ENVIRONMENT
-        ? value.environment
-        : envLookup?.key === envScopeKey
-          ? (matchedEnv?.id ??
-            unconfiguredProjectFocus(cwd, repo) ??
-            activeEnv?.id ??
-            environmentForStart(value.environment))
-          : (unconfiguredProjectFocus(cwd, repo) ?? environmentForStart(value.environment));
-    openSettings("projects", projectFocusToken(target, part));
+      environmentForStart(environment) ?? matchedEnv?.id ?? unconfiguredProjectFocus(cwd, repo) ?? activeEnv?.id;
+    openSettings("projects", projectFocusToken(target, part), scopedTeam);
   };
 
   const toggleNetworkAccess = (fullAccess: boolean) => {
     if (!activeEnv || disabled || networkSaving) return;
     const previous = activeEnv;
     const scopeKey = envScopeKey;
-    const nextNetwork = { ...previous.network, mode: fullAccess ? ("full" as const) : ("limited" as const) };
+    const nextNetwork = {
+      ...previous.network,
+      mode: fullAccess ? ("full" as const) : ("limited" as const),
+    };
     const optimistic = { ...previous, network: nextNetwork };
     setEnvLookup((current) =>
       current && current.key === scopeKey
@@ -181,6 +194,7 @@ export function CloudOptionsMenu({
     );
     setNetworkSaving(true);
     void call("cloud.environment.update", {
+      ...(scopedTeam ? { team: scopedTeam } : {}),
       id: previous.id,
       patch: { network: nextNetwork },
     })
@@ -232,7 +246,7 @@ export function CloudOptionsMenu({
           setOpen(next);
           // The plan not read yet (or its read failed): read it now, so the size rows lock as the plan says while the
           // menu is open rather than at the next background read (https://github.com/manaflow-ai/cmux/issues/76080).
-          if (next && plan.state === "unknown")
+          if (next && !scopedTeam && plan.state === "unknown")
             void refreshCloudMachines(
               call === postNative ? cloudMachinesHost : (method, params) => call(method, params ?? {}),
             );

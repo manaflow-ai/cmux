@@ -68,6 +68,7 @@ export function newSessionParams(
   restricted = false,
   cloudRegistryId?: string,
   autoPlace = false,
+  cloudTeam?: string,
 ): Record<string, unknown> {
   if (host.adopt)
     return {
@@ -85,6 +86,7 @@ export function newSessionParams(
         harness,
         ...(host.peer ? { peer: host.peer } : {}),
         ...(host.peer && cloudRegistryId ? { cloudRegistryId } : {}),
+        ...(cloudTeam ? { cloudTeam } : {}),
         // The model the page showed, for a chat on another machine (acpmux `model_request`).
         ...(model ? { model } : {}),
         // Do not work in a project: the host starts the chat in its agent-home folder, not the

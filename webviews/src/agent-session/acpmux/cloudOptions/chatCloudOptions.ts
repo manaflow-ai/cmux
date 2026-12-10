@@ -1,7 +1,10 @@
 import { useMemo, useState } from "react";
 import { currentCloudPlan, useCloudTeams } from "../cloudMachines";
-import { cloudOptionsForSend } from "./cloudOptionsModel";
+import { cloudPlanFromReply, type CloudPlanView } from "../cloudPlans";
+import { allowedSize, cloudOptionsForSend } from "./cloudOptionsModel";
 import type { CloudOptionsPick, CloudOptionsState } from "./types";
+
+const UNKNOWN_PLAN = cloudPlanFromReply(undefined);
 
 /// A new chat's Cloud options, held per chat (App.tsx, with its run mode and environment pick, as
 /// chatCloudEnvironment.ts holds the environment), and remembered per project: a new chat in a project starts with the
@@ -14,6 +17,12 @@ export function useChatCloudOptions(
 ): {
   pick: CloudOptionsPick;
   forSend(): ReturnType<typeof cloudOptionsForSend>;
+  prepareSend(teamOverride?: string): {
+    options: ReturnType<typeof cloudOptionsForSend>;
+    plan: CloudPlanView;
+    usesActiveTeam: boolean;
+    matchesOptionsTeam: boolean;
+  };
 } {
   const teams = useCloudTeams();
   const key = projectKey(project);
@@ -45,7 +54,24 @@ export function useChatCloudOptions(
     }),
     [chat, key, value],
   );
-  return { pick, forSend: () => cloudOptionsForSend(value, currentCloudPlan(), teams) };
+  const prepareSend = (teamOverride?: string) => {
+    const options = cloudOptionsForSend(value, UNKNOWN_PLAN, teams);
+    const team = teamOverride ?? options.team;
+    // The cached plan is for the active team. Other teams get checked by their scoped Cloud start.
+    const activeTeam = teams.find((row) => row.active)?.id;
+    const selectedTeam = teams.find((row) => row.id === team || row.backendId === team)?.id ?? team ?? activeTeam;
+    const usesActiveTeam = !team || selectedTeam === activeTeam;
+    const matchesOptionsTeam = selectedTeam === (options.team ?? activeTeam);
+    const plan = usesActiveTeam ? currentCloudPlan() : UNKNOWN_PLAN;
+    const { size, ...withoutSize } = options;
+    return {
+      options: allowedSize(size, plan) ? options : withoutSize,
+      plan,
+      usesActiveTeam,
+      matchesOptionsTeam,
+    };
+  };
+  return { pick, forSend: () => prepareSend().options, prepareSend };
 }
 
 /// The options after a switch: another chat, or another project, starts with that project's remembered options

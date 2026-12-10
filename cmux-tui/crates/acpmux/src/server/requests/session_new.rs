@@ -55,6 +55,7 @@ pub(super) async fn create(
     let _start = crate::daemon::exe_swap::start_in_flight();
     let mut cwd = str_param(&params, "cwd").map(PathBuf::from);
     let meta = mux_meta(&params);
+    let cloud_team = crate::hub::requested_cloud_team(meta)?;
     // The owner's phone with Full access on starts a chat as the Mac app does: this machine's
     // own, not a remote chain (T45, `remote_guard/owner_phone_app.rs`).
     let app = conn.owner_phone_as_app(hub);
@@ -80,6 +81,7 @@ pub(super) async fn create(
     if let Some(key) = create_key.as_deref()
         && let Some(s) = hub.created_with_key(key).await
     {
+        crate::hub::check_cloud_team_replay(&s, cloud_team.as_deref())?;
         attach(hub, conn, &s.id);
         if super::super::ephemeral::requested(&params) {
             heap(|| super::super::ephemeral::own(hub, conn, &s)).await;
@@ -331,6 +333,7 @@ pub(super) async fn create(
         require_asking: crate::hub::require_asking::asked(meta),
         credential,
         create_key,
+        cloud_team,
         placed_by: pick("placedBy").filter(|p| p == crate::autocloud_enroll::PLACED_BY_AUTOCLOUD),
         priority: crate::subrouter_priority::asked_tag(meta), // fleet-only-ok: Cloud
     };

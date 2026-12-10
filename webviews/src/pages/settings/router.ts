@@ -34,6 +34,7 @@ export type SettingsSearch = {
   machine?: string;
   machineName?: string;
   environment?: string;
+  team?: string;
   recoverySession?: string;
   /** `cmux://slack/connected` hints to re-read the connection. */
   slack?: "connect" | "connected";
@@ -56,6 +57,7 @@ export function validateSettingsSearch(raw: Record<string, unknown>): SettingsSe
   if (workspace) out.workspace = workspace;
   if (q) out.q = q;
   if (provider) out.provider = provider;
+  if (typeof raw.team === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(raw.team)) out.team = raw.team;
   if (typeof raw.machine === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(raw.machine)) out.machine = raw.machine;
   if (typeof raw.environment === "string" && /^(?:env|denv)_[a-f0-9]{24}$/i.test(raw.environment)) {
     out.environment = raw.environment;
@@ -267,12 +269,13 @@ export function sectionHref(
   section: string,
   focus?: string | null,
   workspace?: string | null,
-  options?: { query?: string },
+  options?: { query?: string; team?: string },
 ): string {
   const query = new URLSearchParams();
   if (focus) query.set("focus", focus);
   if (workspace) query.set("workspace", workspace);
   if (options?.query) query.set("q", options.query);
+  if (options?.team) query.set("team", options.team);
   const search = query.toString();
   return `/settings/${encodeURIComponent(section)}${search ? `?${search}` : ""}`;
 }

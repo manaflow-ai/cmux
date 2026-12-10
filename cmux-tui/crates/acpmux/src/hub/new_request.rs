@@ -90,6 +90,32 @@ pub fn profile_takes_model_at_spawn(profile: &HarnessProfile) -> bool {
         || profile.env.values().any(|v| v.contains("${model}"))
 }
 
+/// An explicit Cloud v2 team on `session/new`. The bridge authorizes the team before any Cloud
+/// requests. The daemon carries only the canonical id, with no credentials.
+pub(crate) fn requested_cloud_team(meta: Option<&Value>) -> Result<Option<String>, RpcError> {
+    let Some(value) = meta.and_then(|m| m.get("cloudTeam")) else { return Ok(None) };
+    value
+        .as_str()
+        .filter(|id| {
+            id.strip_prefix("team_").is_some_and(|suffix| {
+                suffix.len() == 20
+                    && suffix.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            })
+        })
+        .map(|id| Some(id.to_owned()))
+        .ok_or_else(|| RpcError::invalid_params("cloudTeam must be a canonical Cloud team id"))
+}
+
+pub(crate) fn check_cloud_team_replay(
+    session: &Session,
+    requested: Option<&str>,
+) -> Result<(), RpcError> {
+    if requested.is_some_and(|team| !session.read_meta(|m| m.cloud_team.as_deref() == Some(team))) {
+        return Err(RpcError::invalid_params("the existing session has a different Cloud team"));
+    }
+    Ok(())
+}
+
 /// [`NewRequest::adopt_shown`]: sends `_acpmux/adopt_shown`'s params to the creating connection.
 /// Shared, not boxed: a request is cloned for a second try and still tells the same connection.
 #[derive(Clone)]
@@ -210,6 +236,8 @@ pub struct NewRequest {
     /// The creator's key (`_meta.acpmux.createKey`, local socket only, `create_key.rs`): a
     /// create sent again with it, after a restart cut its reply, gets the session it made.
     pub create_key: Option<String>,
+    /// The creator's explicit Cloud v2 team (`_meta.acpmux.cloudTeam`), checked by the caller.
+    pub cloud_team: Option<String>,
     /// `_meta.acpmux.placedBy` (`SessionMeta::placed_by`): only `autoCloud` is kept.
     pub placed_by: Option<String>,
     /// `_meta.acpmux.tags.priority` (`asked_tag`): kept on the chat before
@@ -253,3 +281,49 @@ pub(super) fn claude_resume_refusal(
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "claude_resume_tests.rs"]
 mod claude_resume_tests;
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[test]
+fn cloud_team_accepts_only_canonical_ids() {
+    assert_eq!(requested_cloud_team(None).unwrap(), None);
+    assert_eq!(
+        requested_cloud_team(Some(&json!({"cloudTeam": "team_0123456789abcdef0123"}))).unwrap(),
+        Some("team_0123456789abcdef0123".to_owned())
+    );
+    for invalid in [
+        json!("0123456789abcdef0123"),
+        json!("team_0123456789abcdef012"),
+        json!("team_0123456789abcdef01234"),
+        json!("team_0123456789abcdef012G"),
+        json!("team_0123456789ABCDEF0123"),
+        json!(null),
+        json!(42),
+    ] {
+        let err = requested_cloud_team(Some(&json!({"cloudTeam": invalid})))
+            .expect_err("malformed cloudTeam must fail the create");
+        assert_eq!(err.code, -32602);
+    }
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[tokio::test]
+async fn cloud_team_is_refused_for_a_non_cloud_harness() {
+    let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
+    let mut cfg: crate::config::Config = serde_json::from_value(json!({
+        "harnesses": {"fake": {"argv": ["python3", fake]}},
+        "defaultHarness": "fake",
+    }))
+    .expect("test config");
+    cfg.store.mode = crate::config::StoreMode::Memory;
+    let store = crate::store::open(&cfg.store, std::path::Path::new("/nonexistent"))
+        .expect("in-memory store");
+    let hub = Hub::new(cfg, store);
+    let request = NewRequest {
+        cloud_team: Some("team_0123456789abcdef0123".into()),
+        ..NewRequest::default()
+    };
+    let Err(err) = hub.new_session(request).await else {
+        panic!("a non-Cloud harness accepted Cloud team metadata");
+    };
+    assert_eq!(err.message, "cloudTeam is supported only for cloud-v2");
+}

@@ -268,7 +268,7 @@ import { chatTools, toolApplied, type ToolApplied } from "./summary/chatTools";
 import { taskGoal } from "./goal";
 import { cloudV2Admission, cloudV2Meta, type CloudV2Meta, type CloudV2Refusal } from "./cloudV2";
 import { cloudInference } from "./cloudV2Inference";
-import { cloudV2Meta as cloudV2MoveMeta, type CloudV2Meta as CloudV2MoveMeta } from "./cloudV2Moves";
+import { CLOUD_V2_OPTION, cloudV2Meta as cloudV2MoveMeta, type CloudV2Meta as CloudV2MoveMeta } from "./cloudV2Moves";
 import { shownPresence } from "./multiplayer/livePresenceModel";
 import { PresenceClient } from "./multiplayer/presenceClient";
 import { recordedConversationEvents } from "./conversation/exportEvents";
@@ -15615,6 +15615,7 @@ export class AcpmuxDirectClient {
     declined?: () => void,
     restricted = false,
     cloudRegistryId?: string,
+    cloudTeam?: string,
   ): Promise<string | undefined> {
     const startHost = newSessionHost(this.host, cwd, peer, noProject);
     const folders = this.newChatFolders;
@@ -15637,6 +15638,7 @@ export class AcpmuxDirectClient {
         restricted,
         cloudRegistryId,
         autoPlace,
+        cloudTeam,
       ),
       again,
       () => this.pendingPeerTrust === pending && (!pending.peer || !this.selectedSessionId),
@@ -17266,6 +17268,10 @@ export class AcpmuxDirectClient {
     const sessionId = to?.sessionId ?? this.actingSessionId;
     if (!sessionId) return undefined;
     return this.request("session/set_config_option", { sessionId, configId, value, ...gestureMeta(to?.ticket) });
+  }
+  async confirmCloudTeam(sessionId: string, team: string, ticket?: string): Promise<boolean> {
+    const reply = await this.setCloudV2Option(CLOUD_V2_OPTION.team, team, { sessionId, ticket });
+    return this.actingSessionId === sessionId && cloudV2MoveMeta(reply)?.team === team;
   }
   /// The bridge's latest word of the drawn Cloud v2 chat (its machine, terminal and browser), read from the chat's
   /// journal: a chat opened from the list, or in a second pane, heard none of the bridge's live updates, and its

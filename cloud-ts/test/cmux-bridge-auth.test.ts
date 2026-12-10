@@ -1,4 +1,4 @@
-import { expect } from "bun:test";
+import { expect, test as unitTest } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { accountAuth, parseMinted, tokenCommand } from "../apps/cmux-bridge/src/auth.ts";
@@ -256,6 +256,48 @@ test("a seed token (what `cmux move` minted while it started the bridge) signs t
   await opts.fetch!("http://x/c");
   expect(seen.slice(2)).toEqual(["Bearer t1", "Bearer t2"]);
   auth.close();
+});
+
+unitTest("a scoped token is minted and renewed only for the selected team", async () => {
+  const team = "team_0123456789abcdef0123";
+  const otherTeam = "team_123456789abcdef01234";
+  const command = ["cmux", "--json", "auth", "token"];
+  const mints: string[][] = [];
+  const seen: (string | null)[] = [];
+  let clock = 1_000_000;
+  let mintedTeam = team;
+  const opts: { baseUrl: string; token?: string; team?: string; fetch?: typeof fetch } = {
+    baseUrl: "http://x",
+    team: otherTeam,
+    fetch: (async (_input: unknown, init?: RequestInit) => {
+      seen.push(new Headers(init?.headers).get("authorization"));
+      return new Response("{}");
+    }) as unknown as typeof fetch,
+  };
+  const auth = accountAuth(opts, command, {
+    team,
+    now: () => clock,
+    run: async (argv) => {
+      mints.push(argv);
+      return JSON.stringify({ access_token: `scoped${mints.length}`, expires_in: 600, team: mintedTeam });
+    },
+  });
+  try {
+    expect(await auth.ready(0)).toBe(true);
+    expect(opts.team).toBe(team);
+    await opts.fetch!("http://x/a");
+    clock += 541_000;
+    await opts.fetch!("http://x/b");
+    clock += 541_000;
+    mintedTeam = otherTeam;
+    expect((await opts.fetch!("http://x/c")).status).toBe(401);
+    expect(auth.signedOut).toBe(true);
+    expect(opts.token).toBeUndefined();
+    expect(seen).toEqual(["Bearer scoped1", "Bearer scoped2"]);
+    expect(mints).toEqual(Array.from({ length: 3 }, () => [...command, "--team", team]));
+  } finally {
+    auth.close();
+  }
 });
 
 test("a chat's terminal wipes the tab before the machine's first output, and only on a terminal", () => {

@@ -672,6 +672,7 @@ pub use new_request::{
     AdoptShown, NewRequest, SUFFIX_TAKEN_NAME, declared_model_json, profile_takes_model_at_spawn,
     suffixed_name, terminal_harness_refusal,
 };
+pub(crate) use new_request::{check_cloud_team_replay, requested_cloud_team};
 pub use paging::{
     DEFAULT_PAGE_BYTES, EventFilter, EventPage, MAX_PAGE_BYTES, fit_reply, page_bytes,
 };

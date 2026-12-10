@@ -13,7 +13,7 @@ import { EXIT, OpError, Ops, toOpError } from "../../../packages/client/src/ops.
 import { type AccountAuth, accountAuth } from "./auth.ts";
 import type { BridgeOptions } from "./bridge.ts";
 import { optionsFromEnv } from "./config.ts";
-import { folderStart, resumeProjections } from "./folders.ts";
+import { folderStart, resumeProjections, serveRegisteredProjections } from "./folders.ts";
 import { GithubLogin, defaultMachineSize, gitIdentity } from "./github.ts";
 import { Prewarmer } from "./prewarm.ts";
 import { type ModelLoginSource, commandLogin, envLogin, firstLogin, loginMayGoTo } from "./model-login.ts";
@@ -951,11 +951,12 @@ async function serve(words: string[], io: Io): Promise<number> {
     io.err(r.error);
     return r.exit;
   }
-  resumeProjections(c.client, c.opts.statePath, (l) => io.err(l));
+  const folders = serveRegisteredProjections(c.client, c.opts.statePath, c.opts, c.auth.byCommand ? c.opts.tokenCommand : undefined, c.log);
+  void folders.refresh();
   // A chat started after this began (`cloud start-chat --folder` in another process, which answers only until it
   // ends) is served from here too: its folder is in the list the start wrote. Before, only folders known when
   // this started were, and every read of a later one failed on the machine with an I/O error.
-  setInterval(() => resumeProjections(c.client, c.opts.statePath, (l) => io.err(l)), 2000);
+  setInterval(() => void folders.refresh(), 2000);
   io.err(`serving projected folders for ${c.opts.baseUrl}; stop with ctrl-c`);
   await new Promise(() => {});
   return EXIT.ok;

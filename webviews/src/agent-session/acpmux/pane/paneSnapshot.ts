@@ -3207,12 +3207,23 @@ export function paneSnapshotEffect({
         shown: () => client.shownSession(),
         // The picker's rule is acpmux's, over its own catalog (pickRule.ts).
         nextPick: (current, change) => client.nextPick(current, change, pickOffers(snapshotRef.current?.catalog ?? [])),
-        create: async (harness, cwd, model, noProject) => {
+        create: async (harness, cwd, model, noProject, cloudTeam) => {
           // After a Trust answer, the waiting switch runs again with its prompts (trust route,
           // direct.ts; harnessSwitch.resumeAfterTrust).
           const again = () => harnessSwitch.resumeAfterTrust();
           const sessionId = await client
-            .startSession(harness, cwd, undefined, again, noProject === true, model)
+            .startSession(
+              harness,
+              cwd,
+              undefined,
+              again,
+              noProject === true,
+              model,
+              undefined,
+              false,
+              undefined,
+              cloudTeam,
+            )
             .catch((error: unknown) => {
               setBlockedHarness(harnessBlock(error));
               throw error;
@@ -3257,6 +3268,7 @@ export function paneSnapshotEffect({
         setModel: (modelId) => client.setModel(modelId),
         setMode: (modeId, ticket) => setMode(modeId, ticket),
         setConfig: (configId, value, ticket) => client.setConfig(configId, value, ticket),
+        confirmCloudTeam: (sessionId, team, ticket) => client.confirmCloudTeam(sessionId, team, ticket),
         discard: (sessionId) => client.discard(sessionId),
         prewarm: (harness, cwd) => client.prewarm(harness, cwd),
         // A function, not a getter: the React Compiler skips a component with a getter.

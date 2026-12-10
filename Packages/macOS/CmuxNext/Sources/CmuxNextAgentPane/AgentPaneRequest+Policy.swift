@@ -136,7 +136,7 @@ extension AgentPaneRequest {
                               returnTo: a["returnTo"] as? String, org: a["org"] as? String, mode: a["mode"] as? String,
                               queued: (a["queued"] as? NSNumber)?.intValue, hasDraft: a["hasDraft"] as? Bool,
                               sessions: a["sessions"] as? [String], priority: a["priority"] as? String,
-                              section: a["section"] as? String)
+                              section: a["section"] as? String, team: a["team"] as? String)
         default: self = .unsupported(method)
         }
     }

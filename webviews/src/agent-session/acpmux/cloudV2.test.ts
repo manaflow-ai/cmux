@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { resolveCloudEnvironmentForStart } from "./cloudOptions/envQuick";
+import { AUTO_ENVIRONMENT } from "./cloudEnvironmentChoice";
+import {
+  refreshCloudEnvironments,
+  resetCloudEnvironmentCacheForTest,
+  resolveCloudEnvironmentForStart,
+} from "./cloudOptions/envQuick";
+import { environmentRows } from "./cloudTeamEnvironments";
+import type { CloudEnvironment } from "../../pages/cloud/environmentModel";
 import { CLOUD_V2_OPTION } from "./cloudV2Moves";
 import {
   cloudV2Machine,
@@ -94,7 +101,8 @@ test("on: a Cloud send opens a chat on the bridge harness with the picks, then s
   expect(v2.sent).toEqual([{ text: "fix it", chips: 0 }]);
 });
 
-test("on: a Cloud v2 start with no explicit environment auto-attaches the matching project environment synchronously", async () => {
+test("on: a Cloud v2 start uses the selected team's matching environment or the explicitly picked Default", async () => {
+  resetCloudEnvironmentCacheForTest();
   const environments = [
     {
       id: "env_default",
@@ -123,23 +131,48 @@ test("on: a Cloud v2 start with no explicit environment auto-attaches the matchi
       updated_by: "u1",
     },
   ];
+  const reply = Promise.withResolvers<CloudEnvironment[]>();
+  const reads: unknown[] = [];
+  const call = async (method: string, params: Record<string, unknown>) => {
+    reads.push([method, params]);
+    return reply.promise;
+  };
+  // Switching teams starts this read in the picker. An immediate Auto send shares it before opening the bridge.
+  const team = "team_00000000000000000042";
+  const pickerRead = refreshCloudEnvironments(call, 10_000, team);
   const v2 = port({
-    resolveEnvironment: (cwd, repo) => resolveCloudEnvironmentForStart(environments, cwd, repo),
+    resolveEnvironment: async (cwd, repo, selectedTeam) =>
+      resolveCloudEnvironmentForStart(await refreshCloudEnvironments(call, 10_000, selectedTeam), cwd, repo),
   });
   const start = cloudV2Start(v2.value);
-  await start({ task: "check env", cwd: "/Users/cmux/manaflow/cmuxterm-hq", harness: "claude" }, "k1");
+  const match = start({ task: "check env", cwd: "/Users/cmux/manaflow/cmuxterm-hq", harness: "claude", team }, "k1");
+  expect(v2.opened).toEqual([]);
+  reply.resolve(environments);
+  expect(environmentRows(await pickerRead, "Auto")).toEqual([
+    { id: AUTO_ENVIRONMENT, name: "Auto" },
+    { id: "env_hq", name: "cmuxterm-hq" },
+    { id: "env_default", name: "Default" },
+  ]);
+  await match;
+  expect(reads).toEqual([["cloud.environment.list", { team }]]);
   expect(v2.opened[0]![2].options[CLOUD_V2_OPTION.environment]).toBe("env_hq");
 
   // Unmatched folder with an empty Default sends no unnecessary cloud_environment override.
-  await start({ task: "plain", cwd: "/Users/cmux/manaflow/other-repo", harness: "claude" }, "k2");
+  await start({ task: "plain", cwd: "/Users/cmux/manaflow/other-repo", harness: "claude", team }, "k2");
   expect(v2.opened[1]![2].options[CLOUD_V2_OPTION.environment]).toBeUndefined();
 
   // Explicit environment always wins over folder auto-match.
   await start(
-    { task: "explicit", cwd: "/Users/cmux/manaflow/cmuxterm-hq", environment: "env_explicit", harness: "claude" },
+    {
+      task: "explicit",
+      cwd: "/Users/cmux/manaflow/cmuxterm-hq",
+      environment: "env_default",
+      harness: "claude",
+      team,
+    },
     "k3",
   );
-  expect(v2.opened[2]![2].options[CLOUD_V2_OPTION.environment]).toBe("env_explicit");
+  expect(v2.opened[2]![2].options[CLOUD_V2_OPTION.environment]).toBe("env_default");
 
   // Configured Default (vars/secrets/script/limited network) IS sent when no project-specific env matches.
   const withDefaultVars = [{ ...environments[0]!, env_vars: [{ name: "GLOBAL_FLAG", value: "1" }] }, environments[1]!];
@@ -159,7 +192,9 @@ test("on: a start with no folder, or a repository with no folder on this Mac, op
 });
 
 test("on: a chat that does not open fails the start in the switch's words and sends nothing", async () => {
-  const v2 = port({ open: async () => ({ error: "Cloud v2 is not reachable at http://127.0.0.1:4780" }) });
+  const v2 = port({
+    open: async () => ({ error: "Cloud v2 is not reachable at http://127.0.0.1:4780" }),
+  });
   const answer = await cloudV2Start(v2.value)({ task: "fix it", home: true });
   expect(answer).toEqual({
     ok: false,
@@ -421,11 +456,20 @@ test("a v2 chat's machine is named by the account's list: its real name and stat
   const t = (key: string) => ({ "cloudV2.machine.size.sm": "Small" })[key] ?? key;
   const summary = {
     harness: "cloud-v2",
-    cloudV2: { machineId: "m_7", status: "idle", size: { id: "sm", vcpu: 2, memGiB: 4, diskGiB: 20 } },
+    cloudV2: {
+      machineId: "m_7",
+      status: "idle",
+      size: { id: "sm", vcpu: 2, memGiB: 4, diskGiB: 20 },
+    },
   };
   const listed = [
     { id: "m_1", name: "machine-1", stage: "ready" },
-    { id: "m_7", name: "machine-3", stage: "paused", size: { cpu: 2, memoryMb: 4096, diskMb: 20480 } },
+    {
+      id: "m_7",
+      name: "machine-3",
+      stage: "paused",
+      size: { cpu: 2, memoryMb: 4096, diskMb: 20480 },
+    },
   ];
   expect(cloudV2Machine(summary, t as never, "Cloud", listed)).toEqual({
     id: "m_7",
@@ -434,7 +478,10 @@ test("a v2 chat's machine is named by the account's list: its real name and stat
     size: { cpu: 2, memoryMb: 4096, diskMb: 20480 },
   });
   // Not listed (yet): the size's word names it, and the thread's status says its state.
-  expect(cloudV2Machine(summary, t as never, "Cloud", [listed[0]!])).toMatchObject({ name: "Small", stage: "ready" });
+  expect(cloudV2Machine(summary, t as never, "Cloud", [listed[0]!])).toMatchObject({
+    name: "Small",
+    stage: "ready",
+  });
 });
 
 test("a command typed for a v2 chat's terminal rides to the bridge as --run, in the argv and in the typed line", () => {
@@ -447,7 +494,11 @@ test("a command typed for a v2 chat's terminal rides to the bridge as --run, in 
     kind: "terminal",
     text: "clear; exec /bridge term --thread th_1 --run 'echo it'\\''s | wc'",
     run: true,
-    machine: { id: "m_1", name: "Cloud", argv: ["/bridge", "term", "--thread", "th_1", "--run", "echo it's | wc"] },
+    machine: {
+      id: "m_1",
+      name: "Cloud",
+      argv: ["/bridge", "term", "--thread", "th_1", "--run", "echo it's | wc"],
+    },
   });
   // Nothing typed: the terminal as before.
   expect(cloudV2TerminalOpen({ harness: "cloud-v2", cloudV2 }, "Cloud", "  ")?.machine.argv).toEqual(
@@ -459,8 +510,14 @@ test("a command typed for a v2 chat's terminal rides to the bridge as --run, in 
     sessionId: "s-1",
     run: "ls -la | head",
   });
-  expect(cloudV2ToolCommand("cloudTool:terminal|s-1")).toEqual({ tool: "terminal", sessionId: "s-1" });
-  expect(cloudV2ToolCommand("cloudTool:browser|s-1|ls")).toEqual({ tool: "browser", sessionId: "s-1" });
+  expect(cloudV2ToolCommand("cloudTool:terminal|s-1")).toEqual({
+    tool: "terminal",
+    sessionId: "s-1",
+  });
+  expect(cloudV2ToolCommand("cloudTool:browser|s-1|ls")).toEqual({
+    tool: "browser",
+    sessionId: "s-1",
+  });
 });
 
 test("a v2 chat's Terminal opens its machine's shell as a Cloud terminal: named, cleared, and the shell itself", () => {
@@ -544,7 +601,10 @@ test("the App's native opens name the tool, the chat and a browser's web address
     sessionId: "s-1",
     run: "http://localhost:3000",
   });
-  expect(cloudV2ToolCommand("cloudTool:browser|s-1|file:///etc/hosts")).toEqual({ tool: "browser", sessionId: "s-1" });
+  expect(cloudV2ToolCommand("cloudTool:browser|s-1|file:///etc/hosts")).toEqual({
+    tool: "browser",
+    sessionId: "s-1",
+  });
   // Any other command, an unknown tool, or no chat: not this command.
   expect(cloudV2ToolCommand("header:toggleFiles|s-1")).toBeUndefined();
   expect(cloudV2ToolCommand("cloudTool:desktop|s-1")).toBeUndefined();

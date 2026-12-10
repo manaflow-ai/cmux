@@ -7,6 +7,8 @@ import {
 } from "./transportErrors";
 import { logStartFailure, startFailureCause, startFailureCode, isConnectionLoss } from "./startFailure";
 import type { ComposerAttachment } from "./attachments";
+import { CLOUD_V2_HARNESS } from "./cloudV2";
+import { CLOUD_V2_OPTION } from "./cloudV2Moves";
 import { agentName } from "./agents";
 import { isDefaultChoice } from "./defaultChoice";
 import { harnessProfiles, type HarnessProfiles } from "./harnessProfiles";
@@ -78,7 +80,13 @@ export type SwitchPort = {
     | undefined;
   /// `session/new` on `harness`; does not show it. `noProject`: in no project at all (the host's private
   /// agent-home folder), never the workspace's folder a start with no `cwd` is otherwise given.
-  create(harness: string, cwd?: string, model?: string, noProject?: boolean): Promise<string | undefined>;
+  create(
+    harness: string,
+    cwd?: string,
+    model?: string,
+    noProject?: boolean,
+    cloudTeam?: string,
+  ): Promise<string | undefined>;
   /// Stops showing the current session (the pane draws the new chat meanwhile).
   leave(): void;
   open(sessionId: string): Promise<string | undefined>;
@@ -92,6 +100,7 @@ export type SwitchPort = {
   /// `ticket`: the single-use gesture ticket the pick took (transport.gesture).
   setMode(modeId: string, ticket?: string): Promise<void>;
   setConfig(configId: string, value: string, ticket?: string): Promise<void>;
+  confirmCloudTeam?(sessionId: string, team: string, ticket?: string): Promise<boolean>;
   /// Ends a session a superseded switch started and nobody used.
   discard(sessionId: string): void;
   /// Hints acpmux that a harness is likely next in `cwd`, so its pool can ready a session. No-op
@@ -228,6 +237,7 @@ type Intent = {
   pickReason?: string;
   /// The chat works in no project (`SwitchPort.create` `noProject`).
   noProject?: boolean;
+  cloudTeam?: string;
   /// Each held mode or config pick's gesture ticket (`mode`, `config:<id>`), the newest pick's.
   tickets: Map<string, Promise<string | undefined>>;
   /// The port a run is in flight on; a reconnect runs again on the new one.
@@ -415,7 +425,7 @@ export class HarnessSwitch {
     // A chat on another machine whose start answered on a connection that dropped: the new connection
     // already shows that empty same-agent chat, so take it instead of starting again, which the machine
     // refuses (false failure, cx-k21v).
-    if (intent && !intent.sessionId && port.startsOnSend?.()) {
+    if (intent && !intent.sessionId && intent.harness !== CLOUD_V2_HARNESS && port.startsOnSend?.()) {
       const shown = port.shown();
       if (shown?.empty && (!shown.harness || shown.harness === intent.harness)) intent.sessionId = shown.sessionId;
     }
@@ -444,6 +454,7 @@ export class HarnessSwitch {
       direct?: Readonly<Record<string, string>>;
       /// With no folder: the chat works in no project, not in the workspace's folder (`SwitchPort.create`).
       noProject?: boolean;
+      cloudTeam?: string;
       /// The new chat's mode, held like `pickMode`'s but with its gesture ticket taken before the start goes out:
       /// a ticket asked for after `session/new` found the gesture already spent, and the mode was refused.
       mode?: string;
@@ -465,7 +476,14 @@ export class HarnessSwitch {
         ? undefined
         : (folder ?? carried ?? shownSession?.cwd);
     const held = Object.entries(options.options ?? {});
-    if (previous && previous.harness === harness && previous.phase !== "failed" && previous.cwd === cwd) {
+    const teamChanged = previous !== undefined && previous.cloudTeam !== options.cloudTeam;
+    if (
+      previous &&
+      previous.harness === harness &&
+      previous.phase !== "failed" &&
+      previous.cwd === cwd &&
+      !teamChanged
+    ) {
       if (options.model) void this.pickModel(options.model);
       for (const [configId, value] of held) this.pickConfig(configId, value);
       if (options.direct) this.holdDirect(previous, Object.entries(options.direct));
@@ -477,7 +495,7 @@ export class HarnessSwitch {
     // Back to the harness of the session still on screen: nothing to switch. Held options are not
     // sent here: the composer sends a combo's effort and Fast to the live session once it reports the
     // picked model (ComposerPickers `crossing`). Sending them here too raced that and went out twice.
-    if (!shown && previous && shownSession?.harness === harness) {
+    if (!shown && previous && shownSession?.harness === harness && harness !== CLOUD_V2_HARNESS && !teamChanged) {
       this.cancel();
       if (options.model && options.model !== shownSession.model)
         void this.pickModel(options.model, { sessionId: shownSession.sessionId, model: shownSession.model });
@@ -518,7 +536,8 @@ export class HarnessSwitch {
       cwd,
       shown,
       phase: "starting",
-      queued: previous?.queued ?? [],
+      queued: teamChanged ? [] : (previous?.queued ?? []),
+      cloudTeam: options.cloudTeam,
       // A model or mode picked for one harness does not carry to another; to another folder it does.
       config: {
         ...(previous?.harness === harness ? previous.config : { options: {} }),
@@ -533,7 +552,7 @@ export class HarnessSwitch {
     // A start again (Retry, another folder) on the same harness keeps them.
     const direct = options.direct
       ? Object.entries(options.direct)
-      : previous?.harness === harness
+      : previous?.harness === harness && !teamChanged
         ? previous.direct
         : undefined;
     if (direct?.length) this.holdDirect(intent, direct);
@@ -544,7 +563,16 @@ export class HarnessSwitch {
       intent.config = { ...intent.config, mode: options.mode };
       intent.tickets.set("mode", this.takeTicket({ method: "session/set_mode", params: { modeId: options.mode } }));
     }
-    if (previous) this.retire(previous, false);
+    if (intent.cloudTeam) {
+      intent.tickets.set(
+        "cloudTeam",
+        this.takeTicket({
+          method: "session/set_config_option",
+          params: { configId: CLOUD_V2_OPTION.team, value: intent.cloudTeam },
+        }),
+      );
+    }
+    if (previous) this.retire(previous, teamChanged);
     this.modelPick = undefined;
     this.configPick = undefined;
     this.settling = undefined;
@@ -556,7 +584,7 @@ export class HarnessSwitch {
       port?.leave();
     }
     // Back to the empty chat the pane just left on that harness: reuse it.
-    if (shown && this.left && this.left.harness === harness) {
+    if (shown && harness !== CLOUD_V2_HARNESS && this.left && this.left.harness === harness) {
       intent.sessionId = this.left.sessionId;
       intent.reused = true;
     }
@@ -591,7 +619,10 @@ export class HarnessSwitch {
     // After a failure, sending is retrying with this prompt.
     const restarts = intent.phase === "failed";
     if (restarts) {
-      void this.switchTo(intent.harness, this.restartFolder(intent), { deferred: !intent.shown });
+      void this.switchTo(intent.harness, this.restartFolder(intent), {
+        deferred: !intent.shown,
+        cloudTeam: intent.cloudTeam,
+      });
       intent = this.intent!;
     }
     const { promise, resolve, reject } = (() => {
@@ -783,7 +814,10 @@ export class HarnessSwitch {
   retry(): void {
     const intent = this.intent;
     if (intent?.phase === "failed")
-      void this.switchTo(intent.harness, this.restartFolder(intent), { deferred: !intent.shown });
+      void this.switchTo(intent.harness, this.restartFolder(intent), {
+        deferred: !intent.shown,
+        cloudTeam: intent.cloudTeam,
+      });
   }
 
   /// The user went elsewhere (another session, fork, default new chat): the switch ends and queued
@@ -955,7 +989,13 @@ export class HarnessSwitch {
         this.fail(intent, new Error(t("switch.startTimedOut", { agent: agentName(intent.harness) })));
       }, START_DEADLINE_MS);
       try {
-        sessionId = await port.create(intent.harness, intent.cwd, intent.config.model, intent.noProject);
+        sessionId = await port.create(
+          intent.harness,
+          intent.cwd,
+          intent.config.model,
+          intent.noProject,
+          intent.cloudTeam,
+        );
       } catch (error) {
         stopDeadline();
         if (expired) return;
@@ -1015,6 +1055,22 @@ export class HarnessSwitch {
       if (this.port !== port) return this.runOnNextClient(intent);
       this.fail(intent, new Error(t("switch.noSession")));
       return;
+    }
+    if (intent.cloudTeam) {
+      try {
+        const ticket = await intent.tickets.get("cloudTeam");
+        if (this.intent !== intent || intent.running !== port) return;
+        const confirmed = await port.confirmCloudTeam?.(opened, intent.cloudTeam, ticket);
+        if (this.intent !== intent || intent.running !== port) return;
+        if (!confirmed) throw new Error(t("switch.noSession"));
+      } catch (error) {
+        if (this.intent !== intent || intent.running !== port) return;
+        intent.running = undefined;
+        if (isConnectionLoss(error)) return this.retryAfterLoss(intent, port, error);
+        port.discard(opened);
+        this.fail(intent, error);
+        return;
+      }
     }
     this.left = undefined;
     this.handlers.opened?.(opened);

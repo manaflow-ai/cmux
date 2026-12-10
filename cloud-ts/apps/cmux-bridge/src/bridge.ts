@@ -1,6 +1,6 @@
 import { readFileSync, statSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { CloudClient, CloudError, type LiveSocket } from "@cloud-ts/client";
+import { CloudClient, CloudError, type ClientOpts, type LiveSocket } from "@cloud-ts/client";
 import type {
   AgentKind,
   ChatEvent,
@@ -28,12 +28,12 @@ import {
   MODEL_ROUTE_NS,
 } from "@cloud-ts/protocol/ext/model-route";
 import type { Refusal } from "@cloud-ts/protocol/ext/plan";
-import { type AccountAuth, accountAuth } from "./auth.ts";
+import { type AccountAuth, accountAuth, isBackendTeam } from "./auth.ts";
 import { SharedBrowser, type ProxyOwner } from "./browser-shared.ts";
-import { BrowserProxy, type BrowserRoute, streamDial, egressAsk, type Egress } from "./browser.ts";
+import { BrowserProxy, type BrowserRoute, type Dial, streamDial, egressAsk, type Egress } from "./browser.ts";
 import type { LocalChats } from "./acpmux.ts";
 import { type ExtSession, Extras } from "./extras.ts";
-import { bringsFolder, folderStart, resumeProjections } from "./folders.ts";
+import { bringsFolder, folderStart, type ProjectionScope, resumeProjections, stopProjections } from "./folders.ts";
 import { defaultMachineSize } from "./github.ts";
 import { FolderError } from "../../../packages/client/src/folder.ts";
 import { ModelLogins, type ModelLoginSource, commandLogin, daemonLogin, firstLogin } from "./model-login.ts";
@@ -73,6 +73,8 @@ export type BridgeOptions = {
   tokenCommand?: string[];
   /** The Cloud browser's proxy as a process the computer's bridges share (browser-shared.ts): its state file and how it is started. None: this bridge's own. */
   sharedBrowser?: { file: string; start: (file: string) => void; owner?: ProxyOwner };
+  /** The shared browser to start when a chat pins a team distinct from the app's active team. */
+  scopedBrowser?: (team: string) => BridgeOptions["sharedBrowser"];
   /** The shell command that opens a thread's machine terminal, less its `--thread ID` (config.ts `terminalCommand`). */
   terminalCommand?: string;
   /** The same as a program and its arguments (config.ts `terminalArgv`), for a host that runs it as the tab's program. */
@@ -248,9 +250,10 @@ type Session = SessionRecord & {
 
 export class Bridge {
   private readonly client: CloudClient;
-  private readonly auth: AccountAuth;
-  /** What every call signs in with; `team` follows the app's own (auth.ts reads it with each token). */
-  private readonly account: { team?: string };
+  private auth?: AccountAuth;
+  private cloudTeam?: string;
+  /** The credential used by this bridge's HTTP clients and sockets. */
+  private readonly account: ClientOpts;
   private live: LiveSocket | null = null;
   private readonly store: SessionStore;
   private readonly sessions = new Map<string, Session>();
@@ -258,14 +261,14 @@ export class Bridge {
   private harnessCache: { at: number; list: HarnessInfo[] } | null = null;
   /** Where the harness list is kept between chats' bridges, and under which name (harness-cache.ts). */
   private readonly harnessFile: string;
-  private readonly harnessKey: string;
   private readonly probed = new Set<string>();
   /** Whether cmux shows form questions (ACP `elicitation/create`). */
   private elicitation = false;
   /** Moves, GitHub, host calls and the start's Cloud options (extras.ts). */
   private readonly extras: Extras;
   /** The Cloud browser's proxy on this computer (browser.ts), and its port once it listens. */
-  private readonly browser: BrowserProxy | SharedBrowser;
+  private readonly ownBrowser: BrowserProxy;
+  private browser?: BrowserProxy | SharedBrowser;
   /** Whether the Cloud browser's proxy carries every host of a tab to the machine (browser.ts `egressAsk`). */
   private readonly egress: Egress;
   private readonly egressYes = new Set<string>();
@@ -285,17 +288,18 @@ export class Bridge {
     this.t = timing(o.env ?? process.env);
     const opts = { baseUrl: o.baseUrl, token: o.token, team: o.team, space: o.space };
     this.account = opts;
-    this.auth = accountAuth(opts, o.tokenCommand, { log: o.log, onToken: (token) => this.sendAccountToken(token) });
     this.client = new CloudClient(opts);
-    const dial = streamDial(opts);
+    const stream = streamDial(opts);
+    const dial: Dial = async (machineId, port, host) => {
+      if (this.cloudTeam && !(await this.auth?.ready(0))) {
+        throw new Error("cmux could not sign in to the selected Cloud team.");
+      }
+      return stream(machineId, port, host);
+    };
     this.egress = egressAsk(() => this.client.call("GET", "/v1/capabilities"), dial);
-    const own = new BrowserProxy(dial, (line) => this.log(line), undefined, this.egress);
-    this.browser = o.sharedBrowser ? new SharedBrowser({ ...o.sharedBrowser, fallback: own, log: (line) => this.log(line) }) : own;
+    this.ownBrowser = new BrowserProxy(dial, (line) => this.log(line), undefined, this.egress);
     this.store = new SessionStore(o.statePath);
     this.harnessFile = join(dirname(o.statePath), "harnesses.json");
-    this.harnessKey = [o.baseUrl, o.space ?? "", o.team ?? ""].join("|");
-    // The sign-in is asked for as the process starts, not by the first call that needs it.
-    setTimeout(() => void this.t.span("warm.sign_in", () => this.auth.ready(0)).catch(() => {}), 0);
     this.logins = new ModelLogins({
       source:
         o.modelLogin ??
@@ -308,8 +312,6 @@ export class Bridge {
       log: (line) => this.log(line),
       included: (agent, model) => this.includedPick(agent, model),
     });
-    // Folders too big to copy are served from this computer as their machines read them (folders.ts).
-    resumeProjections(this.client, o.statePath, (line) => this.log(line));
     this.extras = new Extras(
       {
         client: this.client,
@@ -338,7 +340,9 @@ export class Bridge {
   }
 
   close() {
-    this.auth.close();
+    this.auth?.close();
+    this.ownBrowser.close();
+    stopProjections(this.client);
     this.logins.close();
     this.live?.close();
     this.live = null;
@@ -351,6 +355,55 @@ export class Bridge {
 
   private log(line: string) {
     this.o.log?.(line);
+  }
+
+  /**
+   * The daemon starts one bridge per chat. Bind it before authenticating to Cloud, checking the plan,
+   * picker refresh or socket, then require all sessions on this bridge to use that scope.
+   */
+  private bindScope(team: string | undefined): AccountAuth {
+    if (this.auth) {
+      if (team !== this.cloudTeam) throw new RpcError(-32602, "A Cloud chat cannot change its team.");
+      return this.auth;
+    }
+    if (team !== undefined && (!isBackendTeam(team) || this.o.token || !this.o.tokenCommand)) {
+      throw new RpcError(-32602, "Cloud needs a cmux account token for the selected team.");
+    }
+    this.cloudTeam = team;
+    let projectionsResumed = false;
+    const resume = () => {
+      if (projectionsResumed) return;
+      projectionsResumed = true;
+      resumeProjections(this.client, this.o.statePath, (line) => this.log(line), this.projectionScope(team));
+    };
+    const auth = accountAuth(this.account, this.o.tokenCommand, {
+      team,
+      log: this.o.log,
+      onToken: (token) => {
+        this.sendAccountToken(token);
+        resume();
+      },
+    });
+    this.auth = auth;
+    const shared = team ? this.o.scopedBrowser?.(team) : this.o.sharedBrowser;
+    this.browser = shared ? new SharedBrowser({ ...shared, fallback: this.ownBrowser, log: (line) => this.log(line) }) : this.ownBrowser;
+    void this.t.span("warm.sign_in", () => auth.ready(0)).then((ready) => {
+      if (ready) resume();
+    }).catch(() => {});
+    return auth;
+  }
+
+  private projectionScope(team: string | undefined): ProjectionScope | undefined {
+    if (team) return { team, baseUrl: this.o.baseUrl, space: this.o.space };
+  }
+
+  private get harnessKey(): string {
+    const key = [this.o.baseUrl, this.o.space ?? "", this.cloudTeam ?? this.o.team ?? ""].join("|");
+    return this.cloudTeam ? `${key}|scoped` : key;
+  }
+
+  private get keptHarnessKey(): string {
+    return this.cloudTeam ? this.harnessKey : this.o.baseUrl;
   }
 
   /**
@@ -463,7 +516,7 @@ export class Bridge {
   /** `GET /v1/harnesses` now; `otherwise` (else what this computer last heard) when Cloud does not answer. */
   private async readHarnesses(agent: AgentKind, otherwise: HarnessInfo[] | undefined): Promise<HarnessInfo[]> {
     this.harnessesAsked = true;
-    const kept = keptHarnesses(this.o.statePath, this.o.baseUrl);
+    const kept = keptHarnesses(this.o.statePath, this.keptHarnessKey);
     let live: HarnessInfo[];
     try {
       live = await this.t.span("harnesses", () => this.client.harnesses(undefined, this.defaultSize()));
@@ -479,7 +532,7 @@ export class Bridge {
     // The control plane lists what its linked machines report: with every machine asleep it lists nothing, and a
     // harness none has started has no lists. What this computer last heard stands in, so the pickers stay the agent's.
     const list = withKept(live, kept);
-    if (live.some((h) => h.options)) keepHarnesses(this.o.statePath, this.o.baseUrl, list);
+    if (live.some((h) => h.options)) keepHarnesses(this.o.statePath, this.keptHarnessKey, list);
     this.harnessCache = !mine || mine.options ? { at: Date.now(), list } : null;
     if (mine?.options) keepRecentHarnesses(this.harnessFile, this.harnessKey, list);
     return list;
@@ -496,7 +549,13 @@ export class Bridge {
     const id = `cv2_${crypto.randomUUID().replaceAll("-", "")}`;
     const explicitChat = explicitChatOf(p);
     const chat = explicitChat ?? this.chat;
+    const knownTeam = explicitChat ? this.store.byChat(explicitChat, id)?.record.cloudTeam : this.cloudTeam;
+    const requestedTeam = cloudTeamOf(p);
+    if (knownTeam && requestedTeam && knownTeam !== requestedTeam) throw new RpcError(-32602, "A Cloud chat cannot change its team.");
+    const cloudTeam = knownTeam ?? requestedTeam;
+    this.bindScope(cloudTeam);
     const rec: SessionRecord = {
+      cloudTeam,
       agent: this.o.agent,
       mode: "default",
       // The person's default size (Settings, Default Machine Size) when the environment names none; a pick of
@@ -579,6 +638,7 @@ export class Bridge {
       parent = this.adopt(parentId, rec);
     }
     if (!parent.threadId) throw new RpcError(-32602, "This chat has not started in Cloud yet, so there is nothing to fork.");
+    this.bindScope(parent.cloudTeam);
     let thread: ThreadInfo;
     try {
       thread = await this.client.thread(parent.threadId);
@@ -589,6 +649,7 @@ export class Bridge {
     const seq = (await this.client.events(thread.id).catch(() => [])).at(-1)?.seq ?? parent.lastSeq;
     const id = `cv2_${crypto.randomUUID().replaceAll("-", "")}`;
     const rec: SessionRecord = {
+      cloudTeam: parent.cloudTeam,
       agent: thread.agent,
       model: parent.model,
       effort: parent.effort,
@@ -641,6 +702,7 @@ export class Bridge {
     if (!s.chatBound && !hasRestored) return blocks;
     const before = this.store.byChat(chat, s.id);
     if (!before) return blocks;
+    this.bindScope(before.record.cloudTeam ?? s.cloudTeam);
     let thread: ThreadInfo;
     try {
       thread = await this.within(this.client.thread(before.record.threadId!), this.o.loadWaitMs ?? LOAD_WAIT_MS, "the chat's thread");
@@ -784,10 +846,11 @@ export class Bridge {
     };
   }
 
-  private meta(s: Session): Json {
+  private meta(s: Session, verifiedTeam?: string): Json {
     return {
       "cmux.cloud": {
         backend: "v2",
+        ...(verifiedTeam ? { team: verifiedTeam } : {}),
         threadId: s.threadId ?? null,
         machineId: s.thread?.machineId ?? null,
         marks: s.thread?.marks ?? null,
@@ -795,10 +858,12 @@ export class Bridge {
         status: s.thread?.status ?? null,
         // What kind of machine the chat is on: its size by name and in numbers, for the page's machine card.
         size: { id: s.size, ...SIZES[s.size] },
-        terminal: s.threadId && this.o.terminalCommand ? `${this.o.terminalCommand} --thread ${s.threadId}` : null,
+        terminal: s.threadId && this.o.terminalCommand ? `${this.o.terminalCommand} --thread ${s.threadId}${s.cloudTeam ? ` --team ${s.cloudTeam}` : ""}` : null,
         // The same terminal as argv: a host that knows it runs it as the tab's program and types nothing.
         // The machine is named too when known: the terminal then opens without asking which machine the chat is on.
-        terminalArgv: s.threadId && this.o.terminalArgv ? [...this.o.terminalArgv, "--thread", s.threadId, ...(s.thread?.machineId ? ["--machine", s.thread.machineId] : [])] : null,
+        terminalArgv: s.threadId && this.o.terminalArgv
+          ? [...this.o.terminalArgv, "--thread", s.threadId, ...(s.cloudTeam ? ["--team", s.cloudTeam] : []), ...(s.thread?.machineId ? ["--machine", s.thread.machineId] : [])]
+          : null,
         browser: this.browserRoute(s),
         // A start Cloud refused by a rule the page has a card for (sign in, a plan, a size, a limit): its code,
         // words and details, as the control plane said them (protocol ext/plan.ts).
@@ -818,11 +883,13 @@ export class Bridge {
   private browserRoute(s: Session): (BrowserRoute & { machine: string }) | null {
     const machine = s.thread?.machineId;
     if (!machine) return null;
-    const known = this.browser.known(machine, this.browserPort);
+    const browser = this.browser;
+    if (!browser) return null;
+    const known = browser.known(machine, this.browserPort);
     if (known) return { ...known, machine, ...(this.egressYes.has(machine) ? { egress: true as const } : {}) };
     if (!this.browserAsked.has(machine)) {
       this.browserAsked.add(machine);
-      void Promise.all([this.browser.route(machine), this.egress(machine)]).then(
+      void Promise.all([browser.route(machine), this.egress(machine)]).then(
         ([route, egress]) => {
           this.browserPort = route.port;
           if (egress) this.egressYes.add(machine);
@@ -864,7 +931,7 @@ export class Bridge {
     const said = e.refusal ? gateRefusal({ code: e.refusal.code, message: e.message, ...(e.refusal.details ? { details: e.refusal.details } : {}) }) : undefined;
     if (said && said.code !== "not_signed_in") return said;
     if (said || e.status === 401) {
-      if (!this.auth.byCommand) return undefined; // a fixed token: nothing the cmux sign-in fixes
+      if (!this.auth?.byCommand) return undefined; // a fixed token: nothing the cmux sign-in fixes
       // The backend's own words when it has a reason of its own (single sign-on); else the bridge's.
       return { code: "not_signed_in", message: e.refusal?.code === "auth.sso_required" ? e.message : this.failure(e) };
     }
@@ -903,7 +970,7 @@ export class Bridge {
   }
 
   private failure(e: unknown): string {
-    return cloudMessage(e, this.o.baseUrl, this.auth.byCommand ? (this.auth.signedOut ? "signed-out" : "account") : "token");
+    return cloudMessage(e, this.o.baseUrl, this.auth?.byCommand ? (this.auth.signedOut ? "signed-out" : "account") : "token");
   }
 
   private async setOption(p: Json, key: "mode" | "model" | "effort" | "size" | "config", value: string, configId = "") {
@@ -978,10 +1045,18 @@ export class Bridge {
     if (id === OPTION.size) return this.setOption(p, "size", value);
     if (id === "mode") return this.setOption(p, "mode", value);
     if (id === "model") return this.setOption(p, "model", value);
+    if (id === "cloud_team") return this.confirmTeam(p, value);
     if (!id) throw new RpcError(-32602, "no option given");
     if (this.extras.handles(id)) return this.setExtra(p, id, value);
     // Any other id is one of the harness's own settings; the machine refuses what it does not have.
     return this.setOption(p, "config", value, id);
+  }
+
+  private async confirmTeam(p: Json, team: string) {
+    const s = this.session(p);
+    if (!isBackendTeam(team) || s.cloudTeam !== team) throw new RpcError(-32602, "Cloud did not start this chat in the selected team.");
+    if (!(await this.bindScope(team).ready(0))) throw new RpcError(-32602, "cmux could not sign in to the selected Cloud team.");
+    return { ...(await this.sessionState(s)), _meta: this.meta(s, team) };
   }
 
   /** A `cloud_...` option (extras.ts): a move, a policy, the GitHub card, a pick of the start. */
@@ -1045,6 +1120,9 @@ export class Bridge {
     const turn = s.turn!;
     s.refusal = undefined;
     try {
+      if (s.cloudTeam && !(await this.bindScope(s.cloudTeam).ready(0))) {
+        throw new CloudError(401, "cmux could not sign in to the selected Cloud team.");
+      }
       const { text, content } = promptParts(await this.rejoin(s, p.prompt));
       await this.t.span("prompt.before", () => this.extras.beforePrompt(s as ExtSession, s.thread?.sessionId));
       if (!s.threadId) {
@@ -1059,13 +1137,13 @@ export class Bridge {
         // A fork starts on its parent's machine, in its folder: it brings none either.
         const brings = !s.repo && !s.forkOf && !s.start?.noFolder && !s.start?.machineCwd && bringsFolder(s.cwd, this.o.env ?? process.env);
         const reading =
-          brings && s.cwd ? this.t.span("start.folder", () => folderStart(this.client, s.cwd!, (l) => this.log(l), { statePath: this.o.statePath, env: this.o.env })) : undefined;
+          brings && s.cwd ? this.t.span("start.folder", () => folderStart(this.client, s.cwd!, (l) => this.log(l), { statePath: this.o.statePath, env: this.o.env, scope: this.projectionScope(s.cloudTeam) })) : undefined;
         reading?.catch(() => {});
         // The person's own model login, as the first Cloud sends it with an agent's start (model-login.ts).
         const login = this.t.span("start.login", () => this.logins.forStart(s.id, s.agent, s.model));
         login.catch(() => {});
         // The thread's events come over a socket: opened now, it is up by the time the thread exists.
-        void this.auth.ready(0).then((signedIn) => signedIn && s.turn === turn && this.connect());
+        void this.bindScope(s.cloudTeam).ready(0).then((signedIn) => signedIn && s.turn === turn && this.connect());
         try {
           await admitted;
         } catch (e) {
@@ -1253,12 +1331,19 @@ export class Bridge {
   private async loadSession(p: Json, replay: boolean) {
     const id = String(p.sessionId ?? "");
     const explicitChat = explicitChatOf(p);
+    let s = this.sessions.get(id);
+    let rec = s ?? this.store.get(id);
+    const requestedTeam = cloudTeamOf(p);
+    const storedTeam = rec?.cloudTeam ?? (explicitChat ? this.store.byChat(explicitChat, id)?.record.cloudTeam : undefined);
+    if (storedTeam && requestedTeam && storedTeam !== requestedTeam) throw new RpcError(-32602, "A Cloud chat cannot change its team.");
+    const cloudTeam = storedTeam ?? requestedTeam;
     // cmux reopens its chats as it starts, before its own sign-in can be read: a chat opened in those seconds
     // failed here, and cmux went on in a new session (see `rejoin`).
-    await this.auth.ready(this.o.signInWaitMs ?? SIGN_IN_WAIT_MS);
-    let s = this.sessions.get(id);
+    const auth = this.bindScope(cloudTeam);
+    const ready = await auth.ready(this.o.signInWaitMs ?? SIGN_IN_WAIT_MS);
+    if (cloudTeam && !ready) throw new RpcError(-32603, "cmux could not sign in to the selected Cloud team.", { retryable: true });
+    const persistTeam = Boolean(cloudTeam && !rec?.cloudTeam);
     if (!s) {
-      let rec = this.store.get(id);
       if (!rec?.threadId) {
         // Not in this computer's map (or made, but not written down): the control plane knows
         // the thread by the chat's id. Only treat an empty list or missing route as not found;
@@ -1286,6 +1371,7 @@ export class Bridge {
           const chat = explicitChat ?? rec?.chat ?? this.chat;
           rec = {
             ...(rec ?? { size: this.o.size, createdAt: found.createdAt }),
+            cloudTeam,
             ...(chat ? { chat } : {}),
             ...(explicitChat ? { chatBound: true } : {}),
             threadId: found.id,
@@ -1299,12 +1385,12 @@ export class Bridge {
         }
       }
       if (!rec) throw new RpcError(-32002, `no session ${id}`);
-      s = this.adopt(id, rec);
+      s = this.adopt(id, { ...rec, cloudTeam });
     }
     if (explicitChat && (s.chat !== explicitChat || !s.chatBound)) {
       s.chat = explicitChat;
       s.chatBound = true;
-      this.persist(s);
+      if (!persistTeam) this.persist(s);
     }
     if (s.threadId) {
       try {
@@ -1339,6 +1425,7 @@ export class Bridge {
       // A chat reopened (or cmux restarted) learns again where its thread is.
       this.announce(s);
     }
+    if (persistTeam) this.persist(s);
     return { ...(await this.sessionState(s)), _meta: this.meta(s) };
   }
 
@@ -1894,6 +1981,14 @@ const obj = (v: unknown): Json | undefined => (v && typeof v === "object" && !Ar
 function explicitChatOf(p: Json): string | undefined {
   const acpmux = obj(obj(p._meta)?.acpmux);
   return typeof acpmux?.chatId === "string" && acpmux.chatId ? acpmux.chatId : undefined;
+}
+
+/** The backend team acpmux received from the native account's scoped token mint. */
+function cloudTeamOf(p: Json): string | undefined {
+  const team = obj(obj(p._meta)?.acpmux)?.cloudTeam;
+  if (team === undefined) return undefined;
+  if (!isBackendTeam(team)) throw new RpcError(-32602, "Cloud did not recognize the selected team.");
+  return team;
 }
 
 function dropUndefined(o: Json): Json {

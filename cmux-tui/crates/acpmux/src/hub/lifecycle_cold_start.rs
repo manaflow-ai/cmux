@@ -584,7 +584,7 @@ impl Hub {
         let own_fork = if existing.is_none() && session.agent_fork_parent().is_some() {
             let mut params =
                 self.acp_params(&session.id, &meta, profile, None, &child, &codex_answer, &init);
-            attach_cloud_v2_chat_id(&mut params, &session.id, &family);
+            attach_cloud_v2_session_meta(&mut params, &meta, &family);
             self.fork_in_own_process(session, &child, params).await
         } else {
             None
@@ -649,7 +649,7 @@ impl Hub {
                     &codex_answer,
                     &init,
                 );
-                attach_cloud_v2_chat_id(&mut params, &session.id, &family);
+                attach_cloud_v2_session_meta(&mut params, &meta, &family);
                 session.loading.store(true, Ordering::SeqCst);
                 let res = if use_resume {
                     match child.request(method::SESSION_RESUME, params.clone()).await {
@@ -721,7 +721,7 @@ impl Hub {
             let had_history = session.read_meta(|m| m.agent_session_id.clone()).is_some();
             let mut params =
                 self.acp_params(&session.id, &meta, profile, None, &child, &codex_answer, &init);
-            attach_cloud_v2_chat_id(&mut params, &session.id, &family);
+            attach_cloud_v2_session_meta(&mut params, &meta, &family);
             // The new session keeps cmux's rules, for a harness that takes them with it.
             let rules = crate::context_inventory::sends_session_rules(&params);
             let res = match child.request(method::SESSION_NEW, params).await {
@@ -946,10 +946,10 @@ fn cloud_v2_unstarted_missing(meta: &SessionMeta, e: &RpcError) -> bool {
         && e.message.starts_with("no session ")
 }
 
-/// Cloud v2 binds each session to its acpmux chat id so a fallback or recovery can always
-/// rejoin the original remote thread and machine without relying on inherited shell env.
-fn attach_cloud_v2_chat_id(params: &mut Value, chat_id: &str, family: &str) {
-    if family != "cloud-v2" {
+/// Cloud v2 binds each session to its acpmux chat id and explicit Cloud team so that a
+/// fallback or recovery can rejoin the original remote thread and machine in the same team.
+fn attach_cloud_v2_session_meta(params: &mut Value, session: &SessionMeta, family: &str) {
+    if family != crate::config::CLOUD_V2_PROFILE {
         return;
     }
     let meta_obj = params
@@ -960,7 +960,50 @@ fn attach_cloud_v2_chat_id(params: &mut Value, chat_id: &str, family: &str) {
     if let Some(meta_obj) = meta_obj {
         let acpmux = meta_obj.entry("acpmux").or_insert_with(|| json!({}));
         if let Some(acpmux) = acpmux.as_object_mut() {
-            acpmux.insert("chatId".into(), json!(chat_id));
+            acpmux.insert("chatId".into(), json!(session.id));
+            if let Some(team) = &session.cloud_team {
+                acpmux.insert("cloudTeam".into(), json!(team));
+            }
         }
     }
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[test]
+fn cloud_team_is_optional_on_disk_and_forwarded_after_recovery() {
+    const TEAM: &str = "team_0123456789abcdef0123";
+    let profile =
+        serde_json::from_value(json!({"argv": ["unused"]})).expect("test harness profile");
+    let mut session = super::resolve::draft_meta(super::resolve::Draft {
+        id: "chat-1".into(),
+        agent: crate::config::CLOUD_V2_PROFILE,
+        profile: &profile,
+        family: crate::config::CLOUD_V2_PROFILE,
+        preset: None,
+        model_request: None,
+        cwd: std::env::temp_dir(),
+        agent_session_id: None,
+        policy: None,
+        remote: false,
+    });
+    let old_image = serde_json::to_value(&session).expect("unscoped session image");
+    assert!(old_image.get("cloudTeam").is_none());
+    let old: SessionMeta = serde_json::from_value(old_image).expect("old session still loads");
+    let mut old_params = json!({});
+    attach_cloud_v2_session_meta(&mut old_params, &old, crate::config::CLOUD_V2_PROFILE);
+    assert_eq!(old_params, json!({"_meta": {"acpmux": {"chatId": "chat-1"}}}));
+
+    session.cloud_team = Some(TEAM.into());
+    let image = serde_json::to_value(&session).expect("team-scoped session image");
+    assert_eq!(image["cloudTeam"], TEAM);
+    let restored: SessionMeta = serde_json::from_value(image).expect("team-scoped session loads");
+    let mut params = json!({"_meta": {"acpmux": {"existing": true}}});
+    let original = params.clone();
+    attach_cloud_v2_session_meta(&mut params, &restored, "other-harness");
+    assert_eq!(params, original);
+    attach_cloud_v2_session_meta(&mut params, &restored, crate::config::CLOUD_V2_PROFILE);
+    assert_eq!(
+        params,
+        json!({"_meta": {"acpmux": {"existing": true, "chatId": "chat-1", "cloudTeam": TEAM}}})
+    );
 }

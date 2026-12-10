@@ -46,7 +46,7 @@ import CmuxNextCompat
     /// The account's teams as the agent pane's `cloudMachine.list` reply lists them; none signed out.
     public static func paneTeams(_ auth: CloudAuth) -> [AgentPaneCloudMachines.Team] {
         guard auth.isSignedIn else { return [] }
-        return auth.activeTeam.rows.map { AgentPaneCloudMachines.Team(id: $0.id, name: $0.title, personal: $0.kind == .personal) }
+        return auth.activeTeam.rows.map { AgentPaneCloudMachines.Team(id: $0.id, backendId: (try? auth.accessTokenTeam(requested: nil, pickerTeam: $0.id)) ?? nil, name: $0.title, personal: $0.kind == .personal) }
     }
 
     /// Follows the signed-in account's active team (who, which team, its name and kind): `changed`

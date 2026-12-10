@@ -7,15 +7,14 @@ public nonisolated struct AgentPaneCloudEnvironmentRequest: Equatable, Sendable 
         "cloud.environment.list", "cloud.environment.get", "cloud.environment.update", "cloud.environment.derive",
         "cloud.environment.create",
     ]
-    public let action: String
-    public let params: JSONValue
+    public let action: String, team: String?, params: JSONValue
 
     /// Nil for a method outside ``methods`` or params that are not JSON (the composer, Settings > Cloud Environments).
     public init?(method: String, params: [String: Any]?) {
-        guard Self.methods.contains(method), let action = method.split(separator: ".").last,
-              let data = try? JSONSerialization.data(withJSONObject: params ?? [:]),
+        let fields = params ?? [:]
+        guard Self.methods.contains(method), let action = method.split(separator: ".").last, fields["team"] == nil || fields["team"] is String,
+              let data = try? JSONSerialization.data(withJSONObject: fields.filter { $0.key != "team" }),
               let params = try? JSONDecoder().decode(JSONValue.self, from: data) else { return nil }
-        self.action = String(action)
-        self.params = params
+        (self.action, self.team, self.params) = (String(action), fields["team"] as? String, params)
     }
 }

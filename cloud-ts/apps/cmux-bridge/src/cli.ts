@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { CloudClient } from "@cloud-ts/client";
 import type { FromControl } from "@cloud-ts/protocol";
-import { accountAuth } from "./auth.ts";
+import { accountAuth, isBackendTeam } from "./auth.ts";
 import { serveShared } from "./browser-shared.ts";
 import { type Dial, egressAsk, streamDial } from "./browser.ts";
 import { DEFAULT_URL, HARNESS_ID, backendEnv, cmuxBeside, optionsFromEnv } from "./config.ts";
@@ -108,12 +108,15 @@ async function browserProxy(f: Record<string, string | true>) {
   if (typeof f.file !== "string") throw new Error("browser-proxy is started by the bridge: --file STATE");
   const o = optionsFromEnv(process.env);
   const opts: { baseUrl: string; token?: string; team?: string; space?: string; fetch?: typeof fetch } = { baseUrl: o.baseUrl, token: o.token, team: o.team, space: o.space };
-  const auth = accountAuth(opts, o.tokenCommand);
+  const team = process.env.CMUX_CLOUD_V2_SCOPED_TEAM;
+  const auth = accountAuth(opts, o.tokenCommand, { team });
   const dial = streamDial(opts);
   const client = new CloudClient(opts);
   const signedDial: Dial = async (machineId, port, host) => {
     // The socket reads the token as it is: the first call of an account signed in by command mints it.
-    if (auth.byCommand && !opts.token) await opts.fetch!(`${o.baseUrl}/v1/health`).catch(() => undefined);
+    if (auth.byCommand && !opts.token && !(await auth.ready(0)) && team) {
+      throw new Error("cmux could not sign in to the selected Cloud team.");
+    }
     return dial(machineId, port, host);
   };
   const served = await serveShared(f.file, signedDial, { exit: (code) => process.exit(code), egress: egressAsk(() => client.call("GET", "/v1/capabilities"), signedDial) });
@@ -146,7 +149,10 @@ async function term(f: Record<string, string | true>) {
   };
   const o = optionsFromEnv({ ...process.env, ...(typeof f.url === "string" ? { CMUX_CLOUD_V2_URL: f.url } : {}) });
   const opts = { baseUrl: o.baseUrl, token: o.token, team: o.team, space: o.space };
-  accountAuth(opts, o.tokenCommand);
+  const team = typeof f.team === "string" ? f.team : undefined;
+  if (f.team !== undefined && !isBackendTeam(team)) return refuse("Cloud did not recognize the selected team.");
+  if (team && (o.token || !o.tokenCommand)) return refuse("Cloud needs a cmux account token for the selected team.");
+  const auth = accountAuth(opts, o.tokenCommand, { team });
   const client = new CloudClient(opts);
   let machineId = typeof f.machine === "string" ? f.machine : undefined;
   let threadId = typeof f.thread === "string" ? f.thread : undefined;
@@ -157,6 +163,7 @@ async function term(f: Record<string, string | true>) {
     if (line && tty) process.stdout.write(`\r\x1b[2K\x1b[2m${(shown = line)}\x1b[0m`);
   }, 500);
   try {
+    if (team && !(await auth.ready(0))) throw new Error("cmux could not sign in to the selected Cloud team.");
     if (typeof f.session === "string") threadId = new SessionStore(o.statePath).get(f.session)?.threadId;
     if (!machineId && threadId) machineId = (await client.thread(threadId)).machineId ?? undefined;
     if (!machineId) throw new Error("name a machine: --machine ID, --thread ID or --session CMUX_CHAT_ID (a chat that has started)");

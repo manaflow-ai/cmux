@@ -154,44 +154,48 @@ export function resolveCloudEnvironmentForStart(
   return fallback && environmentHasConfiguration(fallback) ? fallback.id : undefined;
 }
 
-let cachedEnvironments: CloudEnvironment[] = [];
-let cachedEnvironmentsAt = 0;
-let environmentsInFlight: Promise<CloudEnvironment[]> | null = null;
+type EnvironmentRead = {
+  environments: readonly CloudEnvironment[];
+  readAt: number;
+  inFlight?: Promise<readonly CloudEnvironment[]>;
+};
+const environmentReads = new Map<string | undefined, EnvironmentRead>();
 
-export function publishCloudEnvironments(environments: readonly CloudEnvironment[]): void {
-  cachedEnvironments = [...environments];
-  cachedEnvironmentsAt = Date.now();
-}
-
-export function cachedCloudEnvironmentForStart(cwd: string | undefined, repo?: string): string | undefined {
-  return resolveCloudEnvironmentForStart(cachedEnvironments, cwd, repo);
+export function cachedCloudEnvironmentForStart(
+  cwd: string | undefined,
+  repo?: string,
+  team?: string,
+): string | undefined {
+  const environments = environmentReads.get(team)?.environments;
+  return environments ? resolveCloudEnvironmentForStart(environments, cwd, repo) : undefined;
 }
 
 export function refreshCloudEnvironments(
   call: (method: string, params: Record<string, unknown>) => Promise<unknown>,
   maxAgeMs = 10_000,
-): Promise<CloudEnvironment[]> {
-  if (cachedEnvironmentsAt > 0 && Date.now() - cachedEnvironmentsAt < maxAgeMs) {
-    return Promise.resolve(cachedEnvironments);
-  }
-  if (environmentsInFlight) return environmentsInFlight;
-  const req = call("cloud.environment.list", {})
+  team?: string,
+): Promise<readonly CloudEnvironment[]> {
+  const read = environmentReads.get(team) ?? { environments: [], readAt: 0 };
+  environmentReads.set(team, read);
+  if (read.inFlight) return read.inFlight;
+  if (read.readAt > 0 && Date.now() - read.readAt < maxAgeMs) return Promise.resolve(read.environments);
+  read.inFlight = call("cloud.environment.list", team ? { team } : {})
     .then((list) => {
-      if (Array.isArray(list)) publishCloudEnvironments(list as CloudEnvironment[]);
-      return cachedEnvironments;
+      if (Array.isArray(list)) {
+        read.environments = list as CloudEnvironment[];
+        read.readAt = Date.now();
+      }
+      return read.environments;
     })
-    .catch(() => cachedEnvironments)
+    .catch(() => read.environments)
     .finally(() => {
-      if (environmentsInFlight === req) environmentsInFlight = null;
+      read.inFlight = undefined;
     });
-  environmentsInFlight = req;
-  return req;
+  return read.inFlight;
 }
 
 export function resetCloudEnvironmentCacheForTest(): void {
-  cachedEnvironments = [];
-  cachedEnvironmentsAt = 0;
-  environmentsInFlight = null;
+  environmentReads.clear();
 }
 
 /// The environment the chat starts in: its own pick when the account still has it, else an environment matching
@@ -215,7 +219,11 @@ export function quickEnvironment(
 /// Builds editable rows from a Cloud environment (plain variables first, then stored write-only secrets).
 export function quickRowsFromEnvironment(environment: CloudEnvironment): QuickEnvRow[] {
   return [
-    ...environment.env_vars.map((item): QuickEnvRow => ({ id: quickRowId(), name: item.name, value: item.value })),
+    ...environment.env_vars.map((item): QuickEnvRow => ({
+      id: quickRowId(),
+      name: item.name,
+      value: item.value,
+    })),
     ...environment.secrets.map((item): QuickEnvRow => ({
       id: quickRowId(),
       name: item.name,
@@ -411,7 +419,11 @@ export function quickRowsForDirectory(environment: CloudEnvironment, directory: 
   if (!file?.content) return [];
   const pairs = parseDotenv(file.content);
   if (!pairs) return [];
-  return pairs.map((pair): QuickEnvRow => ({ id: quickRowId(), name: pair.name, value: pair.value }));
+  return pairs.map((pair): QuickEnvRow => ({
+    id: quickRowId(),
+    name: pair.name,
+    value: pair.value,
+  }));
 }
 
 /// Serializes variables as a clean `.env` file.
@@ -525,5 +537,10 @@ export function buildQuickDirectoryRenamePatch(
   const content = formatDotenv([...merged].map(([name, value]) => ({ name, value })));
   const nextFiles = content ? [...otherFiles, { path: newPath, content }] : otherFiles;
   const changed = JSON.stringify(nextFiles) !== JSON.stringify(existingFiles);
-  return { patch: changed ? { files: nextFiles } : {}, hasChanges: changed, invalid, heldSecrets: [] };
+  return {
+    patch: changed ? { files: nextFiles } : {},
+    hasChanges: changed,
+    invalid,
+    heldSecrets: [],
+  };
 }

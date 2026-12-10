@@ -3,7 +3,7 @@ import { type ComposerAttachment } from "../attachments";
 import { callNative } from "../callNative";
 import { type useChatCloudEnvironment } from "../chatCloudEnvironment";
 import { type useChatCloudOptions } from "../cloudOptions/chatCloudOptions";
-import { currentCloudPlan, readCloudPlanFresh } from "../cloudMachines";
+import { readCloudPlanFresh } from "../cloudMachines";
 import { cloudPlanHoldsSend } from "../cloudPlans";
 import {
   cloudPageRefusal,
@@ -140,7 +140,30 @@ export function sendHeldForPlanWith(deps: CloudSendDeps, held: CloudPlanHeld): v
 }
 
 export function sendToCloudWith(
-  deps: CloudSendDeps,
+  deps: Pick<
+    CloudSendDeps,
+    | "beginCloudSend"
+    | "cloudAfterCheck"
+    | "cloudDraftMachineID"
+    | "cloudEnvironment"
+    | "cloudHeldOnPage"
+    | "cloudOfferable"
+    | "cloudOptions"
+    | "cloudPlanHeld"
+    | "cloudPlanHeldTurn"
+    | "cloudStart"
+    | "cloudStartPending"
+    | "cloudSwitchTeam"
+    | "composerHandle"
+    | "emptyLocalChat"
+    | "lastCloudAttempt"
+    | "sandbox"
+    | "sendHeldForPlan"
+    | "sendToCloudLatest"
+    | "setCloudHeld"
+    | "setCloudStart"
+    | "snapshot"
+  >,
   text: string,
   attachments: ComposerAttachment[],
   start: Omit<CloudStart, "task" | "attachments">,
@@ -163,6 +186,7 @@ export function sendToCloudWith(
     cloudPlanHeldTurn,
     cloudPlanHeld,
     cloudStart,
+    lastCloudAttempt,
     setCloudStart,
     sendHeldForPlan,
     cloudEnvironment,
@@ -206,12 +230,26 @@ export function sendToCloudWith(
     return false;
   }
   if (cloudStartPending.current) return false;
-  // The last read says the account has no Cloud plan (`cloudMachine.list` `plan.state` `none`; `unknown` and an
+  const teamOverride = cloudSwitchTeam.forSend() ?? start.team;
+  const {
+    options: cloudSendOptions,
+    plan,
+    usesActiveTeam,
+    matchesOptionsTeam,
+  } = cloudOptions.prepareSend(teamOverride);
+  const {
+    team: optionsTeam,
+    environment: optionsEnvironment,
+    snapshot: optionsSnapshot,
+    ...options
+  } = cloudSendOptions;
+  const team = teamOverride ?? optionsTeam;
+  // The last read says the active team has no Cloud plan (`cloudMachine.list` `plan.state` `none`; `unknown` and an
   // older app's reply never hold): nothing goes yet, the prompt stays where it was typed, and the plan is read again
   // fresh (it may have been bought since, here or on the website). Still `none`: the pricing card shows in the
   // start's place, and the prompt goes by itself once the plan is on (`cloudPlanReady`). Anything else, a failed
   // read included: the send goes now.
-  if (!planRead && cloudPlanHoldsSend(currentCloudPlan())) {
+  if (!planRead && cloudPlanHoldsSend(plan)) {
     const turn = ++cloudPlanHeldTurn.current;
     const held = {
       text,
@@ -232,17 +270,23 @@ export function sendToCloudWith(
   // The Environment chip's pick (CLOUD_ENVIRONMENTS_ENABLED); Auto, and the flag off, name none.
   // A failed start's environment is part of the preserved intent. The pick resets after the first
   // send, so a same-prompt Retry uses the card's target instead of silently provisioning another.
+  const retry = lastCloudAttempt.current;
   const retryEnvironment =
-    cloudStart?.state === "failed" && cloudStart.task === text ? cloudStart.environment : undefined;
-  // The Cloud options' environment section, when it picked one, names the start's environment over the chip.
-  const { team: optionsTeam, environment: optionsEnvironment, ...options } = cloudOptions.forSend();
-  const environment = cloudEnvironment.forSend(start.environment ?? optionsEnvironment, retryEnvironment);
-  const machine = cloudDraftMachineID.current;
-  const team = cloudSwitchTeam.forSend() ?? optionsTeam;
+    cloudStart?.state === "failed" &&
+    cloudStart.task === text &&
+    retry?.key === cloudStart.key &&
+    retry.request.team === team
+      ? cloudStart.environment
+      : undefined;
+  const explicitEnvironment = start.environment ?? (matchesOptionsTeam ? optionsEnvironment : undefined);
+  const fallbackEnvironment = cloudEnvironment.forSend(explicitEnvironment, retryEnvironment);
+  const environment = team ? (explicitEnvironment ?? retryEnvironment) : fallbackEnvironment;
+  const machine = usesActiveTeam ? cloudDraftMachineID.current : undefined;
   const request: CloudStart = {
     task: text,
     attachments,
     ...options,
+    ...(matchesOptionsTeam && optionsSnapshot ? { snapshot: optionsSnapshot } : {}),
     ...start,
     ...(environment ? { environment } : {}),
     ...(machine ? { machine } : {}),

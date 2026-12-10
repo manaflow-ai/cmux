@@ -36,6 +36,7 @@ import {
   runCloudMachine,
   useCloudMachines,
   useCloudSignedIn,
+  useCloudTeams,
   withCloudMachines,
   withCloudSleep,
   type CloudMachine,
@@ -89,6 +90,8 @@ import { useLocationOpener, useLocationPopover } from "./locationPopover";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
 import { focusAfterEscape } from "../../ui/escapeFocus";
 import { CloudOptionsMenu } from "./cloudOptions/CloudOptionsMenu";
+import type { CloudOptionsState } from "./cloudOptions/types";
+import { AUTO_ENVIRONMENT } from "./cloudEnvironmentChoice";
 import type { RunModeRows } from "./sandboxRun";
 import { machineLoadWarning, type MachineResources } from "./machineResources";
 import { useComposerSettings } from "./composerSettings";
@@ -370,6 +373,11 @@ export function ComposerContext({
   const composerSettings = useComposerSettings();
   const newChat = !started && onProject !== undefined;
   const accountMachines = useCloudMachines();
+  const teams = useCloudTeams();
+  const options = runMode?.cloudOptions;
+  const activeTeam = teams.find((team) => team.active);
+  const environmentTeam = teams.find((team) => team.id === options?.value.team) ?? activeTeam;
+  const differentTeam = !started && environmentTeam !== undefined && environmentTeam.id !== activeTeam?.id;
   const accountSignedIn = useCloudSignedIn();
   const cloudSignedIn = cloudSignedInSeam ?? accountSignedIn;
   const pageGitHub = useGitHubPicker();
@@ -402,7 +410,8 @@ export function ComposerContext({
       newChat,
     );
     // cmux Cloud off by release flag: no Cloud machine is a choice; the one a started chat runs on still names it.
-    if (!cloudOn) return listed.filter((row) => row.kind !== "cloud" || (!newChat && row.id === computerId(summaryPlace)));
+    if (!cloudOn || differentTeam)
+      return listed.filter((row) => row.kind !== "cloud" || (!newChat && row.id === computerId(summaryPlace)));
     if (!newChat) return listed;
     const detail = t(CONTEXT_LABELS.cloud);
     return withCloudMachines(listed, shownMachines, peers, computerId(summaryPlace)).map((row) =>
@@ -423,6 +432,7 @@ export function ComposerContext({
     shownMachines,
     t,
     cloudOn,
+    differentTeam,
   ]);
   // On open, and every few seconds while open: re-read acpmux's peers and, for a new chat, the app's Cloud
   // machines. A menu with connect rows also reads the Cloud account, so Sign in goes away once signed in
@@ -462,7 +472,11 @@ export function ComposerContext({
         const warning = environmentReady(computer) ? warningText(computer.resources) : undefined;
         const autoCloud = computer.kind === "ssh" ? computer.resources?.autoCloud : undefined;
         return warning || autoCloud
-          ? { ...computer, ...(warning ? { loadWarning: warning } : {}), ...(autoCloud ? { autoCloud } : {}) }
+          ? {
+              ...computer,
+              ...(warning ? { loadWarning: warning } : {}),
+              ...(autoCloud ? { autoCloud } : {}),
+            }
           : computer;
       }),
     [computers, warningText],
@@ -670,12 +684,12 @@ export function ComposerContext({
   // Cloud v2's machines and their folders come with the machine list, which is read at mount (before Cloud is
   // picked, often before the catalog says Cloud v2 is on) and when the machine menu opens. A draft that turned to
   // Cloud reads it again, so Add project's "Folder on a Cloud machine" lists the machines without that menu.
-  const readsV2Folders = cloudV2 && cloudSide && !readOnly;
+  const readsV2Folders = cloudV2 && cloudSide && !readOnly && !differentTeam;
   useEffect(() => {
     if (readsV2Folders) void refreshCloudMachines();
   }, [readsV2Folders]);
   const cloudFolders = useMemo(() => {
-    if (!cloudSide || readOnly) return [];
+    if (!cloudSide || readOnly || differentTeam) return [];
     if (!machineOnCloud)
       return [
         ...cloudSourceFolders(sessions, menuComputers, peerKinds),
@@ -692,12 +706,16 @@ export function ComposerContext({
       ];
     // The active Cloud machine also supplies folders directly, before any chat used them.
     const listed = folders.map(({ id }) => ({ cwd: id, peer: selectedComputer }));
-    return cloudSourceFolders([...sessions, ...listed], menuComputers, { ...peerKinds, [selectedComputer]: "cloud" });
+    return cloudSourceFolders([...sessions, ...listed], menuComputers, {
+      ...peerKinds,
+      [selectedComputer]: "cloud",
+    });
     // `shownMachines`: the bridge's folders arrive with the machine list.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the list read is what changes them
   }, [
     cloudSide,
     cloudV2,
+    differentTeam,
     folders,
     machineOnCloud,
     menuComputers,
@@ -730,6 +748,17 @@ export function ComposerContext({
   const autoLook = runMode?.auto?.look ?? AUTO_LOOK;
   // The Cloud options chip: a new chat bound for Cloud, picked or by Auto with its Cloud leg (cloudOptions/).
   const cloudOptionsShown = !started && (cloudPicked || (autoPicked && runMode?.auto?.cloud === true));
+  const pickCloudOptions = (patch: Partial<CloudOptionsState>) => {
+    const switchingTeam = "team" in patch && (patch.team ?? activeTeam?.id) !== environmentTeam?.id;
+    if (switchingTeam) {
+      setCloudV2MachinePick(undefined);
+      onCloudMachinePicked?.(undefined);
+      clearWaiting();
+      options?.onChange({ ...patch, environment: undefined, snapshot: undefined });
+    } else {
+      options?.onChange(patch);
+    }
+  };
   const newChats = started && onNewChat !== undefined;
   // What the folder chip opens (folderlessCloud.ts `folderMenu`): a Cloud chat running on its machine never lists this Mac's folders or Add folder…; a label while its start is out.
   const folderOpens = folderMenu({
@@ -853,7 +882,13 @@ export function ComposerContext({
           if (turn !== keptPicks.current) return;
           if (fresh.state === "fresh") run(fresh.machine);
           else if (fresh.state === "unreachable")
-            setWaiting({ key: pickKey, id: machine.id, name: machine.name, folder, phase: "unreachable" });
+            setWaiting({
+              key: pickKey,
+              id: machine.id,
+              name: machine.name,
+              folder,
+              phase: "unreachable",
+            });
           else setWaiting(undefined);
         });
       } else run(machine);
@@ -894,7 +929,12 @@ export function ComposerContext({
   };
   arrive.current = (id) => {
     if (waiting?.folder) {
-      pickCloudFolder({ id: waiting.folder, peer: id, machine: waiting.name, label: waiting.folder });
+      pickCloudFolder({
+        id: waiting.folder,
+        peer: id,
+        machine: waiting.name,
+        label: waiting.folder,
+      });
     } else {
       clearWaiting();
       pickComputer(id);
@@ -1089,7 +1129,10 @@ export function ComposerContext({
     cloud: !sandboxPicked && (cloudSide || summary?.hostKind === "cloud"),
   });
   // A started Cloud chat in its machine's fresh folder names it, never No folder.
-  const startedCloudFolder = startedCloudFolderName(summaryFolder, { cloud: summaryOnCloud, started });
+  const startedCloudFolder = startedCloudFolderName(summaryFolder, {
+    cloud: summaryOnCloud,
+    started,
+  });
   const folderValue =
     (cloudPicked && v2Pick?.home
       ? CLOUD_V2_MACHINE_HOME
@@ -1266,6 +1309,19 @@ export function ComposerContext({
                   ? {
                       github,
                       cloudFolders,
+                      environments:
+                        cloudOptionsShown && composerSettings.cloudEnvironments && options && environmentTeam
+                          ? {
+                              team: environmentTeam.id,
+                              teams,
+                              current:
+                                !options.value.team || options.value.team === environmentTeam.id
+                                  ? (options.value.environment ?? AUTO_ENVIRONMENT)
+                                  : AUTO_ENVIRONMENT,
+                              onPick: (environment) => options.onChange({ team: environmentTeam.id, environment }),
+                              onPickTeam: (id) => pickCloudOptions({ team: id }),
+                            }
+                          : undefined,
                       onCloudFolder: pickCloudFolder,
                       onEmpty: chooseNoFolder,
                     }
@@ -1445,7 +1501,11 @@ export function ComposerContext({
                               },
                             ]
                           : []),
-                        { id: "ssh", label: t(CONTEXT_LABELS.connectSSH), onSelect: () => onConnect("ssh") },
+                        {
+                          id: "ssh",
+                          label: t(CONTEXT_LABELS.connectSSH),
+                          onSelect: () => onConnect("ssh"),
+                        },
                         {
                           id: "cloud",
                           label: t(CONTEXT_LABELS.newCloudMachine),
@@ -1468,6 +1528,7 @@ export function ComposerContext({
             // This Mac's folder or GitHub repo going to Cloud: the Environment variables popover shows and matches it.
             <CloudOptionsMenu
               {...runMode.cloudOptions}
+              onChange={pickCloudOptions}
               cwd={localOnCloud ? pickedFolder : undefined}
               repo={currentGitHub}
             />
