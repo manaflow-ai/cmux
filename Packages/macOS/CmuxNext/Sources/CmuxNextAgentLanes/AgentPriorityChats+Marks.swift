@@ -1,4 +1,5 @@
-import CmuxNextAgentActivity
+public import CmuxNextSidebar
+public import Foundation
 
 extension AgentPriorityChats {
     /// The chat's row, nil when the view does not list it (archived, snoozed, idle too long).
