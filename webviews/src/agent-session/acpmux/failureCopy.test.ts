@@ -582,3 +582,14 @@ test("a daemon cut off from an ended macOS login is not a sign-in", () => {
   expect(signIn).not.toContain(failureKind(message));
   expect(signIn).not.toContain(failureKind(message, undefined, "daemon.login_session_ended"));
 });
+
+// A refusal that names no status says nothing about one: never a made-up 401.
+test("an auth refusal with no status named shows none", () => {
+  const t = translatorFor("en");
+  const route = { name: "Claude Code", harness: "claude" };
+  expect(failureKind("Unauthorized: credentials refused", route)).toBe("auth");
+  expect(failureCopy(t, "Unauthorized: credentials refused", route)).toBe(
+    "The provider refused Claude Code’s credentials.",
+  );
+  expect(failureCopy(t, "401 Unauthorized: credentials refused", route)).toContain("(401)");
+});

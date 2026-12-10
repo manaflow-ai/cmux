@@ -6,129 +6,129 @@
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "أداة تشغيل مخصصة…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "وكيل مخصص…"
           }
         },
         "bs" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Prilagođeni harness…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prilagođeni agent…"
           }
         },
         "da" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Brugerdefineret harness…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brugerdefineret agent…"
           }
         },
         "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Eigener Harness…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eigener Agent…"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Custom harness…"
+            "value" : "Custom agent…"
           }
         },
         "es" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Harness personalizado…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agente personalizado…"
           }
         },
         "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Harness personnalisé…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent personnalisé…"
           }
         },
         "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Harness personalizzato…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agente personalizzato…"
           }
         },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "カスタムハーネス…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "カスタムエージェント…"
           }
         },
         "km" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Harness ផ្ទាល់ខ្លួន…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "ភ្នាក់ងារផ្ទាល់ខ្លួន…"
           }
         },
         "ko" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "사용자 지정 하네스…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "사용자 지정 에이전트…"
           }
         },
         "nb" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Egendefinert harness…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Egendefinert agent…"
           }
         },
         "pl" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Własny harness…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Własny agent…"
           }
         },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Harness personalizado…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agente personalizado…"
           }
         },
         "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Свой харнесс…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Свой агент…"
           }
         },
         "th" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ฮาร์เนสแบบกำหนดเอง…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "เอเจนต์แบบกำหนดเอง…"
           }
         },
         "tr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Özel harness…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Özel ajan…"
           }
         },
         "uk" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Власний харнес…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Власний агент…"
           }
         },
         "vi" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Harness tùy chỉnh…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tác tử tùy chỉnh…"
           }
         },
         "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "自定义 Harness…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义代理…"
           }
         },
         "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "自訂 Harness…"
+          "stringUnit": {
+            "state": "translated",
+            "value": "自訂代理…"
           }
         }
       }

@@ -7,127 +7,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No harness found. Install a coding agent such as Claude Code or Codex, or add one from the ACP Registry."
+            "value" : "No agent found. Install one such as Claude Code or Codex, or add one from the ACP Registry."
           }
         },
         "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "لم يُعثر على أي أداة. ثبّت وكيل برمجة مثل Claude Code أو Codex، أو أضف واحدًا من سجل ACP."
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يُعثر على أي وكيل. ثبّت وكيلًا مثل Claude Code أو Codex، أو أضف واحدًا من ACP Registry."
           }
         },
         "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nije pronađeno okruženje. Instalirajte agenta za kodiranje poput Claude Code ili Codex, ili dodajte jednog iz ACP registra."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nije pronađen nijedan agent. Instalirajte jednog, npr. Claude Code ili Codex, ili dodajte jednog iz ACP Registry."
           }
         },
         "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Intet agentmiljø fundet. Installér en kodeagent som Claude Code eller Codex, eller tilføj en fra ACP-registret."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ingen agent fundet. Installér en, f.eks. Claude Code eller Codex, eller tilføj en fra ACP Registry."
           }
         },
         "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Kein Harness gefunden. Installieren Sie einen Coding-Agenten wie Claude Code oder Codex oder fügen Sie einen aus der ACP-Registry hinzu."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kein Agent gefunden. Installieren Sie einen wie Claude Code oder Codex oder fügen Sie einen aus der ACP Registry hinzu."
           }
         },
         "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "No se encontró ningún entorno. Instala un agente de código como Claude Code o Codex, o añade uno del registro ACP."
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se encontró ningún agente. Instala uno como Claude Code o Codex, o añade uno desde ACP Registry."
           }
         },
         "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Aucun environnement trouvé. Installez un agent de code comme Claude Code ou Codex, ou ajoutez-en un depuis le registre ACP."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aucun agent trouvé. Installez-en un comme Claude Code ou Codex, ou ajoutez-en un depuis l’ACP Registry."
           }
         },
         "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nessun ambiente trovato. Installa un agente di programmazione come Claude Code o Codex, oppure aggiungine uno dal registro ACP."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nessun agente trovato. Installane uno come Claude Code o Codex, oppure aggiungine uno dall’ACP Registry."
           }
         },
         "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ハーネスが見つかりません。Claude Code や Codex などのコーディングエージェントをインストールするか、ACP Registry から追加してください。"
+          "stringUnit": {
+            "state": "translated",
+            "value": "エージェントが見つかりません。Claude Code や Codex などをインストールするか、ACP Registry から追加してください。"
           }
         },
         "km" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "រកមិនឃើញទេ។ ដំឡើងភ្នាក់ងារសរសេរកូដដូចជា Claude Code ឬ Codex ឬបន្ថែមពីបញ្ជី ACP។"
+          "stringUnit": {
+            "state": "translated",
+            "value": "រកមិនឃើញភ្នាក់ងារទេ។ ដំឡើងមួយដូចជា Claude Code ឬ Codex ឬបន្ថែមពី ACP Registry។"
           }
         },
         "ko" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "하네스를 찾지 못했습니다. Claude Code나 Codex 같은 코딩 에이전트를 설치하거나 ACP 레지스트리에서 추가하세요."
+          "stringUnit": {
+            "state": "translated",
+            "value": "에이전트를 찾지 못했습니다. Claude Code나 Codex 같은 에이전트를 설치하거나 ACP Registry에서 추가하세요."
           }
         },
         "nb" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Fant ingen agentmiljøer. Installer en kodeagent som Claude Code eller Codex, eller legg til en fra ACP-registeret."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fant ingen agent. Installer en, for eksempel Claude Code eller Codex, eller legg til en fra ACP Registry."
           }
         },
         "pl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nie znaleziono środowiska. Zainstaluj agenta kodującego, np. Claude Code lub Codex, albo dodaj go z rejestru ACP."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nie znaleziono agenta. Zainstaluj go, np. Claude Code lub Codex, albo dodaj z ACP Registry."
           }
         },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Nenhum ambiente encontrado. Instale um agente de código como Claude Code ou Codex, ou adicione um do registro ACP."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum agente encontrado. Instale um como Claude Code ou Codex, ou adicione um do ACP Registry."
           }
         },
         "ru" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Среды не найдены. Установите агента для кода, например Claude Code или Codex, или добавьте его из реестра ACP."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агент не найден. Установите, например, Claude Code или Codex, или добавьте агента из ACP Registry."
           }
         },
         "th" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ไม่พบสภาพแวดล้อม ติดตั้งเอเจนต์เขียนโค้ด เช่น Claude Code หรือ Codex หรือเพิ่มจาก ACP Registry"
+          "stringUnit": {
+            "state": "translated",
+            "value": "ไม่พบเอเจนต์ ติดตั้งเอเจนต์ เช่น Claude Code หรือ Codex หรือเพิ่มจาก ACP Registry"
           }
         },
         "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ortam bulunamadı. Claude Code veya Codex gibi bir kodlama ajanı yükleyin ya da ACP Kayıt Defterinden ekleyin."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ajan bulunamadı. Claude Code veya Codex gibi bir ajan yükleyin ya da ACP Registry'den ekleyin."
           }
         },
         "uk" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Середовищ не знайдено. Установіть агента для коду, наприклад Claude Code чи Codex, або додайте його з реєстру ACP."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агента не знайдено. Установіть, наприклад, Claude Code чи Codex, або додайте агента з ACP Registry."
           }
         },
         "vi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Không tìm thấy. Hãy cài một tác nhân lập trình như Claude Code hoặc Codex, hoặc thêm từ ACP Registry."
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không tìm thấy tác tử nào. Hãy cài một tác tử như Claude Code hoặc Codex, hoặc thêm từ ACP Registry."
           }
         },
         "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "未找到代理环境。请安装 Claude Code 或 Codex 等编程代理，或从 ACP 注册表添加。"
+          "stringUnit": {
+            "state": "translated",
+            "value": "未找到代理。请安装 Claude Code 或 Codex 等代理，或从 ACP Registry 添加。"
           }
         },
         "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "找不到代理環境。請安裝 Claude Code 或 Codex 等程式代理，或從 ACP 登錄新增。"
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到代理。請安裝 Claude Code 或 Codex 等代理，或從 ACP Registry 新增。"
           }
         }
       }

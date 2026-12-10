@@ -7,127 +7,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "An agent CLI needs an update or sign-in"
+            "value" : "An agent needs an update or sign-in"
           }
         },
         "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "تحتاج واجهة سطر أوامر لوكيل إلى تحديث أو تسجيل دخول"
+          "stringUnit": {
+            "state": "translated",
+            "value": "يحتاج وكيل إلى تحديث أو تسجيل دخول"
           }
         },
         "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "CLI agenta treba ažuriranje ili prijavu"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent treba ažuriranje ili prijavu"
           }
         },
         "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "En agent-CLI skal opdateres eller logges ind"
+          "stringUnit": {
+            "state": "translated",
+            "value": "En agent skal opdateres eller logges ind"
           }
         },
         "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Eine Agent-CLI braucht ein Update oder eine Anmeldung"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ein Agent braucht ein Update oder eine Anmeldung"
           }
         },
         "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Una CLI de agente necesita actualizarse o iniciar sesión"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un agente necesita actualizarse o iniciar sesión"
           }
         },
         "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Une CLI d’agent doit être mise à jour ou connectée"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un agent doit être mis à jour ou connecté"
           }
         },
         "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Una CLI dell’agente richiede un aggiornamento o l’accesso"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Un agente richiede un aggiornamento o l’accesso"
           }
         },
         "ja" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "エージェント CLI のアップデートまたはサインインが必要です"
+          "stringUnit": {
+            "state": "translated",
+            "value": "エージェントのアップデートまたはサインインが必要です"
           }
         },
         "km" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "CLI ភ្នាក់ងារត្រូវការធ្វើបច្ចុប្បន្នភាព ឬចូល"
+          "stringUnit": {
+            "state": "translated",
+            "value": "ភ្នាក់ងារត្រូវការធ្វើបច្ចុប្បន្នភាព ឬចូល"
           }
         },
         "ko" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "에이전트 CLI에 업데이트 또는 로그인이 필요합니다"
+          "stringUnit": {
+            "state": "translated",
+            "value": "에이전트에 업데이트 또는 로그인이 필요합니다"
           }
         },
         "nb" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "En agent-CLI trenger oppdatering eller pålogging"
+          "stringUnit": {
+            "state": "translated",
+            "value": "En agent trenger oppdatering eller pålogging"
           }
         },
         "pl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "CLI agenta wymaga aktualizacji lub zalogowania"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent wymaga aktualizacji lub zalogowania"
           }
         },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Uma CLI de agente precisa de atualização ou login"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Um agente precisa de atualização ou login"
           }
         },
         "ru" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "CLI агента нужно обновить или войти в него"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агенту нужно обновление или вход"
           }
         },
         "th" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "CLI ของเอเจนต์ต้องอัปเดตหรือลงชื่อเข้าใช้"
+          "stringUnit": {
+            "state": "translated",
+            "value": "เอเจนต์ต้องอัปเดตหรือลงชื่อเข้าใช้"
           }
         },
         "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Bir ajan CLI’si güncelleme veya oturum açma gerektiriyor"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bir ajan güncelleme veya oturum açma gerektiriyor"
           }
         },
         "uk" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "CLI агента потребує оновлення або входу"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агент потребує оновлення або входу"
           }
         },
         "vi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Một CLI tác tử cần cập nhật hoặc đăng nhập"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Một tác tử cần cập nhật hoặc đăng nhập"
           }
         },
         "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "有代理 CLI 需要更新或登录"
+          "stringUnit": {
+            "state": "translated",
+            "value": "有代理需要更新或登录"
           }
         },
         "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "有代理 CLI 需要更新或登入"
+          "stringUnit": {
+            "state": "translated",
+            "value": "有代理需要更新或登入"
           }
         }
       }

@@ -1,134 +1,134 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "picker.reasoning" : {
-      "comment" : "Agent pane",
+    "picker.modeDefault" : {
+      "comment" : "The badge on the mode a new chat starts in, in the composer's access mode menu",
       "extractionState" : "manual",
       "localizations" : {
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "الاستدلال"
+            "state" : "translated",
+            "value" : "افتراضي"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zaključivanje"
+            "state" : "translated",
+            "value" : "Zadano"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ræsonnement"
+            "state" : "translated",
+            "value" : "Standard"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Reasoning"
+            "state" : "translated",
+            "value" : "Standard"
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reasoning"
+            "value" : "Default"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Razonamiento"
+            "state" : "translated",
+            "value" : "Predeterminado"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Raisonnement"
+            "state" : "translated",
+            "value" : "Par défaut"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Ragionamento"
+            "state" : "translated",
+            "value" : "Predefinito"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "推論"
+            "value" : "デフォルト"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ការវែកញែក"
+            "state" : "translated",
+            "value" : "លំនាំដើម"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "추론"
+            "state" : "translated",
+            "value" : "기본값"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Resonnering"
+            "state" : "translated",
+            "value" : "Standard"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Rozumowanie"
+            "state" : "translated",
+            "value" : "Domyślny"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Raciocínio"
+            "state" : "translated",
+            "value" : "Padrão"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Рассуждение"
+            "state" : "translated",
+            "value" : "По умолчанию"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "การให้เหตุผล"
+            "state" : "translated",
+            "value" : "ค่าเริ่มต้น"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Akıl yürütme"
+            "state" : "translated",
+            "value" : "Varsayılan"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Міркування"
+            "state" : "translated",
+            "value" : "Типовий"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Suy luận"
+            "state" : "translated",
+            "value" : "Mặc định"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "推理"
+            "state" : "translated",
+            "value" : "默认"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "推理"
+            "state" : "translated",
+            "value" : "預設"
           }
         }
       }

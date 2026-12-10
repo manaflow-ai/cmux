@@ -730,7 +730,8 @@ export default componentEntry<GalleryProps>({
       props: { ...cloudPicker, cloud: partiallySetUp, harness: "gemini", model: localModel.id },
       play: async (ctx) => {
         await openCloudConnection(ctx);
-        await ctx.waitFor(() => ctx.document.querySelector("[data-cloud-coming-soon]"));
+        // The sign-in row alone: no "Runs on Cloud soon" line.
+        await ctx.waitFor(() => ctx.document.querySelector("[data-cloud-connect]"));
       },
     },
     "cloud-setup-unknown": { props: { ...cloudPicker, cloud: {} }, play: openColumns },

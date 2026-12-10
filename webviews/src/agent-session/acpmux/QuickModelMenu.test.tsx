@@ -194,7 +194,7 @@ test("a compact Cloud Connect row invokes its Settings action and closes the men
   const connect = [...menu.querySelectorAll<HTMLElement>("[role=menuitem]")].find(
     (item) => item.textContent === "Connect Gemini",
   )!;
-  expect(connect.nextElementSibling?.textContent).toBe("Runs on Cloud soon");
+  expect(menu.textContent).not.toContain("Runs on Cloud soon");
   await act(async () => connect.click());
   expect(connections).toBe(1);
   expect(document.querySelector('[data-menu="model"]')?.getAttribute("aria-expanded")).toBe("false");
@@ -314,7 +314,7 @@ test("Fast mode exposes one checked menu row with a visual switch and no bare st
   const fast = document.querySelector<HTMLElement>(".acpmux-quick-fast")!;
   expect(fast.getAttribute("role")).toBe("menuitemcheckbox");
   expect(fast.getAttribute("aria-checked")).toBe("false");
-  expect(fast.textContent?.trim()).toBe("Fast mode");
+  expect(fast.textContent?.trim()).toBe("Fast");
   await act(async () => fast.click());
   await settle();
   expect(document.querySelector(".acpmux-quick-fast")?.getAttribute("aria-checked")).toBe("true");
@@ -333,7 +333,7 @@ for (const newTab of [false, true]) {
     let added = 0;
     await openMenu(newTab, { noMore: true, onAddHarness: () => added++ });
     expect(labels(list())).not.toContain("More models");
-    expect(labels(list())).not.toContain("Add harness…");
+    expect(labels(list())).not.toContain("Add agent…");
     const add = document.querySelector<HTMLButtonElement>(".acpmux-quick-rail-add")!;
     expect(add).not.toBeNull();
     expect(add.parentElement?.lastElementChild).toBe(add);
@@ -345,11 +345,11 @@ for (const newTab of [false, true]) {
 
 test("expanded New Tab More models contains models only and keeps one Add in the rail", async () => {
   await openMenu(true, { onAddHarness() {} });
-  expect(labels(list())).not.toContain("Add harness…");
+  expect(labels(list())).not.toContain("Add agent…");
   await act(async () => disclosure()!.click());
   await settle();
-  expect(labels(list())).not.toContain("Add harness…");
-  expect(document.querySelectorAll('[aria-label="Add harness…"]').length).toBe(1);
+  expect(labels(list())).not.toContain("Add agent…");
+  expect(document.querySelectorAll('[aria-label="Add agent…"]').length).toBe(1);
   const expanded = document.querySelector(".acpmux-quick-more-list")!;
   expect(labels(expanded)).toEqual(["Claude old x", "Claude old y"]);
 });

@@ -225,9 +225,9 @@ test("a restored started chat's mode chip never goes or turns into the placehold
     },
   ]);
   // The first frame names the chat's mode.
-  expect(seen[0]?.shown).toBe("Bypass permissions");
+  expect(seen[0]?.shown).toBe("Full access");
   // Every later frame: the same name (the session reports no other mode on this path).
-  expect(seen).toEqual(seen.map(({ label }) => ({ label, shown: "Bypass permissions" })));
+  expect(seen).toEqual(seen.map(({ label }) => ({ label, shown: "Full access" })));
 });
 
 test("the chip may change only to the mode the session itself reports", async () => {
@@ -236,9 +236,9 @@ test("the chip may change only to the mode the session itself reports", async ()
     { label: "listed row seeded (no kept tail)", summary: seeded() },
     { label: "attach detail, session now in Ask before edits", summary: detail("default"), connection: "attached" },
   ]);
-  expect(seen[0]?.shown).toBe("Bypass permissions");
+  expect(seen[0]?.shown).toBe("Full access");
   // Between the tail and the attach the chip holds the mode it named; the attach's own mode then
   // replaces it in place ("Manual" is Claude Code's own label for `default`, harnessModes.ts).
-  expect(seen[1]).toEqual({ label: "listed row seeded (no kept tail)", shown: "Bypass permissions" });
+  expect(seen[1]).toEqual({ label: "listed row seeded (no kept tail)", shown: "Full access" });
   expect(seen[2]?.shown).toBe("Manual");
 });

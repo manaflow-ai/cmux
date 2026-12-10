@@ -147,7 +147,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings	set
 Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings	settingsPage.theme.file.invalidName	11	6
 Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings	settingsPage.theme.file.shippedName	9	6
 Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings	settingsPage.worktreeSetup.empty	12	10
-Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings	settingsWindow.harnesses.empty	20	10
+Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings	settingsWindow.harnesses.empty	18	10
 Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings	settingsWindow.vmHostHelp	28	25
 Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings	settingsWindow.webUpdates.pending.bundled	14	12
 Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings	settingsWindow.webUpdates.refusal.offline	14	12
@@ -168,8 +168,7 @@ webviews/src/agent-session/acpmux/Localizable.xcstrings	agentPair.paused.repeati
 webviews/src/agent-session/acpmux/Localizable.xcstrings	composer.cloudStartingPlaceholder	7	6
 webviews/src/agent-session/acpmux/Localizable.xcstrings	header.pullRequestLabelChecks	9	6
 webviews/src/agent-session/acpmux/Localizable.xcstrings	header.pullRequestLabelFailing	11	6
-webviews/src/agent-session/acpmux/Localizable.xcstrings	trust.allowsRepo	27	25
-webviews/src/agent-session/acpmux/Localizable.xcstrings	trust.allowsRepoFrom	35	25
+webviews/src/agent-session/acpmux/Localizable.xcstrings	trust.allowsRepoFrom	29	25
 webviews/src/pages/chief-views/Localizable.xcstrings	chiefViews.empty	11	10
 webviews/src/pages/cloud/Localizable.xcstrings	cleanup.policyRetained	32	25
 webviews/src/pages/cloud/Localizable.xcstrings	create.limitReached	30	25

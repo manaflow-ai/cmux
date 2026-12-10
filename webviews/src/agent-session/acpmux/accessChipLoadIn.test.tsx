@@ -153,9 +153,9 @@ const CLAUDE = { id: "claude", family: "claude" };
 
 test("a new Claude chat keeps Bypass permissions while its session attaches before reporting modes", async () => {
   expect(await chipFrames([snap(CLAUDE, ""), snap(CLAUDE, "s1"), snap(CLAUDE, "s1", MODES)])).toEqual([
-    "Bypass permissions",
-    "Bypass permissions",
-    "Bypass permissions",
+    "Full access",
+    "Full access",
+    "Full access",
   ]);
 });
 

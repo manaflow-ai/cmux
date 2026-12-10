@@ -210,13 +210,13 @@ test("a signed-out harness offers Log In, never its models", async () => {
   });
   const tab = tabFor(codex.name);
   expect(tab, "the Codex rail tab").toBeDefined();
-  expect(tab!.title).toContain("Signed out");
+  expect(tab!.title).toContain("Not signed in");
   await act(async () => tab!.click());
   expect(tab!.getAttribute("aria-selected")).toBe("true");
   expect(modelRows().map((row) => row.textContent)).toEqual([]);
-  expect(columnRows().map((row) => row.textContent)).toEqual(["Signed out", "Log In"]);
+  expect(columnRows().map((row) => row.textContent)).toEqual(["Not signed in", "Sign in"]);
   const login = columnRows().find((row) => row.getAttribute("role") === "button");
-  expect(login?.textContent).toBe("Log In");
+  expect(login?.textContent).toBe("Sign in");
   await act(async () => login!.click());
   expect(logins).toEqual(["codex: codex login"]);
   expect(sent).toEqual([]);
@@ -254,7 +254,7 @@ test("a signed-out harness offers its own Log In alone, never credits or a key t
       ".acpmux-cols .acpmux-cols-row, .acpmux-cols button, .acpmux-cols-card .acpmux-cols-row, .acpmux-cols-card button",
     ),
   ].map((item) => item.textContent);
-  expect(labels).toContain("Log In");
+  expect(labels).toContain("Sign in");
   expect(labels).toContain(`Sign in to ${codex.name}…`);
   expect(labels).not.toContain("Add Credits…");
   expect(labels).not.toContain("Add API Key…");
@@ -285,15 +285,15 @@ test("a search lists a signed-out harness's models after the ready ones, and a p
     input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
   });
   // A signed-out row says so in its description (its tooltip is the name alone); only Codex is signed out here.
-  const codexRows = modelRows().filter((row) => row.getAttribute("aria-description") === "Signed out");
+  const codexRows = modelRows().filter((row) => row.getAttribute("aria-description") === "Not signed in");
   expect(codexRows.length).toBeGreaterThan(0);
   const headings = [...dom.window.document.querySelectorAll(".acpmux-cols .acpmux-cols-group")].map(
     (heading) => heading.textContent,
   );
   // Its heading says a pick signs in first.
-  expect(headings).toContain("CodexSigned out");
+  expect(headings).toContain("CodexNot signed in");
   // Other providers can offer GPT models; those that are ready come first.
-  if (headings.length > 1) expect(headings[0]).not.toBe("CodexSigned out");
+  if (headings.length > 1) expect(headings[0]).not.toBe("CodexNot signed in");
   await act(async () => codexRows[0]!.click());
   await until(
     () => logins.length > 0,
@@ -322,7 +322,7 @@ test("the running chat's own harness keeps its models", async () => {
   expect(codex, "the running harness's rail tab").toBeDefined();
   expect(codex!.getAttribute("aria-selected")).toBe("true");
   expect(modelRows().length).toBeGreaterThan(0);
-  expect(columnRows().map((row) => row.textContent)).not.toContain("Log In");
+  expect(columnRows().map((row) => row.textContent)).not.toContain("Sign in");
 });
 
 test("Starred lists no model of a signed-out harness", async () => {

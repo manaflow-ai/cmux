@@ -8,7 +8,7 @@ const { authBlocksSend, authChipText, canSessionLogin, useRouteAuthSwitch, readS
 
 test("pre-send recovery distinguishes first login from an expired or failed login", () => {
   for (const [state, source, label] of [
-    ["signedOut", "authCheck", "Log In"],
+    ["signedOut", "authCheck", "Sign in"],
     ["signedOut", "turn", "Sign in again"],
     ["expired", "authCheck", "Sign in again"],
     ["expired", "turn", "Sign in again"],

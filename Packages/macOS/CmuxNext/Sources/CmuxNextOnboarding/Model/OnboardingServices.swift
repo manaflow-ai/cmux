@@ -63,6 +63,9 @@ public protocol OnboardingServices: AnyObject {
     /// Make cmux Yours' split: this install's bundle and its walk records, or nil when this app logs none
     /// (default: this Mac's log file, `IntroWalkSplitLog.defaultFile`).
     var introWalkSplit: (any IntroWalkSplitSource)? { get }
+    /// Asks macOS for notification permission now: the person picked banners, so the prompt comes
+    /// with that pick and not with (and instead of) the first banner.
+    func requestNotificationPermission()
 }
 
 public extension OnboardingServices {
@@ -70,6 +73,7 @@ public extension OnboardingServices {
     var agentSignIns: (any AgentSignInSource)? { nil }
     var firstRunChoices: (any FirstRunChoicesSource)? { nil }
     var introWalkSplit: (any IntroWalkSplitSource)? { IntroWalkSplitLog() }
+    func requestNotificationPermission() {}
     func canImportPasswords() async -> Bool { false }
     func importFromFiles(into profile: String?) {}
     func signInToCmux() {}
