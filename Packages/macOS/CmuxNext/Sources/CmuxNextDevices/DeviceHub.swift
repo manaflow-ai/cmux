@@ -156,7 +156,7 @@ public final class DeviceHub {
     /// a Mac's stale records are not listed again (Leo, 2026-11-16: the same Mac listed two and three times).
     public var otherDevices: [HubDevice] {
         let byID = Dictionary(devices.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return deviceList.others.compactMap { byID[$0.id] }
+        return deviceList.others.compactMap { byID[$0.id] }.filter { !$0.isCloudDevice }
     }
 
     /// Every hub record of the device `id` lists as (``otherDevices``), `id` first; just `id` when unknown.

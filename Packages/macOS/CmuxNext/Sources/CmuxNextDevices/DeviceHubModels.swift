@@ -52,6 +52,9 @@ public struct HubDevice: Codable, Sendable, Equatable, Identifiable {
     /// The app install whose identity the record is (the macOS bundle id), when it sent one.
     public var appId: String?
 
+    /// Cloud VMs are registered in the same account device list but are not external devices.
+    public var isCloudDevice: Bool { kind == "cloud" }
+
     public init(id: String, name: String, platform: DevicePlatform? = nil, signingKey: String? = nil, agreementKey: String? = nil,
                 createdAt: Date? = nil, lastSeenAt: Date? = nil, macScreenShared: Bool = false, kind: String? = nil, online: Bool = false,
                 machineId: String? = nil, appId: String? = nil) {
