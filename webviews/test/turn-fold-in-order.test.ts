@@ -82,14 +82,7 @@ const repliesInSight = () => {
 
 test("the shipped steered-turn default stays in order", () => {
   expect(turnFoldSteered.defaultArm).toBe("in-order");
-  expect(ids(view(steered, "codex"))).toEqual([
-    "u-0",
-    `${WORKED}-u-0`,
-    "a-before",
-    "s-1",
-    `${WORKED}-s-1`,
-    "a-final",
-  ]);
+  expect(ids(view(steered, "codex"))).toEqual(["u-0", `${WORKED}-u-0`, "a-before", "s-1", `${WORKED}-s-1`, "a-final"]);
 });
 
 for (const family of FAMILIES)
