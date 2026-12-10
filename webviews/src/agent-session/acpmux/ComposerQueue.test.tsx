@@ -1270,6 +1270,11 @@ test("messages held by the account's rate limit say when they go in, in the pers
   // Leo, 2026-11-27: "oh it prob steered bc error? idk if we should do that tho": what was sent while
   // the chat was held says exactly that, never "Steering".
   const seen: [string, unknown][] = [];
+  const edits: QueueEdit[] = [];
+  const onChange = async (_id: string, edit: QueueEdit) => {
+    edits.push(edit);
+    return true;
+  };
   const say = ((key: string, values?: unknown) => (seen.push([key, values]), key)) as typeof t;
   const until = Date.now() + 29 * 60_000;
   const container = installDom();
@@ -1281,7 +1286,7 @@ test("messages held by the account's rate limit say when they go in, in the pers
         chat="c"
         t={say}
         heldUntil={until}
-        onChange={async () => true}
+        onChange={onChange}
         onRemove={async () => true}
       />,
     );
@@ -1294,7 +1299,10 @@ test("messages held by the account's rate limit say when they go in, in the pers
   ).toBe(true);
   expect(seen.find(([key]) => key === "composer.queueHeldUntil")![1]).toEqual({ time });
   expect(container.textContent).not.toContain("composer.steering");
-  // A reset already past says nothing.
+  expect(actions(container, "p-1").map((button) => button.dataset.action)).toEqual(["delete"]);
+  expect(await openMenu(container, "p-1")).not.toContain("steer.sendNow");
+  expect(edits).toEqual([]);
+  // After the reset, Send now returns.
   await act(async () => {
     root!.render(
       <ComposerQueue
@@ -1302,12 +1310,16 @@ test("messages held by the account's rate limit say when they go in, in the pers
         chat="c"
         t={say}
         heldUntil={Date.now() - 1000}
-        onChange={async () => true}
+        onChange={onChange}
         onRemove={async () => true}
       />,
     );
   });
   expect(container.querySelector('[data-held-for="rate-limit"]')).toBeNull();
+  const sendNow = actions(container, "p-1").find((button) => button.dataset.action === "steer");
+  expect(sendNow?.getAttribute("aria-label")).toBe("steer.sendNow");
+  await act(async () => sendNow!.click());
+  expect(edits).toEqual([{ op: "steer" }]);
 });
 
 test("a prompt sent now that acpmux has not taken yet is an ordinary queued row: no Steering label, no Steer button", async () => {
