@@ -158,10 +158,12 @@ struct CustomSidebarDataContextStoreTests {
     }
 
     private func makeStore(
-        manager: TabManager, unread: SidebarUnreadModel = SidebarUnreadModel()
+        manager: TabManager, unread: SidebarUnreadModel? = nil
     ) -> CustomSidebarDataContextStore {
         CustomSidebarDataContextStore(
-            tabManager: manager, sidebarUnread: unread, coalescingNanoseconds: 1_000_000
+            tabManager: manager,
+            sidebarUnread: unread ?? SidebarUnreadModel(),
+            coalescingNanoseconds: 1_000_000
         )
     }
 
