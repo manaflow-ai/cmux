@@ -183,13 +183,16 @@ class LiveModeTests(unittest.TestCase):
         self.assertEqual(result["mode"], "normal")  # a reload replaced it: live mode is not on
         self.assertEqual(live_mode.line(result), "Swift live mode: off, cmux DEV t runs its normal build")
 
-    def test_only_an_existing_app_file_patches_in_the_rest_waits_for_the_stop_build(self):
-        app, other = f"{live_mode.SOURCES}/CmuxNextApp/Home/A.swift", f"{live_mode.SOURCES}/OtherKit/B.swift"  # not a CmuxNext module
+    def test_existing_next_module_files_patch_and_new_or_unsupported_files_wait(self):
+        app = f"{live_mode.SOURCES}/CmuxNextApp/Home/A.swift"
+        design = f"{live_mode.SOURCES}/CmuxNextDesign/B.swift"
+        other = f"{live_mode.SOURCES}/OtherModule/C.swift"
         new = f"{live_mode.SOURCES}/CmuxNextApp/New.swift"
-        built = {app: (1, "a"), other: (1, "b"), f"{live_mode.SOURCES}/CmuxNextApp/Same.swift": (1, "s")}
-        now_sources = {app: (2, "a2"), other: (2, "b2"), new: (2, "n"), f"{live_mode.SOURCES}/CmuxNextApp/Same.swift": (9, "s")}
+        same = f"{live_mode.SOURCES}/CmuxNextApp/Same.swift"
+        built = {app: (1, "a"), design: (1, "b"), other: (1, "c"), same: (1, "s")}
+        now_sources = {app: (2, "a2"), design: (2, "b2"), other: (2, "c2"), new: (2, "n"), same: (9, "s")}
         patchable, waiting = live_mode.changed_sources(built, now_sources)
-        self.assertEqual(patchable, [app])  # a touch with the same bytes is no edit
+        self.assertEqual(patchable, [app, design])  # a touch with the same bytes is no edit
         self.assertEqual(waiting, [new, other])
 
     def test_the_socket_is_found_under_the_account_home_when_home_is_another(self):
@@ -281,8 +284,9 @@ class LiveModeTests(unittest.TestCase):
         live_mode.save_sources(entry / "sources.json", live_mode.swift_sources(tree))
         live_mode.save_sources(root / "watch-baseline.json", live_mode.swift_sources(tree))
         app = self.bundle("live.app")
+        live_folder = Path(self.dir) / "tagged-live"
         live_mode.write_state(root, {"mode": "live", "app": str(app), "binary": live_mode.binary_id(app),
-                                     "tree": str(tree), "entry": str(entry)})
+                                     "tree": str(tree), "entry": str(entry), "folder": str(live_folder)})
         rel = str(source.relative_to(tree))
         waits, patched = [], []
         test = self
@@ -299,8 +303,8 @@ class LiveModeTests(unittest.TestCase):
                 live_mode.write_state(root, {**live_mode.read_state(root), "mode": "off"})
                 return None, set()
 
-        def apply_edits(tree_, entry_, files, folder=None):
-            patched.append(files)
+        def apply_edits(tree_, entry_, files, folder):
+            patched.append((files, folder))
             return {"files": files, "exit": 0, "seconds": 0.1,
                     "output": "patch.py: /live/patch-1-2.dylib lookup_s=0.001 compile_s=0.90 link_s=0.20 "
                               "place_s=0.001 total_s=1.20 started=100.000 files=1"}
@@ -316,8 +320,119 @@ class LiveModeTests(unittest.TestCase):
         finally:
             live_mode.file_events, live_mode.apply_edits, live_mode.swift_sources = saved
         test.assertEqual(len(scans), 1)  # the first pass (saves since the baseline); the event's save is rescanned alone
-        self.assertEqual(patched, [[rel]])
+        self.assertEqual(patched, [([rel], live_folder)])
         self.assertEqual(waits[1], 0.05)  # a patch waiting for the app's applied line is checked often
+
+    def test_a_watcher_reloads_its_inputs_after_another_build_is_adopted(self):
+        from unittest.mock import patch
+
+        root = live_mode.cache_root("mine")
+        app = self.bundle("live.app")
+        states, sources = [], []
+        for name in ("old", "new"):
+            tree = Path(self.dir) / name
+            source = tree / live_mode.SOURCES / "CmuxNextApp/A.swift"
+            source.parent.mkdir(parents=True)
+            source.write_text("one")
+            entry = root / name
+            entry.mkdir(parents=True)
+            live_mode.save_sources(entry / "sources.json", live_mode.swift_sources(tree))
+            states.append({"mode": "live", "kind": "dev", "app": str(app),
+                           "binary": live_mode.binary_id(app), "tree": str(tree),
+                           "entry": str(entry), "folder": str(entry / "live-code")})
+            sources.append(source)
+        live_mode.write_state(root, states[0])
+        live_mode.save_sources(root / "watch-baseline.json", live_mode.swift_sources(Path(states[0]["tree"])))
+        patched, restarts = [], []
+
+        class Restarted(Exception):
+            pass
+
+        def restart(executable, argv):
+            restarts.append((executable, argv))
+            raise Restarted()
+
+        class Events:
+            calls = 0
+
+            def wait(self, timeout, settle=0.0):
+                self.calls += 1
+                if self.calls == 1 and not restarts:
+                    live_mode.write_state(root, states[1])
+                    live_mode.save_sources(root / "watch-baseline.json",
+                                           live_mode.swift_sources(Path(states[1]["tree"])))
+                    for source in sources:
+                        source.write_text("two")
+                        os.utime(source, ns=(source.stat().st_mtime_ns + 10**9,) * 2)
+                    return time.time(), {str(sources[0])}
+                live_mode.write_state(root, {**states[1], "mode": "off"})
+                return None, set()
+
+        def apply(tree, entry, files, folder):
+            patched.append((tree, entry, files, folder))
+            return {"files": files, "exit": 0, "seconds": 0.1, "output": ""}
+
+        args = type("Args", (), {"tag": "mine", "tree": Path(states[0]["tree"])})()
+        with patch.object(live_mode, "file_events", side_effect=lambda folder: Events()), \
+                patch.object(live_mode, "apply_edits", side_effect=apply), \
+                patch.object(live_mode.os, "execv", side_effect=restart):
+            with self.assertRaises(Restarted):
+                live_mode.watch(args)
+            self.assertEqual(patched, [], "the old watcher must not publish from its old compile entry")
+            self.assertEqual(restarts[0][0], sys.executable)
+            self.assertEqual(restarts[0][1][-4:], ["--tag", "mine", "--tree", states[1]["tree"]])
+            # exec keeps the PID; the replacement watcher must read the newly adopted baseline.
+            self.assertEqual(live_mode.watch(args), 0)
+        self.assertEqual(patched, [(Path(states[1]["tree"]), Path(states[1]["entry"]),
+                                    [str(sources[1].relative_to(states[1]["tree"]))],
+                                    Path(states[1]["folder"]))])
+
+    def test_a_watcher_waits_for_adoptions_matching_source_baseline(self):
+        from unittest.mock import patch
+
+        tree = Path(self.dir) / "tree"
+        source = tree / live_mode.SOURCES / "CmuxNextApp/A.swift"
+        source.parent.mkdir(parents=True)
+        source.write_text("A")
+        root = live_mode.cache_root("mine")
+        root.mkdir(parents=True)
+        old = live_mode.swift_sources(tree)
+        live_mode.save_sources(root / "watch-baseline.json", old)
+        source.write_text("B")
+        built = live_mode.swift_sources(tree)
+        source.write_text("A")  # reverted after the replacement build compiled B
+        app = self.bundle("live.app")
+        entry = root / "new"
+        entry.mkdir()
+        live_mode.save_sources(entry / "sources.json", built)
+        state = {"mode": "live", "kind": "dev", "app": str(app), "binary": live_mode.binary_id(app),
+                 "tree": str(tree), "entry": str(entry), "folder": str(entry / "live-code")}
+        adoption = live_mode.SwapLock(root)
+        adoption.__enter__()
+        live_mode.write_state(root, state)  # adopt is paused before publishing its baseline
+        released = []
+
+        def finish_adoption(_):
+            live_mode.save_sources(root / "watch-baseline.json", built)
+            adoption.__exit__()
+            released.append(True)
+
+        class Events:
+            def wait(self, timeout, settle=0.0):
+                live_mode.write_state(root, {**state, "mode": "off"})
+                return None, set()
+
+        args = type("Args", (), {"tag": "mine", "tree": tree})()
+        try:
+            with patch.object(live_mode.time, "sleep", side_effect=finish_adoption), \
+                    patch.object(live_mode, "file_events", return_value=Events()), \
+                    patch.object(live_mode, "apply_edits", return_value={"exit": 0, "seconds": 0.1, "output": ""}) as apply:
+                self.assertEqual(live_mode.watch(args), 0)
+            self.assertEqual(released, [True])
+            apply.assert_called_once_with(tree, entry, [str(source.relative_to(tree))], entry / "live-code")
+        finally:
+            if not released:
+                adoption.__exit__()
 
     def test_a_save_s_phases_join_the_app_s_applied_line(self):
         log = Path(self.dir) / "live-code.log"
@@ -512,6 +627,8 @@ class LiveModeTests(unittest.TestCase):
         shared = tree / "Packages/Shared/Kit/Sources/Kit/K.swift"
         shared.parent.mkdir(parents=True)
         shared.write_text("k")
+        (tree / "webviews/src").mkdir(parents=True)
+        (tree / "webviews/src/a.ts").write_text("a")
         run = lambda *a: subprocess.run(["git", "-C", str(tree), *a], check=True, capture_output=True)  # noqa: E731
         run("init", "-q")
         run("add", "-A")
@@ -531,13 +648,28 @@ class LiveModeTests(unittest.TestCase):
         reused = live_mode.reusable_build(root, tree)
         self.assertEqual(reused, (entry, built, [str(source.relative_to(tree))]))
 
+    def test_untracked_files_in_a_directory_git_never_tracked_do_not_block_reuse(self):
+        # 2026-12-10: a reload measure's rpp-out/ (logs, result.txt) inside the checkout sent every
+        # one-file reload to a full build ("uncommitted changes besides CmuxNext Swift").
+        tree, source = self.app_tree()
+        root = live_mode.cache_root("t")
+        built = self.commit_of(tree)
+        entry = self.live_build(root, built, tree)
+        source.write_text("two")
+        (tree / "rpp-out").mkdir()
+        (tree / "rpp-out/result.txt").write_text("first_s 1103 rc=0")
+        (tree / "rpp-out/agent.env").write_text("x")
+        self.assertTrue(live_mode.only_app_swift_changed(tree, built))
+        self.assertEqual(live_mode.reusable_build(root, tree), (entry, built, [str(source.relative_to(tree))]))
+
     def test_any_other_build_input_that_changed_builds_instead(self):
         tree, source = self.app_tree()
         root = live_mode.cache_root("t")
         self.live_build(root, self.commit_of(tree), tree)
         source.write_text("two")
         for other, text in [("Packages/Shared/Kit/Sources/Kit/K.swift", "k2"),  # a shared package
-                            ("webviews/src/x.ts", "x"),  # untracked: a new file anywhere
+                            ("webviews/src/x.ts", "x"),  # untracked: a new file in a tracked directory
+                            ("Package.swift", "p"),  # untracked: a new file at the top level
                             (f"{live_mode.SOURCES}/CmuxNextApp/Resources/en.xcstrings", "{}")]:
             path = tree / other
             path.parent.mkdir(parents=True, exist_ok=True)
