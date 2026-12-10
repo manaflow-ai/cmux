@@ -106,11 +106,15 @@ final class TabPlusAlwaysUITests: XCTestCase {
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: chip.minX + 25, dy: chip.midY)).tap()
     }
 
+    /// Waits the toast out (at most 12 s, `ToastDismissal.lifetime`). Never a tap on it: it sits over
+    /// the strip, and a tap as it fades lands on the current tab's chip and opens its menu, which
+    /// then takes the next tap on +.
     @MainActor
     private func dismissToast(_ app: XCUIApplication, _ toast: XCUIElement) {
-        if toast.exists { toast.tap() }
         let gone = NSPredicate(format: "exists == false")
-        _ = XCTWaiter().wait(for: [expectation(for: gone, evaluatedWith: toast)], timeout: 8)
+        XCTAssertEqual(XCTWaiter().wait(for: [expectation(for: gone, evaluatedWith: toast)], timeout: 14), .completed,
+                       "the toast goes by itself")
+        pause(0.8)
     }
 
     @MainActor
