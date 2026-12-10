@@ -309,7 +309,7 @@ extension AppOnboardingServices {
         await applyClassicIdentity(saved, to: made, groups: run.groups)
         try await client.record(.workspace(key: saved.key, stage: .done, nextWorkspace: made))
         run.outcome.opened.append(made)
-        // Park background workspaces during automatic runs, Stage 4 onboarding, and large manual imports so PTYs never exhaust.
+        // Keep macOS PTY use bounded during automatic and large manual imports.
         if run.parksBackgroundTerminals, saved.key != window.selectedKey { await parkClassicTerminals(of: made, saved: saved) }
         if index == 0 { run.openedInFirstWindow = true }
         if index == 0, saved.key == window.selectedKey { run.reveal = made }

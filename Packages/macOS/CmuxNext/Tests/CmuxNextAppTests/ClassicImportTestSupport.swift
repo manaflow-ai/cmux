@@ -29,7 +29,7 @@ nonisolated struct ClassicTestHome: Sendable {
         let sentinel = state.appendingPathComponent("lifecycle/\(bundle)/running.sentinel")
         if running {
             try FileManager.default.createDirectory(at: sentinel.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Data("pid=4242\n".utf8).write(to: sentinel)
+            try Data("pid=\(ProcessInfo.processInfo.processIdentifier)\n".utf8).write(to: sentinel)
         } else {
             try? FileManager.default.removeItem(at: sentinel)
         }

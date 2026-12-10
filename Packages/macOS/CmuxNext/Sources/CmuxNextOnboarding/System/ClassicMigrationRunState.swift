@@ -85,8 +85,8 @@ public final class ClassicMigrationRunState {
     public var outcome: ClassicMigrationOutcome
     /// Who started the run.
     public let mode: ClassicImportMode
-    /// Whether non-selected workspaces park their terminals right after creation (automatic runs,
-    /// Stage 4 onboarding runs, and large manual imports > 8 workspaces) so macOS PTYs never exhaust.
+    /// Whether background workspaces park their terminals right after creation (automatic runs
+    /// and manual imports of more than eight workspaces) to keep macOS PTY use bounded.
     public let parksBackgroundTerminals: Bool
     public let plan: ClassicMigrationPlan
     /// cmux-next group ids by classic group id.

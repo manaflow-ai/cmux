@@ -1,11 +1,11 @@
 import AppKit
 import CmuxNextActions
-import CmuxNextAgentPane
 @testable import CmuxNextApp
 import CmuxNextCompat
 import CmuxNextDaemon
 @testable import CmuxNextImportCards
 import CmuxNextImportSuggestions
+import CmuxNextLayout
 import CmuxNextOnboarding
 import CmuxNextTestSupport
 import Foundation
@@ -97,7 +97,6 @@ struct ClassicMigrationTests {
             return answer
         }
         services.onboarding.importClassicSettings = { mac.settingsImportCalls += 1 }
-        services.onboarding.classicChatPlan = { _, _ in nil }
         services.daemon.start {
             DaemonConnection(configuration: DaemonConnection.Configuration(terminalEnvironment: nil, clientHello: .init(installKey: key)),
                              endpointProvider: launcher.endpointProvider)
@@ -354,6 +353,11 @@ struct ClassicMigrationTests {
             let ledger = try mac.readLedger()
             let dock = try #require(ledger.workspaces.first { $0.key.hasPrefix("dock:") }?.value)
             #expect(dock.stage == "done")
+            let workspace = try #require(dock.nextWorkspace)
+            let restoredDock = try #require(services.windows.states.values
+                .compactMap { $0.docks.dock(at: .right) }
+                .first { $0.workspace == workspace })
+            #expect(restoredDock.hidden, "the Classic Dock should restore on the right, initially closed")
         }
         let first = try #require(runs.opened.first ?? nil)
         #expect(first >= 4 && runs.opened.count == 2 && runs.opened.last == 0, "\(runs.opened)")
