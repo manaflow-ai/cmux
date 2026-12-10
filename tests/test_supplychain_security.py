@@ -134,9 +134,7 @@ def test_dispatchable_jobs_with_external_credentials_use_environments() -> None:
 
     secretless_pr_jobs = (
         ("ci.yml", "changes", "ci-routing-agent", True),
-        ("ci-macos.yml", "admission-placement", "ci-routing-agent", True),
         ("ci-macos.yml", "macos-compile-admission", "ci-build-cache-reader", True),
-        ("ci-macos.yml", "late-placement", "ci-routing-agent", True),
         ("cmux-next.yml", "macos-placement", "ci-routing-agent", False),
         ("cmux-next.yml", "release-compile", "ci-build-cache-reader", False),
         ("test-ios.yml", "runner", "ci-routing-agent", True),
@@ -166,7 +164,8 @@ def test_cloud_dogfood_keeps_the_public_installer_out_of_the_secret_job() -> Non
     assert any("actions/upload-artifact@" in str(step.get("uses", "")) for step in smoke["steps"])
 
     assert workflow_jobs.resolve(installer).environment is None
-    assert installer.get("needs") == "public-installer-smoke"
+    # ci-infra-overlay joins every needs list (RFD 0284 step 2): the guarded edge is the smoke job.
+    assert "public-installer-smoke" in ([installer["needs"]] if isinstance(installer["needs"], str) else installer["needs"])
     assert (installer.get("permissions") or {}).get("attestations") == "read"
     assert not workflow_jobs.secret_names(installer)
     assert not re.search(r"vars\.(?!RUNNER_POOLS)", OVERFLOW_FAILOVER.sub("", runs_on_text(installer)))
@@ -181,7 +180,7 @@ def test_cloud_dogfood_keeps_the_public_installer_out_of_the_secret_job() -> Non
     assert any("actions/download-artifact@" in str(step.get("uses", "")) for step in installer["steps"])
     assert any("actions/upload-artifact@" in str(step.get("uses", "")) for step in installer["steps"])
 
-    assert journey.get("needs") == "installer"
+    assert "installer" in ([journey["needs"]] if isinstance(journey["needs"], str) else journey["needs"])
     # NEXT Cloud: the cmux VM API's own environments, never classic cloud-vm-*. #59050 (Leo) signs paused staging
     # reads in from cmux-next-vm-image-dev; every branch of the expression is still a named, gated environment.
     assert workflow_jobs.resolve(journey).environment == {

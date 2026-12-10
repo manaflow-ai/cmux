@@ -160,6 +160,8 @@ jobs:
             --project-yml built/cmux-next-ios/project.yml
 
   archive:
+    # Reads secrets: they come only through the secrets-only environment, never off a pull_request.
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: Archive AppStore configuration (unsigned, no secrets)
     needs: [stamp]
     if: "!cancelled() && needs.stamp.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'"
