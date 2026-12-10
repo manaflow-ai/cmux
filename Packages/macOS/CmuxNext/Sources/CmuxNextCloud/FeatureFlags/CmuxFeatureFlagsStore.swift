@@ -89,6 +89,20 @@ public final class CmuxFeatureFlagsStore {
         return snapshot.flags[flag.key]?.value.boolValue ?? flag.defaultBool
     }
 
+    /// Whether a release gate (``CmuxFeatureFlag/releaseGates``) is open, without an exposure. Dev builds keep every
+    /// gate open so local work and UI tests still reach Cloud, Particle and pricing; nightly, rc and stable follow
+    /// the server, closed until it says otherwise. `CMUX_FEATURE_FLAGS` wins in every build.
+    public func released(_ flag: CmuxFeatureFlag) -> Bool {
+        if let override = localOverrides[flag.key]?.boolValue { return override }
+        if channel == "dev" { return true }
+        return snapshot.flags[flag.key]?.value.boolValue ?? flag.defaultBool
+    }
+
+    /// Every release gate by its page key (`cloudRelease`), each explicitly `true` or `false`.
+    public func releaseGateValues() -> [String: Bool] {
+        Dictionary(uniqueKeysWithValues: CmuxFeatureFlag.releaseGates.map { ($0.pageKey, released($0.flag)) })
+    }
+
     /// Evaluates a boolean flag and emits a lazy deduped exposure once remote or cached flag data is present.
     public func bool(_ flag: CmuxFeatureFlag) -> Bool {
         if let override = localOverrides[flag.key]?.boolValue {
