@@ -72,6 +72,9 @@
 #             Each row records host_env; host=nightly runs the NIGHTLY's helper, which may not read either.
 # vt-power-efficient=0|1  CMUX_RD_VT_POWER_EFFICIENT=0|1 on the host's serve: VideoToolbox's MaximizePowerEfficiency
 #             hint off or on (cmux-encode videotoolbox.rs; unset: the shipping default). The label gains `-pw0`/`-pw1`.
+# ultra-guard=on|off  CMUX_RD_VT_ULTRA_GUARD on the host's serve: ultra's frame-size guard (frame_guard.rs) on or off
+#             (unset: the shipping default, on). The label gains `-guardon`/`-guardoff`.
+# ultra-min-qp=N  CMUX_RD_VT_ULTRA_MIN_QP=N (1-51) on the host's serve: a fixed ultra QP floor. The label gains `-mqpN`.
 # timing-log=1  keep the host's CMUX_RD_TIMING_LOG frame lines of every key attempt (idr_reason, target_kbps,
 #             the frame's times) as host-timing.jsonl in report.tgz (screen-share-vs.py --keep-timing).
 # partner=self  host and viewer both on this Mac over 127.0.0.1 (--via local): no ssh, no LAN, no second Mac; the
@@ -82,7 +85,7 @@
 # Exit: 0 measured, 1 the run failed, 2 bad arguments, 3 the partner is unreachable or the tools did not build.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
-mode="" partner="" partner_ip="" loss=0 profile= source=screen fps_trials=3 trials=10 inputs=key samples=30 host=commit role=host peer_token="" hold_s=3600 host_ip_kind=lan queue_depth="" max_refresh=0 max_fps=60 scene="" stats_ms="" marker_log=0 vt_power="" timing_log=0 vdisplay_hz="" suffix_vd=""
+mode="" partner="" partner_ip="" loss=0 profile= source=screen fps_trials=3 trials=10 inputs=key samples=30 host=commit role=host peer_token="" hold_s=3600 host_ip_kind=lan queue_depth="" max_refresh=0 max_fps=60 scene="" stats_ms="" marker_log=0 vt_power="" ultra_guard="" ultra_min_qp="" timing_log=0 vdisplay_hz="" suffix_vd=""
 for arg in "$@"; do
   case "$arg" in
     mode=probe|mode=run|mode=encode-ab) mode="${arg#mode=}" ;;
@@ -108,6 +111,8 @@ for arg in "$@"; do
     stats-ms=*) stats_ms="${arg#stats-ms=}" ;;
     marker-log=0|marker-log=1) marker_log="${arg#marker-log=}" ;;
     vt-power-efficient=0|vt-power-efficient=1) vt_power="${arg#vt-power-efficient=}" ;;
+    ultra-guard=on|ultra-guard=off) ultra_guard="${arg#ultra-guard=}" ;;
+    ultra-min-qp=[1-9]|ultra-min-qp=[1-4][0-9]|ultra-min-qp=5[01]) ultra_min_qp="${arg#ultra-min-qp=}" ;;
     timing-log=0|timing-log=1) timing_log="${arg#timing-log=}" ;;
     *) echo "screen-share-vs-pair.sh: unknown argument: $arg" >&2; exit 2 ;;
   esac
@@ -441,6 +446,8 @@ env_args=() rate_args=()
 [[ "$max_refresh" == 1 ]] && { env_args+=(--host-env CMUX_RD_MAC_MAX_REFRESH=1); suffix+="-maxhz"; }
 suffix+="$suffix_vd"
 [[ -n "$vt_power" ]] && { env_args+=(--host-env "CMUX_RD_VT_POWER_EFFICIENT=$vt_power"); suffix+="-pw$vt_power"; }
+[[ -n "$ultra_guard" ]] && { env_args+=(--host-env "CMUX_RD_VT_ULTRA_GUARD=$ultra_guard"); suffix+="-guard$ultra_guard"; }
+[[ -n "$ultra_min_qp" ]] && { env_args+=(--host-env "CMUX_RD_VT_ULTRA_MIN_QP=$ultra_min_qp"); suffix+="-mqp$ultra_min_qp"; }
 [[ "$timing_log" == 1 ]] && rate_args+=(--keep-timing "$work/host-timing.jsonl")
 [[ "$max_fps" != 60 ]] && suffix+="-fps$max_fps"
 if [[ "$loss" != 0 ]]; then
