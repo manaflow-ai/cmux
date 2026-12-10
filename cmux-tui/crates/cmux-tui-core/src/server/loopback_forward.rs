@@ -47,7 +47,6 @@ use crate::{mux::Mux, panic_free::RecoverPoison};
 #[path = "loopback_forward_egress.rs"]
 mod egress;
 pub use egress::REMOTE_EGRESS_CAPABILITY;
-#[cfg(test)]
 pub(crate) use egress::{classify_egress_host, egress_ip_allowed};
 
 pub const LOOPBACK_FORWARD_CAPABILITY: &str = "loopback-forward-v1";
@@ -833,7 +832,7 @@ fn open(
         allowed && mux.control_clients().supports_capability(client, REMOTE_EGRESS_CAPABILITY);
     let target = classify_target(&host).map(ForwardTarget::Loopback).or_else(|| {
         remote_egress_allowed
-            .then(|| egress::classify_egress_host(&host).map(ForwardTarget::RemoteEgress))
+            .then(|| classify_egress_host(&host).map(ForwardTarget::RemoteEgress))
             .flatten()
     });
     let refusal = refusal
@@ -922,7 +921,7 @@ fn connect_and_start(
                     if is_loopback {
                         peer.ip().to_canonical().is_loopback()
                     } else {
-                        egress::egress_ip_allowed(peer.ip())
+                        egress_ip_allowed(peer.ip())
                     }
                 });
                 if peer_ok {
@@ -1178,7 +1177,7 @@ pub(super) fn open_for_test(
         stream,
         "127.0.0.1".into(),
         port,
-        target,
+        ForwardTarget::Loopback(target),
         DEFAULT_CLIENT_WINDOW,
         writer.clone(),
     );
