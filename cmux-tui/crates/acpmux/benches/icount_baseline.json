@@ -3,7 +3,8 @@
   "cases": {
     "chat_frame": 47534031,
     "jsonrpc_round": 21840988,
-    "mcp_connect": 174043483
+    "mcp_connect": 98652323,
+    "session_list": 313254352
   },
   "tolerance_pct": 2.0
 }
