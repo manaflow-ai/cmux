@@ -169,12 +169,12 @@ def test_the_router_keeps_guard_references_linux_only() -> None:
     assert module.job_is_plainly_linux(router)
     references = module.macos_job_test_references("\njobs:\n  " + router)
     assert references is not None and references[0] == frozenset(), references
-    # One cmux-linux label, no placement job (hq decisions/junctions.md 2026-11-20); a Mac label or a
+    # One cmux-fleet-linux-x64-light label, no placement job (hq decisions/junctions.md 2026-11-20); a Mac label or a
     # needs expression in its place is no longer plainly Linux.
-    assert "'cmux-linux'" in router, router
+    assert "'cmux-fleet-linux-x64-light'" in router, router
     for unknown in (
-        router.replace("'cmux-linux'", "'macos-26'"),
-        router.replace("'cmux-linux'", "needs.place.outputs.runner"),
+        router.replace("'cmux-fleet-linux-x64-light'", "'macos-26'"),
+        router.replace("'cmux-fleet-linux-x64-light'", "needs.place.outputs.runner"),
     ):
         assert unknown != router
         assert not module.job_is_plainly_linux(unknown), unknown
