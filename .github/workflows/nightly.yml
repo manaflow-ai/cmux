@@ -4920,7 +4920,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DMG_ARTIFACT: own=macos-matrix-dmg-${{ github.run_attempt }},recovered=macos-matrix-dmg-recovered-${{ github.run_attempt }}
           PRODUCERS: ${{ needs.decide.outputs.one_job == 'true' && 'nightly-next-one' || 'Verify final nightly DMG,verify-recovered-nightly-next' }}
-          NIGHTLY_MATRIX_WAITER_JOB: ${{ needs.decide.outputs.one_job == 'true' && 'nightly-next-one' || '' }}
+          NIGHTLY_MATRIX_WAITER_JOB: ${{ vars.MACOS_MATRIX_BLOCKS && needs.decide.outputs.one_job == 'true' && 'nightly-next-one' || '' }}
           # Why: docs/ci/nightly-workflow-notes/nightly-matrix-dmg-wait-minutes-10.md
           NIGHTLY_MATRIX_DMG_WAIT_MINUTES: 10
           NIGHTLY_MATRIX_SECONDS: 1200

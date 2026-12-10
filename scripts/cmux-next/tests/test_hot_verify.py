@@ -3053,6 +3053,13 @@ class IsolatedHarnessTest(unittest.TestCase):
             prepared.finish.assert_called_once()
 
 
+class KitLookSkipsOnboarding(unittest.TestCase):
+    def test_the_kit_launch_passes_skip_onboarding_to_the_app(self):
+        self.assertIn("--skip-onboarding", hv.KIT_APP_ARGS)
+        source = Path(hv.__file__).read_text()
+        self.assertIn('launch_args = ["--shown", *kit_launch_args(step_env), "--", *KIT_APP_ARGS]', source)
+
+
 class LaunchBound(unittest.TestCase):
     """side-instance.sh launch waits for the Mac's memory budget before it opens the copy (Air Blue,
     2026-11-23): its bound covers that wait, so the launcher's own "budget stayed full" error reaches the
