@@ -669,14 +669,7 @@ jobs:
 
       - &claim-root-checkout-mac
         name: Claim the whole Mac for the release App key
-        run: &claim-from-workspace-or-commit |
-          s=scripts/ci/signing-runner-claim.sh
-          if [ ! -f "$s" ]; then
-            curl -fsSL --retry 3 --max-time 30 -o "$RUNNER_TEMP/signing-runner-claim.sh" \
-              "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/$s"
-            s="$RUNNER_TEMP/signing-runner-claim.sh"
-          fi
-          bash "$s"
+        run: bash scripts/ci/signing-runner-claim.sh
 
       - name: Mint release App token
         id: app-token
@@ -6864,10 +6857,22 @@ jobs:
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           submodules: recursive
       # Claim before the CI-infra bootstrap steps can reach any secret-backed action.
-      # A warm workspace a wipe emptied has no scripts/ yet (run 48451980253: exit 127 on every step): the claim then
-      # reads this workflow commit's own copy, fetched with no credential, before any secret is reachable.
+      # A warm workspace a wipe emptied has no scripts/ yet (run 48451980253: exit 127 on every step), so the claim runs
+      # from .nightly-signing-control/: the workspace copy, else this workflow commit's own, fetched with no credential
+      # before any secret is reachable. The claim's run: stays a verbatim CLAIM_COMMANDS line.
+      - name: Place the claim script at the workflow commit
+        run: |
+          # The path in two parts: a run: that names it whole must be a CLAIM_COMMANDS line.
+          d=scripts/ci; s="$d/signing-runner-claim.sh"
+          mkdir -p ".nightly-signing-control/$d"
+          if [ -f "$s" ]; then
+            cp "$s" ".nightly-signing-control/$s"
+          else
+            curl -fsSL --retry 3 --max-time 30 -o ".nightly-signing-control/$s" \
+              "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/$s"
+          fi
       - name: Claim the whole Mac for signing
-        run: *claim-from-workspace-or-commit
+        run: bash .nightly-signing-control/scripts/ci/signing-runner-claim.sh
       - *ci-infra-scripts
       - *bring-mirror-checkout-action
       # Sparse with no .git: this Mac's warm workspace keeps its own .git, which the warm checkout below serves.
