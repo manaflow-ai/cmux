@@ -422,6 +422,31 @@ button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev {
   color: var(--agent-muted);
   font-variant-numeric: tabular-nums;
 }
+.acpmux-cols-acct-signout {
+  appearance: none;
+  border: 0;
+  background: none;
+  padding: 0 2px;
+  font: inherit;
+  font-size: var(--text-caption, 11px);
+  line-height: 14px;
+  color: var(--agent-muted);
+  cursor: default;
+  opacity: 0;
+}
+.acpmux-cols-acct-row:hover .acpmux-cols-acct-signout,
+.acpmux-cols-acct-row:focus-within .acpmux-cols-acct-signout,
+.acpmux-cols-acct-signout[data-busy] {
+  opacity: 1;
+}
+.acpmux-cols-acct-signout:hover:not(:disabled),
+.acpmux-cols-acct-signout:focus-visible {
+  color: var(--agent-text);
+  text-decoration: underline;
+}
+.acpmux-cols-acct-signout:disabled:not([data-busy]) {
+  opacity: 0;
+}
 .acpmux-cols-accounts .acpmux-cols-acct-row .acpmux-cols-check {
   flex: 0 0 14px;
   width: 14px;

@@ -1,0 +1,81 @@
+.inline-acct-design {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 360px;
+  padding: 16px;
+  position: relative;
+}
+.inline-acct-design-panel {
+  border: 1px solid var(--agent-border, rgba(127, 127, 127, 0.25));
+  border-radius: 10px;
+  background: var(--agent-surface, transparent);
+}
+.inline-acct-design [data-design-tile] {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  font-size: 11px;
+  background: var(--agent-chip, rgba(127, 127, 127, 0.18));
+}
+.inline-acct-design [data-design-hover] {
+  background: var(--agent-hover, rgba(127, 127, 127, 0.1));
+}
+.inline-acct-design [data-design-hover] .acpmux-cols-acct-signout,
+.inline-acct-design .acpmux-cols-acct-signout[data-design-shown] {
+  opacity: 1;
+}
+.inline-acct-design-more {
+  width: 14px;
+  color: var(--agent-muted);
+}
+.inline-acct-design-popover {
+  align-self: flex-end;
+  min-width: 180px;
+  padding: 4px;
+  border-radius: 8px;
+  border: 1px solid var(--agent-border, rgba(127, 127, 127, 0.25));
+  background: var(--agent-surface-raised, var(--agent-surface, transparent));
+  font-size: 12px;
+}
+.inline-acct-design-popover [role="menuitem"] {
+  padding: 4px 8px;
+  border-radius: 4px;
+}
+.inline-acct-design-composer {
+  border: 1px solid var(--agent-border, rgba(127, 127, 127, 0.25));
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.inline-acct-design-input {
+  color: var(--agent-muted);
+  min-height: 36px;
+}
+.inline-acct-design-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+}
+.inline-acct-design-chip {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  color: var(--agent-muted);
+}
+.inline-acct-design-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--agent-border, rgba(127, 127, 127, 0.25));
+  font-size: 12px;
+}
+.inline-acct-design-sheet-row {
+  display: flex;
+  justify-content: space-between;
+  color: var(--agent-muted);
+}
