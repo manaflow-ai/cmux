@@ -84,6 +84,10 @@ compile_app_ffi_zip() {
     export PATH="$HOME/.cargo/bin:$PATH"
   fi
   command -v cargo >/dev/null 2>&1 || { echo "error: cargo is not available to build CCmuxAppFFI from source" >&2; exit 1; }
+  if [[ "${CMUX_NIGHTLY_APP_FFI_ARCHS:-}" == *x86_64* ]]; then
+    # build-app-ffi.sh refuses a Rust target the toolchain lacks; an arm64 builder has no x86_64 std by default.
+    (cd cmux-tui && rustup target add x86_64-apple-darwin aarch64-apple-darwin) >&2
+  fi
   out="${CMUX_NIGHTLY_APP_FFI_OUT:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/nightly-app-ffi-$$}"
   rm -rf "$out"
   mkdir -p "$out"
@@ -121,8 +125,13 @@ pin_built_from_source() {
   local build_out zip_path checksum url arch archs arch_key candidate candidate_sum
   # The builder accepts comma-separated lists and aarch64 as an arm64 alias. A set has one cache key,
   # regardless of its spelling, ordering or duplicate entries; different sets never share a binary.
-  archs="${CMUX_NIGHTLY_APP_FFI_ARCHS:-arm64}"
+  # An RC compiles universal (decide's compile_archs, NIGHTLY_COMPILE_ARCHS "arm64 x86_64" in build-nightly-app's
+  # env), so its from-source FFI needs the x86_64 slice too: rc/v2.0.0 run 48504326134 (2026-12-10) linked an
+  # arm64-only libcmux_app_ffi.dylib and the x86_64 link failed on every _cmux_* and _acpmux_client_* symbol.
+  archs="${CMUX_NIGHTLY_APP_FFI_ARCHS:-${NIGHTLY_COMPILE_ARCHS:-arm64}}"
   archs="${archs//,/ }"
+  # Leading parens on each pattern: macOS /bin/bash 3.2 cannot parse a bare `pattern)` inside $( ), so without them
+  # every from-source build on a stock Mac shell died here ("syntax error near unexpected token `newline'").
   archs="$(
     for arch in $archs; do
       case "$arch" in
