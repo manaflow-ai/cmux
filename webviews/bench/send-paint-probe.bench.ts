@@ -122,9 +122,9 @@ function arm(args: [string, string]) {
       | HTMLElement
       | undefined;
   const hasAssistant = () =>
-    [...document.querySelectorAll(".cv-assistant-bubble")].find((node) =>
-      node.textContent?.includes(assistantToken),
-    ) as HTMLElement | undefined;
+    [...document.querySelectorAll(".acpmux-row .cv-md")].find((node) => node.textContent?.includes(assistantToken)) as
+      | HTMLElement
+      | undefined;
   new PerformanceObserver((list) => {
     for (const e of list.getEntries() as unknown as {
       startTime: number;
