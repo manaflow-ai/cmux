@@ -370,7 +370,7 @@ jobs:
 
   seed:
     needs: [ci-infra-overlay, due]
-    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.due.outputs.pools != '' && needs.due.outputs.pools != '[]' }}
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.due.outputs.pools != '' && needs.due.outputs.pools != '[]' && !cancelled() && needs.due.result == 'success' }}
     name: Seed the fast-tier build cache (${{ matrix.pool }})
     strategy:
       fail-fast: false
