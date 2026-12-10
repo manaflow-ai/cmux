@@ -167,7 +167,13 @@ class Chat:
 
     def open(self, session):
         key = str(uuid.uuid4())
-        opened = self.run.app.action("agent.openSessionWorkspace", focus=True, wait=False, session=session, key=key)
+        deadline = time.monotonic() + 30
+        while True:
+            opened = self.run.app.action("agent.openSessionWorkspace", focus=True, wait=False, session=session, key=key)
+            # Right after launch the app answers "still placing its windows; retry" (not run, with retry_after_ms).
+            if "retry_after_ms" not in str(opened.get("error") or "") or time.monotonic() > deadline:
+                break
+            time.sleep(0.25)  # test script: the app's windows are placed
         if opened.get("error"):
             raise SystemExit(f"subagent-open-proof: open the chat: {opened}")
         deadline = time.monotonic() + 30
@@ -338,12 +344,18 @@ def restored(run, chat, tab, k):
 
 def escape(run, chat, pane, k):
     chat.stress.focus_pane(pane)
-    # `debug.key` `target: page` reaches a Chromium page window only; a chat the shared page host shows in WebKit
-    # takes its keys through the shell window, as a person's Escape does. So the target follows the pane's engine.
+    # A person's Escape: the shell window's route (no `target`). `target: page` finds only a Chromium page window
+    # over the pane, and a chat on the shared page host has none, so that key never left the script ("no
+    # Chromium page window for pane"). The subagent view opens with the caret in its composer, whose first Escape
+    # lets go of the caret (composerFocus.ts, subagentEscape.ts); the second closes the view.
     engine = (run.rpc("debug.agent_pane", {"action": "engine", "pane": pane}) or {}).get("engine")
-    target = {"target": "page", "pane": pane} if engine == "cef" else {}
-    reply = run.rpc("debug.key", {"key": "escape", **target}) or {}
-    by_key = bool(wait_for(lambda: not page_view(run, pane, k).get("subagent_corner"), 5))
+    replies = []
+    for _ in range(2):
+        replies.append(run.rpc("debug.key", {"key": "escape"}) or {})
+        if wait_for(lambda: not page_view(run, pane, k).get("subagent_corner"), 3):
+            break
+    reply = {"presses": len(replies), "replies": replies}
+    by_key = not page_view(run, pane, k).get("subagent_corner")
     if not by_key:
         # The subagent view's own close in its corner, when the key did not reach the page.
         run.rpc("debug.agent_pane", {"action": "click", "selector": ".cv-subagent-corner button", "pane": pane})
@@ -387,6 +399,12 @@ def main():
             results["cases"].append(guarded("escape", lambda: escape(run, chat, chat.pane_of(first["tab"]), 0)))
             results["cases"].append(guarded("reopen", lambda: case(run, chat, "reopen", 0, tab=first["tab"])))
         results["cases"].append(guarded("second", lambda: case(run, chat, "second", 1, before=chat.tabs())))
+        # The subagent tab still open at the quit (Escape closes a subagent's view, and the next open may take its
+        # place): the one the relaunch must restore.
+        open_now = chat.tabs()
+        auditor = {"first": 0, "reopen": 0, "second": 1}
+        kept = next(((c["tab"], auditor[c["case"]]) for c in reversed(results["cases"])
+                     if c.get("case") in auditor and c.get("tab") in open_now), (None, None))
         run.quit()
         run.launch()
         chat_tab = chat.tab
@@ -394,8 +412,8 @@ def main():
         chat.find()
         # Tab ids outlive a relaunch, and `find` takes the focused tab, which can be the restored subagent's.
         chat.tab = chat_tab or chat.tab
-        if first.get("tab"):
-            results["cases"].append(guarded("restored", lambda: restored(run, chat, first["tab"], 0)))
+        if kept[0]:
+            results["cases"].append(guarded("restored", lambda: restored(run, chat, kept[0], kept[1])))
         results["cases"].append(guarded("relaunch", lambda: case(run, chat, "relaunch", 2, before=chat.tabs())))
     finally:
         if run:
