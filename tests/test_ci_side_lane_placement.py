@@ -52,6 +52,32 @@ SESSION = "glaeda-session-std-xcode-26.6"
 SESSION_JOBS = ("daemon-test", "generated-files")
 
 
+# No test here reaches GitHub. Tests that call placement.main with ROUTE_TOKEN="t" and leave cascade.read
+# unpatched sent the fake token to GET /orgs/manaflow-ai/actions/runner-groups and waited out each read's budget
+# on its 401s: minutes of python-tests-reading-changes, which hit its 900 s limit with no test failing
+# (cmux#77571, run 48105426440, 2026-12-08). A real request now fails at once as the same 401, and a test
+# that patches urlopen itself still wins (its patch is the inner one).
+_OFFLINE = None
+
+
+def _refuse_network(request, *args, **kwargs):
+    import email.message
+    import urllib.error
+    url = getattr(request, "full_url", request)
+    raise urllib.error.HTTPError(url, 401, "unit tests make no network calls", email.message.Message(), io.BytesIO(b"{}"))
+
+
+def setUpModule() -> None:
+    global _OFFLINE
+    _OFFLINE = mock.patch("urllib.request.urlopen", side_effect=_refuse_network)
+    _OFFLINE.start()
+
+
+def tearDownModule() -> None:
+    if _OFFLINE is not None:
+        _OFFLINE.stop()
+
+
 def on(name: str, label: str) -> str:
     """The label a job takes where the compile jobs take an owned side or std label."""
     return GUI if name in GUI_JOBS and label in (SIDE, STD) else label
@@ -533,12 +559,12 @@ class Decide(unittest.TestCase):
             self.assertEqual(placement.decide(env(SIDE_LABEL=label), idle)[:2], ((), ()), label)
 
     def test_dedicated_nightly_runner_requires_online_idle_exact_labels(self):
-        dedicated = runner("cmux22", labels=(NIGHTLY_POOL, NIGHTLY_RUNNER, "glaeda-trusted-next-nightly"))
+        dedicated = runner("mini-n", labels=(NIGHTLY_POOL, NIGHTLY_RUNNER, "glaeda-trusted-next-nightly"))
         route = {"NIGHTLY_POOL": NIGHTLY_POOL, "NIGHTLY_RUNNER": NIGHTLY_RUNNER}
         self.assertTrue(placement.nightly_runner_ready(route, [dedicated]))
         self.assertFalse(placement.nightly_runner_ready(route, [{**dedicated, "busy": True}]))
         self.assertFalse(placement.nightly_runner_ready(
-            route, [runner("cmux22", labels=(NIGHTLY_POOL, "other-runner"))]))
+            route, [runner("mini-n", labels=(NIGHTLY_POOL, "other-runner"))]))
 
     def test_it_reuses_the_main_pickers_idle_placement(self):
         # One rule for both callers: pr_runner_pool.idle_placement().
@@ -642,6 +668,24 @@ class Decide(unittest.TestCase):
             lines = dict(line.split("=", 1) for line in output.read_text().splitlines())
             self.assertEqual((lines["gui_runner"], lines["session_runner"]), (GUI, SESSION))
             self.assertEqual((lines["free_gui_runner"], lines["free_session_runner"]), (GUI, SESSION))
+
+
+class OvermacRoute(unittest.TestCase):
+    def test_gui_jobs_take_overmac_when_owned_gui_and_session_routes_have_no_room(self):
+        busy = [runner(f"mini-{host}-glaeda-4", busy=True, labels=(STD, SIDE)) for host in "abc"]
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "out"
+            with mock.patch.object(placement.pool, "GitHub") as github, \
+                    mock.patch.object(placement.cascade, "read", return_value=({}, {}, None)), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                github.return_value.runners.return_value = busy
+                placement.main(env(OVERMAC_RUNNER=SIDE, ROUTE_TOKEN="t", GITHUB_REPOSITORY="manaflow-ai/cmux",
+                                   GITHUB_OUTPUT=str(output)))
+            lines = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        self.assertEqual(lines["overmac_runner"], SIDE)
+        self.assertEqual(lines["overmac_jobs"], " swift-test daemon-test generated-files ")
+        self.assertEqual(lines["gui_runner"], "")
+        self.assertEqual(lines["session_runner"], "")
 
 
 class AutofixActionExportsRoute(unittest.TestCase):

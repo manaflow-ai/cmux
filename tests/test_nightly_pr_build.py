@@ -57,6 +57,17 @@ class HelpersMatchBuildScripts(unittest.TestCase):
                     self.assertIn("--no-default-features", script)
 
 
+class HelperExecution(unittest.TestCase):
+    def test_runs_each_helper_and_returns_success(self) -> None:
+        with mock.patch.object(npb.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
+            self.assertEqual(npb.run_helpers(Path("/tmp/nightly-pr-build-test")), 0)
+        self.assertEqual(run.call_count, len(npb.HELPERS))
+        self.assertEqual(
+            {call.kwargs["cwd"] for call in run.call_args_list},
+            {Path("/tmp/nightly-pr-build-test") / helper["dir"] for helper in npb.HELPERS},
+        )
+
+
 class Route(unittest.TestCase):
     def test_package_source_routes_swift_only(self) -> None:
         self.assertEqual(npb.route(["Packages/macOS/CmuxNext/Sources/CmuxNext/App.swift"]),
@@ -116,6 +127,15 @@ class Route(unittest.TestCase):
         self.assertIn("needs.coalesce.outputs.base", route)
         # A tip push builds and reports on its own sha; no step reads only the pull request's head.
         self.assertNotRegex(text, r"github\.event\.pull_request\.head\.sha \}\}")
+
+    def test_helper_job_uses_a_sparse_source_checkout(self) -> None:
+        text = (ROOT / npb.WORKFLOW).read_text()
+        helpers = text.split("\n  helpers:\n", 1)[1]
+        checkout = helpers.split("\n      - name: Use the merge ref's Nightly driver", 1)[0]
+        self.assertIn("filter: blob:none", checkout)
+        self.assertIn("sparse-checkout-cone-mode: false", checkout)
+        for path in ("/.cargo/", "/cmux-tui/", "/cmux-next-ios/rust/", "/Native/OptChat/", "/scripts/"):
+            self.assertIn(f"            {path}", checkout)
 
     def test_landing_routes_changed_inputs_without_the_full_tier(self) -> None:
         name = "nightly-pr-build.yml"
