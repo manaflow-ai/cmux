@@ -16,12 +16,36 @@
 # origin/feat-cmux-next (the settings hook fetched it first for a merge), into a temporary directory.
 # A refusal is the answer; otherwise every warning is joined into one answer on stdout.
 #
+# Every Bash command comes here (the scan guard); a merge or an update-branch also gets the guards above.
+#
 # Usage: printf '%s' "$payload" | bash guards-from-base.sh CHECKOUT
 set -uo pipefail
 dir="${1:-.}"
 input=$(</dev/stdin)
+# The agent scan guard (scripts/agent_scan_guard.py, cmux#74402) judges every shell command, from the base like
+# every guard here: a checkout's own copy could be older than the base's or edited by the branch it guards. It
+# refuses with exit 2 and its reason on stderr; that becomes Claude Code's deny answer. A base without it, a
+# failed read or a crash refuses nothing: no guard blocks on its own failure.
+scan() {
+  local src reason status=0
+  # One blob read (about 25 ms), no tree walk or temporary file: this runs before every shell command.
+  src="$(git -C "$dir" cat-file blob 'origin/feat-cmux-next:scripts/agent_scan_guard.py' 2>/dev/null)" || return 0
+  [[ -n $src ]] || return 0
+  reason="$(python3 -I -c "$src" 2>&1 >/dev/null < <(printf '%s' "$input"))"
+  status=$?
+  ((status == 2)) && [[ -n $reason ]] || return 0
+  python3 -I -c 'import json, sys
+json.dump({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                  "permissionDecisionReason": sys.argv[1]}}, sys.stdout)
+print()' "$reason" && exit 0
+}
+scan
 merge=0
-case $input in *"pr merge"* | *"/merge"* | *mergePullRequest* | *PullRequestAutoMerge*) merge=1 ;; esac
+case $input in
+  *"pr merge"* | *"/merge"* | *mergePullRequest* | *PullRequestAutoMerge*) merge=1 ;;
+  *update-branch*) ;;
+  *) exit 0 ;;  # only the scan guard judges any other command
+esac
 said=()
 # A guard that can't run is a warning: for a merge the person and the agent both see it and the merge goes
 # ahead; otherwise it goes to stderr.
