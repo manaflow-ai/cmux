@@ -1054,15 +1054,19 @@ def reusable_build(root, tree):
 
 def only_app_swift_changed(tree, commit):
     """Whether every tracked file that differs from `commit` (committed since or edited) is a
-    CmuxNextApp Swift file, and no untracked file is there. False when git cannot tell."""
-    diff = subprocess.run(["git", "-C", str(tree), "diff", "--name-only", commit, "--"],
-                          capture_output=True, text=True)
-    untracked = subprocess.run(["git", "-C", str(tree), "ls-files", "--others", "--exclude-standard"],
-                               capture_output=True, text=True)
-    if diff.returncode != 0 or untracked.returncode != 0:
+    CmuxNextApp Swift file, and no untracked file can be a build input. False when git cannot tell.
+    An untracked file is a possible input when it sits at the top level or inside a top-level
+    directory `commit` tracks (a new webviews/src/x.ts, a new package); one in a directory git has
+    never tracked (a measure's rpp-out/, a scratch dir) feeds no target and leaves the build reusable."""
+    diff = subprocess.run(["git", "-C", str(tree), "diff", "--name-only", commit, "--"], capture_output=True, text=True)
+    untracked = subprocess.run(["git", "-C", str(tree), "ls-files", "--others", "--exclude-standard"], capture_output=True, text=True)
+    dirs = subprocess.run(["git", "-C", str(tree), "ls-tree", "-d", "--name-only", commit], capture_output=True, text=True)
+    if diff.returncode != 0 or untracked.returncode != 0 or dirs.returncode != 0:
         return False
+    tracked_dirs = set(dirs.stdout.splitlines())
+    inputs = [f for f in untracked.stdout.splitlines() if f and ("/" not in f or f.split("/", 1)[0] in tracked_dirs)]
     changed = [f for f in diff.stdout.splitlines() if f]
-    return not untracked.stdout.strip() and all(in_patched_module(f) and f.endswith(".swift") for f in changed)
+    return not inputs and all(in_patched_module(f) and f.endswith(".swift") for f in changed)
 
 
 def start_locked(args, path, ident, tag, root):

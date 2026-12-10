@@ -516,6 +516,8 @@ class LiveModeTests(unittest.TestCase):
         shared = tree / "Packages/Shared/Kit/Sources/Kit/K.swift"
         shared.parent.mkdir(parents=True)
         shared.write_text("k")
+        (tree / "webviews/src").mkdir(parents=True)
+        (tree / "webviews/src/a.ts").write_text("a")
         run = lambda *a: subprocess.run(["git", "-C", str(tree), *a], check=True, capture_output=True)  # noqa: E731
         run("init", "-q")
         run("add", "-A")
@@ -535,13 +537,28 @@ class LiveModeTests(unittest.TestCase):
         reused = live_mode.reusable_build(root, tree)
         self.assertEqual(reused, (entry, built, [str(source.relative_to(tree))]))
 
+    def test_untracked_files_in_a_directory_git_never_tracked_do_not_block_reuse(self):
+        # 2026-12-10: a reload measure's rpp-out/ (logs, result.txt) inside the checkout sent every
+        # one-file reload to a full build ("uncommitted changes besides CmuxNext Swift").
+        tree, source = self.app_tree()
+        root = live_mode.cache_root("t")
+        built = self.commit_of(tree)
+        entry = self.live_build(root, built, tree)
+        source.write_text("two")
+        (tree / "rpp-out").mkdir()
+        (tree / "rpp-out/result.txt").write_text("first_s 1103 rc=0")
+        (tree / "rpp-out/agent.env").write_text("x")
+        self.assertTrue(live_mode.only_app_swift_changed(tree, built))
+        self.assertEqual(live_mode.reusable_build(root, tree), (entry, built, [str(source.relative_to(tree))]))
+
     def test_any_other_build_input_that_changed_builds_instead(self):
         tree, source = self.app_tree()
         root = live_mode.cache_root("t")
         self.live_build(root, self.commit_of(tree), tree)
         source.write_text("two")
         for other, text in [("Packages/Shared/Kit/Sources/Kit/K.swift", "k2"),  # a shared package
-                            ("webviews/src/x.ts", "x"),  # untracked: a new file anywhere
+                            ("webviews/src/x.ts", "x"),  # untracked: a new file in a tracked directory
+                            ("Package.swift", "p"),  # untracked: a new file at the top level
                             (f"{live_mode.SOURCES}/CmuxNextApp/Resources/en.xcstrings", "{}")]:
             path = tree / other
             path.parent.mkdir(parents=True, exist_ok=True)
