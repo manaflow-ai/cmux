@@ -52,9 +52,11 @@ SKIP_NOTARIZATION="${CMUX_SKIP_NOTARIZATION:-false}"
 # Gatekeeper-valid when it is offline. The first DMG ticket covers the app;
 # the rebuilt DMG has a new hash and needs its own ticket.
 # CMUX_STAPLE_APP_IN_DMG=false: one-round production mode. Apple issues one
-# ticket for the final DMG and its nested signed app; staple both from that
-# ticket, then validate the source and mounted app. This avoids the second
-# submission while preserving the Gatekeeper checks.
+# ticket for the final DMG and its nested signed app. The source app and the
+# DMG are stapled from it; the app inside the DMG was packaged before the
+# ticket existed, so it ships unstapled and the mounted copy must pass
+# Gatekeeper as notarized online (verify-dmg-artifact.sh --app-ticket-online).
+# This avoids the second submission while keeping the Gatekeeper checks.
 STAPLE_APP_IN_DMG="${CMUX_STAPLE_APP_IN_DMG:-true}"
 # Fallback (chief 2026-10-16): when Apple has not accepted the stapled-app DMG
 # within CMUX_STAPLED_APP_FALLBACK_SECONDS (6 h) of its first submission, a
@@ -763,11 +765,27 @@ if [ -z "$MOUNTED_APP" ]; then
   echo "No app found in mounted $CHANNEL DMG" >&2
   exit 1
 fi
-if [ "$STAPLED_APP_FALLBACK" != true ]; then
-  # The shipped app has the ticket issued while scanning the final DMG.
+if [ "$STAPLE_APP_IN_DMG" = true ] && [ "$STAPLED_APP_FALLBACK" != true ]; then
+  # The shipped app has its own ticket, not only the DMG's.
   "$XCRUN_TOOL" stapler validate "$MOUNTED_APP"
 fi
-"$SPCTL_TOOL" -a -vv --type execute "$MOUNTED_APP"
+if [ "$STAPLE_APP_IN_DMG" = false ]; then
+  # One-round mode packages the DMG before Apple's ticket exists, so the app
+  # inside it was copied unstapled and a DMG staple cannot change it: only the
+  # source app and the DMG carry the ticket. nightly-next run 48510828754
+  # (2026-12-10) failed here with exit 65 ("does not have a ticket stapled to
+  # it") when this asked the mounted app for a staple. Gatekeeper must still
+  # call the delivered app notarized, Apple's online answer for its hash, the
+  # same check as verify-dmg-artifact.sh --app-ticket-online.
+  assessment="$("$SPCTL_TOOL" -a -vv --type execute "$MOUNTED_APP" 2>&1)" || { printf '%s\n' "$assessment" >&2; exit 1; }
+  printf '%s\n' "$assessment"
+  if ! grep -Fq 'source=Notarized Developer ID' <<<"$assessment"; then
+    echo "Gatekeeper accepted $MOUNTED_APP, but not as notarized (an app without its own ticket must be)" >&2
+    exit 1
+  fi
+else
+  "$SPCTL_TOOL" -a -vv --type execute "$MOUNTED_APP"
+fi
 launch_smokes "$MOUNTED_APP"
 "$VERIFY_METADATA_TOOL" "$MOUNTED_APP" "$CHANNEL"
 "$VERIFY_LICENSES_TOOL" "$MOUNTED_APP"
