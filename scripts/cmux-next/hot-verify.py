@@ -1389,11 +1389,16 @@ def window_id(pid: int) -> int | None:
 
 
 class Shooter:
-    """The copy's main window into a PNG: the kit's window shot (screencapture, else CuaDriver) when there is a
-    kit, else screencapture of the window by its id. Never the display."""
+    """The copy's main window into a PNG, never the display.
 
-    def __init__(self, kit_steps=None):
+    Readback of a published release may need the supported Computer Use capture path when
+    native ``screencapture -l`` cannot capture a protected cmux window. DEV looks stay on
+    the native path unless the caller explicitly enables readback fallback.
+    """
+
+    def __init__(self, kit_steps=None, allow_computer_use=False):
         self.kit_steps = kit_steps
+        self.allow_computer_use = allow_computer_use
 
     def __call__(self, pid: int, path: Path) -> str:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1404,9 +1409,17 @@ class Shooter:
             raise LookError("the copy has no on-screen window")
         done = subprocess.run(["screencapture", "-x", "-o", f"-l{wid}", str(path)], capture_output=True, text=True,
                               timeout=30)
-        if done.returncode != 0 or not path.is_file() or path.stat().st_size == 0:
-            raise LookError(f"screencapture -l{wid}: {why_failed(done.stderr or done.stdout, 200)}")
-        return "screencapture"
+        if done.returncode == 0 and path.is_file() and path.stat().st_size:
+            return "screencapture"
+        native_why = why_failed(done.stderr or done.stdout, 200)
+        if self.allow_computer_use:
+            supported = subprocess.run(["cmux", "computer-use", "screenshot", "--out", str(path),
+                                        "--window", str(wid)], capture_output=True, text=True, timeout=30)
+            if supported.returncode == 0 and path.is_file() and path.stat().st_size:
+                return "cmux computer-use screenshot"
+            supported_why = why_failed(supported.stderr or supported.stdout, 200)
+            raise LookError(f"screencapture -l{wid}: {native_why}; computer-use screenshot: {supported_why}")
+        raise LookError(f"screencapture -l{wid}: {native_why}")
 
 
 # The clip name the look's own recording takes in the kit's Recorder: an underscore, which a steps file's clip name
@@ -2693,12 +2706,6 @@ def set_theme(sock: str, mode: str, side=None, pid: int | None = None,
         return
     if "error" in answer:
         said = control_settings.failure("settings.set appearance.theme", answer)
-        if allow_unavailable and isinstance(appearance, dict) and "error" in appearance:
-            # Published release builds omit the debug appearance endpoint and their daemon does not expose the
-            # settings writer to this isolated readback copy. The flow steps still exercise the shipped actions,
-            # so keep the readback moving while retaining the strict failure for ordinary DEV looks.
-            log(f"theme {mode}: release readback has no appearance controls; {said}")
-            return
         # A writer that never connected: the published NIGHTLY has no debug.daemon, so the daemon's account
         # above is "method_not_found" and the look named no cause (cmux#68907's look, 2026-12-01, twice on two
         # Macs). The copy's own output and its daemon logs carry it.
@@ -3096,7 +3103,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
     route_steps, receipt["route"] = route_plan(planned, flow_info)
     engine = steps_engine(args.state)
     receipt["app"]["engine"] = engine
-    shoot = Shooter(kit)
+    shoot = Shooter(kit, allow_computer_use=args.readback)
     rules = rules_for(repo)
     src_tree = resolve_tree(planned, args.source)
     video = None
