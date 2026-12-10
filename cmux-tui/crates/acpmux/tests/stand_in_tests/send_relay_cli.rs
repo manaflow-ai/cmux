@@ -505,7 +505,7 @@ fn write_kept_listing(dir: &Path) {
 
 /// What a stall leg lists: plain `ls` with no kept listing (waits the far budget), `ls --machine
 /// local` (no far reads), or plain `ls` with a kept listing (served, no wait).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
     Cold,
     Local,
