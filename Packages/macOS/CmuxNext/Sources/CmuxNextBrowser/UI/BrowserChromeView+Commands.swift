@@ -25,19 +25,20 @@ extension BrowserChromeView {
     }
 
     /// The width the extension layout may use: the pane minus the trailing
-    /// buttons. Buttons collapse into More, design mode and DevTools first,
+    /// buttons. Buttons collapse into More, design mode and DevTools first, pinned ones last,
     /// while the omnibar would drop below its minimum with Forward shown and
     /// no extension button. `metrics` is the pass's ``toolbarMetrics``.
     func widthLeftByToolbarButtons(metrics: BrowserToolbarLayout.Metrics) -> CGFloat {
         // The toolbar's one button gap (``OmnibarStyle/buttonSpacing(scale:)``), between the omnibar and the trailing buttons too.
         let gap = metrics.navigationSpacing
         let roomy = BrowserToolbarLayout(visiblePinned: 0, showsForward: true)
-        let level = (0...2).first { candidate in
+        // Level 3 (pinned buttons fold into More too) only when the pinned set does not fit either.
+        let level = (0...BrowserToolbarButton.maxCollapseLevel).first { candidate in
             let width = bounds.width - toolbarButtons.width(collapse: candidate, button: metrics.button, spacing: gap) - gap
             let address = BrowserToolbarLayout.addressWidth(width: width, layout: roomy, showsExtensions: extensionToolbar.isShowingExtensions,
                                                             metrics: metrics)
             return address >= metrics.minimumAddress
-        } ?? 2
+        } ?? BrowserToolbarButton.maxCollapseLevel
         toolbarButtons.setCollapse(level)
         return bounds.width - toolbarButtons.width(collapse: level, button: metrics.button, spacing: gap) - gap
     }
