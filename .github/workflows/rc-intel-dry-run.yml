@@ -103,9 +103,11 @@ jobs:
           set -euo pipefail
           sha="${SHA_INPUT:-$(gh api "repos/$GITHUB_REPOSITORY/commits/feat-cmux-next" -q .sha)}"
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::not a commit: $sha"; exit 1; }
+          # grep without -q reads all of base64's output: -q exits at the first match, base64 then dies on a broken
+          # pipe, and pipefail read that as a refusal (run 48573095375).
           for ref in "$sha" "${CI_INFRA_PIN:-ci-infra/stable}"; do
             if ! gh api "repos/$GITHUB_REPOSITORY/contents/scripts/ci/nightly-steps/decide.cjs?ref=$ref" -q .content \
-                | base64 -d | grep -qF "startsWith('rc/dry/')"; then
+                | base64 -d | grep -F "startsWith('rc/dry/')" >/dev/null; then
               echo "::error title=RC dry run refused::decide.cjs at $ref does not know rc/dry/, so this ref would publish as a real RC. Nothing moved or dispatched."
               exit 1
             fi
