@@ -55,16 +55,9 @@ extension HomeChannelsSetting {
 }
 
 extension CmuxConfigSnapshot {
-<<<<<<< HEAD
-    /// The `home.*` rows: attachment location, the Channels entry, the Chief pet, the messages server, the + menu's
-    /// clipboard history and the Chief's engine (read from `root` as it applies, ``homeChiefEngine``; here only its
-    /// diagnostic); each toggle absent is its default (the history on, the rest off), and a value that is not a bool
-    /// is the default plus a diagnostic.
-=======
     /// The `home.*` rows: attachment location, the Channels entry, the messages server, the + menu's
     /// clipboard history and the Chief's engine (read from `root` as it applies, ``homeChiefEngine``; here only its
     /// diagnostic); its toggles are read with the other plain keys (``takePlainKeys(_:)``).
->>>>>>> origin/feat-cmux-next
     mutating func takeHome(_ root: JSONValue) {
         if let diagnostic = HomeChiefEngineSetting.parse(root).1 { diagnostics.append(diagnostic) }
         take(HomeKeepLocationSetting.parse(root), \.homeKeepLocation)
@@ -73,7 +66,5 @@ extension CmuxConfigSnapshot {
         take(HomeServerSetting.parse(root), \.homeServer)
         take(ChiefReactionSettings.parse(root), \.chiefReactions)
         take(HomeBubbleColorsSetting.parse(root), \.homeBubbleColors)
-        take(Self.parseLabsToggle(root, path: HomeClipboardHistorySetting.configPath, fallback: HomeClipboardHistorySetting.defaultEnabled),
-             \.homeClipboardHistory)
     }
 }

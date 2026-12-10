@@ -26,38 +26,6 @@ public nonisolated struct HomeTunables {
         help: "A flight recorder dump also saves about 0.5 s of captures of the window (pictures of your conversation). Needs Flight recorder.",
         default: devDefault, code: "HomeTunables.flightRecorderCaptures")
 
-<<<<<<< HEAD:Packages/macOS/CmuxNext/Sources/CmuxNextHome/HomeTunables.swift
-    /// The empty Chief conversation's hero (`HomeFirstRunHero`): the Chief's character and what it
-    /// does, over the rows. On by default (Leo 2026-10-19); off is the rows-only panel from before.
-    public static let firstRunHero = Tunable<Bool>.toggle(
-        "home.firstRun.hero", section, "Chief front page hero",
-        help: "The empty Chief conversation shows the Chief's character and two lines about what it does above its rows. Off shows only the rows.",
-        default: true, code: "HomeTunables.firstRunHero")
-
-    /// How many recent copies the composer's + menu lists (`home.clipboardHistory` keeps about 20).
-    public static let plusMenuClipboardRows = Tunable<Double>.number(
-        "home.plusMenu.clipboardRows", section, "Clipboard rows in the + menu",
-        help: "How many of your recent copies the Chief composer's + menu lists, newest first. 0 turns the menu off: the + opens the file picker at once.",
-        default: 6, range: 0...20, step: 1, unit: .count, code: "HomeTunables.plusMenuClipboardRows")
-
-    /// Whether the clipboard history also reads at activation while macOS's pasteboard privacy for
-    /// cmux is at its default (which asks on programmatic reads once Apple enforces it). Off: only
-    /// "Always Allow" (or a macOS before 15.4) reads at activation; the + menu's own open still reads.
-    public static let clipboardReadAtDefaultAccess = Tunable<Bool>.toggle(
-        "home.clipboardHistory.readAtDefaultAccess", section, "Clipboard history reads at activation by default",
-        help: "Reads the clipboard for the + menu each time cmux becomes active even while macOS's pasteboard privacy for cmux is at its default. Where macOS enforces that privacy, this can show its prompt on switching to cmux.",
-        default: false, code: "HomeTunables.clipboardReadAtDefaultAccess")
-
-    /// A launch with no workspace of the person's own lands on Home (the Chief's workspace) instead
-    /// of making an empty New Tab workspace (`FirstWorkspaceLaunch`; Leo 2026-10-19). Off restores
-    /// the New Tab workspace.
-    public static let launchIntoHome = Tunable<Bool>.toggle(
-        "home.launchIntoHome", section, "First launch opens Home",
-        help: "With no workspace of your own, launch shows Home and its Chief instead of making an empty workspace on its New Tab page.",
-        default: true, code: "HomeTunables.launchIntoHome")
-
-=======
->>>>>>> origin/feat-cmux-next:Packages/macOS/CmuxNext/Sources/CmuxNextHomeModel/HomeTunables.swift
     /// The Chief's running indicator above its typing dots (`HomeTurnProgress`): the folded steps, the
     /// Chief's newest thought and the step running now (default, Leo 2026-10-20), or the one line before.
     public static let turnProgress = Tunable<HomeTurnProgressChoice>.choice(
@@ -115,14 +83,8 @@ public nonisolated struct HomeTunables {
         default: false, code: "HomeTunables.clipboardReadAtDefaultAccess")
 
     public static var all: [TunableDescriptor] {
-<<<<<<< HEAD:Packages/macOS/CmuxNext/Sources/CmuxNextHome/HomeTunables.swift
-        [flightRecorder.descriptor, flightRecorderCaptures.descriptor, firstRunHero.descriptor, launchIntoHome.descriptor,
-         turnProgress.descriptor, richTables.descriptor, voiceInput.descriptor, chatHeader.descriptor,
-         topFadeStyle.descriptor, loneConversationRail.descriptor, avatarMotion.descriptor,
-=======
         [flightRecorder.descriptor, flightRecorderCaptures.descriptor, turnProgress.descriptor, voiceInput.descriptor,
          chatHeader.descriptor, topFadeStyle.descriptor, loneConversationRail.descriptor,
->>>>>>> origin/feat-cmux-next:Packages/macOS/CmuxNext/Sources/CmuxNextHomeModel/HomeTunables.swift
          plusMenuClipboardRows.descriptor, clipboardReadAtDefaultAccess.descriptor]
     }
 }

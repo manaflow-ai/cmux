@@ -5,12 +5,7 @@
   "defaults": {
     "flag.CmuxNextDaemonService/PaneSplitCommand.optimisticSplitEnabled": true,
     "flag.CmuxNextDesign/Motion/MotionTrace.isEnabled": false,
-<<<<<<< HEAD
-    "flag.CmuxNextSettings/HomeClipboardHistorySetting.defaultEnabled": true,
-    "flag.CmuxNextSidebar/Views/SidebarListView+RowHold.rowHoldEnabled": false,
-=======
     "flag.CmuxNextPages/WebDevOverride.isEnabled": true,
->>>>>>> origin/feat-cmux-next
     "ghostty.super+alt+shift+w": "unbind",
     "ghostty.super+alt+w": "unbind",
     "ghostty.super+enter": "unbind",

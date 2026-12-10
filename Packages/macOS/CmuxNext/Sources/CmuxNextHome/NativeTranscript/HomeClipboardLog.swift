@@ -27,19 +27,12 @@ nonisolated struct HomeClipboardEntry: Hashable, Sendable, Identifiable {
 /// - Read once per copy: the same `changeCount` is never read twice (``needsRead(changeCount:)``).
 /// - Never kept: anything a password manager or a clipboard-aware app marks concealed, transient
 ///   or generated (nspasteboard.org's types and the older markers they list), copied files
-<<<<<<< HEAD
-///   (Finder's copies: the menu offers files through the picker), blank text, text over
-///   ``maxTextBytes`` and pictures over ``maxImageBytes``.
-/// - A copy already in the log moves to the front instead of showing twice.
-/// - At most ``capacity`` entries and ``maxTotalBytes`` in all: the oldest go first.
-=======
 ///   (Finder's copies: the menu offers files through the picker), blank text and text over
 ///   ``maxTextBytes``. A picture of any size is kept: attaching it goes through the same intake
 ///   and attachment policy as a paste, so the history adds no lower size limit of its own.
 /// - A copy already in the log moves to the front instead of showing twice.
 /// - At most ``capacity`` entries and ``maxTotalBytes`` in all: the oldest go first, and the
 ///   newest copy always stays (a picture larger than the budget is the only entry).
->>>>>>> origin/feat-cmux-next
 nonisolated struct HomeClipboardLog: Sendable, Equatable {
     /// Newest first.
     private(set) var entries: [HomeClipboardEntry] = []
@@ -50,11 +43,6 @@ nonisolated struct HomeClipboardLog: Sendable, Equatable {
 
     /// About 20 copies.
     static let defaultCapacity = 20
-<<<<<<< HEAD
-    /// A picture's bytes are kept up to 10 MB (a Retina screenshot is 2-8 MB).
-    static let maxImageBytes = 10 * 1024 * 1024
-=======
->>>>>>> origin/feat-cmux-next
     /// Text over 256 KB (a log dump) is not a clipboard row.
     static let maxTextBytes = 256 * 1024
     /// Everything the log holds stays under 40 MB.
@@ -77,22 +65,14 @@ nonisolated struct HomeClipboardLog: Sendable, Equatable {
     /// Whether `changeCount` is a copy this log has not read yet.
     func needsRead(changeCount: Int) -> Bool { changeCount != lastChangeCount }
 
-<<<<<<< HEAD
-    /// What a pasteboard holds that the history keeps, or nil (marked, files, blank, too large).
-=======
     /// What a pasteboard holds that the history keeps, or nil (marked, files, blank, text too large).
->>>>>>> origin/feat-cmux-next
     /// Pictures follow the paste rule (`HomeAttachmentIntake`): a picture beside real text is
     /// that text's own image, so the text is kept.
     @MainActor static func content(of board: any HomePasteboardContents) -> HomeClipboardContent? {
         if board.hasType(skippedTypes) || board.hasType([.fileURL]) { return nil }
         if !HomeAttachmentIntake.hasText(board), let picture = HomeAttachmentIntake.inputs(from: board).first,
            case let .data(data, type) = picture {
-<<<<<<< HEAD
-            return data.count <= maxImageBytes ? .image(data, typeIdentifier: type) : nil
-=======
             return .image(data, typeIdentifier: type)
->>>>>>> origin/feat-cmux-next
         }
         guard let text = board.string(forType: .string),
               !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -125,11 +105,7 @@ nonisolated struct HomeClipboardLog: Sendable, Equatable {
     private mutating func trim() {
         if entries.count > capacity { entries.removeLast(entries.count - capacity) }
         var total = entries.reduce(0) { $0 + $1.content.byteCount }
-<<<<<<< HEAD
-        // The newest entry always stays (each is under the per-item caps, which fit the total).
-=======
         // The newest entry always stays, even over the total (a large picture just copied).
->>>>>>> origin/feat-cmux-next
         while total > maxTotalBytes, entries.count > 1 {
             total -= entries.removeLast().content.byteCount
         }
