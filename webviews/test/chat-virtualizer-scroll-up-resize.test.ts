@@ -6,7 +6,7 @@
 // virtual-core's rule; these pin what each rule does for the A/B the bench reruns.
 import { expect, test } from "bun:test";
 import { Virtualizer } from "@tanstack/virtual-core";
-import { adjustsScrollOnResize, resizeMovesScroll } from "../src/ui/useChatVirtualizer";
+import { adjustsScrollOnResize, readOffsetIn, resizeMovesScroll } from "../src/ui/useChatVirtualizer";
 
 test("the rule compensates rows wholly above the offset, first measure or not", () => {
   const item = { key: "a", start: 100, size: 50 };
@@ -36,7 +36,7 @@ function scrolledUpList(rule: typeof resizeMovesScroll | undefined) {
   });
   if (rule) v.shouldAdjustScrollPositionOnItemSizeChange = rule;
   v._willUpdate();
-  v.getMeasurements();
+  v.getVirtualItemForOffset(0);
   // Row 10 (start 1000, wholly above the 3000 offset) was measured once already, off its estimate.
   v.resizeItem(10, 90);
   const before = writes.at(-1) ?? 3000;
@@ -63,4 +63,41 @@ test("the probe's rule is virtual-core's unless the bench asks for the anchor ru
   } finally {
     delete probe.__cmuxResizeRule;
   }
+});
+
+/// A list whose scroll events only arrive when the test sends them, as a browser sends one a frame after `scrollTop` moved.
+function wheeledList(readIn: boolean) {
+  const el = { scrollTop: 3000, scrollHeight: 100_000, clientHeight: 800 } as unknown as HTMLDivElement;
+  let report: ((offset: number, isScrolling: boolean) => void) | undefined;
+  const v = new Virtualizer<HTMLDivElement, Element>({
+    count: 60,
+    getScrollElement: () => el,
+    estimateSize: () => 100,
+    getItemKey: (index) => `row-${index}`,
+    scrollToFn: (offset, { adjustments = 0 }) => {
+      el.scrollTop = offset + adjustments;
+    },
+    observeElementRect: (_instance, cb) => cb({ width: 600, height: 800 }),
+    observeElementOffset: (_instance, cb) => {
+      report = cb;
+      cb(el.scrollTop, false);
+      return () => {};
+    },
+    initialRect: { width: 600, height: 800 },
+  });
+  v._willUpdate();
+  v.getVirtualItemForOffset(0);
+  // The reader wheels up 72 px: `scrollTop` moves now, its scroll event comes next frame.
+  el.scrollTop -= 72;
+  // In this frame row 10 (wholly above the view) draws for the first time, 228 px taller than its estimate.
+  if (readIn) readOffsetIn(v, (offset) => report!(offset, true));
+  v.resizeItem(10, 328);
+  return el.scrollTop;
+}
+
+test("a row first measured in the frame a wheel step moved is corrected from the moved offset", () => {
+  // Without the read-in the correction starts from the offset before the step (3000 + 228): the step is undone.
+  expect(wheeledList(false)).toBe(3228);
+  // With it, from 2928: the step stays and the rows in view move with the wheel.
+  expect(wheeledList(true)).toBe(2928 + 228);
 });
