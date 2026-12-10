@@ -90,7 +90,7 @@ test("an empty Cloud Models card offers one Connect entry point", async () => {
   expect(card(rendered).textContent).toContain("No connections yet");
   const controls = card(rendered).querySelectorAll("button");
   expect(controls).toHaveLength(1);
-  expect(controls[0]?.textContent).toBe("Connect");
+  expect(controls[0]?.textContent).toBe("Connect providers");
   await pick(rendered, "anthropic");
   expect(panel()?.dataset.modelsDialog).toBe("anthropic");
 });
