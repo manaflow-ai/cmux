@@ -13,8 +13,8 @@ This pins three things:
   wasm32 target (CMUX_GITHUB_REFS_WASM_BUILD=1 makes a missing toolchain a failure instead of a skip).
 - When `rustup target add` fails (Nightly job 149127232336, 2026-12-10: the shared 1.95 toolchain took
   "Cross-device link (os error 18)", then cargo failed E0463), the build installs the channel with the target into a
-  rustup home of its own (scripts/cmux-next/rustup_home.py, which loop.py's slots use too) and builds with that; when
-  that fails as well it fails with rustup's reason and never runs cargo into E0463.
+  private RUSTUP_HOME (CMUX_WASM_RUSTUP_HOME) and builds with that, reusing it next time; when that fails as well it
+  fails with rustup's reason and never runs cargo into E0463.
 - Every job that runs scripts/cmux-next/build-web-bundles.sh from a static sparse list checks out those files, as git
   decides from the list verbatim. There is no allowlist.
 
@@ -36,7 +36,6 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "webviews/scripts/gen-github-refs-wasm.mjs"
 CRATE = "cmux-tui/crates/cmux-github-refs"
 TOOLCHAIN = "cmux-tui/rust-toolchain.toml"
-RUSTUP_HOME_HELPER = "scripts/cmux-next/rustup_home.py"
 RUNS_BUILD = re.compile(r"scripts/cmux-next/build-web-bundles\.sh\b")
 
 
@@ -47,7 +46,7 @@ def tracked(prefix: str) -> list[str]:
 
 
 def needed() -> list[str]:
-    return [TOOLCHAIN, RUSTUP_HOME_HELPER] + tracked(f"{CRATE}/Cargo.toml") + tracked(f"{CRATE}/src")
+    return [TOOLCHAIN] + tracked(f"{CRATE}/Cargo.toml") + tracked(f"{CRATE}/src")
 
 
 def scratch(files: list[str]) -> Path:
@@ -177,6 +176,12 @@ esac
 exit 0
 """
 
+FAKE_RUSTC = r"""#!/bin/sh
+echo "rustc RUSTUP_HOME=${RUSTUP_HOME:-} $*" >> "$FAKE_LOG"
+for t in "${RUSTUP_HOME:-/nonexistent}"/toolchains/*-fake; do [ -d "$t" ] && { echo "$t"; exit 0; }; done
+echo /nonexistent
+"""
+
 FAKE_CARGO = r"""#!/bin/sh
 echo "cargo RUSTUP_HOME=${RUSTUP_HOME:-} $*" >> "$FAKE_LOG"
 ls -d "${RUSTUP_HOME:-/nonexistent}"/toolchains/*/lib/rustlib/wasm32-unknown-unknown/lib >/dev/null 2>&1 || {
@@ -193,13 +198,14 @@ class RustupTargetAddFails(unittest.TestCase):
         self.tree = scratch(needed())
         self.bin = self.tree / "fakebin"
         self.bin.mkdir()
-        for name, body in (("rustup", FAKE_RUSTUP), ("cargo", FAKE_CARGO)):
+        for name, body in (("rustup", FAKE_RUSTUP), ("rustc", FAKE_RUSTC), ("cargo", FAKE_CARGO)):
             (self.bin / name).write_text(body)
             (self.bin / name).chmod(0o755)
         self.log = self.tree / "calls.log"
         self.log.touch()
         self.env = {**os.environ, "PATH": f"{self.bin}:{os.environ.get('PATH', '')}", "FAKE_LOG": str(self.log),
-                    "CARGO_TARGET_DIR": str(self.tree / "target")}
+                    "CARGO_TARGET_DIR": str(self.tree / "target"),
+                    "CMUX_WASM_RUSTUP_HOME": str(self.tree / "rustup-wasm")}
         self.env.pop("RUSTUP_HOME", None)
 
     def tearDown(self):
@@ -211,7 +217,7 @@ class RustupTargetAddFails(unittest.TestCase):
     def test_builds_with_a_rustup_home_of_its_own(self):
         done = run_generator(self.tree, env=self.env)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr + self.log.read_text())
-        own = self.tree / "target" / "rustup"
+        own = self.tree / "rustup-wasm"
         builds = self.calls("cargo")
         self.assertEqual(len(builds), 1, self.log.read_text())
         self.assertIn(f"RUSTUP_HOME={own} ", builds[0], "cargo must build with the home that has the target")

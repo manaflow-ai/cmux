@@ -781,33 +781,39 @@ def slot_rustup_home(p) -> str | None:
     a lease at a fresh PR was a failed full rebuild. Such a host gets a slot-owned rustup home beside the slot caches,
     the cmux-tui channel and the target installed there once; a host whose toolchain has the target, or can add it,
     is left as it is."""
-    rustup_home = _rustup_home_module()
-    channel = rustup_home.channel(p["checkout"] / "cmux-tui/rust-toolchain.toml")
-    if not channel:
+    try:
+        text = (p["checkout"] / "cmux-tui/rust-toolchain.toml").read_text(encoding="utf-8")
+    except OSError:
         return None
+    import re
+    m = re.search(r'(?m)^channel\s*=\s*"([^"]+)"', text)
+    if not m:
+        return None
+    channel = m.group(1)
     name = f"{channel}-aarch64-apple-darwin"
     have = Path(os.environ.get("RUSTUP_HOME") or Path.home() / ".rustup") / "toolchains" / name
     rustlib = have.resolve() / "lib" / "rustlib"
     if (rustlib / WASM_TARGET / "lib").is_dir() or (rustlib.is_dir() and os.access(rustlib, os.W_OK)):
         return None
     home = p["cache"].parent / "rustup"
-    if rustup_home.has_target(home, channel, WASM_TARGET):
+    if (home / "toolchains" / name / "lib" / "rustlib" / WASM_TARGET / "lib").is_dir():
         return str(home)
+    rustup = shutil.which("rustup") or str(Path.home() / ".cargo/bin/rustup")
+    env = dict(os.environ, RUSTUP_HOME=str(home))
     log(f"{name} is read-only here and lacks {WASM_TARGET}: installing it into {home} once")
-    failure = rustup_home.install(home, channel, WASM_TARGET, components=("clippy", "rustfmt"))
-    if failure:
+    try:
+        done = subprocess.run([rustup, "toolchain", "install", channel, "--profile", "minimal", "--component",
+                               "clippy", "--component", "rustfmt", "--target", WASM_TARGET, "--no-self-update"],
+                              env=env, capture_output=True, text=True, timeout=1800)
+        if done.returncode == 0:
+            subprocess.run([rustup, "default", channel], env=env, capture_output=True, timeout=60)
+    except (OSError, subprocess.SubprocessError) as failure:
         log(f"slot rustup home: {failure}")
         return None
+    if done.returncode:
+        log(f"slot rustup home: install failed: {(done.stderr or done.stdout)[-300:]}")
+        return None
     return str(home)
-
-
-def _rustup_home_module():
-    """scripts/cmux-next/rustup_home.py, shared with webviews/scripts/gen-github-refs-wasm.mjs."""
-    import importlib.util
-    spec = importlib.util.spec_from_file_location("cmux_rustup_home", Path(__file__).resolve().parent / "rustup_home.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def build_env(p, state) -> dict:
@@ -1759,7 +1765,13 @@ def remote_apply(args) -> int:
             rows = changed_files(p, state["built_sha"], sha)
             rung = "rebuild" if args.rebuild or out.get("clean_files") else classify(rows)
             if rung == "swift-live" and state.get("build") != "live":
-                rung = "rebuild"  # a Debug slot has no live code build to patch
+                # A Debug slot has no live code build to patch, so it switches to one, once, and keeps it: this push
+                # builds the live code app, and the next Swift-only push patches it in seconds. Before, a Debug slot
+                # (every slot: setup's --build defaults to debug) took a full rebuild for every Swift edit, and no
+                # slot push had ever patched Swift (2026-12-10).
+                state["build"] = "live"
+                out["switched"] = "live"
+                rung = "rebuild"
             # Rust edits since the build ride with Swift ones only by a rebuild.
             out["rung"] = rung
             out["files"] = len(rows)

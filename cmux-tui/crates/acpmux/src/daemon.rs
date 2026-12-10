@@ -131,6 +131,10 @@ pub use person_key::start_keyed;
 pub(crate) mod provision;
 pub(crate) mod runtime_stall;
 #[cfg(unix)]
+mod socket_probe;
+#[cfg(all(test, unix, acpmux_tests_rest))]
+mod socket_probe_tests;
+#[cfg(unix)]
 mod socket_rebind;
 mod stop_causes;
 mod stop_watchdog;
@@ -1089,6 +1093,10 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     #[cfg(unix)]
     let unix =
         tokio::spawn(socket_rebind::serve(hub.clone(), unix_listener, rebound_rx, v2.clone()));
+    // A socket that drops slow senders is bound again (`daemon/socket_probe.rs`).
+    #[cfg(unix)]
+    let _socket_probe =
+        AbortOnDrop(tokio::spawn(socket_probe::watch(socket_path())).abort_handle());
     // The connections the previous daemon had accepted and handed over (`server/conn_handover.rs`):
     // served as the ones accepted above.
     #[cfg(unix)]
