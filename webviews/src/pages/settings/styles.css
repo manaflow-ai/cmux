@@ -4837,7 +4837,7 @@ button.menu-disclosure {
   min-height: var(--ds-control-row);
   overflow: hidden;
   border: 1px solid var(--ds-color-separator);
-  border-radius: var(--ds-radius-md);
+  border-radius: var(--ds-radius-md); /* concentric-allow: decorative color swatches only */
 }
 
 .library-preview-swatch {
