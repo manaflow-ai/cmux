@@ -99,6 +99,8 @@ export type BringBackOpts = {
   force?: boolean;
   /** Stop a running turn instead of refusing. */
   interrupt?: boolean;
+  /** The chat as Cloud answered it just now (the policy call the move makes first): no second read. */
+  chat?: MoveChat;
 };
 
 export type BringBackResult = {
@@ -230,7 +232,7 @@ export function checkpoint(client: CloudClient, s: LocalSession, o: Omit<MoveToC
  */
 export async function bringBack(client: CloudClient, id: string, o: BringBackOpts = {}): Promise<BringBackResult> {
   const step = o.step ?? direct;
-  const { chat } = await step("register", () => getChat(client, id));
+  const chat = o.chat ?? (await step("register", () => getChat(client, id))).chat;
   const cwd = o.cwd ?? chat.localCwd;
   if (!cwd) throw new MoveError("not_a_repo", "Cloud does not know this chat's folder on this computer; pass cwd");
   const home = o.home ?? homedir();

@@ -792,10 +792,6 @@
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "cmux-next-ios-try-ahead.yml#build-ahead": {
-      "class": "apple-ios",
-      "picker_followup": "Kept in the maintainers' notes."
-    },
     "cmux-next-ios-verify-auto.yml#verify-fleet": {
       "class": "apple-ios",
       "picker_followup": "Kept in the maintainers' notes."
