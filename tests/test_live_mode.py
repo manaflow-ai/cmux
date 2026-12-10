@@ -184,7 +184,7 @@ class LiveModeTests(unittest.TestCase):
         self.assertEqual(live_mode.line(result), "Swift live mode: off, cmux DEV t runs its normal build")
 
     def test_only_an_existing_app_file_patches_in_the_rest_waits_for_the_stop_build(self):
-        app, other = f"{live_mode.SOURCES}/CmuxNextApp/Home/A.swift", f"{live_mode.SOURCES}/CmuxNextDesign/B.swift"
+        app, other = f"{live_mode.SOURCES}/CmuxNextApp/Home/A.swift", f"{live_mode.SOURCES}/OtherKit/B.swift"  # not a CmuxNext module
         new = f"{live_mode.SOURCES}/CmuxNextApp/New.swift"
         built = {app: (1, "a"), other: (1, "b"), f"{live_mode.SOURCES}/CmuxNextApp/Same.swift": (1, "s")}
         now_sources = {app: (2, "a2"), other: (2, "b2"), new: (2, "n"), f"{live_mode.SOURCES}/CmuxNextApp/Same.swift": (9, "s")}
@@ -299,7 +299,7 @@ class LiveModeTests(unittest.TestCase):
                 live_mode.write_state(root, {**live_mode.read_state(root), "mode": "off"})
                 return None, set()
 
-        def apply_edits(tree_, entry_, files):
+        def apply_edits(tree_, entry_, files, folder=None):
             patched.append(files)
             return {"files": files, "exit": 0, "seconds": 0.1,
                     "output": "patch.py: /live/patch-1-2.dylib lookup_s=0.001 compile_s=0.90 link_s=0.20 "
@@ -687,6 +687,51 @@ class LiveModeTests(unittest.TestCase):
         same = live_mode.line({"mode": "live", "tag": "t", "commit": "2222222222222222", "since": "now",
                                "built_commit": "2222222222222222"})
         self.assertIn("live code build of 222222222222 since now", same)
+
+    def test_a_reload_of_a_running_live_dev_build_patches_instead_of_building(self):
+        # scripts/reload.sh asks reload-patch first: exit 0 is the reload, 3 builds.
+        tree, source = self.app_tree()
+        root = live_mode.cache_root("t")
+        dev = root / "dev"
+        (dev / "build").mkdir(parents=True)
+        (dev / "build/xcodebuild.log").write_text("")
+        out = dev / "sources.next.json"
+        live_mode.snapshot(live_mode.argparse.Namespace(tree=tree, out=str(out)))
+        out.rename(dev / "sources.json")
+        (dev / "inputs.next.json").rename(dev / "inputs.json")
+        args = live_mode.argparse.Namespace(tag="t", tree=tree)
+        self.assertEqual(live_mode.reload_patch(args), 3)  # live mode never adopted this tag
+        live_mode.write_state(root, {"mode": "live", "kind": "dev", "tag": "t", "app": "/a.app", "binary": "1:1",
+                                     "tree": str(tree), "entry": str(dev), "folder": str(dev / "live-code")})
+        applied, result = [], {"exit": 0}
+        stubs = {"identify": lambda path: {"app_bundle_path": "/a.app"}, "binary_id": lambda app: "1:1",
+                 "apply_edits": lambda tree_, entry, files, folder=None: applied.append(files) or {**result, "files": files,
+                                                                                                    "output": "refused"}}
+        saved = {name: getattr(live_mode, name) for name in stubs}
+        for name, stub in stubs.items():
+            setattr(live_mode, name, stub)
+        try:
+            self.assertEqual(live_mode.reload_patch(args), 3)  # nothing changed: the reload builds as asked
+            source.write_text("two")
+            self.assertEqual(live_mode.reload_patch(args), 0)
+            self.assertEqual(applied, [[str(source.relative_to(tree))]])
+            result["exit"] = 1  # a refused patch (a layout change): build
+            self.assertEqual(live_mode.reload_patch(args), 3)
+            result["exit"] = 0
+            new = tree / live_mode.SOURCES / "CmuxNextApp/New.swift"
+            new.write_text("new")  # a new file waits for a build
+            self.assertEqual(live_mode.reload_patch(args), 3)
+            new.unlink()
+            shared = tree / "Packages/Shared/Kit/Sources/Kit/K.swift"
+            shared.write_text("dirty")  # another input of the build changed
+            self.assertEqual(live_mode.reload_patch(args), 3)
+            shared.write_text("k")
+            self.assertEqual(live_mode.reload_patch(args), 0)
+            live_mode.binary_id = lambda app: "2:2"  # a different app runs under the tag
+            self.assertEqual(live_mode.reload_patch(args), 3)
+        finally:
+            for name, original in saved.items():
+                setattr(live_mode, name, original)
 
     def test_status_with_no_app_running(self):
         args = live_mode.argparse.Namespace(socket=os.path.join(self.dir, "none.sock"), tag="t", tree=ROOT)
