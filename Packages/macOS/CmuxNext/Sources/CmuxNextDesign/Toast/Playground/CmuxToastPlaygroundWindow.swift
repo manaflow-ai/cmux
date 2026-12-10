@@ -17,6 +17,7 @@ public final class CmuxToastPlaygroundWindow {
     private let cards: [CmuxToastPlaygroundCard]
     private let openKeycaps: (@MainActor () -> Void)?
     private let openTooltips: (@MainActor () -> Void)?
+    private let openToolMarks: (@MainActor () -> Void)?
     private var window: NSWindow?
 
     /// - Parameters:
@@ -26,13 +27,16 @@ public final class CmuxToastPlaygroundWindow {
     ///   - openKeycaps: Opens the Keycap Playground (``CmuxKeycapPlaygroundWindow``) from a button at the top; nil
     ///     shows no button.
     ///   - openTooltips: Opens the Tooltip Gallery (``TooltipGalleryWindow``) from a button beside it; nil shows none.
+    ///   - openToolMarks: Opens the Tool Icon Gallery (``ToolMarkGalleryWindow``) from a button beside it; nil shows none.
     public init(center: CmuxToastCenter, window: @escaping @MainActor () -> NSWindow?, cards: [CmuxToastPlaygroundCard] = [],
-                openKeycaps: (@MainActor () -> Void)? = nil, openTooltips: (@MainActor () -> Void)? = nil) {
+                openKeycaps: (@MainActor () -> Void)? = nil, openTooltips: (@MainActor () -> Void)? = nil,
+                openToolMarks: (@MainActor () -> Void)? = nil) {
         self.center = center
         target = window
         self.cards = cards
         self.openKeycaps = openKeycaps
         self.openTooltips = openTooltips
+        self.openToolMarks = openToolMarks
     }
 
     /// The playground's window, once opened (tests, captures).
@@ -46,7 +50,7 @@ public final class CmuxToastPlaygroundWindow {
         let center = center, target = target
         let view = CmuxToastPlaygroundView(center: center, themes: themes,
                                            focus: CmuxToastTunables.playgroundFocus.value(in: center.tunables), cards: cards,
-                                           openKeycaps: openKeycaps, openTooltips: openTooltips) { [weak window] style in
+                                           openKeycaps: openKeycaps, openTooltips: openTooltips, openToolMarks: openToolMarks) { [weak window] style in
             guard let shownIn = target() ?? window else { return }
             for var toast in CmuxToastPlaygroundSamples.fired {
                 toast.style = style

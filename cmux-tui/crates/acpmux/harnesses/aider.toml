@@ -3,7 +3,7 @@
 schema = 1
 id = "aider"
 name = "Aider"
-icon = "terminal"
+icon = "aider"
 protocol = "terminal"
 command = "aider"
 

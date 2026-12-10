@@ -70,9 +70,11 @@
 .nt-row.is-selected .nt-row-action,.nt-row:hover .nt-row-action,.nt-row-host:hover .nt-row-action,.nt-row-host:has([data-popup-open]) .nt-row-action{opacity:1}
 .nt-row-shortcut{margin-left:auto}
 .nt-command-symbol{width:100%;height:100%;background:currentColor;mask-size:contain;mask-position:center;mask-repeat:no-repeat}
-/* Filled logos (harness marks and favicons) need less room than outline icons for matching ink height: 12 of the
-   outline icons' 14, at every density (Lucas 2026-11-18: Google's favicon read bigger than Claude's mark). */
-.nt-row-glyph > :is(.agent-mark,.nt-row-favicon){width:calc(var(--nt-glyph-ink) * 12 / 14);height:calc(var(--nt-glyph-ink) * 12 / 14)}
+/* Favicons need less room than outline icons for matching ink height: 12 of the outline icons' 14, at every density
+   (Lucas 2026-11-18: Google's favicon read bigger than Claude's mark). A harness mark takes the whole ink box: the
+   brand catalog pads every mark to one optical size (design/agent-icons/manifest.json `optics`). */
+.nt-row-glyph > .nt-row-favicon{width:calc(var(--nt-glyph-ink) * 12 / 14);height:calc(var(--nt-glyph-ink) * 12 / 14)}
+.nt-row-glyph > .agent-mark{width:var(--nt-glyph-ink);height:var(--nt-glyph-ink)}
 .nt-chats{margin-top:var(--ds-space-5)}
 .nt-chats-head{display:flex;align-items:center;gap:var(--ds-space-3);height:28px;font-size:var(--text-body);letter-spacing:var(--text-body--letter-spacing)}
 .nt-chats-tab{color:var(--acpmux-composer-dim)}
@@ -1783,10 +1785,11 @@ html:root .nt-screen .nt-composer .nt-input .acpmux-picker.nt-split-plus > .acpm
    older column rule left it a -1 px end margin, so the mode's gap read 4 px against the folder's and This Mac's 5;
    cmux#68791). */
 html:root .nt-screen .nt-composer .nt-foot .acpmux-access-trigger > :first-child { margin-inline: 0; }
-/* The agent mark: its ray tips are thinner than a pixel, so it draws at 16.6 px to read 13.5. */
+/* The agent mark: its ray tips are thinner than a pixel, so its ink reads 13.5 px: 17 px of slot, as the catalog pads
+   each mark's ink to about 0.79 of its slot (AgentBrandCatalog.opticalFill). */
 html:root .nt-screen .nt-composer .nt-foot .acpmux-model .acpmux-picker-button > :is(.agent-mark, :has(> .agent-mark)):first-child,
 html:root .nt-screen .nt-composer .nt-foot .acpmux-model .acpmux-picker-button > :first-child > .agent-mark {
-  --uc-glyph: 16.6px;
+  --uc-glyph: 17px;
   width: var(--uc-glyph);
   height: var(--uc-glyph);
   margin: 0;

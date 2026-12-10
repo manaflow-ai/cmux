@@ -17,6 +17,12 @@ artwork lives and which paths make the mark:
 A brand whose mark is unreadable at 16 pt also has `"small": {"import": {...}, "source": {...}}`,
 written to svg/<brand>.small.svg: the owner's simpler artwork for small sizes.
 
+A brand whose official color art fills the mark with blurred shapes (Antigravity's arch) has
+`"color": {"glows": {"fetch": ..., "precision": 2}}`, written to glows/<brand>.svg: every
+`<g filter>` shape of the owner's full-color file (ellipses become paths, transforms folded in),
+its fill and its feGaussianBlur deviation and region, unchanged. The brand style lays them over
+the mark, clipped to it, as the owner's file masks them.
+
 Each `paths` entry concatenates the listed source paths into one path; without `paths` every
 source path is kept. svgo (pinned, run with bunx) minimizes the result. Nothing is redrawn.
 
@@ -147,6 +153,92 @@ def build(brand, recipe, cache):
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{view_box}" fill="currentColor">{inner}</svg>'
 
 
+GLOW_SVG_NS = "{http://www.w3.org/2000/svg}"
+KAPPA = 0.5522847498
+
+
+def affine(transform):
+    """The 2x3 matrix of an SVG transform list (matrix, translate, rotate, scale)."""
+    import math
+    m = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+
+    def mul(a, b):
+        return [a[0] * b[0] + a[2] * b[1], a[1] * b[0] + a[3] * b[1], a[0] * b[2] + a[2] * b[3],
+                a[1] * b[2] + a[3] * b[3], a[0] * b[4] + a[2] * b[5] + a[4], a[1] * b[4] + a[3] * b[5] + a[5]]
+
+    for name, args in re.findall(r"(\w+)\s*\(([^)]*)\)", transform or ""):
+        v = [float(x) for x in re.split(r"[\s,]+", args.strip()) if x]
+        if name == "matrix":
+            step = v
+        elif name == "translate":
+            step = [1, 0, 0, 1, v[0], v[1] if len(v) > 1 else 0]
+        elif name == "scale":
+            step = [v[0], 0, 0, v[1] if len(v) > 1 else v[0], 0, 0]
+        elif name == "rotate":
+            a = math.radians(v[0])
+            cx, cy = (v[1], v[2]) if len(v) == 3 else (0, 0)
+            step = mul(mul([1, 0, 0, 1, cx, cy], [math.cos(a), math.sin(a), -math.sin(a), math.cos(a), 0, 0]),
+                       [1, 0, 0, 1, -cx, -cy])
+        else:
+            raise ValueError(f"transform {name}")
+        m = mul(m, step)
+    return m
+
+
+def glow_shape(element, precision):
+    """An ellipse or path as absolute M/C/L/Z data with its transform folded in."""
+    tag = element.tag.replace(GLOW_SVG_NS, "")
+    if tag == "ellipse":
+        cx, cy, rx, ry = (float(element.get(k)) for k in ("cx", "cy", "rx", "ry"))
+        kx, ky = rx * KAPPA, ry * KAPPA
+        segments = [("M", [(cx + rx, cy)]),
+                    ("C", [(cx + rx, cy + ky), (cx + kx, cy + ry), (cx, cy + ry)]),
+                    ("C", [(cx - kx, cy + ry), (cx - rx, cy + ky), (cx - rx, cy)]),
+                    ("C", [(cx - rx, cy - ky), (cx - kx, cy - ry), (cx, cy - ry)]),
+                    ("C", [(cx + kx, cy - ry), (cx + rx, cy - ky), (cx + rx, cy)]), ("Z", [])]
+    elif tag == "path":
+        segments = [(seg[0], list(seg[1:])) for seg in load_path_tools()(element.get("d"))]
+    else:
+        raise ValueError(f"glow shape {tag}")
+    m = affine(element.get("transform"))
+
+    def point(x, y):
+        return f"{round(m[0] * x + m[2] * y + m[4], precision):g} {round(m[1] * x + m[3] * y + m[5], precision):g}"
+
+    return "".join(op + " ".join(point(x, y) for x, y in pts) for op, pts in segments)
+
+
+def build_glows(recipe, view_box, cache):
+    """glows/<brand>.svg from the owner's full-color file: each <g filter> shape, its fill and blur."""
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(fetch(recipe["fetch"], cache))
+    precision = recipe.get("precision", 2)
+    filters = {f.get("id"): f for f in root.iter(GLOW_SVG_NS + "filter")}
+    if any(g.get("transform") for g in root.iter(GLOW_SVG_NS + "g")):
+        raise ValueError("a <g transform> in the color file: fold group transforms in before importing")
+    defs, body = [], []
+    for group in root.iter(GLOW_SVG_NS + "g"):
+        ref = re.fullmatch(r"url\(#(.+)\)", group.get("filter") or "")
+        if not ref:
+            continue
+        source = filters[ref.group(1)]
+        blur = source.find(GLOW_SVG_NS + "feGaussianBlur")
+        shapes = list(group)
+        # Only the shape's own transform is folded in: refuse a layout this importer would misplace.
+        if len(shapes) != 1 or group.get("transform") or len(source) != 1:
+            raise ValueError(f"<g filter={group.get('filter')}>: expected one shape, no group transform, one feGaussianBlur")
+        (shape,) = shapes
+        fid = f"g{len(defs)}"
+        region = " ".join(f'{k}="{round(float(source.get(k)), precision):g}"' for k in ("x", "y", "width", "height"))
+        defs.append(f'<filter id="{fid}" {region} filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">'
+                    f'<feGaussianBlur stdDeviation="{round(float(blur.get("stdDeviation")), precision):g}"/></filter>')
+        body.append(f'<path d="{glow_shape(shape, precision)}" fill="{shape.get("fill").upper()}" filter="url(#{fid})"/>')
+    if not body:
+        raise ValueError("no <g filter> shapes in the color file")
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{view_box}"><defs>{"".join(defs)}</defs>'
+            f'{"".join(body)}</svg>\n')
+
+
 def load_path_tools():
     spec = importlib.util.spec_from_file_location("build_pack", REPO / "scripts/icons/build_pack.py")
     module = importlib.util.module_from_spec(spec)
@@ -228,9 +320,22 @@ def main():
         for brand in manifest["brands"]:
             if args.brand and brand["id"] not in args.brand:
                 continue
+            if "own" in brand["import"]:
+                continue  # cmux's own art: svg/<id>.svg is the source
             jobs = [(brand["id"], brand["import"], f"{brand['id']}.svg")]
             if "small" in brand:
                 jobs.append((brand["id"] + " small", brand["small"]["import"], f"{brand['id']}.small.svg"))
+            glows = brand.get("color", {}).get("glows")
+            if glows:
+                svg = build_glows(glows, brand["import"]["viewBox"], cache)
+                path = SOURCE / "glows" / f"{brand['id']}.svg"
+                if args.check:
+                    if not path.exists() or path.read_text() != svg:
+                        differs.append(brand["id"] + " glows")
+                else:
+                    path.parent.mkdir(exist_ok=True)
+                    path.write_text(svg)
+                print(f"{brand['id'] + ' glows':18} {len(svg.encode()):6d} B")
             for label, recipe, filename in jobs:
                 svg = minimize(build(label, recipe, cache), recipe.get("precision", 2), workdir)
                 path = SOURCE / "svg" / filename

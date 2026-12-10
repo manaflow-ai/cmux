@@ -20,7 +20,7 @@ public enum AgentAvatarMark {
     /// The mark a harness draws in a circle `side` points across, or nil when it has none.
     /// A profile id draws its family's mark (`claude-sr2` → Claude), as `AgentSenderIcon`.
     public static func spec(harness: String, side: CGFloat) -> AgentBrandSpec? {
-        AgentBrandCatalog.spec(forAgent: AgentSenderIcon.family(harness), pointSize: Double(side * markShare))
+        AgentBrandCatalog.spec(forAgent: AgentSenderIcon.family(harness), pointSize: Double(side * markShare / CGFloat(AgentBrandCatalog.opticalFill)))
     }
 
     /// The SF Symbol of a harness with no mark.
@@ -83,7 +83,8 @@ public enum AgentAvatarMark {
         let format = UIGraphicsImageRendererFormat.preferred()
         format.scale = scale > 0 ? scale : 3
         format.opaque = false
-        let markSide = (side * markShare).rounded()
+        // The slot, so the ink keeps `markShare` of the disc: the catalog pads each mark (opticalFill).
+        let markSide = (side * markShare / CGFloat(AgentBrandCatalog.opticalFill)).rounded()
         let rect = CGRect(x: 0, y: 0, width: markSide, height: markSide)
         func image(dark: Bool) -> UIImage {
             UIGraphicsImageRenderer(size: rect.size, format: format).image { context in
@@ -115,7 +116,7 @@ public struct AgentAvatar: View {
         Group {
             if let spec = AgentAvatarMark.spec(harness: harness, side: side) {
                 let tint = AgentAvatarMark.fill(spec, dark: colorScheme == .dark)
-                AgentBrandMark(agent: AgentSenderIcon.family(harness), size: (side * AgentAvatarMark.markShare).rounded(), style: .brand)
+                AgentBrandMark(agent: AgentSenderIcon.family(harness), size: (side * AgentAvatarMark.markShare / CGFloat(AgentBrandCatalog.opticalFill)).rounded(), style: .brand)
                     .frame(width: side, height: side)
                     .background(Color(red: Double((tint.rgb >> 16) & 0xFF) / 255, green: Double((tint.rgb >> 8) & 0xFF) / 255,
                                       blue: Double(tint.rgb & 0xFF) / 255).opacity(tint.opacity), in: .circle)

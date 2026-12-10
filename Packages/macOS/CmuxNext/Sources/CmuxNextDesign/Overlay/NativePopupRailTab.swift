@@ -97,7 +97,8 @@ final class NativePopupRailTab: NSView {
         let image = NSImage(size: NSSize(width: Self.markSize, height: Self.markSize), flipped: false) { rect in
             guard let context = NSGraphicsContext.current?.cgContext else { return false }
             let dark = NSAppearance.currentDrawing().bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            AgentBrandRenderer.draw(spec, in: context, rect: rect.insetBy(dx: 1, dy: 1), style: .brand, dark: dark,
+            // The whole square: the catalog pads each mark to one optical size.
+            AgentBrandRenderer.draw(spec, in: context, rect: rect, style: .brand, dark: dark,
                                     monoColor: CGColor(gray: 0, alpha: 1), flipped: false)
             return true
         }

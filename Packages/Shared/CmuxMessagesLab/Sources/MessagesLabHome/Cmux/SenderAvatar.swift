@@ -58,7 +58,7 @@ enum SenderAvatar: Hashable {
             ctx.setStrokeColor(UIColor(white: 0, alpha: 0.08).cgColor)
             ctx.setLineWidth(1)
             ctx.strokeEllipse(in: rect.insetBy(dx: 0.5, dy: 0.5))
-            let side = rect.width * 0.62
+            let side = rect.width * 0.62 / CGFloat(AgentBrandCatalog.opticalFill) // the ink at 0.62; the catalog pads marks
             AgentBrandRenderer.draw(spec, in: ctx, rect: CGRect(x: rect.midX - side / 2, y: rect.midY - side / 2, width: side, height: side),
                                     style: .brand, dark: false, monoColor: UIColor.black.cgColor, flipped: true)
             return

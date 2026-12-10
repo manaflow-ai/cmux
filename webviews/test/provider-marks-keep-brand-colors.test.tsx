@@ -8,7 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AGENT_BRANDS, type AgentBrandSpec, type BrandTone } from "../src/agent-session/shared/agentBrand";
+import { AGENT_BRANDS, agentBrand, type AgentBrandSpec, type BrandTone } from "../src/agent-session/shared/agentBrand";
 import { AgentMark } from "../src/agent-session/shared/AgentMark";
 import { AGENT_BRAND_SMALL_POINT_SIZE } from "../src/agent-session/shared/agentBrands.generated";
 
@@ -20,6 +20,9 @@ const SURFACES = { dark: true, light: false } as const;
 
 describe("every provider mark, light and dark", () => {
   for (const [id, spec] of Object.entries(AGENT_BRANDS) as [string, AgentBrandSpec][]) {
+    // cmux's own tool marks (Computer Use, Browser Use) are no agent's: the agent lookup never draws
+    // them, and the composer draws them as images (toolMentions.ts).
+    if (agentBrand(id) !== id) continue;
     for (const [surface, dark] of Object.entries(SURFACES)) {
       test(`${id} on ${surface} keeps its brand colours`, () => {
         const html = renderToStaticMarkup(<AgentMark agent={id} size={16} onDark={dark} />);
@@ -37,11 +40,12 @@ describe("every provider mark, light and dark", () => {
     }
   }
 
-  test("Antigravity draws the Gemini sparkle in colour, not white", () => {
+  // Leo 2026-12-08: "i had a pr to make the gemini icon into the antigravity icon".
+  test("Antigravity draws its own mark in colour, not white", () => {
     for (const dark of [true, false]) {
       const html = renderToStaticMarkup(<AgentMark agent="antigravity" size={16} onDark={dark} />);
-      expect(html).toContain('data-agent="gemini"');
-      expect(paints(html)).toEqual(expect.arrayContaining(["#3186FF", "#08B962", "#F94543", "#FABC12"]));
+      expect(html).toContain('data-agent="antigravity"');
+      expect(paints(html)).toEqual(expect.arrayContaining(["#3186FF", "#FFE432", "#FC413D", "#00B95C"]));
       expect(paints(html)).not.toContain(dark ? "#fff" : "#000");
     }
   });
