@@ -92,7 +92,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::agent_session_home_pull::{AgentHomePuller, HomePull, then_spawn};
-use super::agent_session_link::{AcpmuxLink, LinkError, Patience};
+use super::agent_session_link::{AcpmuxLink, AcpmuxSocket, LinkError, Patience};
 use super::{MessageWriter, Refusal, SurfaceId, ok, refuse};
 use crate::mux::Mux;
 use crate::state::conversation_tabs_store::{ConversationTabRecord, validate_harness};
@@ -167,6 +167,11 @@ pub(in crate::server) mod app_tab;
 #[cfg(test)]
 pub(crate) use app_tab::surface_agent_start;
 use app_tab::{app_host_valid, start_app_tab};
+
+#[path = "agent_session_start_connect.rs"]
+mod acpmux_connect;
+pub(in crate::server) use acpmux_connect::{access_changed, connect, restart_with};
+use acpmux_connect::{connect_noting, gone_under, reconnect};
 
 #[path = "agent_session_start_hosted_mcp.rs"]
 mod hosted_mcp;
@@ -777,7 +782,7 @@ pub(super) fn start(
     mux: &Arc<Mux>,
     client: u64,
     id: Option<Value>,
-    socket: PathBuf,
+    socket: AcpmuxSocket,
     mut params: StartParams,
     writer: &MessageWriter,
 ) -> bool {
@@ -863,7 +868,7 @@ pub(super) fn start(
         .spawn(move || {
             let began = Instant::now();
             let mut timings = StartTimings::default();
-            let gated = keyed_gate(&socket, &params);
+            let gated = keyed_gate(socket.path(), &params);
             timings.keyed_gate = Some(ms_since(began));
             let result = match gated {
                 Ok(()) => run(&worker_mux, client, socket, params, phone, &mut timings),
@@ -1008,7 +1013,7 @@ pub(super) fn startable(mux: &Mux, surface: SurfaceId) -> Result<(), Refusal> {
 fn run(
     mux: &Arc<Mux>,
     client: u64,
-    socket: PathBuf,
+    socket: AcpmuxSocket,
     params: StartParams,
     phone: bool,
     timings: &mut StartTimings,
@@ -1058,7 +1063,7 @@ fn run(
 /// and a second start here would race it. The read changes nothing, so asking twice is safe; what
 /// the start changes comes after it, on the link this returns.
 fn ready_catalog(
-    socket: &std::path::Path,
+    socket: &AcpmuxSocket,
     mut link: Arc<AcpmuxLink>,
     cwd: &str,
     harness: Option<&str>,
@@ -1079,7 +1084,7 @@ fn ready_catalog(
 /// spare's claude start, cmux run 46175571694, refused 16.7 s in). Asking twice changes
 /// nothing; an acpmux that stays down past [`RECONNECT_WAIT`] is gone.
 fn ask_again(
-    socket: &std::path::Path,
+    socket: &AcpmuxSocket,
     link: &mut Arc<AcpmuxLink>,
     until: Instant,
     method: &str,
@@ -1088,44 +1093,16 @@ fn ask_again(
     loop {
         match ask(link, until, method, params.clone()) {
             Ok(answer) => return Ok(answer),
-            Err(error) if gone_under(&error) && Instant::now() < until => link.close(),
+            // A phone's lane whose Full access changed under it ran nothing: asked on a new one.
+            Err(e) if (gone_under(&e) || access_changed(&e)) && Instant::now() < until => {
+                link.close();
+            }
             Err(error) => {
                 link.close();
                 return Err(Refusal::of(error));
             }
         }
         *link = reconnect(socket, until).ok_or(Refusal::Unavailable)?;
-    }
-}
-
-/// acpmux went away under a call (restarting): it closed the link, or its stop answered the
-/// call it cut with the typed `daemon.restarting` (retryable) refusal before it hung up (acpmux
-/// `shutdown_drain.rs`). The staging Cloud chat proof (cmux run 46167191461, 2026-11-28) got
-/// the typed answer to its `session/new` and refused, where a close was already sent again.
-fn gone_under(error: &LinkError) -> bool {
-    match error {
-        LinkError::Closed => true,
-        LinkError::Rpc(_, data) => {
-            data.get("errorKind").and_then(Value::as_str) == Some("daemon.restarting")
-                && data.get("retryable").and_then(Value::as_bool) == Some(true)
-        }
-        _ => false,
-    }
-}
-
-/// A new link to an acpmux that closed this start's (restarting): a restart brings its acpmux up
-/// in seconds; one that stays down past [`RECONNECT_WAIT`] (or the start's `until`) is gone.
-/// It never runs the starter again: the restart brings its own acpmux, and a second start here
-/// would race it.
-fn reconnect(socket: &std::path::Path, until: Instant) -> Option<Arc<AcpmuxLink>> {
-    let back_by = until.min(Instant::now() + RECONNECT_WAIT);
-    loop {
-        std::thread::sleep(RECONNECT_PAUSE);
-        match AcpmuxLink::connect(socket, |_| {}) {
-            Ok(link) => return Some(link),
-            Err(_) if Instant::now() < back_by => {}
-            Err(_) => return None,
-        }
     }
 }
 
@@ -1156,16 +1133,16 @@ const CREATE_KEY: &str = "createKey";
 /// own resend). Without a key (an acpmux that keeps none, or a restart into one) a close stays
 /// the start's refusal: sending again could make a second agent.
 fn create_session(
-    socket: &std::path::Path,
+    socket: &AcpmuxSocket,
     link: &mut Arc<AcpmuxLink>,
     mut new: Value,
     until: Instant,
 ) -> Result<Value, LinkError> {
-    let key = keeps_create_keys(socket).then(|| uuid::Uuid::new_v4().to_string());
+    let key = keeps_create_keys(socket.path()).then(|| uuid::Uuid::new_v4().to_string());
     if let (Some(key), Some(meta)) = (&key, new.pointer_mut("/_meta/acpmux")) {
         meta.insert(CREATE_KEY, json!(key));
     }
-    let mut resends = 0;
+    let (mut resends, mut reopened) = (0, false);
     loop {
         // acpmux goes on spawning the agent after a start stops waiting: a session it makes
         // later is bound to no tab, so it ends as soon as its answer comes.
@@ -1192,58 +1169,21 @@ fn create_session(
                 link.close();
                 *link = reconnect(socket, until).ok_or(LinkError::Closed)?;
                 // The acpmux it came back as keeps keys too, or the resend could make a second.
-                if !keeps_create_keys(socket) {
+                if !keeps_create_keys(socket.path()) {
                     return Err(LinkError::Closed);
                 }
                 resends += 1;
             }
+            // The phone's Full access changed under the start (on or off): acpmux made nothing,
+            // so once more on a lane served by the setting as it is now.
+            Err(error) if access_changed(&error) && !reopened => {
+                link.close();
+                *link = reconnect(socket, until).ok_or(LinkError::Closed)?;
+                reopened = true;
+            }
             other => return other,
         }
     }
-}
-
-/// A link to acpmux, starting it once when nothing listens (also an
-/// `agent-update-apply`, `agent_update.rs`).
-pub(in crate::server) fn connect(
-    mux: &Mux,
-    socket: &std::path::Path,
-) -> Result<Arc<AcpmuxLink>, Refusal> {
-    connect_noting(mux, socket).map(|(link, _)| link)
-}
-
-/// [`connect`], and whether this call ran the starter (nothing listened).
-fn connect_noting(mux: &Mux, socket: &std::path::Path) -> Result<(Arc<AcpmuxLink>, bool), Refusal> {
-    let open = || AcpmuxLink::connect(socket, |_| {});
-    if let Ok(link) = open() {
-        return Ok((link, false));
-    }
-    let starts = &mux.control_clients().agent_sessions.starts;
-    let starter = starts.starter().ok_or(Refusal::AcpmuxUnavailable)?;
-    let _one_start = starts.start_lock.lock().unwrap_or_else(|e| e.into_inner());
-    // Another start may have brought acpmux up while this one waited.
-    if let Ok(link) = open() {
-        return Ok((link, false));
-    }
-    starter().map_err(|_| Refusal::AcpmuxUnavailable)?;
-    open().map(|link| (link, true)).map_err(|_| Refusal::AcpmuxUnavailable)
-}
-
-/// Runs `restart` (an acpmux handoff, `agent_update.rs`: the running acpmux
-/// stopped, this binary's started) under the start lock, so no start here
-/// runs while acpmux is down; then a link to the acpmux that answers. A failed
-/// restart still connects once (another process may have started acpmux),
-/// and is logged.
-pub(in crate::server) fn restart_with(
-    mux: &Mux,
-    socket: &std::path::Path,
-    restart: impl FnOnce() -> Result<(), String>,
-) -> Option<Arc<AcpmuxLink>> {
-    let starts = &mux.control_clients().agent_sessions.starts;
-    let _one_start = starts.start_lock.lock().unwrap_or_else(|e| e.into_inner());
-    if let Err(error) = restart() {
-        eprintln!("cmux-tui: acpmux handoff for an agent update failed: {error}");
-    }
-    AcpmuxLink::connect(socket, |_| {}).ok()
 }
 
 /// A start's refusal with its typed facts for `data`, when it has any.
@@ -1255,7 +1195,7 @@ const ROUTE_REASONS: [&str; 3] = ["route.unavailable", "route.not_found", "route
 
 /// acpmux's `data.reason` when it is a short code (letters, digits, `._-`, at most 64): the only
 /// part of an acpmux error a start's refusal passes on (as `Refused::of_prompt` does).
-fn acpmux_reason(data: &Value) -> Option<String> {
+pub(crate) fn acpmux_reason(data: &Value) -> Option<String> {
     data.get("reason")
         .and_then(Value::as_str)
         .filter(|code| {
@@ -1379,7 +1319,7 @@ impl StartRefused {
 fn start_and_bind(
     mux: &Arc<Mux>,
     client: u64,
-    socket: &std::path::Path,
+    socket: &AcpmuxSocket,
     link: &mut Arc<AcpmuxLink>,
     catalog: &Value,
     params: &StartParams,
@@ -1397,7 +1337,18 @@ fn start_and_bind(
     // A phone's start runs as the person's own start (Aziz with Lawrence and Leo, 2026-12-05: a
     // paired phone gets the Mac's powers, pairing is its only gate): no phone floor or mode table.
     timings.at("web_modes");
-    let table = ask_again(socket, link, until, "_acpmux/web_modes", json!({}))?;
+    // The mode table is read on the daemon's own link: a phone's lane held to the Web's rules may
+    // not read it (acpmux keeps it to its unix socket), and reading it changes nothing.
+    let table = match socket.phone() {
+        None => ask_again(socket, link, until, "_acpmux/web_modes", json!({}))?,
+        Some(_) => {
+            let own = AcpmuxSocket::local(socket.path().to_path_buf());
+            let mut own_link = AcpmuxLink::open(&own, |_| {}).map_err(|_| Refusal::Unavailable)?;
+            let table = ask_again(&own, &mut own_link, until, "_acpmux/web_modes", json!({}));
+            own_link.close();
+            table?
+        }
+    };
     // The family the start resolves to, from acpmux's own catalog, before
     // any agent process exists: a Codex alias or a default harness of a
     // refused family never starts (but on the caller's own Cloud VM).

@@ -74,6 +74,8 @@ pub(super) async fn serve_stream(
         .await
     });
     let writer = tokio::spawn(async move { write_lines(wr, out_rx, last_rx).await });
+    // Who the socket's other end is, which a phone's lane served as the socket keeps.
+    let caller = phone_lane::Caller { peer, socket_peer };
     serve_connection_from(
         hub,
         in_rx,
@@ -109,6 +111,11 @@ pub(super) async fn serve_stream(
                 pipe.serve(wr, v1).await;
             }
         }
+        Ok(Some(Taken::PhoneLane(lane))) => {
+            if let Ok(wr) = writer.await {
+                phone_lane::serve(v1, caller, lane.id, lane.params, lane.reader, wr).await;
+            }
+        }
         _ => {}
     }
 }
@@ -119,6 +126,15 @@ enum Taken<R> {
     V2(Upgrade<R>),
     /// A pipe to a machine's cmux-tui remote daemon (`_acpmux/remote.pipe`).
     Pipe(Pipe<R>),
+    /// A paired phone's daemon lane (`_acpmux/phone_lane`, `phone_lane.rs`).
+    PhoneLane(Lane<R>),
+}
+
+/// A `_acpmux/phone_lane` request and the rest of the connection.
+struct Lane<R> {
+    reader: tokio::io::Chain<std::io::Cursor<Vec<u8>>, R>,
+    id: Value,
+    params: Value,
 }
 
 /// A `_acpmux/remote.pipe` request and the rest of the connection.
@@ -258,6 +274,22 @@ async fn read_lines_movable<R: AsyncRead + Unpin>(
     piped: &std::sync::atomic::AtomicBool,
     movable: Option<&super::conn_handover::Movable>,
 ) -> Option<Taken<R>> {
+    read_lines_inner(rd, in_tx, last, limits, v2, piped, movable, true).await
+}
+
+/// [`read_lines_movable`]; `takes`: its first line may take the connection from JSON-RPC (a v2
+/// upgrade, a pipe, a phone's lane). A phone's lane reads with none (`phone_lane.rs`).
+#[allow(clippy::too_many_arguments)]
+async fn read_lines_inner<R: AsyncRead + Unpin>(
+    rd: R,
+    in_tx: mpsc::Sender<String>,
+    last: oneshot::Sender<String>,
+    limits: Limits,
+    v2: Option<&acpmux_core::life::V2>,
+    piped: &std::sync::atomic::AtomicBool,
+    movable: Option<&super::conn_handover::Movable>,
+    takes: bool,
+) -> Option<Taken<R>> {
     let max = limits.line;
     // The codec counts a line's `\r` with it and strips it after, so it holds one byte more.
     let mut lines = FramedRead::new(rd, LinesCodec::new_with_max_length(max.saturating_add(1)));
@@ -289,6 +321,7 @@ async fn read_lines_movable<R: AsyncRead + Unpin>(
         // An HTTP request (a WebSocket upgrade, perhaps with the Cloud carrier's header) is for
         // the carrier socket, never this one (`carrier.rs`): no header here names anyone.
         let is_first = std::mem::take(&mut first);
+        let takes_first = is_first && takes;
         if is_first
             && let Ok(line) = &line
             && http_request_line(line)
@@ -323,7 +356,7 @@ async fn read_lines_movable<R: AsyncRead + Unpin>(
         // Only the first request of a fresh local socket can upgrade. Trigger
         // admission is itself a v1 request, so an admitted trigger cannot reach
         // this branch; later upgrades use the normal v1 method-not-found path.
-        if is_first && let Some((id, surfaces)) = v2.and_then(|v2| v2_upgrade(&line, v2)) {
+        if takes_first && let Some((id, surfaces)) = v2.and_then(|v2| v2_upgrade(&line, v2)) {
             let parts = lines.into_parts();
             return Some(Taken::V2(Upgrade {
                 reader: std::io::Cursor::new(parts.read_buf.to_vec()).chain(parts.io),
@@ -332,10 +365,20 @@ async fn read_lines_movable<R: AsyncRead + Unpin>(
             }));
         }
         // A pipe is asked for on the first line too, and only there: the reply is its last line.
-        if is_first && let Some((id, params)) = pipe_request(&line) {
+        if takes_first && let Some((id, params)) = pipe_request(&line) {
             let parts = lines.into_parts();
             piped.store(true, std::sync::atomic::Ordering::SeqCst);
             return Some(Taken::Pipe(Pipe {
+                reader: std::io::Cursor::new(parts.read_buf.to_vec()).chain(parts.io),
+                id,
+                params,
+            }));
+        }
+        // So is a phone's lane: the rest of the connection is served by the phone's record.
+        if takes_first && let Some((id, params)) = phone_lane::request(&line) {
+            let parts = lines.into_parts();
+            piped.store(true, std::sync::atomic::Ordering::SeqCst);
+            return Some(Taken::PhoneLane(Lane {
                 reader: std::io::Cursor::new(parts.read_buf.to_vec()).chain(parts.io),
                 id,
                 params,
@@ -417,6 +460,9 @@ async fn write_lines<W: AsyncWrite + Unpin>(
     }
     wr
 }
+
+#[path = "phone_lane.rs"]
+mod phone_lane;
 
 #[cfg(all(test, acpmux_tests_server))]
 #[path = "stream_tests.rs"]

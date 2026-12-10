@@ -281,6 +281,7 @@ pub(crate) mod tailnet_service;
 mod team;
 mod team_directory;
 mod team_settings;
+mod transport;
 mod trigger_authority;
 mod trigger_chat;
 pub(crate) mod trust_gate;
@@ -469,15 +470,6 @@ impl MessageNoticeBook {
     pub(super) fn forget_others(&mut self, keep: Option<&str>, id: &str) {
         self.chats.retain(|(o, i), _| i != id || o.as_deref() == keep);
     }
-}
-
-/// Only the local byte stream can switch from JSON-RPC to a pipe on its first line.
-enum Transport {
-    Messages,
-    LocalStream {
-        /// The verified root peer of a Cloud VM's non-root daemon (daemon/provision.rs).
-        provisioner: bool,
-    },
 }
 
 pub struct Conn {
@@ -2264,6 +2256,7 @@ fn origin_usage_key(origin: Origin) -> &'static str {
 }
 
 use connection_loop::serve_connection_from;
+use transport::Transport;
 
 use delivery::deliver;
 

@@ -906,7 +906,7 @@ async fn a_carried_turn_on_the_phones_steer_ends_once_its_full_access_went_off()
 #[tokio::test]
 async fn a_stop_on_a_replaced_or_removed_phones_connection_is_refused() {
     let cases = [
-        ("stop-replaced", "device.revoked", true),
+        ("stop-replaced", "device.replaced", true),
         ("stop-off", "device.full_access_changed", false),
         ("stop-removed", "device.revoked", false),
     ];
