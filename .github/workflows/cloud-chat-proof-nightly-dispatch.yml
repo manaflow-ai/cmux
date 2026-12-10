@@ -98,10 +98,12 @@ jobs:
             // so let rotating() see a rate-limited primary write immediately instead of waiting 15 minutes on it.
             const budget = process.env.GH_BUDGET_WAIT_JS ? require(process.env.GH_BUDGET_WAIT_JS) : undefined;
             const fallback = process.env.FALLBACK_TOKEN ? getOctokit(process.env.FALLBACK_TOKEN) : undefined;
-            if (budget) {
+            if (budget && fallback) {
               const primaryEnv = fallback ? { ...process.env, GH_BUDGET_WAIT_ATTEMPTS: '1' } : process.env;
               budget.install({ github, core, env: primaryEnv, spare: fallback });
-              if (fallback) budget.install({ github: fallback, core });
+              budget.install({ github: fallback, core });
+            } else if (!fallback) {
+              if (process.env.GH_BUDGET_WAIT_JS) require(process.env.GH_BUDGET_WAIT_JS).install({ github, core });
             }
             const { owner, repo } = context.repo;
             const agent = process.env.AGENT;
