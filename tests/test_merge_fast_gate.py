@@ -338,6 +338,15 @@ class FastGate(unittest.TestCase):
             with self.subTest(path=path), self.assertRaisesRegex(gate.Refused, "cmux-next fast tier.*no verdict"):
                 run(Reader(pr_run, files=(path,)))
 
+    def test_a_change_to_the_cargo_route_cannot_excuse_its_own_skip(self):
+        base = [c for c in GREEN if c["name"] != "cmux-next fast tier"] + [check("cmux-next fast tier", conclusion="SKIPPED")]
+        pr_run = base + [check("cmux-next fast tier (cargo)", conclusion="SKIPPED"),
+                         check("cmux-next push head preflight", conclusion="SKIPPED")]
+        for path in ("scripts/ci/fast_tier_cargo_route.py", "scripts/ci/tooling_only.py"):
+            with self.subTest(path=path):
+                with self.assertRaises(gate.Refused):
+                    run(Reader(pr_run, files=(path,)))
+
     def test_the_callers_full_file_list_routes_web(self):
         """gh pr view --json files stops at 100 files; the helper passes its paginated list,
         so a web file past the first 100 still waits for react-apps-check."""
