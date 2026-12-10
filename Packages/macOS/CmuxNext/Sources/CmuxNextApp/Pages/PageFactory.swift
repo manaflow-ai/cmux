@@ -171,7 +171,7 @@ struct PageFactory {
             updateState: { [weak services] in services?.agentHarnesses.updates?.state ?? .array([]) },
             refreshUpdates: { [weak services] in await services?.agentHarnesses.updates?.refresh() },
             unsupported: { AgentHarnessStrings.unsupported },
-            openSignInPage: { [weak services, weak native] url, hosts in services?.linkOpener.openSignInPage(url, beside: native?.anchor(), stillOn: hosts) })
+            openSignInPage: { [weak services, weak native] url, hosts in DefaultBrowserSignIn.open(url) { services?.linkOpener.openSignInPage(url, beside: native?.anchor(), stillOn: hosts) } })
         (provider.accountsState, provider.accountsRun) = services.accounts.github.accountsPage(services.accounts.model, agentKeys: services.accounts.agentKeys, signIn: harnesses)
         provider.harnessesState = { harnesses.state }
         provider.harnessesRun = { params, context in try await harnesses.run(params, context: context) }
@@ -190,13 +190,11 @@ struct PageFactory {
             settings: settings, activeTeam: { [weak services] in services?.accounts.activeTeam },
             agentKeys: services.accounts.agentKeys, policy: services.accounts.modelsPolicy, cloudClaudeApproval: services.accounts.cloudClaudeApproval,
             openSignInPage: { [weak services] url, owner in
-                guard let services else { return false }
-                opened(owner, services.linkOpener.openSignInPage(url, beside: anchor()))
-                return true
+                guard let services, let back = DefaultBrowserSignIn.open(url, inCmux: { services.linkOpener.openSignInPage(url, beside: anchor()) }) else { return false }
+                opened(owner, back); return true
             },
             openClaudeCallback: { [weak services] url, owner, scope in
-                await services?.chatSignIn.openSettings(url, daemon: nil, from: anchor().flatMap { services?.linkOpener.source(containing: $0) } ?? services?.windows.active?.focusedPane,
-                                                        callbackPort: AgentPaneSignInPage.callbackPort(url), owner: owner, checking: scope, onOpened: opened) == true
+                await DefaultBrowserSignIn.openCallback(url, scope: scope, opened: { opened(owner, $0) }) { await services?.chatSignIn.openSettings(url, daemon: nil, from: anchor().flatMap { services?.linkOpener.source(containing: $0) } ?? services?.windows.active?.focusedPane, callbackPort: AgentPaneSignInPage.callbackPort(url), owner: owner, checking: scope, onOpened: opened) == true }
             },
             closeSignInPage: { owner in returnFromModelSignIn.removeValue(forKey: owner)?() }
         )
@@ -361,7 +359,7 @@ struct PageFactory {
         page.onOpenExternal = { [weak services, weak page] url in
             guard let page else { return }
             if SettingsModelKeyPages.contains(url), let services {
-                _ = services.linkOpener.openSignInPage(url, beside: page)
+                _ = DefaultBrowserSignIn.open(url) { services.linkOpener.openSignInPage(url, beside: page) }
             } else {
                 LinkRouter.shared.open(url, otherTarget: LinkRouter.isOtherTarget(page.externalLinkModifiers), from: page)
             }

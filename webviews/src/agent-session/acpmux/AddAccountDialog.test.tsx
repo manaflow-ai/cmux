@@ -113,10 +113,10 @@ test("a ChatGPT account offers sign-in, the Codex CLI login found on this Mac, a
   expect(dialog.querySelector("h2")?.textContent).toBe("Add a ChatGPT account");
   const ways = [...dialog.querySelectorAll(".acpmux-add-account-way strong")].map((node) => node.textContent);
   expect(ways).toEqual(["Sign in with ChatGPT", "Use the Codex CLI login on this Mac", "Use an API key"]);
-  expect(dialog.textContent).toContain("Found in ~/.codex");
+  expect(dialog.textContent).toContain("Connect a separate account in your browser");
+  expect(dialog.textContent).toContain("Reuse your existing CLI sign-in");
   expect(dialog.querySelector('input[name="id"], input[name="accountHome"]')).toBeNull();
   // The default new login skips the number a route already has, and gets its own folder.
-  expect(dialog.textContent).toContain("~/.cmux/accounts/chatgpt-3");
   await submit(dialog);
   expect(added).toEqual([
     {
@@ -257,6 +257,44 @@ test("a one-login CLI's Add account runs its own sign-in and adds no route", asy
   expect(closed).toBe(1);
 });
 
+test("Antigravity's Add account signs in in place with Google, no terminal tab", async () => {
+  const added: NewChatAccount[] = [];
+  const runs: AccountRunParams[] = [];
+  const terminal: string[] = [];
+  const signIn = {
+    run: async (params: AccountRunParams) => {
+      runs.push(params);
+      if (params.action === ACCOUNT_ACTIONS.start)
+        return {
+          ok: true as const,
+          value: {
+            signIn: {
+              account: "antigravity",
+              loginId: "login-g",
+              url: "https://accounts.google.com/o/oauth2/auth",
+              needsCode: true,
+              expiresAtMs: Date.now() + 60_000,
+              added: false,
+            },
+          },
+        };
+      return { ok: true as const, value: {} };
+    },
+  };
+  const dialog = await render("antigravity", added, [], undefined, {
+    harnessName: "Antigravity",
+    signIn,
+    logIn: async () => (terminal.push("login"), "opened"),
+  });
+  expect(dialog.textContent).toContain("Opens Google sign-in in your default browser");
+  await submit(dialog);
+  await settleReact();
+  expect(runs[0]).toMatchObject({ action: ACCOUNT_ACTIONS.start, family: "antigravity" });
+  expect(terminal).toEqual([]);
+  expect(added).toEqual([]);
+  expect(dialog.querySelector('[data-testid="add-account-signin"] input')).not.toBeNull();
+});
+
 test("a sign-in with no login command or no terminal says so in the sheet", async () => {
   const none = await render("gemini", [], [], undefined, { harnessName: "Gemini CLI", logIn: async () => "none" });
   await submit(none);
@@ -319,4 +357,121 @@ test("a refused Claude sign-in shows its failure, never nothing", async () => {
   await submit(dialog);
   const card = dialog.querySelector('[data-testid="add-account-signin"]');
   expect(card?.textContent).toContain("Claude Code");
+});
+
+test("AddAccountPanel reports pending=true while in-place OAuth session is running, passes newRouteId on completion, and clears pending on cancel", async () => {
+  const { AddAccountPanel } = await import("./AddAccountDialog");
+  const pendingStates: boolean[] = [];
+  const addedIds: (string | undefined)[] = [];
+  const signIn = {
+    run: async (params: AccountRunParams) => {
+      if (params.action === ACCOUNT_ACTIONS.start)
+        return {
+          ok: true as const,
+          value: {
+            signIn: {
+              account: "claude-2",
+              loginId: "login-9",
+              url: "https://claude.ai/oauth/authorize",
+              needsCode: true,
+              expiresAtMs: Date.now() + 60_000,
+              added: true,
+            },
+          },
+        };
+      if (params.action === ACCOUNT_ACTIONS.finish)
+        return { ok: true as const, value: { finished: { signedIn: true, account: "claude-2" } } };
+      return { ok: true as const, value: {} };
+    },
+  };
+  dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", { url: "http://localhost/" });
+  for (const key of KEYS) if (!saved.has(key)) saved.set(key, scope[key]);
+  const w = dom.window as unknown as Record<string, unknown>;
+  Object.assign(scope, {
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    Node: dom.window.Node,
+    HTMLElement: dom.window.HTMLElement,
+    Element: dom.window.Element,
+    KeyboardEvent: dom.window.KeyboardEvent,
+    MutationObserver: dom.window.MutationObserver,
+    getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
+    requestAnimationFrame: w.requestAnimationFrame,
+    cancelAnimationFrame: w.cancelAnimationFrame,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  root = createRoot(dom.window.document.getElementById("root")!);
+  await act(async () => {
+    root!.render(
+      <AddAccountPanel
+        family="claude"
+        signIn={signIn}
+        add={async () => {}}
+        onClose={() => {}}
+        onAdded={(routeId) => {
+          addedIds.push(routeId);
+        }}
+        onPendingChange={(busy) => pendingStates.push(busy)}
+      />,
+    );
+  });
+  const panel = dom.window.document.querySelector<HTMLElement>('[data-testid="add-account-inline"]')!;
+  await submit(panel);
+  expect(pendingStates.at(-1)).toBe(true);
+  // Canceling returns to the form and clears pending so the popover can dismiss again.
+  const backBtn = panel.querySelector<HTMLButtonElement>(".acpmux-add-account-back")!;
+  await act(async () => backBtn.click());
+  expect(pendingStates.at(-1)).toBe(false);
+
+  // Re-submit and finish OAuth -> onAdded receives the new route id.
+  await submit(panel);
+  const codeField = panel.querySelector<HTMLInputElement>('[data-testid="add-account-signin"] input')!;
+  await typeInto(codeField, "auth-code");
+  await act(async () => {
+    codeField.closest("form")!.dispatchEvent(new dom!.window.Event("submit", { bubbles: true, cancelable: true }));
+  });
+  await settleReact();
+  expect(addedIds).toEqual(["claude-2"]);
+});
+
+test("AddAccountPanel resets sending lock when add throws synchronously so retry works and passes route id", async () => {
+  let attempts = 0;
+  const addedIds: (string | undefined)[] = [];
+  const dialog = await render("codex", [], [], undefined, {
+    onAdded: (routeId) => {
+      addedIds.push(routeId);
+    },
+  });
+  act(() => root?.unmount());
+  root = undefined;
+
+  const { AddAccountPanel } = await import("./AddAccountDialog");
+  root = createRoot(dom!.window.document.getElementById("root")!);
+  await act(async () => {
+    root!.render(
+      <AddAccountPanel
+        family="codex"
+        add={(account) => {
+          attempts += 1;
+          if (attempts === 1) throw new Error("boom");
+          return Promise.resolve().then(() => {
+            expect(account.id).toBe("chatgpt-2");
+          });
+        }}
+        onClose={() => {}}
+        onAdded={(routeId) => {
+          addedIds.push(routeId);
+        }}
+      />,
+    );
+  });
+  expect(dialog).not.toBeNull();
+  const panel = dom!.window.document.querySelector<HTMLElement>('[data-testid="add-account-inline"]')!;
+  await submit(panel);
+  expect(panel.querySelector('[role="alert"]')?.textContent).toContain("boom");
+  await submit(panel);
+  await settleReact();
+  expect(attempts).toBe(2);
+  expect(addedIds).toEqual(["chatgpt-2"]);
 });

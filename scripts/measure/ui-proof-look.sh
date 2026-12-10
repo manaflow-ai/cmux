@@ -190,7 +190,7 @@ base_app=""
 if [[ -n "$rec_script" ]]; then
   # The base the recording moves from: the nightly's own commit, built the same way (bench hooks in), so the two
   # recordings differ by the change alone.
-  "$tool" build "$commit" "$out/build-base" --like "$app" "${bench_args[@]}" 2>"$out/build-base.err" | tee "$out/build-base.log" \
+  "$tool" build "$commit" "$out/build-base" --like "$app" ${bench_args[@]+"${bench_args[@]}"} 2>"$out/build-base.err" | tee "$out/build-base.log" \
     || { tail -30 "$out/build-base.err"; exit 1; }
   "$side" make upl-base --from "$app" --label "cmux ui-proof base" --swap "$out/build-base" >"$out/make-base.log" 2>&1 \
     || { cat "$out/make-base.log"; exit 1; }
@@ -248,7 +248,8 @@ python3 "$hv" look --source "sha:$head" --pr "$pr" --app "$app" --head-app "$hea
 code=${PIPESTATUS[0]}
 record="$out/look/proof-record.md"
 # record=: the bench hooks' inert check, then the script on the base's copy and the head's.
-if [[ -n "$rec_script" && "$code" == 0 && -f "$record" ]]; then
+# The recordings run whatever the still look said: they are their own captures, and the record judges both.
+if [[ -n "$rec_script" ]]; then
   rec_tool="$root/scripts/measure/ui-proof-recording.py"
   inert_args=()
   # NIGHTLY beside the bench build of its own commit, at the look's screen. A plan with web or rust layers would put
