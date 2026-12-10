@@ -715,17 +715,18 @@ install_zig_with_sudo() {
       exit 1
       ;;
   esac
-  sudo mkdir -p "$bin_dir" "$lib_dir"
-  sudo rm -rf "${lib_dir}/zig" "$install_root"
+  sudo -n mkdir -p "$bin_dir" "$lib_dir"
+  sudo -n rm -rf "${lib_dir}/zig" "$install_root"
   # ZIG_DIR is this run's own scratch copy: move it (a rename on one filesystem) rather than copy it file by
   # file (`sudo cp -R` took 5 min on a slow Freestyle disk, 2026-11-25), then make it root's as a copy was.
-  if ! sudo mv "$ZIG_DIR" "$install_root"; then
-    sudo rm -rf "$install_root"
-    sudo cp -R "$ZIG_DIR" "$install_root"
+  if ! sudo -n mv "$ZIG_DIR" "$install_root"; then
+    sudo -n rm -rf "$install_root"
+    sudo -n cp -R "$ZIG_DIR" "$install_root"
   fi
-  # Owned by whoever sudo runs as (root on a runner), as `sudo cp -R` left it.
-  sudo chown -R "$(sudo id -u):$(sudo id -g)" "$install_root"
-  sudo ln -s "${install_root}/lib" "${lib_dir}/zig"
+  # Owned by whoever sudo runs as (root on a runner), as `sudo cp -R` left it. Every call takes -n: one that
+  # would ask a password fails at once rather than waiting on a terminal the job has not got.
+  sudo -n chown -R "$(sudo -n id -u):$(sudo -n id -g)" "$install_root"
+  sudo -n ln -s "${install_root}/lib" "${lib_dir}/zig"
   # Zig 0.16 on Linux can derive lib_dir from the invoked /usr/local/bin/zig
   # symlink instead of the target executable. A wrapper pins the library root
   # explicitly while keeping the content-addressed install under /usr/local/lib.
@@ -733,9 +734,9 @@ install_zig_with_sudo() {
   printf '%s\n' '#!/bin/bash' \
     "export ZIG_LIB_DIR=$(printf '%q' "${install_root}/lib")" \
     "exec $(printf '%q' "${install_root}/zig") \"\$@\"" > "$wrapper"
-  sudo rm -f "${bin_dir}/zig"
-  sudo cp "$wrapper" "${bin_dir}/zig"
-  sudo chmod 0755 "${bin_dir}/zig"
+  sudo -n rm -f "${bin_dir}/zig"
+  sudo -n cp "$wrapper" "${bin_dir}/zig"
+  sudo -n chmod 0755 "${bin_dir}/zig"
   # Zig 0.16's `zig env` may report a stale lib_dir when installed behind a
   # system wrapper. Verify the version and extracted root directly; the
   # wrapper still exports ZIG_LIB_DIR for compiler invocations.
@@ -852,7 +853,21 @@ if [ -n "$system_zig_version" ] && [ "$ZIG_REQUIRED" != "$system_zig_version" ] 
   ZIG_FORCE_LOCAL_INSTALL=1
 fi
 
-if [ "${ZIG_FORCE_LOCAL_INSTALL:-0}" != "1" ] && command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
+# `sudo -n true` alone is no proof the install's own writes run without a password: a sudoers rule for a few
+# commands, or a ticket cached from an earlier job, passes it and then asks one at `sudo mkdir` (2026-12-10,
+# terminal suites job 149188502282 on a Mac runner: "sudo: a terminal is required to read the password").
+# The probe is the install's first write itself; a refusal there installs job-locally, with ZIG_DIR untouched.
+sudo_can_install_system_zig() {
+  command -v sudo >/dev/null 2>&1 || return 1
+  sudo -n true >/dev/null 2>&1 || return 1
+  case "$ZIG_SYSTEM_PREFIX" in
+    /?*) ;;
+    *) return 0 ;; # install_zig_with_sudo refuses an unsafe prefix with its own message
+  esac
+  sudo -n mkdir -p "${ZIG_SYSTEM_PREFIX}/bin" "${ZIG_SYSTEM_PREFIX}/lib" >/dev/null 2>&1
+}
+
+if [ "${ZIG_FORCE_LOCAL_INSTALL:-0}" != "1" ] && sudo_can_install_system_zig; then
   install_zig_with_sudo
   exit 0
 fi
