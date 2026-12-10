@@ -6,8 +6,13 @@ extension WindowRules {
         survivor(active: active, windows: Self.survivorFacts(windows, closing: closing), closing: closing)
     }
 
-    /// What the survivor rule reads of each window: whether it keeps a workspace after `closing`.
+    /// What the survivor rule reads of each window: whether it keeps a workspace after `closing`, sent as the first
+    /// workspace of it that is not closing (`[]`: none stays). The rule's answer is the whole lists' answer: a window
+    /// stays when any of its workspaces is not closing. A press sent every open window's whole member list as JSON
+    /// (about 1,540 ids in a large session) for that one fact; the walk stops at a window's first staying workspace,
+    /// which for a single close is its first or second.
     public static func survivorFacts(_ windows: [[String]], closing: [String]) -> [[String]] {
-        windows
+        let closing = Set(closing)
+        return windows.map { members in members.first { !closing.contains($0) }.map { [$0] } ?? [] }
     }
 }
