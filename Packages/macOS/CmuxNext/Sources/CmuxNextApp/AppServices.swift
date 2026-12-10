@@ -222,7 +222,7 @@ final class AppServices {
     /// cmux.json controller; set by `AppDelegate` once it starts. Agent tabs made before it (by launch's action bindings) follow it from here.
     var settings: SettingsController? {
         didSet {
-            chiefMini.follow(settings)
+            if settings !== oldValue { chiefMini.follow(settings) }
             if let settings, settings !== oldValue { onboarding.followImportSetting(settings); madeAgentTabs?.follow(settings); browserHost?.follow(settings); AppLanguageApplier(defaults: .standard, language: machines.local.languagePacks.appLanguage).follow(settings); cloud.hostReplica.follow(settings, local: machines.local, account: { [cloud] in cloud.auth.isSignedIn && cloud.mayCallCloud && !cloud.policyDisabled ? cloud.auth.user?.id : nil }) }
         }
     }

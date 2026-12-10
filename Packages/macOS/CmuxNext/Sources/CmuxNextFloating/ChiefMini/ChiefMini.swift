@@ -1,28 +1,33 @@
-import AppKit
-import CmuxNextActions
+package import AppKit
+package import CmuxNextActions
 import CmuxNextCompat
-import CmuxNextFloating
-import CmuxNextSettings
+import CmuxNextDesign
+package import CmuxNextSettings
 
 /// The bottom-left menu and the floating Mini both use the same toggle as the Settings page.
-@MainActor final class ChiefMini {
+@MainActor package final class ChiefMini {
     private let registry: ActionRegistry
     private weak var settings: SettingsController?
     private var observation: Task<Void, Never>?
     private var panel: ChiefMiniPanel?
 
-    init(registry: ActionRegistry) {
+    package init(registry: ActionRegistry) {
         self.registry = registry
     }
 
-    func follow(_ settings: SettingsController) {
+    package func follow(_ settings: SettingsController?) {
         observation?.cancel()
         self.settings = settings
+        guard let settings else {
+            observation = nil
+            panel?.orderOut(nil)
+            return
+        }
         observation = Task { [weak self, weak settings] in
             for await enabled in ObservationStream({
                 settings.map { HomeChiefPetSetting.isEnabled(in: $0) } ?? false
             }) {
-                guard let self else { return }
+                guard !Task.isCancelled, let self else { return }
                 if enabled {
                     show()
                 } else {
@@ -32,7 +37,17 @@ import CmuxNextSettings
         }
     }
 
-    func menuItem() -> NSMenuItem? {
+    package func insertMenuItem(into menu: NSMenu) {
+        guard let item = menuItem() else { return }
+        let settingsIndex = menu.items.firstIndex { ActionRegistry.menuRun(of: $0)?.id == "openSettings" }
+        menu.insertItem(item, at: settingsIndex ?? menu.items.count)
+    }
+
+    package func screenParametersChanged() {
+        panel?.keepOnScreen()
+    }
+
+    private func menuItem() -> NSMenuItem? {
         guard let settings, let descriptor = SettingsSchema.descriptor(for: HomeChiefPetSetting.configPath),
               settings.managedKey(forPath: descriptor.path) == nil else { return nil }
         let enabled = HomeChiefPetSetting.isEnabled(in: settings)
@@ -52,7 +67,7 @@ import CmuxNextSettings
             panel = ChiefMiniPanel(
                 label: registry.title(for: "home.openChief") ?? "Chief",
                 open: { [weak registry] in
-                    NSApp.activate()
+                    FocusRoute(.person, "Chief Mini clicked").activateApp()
                     let invocation = ActionInvocation(origin: .user)
                     _ = registry?.perform("home.show", invocation: invocation)
                     _ = registry?.perform("home.openChief", invocation: invocation)

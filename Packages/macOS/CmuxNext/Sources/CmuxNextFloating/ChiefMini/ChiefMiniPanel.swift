@@ -1,11 +1,9 @@
 public import AppKit
-import CmuxNextCompat
 
 /// The optional Chief window keeps its spot on each display and leaves the current app in front until clicked.
 public final class ChiefMiniPanel: NSPanel {
     private static let size = CGSize(width: 88, height: 80)
     private let placement: ChiefPetPlacement
-    private var screenObserver: MainActorObservation?
     private let mascot: ChiefMiniMascotView
 
     public init(label: String, defaults: UserDefaults = .standard, open: @escaping () -> Void, menu: @escaping () -> NSMenu?) {
@@ -31,9 +29,6 @@ public final class ChiefMiniPanel: NSPanel {
         setAccessibilityIdentifier("cmux.chiefPet")
         contentView = mascot
         mascot.onDrop = { [weak self] in self?.savePosition() }
-        screenObserver = MainActorObservation(NSApplication.didChangeScreenParametersNotification) { [weak self] in
-            self?.keepOnScreen()
-        }
     }
 
     override public var canBecomeKey: Bool { false }
@@ -49,7 +44,7 @@ public final class ChiefMiniPanel: NSPanel {
         orderFrontRegardless()
     }
 
-    private func keepOnScreen() {
+    func keepOnScreen() {
         guard isVisible, !mascot.isDragging, let screen = screen ?? NSScreen.main else { return }
         let origin = ChiefPetPlacement.clamped(frame.origin, size: frame.size, in: screen.visibleFrame)
         if origin != frame.origin { setFrameOrigin(origin) }

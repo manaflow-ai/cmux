@@ -584,7 +584,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidResignActive(_ notification: Notification) { services?.onboarding.immersiveController?.handleAppDidResignActive() }
     func applicationDidBecomeActive(_ notification: Notification) { services?.onboarding.immersiveController?.handleAppDidBecomeActive() }
-    func applicationDidChangeScreenParameters(_ notification: Notification) { services?.onboarding.immersiveController?.handleScreenParametersChanged() }
+    func applicationDidChangeScreenParameters(_ notification: Notification) {
+        services?.onboarding.immersiveController?.handleScreenParametersChanged()
+        services?.chiefMini.screenParametersChanged()
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         cloudBootstrap?.cancel()

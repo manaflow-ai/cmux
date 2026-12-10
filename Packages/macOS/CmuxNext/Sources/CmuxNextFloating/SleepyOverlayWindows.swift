@@ -1,12 +1,11 @@
 import CmuxNextDesign
-import CmuxNextFloating
-import CmuxNextKeepAwake
+package import CmuxNextKeepAwake
 import AppKit
 
 /// Covers every screen with a ``SleepyOverlayWindow`` showing ``SleepySceneView``,
 /// rebuilt when screens change while it shows.
 @MainActor
-final class SleepyOverlayWindows: SleepyOverlayPresenting {
+package final class SleepyOverlayWindows: SleepyOverlayPresenting {
     private let workingAgents: @MainActor () -> Int
     private let lockMac: @MainActor () -> Void
     private var windows: [SleepyOverlayWindow] = []
@@ -17,14 +16,14 @@ final class SleepyOverlayWindows: SleepyOverlayPresenting {
     /// - Parameters:
     ///   - workingAgents: the count of this Mac's agents running a turn, read from observable state.
     ///   - lockMac: the scene's Lock Mac button.
-    init(workingAgents: @escaping @MainActor () -> Int, lockMac: @escaping @MainActor () -> Void) {
+    package init(workingAgents: @escaping @MainActor () -> Int, lockMac: @escaping @MainActor () -> Void) {
         self.workingAgents = workingAgents
         self.lockMac = lockMac
     }
 
-    var isShowing: Bool { wake != nil }
+    package var isShowing: Bool { wake != nil }
 
-    func show(wake: @escaping @MainActor () -> Void) {
+    package func show(wake: @escaping @MainActor () -> Void) {
         self.wake = wake
         rebuild()
         NSApp.unhide(nil)
@@ -38,7 +37,7 @@ final class SleepyOverlayWindows: SleepyOverlayPresenting {
         }
     }
 
-    func hide() {
+    package func hide() {
         wake = nil
         screenWatch?.cancel()
         screenWatch = nil
