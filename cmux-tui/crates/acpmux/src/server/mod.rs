@@ -31,7 +31,7 @@ pub use windows_socket::{UnixListener, bind_unix, serve_unix};
 // One module per line, in alphabetical order (with its attributes above it), so two pull
 // requests that each add a module touch different lines and merge without a conflict.
 mod abi_down;
-mod account_sign_in;
+pub(crate) mod account_sign_in;
 pub(crate) mod accounts;
 #[cfg(test)]
 #[path = "ack_latency_bench.rs"]

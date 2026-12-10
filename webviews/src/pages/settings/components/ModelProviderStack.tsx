@@ -2,6 +2,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Spinner } from "../../../agent-session/acpmux/conversation/icons";
 import { Button } from "../../../ui/Button";
+import { focusRoute } from "../../../ui/focusRoute";
 import { Input } from "../../../ui/Input";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator } from "../../../ui/Menu";
 import { Tooltip } from "../../../ui/Tooltip";
@@ -343,7 +344,9 @@ export function ModelProviderStack({
     }
     if (!rowBusy && restoreFocusRef.current) {
       restoreFocusRef.current = false;
-      addTrigger.current?.focus();
+      focusRoute(addTrigger.current, "person", "Return focus to Add another account button after closing inline add", {
+        preventScroll: true,
+      });
     }
   }, [adding, rowBusy]);
 

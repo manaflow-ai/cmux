@@ -4190,7 +4190,7 @@
   gap: 2px;
   padding: var(--ds-space-2) var(--ds-space-3);
   border: 1px solid var(--look-control-line);
-  border-radius: var(--look-radius-7); /* radius-allow: refined settings control corner */
+  border-radius: var(--ds-radius-control);
   background: var(--look-control-fill);
   color: color-mix(in srgb, var(--polish-ink) 86%, transparent);
   font: inherit;
@@ -4200,8 +4200,7 @@
   transition:
     background-color var(--cmux-motion-micro) var(--look-ease),
     border-color var(--cmux-motion-micro) var(--look-ease),
-    color var(--cmux-motion-micro) var(--look-ease),
-    transform var(--cmux-motion-micro) var(--look-ease);
+    color var(--cmux-motion-micro) var(--look-ease);
 }
 
 :root[data-settings-look="refined"] .models-dialog .models-method-card:hover:not(:disabled) {
@@ -4211,7 +4210,7 @@
 }
 
 :root[data-settings-look="refined"] .models-dialog .models-method-card:active:not(:disabled) {
-  transform: scale(0.985);
+  background: var(--look-control-fill-hover);
 }
 
 :root[data-settings-look="refined"] .models-dialog .models-method-card:focus-visible {
@@ -4298,7 +4297,7 @@
   gap: 2px;
   padding: var(--ds-space-2) var(--ds-space-3);
   border: 1px solid var(--look-control-line);
-  border-radius: var(--look-radius-7); /* radius-allow: refined settings control corner */
+  border-radius: var(--ds-radius-control);
   background: var(--look-control-fill);
   color: color-mix(in srgb, var(--polish-ink) 86%, transparent);
   font: inherit;
@@ -4308,8 +4307,7 @@
   transition:
     background-color var(--cmux-motion-micro) var(--look-ease),
     border-color var(--cmux-motion-micro) var(--look-ease),
-    color var(--cmux-motion-micro) var(--look-ease),
-    transform var(--cmux-motion-micro) var(--look-ease);
+    color var(--cmux-motion-micro) var(--look-ease);
 }
 
 :root[data-settings-look="refined"] .settings .models-method-card:hover:not(:disabled) {
@@ -4319,7 +4317,7 @@
 }
 
 :root[data-settings-look="refined"] .settings .models-method-card:active:not(:disabled) {
-  transform: scale(0.985);
+  background: var(--look-control-fill-hover);
 }
 
 :root[data-settings-look="refined"] .settings .models-method-card:focus-visible {
@@ -4409,11 +4407,6 @@
   :root[data-settings-look="refined"] .settings .models-method-card,
   :root[data-settings-look="refined"] .models-dialog .models-method-card {
     transition: none;
-  }
-
-  :root[data-settings-look="refined"] .settings .models-method-card:active,
-  :root[data-settings-look="refined"] .models-dialog .models-method-card:active {
-    transform: none;
   }
 }
 

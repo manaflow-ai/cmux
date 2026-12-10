@@ -270,8 +270,7 @@ button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev {
   .acpmux-cols-back {
     transition: none;
   }
-  button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev,
-  .acpmux-cols-back:active {
+  button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev {
     transform: none;
   }
 }
@@ -320,7 +319,7 @@ button.acpmux-cols-profile-bar:hover .acpmux-cols-profile-chev {
   color: var(--agent-text);
 }
 .acpmux-cols-back:active {
-  transform: scale(0.98);
+  background: var(--ds-surface-pressed);
 }
 .acpmux-cols-back:focus-visible {
   outline: var(--cmux-focus-ring-width, 1.5px) solid var(--ds-color-focus);
