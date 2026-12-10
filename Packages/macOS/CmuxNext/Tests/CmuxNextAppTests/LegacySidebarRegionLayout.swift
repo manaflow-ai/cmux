@@ -67,11 +67,20 @@ nonisolated enum LegacySidebarRegion {
                     let lines = min(flow.lines, section.maxRows ?? flow.lines)
                     sectionCapped += CGFloat(lines) * flow.lineHeight + CGFloat(max(0, lines - 1)) * flow.gap
                 } else {
+                    let rowWidth = max(0, innerWidth - SidebarRegionLayout.itemTrailingTrim(section, look: look, metrics: m))
                     for (index, item) in section.items.enumerated() {
                         if index > 0 { y += m.rowGap }
-                        result.rows.append(SidebarRegionRow(kind: .item(item.id, section: section.id),
-                                                            frame: CGRect(x: x, y: y, width: max(0, innerWidth - SidebarRegionLayout.itemTrailingTrim(section, look: look, metrics: m)),
-                                                                          height: m.rowHeight)))
+                        let kind: SidebarRegionRow.Kind
+                        let frame: CGRect
+                        if item.showsLabel {
+                            kind = .item(item.id, section: section.id)
+                            frame = CGRect(x: x, y: y, width: rowWidth, height: m.rowHeight)
+                        } else {
+                            let shift = m.glyphColumn.map { max(0, $0 - m.rowHeight / 2) } ?? 0
+                            kind = .tile(item.id, section: section.id)
+                            frame = CGRect(x: x + shift, y: y, width: min(m.rowHeight, max(0, rowWidth - shift)), height: m.rowHeight)
+                        }
+                        result.rows.append(SidebarRegionRow(kind: kind, frame: frame))
                         y += m.rowHeight
                     }
                     let lines = min(section.items.count, section.maxRows ?? section.items.count)
