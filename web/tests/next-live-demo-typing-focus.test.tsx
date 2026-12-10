@@ -29,8 +29,11 @@ function newTab(tourInput: string | null = null, tourPlaying = false) {
       modelPickerOpen={false}
       tourPlaying={tourPlaying}
       tourInput={tourInput}
-      onCycleProject={noop}
-      onCycleMachine={noop}
+      projectIndex={0}
+      machineIndex={0}
+      onSelectProject={noop}
+      onSelectMachine={noop}
+      onNeedsApp={noop}
       onSelectPermission={noop}
       onToggleModelPicker={noop}
       onCloseModelPicker={noop}
