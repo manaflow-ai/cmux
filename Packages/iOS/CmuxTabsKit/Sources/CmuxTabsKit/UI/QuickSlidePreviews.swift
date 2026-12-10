@@ -185,6 +185,35 @@ import SwiftUI
         intervals[id] = Self.afterCapture
     }
 
+    /// The most tabs `warmForDock` draws, and the youngest still it draws again.
+    nonisolated static let warmLimit = 2
+    nonisolated static let warmAge: CFTimeInterval = 0.5
+
+    /// A hold on the strip that opens the dock is part-way, the screen still under the finger: the
+    /// stills of the tabs beside the one on screen whose card changed since they were drawn are drawn
+    /// now, nearest the active tab first, so the dock opens on them as they are and not as they were
+    /// up to `maxInterval` ago. With the developer switch `tabs.hiddenPause` on only: a streaming
+    /// chat's still keeps its wait while its tab is beside the page (`sync`), and this is the one
+    /// drawing the dock takes (about 100 ms of the held, still screen) in place of one every 0.5 s.
+    func warmForDock() {
+        guard TabsKitDevSwitch.pausesHiddenPages, !held, make != nil else { return }
+        let now = CACurrentMediaTime()
+        var left = Self.warmLimit
+        for id in order where left > 0 && id != active && stale.contains(id) && now - (drawnAt[id] ?? 0) > Self.warmAge {
+            draw(id)
+            left -= 1
+        }
+        #if DEBUG
+        let drawn = Self.warmLimit - left
+        if drawn > 0 {
+            let center = NotificationCenter.default
+            center.post(name: Notification.Name("cmux.perf.count"), object: nil, userInfo: ["name": "dock.warmDraws", "by": Double(drawn)])
+            center.post(name: Notification.Name("cmux.perf.count"), object: nil,
+                        userInfo: ["name": "dock.warmMs", "by": (CACurrentMediaTime() - now) * 1000])
+        }
+        #endif
+    }
+
     /// The memory the stills take, in bytes.
     var bytes: Int {
         stills.values.reduce(0) { total, image in
