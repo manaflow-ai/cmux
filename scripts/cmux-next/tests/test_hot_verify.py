@@ -1645,8 +1645,8 @@ class WebTreeCratesTest(unittest.TestCase):
         # The crate alone is not enough when the generator builds through the cmux-tui workspace: cargo loads every
         # member manifest (~240 crates the look's tree leaves out) and the wasm is never written (cmux#79800 review).
         gen = (HERE.parents[2] / "webviews" / "scripts" / "gen-github-refs-wasm.mjs").read_text()
-        self.assertNotRegex(gen, r"""["']--manifest-path["']\s*,\s*join\(\s*tui\s*,\s*["']Cargo\.toml["']\s*\)""",
-                            "gen-github-refs-wasm.mjs builds through the workspace manifest a look's tree cannot load")
+        workspace = re.search(r"""["']--manifest-path["']\s*,\s*join\(\s*tui\s*,\s*["']Cargo\.toml["']\s*\)""", gen)
+        self.assertIsNone(workspace, "gen-github-refs-wasm.mjs builds through the workspace manifest a look's tree cannot load")
 
 
 class RecycledCheckoutTest(unittest.TestCase):
