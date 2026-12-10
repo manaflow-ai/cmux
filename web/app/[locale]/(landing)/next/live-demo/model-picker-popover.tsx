@@ -80,8 +80,14 @@ export function ModelPickerPopover({
   onToggleFast,
   onClose,
 }: Props) {
-  const [localProvider, setLocalProvider] = useState<ProviderId>("claude");
+  // Each time the picker opens it shows the selected model's provider.
+  const [localProvider, setLocalProvider] = useState<ProviderId>(selectedModel.provider);
+  const [wasOpen, setWasOpen] = useState(open);
   const [query, setQuery] = useState("");
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) setLocalProvider(selectedModel.provider);
+  }
   const [searchFocused, setSearchFocused] = useState(false);
   const tourDriven = tourPlaying || forcedProvider !== null;
   const rootRef = useRef<HTMLDivElement>(null);
@@ -246,7 +252,8 @@ export function ModelPickerPopover({
         </div>
       </div>
 
-      {/* Column 3: Reasoning effort + Fast toggle */}
+      {/* Column 3: Reasoning effort + Fast toggle. Like the app, they keep the
+          current selection while you browse other providers. */}
       <div className="mp-right">
         <div className="mp-right-head">Reasoning</div>
         <div className="mp-reasoning-list" role="radiogroup" aria-label="Reasoning effort">
