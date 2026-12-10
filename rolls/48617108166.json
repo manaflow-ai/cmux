@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48617108166",
+  "recorded_at": "2026-12-10T19:16:00Z",
+  "reason": "cmux-tui df60beba7dd7 changes the image's cmux-tui (pinned 462f76453ca5)",
+  "dry_run": false,
+  "cmux_tui": "df60beba7dd702314baccc6e82cd8ef71ef639d7",
+  "fixes": [
+    {
+      "sha": "cd16fbf8a4d6f61c50a3be21067d81464e6ad2eb",
+      "mergedAt": "2026-12-10T09:17:57-08:00",
+      "subject": "fix(app-try): clean side bundle state on end and prefer cmux-gh cache for PR state (#72591)"
+    },
+    {
+      "sha": "26b7837d952ff0166e86b3ecb1176e1981ccf524",
+      "mergedAt": "2026-12-10T17:02:14Z",
+      "subject": "acpmux: bind the daemon socket again when it drops every client slow to send (#79498)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T19:16:00Z",
+    "snapshot_id": "sh-0dd4e8e83b1d4104876b20c6d5a9458d",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48617108166): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "51a3508675335ee14e632c4ec005eb7d540c7417",
+    "image": "cloud-native-auto-df60beba-48617108166-1",
+    "revision": "ci-48617108166-1",
+    "at": "2026-12-10T19:16:00Z"
+  },
+  "rolled_back": false
+}
