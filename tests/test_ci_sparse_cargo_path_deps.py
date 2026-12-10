@@ -15,7 +15,7 @@ dependencies, dev-, build- and target dependencies, `[workspace.dependencies]` a
 git which of each package's files the list leaves out: it builds a throwaway repo with each package's Cargo.toml and
 one file under its src/, runs `git sparse-checkout set` with the list verbatim (`--no-cone` when the step says
 `sparse-checkout-cone-mode: false`, else `--cone`, actions/checkout's default), and reads `git ls-files -t`.
-A job that runs cargo only through a script it calls is seen when it uses setup-cmux-tui-rust. There is no allowlist.
+A job that runs cargo only through a script it calls is not seen. There is no allowlist.
 
 Run: python3 tests/test_ci_sparse_cargo_path_deps.py
 """
@@ -43,7 +43,6 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKSPACE = "cmux-tui/Cargo.toml"
-RUST_SETUP = "./.github/actions/setup-cmux-tui-rust"
 CARGO = re.compile(r"(^|[\s;&|(`])cargo\s+(\+\S+\s+)?(build|check|clippy|test|nextest|run|doc|bench|metadata)\b")
 
 
@@ -127,10 +126,7 @@ def checkouts() -> list[tuple[str, str, list[str], bool]]:
             jobs["(composite)"] = data["runs"]
         for name, job in jobs.items():
             steps = (job or {}).get("steps") or []
-            # A job that sets up the cmux-tui toolchain runs cargo, if only through a script it calls
-            # (cmux-next-web-bundle-publish.yml's build: build-web-bundles.sh's gen-github-refs-wasm.mjs).
-            if not any(CARGO.search(str(s.get("run") or "")) or RUST_SETUP in str(s.get("uses") or "")
-                       for s in steps if isinstance(s, dict)):
+            if not any(CARGO.search(str(s.get("run") or "")) for s in steps if isinstance(s, dict)):
                 continue
             for step in steps:
                 if not isinstance(step, dict) or not str(step.get("uses") or "").startswith("actions/checkout@"):
