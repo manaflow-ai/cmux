@@ -158,5 +158,19 @@ class PublishMidRunTests(unittest.TestCase):
         self.assertNotIn('== to_item["build"]', SCRIPT.read_text())
 
 
+class FeedSourceTests(unittest.TestCase):
+    def test_expected_source_stays_with_its_feed_build(self):
+        source = "a" * 40
+        xml = f"""<rss><channel><item><sparkle:version>101</sparkle:version>
+          <cmux:sourceCommit>{source}</cmux:sourceCommit>
+          <enclosure url="https://feed.invalid/101.dmg"/></item>
+          <item><sparkle:version>100</sparkle:version>
+          <enclosure url="https://feed.invalid/100.dmg"/></item></channel></rss>"""
+        with patch.object(replay, "fetch", return_value=io.BytesIO(xml.encode())):
+            items = replay.feed_items()
+        self.assertEqual(items[0].get("source_commit"), source)
+        self.assertIsNone(items[1].get("source_commit"))
+
+
 if __name__ == "__main__":
     unittest.main()
