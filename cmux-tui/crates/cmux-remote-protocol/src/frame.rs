@@ -181,6 +181,17 @@ impl FrameFlags {
     pub const HEARTBEAT_REQUEST: Self = Self(1 << 7);
     /// Daemon response to a liveness probe on the control lane, stream zero.
     pub const HEARTBEAT_RESPONSE: Self = Self(1 << 8);
+    /// A tunnel stream's receive window (`tunnel-resume-v1`): the payload is the stream's
+    /// consumed byte count, eight bytes big-endian, and the sender may have at most the
+    /// stream's window beyond it in flight. Tunnel lane, a stream other than zero, no other
+    /// flag but `reliable` and `replay`. Sent only to a peer that negotiated tunnel resume.
+    pub const WINDOW: Self = Self(1 << 9);
+    /// A link-level liveness probe (`link-probe-v1`): the peer's link reader answers it with
+    /// [`Self::LINK_PROBE_ANSWER`] on the same carrier, never its application. Any lane, stream
+    /// zero, sequence zero, no payload and no other flag. Sent only to a peer that negotiated it.
+    pub const LINK_PROBE: Self = Self(1 << 10);
+    /// The answer to a [`Self::LINK_PROBE`], with the probe's lane; the same shape.
+    pub const LINK_PROBE_ANSWER: Self = Self(1 << 11);
 
     /// Every flag the decoder accepts, with its stable name for wire diagnostics.
     pub const NAMED: &'static [(&'static str, Self)] = &[
@@ -193,6 +204,9 @@ impl FrameFlags {
         ("session-close", Self::SESSION_CLOSE),
         ("heartbeat-request", Self::HEARTBEAT_REQUEST),
         ("heartbeat-response", Self::HEARTBEAT_RESPONSE),
+        ("window", Self::WINDOW),
+        ("link-probe", Self::LINK_PROBE),
+        ("link-probe-answer", Self::LINK_PROBE_ANSWER),
     ];
 
     #[allow(
@@ -265,6 +279,8 @@ impl WireFrame {
         }
         validate_session_close(self.lane, self.flags, self.stream, self.payload.len())?;
         validate_heartbeat(self.lane, self.flags, self.stream, self.payload.len())?;
+        validate_window(self.lane, self.flags, self.stream, self.payload.len())?;
+        validate_link_probe(self.flags, self.stream, self.sequence, self.payload.len())?;
 
         let mut encoded = Vec::with_capacity(HEADER_BYTES + self.payload.len());
         encoded.extend_from_slice(&MAGIC);
@@ -320,6 +336,8 @@ impl WireFrame {
         }
         validate_session_close(lane, flags, stream, payload_len)?;
         validate_heartbeat(lane, flags, stream, payload_len)?;
+        validate_window(lane, flags, stream, payload_len)?;
+        validate_link_probe(flags, stream, sequence, payload_len)?;
 
         Ok(Self {
             session: SessionId(session),
@@ -377,6 +395,44 @@ fn validate_heartbeat(
     Ok(())
 }
 
+/// The byte length of a [`FrameFlags::WINDOW`] payload.
+pub const WINDOW_PAYLOAD_BYTES: usize = 8;
+
+fn validate_window(
+    lane: Lane,
+    flags: FrameFlags,
+    stream: u64,
+    payload_len: usize,
+) -> Result<(), FrameDecodeError> {
+    if !flags.contains(FrameFlags::WINDOW) {
+        return Ok(());
+    }
+    let allowed = FrameFlags::WINDOW.union(FrameFlags::RELIABLE).union(FrameFlags::REPLAY);
+    let incompatible = flags.bits() & !allowed.bits() != 0;
+    if lane != Lane::Tunnel || stream == 0 || payload_len != WINDOW_PAYLOAD_BYTES || incompatible {
+        return Err(FrameDecodeError::InvalidWindow);
+    }
+    Ok(())
+}
+
+fn validate_link_probe(
+    flags: FrameFlags,
+    stream: u64,
+    sequence: u64,
+    payload_len: usize,
+) -> Result<(), FrameDecodeError> {
+    let probe = flags.contains(FrameFlags::LINK_PROBE);
+    let answer = flags.contains(FrameFlags::LINK_PROBE_ANSWER);
+    if !probe && !answer {
+        return Ok(());
+    }
+    let only = if probe { FrameFlags::LINK_PROBE } else { FrameFlags::LINK_PROBE_ANSWER };
+    if flags != only || stream != 0 || sequence != 0 || payload_len != 0 {
+        return Err(FrameDecodeError::InvalidLinkProbe);
+    }
+    Ok(())
+}
+
 /// Reads the fixed header fields in wire order. The field widths add up to
 /// `HEADER_BYTES`, so a read past the end cannot happen; it would yield zeros.
 struct HeaderFields<'a>(&'a [u8]);
@@ -405,6 +461,8 @@ pub enum FrameDecodeError {
     AckHasPayload,
     InvalidSessionClose,
     InvalidHeartbeat,
+    InvalidWindow,
+    InvalidLinkProbe,
 }
 
 impl FrameDecodeError {
@@ -451,6 +509,12 @@ impl fmt::Display for FrameDecodeError {
             ),
             Self::InvalidHeartbeat => formatter.write_str(
                 "heartbeat frame must have one heartbeat flag on empty control-lane stream zero",
+            ),
+            Self::InvalidWindow => formatter.write_str(
+                "window frame must carry an 8-byte count on a tunnel-lane stream, without stream flags",
+            ),
+            Self::InvalidLinkProbe => formatter.write_str(
+                "link probe frame must be empty, unsequenced stream zero with one probe flag only",
             ),
         }
     }

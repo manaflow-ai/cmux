@@ -360,6 +360,10 @@ pub struct AcceptedSecureLink {
     pub lanes: Vec<Lane>,
     pub generation: u64,
     pub connection_attempt: ConnectionAttemptId,
+    /// The hello asked for `tunnel-resume-v1`.
+    pub tunnel_resume: bool,
+    /// The hello asked for `link-probe-v1` (`crate::link_probe`).
+    pub link_probe: bool,
 }
 
 pub(crate) struct VerifiedSecureLink {
@@ -370,6 +374,8 @@ pub(crate) struct VerifiedSecureLink {
     connection_attempt: ConnectionAttemptId,
     resume: BTreeMap<Lane, u64>,
     early: Vec<Bytes>,
+    tunnel_resume: bool,
+    link_probe: bool,
 }
 
 /// The range a client's prelude offers: `protocol` up to `protocol_max`.
@@ -447,6 +453,7 @@ struct ClientPrelude {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[cfg_attr(test, derive(Default))]
 struct ClientHello {
     device_name: String,
     resume: BTreeMap<Lane, u64>,
@@ -458,6 +465,14 @@ struct ClientHello {
     /// older daemon ignores it, and the frames reach it in the replay after the commit.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     early: Vec<String>,
+    /// The client asks for `tunnel-resume-v1` (`crate::tunnel_resume`). Absent from an older
+    /// client; an older daemon ignores it and its link-ready never grants it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    tunnel_resume: bool,
+    /// The client asks for `link-probe-v1` (`crate::link_probe`). Absent from an older client;
+    /// an older daemon ignores it and its link-ready never grants it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    link_probe: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -796,6 +811,8 @@ async fn complete_handshake(
             resume: config.resume,
             grant,
             early,
+            tunnel_resume: crate::tunnel_resume::requested(),
+            link_probe: crate::link_probe::requested(),
         })
         .map_err(CryptoError::Json)?;
         // IK is chosen only with a pinned key.
@@ -912,6 +929,8 @@ pub(crate) async fn verify_secure_link(
         connection_attempt: prelude.connection_attempt,
         resume: hello.resume,
         early,
+        tunnel_resume: hello.tunnel_resume,
+        link_probe: hello.link_probe,
     })
 }
 
@@ -969,6 +988,8 @@ pub(crate) async fn authorize_secure_link(
         lanes: verified.request.lanes,
         generation: verified.request.generation,
         connection_attempt: verified.connection_attempt,
+        tunnel_resume: verified.tunnel_resume,
+        link_probe: verified.link_probe,
     })
 }
 
@@ -1118,93 +1139,9 @@ async fn receive_secure_json<T: for<'de> Deserialize<'de>>(
     serde_json::from_slice(&encoded).map_err(CryptoError::Json)
 }
 
-#[derive(Debug)]
-pub enum CryptoError {
-    Random(String),
-    Json(serde_json::Error),
-    Noise(snow::Error),
-    LinkError(LinkError),
-    Link(String),
-    BadPrelude(String),
-    PayloadTooLarge(usize),
-    MissingRemoteStatic,
-    /// The link ended before the handshake did; `closed_by` names who ended it when the
-    /// transport says (a relay circuit's close code and reason).
-    UnexpectedEof {
-        closed_by: Option<String>,
-    },
-    DaemonKeyMismatch {
-        expected: String,
-        actual: String,
-    },
-    Unauthorized(String),
-    /// The peer accepted the transport but did not complete the prelude and
-    /// Noise exchange within the handshake deadline. A retryable carrier
-    /// failure, like any unavailable carrier: the link is torn down before
-    /// this is reported, so nothing holds TCP between attempts, and the
-    /// caller's ReconnectPolicy (attempt limits, backoff, startup budget)
-    /// decides when to stop redialing and exit.
-    HandshakeTimeout {
-        timeout: Duration,
-    },
-    /// The client's remote protocol is outside this daemon's range (hq RFD 0224).
-    VersionIncompatible(cmux_remote_protocol::VersionIncompatible),
-    /// The target refused the handshake before Noise finished and said why
-    /// (crypto_refusal.rs); retryable or not as it marked it.
-    Refused(HandshakeRefusal),
-}
-
-impl fmt::Display for CryptoError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Random(message) => write!(formatter, "secure randomness failed: {message}"),
-            Self::Json(error) => write!(formatter, "handshake JSON failed: {error}"),
-            Self::Noise(error) => write!(formatter, "Noise handshake failed: {error}"),
-            Self::LinkError(error) => write!(formatter, "{error}"),
-            Self::Link(message) => write!(formatter, "secure link failed: {message}"),
-            Self::BadPrelude(message) => write!(formatter, "invalid handshake prelude: {message}"),
-            Self::PayloadTooLarge(size) => {
-                write!(formatter, "handshake payload is too large: {size}")
-            }
-            Self::MissingRemoteStatic => {
-                formatter.write_str("Noise handshake omitted remote static key")
-            }
-            Self::UnexpectedEof { closed_by: None } => {
-                formatter.write_str("link closed during handshake")
-            }
-            Self::UnexpectedEof { closed_by: Some(who) } => {
-                write!(formatter, "link closed during handshake: {who}")
-            }
-            Self::DaemonKeyMismatch { expected, actual } => {
-                write!(formatter, "daemon key mismatch: expected {expected}, got {actual}")
-            }
-            Self::Unauthorized(message) => {
-                write!(formatter, "authorization failed: {message}")?;
-                match unauthorized_next_step(message) {
-                    Some(step) => write!(formatter, "; {step}"),
-                    None => Ok(()),
-                }
-            }
-            Self::HandshakeTimeout { timeout } => write!(
-                formatter,
-                "secure link handshake timed out after {}ms: the endpoint accepted the \
-                 connection but never completed the cmux remote handshake",
-                timeout.as_millis()
-            ),
-            Self::VersionIncompatible(refusal) => write!(
-                formatter,
-                "{}: {}",
-                refusal.code(),
-                refusal.message("the client", "the daemon")
-            ),
-            Self::Refused(refusal) => {
-                write!(formatter, "the target refused the handshake: {}", refusal.reason)
-            }
-        }
-    }
-}
-
-impl std::error::Error for CryptoError {}
+#[path = "crypto_error.rs"]
+mod error;
+pub use error::CryptoError;
 
 #[path = "crypto_open.rs"]
 mod open;
@@ -1220,7 +1157,6 @@ mod refusal_tests;
 
 #[path = "crypto_next_step.rs"]
 mod next_step;
-use next_step::unauthorized_next_step;
 
 #[cfg(test)]
 #[path = "crypto_next_step_tests.rs"]
