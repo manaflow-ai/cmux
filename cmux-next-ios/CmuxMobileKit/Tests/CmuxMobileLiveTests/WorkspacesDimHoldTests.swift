@@ -106,5 +106,29 @@ extension WorkspacesChannelLostTests {
         rig.live.presenceForTests(quit, teamID: teamID)
         #expect(!Self.macOnline(rig))
     }
+
+    /// A Mac whose list the phone kept (`KeptList`) is asked what changed since in the link's
+    /// setup. Its kept rows are not dimmed while that one answer is on its way, and are dimmed
+    /// when the Mac does not answer within the hold's bound.
+    @Test func keptRowsAreNotDimmedWhileTheMacAnswersWhatChangedSince() async throws {
+        KeptList(macID: "m1", epoch: "0123456789abcdef", seq: 1, tree: Data("{\"workspaces\":[]}".utf8), digests: [:]).save()
+        defer { KeptList.forget("m1") }
+        try #require(KeptList.cursor("m1") != nil, "the kept list was saved")
+        let row = Workspace(id: "w1", macID: "m1", title: "kept", directory: "~", tabs: [], lastActivityAt: Date())
+        // The Mac's daemon answers nothing: the check stays on its way.
+        let rig = try await rig(untilLive: false, cached: [row]) { $0.mutesDaemon = true }
+        defer { rig.stop() }
+        try await eventually("the kept rows to be held as live") { rig.store.macRowsHeld == ["m1"] }
+        #expect(rig.phase.isStale, "last-known underneath until the Mac answers")
+        #expect(!Self.dims(rig), "kept rows of a linked Mac dimmed during the check")
+        var waited: Duration = .zero
+        while waited < LiveCoordinator.rowsHoldGrace + .seconds(1) {
+            rig.clock.advance(by: .milliseconds(250))
+            waited += .milliseconds(250)
+            try await Task.sleep(for: .milliseconds(2)) // test: lets what the clock woke run
+        }
+        try await eventually("the rows to dim: the Mac never answered") { Self.dims(rig) }
+        #expect(rig.store.macRowsHeld.isEmpty)
+    }
 }
 #endif
