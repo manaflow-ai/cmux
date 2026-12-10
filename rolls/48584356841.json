@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48584356841",
+  "recorded_at": "2026-12-10T16:46:37Z",
+  "reason": "cmux-tui 5de5b258c036 changes the image's cmux-tui (pinned 85d03e28e4e8)",
+  "dry_run": false,
+  "cmux_tui": "5de5b258c036dd64d5a00044c2443627adf3726a",
+  "fixes": [
+    {
+      "sha": "7ca377cbce04f2bd33a73caa8585eff9a4964efc",
+      "mergedAt": "2026-12-10T06:33:00-08:00",
+      "subject": "cmux-tui-core: the loopback_forward lib tests compile again (#79460)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T16:46:37Z",
+    "snapshot_id": "sh-952c56ffc0594b48af25edbb699290c7",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48584356841): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "be3e5a9356ed676fd20c7cdf6b4bc58dd9054d57",
+    "image": "cloud-native-auto-5de5b258-48584356841-1",
+    "revision": "ci-48584356841-1",
+    "at": "2026-12-10T16:46:37Z"
+  },
+  "rolled_back": false
+}
