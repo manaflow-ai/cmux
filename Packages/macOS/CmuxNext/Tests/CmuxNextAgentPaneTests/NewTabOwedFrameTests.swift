@@ -355,6 +355,42 @@ struct NewTabOwedFrameTests {
         #expect(view.owesNewTabFrame, "the move paid a debt the page has not drawn")
     }
 
+    /// A New Workspace key from a chat: the window's hold keeps the chat while the new workspace's page owes its frame,
+    /// the page draws out of sight for the hold, and the daemon's pane takes it over from the stand-in's meanwhile. Its
+    /// frame comes later than the hold's limit (a slow trust read, a loaded Mac). When the hold ends, the page shows in
+    /// its pane with what it drew, not the pane's bare ground until its frame: the hold's end brings it back in place.
+    @Test func aPageTakenOverFromItsStandInDuringAHoldShowsWhatItDrewWhenTheHoldEndsBeforeItsFrame() async throws {
+        let (view, _, frames) = try await makePage(chromium: true)
+        #expect(view.prepareNewTab(Self.there))
+        try #require(view.owesNewTabFrame && frames.asked.count == 1)
+
+        let window = makeWindow(Self.size)
+        defer { window.close() }
+        // The stand-in's pane shows it first; the window's hold has it draw out of sight.
+        let standIn = Pane(frame: NSRect(origin: .zero, size: Self.size))
+        window.contentView?.addSubview(standIn)
+        standIn.addSubview(view)
+        view.frame = standIn.bounds
+        view.layoutSubtreeIfNeeded()
+        try #require(view.drawUnseenForPaintHold(), "fixture: the page does not draw out of sight for the hold")
+
+        // The daemon's pane takes the tab over while the hold runs.
+        let taken = Pane(frame: NSRect(origin: .zero, size: Self.size))
+        window.contentView?.addSubview(taken)
+        view.coverMove(in: taken, size: Self.size, limit: .seconds(3), keepsDrawnFrame: true) { _ in }
+        taken.addSubview(view)
+        view.frame = taken.bounds
+        view.layoutSubtreeIfNeeded()
+        #expect(view.holdsPageAway, "the page left the place it draws in for the hold before the hold ended")
+
+        // The hold's limit passes before the page drew its new screen.
+        view.endDrawingUnseen()
+        view.layoutSubtreeIfNeeded()
+        #expect(view.owesNewTabFrame, "fixture: the page paid its frame before the hold ended")
+        #expect(!view.holdsPageAway, "the hold ended and the new pane shows its bare ground until the page's frame")
+        #expect(view.pageContent.frame == view.topBar.pageFrame(in: view.bounds), "the page is not in its place in the pane")
+    }
+
     @Test func aChromiumPageThatDrewItsScreenShowsInItsPanesFirstLayout() async throws {
         let (view, chromium, frames) = try await makePage(chromium: true)
         let fake = try #require(chromium)
