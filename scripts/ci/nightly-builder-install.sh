@@ -2,7 +2,7 @@
 # Install or update the dedicated cmux-next nightly builder on one Mac mini.
 # Design: plans/cmux-next/nightly-builder-DESIGN.md.
 #
-#   scripts/ci/nightly-builder-install.sh cmux22
+#   scripts/ci/nightly-builder-install.sh HOST
 #
 # Run from a checkout on a machine with `gh` (repo admin) and SSH to the host.
 # Idempotent: re-running updates the scripts and LaunchAgents and keeps an

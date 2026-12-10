@@ -99,7 +99,7 @@ class Harness:
             **env,
         }
         installed = subprocess.run(["bash", str(SCRIPT), "--install"], env=self.env,
-                                   capture_output=True, text=True, check=True)
+                                   capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
         assert "wait through a rate limit" in installed.stdout, installed
         self.shim = Path(self.github_path.read_text().strip()) / "gh"
 
@@ -148,7 +148,7 @@ class WrapperTests(unittest.TestCase):
         h = self.harness()
         before = int(time.time())
         out = subprocess.run(["bash", str(SCRIPT), "--install", "--job-minutes", "10"], env=h.env,
-                             capture_output=True, text=True, check=True)
+                             capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
         self.assertIn("10-minute limit", out.stdout)
         deadline = int((h.runner_temp / "gh-budget-wait" / "deadline").read_text())
         self.assertTrue(before + 600 <= deadline <= int(time.time()) + 600, deadline)
@@ -179,7 +179,7 @@ class WrapperTests(unittest.TestCase):
         # One job deadline: gh_http.py's GH_HTTP_DEADLINE_AT counts the same as JOB_END_EPOCH.
         h = self.harness(refusals=1, GH_BUDGET_WAIT_MAX_SECONDS="3600")
         self.fake_sleep(h)
-        h.env["GH_HTTP_DEADLINE_AT"] = str(int(time.time()) + 30)
+        h.env["GH_HTTP_DEADLINE_AT"] = str(int(time.time()) + 30)  # short knob: an absolute epoch 30 s ahead, the job deadline gh_http reads; the fake sleep only records waits
         result = h.gh("api", "x")
         self.assertNotEqual(result.returncode, 0, result)
         self.assertFalse((h.state / "slept").exists())
@@ -189,7 +189,7 @@ class WrapperTests(unittest.TestCase):
         github_env = h.runner_temp / "github_env"
         h.env["GITHUB_ENV"] = str(github_env)
         subprocess.run(["bash", str(SCRIPT), "--install", "--job-minutes", "10"], env=h.env,
-                       capture_output=True, text=True, check=True)
+                       capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
         line = [l for l in github_env.read_text().splitlines() if l.startswith("JOB_END_EPOCH=")]
         self.assertEqual(len(line), 1, github_env.read_text())
         self.assertEqual(line[0].split("=", 1)[1], (h.runner_temp / "gh-budget-wait" / "deadline").read_text().strip())
@@ -225,7 +225,7 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(markers, [{"on": "github-api-budget", "class": "quota", "bound_s": 1, "waited_s": 1}])
         self.assertNotIn("CMUX-WAIT", result.stdout)
         # A caller merging stderr into stdout compares it exactly, so it gets no marker.
-        out = subprocess.run(["bash", "-c", f'"{h.shim}" api x 2>&1'], env=h.env, capture_output=True, text=True)
+        out = subprocess.run(["bash", "-c", f'"{h.shim}" api x 2>&1'], env=h.env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(out.stdout, "ok api x\n")
 
     def test_a_secondary_limit_in_the_json_body_counts(self) -> None:
@@ -239,7 +239,7 @@ class WrapperTests(unittest.TestCase):
         summary = h.runner_temp / "summary.md"
         h.env["GITHUB_STEP_SUMMARY"] = str(summary)
         out = subprocess.run(["bash", "-c", f'x="$("{h.shim}" api x 2>&1)"; printf "%s" "$x"'],
-                             env=h.env, capture_output=True, text=True, check=True)
+                             env=h.env, capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
         self.assertEqual(out.stdout, "ok api x")
         self.assertIn("GitHub API budget: gh api x was refused", summary.read_text())
         self.assertIn("gh api x was refused", (h.runner_temp / "gh-budget-wait" / "waits.log").read_text())
@@ -486,7 +486,7 @@ class WrapperTests(unittest.TestCase):
         # Without `-` the caller's stdin is left alone (a `while read` loop keeps its input).
         h = self.harness()
         script = f'printf "1\\n2\\n" | while read n; do "{h.shim}" api "x$n" >/dev/null; echo "got $n"; done'
-        out = subprocess.run(["bash", "-c", script], env=h.env, capture_output=True, text=True, check=True)
+        out = subprocess.run(["bash", "-c", script], env=h.env, capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL)
         self.assertEqual(out.stdout, "got 1\ngot 2\n")
 
     def test_reserve_waits_only_under_the_margin(self) -> None:
@@ -606,7 +606,7 @@ class WrapperTests(unittest.TestCase):
     def test_install_without_gh_is_a_warning(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             env = {"PATH": "/nonexistent", "RUNNER_TEMP": tmp, "GITHUB_PATH": f"{tmp}/p"}
-            result = subprocess.run(["/bin/bash", str(SCRIPT), "--install"], env=env, capture_output=True, text=True)
+            result = subprocess.run(["/bin/bash", str(SCRIPT), "--install"], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode, 0)
             self.assertIn("::warning", result.stdout)
             self.assertFalse(os.path.exists(f"{tmp}/p"))
@@ -647,13 +647,16 @@ ONE_MINI_THEN = re.compile(r"vars\.CI_NIGHTLY_MINI != '' && [^|]+ && \d+ \|\| (.
 
 
 def mode_off_timeout(value: object) -> str:
-    """A timeout-minutes value with one-mini mode off."""
+    """A timeout-minutes value with one-mini mode off; a constant expression (`${{ 75 }}`) is its number."""
     one_mini = ONE_MINI_TIMEOUT.fullmatch(str(value))
     if one_mini:
-        return one_mini.group(1)
-    whole = gh_expressions.STRIPPED.fullmatch(str(value))
-    then = ONE_MINI_THEN.fullmatch(whole.group(1)) if whole else None
-    return f"${{{{ {then.group(1)} }}}}" if then else str(value)
+        out = one_mini.group(1)
+    else:
+        whole = gh_expressions.STRIPPED.fullmatch(str(value))
+        then = ONE_MINI_THEN.fullmatch(whole.group(1)) if whole else None
+        out = f"${{{{ {then.group(1)} }}}}" if then else str(value)
+    constant = re.fullmatch(r"\$\{\{\s*(\d+)\s*\}\}", out.strip())
+    return constant.group(1) if constant else out
 
 
 # A job timeout that differs on nightly-next: `${{ ... track == 'nightly-next' && NEXT || OTHER }}`.
@@ -679,6 +682,9 @@ SHARED_TOKEN_ONLY = {
     ("resolve-nightly-cmux-tui-client", "Build the tip while its tree publishes"),
     ("resolve-nightly-cmux-tui-client", "Resolve cmux-tui client commit"),
     ("resolve-nightly-cmux-tui-client", "Leave the build slot to a newer nightly-next push"),
+    # Read-only run lookups on the one job's own github.token, no wait on its budget (the 2026-12-09 base entries).
+    ("resolve-nightly-cmux-tui-client", "Choose the build commit"),
+    ("build-nightly-app", "Shadow: compare with the golden Release compile"),
     # The tick wake after nightly-next-one, a workflow dispatch like retry-nightly-next's (which reads
     # github.token from its job env). The release App cannot dispatch (contents and workflows, not actions), so
     # github.token goes first and a refusal moves to cmux-bot and the CI pools (GH_TOKEN_SPARE, GH_TOKEN_SPARES)
@@ -738,6 +744,9 @@ def shared_token_only_steps(jobs: dict, names=PUBLISH_PATH) -> list[tuple[str, s
 # that be a blocking step"); they post on the cmux-bot App's token and give up after 60 s of refusals.
 BOUNDED_WAIT_STEPS = {
     ("published-in", "Comment the build on its PRs"): "scripts/ci/nightly-steps/published-in-comment-prs.sh",
+    # Measurement only (continue-on-error): its two GitHub reads never wait out a budget past a minute.
+    ("build-nightly-app", "Shadow: compare with the golden Release compile"):
+        "scripts/ci/nightly-steps/shadow-compare-golden.sh",
 }
 
 
@@ -856,6 +865,15 @@ class WorkflowTests(unittest.TestCase):
             # A step bounded on its own that calls gh needs the hour too, or it times out mid-wait.
             for step in self.jobs[name]["steps"]:
                 if "timeout-minutes" in step and "GH_TOKEN" in step.get("env", {}):
+                    if name == "publish-nightly-reel" and step.get("id") == "clips":
+                        # The fallback publisher can wait for quota when discovery returns no verdict.
+                        self.assertEqual(step["env"].get("GH_BUDGET_WAIT_MAX_SECONDS"), "0")
+                        self.assertEqual(step["timeout-minutes"], 1)
+                        self.assertIs(step.get("continue-on-error"), True)
+                        for step_name in ("Install ffmpeg", "Build and publish the reel"):
+                            fallback = next(s for s in self.jobs[name]["steps"] if s.get("name") == step_name)
+                            self.assertEqual(fallback["if"], "steps.clips.outputs.found != 'false'")
+                        continue
                     script = BOUNDED_WAIT_STEPS.get((name, step.get("name")))
                     if script:
                         # Capped on purpose: its own wait bound sits inside the step's timeout, so it never sleeps to a reset.
@@ -869,7 +887,7 @@ class WorkflowTests(unittest.TestCase):
     def test_the_attestation_signs_offline_and_never_waits_for_the_budget(self) -> None:
         job = self.jobs["attest-nightly-remote-daemon"]
         # The all-nightly reservation, then our nightly-only pool, never Blacksmith (nightlies run only on our runners; run 41717500642
-        # attested on cmux7s-mac-mini-glaeda-nightly-only-3).
+        # attested on cmux67s-glaeda-nightly-only-3).
         cells = workflow_jobs.runs_on_cells(job)
         self.assertIsNotNone(cells, "attest-nightly-remote-daemon: runs-on has a matrix value nothing resolves")
         self.assertEqual(len(cells), 1, cells)
