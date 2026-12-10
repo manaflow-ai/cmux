@@ -136,11 +136,14 @@ export function parseSignInStart(reply: unknown): SignInStarted | undefined {
   if (!url) return undefined;
   const auto = autoSignIn(value.autoUrl);
   const code = typeof value.userCode === "string" && value.userCode.trim() ? value.userCode.trim() : undefined;
+  // The daemon always sends `needsCode: true` for Claude (the manual fallback url needs a pasted code),
+  // even when it also sends `autoUrl` + `callbackPort` (which the host opens and completes automatically
+  // via http://localhost:<port>/callback without showing a code). Prefer approve whenever autoUrl matches.
   const way: SignInStarted["way"] = code
     ? { kind: "code", code }
-    : value.needsCode === true || !(auto && value.callbackPort === auto.port)
-      ? { kind: "paste" }
-      : { kind: "approve" };
+    : auto && value.callbackPort === auto.port
+      ? { kind: "approve" }
+      : { kind: "paste" };
   return {
     account: value.account,
     loginId: value.loginId,

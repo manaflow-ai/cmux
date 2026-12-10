@@ -44,9 +44,20 @@ export function modelEndpointBackend(
 }
 
 /** The brand mark a connection shows (agentBrands.generated.ts names). */
-export function markOf(connection: Pick<ModelConnection, "kind" | "provider">): string {
+export function markOf(
+  connection: Pick<ModelConnection, "kind" | "provider"> & Partial<Pick<ModelConnection, "id" | "label" | "families">>,
+): string {
   if (connection.kind === "claude-login" || connection.kind === "claude-token") return "claude";
   if (connection.kind === "codex-login" || connection.kind === "chatgpt-plan") return "openai";
+  // Older daemons fell back to provider="openai" for unrecognized native-login rows (e.g. Antigravity).
+  if (connection.kind === "native-login") {
+    const family = connection.families?.[0]?.toLowerCase();
+    const hint = `${connection.id ?? ""} ${connection.label ?? ""}`.toLowerCase();
+    if (family === "antigravity" || hint.includes("antigravity")) return "antigravity";
+    if (family === "gemini" || hint.includes("gemini")) return "gemini";
+    if (family === "grok" || hint.includes("grok")) return "grok";
+    if (family === "cursor" || hint.includes("cursor")) return "cursor";
+  }
   const mark = providerById(connection.provider)?.mark;
   return mark && "agent" in mark ? mark.agent : connection.provider;
 }

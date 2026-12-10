@@ -115,6 +115,7 @@ mark {
    the padding at either end; the scrollbar's strip on the right stays unmasked. */
 .content {
   overflow-y: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   --content-fade-top: var(--page-size-18);
   --content-fade-bottom: var(--page-size-28);

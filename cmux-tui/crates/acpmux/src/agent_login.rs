@@ -1038,6 +1038,29 @@ pub(crate) async fn check_claude_login_available(cli: &Cli) -> Result<(), LoginE
     refuse_pending_claude(&cli.store(Agent::Claude))
 }
 
+/// Cancel a pending Claude sign-in for `store` only when no code has been submitted yet,
+/// returning the superseded login ID if one was ended.
+pub(crate) async fn cancel_unsubmitted_claude(store: &Path) -> Option<String> {
+    let _guard = CLAUDE_ACCOUNT.lock().await;
+    let slot: Slot = (Agent::Claude, store.to_path_buf());
+    let candidate = {
+        let table = lock_table();
+        table.get(&slot).map(|e| (e.id.clone(), e.running.clone(), e.code_sent.clone()))
+    };
+    let (id, running, code_sent) = candidate?;
+    match running.try_lock() {
+        Ok(_held) if !code_sent.load(Ordering::SeqCst) => {
+            end(&id);
+            Some(id)
+        }
+        Err(_) if !code_sent.load(Ordering::SeqCst) => {
+            end(&id);
+            Some(id)
+        }
+        _ => None,
+    }
+}
+
 pub(crate) async fn claude_status(machine: &Machine, cli: &Cli) -> Result<Value, LoginError> {
     machine.refuse_shared()?;
     let output = claude_auth_command(cli, &["auth", "status", "--json"]).await?;

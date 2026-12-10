@@ -4,6 +4,7 @@
 // A running sign-in draws the device card (DeviceSignInCard) where `look` puts it: inside the row
 // (inline), over the page (sheet) or as one strip over the list (strip).
 import { Button } from "../../../ui/Button";
+import { defaultAccountLabel } from "../accountLabels";
 import { ACCOUNT_FAMILIES, type AccountFamily, type AccountRowWire, type SignInView } from "./accountSignIn";
 import { DeviceSignInCard, ProviderMark, type DeviceSignInCardProps, type SignInLook } from "./DeviceSignInCard";
 import { useSignInStrings } from "./strings";
@@ -65,16 +66,18 @@ export function AccountSwitcher(props: AccountSwitcherProps) {
               )}
               {rows.map((row) => {
                 const waits = busy === row.id || (signingHere && onRow(row));
+                const title = defaultAccountLabel(row.id, row.name, row.email);
+                const showEmail = Boolean(row.email && row.email.toLowerCase() !== title.toLowerCase());
                 return (
                   <div className="row accounts-row" key={row.id} data-sign-in-account={row.id}>
                     <div className="row-main">
                       <ProviderMark family={family} />
                       <div className="row-label">
-                        <div className="row-title">{row.name}</div>
-                        {(row.email && row.email !== row.name) || row.plan || row.builtin ? (
+                        <div className="row-title">{title}</div>
+                        {showEmail || row.plan || row.builtin ? (
                           <div className="row-help">
                             {[
-                              row.email && row.email !== row.name ? row.email : null,
+                              showEmail ? row.email : null,
                               row.plan ?? null,
                               row.builtin ? strings.t("signIn.account.cliLogin") : null,
                             ]

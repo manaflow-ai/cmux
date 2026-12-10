@@ -13,7 +13,7 @@ import { intl } from "../../../ui/intl";
 import { Disclosure } from "../../../ui/Disclosure";
 import "../paneStrings";
 import { useT } from "../../../agent-session/acpmux/i18n";
-import { useStore } from "../context";
+import { useSettingsSelector, useStore } from "../context";
 import {
   BillingExtraMinutes,
   BillingModelUsage,
@@ -30,6 +30,8 @@ const BILLING_KEY = [...settingsKeys.all, "billing"] as const;
 /** Reads on mount, on Refresh/Retry, and when the window regains focus after checkout/portal; never polls. */
 export function BillingCard() {
   const store = useStore();
+  const accounts = useSettingsSelector((state) => state.accounts);
+  const explicitlySignedOut = Boolean(accounts?.cmux?.buttons.some((button) => button.id === "cmux.signIn"));
   const [busy, setBusy] = useState(false);
   const [actionFailed, setActionFailed] = useState(false);
   const query = useQuery(
@@ -40,6 +42,7 @@ export function BillingCard() {
         if (!reply.ok) throw new Error(reply.error.code);
         return reply.value;
       },
+      enabled: !explicitlySignedOut,
       staleTime: 60_000,
       retry: false,
     },
@@ -48,6 +51,7 @@ export function BillingCard() {
   const refetch = query.refetch;
   // Refresh after returning from Stripe Checkout or the Billing Portal in the browser.
   useEffect(() => {
+    if (explicitlySignedOut) return;
     const focused = () => {
       if (document.visibilityState === "visible") void refetch();
     };
@@ -57,7 +61,7 @@ export function BillingCard() {
       window.removeEventListener("focus", focused);
       document.removeEventListener("visibilitychange", focused);
     };
-  }, [refetch]);
+  }, [explicitlySignedOut, refetch]);
 
   const openBilling = async () => {
     setBusy(true);
@@ -72,10 +76,10 @@ export function BillingCard() {
 
   return (
     <BillingCardView
-      summary={query.data ?? null}
-      failed={query.isError}
-      signedOut={query.isError && SIGNED_OUT.test(query.error.message)}
-      loading={query.isFetching}
+      summary={explicitlySignedOut ? null : (query.data ?? null)}
+      failed={explicitlySignedOut || query.isError}
+      signedOut={explicitlySignedOut || (query.isError && SIGNED_OUT.test(query.error.message))}
+      loading={!explicitlySignedOut && query.isFetching}
       busy={busy}
       actionFailed={actionFailed}
       onRetry={() => {

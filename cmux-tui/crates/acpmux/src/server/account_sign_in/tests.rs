@@ -314,3 +314,157 @@ fn a_github_row_is_ready_by_its_login_and_says_nothing_else() {
     let text = got.to_string().to_ascii_lowercase();
     assert!(!text.contains("token") && !text.contains("code"));
 }
+
+#[test]
+fn duplicate_email_account_matches_normalized_signed_in_rows_in_same_family() {
+    let mut signed_out = signed("claude-out", "claude", Some("same@cmux.dev"), false);
+    signed_out["signedIn"] = json!(false);
+    let rows = [
+        signed("claude-login", "claude", Some("Alice@Example.com"), true),
+        signed("codex-login", "codex", Some("bob@example.com"), true),
+        signed_out,
+    ];
+    assert_eq!(
+        duplicate_email_account("claude", Some("  alice@example.com "), &rows).as_deref(),
+        Some("claude-login")
+    );
+    assert_eq!(duplicate_email_account("claude", Some("bob@example.com"), &rows), None);
+    assert_eq!(duplicate_email_account("claude", Some("same@cmux.dev"), &rows), None);
+    assert_eq!(duplicate_email_account("claude", Some("   "), &rows), None);
+}
+
+#[test]
+fn reserved_id_prevents_concurrent_collision_and_releases_on_drop() {
+    let tmp = tempfile::tempdir().unwrap();
+    let accounts = [row("claude-login", "claude", "Claude Code login")];
+    let (id1, _, guard1) = ReservedId::reserve_new("claude", &accounts, None, tmp.path());
+    assert!(adding(&id1));
+    let (id2, _, guard2) = ReservedId::reserve_new("claude", &accounts, None, tmp.path());
+    assert_ne!(id1, id2);
+    assert!(adding(&id2));
+    drop(guard1);
+    assert!(!adding(&id1));
+    let (id3, _, guard3) = ReservedId::reserve_new("claude", &accounts, None, tmp.path());
+    assert_eq!(id3, id1);
+    drop(guard2);
+    drop(guard3);
+}
+
+#[test]
+fn drop_home_keeps_macos_claude_home_with_oauth_account() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("claude-2");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(
+        home.join(".claude.json"),
+        r#"{"oauthAccount":{"emailAddress":"dev@cmux.dev"}}"#,
+    )
+    .unwrap();
+    drop_home(Agent::Claude, &home, true);
+    assert!(home.is_dir(), "home with macOS .claude.json oauthAccount must not be deleted");
+}
+
+#[test]
+fn fallback_default_ranks_subscriptions_ahead_of_api_keys_skips_unusable_and_clears_global() {
+    let root = tempfile::tempdir().unwrap();
+    let routes_dir = root.path().join("routes");
+    let state = root.path().join("state");
+    std::fs::create_dir_all(&routes_dir).unwrap();
+    std::fs::create_dir_all(&state).unwrap();
+
+    // Non-app-server codex harness causes ChatgptPlan set_default_binding to fail with
+    // ChatgptAppServerRequired, exercising candidate iteration onto the next usable subscription.
+    let mut config: crate::config::Config = serde_json::from_value(json!({
+        "store": {"mode": "memory"},
+        "harnesses": {"codex-acp": {"argv": ["codex-acp"], "family": "codex"}},
+    }))
+    .unwrap();
+    config.path = Some(state.join("config.json"));
+    config.profile_sources = crate::config::ProfileSources::none();
+    config.profile_sources.cmux_json = Some(root.path().join("cmux.json"));
+
+    let sub_home = root.path().join("codex-sub");
+    std::fs::create_dir_all(&sub_home).unwrap();
+    std::fs::write(sub_home.join("auth.json"), r#"{"tokens":{"id_token":"tok"}}"#).unwrap();
+
+    let old_home = root.path().join("codex-old");
+    std::fs::create_dir_all(&old_home).unwrap();
+    routes::add(
+        Some(&routes_dir),
+        "codex-old",
+        &routes::file_from_json(&json!({
+            "kind": "direct-subscription",
+            "families": ["codex"],
+            "accountHome": old_home.display().to_string(),
+        }))
+        .unwrap(),
+        false,
+    )
+    .unwrap();
+
+    // Add an API key (id sorts alphabetically before subscription!), a ChatgptPlan that cannot
+    // bind on codex-acp, and a signed-in DirectSubscription.
+    routes::add(
+        Some(&routes_dir),
+        "a-api-key",
+        &routes::file_from_json(&json!({
+            "kind": "direct-api-key",
+            "families": ["codex"],
+            "secret": "env:FIXTURE_OPENAI_KEY",
+        }))
+        .unwrap(),
+        false,
+    )
+    .unwrap();
+    routes::add(
+        Some(&routes_dir),
+        "b-chatgpt",
+        &routes::file_from_json(&json!({
+            "kind": "chatgpt-plan",
+            "families": ["codex"],
+        }))
+        .unwrap(),
+        false,
+    )
+    .unwrap();
+    crate::chatgpt::store::write(
+        &state,
+        "b-chatgpt",
+        &crate::chatgpt::store::Record {
+            client_id: crate::chatgpt::CODEX_CLIENT_ID.into(),
+            sub: "sub-1".into(),
+            refresh_token: "rt-1".into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    routes::add(
+        Some(&routes_dir),
+        "z-codex-sub",
+        &routes::file_from_json(&json!({
+            "kind": "direct-subscription",
+            "families": ["codex"],
+            "accountHome": sub_home.display().to_string(),
+        }))
+        .unwrap(),
+        false,
+    )
+    .unwrap();
+
+    // Point global binding at codex-old (and disable built-in codex-login so host ~/.codex does
+    // not interfere with the deterministic candidate order).
+    let mut builtin_codex =
+        routes::find(Some(&routes_dir), routes::CODEX_LOGIN_ROUTE_ID).unwrap().file;
+    builtin_codex.disabled = true;
+    routes::add(Some(&routes_dir), routes::CODEX_LOGIN_ROUTE_ID, &builtin_codex, true).unwrap();
+    routes::set_binding(&state, "global", Some("codex-old")).unwrap();
+
+    fallback_default_in_config(&config, "codex", "codex-old", false);
+    let after = routes::bindings(&state);
+    assert_eq!(after.global, None, "global binding pointing at signed-out route must be cleared");
+    assert_eq!(
+        after.families.get("codex").map(String::as_str),
+        Some("z-codex-sub"),
+        "subscription must outrank API key and skip unbindable chatgpt-plan"
+    );
+}

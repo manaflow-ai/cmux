@@ -226,8 +226,6 @@ export type PaneBodyDeps = NewTabShown &
     newTabGeneration: number;
     setNewTabAppGone: React.Dispatch<React.SetStateAction<number | undefined>>;
     newTabAdoptions: number;
-    setupContinuation: React.RefObject<((harness: string) => void) | undefined>;
-    setHarnessesOpen: React.Dispatch<React.SetStateAction<boolean>>;
     handleCmuxCommand: (
       command: CmuxCommand,
       typedArgs?: string,
@@ -573,8 +571,6 @@ export function drawPaneBody({
   newTabGeneration,
   setNewTabAppGone,
   newTabAdoptions,
-  setupContinuation,
-  setHarnessesOpen,
   handleCmuxCommand,
   importFile,
   importError,
@@ -961,10 +957,6 @@ export function drawPaneBody({
                         )
                       }
                       {...(newTabAbove ? { above: newTabAbove } : {})}
-                      onSetup={(resume) => {
-                        setupContinuation.current = resume;
-                        setHarnessesOpen(true);
-                      }}
                       onCmuxCommand={(command, args) => handleCmuxCommand(command, args, true)}
                       onImportFile={importFile}
                       importError={importError}
