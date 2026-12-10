@@ -21,17 +21,39 @@ import { asPlainKey, useListKeys } from "../../ui/useListKeys";
 import type { ListCommand } from "../../ui/keyStyle";
 import { isMousePress } from "../../ui/pressRelease";
 import { useOpenSide } from "../../ui/openSide";
-import { openModelSettings } from "./links";
+import { AddAccountPanel } from "./AddAccountDialog";
+import { signsInInPlace } from "./localAccountSignIn";
+import {
+  builtinConnectionIdForFamily,
+  defaultAccountLabel,
+  useAccountEmails,
+  useAccountLabels,
+} from "../../pages/shared/accountLabels";
 import { SearchIcon } from "./ComposerPickers";
+import { useSignIn } from "./signIn";
 import { nearestLevel, reasoningChoices, type Choice } from "./composerPickerModel";
 import { isDefaultChoice, modelIdName } from "./defaultChoice";
 import { useT } from "./i18n";
 import { OnNewTab } from "./newTabComposer";
+import { ChatViewParked, registerAccountsOpener, registerAddAccountOpener } from "./pickerOpeners";
 import { isModelRouterKind } from "./routerKinds";
 import { agentKey } from "../shared/agentKey";
 import { agentDisplayName } from "./agents";
-import { authLoginText, authText, canSessionLogin } from "./sessionAuth";
-import { signInName, useChatAccounts, type ChatAccount } from "./chatAccounts";
+import {
+  authLoginText,
+  authText,
+  canSessionLogin,
+  authBlocksSend,
+  readSessionAuth,
+  type SessionAuthState,
+} from "./sessionAuth";
+import {
+  signInName,
+  useChatAccounts,
+  type ChatAccount,
+  mergePickerAccounts,
+  type MergedPickerAccountGroup,
+} from "./chatAccounts";
 import { QuickModelMenu, StarIcon, UsedMark } from "./QuickModelMenu";
 import { ClaudeConnectRow } from "./ClaudeConnectRow";
 import { droppedOrder, orderTabs, setModelPickerOrder, useModelPickerOrder } from "./modelPickerOrder";
@@ -83,12 +105,10 @@ type TuneRow =
   | { kind: "offer"; offer: QuickModel & { provider: string } }
   | { kind: "fast" };
 
-const HUES = [250, 160, 30, 300, 200, 90];
-
 /// The Starred tab's id when the picker sends none (nothing starred yet).
 const STARRED_TAB = "\u0000starred";
 
-/// What the avatar draws: an account's initial on its own fill, a key for an API key, or a person for
+/// What an account glyph draws: an account's initial, a key for an API key, or a person for
 /// the harness's own login.
 type Face = { id: string; name: string; glyph?: "key" | "person" };
 
@@ -97,69 +117,97 @@ function faceOf(account: ChatAccount | undefined, fallback: string): Face {
   return { id: account.id, name: account.name, ...(account.kind === "direct-api-key" ? { glyph: "key" } : {}) };
 }
 
-function Avatar({ face, size, badge }: { face?: Face; size: number; badge?: string }) {
-  let sum = 0;
-  for (let i = 0; i < (face?.id.length ?? 0); i++) sum += face!.id.charCodeAt(i);
-  const hue = HUES[sum % HUES.length]!;
-  const b = Math.round(size * 0.5);
+const UserIcon = ({ size = 14 }: { size?: number }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 14 14"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.35"
+    strokeLinecap="round"
+    aria-hidden="true"
+  >
+    <circle cx="7" cy="4.6" r="2.3" />
+    <path d="M2.6 12c.7-2.2 2.2-3.3 4.4-3.3s3.7 1.1 4.4 3.3" />
+  </svg>
+);
+
+const KeyIcon = ({ size = 14 }: { size?: number }) => (
+  <svg
+    width={size}
+    height={size}
+    viewBox="0 0 14 14"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.35"
+    strokeLinecap="round"
+    aria-hidden="true"
+  >
+    <circle cx="4.8" cy="7" r="2.5" />
+    <path d="M7.3 7H12M10.2 7v1.8" />
+  </svg>
+);
+
+function AccountTile({ face }: { face?: Face }) {
   return (
-    <span className="acpmux-cols-avatar-wrap" style={{ width: size, height: size }}>
-      <span
-        className="acpmux-cols-avatar"
-        data-empty={face ? undefined : ""}
-        aria-hidden="true"
-        style={{
-          width: size,
-          height: size,
-          fontSize: Math.round(size * 0.45),
-          ...(face ? { background: `oklch(0.62 0.09 ${hue})` } : {}),
-        }}
-      >
-        {!face || face.glyph === "person" ? (
-          <svg width={size * 0.56} height={size * 0.56} viewBox="0 0 12 12">
-            <circle cx="6" cy="4.2" r="2.1" fill="none" stroke="currentColor" strokeWidth="1.1" />
-            <path
-              d="M2.2 10.6c.6-2 2-3 3.8-3s3.2 1 3.8 3"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.1"
-              strokeLinecap="round"
-            />
-          </svg>
-        ) : face.glyph === "key" ? (
-          <svg width={size * 0.5} height={size * 0.5} viewBox="0 0 12 12">
-            <circle cx="4" cy="6" r="2.4" fill="none" stroke="currentColor" strokeWidth="1.4" />
-            <path d="M6.3 6H11M9.4 6v1.8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-          </svg>
-        ) : (
-          initialOf(face.name)
-        )}
-      </span>
-      {badge && (
-        <span className="acpmux-cols-avatar-badge" style={{ width: b, height: b }}>
-          <AgentMark agent={badge} size={Math.round(b * 0.72)} />
-        </span>
+    <span className="acpmux-cols-acct-tile" aria-hidden="true">
+      {!face || face.glyph === "person" ? (
+        <UserIcon size={12} />
+      ) : face.glyph === "key" ? (
+        <KeyIcon size={12} />
+      ) : (
+        initialOf(face.name)
       )}
     </span>
   );
 }
 
 const CheckIcon = () => (
-  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+  <svg width="12" height="12" viewBox="0 0 14 14" aria-hidden="true">
     <path
-      d="M2.5 6.2 5 8.6l4.6-5.2"
+      d="M2.6 7.3 5.6 10.2 11.4 4"
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.6"
+      strokeWidth="1.7"
       strokeLinecap="round"
       strokeLinejoin="round"
     />
   </svg>
 );
 
-const PlusIcon = () => (
-  <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+const PlusIcon = ({ size = 12 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 12 12" aria-hidden="true">
     <path d="M6 2v8M2 6h8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+  </svg>
+);
+
+const BackIcon = () => (
+  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+    <path
+      d="M7.5 2.5 4 6l3.5 3.5"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+);
+
+const ChevronRightIcon = () => (
+  <svg
+    className="acpmux-cols-profile-chev"
+    viewBox="0 0 12 12"
+    width="12"
+    height="12"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="1.5"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    <path d="M4.5 2.5 8 6 4.5 9.5" />
   </svg>
 );
 
@@ -302,21 +350,98 @@ function Columns({
     const endHalf = box.left + box.width / 2 > (left + right) / 2;
     setAlign(rowPackedToEnd(chip) || endHalf ? "end" : "start");
   }, [open, trigger]);
-  // The menu stays where it opened: a pick renames the chip, and a changed name never moves the menu
-  // under the pointer. A resized window places it again.
+  // The menu stays horizontally put where it opened: a pick renames the chip, and a changed name
+  // never slides the menu sideways under the pointer. Vertical moves (e.g. a composer top strip or
+  // attachment shifting the chip's row) always re-anchor so the menu never covers the model chip.
   const pinned = useRef<{ rect: DOMRect; width: number; height: number } | undefined>(undefined);
+  const [anchorBump, setAnchorBump] = useState(0);
+  const rectWithVertical = (horizontal: DOMRect, vertical: DOMRect): DOMRect => {
+    if (typeof DOMRect === "function") {
+      return new DOMRect(horizontal.left, vertical.top, horizontal.width, vertical.height);
+    }
+    return {
+      x: horizontal.left,
+      y: vertical.top,
+      left: horizontal.left,
+      top: vertical.top,
+      right: horizontal.right,
+      bottom: vertical.bottom,
+      width: horizontal.width,
+      height: vertical.height,
+      toJSON: () => ({
+        x: horizontal.left,
+        y: vertical.top,
+        left: horizontal.left,
+        top: vertical.top,
+        right: horizontal.right,
+        bottom: vertical.bottom,
+        width: horizontal.width,
+        height: vertical.height,
+      }),
+    } as DOMRect;
+  };
   useLayoutEffect(() => {
     if (!open) pinned.current = undefined;
   }, [open]);
+  const syncVerticalAnchor = useCallback(() => {
+    const chip = button.current ?? trigger.current;
+    const pin = pinned.current;
+    if (!chip || !pin) return;
+    const rect = chip.getBoundingClientRect();
+    if (
+      rect.width > 0 &&
+      rect.height > 0 &&
+      (Math.abs(rect.top - pin.rect.top) > 0.5 || Math.abs(rect.bottom - pin.rect.bottom) > 0.5)
+    ) {
+      pinned.current = { ...pin, rect: rectWithVertical(pin.rect, rect) };
+      setAnchorBump((n) => n + 1);
+    }
+  }, [trigger]);
+  useLayoutEffect(() => {
+    if (!open || typeof ResizeObserver === "undefined") return;
+    const chip = button.current ?? trigger.current;
+    const box = chip?.closest<HTMLElement>(".nt-box, .acpmux-composer-box");
+    const composer = chip?.closest<HTMLElement>(".nt-composer, .acpmux-composer");
+    if (!chip || (!box && !composer)) return;
+    const observer = new ResizeObserver(syncVerticalAnchor);
+    if (box) observer.observe(box);
+    if (composer && composer !== box) observer.observe(composer);
+    return () => observer.disconnect();
+  }, [open, trigger, syncVerticalAnchor]);
   const anchor = useMemo<UiVirtualAnchor>(
     () => ({
       getBoundingClientRect: () => {
         const chip = button.current ?? trigger.current;
         const view = chip?.ownerDocument.defaultView;
         const size = { width: view?.innerWidth ?? 0, height: view?.innerHeight ?? 0 };
+        const rect =
+          chip?.getBoundingClientRect() ??
+          (typeof DOMRect === "function"
+            ? new DOMRect()
+            : ({
+                x: 0,
+                y: 0,
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+                width: 0,
+                height: 0,
+                toJSON: () => ({}),
+              } as DOMRect));
         const pin = pinned.current;
-        if (pin && pin.width === size.width && pin.height === size.height) return pin.rect;
-        const rect = chip?.getBoundingClientRect() ?? new DOMRect();
+        if (pin && pin.width === size.width && pin.height === size.height) {
+          if (
+            rect.width > 0 &&
+            rect.height > 0 &&
+            (Math.abs(rect.top - pin.rect.top) > 0.5 || Math.abs(rect.bottom - pin.rect.bottom) > 0.5)
+          ) {
+            const moved = rectWithVertical(pin.rect, rect);
+            pinned.current = { rect: moved, ...size };
+            return moved;
+          }
+          return pin.rect;
+        }
         pinned.current = rect.width > 0 ? { rect, ...size } : undefined;
         return rect;
       },
@@ -324,11 +449,11 @@ function Columns({
         return button.current ?? trigger.current ?? undefined;
       },
     }),
-    [trigger],
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- `anchorBump` forces Popover to re-read vertical bounds after a composer box resize.
+    [trigger, anchorBump],
   );
   const { families, current, effort, fast, auth, search, setup } = menu;
   const account = menu.ownModel ? undefined : menu.account;
-  const accounts = useAccountList(open, account);
 
   const [tab, setTab] = useState(families.current);
   const [query, setQuery] = useState("");
@@ -343,8 +468,56 @@ function Columns({
   // The last level picked this opening, on any model: the next model clicked carries it.
   const [chosenLevel, setChosenLevel] = useState<string>();
   const [tuneKeys, setTuneKeys] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
-  const profileButton = useRef<HTMLButtonElement | null>(null);
+  const [accountView, setAccountView] = useState<"closed" | "accounts" | "add">("closed");
+  const [addReturnTo, setAddReturnTo] = useState<"accounts" | "models">("accounts");
+  const [addPending, setAddPending] = useState(false);
+  const pendingOpenAdd = useRef(false);
+  const pendingOpenAccounts = useRef(false);
+  const parked = useContext(ChatViewParked);
+  const accountsOpen = accountView !== "closed";
+  const signInCtx = useSignIn();
+  const [targetAuthMap, setTargetAuthMap] = useState<Record<string, SessionAuthState>>({});
+  const targetAuthEpoch = `${signInCtx?.authEpoch ?? 0}:${signInCtx?.authRefresh ?? 0}`;
+  const checkedAuthRef = useRef<{ epoch: string; ids: Set<string> }>({ epoch: "", ids: new Set() });
+  useEffect(() => {
+    const read = signInCtx?.readSessionAuth;
+    const health = signInCtx?.harnessAuth;
+    if (!open || !read || !health) return;
+    if (checkedAuthRef.current.epoch !== targetAuthEpoch) {
+      checkedAuthRef.current = { epoch: targetAuthEpoch, ids: new Set() };
+      setTargetAuthMap({});
+    }
+    const unknownIds = families.list
+      .map((family) => family.id)
+      .filter((id) => health[id] === "unknown" && !checkedAuthRef.current.ids.has(id));
+    if (unknownIds.length === 0) return;
+    let live = true;
+    void Promise.all(
+      unknownIds.map((id) =>
+        read({ target: { harness: id } }, false).then(
+          (reply) => [id, readSessionAuth(reply).state] as const,
+          () => [id, "unknown" as SessionAuthState] as const,
+        ),
+      ),
+    ).then((entries) => {
+      if (!live) return;
+      for (const [id] of entries) checkedAuthRef.current.ids.add(id);
+      setTargetAuthMap((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const [id, state] of entries) {
+          if (next[id] !== state) {
+            next[id] = state;
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    });
+    return () => {
+      live = false;
+    };
+  }, [open, families.list, signInCtx?.readSessionAuth, signInCtx?.harnessAuth, targetAuthEpoch]);
   // The running model's level or Fast shows at once, until the session reports its own.
   const [held, setHeld] = useState<{ key: string; effort?: string; fast?: boolean }>();
   // A pick of another model (with level, Fast or provider) lands at once; its check shows until the
@@ -420,8 +593,8 @@ function Columns({
     // height is held here.
     let height = 0;
     const observer = new ResizeObserver(() => {
-      // A person's height (heightOf) or a drag in progress sets it: nothing to hold.
-      if (frame.style.height) return;
+      // A person's height (heightOf), a drag in progress, or an inline account panel sets its own height.
+      if (frame.style.height || frame.dataset.panel !== "models") return;
       const box = frame.getBoundingClientRect();
       if (box.height > height) {
         height = box.height;
@@ -553,7 +726,27 @@ function Columns({
   const heightOf = useCallback(
     (popup: HTMLElement | null | undefined) => {
       const frame = popup?.querySelector<HTMLElement>(":scope > .acpmux-cols-frame");
-      if (!frame || dragging.current) return;
+      if (!popup || !frame || dragging.current) return;
+      if (accountsOpen) {
+        const baseHeight = ownHeight ?? natural?.height;
+        if (accountView === "add") {
+          const capped = "min(380px, var(--available-height, 380px))";
+          delete frame.dataset.fitHeight;
+          popup.style.maxHeight = capped;
+          frame.style.height = "";
+          frame.style.minHeight = "";
+          frame.style.maxHeight = capped;
+          return;
+        }
+        const capped = "min(348px, var(--available-height, 348px))";
+        delete frame.dataset.fitHeight;
+        popup.style.maxHeight = capped;
+        frame.style.height = "";
+        frame.style.minHeight = baseHeight ? `min(${baseHeight}px, var(--available-height, ${baseHeight}px))` : "";
+        frame.style.maxHeight = capped;
+        return;
+      }
+      popup.style.maxHeight = "";
       if (ownHeight) {
         const size = `min(${ownHeight}px, var(--available-height, ${ownHeight}px))`;
         delete frame.dataset.fitHeight;
@@ -574,10 +767,11 @@ function Columns({
         return;
       }
       delete frame.dataset.fitHeight;
+      frame.style.minHeight = "";
       frame.style.height = "";
       frame.style.maxHeight = "";
     },
-    [ownHeight, natural],
+    [ownHeight, natural, accountsOpen, accountView],
   );
   useLayoutEffect(() => heightOf(popupRef.current), [heightOf, popupNode]);
 
@@ -742,13 +936,27 @@ function Columns({
       setRailKeys(false);
       setTuneKeys(false);
       setTuneHl(0);
-      setProfileOpen(false);
+      if (pendingOpenAdd.current) {
+        pendingOpenAdd.current = false;
+        pendingOpenAccounts.current = false;
+        setAddReturnTo("models");
+        setAccountView("add");
+      } else if (pendingOpenAccounts.current) {
+        pendingOpenAccounts.current = false;
+        setAccountView("accounts");
+      } else {
+        setAccountView("closed");
+      }
+      setAddPending(false);
       setModelHl(-1);
       setHeld(undefined);
       setPending(undefined);
       setChosenLevel(undefined);
       setHandPicked(undefined);
       setFastOffFor(undefined);
+    } else {
+      setAccountView("closed");
+      setAddPending(false);
     }
   }
   // A harness change under an open menu (a New Tab's chat on another harness, a switch landing) moves the menu to that harness's tab; otherwise it showed the old tab and models (cmux#55750). A streaming reply keeps the harness, so tab and filter stay. A switch this menu made landing on Starred keeps Starred (Lucas 2026-11-28: the row flew in from the search row).
@@ -1152,7 +1360,8 @@ function Columns({
     }
     setTab(family.id);
     setQuery("");
-    setProfileOpen(false);
+    setAccountView("closed");
+    setAddPending(false);
     setTuneHl(0);
     setModelHl(-1);
   };
@@ -1162,7 +1371,8 @@ function Columns({
     if (!entry) return;
     setTab(leadRoute(entry, families.current).id);
     setQuery("");
-    setProfileOpen(false);
+    setAccountView("closed");
+    setAddPending(false);
     setTuneHl(0);
     setModelHl(-1);
   };
@@ -1255,6 +1465,7 @@ function Columns({
     },
   });
   const keyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (accountsOpen) return;
     if (event.target === field.current) fieldKeys(event);
     if (!event.defaultPrevented) columnKeys(event);
   };
@@ -1287,13 +1498,16 @@ function Columns({
   const otherRoutes = otherTabRoutes(ownerTab, owner?.id);
   const hasOtherRoutes = otherRoutes.length > 0;
   const onChatTab = owner?.id === families.current;
-  const activeAccount = onChatTab
+  const accounts = useAccountList(open, account, owner?.accountFamily ?? account?.family);
+  const showAccountsForOwner =
+    onChatTab || (!account?.sessionId && !!accounts.list && accounts.list.family === owner?.accountFamily);
+  const rawActiveAccount = showAccountsForOwner
     ? accounts.list?.accounts.find((choice) => choice.id === accounts.list?.active)
     : undefined;
   // No route bound on the chat's own harness: show the sign-in acpmux reports (SR2, subscription, API key), never a "CLI login" a launcher harness lacks (cmux#63167).
   // Only while the chat is known to be on its default: routes read with none bound (or none to read, a Cloud chat), and no account picked in this opening, whose agent has not reported yet.
   const onDefault = !account || (!!accounts.list && !accounts.list.active && !accounts.picked);
-  const signIn = onChatTab && !activeAccount && onDefault ? signInName(menu.signIn) : undefined;
+  const signIn = onChatTab && !rawActiveAccount && onDefault ? signInName(menu.signIn) : undefined;
   const authNote = auth ? authText(auth.verdict, t) : undefined;
   // Scope the chat's auth verdict to the harness it actually names, so an expired login on default
   // `claude` never paints onto `claude-sr2` or another tab.
@@ -1305,83 +1519,336 @@ function Columns({
       auth.verdict.harness === owner?.name ||
       (!!owner && agentDisplayName(owner.id) === auth.verdict.harness && owner.id === agentKey(owner.id)));
   const ownerAuthNote = authAppliesToOwner ? authNote : undefined;
-  const signedOut = (!!owner?.note && !!owner.logIn) || (authAppliesToOwner && !!auth && canSessionLogin(auth.verdict));
-  // No harness (empty Starred tab) or one this Mac lacks: no account to open. Empty Starred draws a plain person ring, not a button; a missing harness draws nothing. The corner keeps the avatar's size so nothing moves.
+  const ownerHealthAuth = owner
+    ? (signInCtx?.harnessAuth?.[owner.id] ??
+      (owner.accountFamily ? signInCtx?.harnessAuth?.[owner.accountFamily] : undefined))
+    : undefined;
+  const ownerTargetAuth = owner ? targetAuthMap[owner.id] : undefined;
+  const ownerHasActiveRoute = Boolean(
+    (owner?.accountFamily && signInCtx?.activeFamilyRoutes?.has(owner.accountFamily)) ||
+    (owner?.id && signInCtx?.activeFamilyRoutes?.has(owner.id)),
+  );
+  const signedOut =
+    (!ownerHasActiveRoute && !rawActiveAccount && !!owner?.note && !!owner.logIn) ||
+    (authAppliesToOwner && !!auth && canSessionLogin(auth.verdict));
+  // No harness (empty Starred tab) or one this Mac lacks: no account to open.
   const avatarShown = !!owner && !owner.setUp;
   const routeFace: Face | undefined = hasOtherRoutes && owner ? { id: owner.id, name: owner.name } : undefined;
   // An entry whose models run on no login of the harness's (the plan's included models) names that, never "CLI login".
   const planAccount = owner?.accountName;
-  const face: Face | undefined = planAccount
-    ? faceOf(undefined, planAccount)
-    : signedOut
-      ? undefined
-      : onChatTab && activeAccount
-        ? faceOf(activeAccount, t("picker.harnessLogin"))
-        : signIn
-          ? faceOf(undefined, signIn)
-          : (routeFace ?? faceOf(undefined, t("picker.harnessLogin")));
+  const healthDisconnected =
+    ownerHealthAuth === "signedOut" ||
+    ownerHealthAuth === "expired" ||
+    ownerTargetAuth === "signedOut" ||
+    ownerTargetAuth === "expired" ||
+    ownerTargetAuth === "routeAuthNeeded";
+  const authBlockedOwner = authAppliesToOwner && !!auth && authBlocksSend(auth.verdict);
+  const notConnected =
+    signedOut ||
+    authBlockedOwner ||
+    !!owner?.notInstalled ||
+    !!owner?.setUp ||
+    !!owner?.locked ||
+    (healthDisconnected && !planAccount && !rawActiveAccount && !ownerHasActiveRoute && !signIn && !hasOtherRoutes);
+  useLayoutEffect(() => {
+    if (!open) return;
+    syncVerticalAnchor();
+  }, [
+    open,
+    menu.current,
+    menu.auth?.verdict.state,
+    menu.families.current,
+    notConnected,
+    signedOut,
+    syncVerticalAnchor,
+  ]);
+  const accountLabels = useAccountLabels();
+  const accountEmails = useAccountEmails();
   const ownerName = ownerTab?.name ?? owner?.name ?? "";
   // The tab's brand mark when its routes are other products (Gemini for Antigravity, Lucas 2026-11-25), else the route's own.
   const badge = ownerTab?.mark ?? owner?.mark ?? owner?.id;
-  const login = t("picker.harnessLogin");
-  // A row's detail: the account's kind. The harness's own login adds nothing.
+  // A row's detail: the account's plan or credential kind (never raw login method like "OAuth" or "CLI").
+  const formatAccountPlan = (family: string | undefined, plan: string | null | undefined): string | undefined => {
+    const raw = plan?.trim();
+    if (!raw) return undefined;
+    const lower = raw.toLowerCase();
+    if (family === "claude") {
+      if (lower === "ultra" || lower.includes("max_20x") || lower.includes("default_claude_ultra"))
+        return "Claude Ultra";
+      if (lower === "max" || lower.includes("max_5x")) return "Claude Max";
+      if (lower === "pro" || lower === "default_claude_pro") return "Claude Pro";
+      if (lower === "team") return "Claude Team";
+      if (lower === "enterprise") return "Claude Enterprise";
+      if (lower === "free") return "Claude Free";
+    } else if (family === "codex") {
+      if (lower === "plus") return "ChatGPT Plus";
+      if (lower === "pro") return "ChatGPT Pro";
+      if (lower === "team") return "ChatGPT Team";
+      if (lower === "business") return "ChatGPT Business";
+      if (lower === "enterprise") return "ChatGPT Enterprise";
+      if (lower === "edu") return "ChatGPT Edu";
+      if (lower === "free") return "ChatGPT Free";
+    }
+    return raw;
+  };
   const kindLabel = (kind: string | undefined) =>
-    kind === "direct-api-key" ? t("turn.signIn.keyLabel") : isModelRouterKind(kind) ? t("picker.provider") : undefined;
-  const faceName = planAccount
-    ? planAccount
-    : signedOut
-      ? ((owner?.logInLabel ? owner.note : undefined) ?? t("picker.notSignedIn"))
-      : onChatTab && activeAccount
-        ? activeAccount.name
-        : (signIn ?? (hasOtherRoutes && owner ? owner.name : login));
-  // The harness by its own name ("Claude Code (sr2 internal)"), not its tab's ("Claude Code"), unless the name above already is it.
-  const accountHarness = owner && faceName !== owner.name ? owner.name : ownerName;
-  const faceDetail = signedOut
-    ? owner?.logInLabel
-      ? ownerName
-      : t("picker.signInToUse", { harness: ownerName })
-    : [onChatTab && activeAccount ? kindLabel(activeAccount.kind) : undefined, accountHarness]
-        // Never the name again under itself ("Claude Code / Claude Code", cmux#66053): a harness
-        // whose default route is named as the harness has nothing more to say there.
-        .filter((part) => !!part && part !== faceName)
-        .join(" · ");
-  const chatChoices = (accounts.list?.accounts ?? []).filter(
-    (choice) =>
-      choice.kind === "direct-subscription" ||
-      choice.kind === "direct-api-key" ||
-      isModelRouterKind(choice.kind) ||
-      choice.id === accounts.list?.active,
-  );
-  // Add account… is on every harness's card where this Mac can add accounts. A signed-out harness with no
-  // sign-in of its own says Use an API key instead. Both open Settings > Models (openModelSettings), where
-  // every account and provider is added.
+    kind === "direct-api-key"
+      ? t("turn.signIn.keyLabel")
+      : kind === "claude-token"
+        ? "Setup token"
+        : kind === "direct-subscription" ||
+            kind === "chatgpt-plan" ||
+            kind === "grok-plan" ||
+            kind === "copilot-plan" ||
+            kind === "kimi-plan"
+          ? "Subscription"
+          : isModelRouterKind(kind)
+            ? t("picker.provider")
+            : undefined;
+  // Switching and adding accounts both run inline inside the model picker (no modal, no jump to Settings).
   const appAccounts = useChatAccounts();
   const addAccount = account?.accounts.add ?? appAccounts?.add;
-  const addFamily = (onChatTab ? accounts.list?.family : undefined) ?? owner?.accountFamily;
+  const addFamily = (showAccountsForOwner ? accounts.list?.family : undefined) ?? owner?.accountFamily;
   const canAdd = !!addAccount && !!addFamily;
-  const accountLogIn = account?.accounts.logIn ?? appAccounts?.logIn;
-  const openAdd = () => {
-    close();
-    openModelSettings();
+  const builtinId = builtinConnectionIdForFamily(addFamily);
+  const builtinMeta = addFamily ? accounts.list?.builtins?.[addFamily] : undefined;
+  const customBuiltinLabel = builtinId ? accountLabels[builtinId]?.trim() : undefined;
+  const builtinEmail = builtinMeta?.email?.trim() || (builtinId ? accountEmails[builtinId]?.trim() : undefined);
+  const login = customBuiltinLabel || builtinEmail || t("picker.harnessLogin");
+  const builtinFace: Face | undefined =
+    (customBuiltinLabel || builtinEmail) && builtinId
+      ? { id: builtinId, name: customBuiltinLabel || builtinEmail! }
+      : undefined;
+  const builtinKnownSignedOut =
+    healthDisconnected || (!!owner?.note && !!owner.logIn) || (authBlockedOwner && !auth?.verdict.routeId);
+  const builtinSignedIn =
+    builtinMeta?.signedIn !== undefined ? builtinMeta.signedIn : !notConnected && !builtinKnownSignedOut;
+  const includeBuiltin = !notConnected && (builtinSignedIn || !accounts.list?.active);
+  const mergedGroups: MergedPickerAccountGroup[] =
+    showAccountsForOwner && accounts.list
+      ? mergePickerAccounts({
+          list: accounts.list,
+          scope: addFamily ?? owner?.id,
+          accountEmails,
+          builtinEmail,
+          builtinSignedIn,
+          includeBuiltin,
+        })
+      : [];
+  const activeGroup = mergedGroups.find((group) => group.anyActive);
+  const activeAccount = activeGroup
+    ? activeGroup.primary.kind === "route"
+      ? activeGroup.primary.account
+      : undefined
+    : rawActiveAccount;
+  const describeGroup = (group: MergedPickerAccountGroup) => {
+    const custom = group.members
+      .map((member) =>
+        member.kind === "route"
+          ? accountLabels[member.account.id]?.trim()
+          : builtinId
+            ? accountLabels[builtinId]?.trim()
+            : undefined,
+      )
+      .find(Boolean);
+    const email =
+      group.primary.email?.trim() ||
+      group.members.map((member) => member.email?.trim()).find(Boolean) ||
+      group.email ||
+      undefined;
+    const plan = formatAccountPlan(addFamily, group.bestPlan);
+    if (group.primary.kind === "route") {
+      const choice = group.primary.account;
+      const name = custom || defaultAccountLabel(choice.id, choice.name, email);
+      const emailDiffers = !!email && name.trim().toLowerCase() !== email.trim().toLowerCase();
+      const kind =
+        choice.kind === "direct-api-key" || choice.kind === "claude-token"
+          ? kindLabel(choice.kind)
+          : (plan ?? kindLabel(choice.kind));
+      return {
+        name,
+        detail: emailDiffers ? email : kind,
+        kind,
+        face: faceOf({ ...choice, name }, name),
+        apiKey: choice.kind === "direct-api-key",
+      };
+    }
+    const defaultBuiltin = email || signIn || (hasOtherRoutes && owner ? owner.name : t("picker.harnessLogin"));
+    const name = custom || defaultBuiltin;
+    const emailDiffers = !!email && name.trim().toLowerCase() !== email.trim().toLowerCase();
+    const detail = custom
+      ? emailDiffers
+        ? email
+        : (plan ?? signIn ?? "Default")
+      : email
+        ? (plan ?? signIn ?? undefined)
+        : hasOtherRoutes
+          ? undefined
+          : (plan ?? "Default");
+    const groupFace: Face =
+      custom || email
+        ? { id: builtinId ?? name, name }
+        : signIn
+          ? faceOf(undefined, signIn)
+          : (routeFace ?? faceOf(undefined, login));
+    return {
+      name,
+      detail,
+      kind: undefined,
+      face: groupFace,
+      apiKey: false,
+    };
   };
-  /// An account switches in place: the card folds back to the avatar and the menu stays.
-  const pickAccount = (routeId: string | null) => {
-    setProfileOpen(false);
-    // Return on a card row unmounts the focused row: keyboard goes back to the search field.
-    focusRoute(field.current, "person", "an account picked on the card: back to the search field", {
-      preventScroll: true,
+  const activeGroupInfo = activeGroup ? describeGroup(activeGroup) : undefined;
+  const fallbackRouteEmail = activeAccount
+    ? activeAccount.email?.trim() || accountEmails[activeAccount.id]?.trim() || undefined
+    : undefined;
+  const fallbackActiveLabel = activeAccount
+    ? accountLabels[activeAccount.id]?.trim() ||
+      defaultAccountLabel(activeAccount.id, activeAccount.name, fallbackRouteEmail)
+    : undefined;
+  const shortAccountBrand = addFamily === "claude" ? "Claude" : addFamily === "codex" ? "Codex" : ownerName;
+  const emptyAccountLabel = shortAccountBrand ? `No ${shortAccountBrand} account` : t("picker.notSignedIn");
+  const face: Face | undefined = planAccount
+    ? faceOf(undefined, planAccount)
+    : notConnected
+      ? undefined
+      : activeGroupInfo
+        ? activeGroupInfo.face
+        : showAccountsForOwner && activeAccount
+          ? faceOf({ ...activeAccount, name: fallbackActiveLabel ?? activeAccount.name }, login)
+          : builtinFace
+            ? builtinFace
+            : signIn
+              ? faceOf(undefined, signIn)
+              : (routeFace ?? faceOf(undefined, login));
+  const faceName = planAccount
+    ? planAccount
+    : notConnected
+      ? ((owner?.logInLabel ? owner.note : undefined) ?? emptyAccountLabel)
+      : activeGroupInfo
+        ? activeGroupInfo.name
+        : showAccountsForOwner && activeAccount
+          ? (fallbackActiveLabel ?? activeAccount.name)
+          : (customBuiltinLabel ?? builtinEmail ?? signIn ?? (hasOtherRoutes && owner ? owner.name : login));
+  const activeKind = activeGroupInfo
+    ? activeGroupInfo.kind
+    : showAccountsForOwner && activeAccount
+      ? kindLabel(activeAccount.kind)
+      : undefined;
+  const fallbackEmailDiffers =
+    !!fallbackRouteEmail && faceName.trim().toLowerCase() !== fallbackRouteEmail.trim().toLowerCase();
+  const activeSub = planAccount
+    ? undefined
+    : activeGroupInfo
+      ? activeGroupInfo.detail
+      : showAccountsForOwner && activeAccount
+        ? fallbackEmailDiffers
+          ? fallbackRouteEmail
+          : activeKind
+        : customBuiltinLabel
+          ? (builtinEmail ?? signIn ?? "Default")
+          : builtinEmail
+            ? (signIn ?? undefined)
+            : hasOtherRoutes
+              ? undefined
+              : "Default";
+  const activeApiKey = activeGroupInfo
+    ? activeGroupInfo.apiKey
+    : showAccountsForOwner && activeAccount?.kind === "direct-api-key";
+  const showFooterHarness =
+    !!ownerName &&
+    faceName !== emptyAccountLabel &&
+    !faceName.toLowerCase().startsWith("no ") &&
+    ownerName.toLowerCase() !== faceName.toLowerCase() &&
+    (faceName.includes("@") || !faceName.toLowerCase().startsWith(ownerName.toLowerCase()));
+  const currentFamily = list.find((family) => family.id === (heldTab(families) ?? families.current)) ?? owner;
+  const canAddCurrent = !!addAccount && Boolean(accounts.list?.family ?? currentFamily?.accountFamily);
+  const openAddRef = useRef<() => void>(() => {});
+  openAddRef.current = () => {
+    if (open) {
+      if (currentFamily && tab !== currentFamily.id) {
+        setTab(currentFamily.id);
+        setQuery("");
+      }
+      if (canAddCurrent) {
+        setAddReturnTo("models");
+        setAddPending(false);
+        setAccountView("add");
+      } else if (canAdd) {
+        openAdd("models");
+      }
+      return;
+    }
+    if (!canAddCurrent) return;
+    pendingOpenAdd.current = true;
+    onOpenChange(true);
+  };
+  useEffect(() => {
+    if (parked || !canAddCurrent) return;
+    return registerAddAccountOpener(() => {
+      if (button.current?.closest("[inert]")) return;
+      openAddRef.current();
     });
-    accounts.pick(routeId);
+  }, [parked, canAddCurrent]);
+  const openAccountsRef = useRef<() => void>(() => {});
+  openAccountsRef.current = () => {
+    if (open) {
+      if (currentFamily && tab !== currentFamily.id) {
+        setTab(currentFamily.id);
+        setQuery("");
+      }
+      setAddPending(false);
+      setAccountView("accounts");
+      return;
+    }
+    pendingOpenAccounts.current = true;
+    onOpenChange(true);
   };
-  // The card keeps two levels apart: the harnesses of this tab (its routes: transports, launch
-  // setups such as `claude-sr2`), the one shown checked, then the accounts of that harness. One
-  // list of both read a harness as an account, and Add account added to whichever harness the card
-  // was on (an sr2 chat's Add account opened sr2's terminal sign-in, not a Claude account).
+  useEffect(() => {
+    if (parked) return;
+    return registerAccountsOpener(() => {
+      if (button.current?.closest("[inert]")) return;
+      openAccountsRef.current();
+    });
+  }, [parked]);
+  const accountSignIn = account?.accounts.signIn ?? appAccounts?.signIn;
+  const accountLogIn = account?.accounts.logIn ?? appAccounts?.logIn;
+  const returnToModels = () => {
+    setAccountView("closed");
+    setAddPending(false);
+    const focusField = () =>
+      focusRoute(field.current, "person", "returning from inline account view to search field", {
+        preventScroll: true,
+      });
+    if (typeof requestAnimationFrame === "function") requestAnimationFrame(focusField);
+    else focusField();
+  };
+  const openAdd = (from: "accounts" | "models" = "accounts") => {
+    if (!addAccount || !addFamily) return;
+    setAddReturnTo(from);
+    setAddPending(false);
+    setAccountView("add");
+  };
+  const closeAdd = () => {
+    if (addPending) return;
+    if (addReturnTo === "models") returnToModels();
+    else setAccountView("accounts");
+  };
+  /// An account switches in place and returns to the model columns with the picker open; on
+  /// failure it stays in the accounts view so the error message remains visible.
+  const pickAccount = async (routeId: string | null) => {
+    const ok = await accounts.pick(routeId);
+    if (ok) returnToModels();
+  };
+  // The inline account panel keeps two levels apart: the harnesses of this tab (its routes: transports,
+  // launch setups such as `claude-sr2`), then the accounts of the selected harness.
   type Other = {
     key: string;
     face: Face;
     name: string;
     detail?: string;
+    apiKey?: boolean;
     disabled?: boolean;
     current?: boolean;
     pick(): void;
@@ -1401,118 +1868,192 @@ function Columns({
             pick: () => showRoute(route),
           }))
       : [];
-  // The shown harness's accounts it is not on: on the chat's own harness, the chat's other accounts, CLI login included.
-  const others: Other[] = [
-    // A signed-out or expired login still lists the chat's saved accounts: switching is the way out.
-    ...(onChatTab && accounts.list
-      ? [
-          // Back to default only unbinds the chat; a workspace or family route still applies.
-          ...(accounts.list.active
-            ? [
-                {
-                  key: "login",
-                  face: faceOf(undefined, login),
-                  name: login,
-                  disabled: accounts.list.scope !== "chat",
-                  pick: () => pickAccount(null),
-                },
-              ]
-            : []),
-          ...chatChoices
-            .filter((choice) => choice.id !== accounts.list?.active)
-            .map((choice) => {
-              const detail = kindLabel(choice.kind);
-              return {
-                key: `account:${choice.id}`,
-                face: faceOf(choice, choice.name),
-                name: choice.name,
-                ...(detail ? { detail } : {}),
-                pick: () => pickAccount(choice.id),
-              };
-            }),
-        ]
-      : []),
-  ];
-  const accountsLoading = onChatTab && !!account && !accounts.list;
-  const canSignIn = signedOut && (!!owner?.logIn || (authAppliesToOwner && !!auth?.onLogin));
+  // The shown harness's other merged accounts (email-deduplicated so duplicate CLI + subscription
+  // rows collapse into one row backed by the healthiest working method).
+  const workspaceOrGlobal = accounts.list?.scope === "workspace" || accounts.list?.scope === "global";
+  const others: Other[] =
+    showAccountsForOwner && accounts.list
+      ? mergedGroups
+          .filter((group) => group !== activeGroup)
+          .map((group) => {
+            const info = describeGroup(group);
+            const pickMember =
+              workspaceOrGlobal && group.primary.routeId === null
+                ? (group.members.find((member) => member.routeId !== null && member.signedIn && member.enabled) ??
+                  group.primary)
+                : group.primary;
+            const disabled = workspaceOrGlobal && pickMember.routeId === null;
+            const key = group.email
+              ? `email:${group.email}`
+              : pickMember.kind === "builtin"
+                ? "login"
+                : `account:${pickMember.routeId}`;
+            return {
+              key,
+              face: info.face,
+              name: info.name,
+              ...(info.detail ? { detail: info.detail } : {}),
+              ...(info.apiKey ? { apiKey: true } : {}),
+              ...(disabled ? { disabled: true } : {}),
+              pick: () => void pickAccount(pickMember.routeId),
+            };
+          })
+      : [];
+  const accountsLoading = showAccountsForOwner && !!account && !accounts.list;
+  const visibleAccountCount = showAccountsForOwner && accounts.list ? mergedGroups.length : notConnected ? 0 : 1;
+  const isSingleFooter = !accountsLoading && visibleAccountCount <= 1 && harnessRows.length <= 1;
+  const showDirectFooterAdd = avatarShown && isSingleFooter && canAdd;
+  const addMethodsHint =
+    addFamily === "claude"
+      ? "Browser, token, or key"
+      : addFamily === "codex"
+        ? "Browser, CLI, or key"
+        : accountLogIn
+          ? "Sign in or key"
+          : "Browser or key";
+  const addRowLabel =
+    signedOut && !accountLogIn
+      ? t("picker.useApiKey")
+      : harnessRows.length > 0
+        ? t("picker.addAccountTo", { harness: harnessName })
+        : !notConnected && shortAccountBrand
+          ? `Add another ${shortAccountBrand} account`
+          : t("picker.addAccount");
+  // Claude and Codex support in-place sign-in right inside the model picker: never steal focus
+  // to a terminal tab when in-place accountSignIn is available and no session auth banner owns recovery.
+  const inPlaceAdd = canAdd && !!accountSignIn && !!addFamily && signsInInPlace(addFamily) && !ownerAuthNote;
+  const canSignIn = signedOut && !inPlaceAdd && (!!owner?.logIn || (authAppliesToOwner && !!auth?.onLogin));
   const hasAuthLogin = !!ownerAuthNote && canSessionLogin(auth!.verdict) && !!auth!.onLogin;
+  const offerSettingsSignIn = notConnected && !canSignIn && !hasAuthLogin && !ownerAuthNote && canAdd;
+  const showAddRow = canAdd && !(offerSettingsSignIn && others.length === 0 && harnessRows.length === 0);
+  const openAccountsFromFooter = () => {
+    if (offerSettingsSignIn && others.length === 0 && harnessRows.length === 0) {
+      openAdd("models");
+      return;
+    }
+    setAccountView("accounts");
+  };
 
-  // The account card is its own popover under the avatar, floating over the menu (cmux#66053): the menu keeps its size and all models and providers stay reachable. In the menu's flow (cmux#63232) it cut the lists off. Rendered inside the frame so its presses and keys reach the frame's handlers.
-  const card = (
-    <Popover
-      open={open && profileOpen && avatarShown}
-      onOpenChange={(next, details) => {
-        // A press elsewhere in the menu closes the card through the frame (on the avatar it toggles); outside the menu it closes the menu. Escape closes the card alone.
-        if (!next && details?.escape) setProfileOpen(false);
-      }}
-      anchor={open && profileOpen ? profileButton.current : null}
-      label={`${ownerName} · ${t("picker.account")}`}
-      className="acpmux-cols-card"
-      side="bottom"
-      align="start"
-      initialFocus={false}
-      finalFocus={false}
-    >
-      <div className="acpmux-cols-card-body">
-        <div className="acpmux-cols-card-head">
-          <Avatar face={face} size={32} {...(badge ? { badge } : {})} />
-          <span className="acpmux-cols-card-who">
-            <span className="acpmux-cols-card-name">{faceName}</span>
-            {faceDetail && <span className="acpmux-cols-detail">{faceDetail}</span>}
+  const hasAccountRows =
+    !notConnected ||
+    others.length > 0 ||
+    accountsLoading ||
+    (showAccountsForOwner && accounts.switchFailed) ||
+    (signedOut && authAppliesToOwner && !ownerAuthNote && !!auth?.onRefresh);
+
+  const emptyAccountsSwap =
+    notConnected &&
+    others.length === 0 &&
+    harnessRows.length === 0 &&
+    !accountsLoading &&
+    !ownerAuthNote &&
+    (canSignIn || offerSettingsSignIn) &&
+    !hasAuthLogin;
+  const emptyBrand = shortAccountBrand || ownerName || t("picker.account");
+  const emptyAccountSub =
+    addFamily === "claude"
+      ? `Connect a subscription, setup token, or API key to start using ${emptyBrand} models.`
+      : addFamily === "codex"
+        ? `Connect a ChatGPT account, CLI login, or API key to start using ${emptyBrand} models.`
+        : `Connect an account or API key to start using ${emptyBrand} models.`;
+
+  // Inline accounts view rendered directly inside the model picker frame (Quiet Footer Swap).
+  const accountsPanel = (
+    <div className="acpmux-cols-accounts" data-testid="picker-accounts-panel">
+      <header className="acpmux-cols-subhead">
+        <button type="button" className="acpmux-cols-back" aria-label={t("composer.listBack")} onClick={returnToModels}>
+          <BackIcon />
+          <span>Models</span>
+        </button>
+        <span className="acpmux-cols-subhead-center">
+          {badge && (
+            <span className="acpmux-cols-subhead-mark" aria-hidden="true">
+              <AgentMark agent={badge} size={14} />
+            </span>
+          )}
+          <span className="acpmux-cols-subhead-label">
+            <span className="acpmux-cols-subhead-title">{ownerName || t("picker.account")}</span>
+            {ownerName ? " accounts" : ""}
           </span>
+        </span>
+        <span className="acpmux-cols-subhead-spacer" aria-hidden="true" />
+      </header>
+      {emptyAccountsSwap ? (
+        <div className="acpmux-cols-acct-empty">
+          <span className="acpmux-cols-acct-empty-mark" aria-hidden="true">
+            {badge ? <AgentMark agent={badge} size={16} /> : <UserIcon size={16} />}
+          </span>
+          <div className="acpmux-cols-acct-empty-copy">
+            <div className="acpmux-cols-acct-empty-title">No {emptyBrand} accounts yet</div>
+            <div className="acpmux-cols-acct-empty-sub">{emptyAccountSub}</div>
+          </div>
+          <button
+            type="button"
+            className="acpmux-cols-signin"
+            onClick={() => {
+              if (offerSettingsSignIn) {
+                openAdd("accounts");
+                return;
+              }
+              close();
+              if (owner?.logIn) owner.logIn();
+              else auth?.onLogin?.();
+            }}
+          >
+            {!offerSettingsSignIn && owner?.logInLabel ? owner.logInLabel : `Add ${emptyBrand} account`}
+          </button>
         </div>
-        {ownerAuthNote && (
-          <div className="acpmux-cols-auth">
-            <span>{ownerAuthNote}</span>
-            {(hasAuthLogin || auth!.onRefresh) && (
-              <div className="acpmux-cols-auth-actions">
-                {hasAuthLogin && (
-                  <button
-                    type="button"
-                    className="acpmux-cols-update-action"
-                    onPointerDown={(event) => event.preventDefault()}
-                    onClick={() => {
-                      close();
-                      auth!.onLogin?.();
-                    }}
-                  >
-                    {authLoginText(auth!.verdict, t)}
-                  </button>
-                )}
-                {auth!.onRefresh && (
-                  <button
-                    type="button"
-                    className="acpmux-cols-update-action"
-                    onPointerDown={(event) => event.preventDefault()}
-                    onClick={() => auth!.onRefresh?.()}
-                  >
-                    {t("harnesses.checkAgain")}
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-        {canSignIn && !hasAuthLogin && (
-          <div className="acpmux-cols-card-cta">
-            <button
-              type="button"
-              className="acpmux-cols-signin"
-              onPointerDown={(event) => event.preventDefault()}
-              onClick={() => {
-                close();
-                if (owner?.logIn) owner.logIn();
-                else auth?.onLogin?.();
-              }}
-            >
-              {owner?.logInLabel ?? t("picker.signInTo", { harness: ownerName })}
-            </button>
-          </div>
-        )}
-        {harnessRows.length > 0 && (
-          <>
-            <hr className="acpmux-cols-sep" />
-            <div className="acpmux-cols-card-list" role="group" aria-label={t("picker.harnessSection")}>
+      ) : (
+        <div className="acpmux-cols-accounts-body" data-cmux-card-scroll="" data-cmux-scroll-only="">
+          {ownerAuthNote && (
+            <div className="acpmux-cols-auth">
+              <span>{ownerAuthNote}</span>
+              {(hasAuthLogin || auth!.onRefresh) && (
+                <div className="acpmux-cols-auth-actions">
+                  {hasAuthLogin && (
+                    <button
+                      type="button"
+                      className="acpmux-cols-update-action"
+                      onClick={() => {
+                        close();
+                        auth!.onLogin?.();
+                      }}
+                    >
+                      {authLoginText(auth!.verdict, t)}
+                    </button>
+                  )}
+                  {auth!.onRefresh && (
+                    <button type="button" className="acpmux-cols-update-action" onClick={() => auth!.onRefresh?.()}>
+                      {t("harnesses.checkAgain")}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+          {(canSignIn || offerSettingsSignIn) && !hasAuthLogin && (
+            <div className="acpmux-cols-card-cta">
+              <button
+                type="button"
+                className="acpmux-cols-signin"
+                onClick={() => {
+                  if (offerSettingsSignIn) {
+                    openAdd("accounts");
+                    return;
+                  }
+                  close();
+                  if (owner?.logIn) owner.logIn();
+                  else auth?.onLogin?.();
+                }}
+              >
+                {!offerSettingsSignIn && owner?.logInLabel
+                  ? owner.logInLabel
+                  : t("picker.signInTo", { harness: ownerName })}
+              </button>
+            </div>
+          )}
+          {harnessRows.length > 0 && (
+            <div className="acpmux-cols-accounts-section" role="group" aria-label={t("picker.harnessSection")}>
               <div className="acpmux-cols-caption">{t("picker.harnessSection")}</div>
               {harnessRows.map((row) => (
                 <DrivenRow
@@ -1520,45 +2061,61 @@ function Columns({
                   key={row.key}
                   kind="button"
                   aria-current={row.current ? true : undefined}
-                  className="acpmux-cols-row"
-                  title={row.detail ? `${row.name} · ${row.detail}` : row.name}
+                  className="acpmux-cols-row acpmux-cols-acct-row"
+                  data-selected={row.current ? "" : undefined}
+                  title={row.detail ? `${row.name} (${row.detail})` : row.name}
                   onPick={() => {
                     if (!row.current) row.pick();
                   }}
                 >
-                  <Avatar face={row.face} size={20} />
-                  <span className="acpmux-cols-name">{row.name}</span>
-                  {row.detail && <span className="acpmux-cols-detail">{row.detail}</span>}
-                  <span className="acpmux-cols-check">{row.current && <CheckIcon />}</span>
+                  <AccountTile face={row.face} />
+                  <span className="acpmux-cols-acct-main">
+                    <span className="acpmux-cols-name">{row.name}</span>
+                    {row.detail && <span className="acpmux-cols-acct-sub acpmux-cols-detail">{row.detail}</span>}
+                  </span>
+                  <span className="acpmux-cols-acct-trail">
+                    <span className="acpmux-cols-check">{row.current && <CheckIcon />}</span>
+                  </span>
                 </DrivenRow>
               ))}
             </div>
-          </>
-        )}
-        {(others.length > 0 ||
-          accountsLoading ||
-          accounts.switchFailed ||
-          canAdd ||
-          (signedOut && authAppliesToOwner && !ownerAuthNote && auth?.onRefresh)) && (
-          <>
-            <hr className="acpmux-cols-sep" />
-            <div className="acpmux-cols-card-list">
-              {(others.length > 0 ||
-                accountsLoading ||
-                accounts.switchFailed ||
-                (canAdd && harnessRows.length > 0)) && (
-                <div className="acpmux-cols-caption">
-                  {harnessRows.length > 0
-                    ? t("picker.accountsOn", { harness: harnessName })
-                    : t("picker.otherAccounts", { harness: ownerName })}
-                </div>
+          )}
+          {harnessRows.length > 0 && hasAccountRows && <hr className="acpmux-cols-sep" />}
+          {hasAccountRows && (
+            <div className="acpmux-cols-accounts-section" role="group" aria-label={t("picker.account")}>
+              {harnessRows.length > 0 && (
+                <div className="acpmux-cols-caption">{t("picker.accountsOn", { harness: harnessName })}</div>
               )}
-              {onChatTab && accounts.switchFailed && (
+              {!notConnected && (
+                <DrivenRow
+                  tabbable
+                  kind="button"
+                  aria-current={true}
+                  className="acpmux-cols-row acpmux-cols-acct-row"
+                  data-current=""
+                  data-selected=""
+                  title={activeKind ? `${faceName} (${activeKind})` : faceName}
+                  onPick={returnToModels}
+                >
+                  <AccountTile face={face} />
+                  <span className="acpmux-cols-acct-main">
+                    <span className="acpmux-cols-name">{faceName}</span>
+                    {activeSub && <span className="acpmux-cols-acct-sub">{activeSub}</span>}
+                  </span>
+                  <span className="acpmux-cols-acct-trail">
+                    {activeApiKey && <span className="acpmux-cols-acct-tag">API</span>}
+                    <span className="acpmux-cols-check">
+                      <CheckIcon />
+                    </span>
+                  </span>
+                </DrivenRow>
+              )}
+              {showAccountsForOwner && accounts.switchFailed && (
                 <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
                   {t("picker.accountSwitchFailed")}
                 </div>
               )}
-              {accountsLoading && (
+              {accountsLoading && !accounts.switchFailed && (
                 <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
                   {accounts.failed ? t("picker.accountFailed") : "…"}
                 </div>
@@ -1569,43 +2126,88 @@ function Columns({
                   key={other.key}
                   kind="button"
                   aria-disabled={other.disabled ? true : undefined}
-                  className="acpmux-cols-row"
-                  title={other.detail ? `${other.name} · ${other.detail}` : other.name}
+                  className="acpmux-cols-row acpmux-cols-acct-row"
+                  title={other.detail ? `${other.name} (${other.detail})` : other.name}
                   onPick={() => {
                     if (!other.disabled) other.pick();
                   }}
                 >
-                  <Avatar face={other.face} size={20} />
-                  <span className="acpmux-cols-name">{other.name}</span>
-                  {other.detail && <span className="acpmux-cols-detail">{other.detail}</span>}
+                  <AccountTile face={other.face} />
+                  <span className="acpmux-cols-acct-main">
+                    <span className="acpmux-cols-name">{other.name}</span>
+                    {other.detail && <span className="acpmux-cols-acct-sub acpmux-cols-detail">{other.detail}</span>}
+                  </span>
+                  <span className="acpmux-cols-acct-trail">
+                    {other.apiKey && <span className="acpmux-cols-acct-tag">API</span>}
+                    <span className="acpmux-cols-check" />
+                  </span>
                 </DrivenRow>
               ))}
-              {canAdd && (
-                <DrivenRow tabbable kind="button" className="acpmux-cols-row acpmux-cols-add" onPick={openAdd}>
-                  <span className="acpmux-cols-addicon">
-                    <PlusIcon />
-                  </span>
-                  <span className="acpmux-cols-name">
-                    {signedOut && !accountLogIn
-                      ? t("picker.useApiKey")
-                      : harnessRows.length > 0
-                        ? t("picker.addAccountTo", { harness: harnessName })
-                        : t("picker.addAccountMore")}
-                  </span>
-                </DrivenRow>
-              )}
               {signedOut && authAppliesToOwner && !ownerAuthNote && auth?.onRefresh && (
                 <DrivenRow tabbable kind="button" className="acpmux-cols-row" onPick={() => auth.onRefresh?.()}>
                   <span className="acpmux-cols-name">{t("harnesses.checkAgain")}</span>
                 </DrivenRow>
               )}
             </div>
-          </>
-        )}
-      </div>
-    </Popover>
+          )}
+        </div>
+      )}
+      {!emptyAccountsSwap && showAddRow && (
+        <>
+          <hr className="acpmux-cols-sep" />
+          <div className="acpmux-cols-subfoot">
+            <DrivenRow tabbable kind="button" className="acpmux-cols-add" onPick={() => openAdd("accounts")}>
+              <span className="acpmux-cols-profile-lead">
+                <span className="acpmux-cols-profile-icon" aria-hidden="true">
+                  <PlusIcon size={14} />
+                </span>
+                <span className="acpmux-cols-name acpmux-cols-add-label">{addRowLabel}</span>
+              </span>
+              <span className="acpmux-cols-add-hint">{addMethodsHint}</span>
+            </DrivenRow>
+          </div>
+        </>
+      )}
+    </div>
   );
 
+  const addPanel =
+    accountView === "add" && addAccount && addFamily ? (
+      <AddAccountPanel
+        key={addFamily}
+        variant="inline"
+        add={addAccount}
+        family={addFamily}
+        harnessName={harnessName}
+        backLabel={addReturnTo === "models" ? "Models" : "Accounts"}
+        {...(accountSignIn ? { signIn: accountSignIn } : {})}
+        {...(accountLogIn ? { logIn: () => accountLogIn(addFamily) } : {})}
+        existing={accounts.list?.ids ?? []}
+        onPendingChange={setAddPending}
+        onClose={closeAdd}
+        onAdded={async (newRouteId) => {
+          setAddPending(false);
+          if (newRouteId && (notConnected || !accounts.list?.active)) {
+            if (showAccountsForOwner && account) {
+              await accounts.pick(newRouteId);
+            } else {
+              const setDefault = account?.accounts.setDefault ?? appAccounts?.setDefault;
+              await setDefault?.(addFamily, newRouteId).catch(() => undefined);
+            }
+          }
+          accounts.reload();
+          if (signInCtx?.recheckAuth) {
+            signInCtx.recheckAuth();
+          } else {
+            signInCtx?.recheckSession?.();
+            signInCtx?.recheckHealth?.();
+          }
+          setAccountView("accounts");
+        }}
+      />
+    ) : null;
+
+  const unsigned = !query && !locked && !!shown && !shown.starred && notConnected;
   const modelRow = (model: QuickModel, index: number) => {
     const stars = families.stars;
     const starred = stars?.has(model) ?? false;
@@ -1781,16 +2383,24 @@ function Columns({
         id={press["aria-controls"]}
         open={open}
         onOpenChange={(next, details) => {
-          // Escape first closes the account card, then clears a search, then closes the menu.
-          if (!next && details?.escape && (profileOpen || query)) {
-            if (profileOpen) setProfileOpen(false);
-            else {
+          if (!next && accountView === "add" && addPending) return;
+          // Escape steps back from add -> accounts -> models, then clears a search, then closes the menu.
+          if (!next && details?.escape) {
+            if (accountView === "add") {
+              closeAdd();
+              return;
+            }
+            if (accountView === "accounts") {
+              returnToModels();
+              return;
+            }
+            if (query) {
               setQuery("");
               setModelHl(-1);
               setCol(1);
               setTuneHl(0);
+              return;
             }
-            return;
           }
           finish(next, !!details?.escape);
         }}
@@ -1805,51 +2415,60 @@ function Columns({
         initialFocus={field}
         finalFocus={false}
       >
-        {/* The outer edge, away from the chip it lines up with: a drag sets the menu's width for every
-            composer, a double-click goes back to the default (modelMenuWidth.ts). */}
-        {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- a pointer-only grip; the width also has its default */}
-        <div
-          className="acpmux-cols-resize"
-          {...RESIZE_HANDLE_PROPS}
-          data-edge={align === "end" ? "start" : "end"}
-          aria-hidden="true"
-          onPointerDown={(event) => startResize(event, "width")}
-          onDoubleClick={() => setModelMenuWidth(undefined)}
-        />
-        {/* The edge away from the chip, top or bottom: a drag sets the menu's height for every composer,
-            a double-click goes back to the default (modelMenuWidth.ts). */}
-        {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- a pointer-only grip; the height also has its default */}
-        <div
-          className="acpmux-cols-resize-y"
-          {...RESIZE_HANDLE_PROPS}
-          data-edge={side === "top" ? "top" : "bottom"}
-          aria-hidden="true"
-          onPointerDown={(event) => startResize(event, "height")}
-          onDoubleClick={() => setModelMenuHeight(undefined)}
-        />
-        {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- a pointer-only grip; both dimensions also have defaults */}
-        <div
-          className="acpmux-cols-resize-corner"
-          {...RESIZE_HANDLE_PROPS}
-          data-edge={align === "end" ? "start" : "end"}
-          data-side={side === "top" ? "top" : "bottom"}
-          aria-hidden="true"
-          onPointerDown={(event) => startResize(event, "both")}
-          onDoubleClick={() => {
-            setModelMenuWidth(undefined);
-            setModelMenuHeight(undefined);
-          }}
-        />
+        {!accountsOpen && (
+          <>
+            {/* The outer edge, away from the chip it lines up with: a drag sets the menu's width for every
+                composer, a double-click goes back to the default (modelMenuWidth.ts). */}
+            {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- a pointer-only grip; the width also has its default */}
+            <div
+              className="acpmux-cols-resize"
+              {...RESIZE_HANDLE_PROPS}
+              data-edge={align === "end" ? "start" : "end"}
+              aria-hidden="true"
+              onPointerDown={(event) => startResize(event, "width")}
+              onDoubleClick={() => setModelMenuWidth(undefined)}
+            />
+            {/* The edge away from the chip, top or bottom: a drag sets the menu's height for every composer,
+                a double-click goes back to the default (modelMenuWidth.ts). */}
+            {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- a pointer-only grip; the height also has its default */}
+            <div
+              className="acpmux-cols-resize-y"
+              {...RESIZE_HANDLE_PROPS}
+              data-edge={side === "top" ? "top" : "bottom"}
+              aria-hidden="true"
+              onPointerDown={(event) => startResize(event, "height")}
+              onDoubleClick={() => setModelMenuHeight(undefined)}
+            />
+            {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- a pointer-only grip; both dimensions also have defaults */}
+            <div
+              className="acpmux-cols-resize-corner"
+              {...RESIZE_HANDLE_PROPS}
+              data-edge={align === "end" ? "start" : "end"}
+              data-side={side === "top" ? "top" : "bottom"}
+              aria-hidden="true"
+              onPointerDown={(event) => startResize(event, "both")}
+              onDoubleClick={() => {
+                setModelMenuWidth(undefined);
+                setModelMenuHeight(undefined);
+              }}
+            />
+          </>
+        )}
         {/* ui-allow: Up, Down, Left, Right and Return move through the columns, as in a column browser. */}
         {/* oxlint-disable-next-line jsx-a11y/no-static-element-interactions -- the field's keys bubble here: arrows move the columns */}
         <div
           ref={frameRef}
           className="acpmux-cols-frame"
+          data-panel={accountView === "closed" ? "models" : accountView}
+          style={
+            natural?.effort ? ({ "--acpmux-cols-tune-fit": `${natural.effort}px` } as React.CSSProperties) : undefined
+          }
           onKeyDown={keyDown}
-          // A press outside the avatar and its card closes the card. No press takes the keyboard from the search field (caption, note, gap), except on a column's scroll bar.
+          // In models view, keep keyboard focus on the search field when clicking rows or gaps (except scrollbars).
+          // In inline accounts/add views, let buttons and inputs take focus normally.
           onPointerDown={(event) => {
+            if (accountsOpen) return;
             const target = event.target as Element;
-            if (profileOpen && !target.closest?.(".acpmux-cols-corner, .acpmux-cols-card")) setProfileOpen(false);
             if (
               target !== field.current &&
               !target.classList?.contains("acpmux-cols-list") &&
@@ -1858,413 +2477,503 @@ function Columns({
               event.preventDefault();
           }}
         >
-          {/* The search row, its strips and the rail and models sit on the left; the effort column
+          {addPanel ? (
+            addPanel
+          ) : accountView === "accounts" && avatarShown ? (
+            accountsPanel
+          ) : (
+            <>
+              {/* The search row, its strips and the rail and models sit on the left; the effort column
               runs the whole height on the right, up to the search row (standup 2026-11-12, as T3 Code
               does it), so its Effort caption sits level with the search field. */}
-          <div
-            ref={bodyRef}
-            className="acpmux-cols-body"
-            style={
-              natural?.effort ? ({ "--acpmux-cols-tune-fit": `${natural.effort}px` } as React.CSSProperties) : undefined
-            }
-            data-tune-fit={natural?.effort}
-          >
-            <div className="acpmux-cols-search">
-              <span className="acpmux-cols-corner">
-                {avatarShown && (
-                  <button
-                    ref={profileButton}
-                    type="button"
-                    className="acpmux-cols-profile"
-                    aria-haspopup="dialog"
-                    aria-expanded={profileOpen}
-                    aria-label={`${ownerName} · ${t("picker.account")}: ${faceName}`}
-                    title={`${ownerName} · ${faceName}`}
-                    onPointerDown={(event) => event.preventDefault()}
-                    onClick={() => setProfileOpen((was) => !was)}
-                  >
-                    <Avatar face={face} size={24} {...(badge ? { badge } : {})} />
-                  </button>
-                )}
-                {/* No model on Starred (nothing starred, nothing picked): no account, so a plain person
-                    ring, not a button (Lucas 2026-11-28: an empty corner read as missing). */}
-                {!owner && (
-                  <span className="acpmux-cols-profile" data-placeholder="">
-                    <Avatar size={24} />
-                  </span>
-                )}
-                {card}
-              </span>
-              <SearchIcon size={14} />
-              <input
-                ref={fieldRef}
-                type="search"
-                aria-label={t("picker.search")}
-                placeholder={t("picker.search")}
-                autoComplete="off"
-                spellCheck={false}
-                value={query}
-                aria-activedescendant={col === 1 && hl >= 0 ? `acpmux-cols-model-${hl}` : undefined}
-                onChange={(event) => {
-                  setQuery(event.target.value);
-                  setModelHl(event.target.value ? 0 : -1);
-                  setCol(1);
-                  setTuneHl(0);
-                  setProfileOpen(false);
-                }}
-              />
-            </div>
-            <div className="acpmux-cols-strips">
-              <hr className="acpmux-cols-sep" />
-            </div>
-            <div className="acpmux-cols-lists">
-              <DrivenList
-                ref={railList}
-                kind="tablist"
-                label={t("picker.harness")}
-                className="acpmux-cols-list acpmux-cols-rail"
-                onScroll={(event) => markFades(event.currentTarget)}
-                data-col-focus={col === 0 && railKeys ? "" : undefined}
+              <div
+                ref={bodyRef}
+                className="acpmux-cols-body"
+                style={
+                  natural?.effort
+                    ? ({ "--acpmux-cols-tune-fit": `${natural.effort}px` } as React.CSSProperties)
+                    : undefined
+                }
+                data-tune-fit={natural?.effort}
               >
-                {tabs.map((entry, index) => {
-                  const family = entry === shownTab && shown ? shown : leadRoute(entry, families.current);
-                  const selected = !query && entry === shownTab;
-                  // A started chat's own tab: the "used here" mark (UsedMark), drawn by the tab.
-                  const ownTab = !!used && entry.routes.some((route) => route.id === families.current);
-                  return (
-                    <DrivenRow
-                      key={entry.key}
-                      kind="tab"
-                      aria-selected={selected}
-                      aria-label={entry.name}
-                      // tooltip-allow: tab shows only the mark; title names the family and whether this chat ran it.
-                      title={[entry.name, family.note, ownTab ? t("picker.usedHere") : undefined]
-                        .filter(Boolean)
-                        .join(" · ")}
-                      data-used={ownTab ? used : undefined}
-                      data-tooltip-side="left"
-                      className="acpmux-cols-tab"
-                      data-hl={selected ? "" : undefined}
-                      data-off={
-                        family.setUp || family.notInstalled || family.unavailable || (family.note && family.logInLabel)
-                          ? ""
-                          : undefined
-                      }
-                      // Starred stays first; other tabs move (railReorder.ts).
-                      data-tab-key={entry.key}
-                      data-movable={entry.starred ? undefined : ""}
-                      onPointerDown={entry.starred ? undefined : (event) => startRailDrag(event, "y", dropTab)}
-                      onPick={() => {
-                        setCol(1);
-                        showTab(index);
-                      }}
-                    >
-                      {family.starred ? (
-                        <StarIcon filled={selected} />
-                      ) : symbolOf({ mark: entry.mark ?? family.mark }) ? (
-                        <AgentMark agent={entry.mark ?? family.mark} size={16} />
-                      ) : (
-                        <span className="acpmux-cols-initial" aria-hidden="true">
-                          {initialOf(entry.name)}
-                        </span>
-                      )}
-                      {ownTab && used !== "glyph" && <UsedMark look={used} />}
-                    </DrivenRow>
-                  );
-                })}
-                {families.onAddHarness && (
-                  <DrivenRow
-                    tabbable
-                    kind="button"
-                    className="acpmux-cols-tab acpmux-cols-tab-add"
-                    aria-label={t("modelPicker.addHarness")}
-                    title={t("modelPicker.addHarness")}
-                    data-tooltip-side="left"
-                    onPick={() => {
-                      close();
-                      families.onAddHarness?.();
-                    }}
-                  >
-                    <PlusIcon />
-                  </DrivenRow>
-                )}
-              </DrivenList>
-
-              {/* A picked model's harness being set up (harnessSetup.ts): aligned with the models
-              column, never cutting across the left harness rail. */}
-              {setup && (
-                <div className="acpmux-cols-setup-wrap">
-                  <output className="acpmux-cols-setup" data-busy={setup.busy ? "" : undefined}>
-                    {setup.busy && <WaitSpinner size={12} className="acpmux-cols-setup-spinner" loading />}
-                    <span className="acpmux-cols-setup-text">
-                      <span>{setup.text}</span>
-                      {setup.detail && (
-                        // tooltip-allow: the installer's last line can run long; the strip shows one line
-                        <span className="acpmux-cols-setup-detail" title={setup.detail}>
-                          {setup.detail}
-                        </span>
-                      )}
-                    </span>
-                    {setup.actions.map((action) => (
-                      <button
-                        key={action.label}
-                        type="button"
-                        className="acpmux-cols-update-action"
-                        onClick={action.run}
+                <div className="acpmux-cols-search">
+                  <span className="acpmux-cols-corner">
+                    {tabs[0]?.starred && (
+                      <DrivenRow
+                        key={tabs[0].key}
+                        kind="tab"
+                        aria-selected={!query && tabs[0] === shownTab}
+                        aria-label={tabs[0].name}
+                        title={tabs[0].name}
+                        data-tooltip-side="left"
+                        className="acpmux-cols-tab"
+                        data-hl={!query && tabs[0] === shownTab ? "" : undefined}
+                        data-tab-key={tabs[0].key}
+                        onPick={() => {
+                          setCol(1);
+                          showTab(0);
+                        }}
                       >
-                        {action.label}
-                      </button>
-                    ))}
-                  </output>
+                        <StarIcon filled={!query && tabs[0] === shownTab} />
+                      </DrivenRow>
+                    )}
+                  </span>
+                  <SearchIcon size={14} />
+                  <input
+                    ref={fieldRef}
+                    type="search"
+                    aria-label={t("picker.search")}
+                    placeholder={t("picker.search")}
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={query}
+                    aria-activedescendant={col === 1 && hl >= 0 ? `acpmux-cols-model-${hl}` : undefined}
+                    onChange={(event) => {
+                      setQuery(event.target.value);
+                      setModelHl(event.target.value ? 0 : -1);
+                      setCol(1);
+                      setTuneHl(0);
+                    }}
+                  />
+                </div>
+                <div className="acpmux-cols-strips">
                   <hr className="acpmux-cols-sep" />
                 </div>
-              )}
-
-              <DrivenList
-                ref={holdModelsList}
-                onListCommand={modelListCommand}
-                kind="listbox"
-                label={t("picker.model")}
-                className="acpmux-cols-list"
-                data-cmux-card-scroll=""
-                data-cmux-scroll-only=""
-                onScroll={(event) => markFades(event.currentTarget)}
-                data-col-focus={col === 1 ? "" : undefined}
-                data-locked={locked ? "" : undefined}
-              >
-                {/* A Cloud Connect row leads with the action and shows a reason when the picker has one. */}
-                {!query && shown?.logIn && (locked || shown.cloudSoon || (shown.logInLabel && !shown.note)) && (
-                  <DrivenRow
-                    kind="button"
-                    className="acpmux-cols-row acpmux-cols-unlock"
-                    data-cloud-connect=""
-                    onPick={() => {
-                      close();
-                      shown.logIn?.();
-                    }}
+                <div className="acpmux-cols-lists">
+                  <DrivenList
+                    ref={railList}
+                    kind="tablist"
+                    label={t("picker.harness")}
+                    className="acpmux-cols-list acpmux-cols-rail"
+                    onScroll={(event) => markFades(event.currentTarget)}
+                    data-col-focus={col === 0 && railKeys ? "" : undefined}
                   >
-                    <span className="acpmux-cols-name">{shown.logInLabel ?? t("harness.logIn")}</span>
-                    {shown.cloudSoon ? (
-                      <span className="acpmux-cols-detail" data-cloud-coming-soon="">
-                        {t("picker.cloud.comingSoon")}
-                      </span>
-                    ) : (
-                      (shown.cloudReason ?? shown.note) && (
-                        <span className="acpmux-cols-detail">{shown.cloudReason ?? shown.note}</span>
-                      )
+                    {tabs.map((entry, index) => {
+                      if (index === 0 && entry.starred) return null;
+                      const family = entry === shownTab && shown ? shown : leadRoute(entry, families.current);
+                      const selected = !query && entry === shownTab;
+                      // A started chat's own tab: the "used here" mark (UsedMark), drawn by the tab.
+                      const ownTab = !!used && entry.routes.some((route) => route.id === families.current);
+                      return (
+                        <DrivenRow
+                          key={entry.key}
+                          kind="tab"
+                          aria-selected={selected}
+                          aria-label={entry.name}
+                          // tooltip-allow: tab shows only the mark; title names the family and whether this chat ran it.
+                          title={[entry.name, family.note, ownTab ? t("picker.usedHere") : undefined]
+                            .filter(Boolean)
+                            .join(" · ")}
+                          data-used={ownTab ? used : undefined}
+                          data-tooltip-side="left"
+                          className="acpmux-cols-tab"
+                          data-hl={selected ? "" : undefined}
+                          data-off={
+                            family.setUp ||
+                            family.notInstalled ||
+                            family.unavailable ||
+                            (family.note && family.logInLabel)
+                              ? ""
+                              : undefined
+                          }
+                          // Starred stays first; other tabs move (railReorder.ts).
+                          data-tab-key={entry.key}
+                          data-movable={entry.starred ? undefined : ""}
+                          onPointerDown={entry.starred ? undefined : (event) => startRailDrag(event, "y", dropTab)}
+                          onPick={() => {
+                            setCol(1);
+                            showTab(index);
+                          }}
+                        >
+                          {family.starred ? (
+                            <StarIcon filled={selected} />
+                          ) : symbolOf({ mark: entry.mark ?? family.mark }) ? (
+                            <AgentMark agent={entry.mark ?? family.mark} size={16} />
+                          ) : (
+                            <span className="acpmux-cols-initial" aria-hidden="true">
+                              {initialOf(entry.name)}
+                            </span>
+                          )}
+                          {ownTab && used !== "glyph" && <UsedMark look={used} />}
+                        </DrivenRow>
+                      );
+                    })}
+                    {families.onAddHarness && (
+                      <DrivenRow
+                        tabbable
+                        kind="button"
+                        className="acpmux-cols-tab acpmux-cols-tab-add"
+                        aria-label={t("modelPicker.addHarness")}
+                        title={t("modelPicker.addHarness")}
+                        data-tooltip-side="left"
+                        onPick={() => {
+                          close();
+                          families.onAddHarness?.();
+                        }}
+                      >
+                        <PlusIcon />
+                      </DrivenRow>
                     )}
-                  </DrivenRow>
-                )}
-                {/* The connection row for a Cloud start already waiting for setup. */}
-                {!query && shown?.connect && (
-                  <DrivenRow
-                    kind="button"
-                    className="acpmux-cols-row acpmux-cols-connect"
-                    aria-disabled={shown.connect.connected || undefined}
-                    onPick={() => {
-                      if (shown.connect?.connected) return;
-                      close();
-                      shown.connect?.onConnect();
-                    }}
-                  >
-                    <ClaudeConnectRow
-                      name={shown.name}
-                      {...(shown.mark ? { mark: shown.mark } : {})}
-                      connected={shown.connect.connected}
-                    />
-                  </DrivenRow>
-                )}
-                {/* A harness this Mac lacks (or a signed-out one) leads its list with its note and its
-                  Install or Log In row, above its catalog models, where the eye lands first. */}
-                {tabEmpty && (
-                  <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
-                    <span className="acpmux-cols-name">
-                      {shown.setUp
-                        ? t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })
-                        : (shown.note ?? (shown.starred ? t("picker.starredNone") : t("picker.noModelsYet")))}
-                    </span>
-                  </div>
-                )}
-                {!query && shown?.note && rows.length > 0 && shown.setUp && (
-                  <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
-                    <span className="acpmux-cols-name">
-                      {t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })}
-                    </span>
-                  </div>
-                )}
-                {!query && !locked && !shown?.cloudSoon && shown?.note && shown.logIn && (
-                  <DrivenRow
-                    kind="button"
-                    className="acpmux-cols-row"
-                    onPick={() => {
-                      close();
-                      shown.logIn?.();
-                    }}
-                  >
-                    <span className="acpmux-cols-name">{shown.logInLabel ?? t("harness.logIn")}</span>
-                  </DrivenRow>
-                )}
-                {!query && shown?.cloudSoon && !shown.logIn && (
-                  <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true" data-cloud-coming-soon="">
-                    <span className="acpmux-cols-name">{t("picker.cloud.comingSoon")}</span>
-                  </div>
-                )}
-                {!query && shown?.note && shown.setUp && (
-                  <DrivenRow
-                    kind="button"
-                    className="acpmux-cols-row"
-                    onPick={() => {
-                      close();
-                      shown.setUp?.();
-                    }}
-                  >
-                    <span className="acpmux-cols-name">{t("harnesses.install")}</span>
-                  </DrivenRow>
-                )}
-                <ModelRowWindow
-                  list={modelsListElement}
-                  items={items}
-                  focus={focusItem}
-                  followKey={`${tab}:${query}:${hl}`}
-                  resetKey={query}
-                  marksKey={marksKey}
-                  renderItem={renderEntry}
-                  onShown={markStarRooms}
-                  onOwnCommit={recordFlipSlots}
-                />
-                {query && rows.length === 0 && (
-                  <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
-                    <span className="acpmux-cols-name">{t("picker.noMatches")}</span>
-                  </div>
-                )}
-              </DrivenList>
-            </div>
+                  </DrivenList>
 
-            {/* The effort column always heads with Reasoning (Lucas 2026-11-12), in the search row: the line under that row
-                runs on under it (Lucas 2026-11-12), and its text starts where the levels' does. The
-                column's own label names it for assistive tech. */}
-            <div className="acpmux-cols-caption acpmux-cols-tune-head" aria-hidden="true">
-              {t("picker.reasoning")}
-            </div>
-            {/* The column's levels and providers scroll on their own, between the Reasoning heading and
-                Fast, which stays fixed at the column's bottom (Lucas 2026-11-12). */}
-            <div
-              className="acpmux-cols-list acpmux-cols-tune"
-              data-col-focus={col === 2 ? "" : undefined}
-              data-locked={locked ? "" : undefined}
-              aria-label={t("picker.reasoning")}
-            >
-              <div
-                className="acpmux-cols-tune-scroll"
-                data-cmux-card-scroll=""
-                data-cmux-scroll-only=""
-                onScroll={(event) => markFades(event.currentTarget)}
-              >
-                {/* A model with no levels says None, also one whose harness names its levels only once a
-                  chat runs it (OpenCode, before a chat). */}
-                {focus && (
-                  <>
-                    {ladder.length === 0 && (
-                      <div className="acpmux-cols-row acpmux-cols-none" aria-disabled="true">
-                        <span className="acpmux-cols-name">{t("picker.effortNone")}</span>
+                  {/* A picked model's harness being set up (harnessSetup.ts): aligned with the models
+              column, never cutting across the left harness rail. */}
+                  {setup && (
+                    <div className="acpmux-cols-setup-wrap">
+                      <output className="acpmux-cols-setup" data-busy={setup.busy ? "" : undefined}>
+                        {setup.busy && <WaitSpinner size={12} className="acpmux-cols-setup-spinner" loading />}
+                        <span className="acpmux-cols-setup-text">
+                          <span>{setup.text}</span>
+                          {setup.detail && (
+                            // tooltip-allow: the installer's last line can run long; the strip shows one line
+                            <span className="acpmux-cols-setup-detail" title={setup.detail}>
+                              {setup.detail}
+                            </span>
+                          )}
+                        </span>
+                        {setup.actions.map((action) => (
+                          <button
+                            key={action.label}
+                            type="button"
+                            className="acpmux-cols-update-action"
+                            onClick={action.run}
+                          >
+                            {action.label}
+                          </button>
+                        ))}
+                      </output>
+                      <hr className="acpmux-cols-sep" />
+                    </div>
+                  )}
+
+                  <DrivenList
+                    ref={holdModelsList}
+                    onListCommand={modelListCommand}
+                    kind="listbox"
+                    label={t("picker.model")}
+                    className="acpmux-cols-list"
+                    data-cmux-card-scroll=""
+                    data-cmux-scroll-only=""
+                    onScroll={(event) => markFades(event.currentTarget)}
+                    data-col-focus={col === 1 ? "" : undefined}
+                    data-locked={locked ? "" : undefined}
+                  >
+                    {/* A Cloud Connect row leads with the action and shows a reason when the picker has one. */}
+                    {!query && shown?.logIn && (locked || shown.cloudSoon || (shown.logInLabel && !shown.note)) && (
+                      <DrivenRow
+                        kind="button"
+                        className="acpmux-cols-row acpmux-cols-unlock"
+                        data-cloud-connect=""
+                        onPick={() => {
+                          close();
+                          shown.logIn?.();
+                        }}
+                      >
+                        <span className="acpmux-cols-name">{shown.logInLabel ?? t("harness.logIn")}</span>
+                        {shown.cloudSoon ? (
+                          <span className="acpmux-cols-detail" data-cloud-coming-soon="">
+                            {t("picker.cloud.comingSoon")}
+                          </span>
+                        ) : (
+                          (shown.cloudReason ?? shown.note) && (
+                            <span className="acpmux-cols-detail">{shown.cloudReason ?? shown.note}</span>
+                          )
+                        )}
+                      </DrivenRow>
+                    )}
+                    {/* The connection row for a Cloud start already waiting for setup. */}
+                    {!query && shown?.connect && (
+                      <DrivenRow
+                        kind="button"
+                        className="acpmux-cols-row acpmux-cols-connect"
+                        aria-disabled={shown.connect.connected || undefined}
+                        onPick={() => {
+                          if (shown.connect?.connected) return;
+                          close();
+                          shown.connect?.onConnect();
+                        }}
+                      >
+                        <ClaudeConnectRow
+                          name={shown.name}
+                          {...(shown.mark ? { mark: shown.mark } : {})}
+                          connected={shown.connect.connected}
+                        />
+                      </DrivenRow>
+                    )}
+                    {/* A harness this Mac lacks (or a signed-out one) leads its list with its note and its
+                  Install or Log In row, above its catalog models, where the eye lands first. */}
+                    {tabEmpty && (
+                      <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
+                        <span className="acpmux-cols-name">
+                          {shown.setUp
+                            ? t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })
+                            : (shown.note ?? (shown.starred ? t("picker.starredNone") : t("picker.noModelsYet")))}
+                        </span>
                       </div>
                     )}
-                    {ladder.map((choice) =>
-                      tuneRow(
-                        choice.id,
-                        levelChosen && choice.id === level,
-                        focusOff || !canLandEffort || levelOff(choice.id),
-                        () => pickLevel(choice.id),
+                    {!query && shown?.note && rows.length > 0 && shown.setUp && (
+                      <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
+                        <span className="acpmux-cols-name">
+                          {t("harnesses.notInstalledNamed", { agent: shownTab?.name ?? shown.name })}
+                        </span>
+                      </div>
+                    )}
+                    {!query && !locked && !shown?.cloudSoon && shown?.note && shown.logIn && (
+                      <DrivenRow
+                        kind="button"
+                        className="acpmux-cols-row"
+                        onPick={() => {
+                          if (inPlaceAdd && shown.id === owner?.id) {
+                            openAdd("models");
+                            return;
+                          }
+                          close();
+                          shown.logIn?.();
+                        }}
+                      >
+                        <span className="acpmux-cols-name">{shown.logInLabel ?? t("harness.logIn")}</span>
+                      </DrivenRow>
+                    )}
+                    {!query && shown?.cloudSoon && !shown.logIn && (
+                      <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true" data-cloud-coming-soon="">
+                        <span className="acpmux-cols-name">{t("picker.cloud.comingSoon")}</span>
+                      </div>
+                    )}
+                    {!query && shown?.note && shown.setUp && (
+                      <DrivenRow
+                        kind="button"
+                        className="acpmux-cols-row"
+                        onPick={() => {
+                          close();
+                          shown.setUp?.();
+                        }}
+                      >
+                        <span className="acpmux-cols-name">{t("harnesses.install")}</span>
+                      </DrivenRow>
+                    )}
+                    <ModelRowWindow
+                      list={modelsListElement}
+                      items={items}
+                      focus={focusItem}
+                      followKey={`${tab}:${query}:${hl}`}
+                      resetKey={query}
+                      marksKey={marksKey}
+                      renderItem={renderEntry}
+                      onShown={markStarRooms}
+                      onOwnCommit={recordFlipSlots}
+                    />
+                    {query && rows.length === 0 && (
+                      <div className="acpmux-cols-row acpmux-cols-note" aria-disabled="true">
+                        <span className="acpmux-cols-name">{t("picker.noMatches")}</span>
+                      </div>
+                    )}
+                  </DrivenList>
+                </div>
+
+                {/* The effort column always heads with Reasoning (Lucas 2026-11-12), in the search row: the line under that row
+                runs on under it (Lucas 2026-11-12), and its text starts where the levels' does. The
+                column's own label names it for assistive tech. */}
+                <div className="acpmux-cols-caption acpmux-cols-tune-head" aria-hidden="true">
+                  {t("picker.reasoning")}
+                </div>
+                {/* The column's levels and providers scroll on their own, between the Reasoning heading and
+                Fast, which stays fixed at the column's bottom (Lucas 2026-11-12). */}
+                <div
+                  className="acpmux-cols-list acpmux-cols-tune"
+                  data-col-focus={col === 2 ? "" : undefined}
+                  data-locked={locked ? "" : undefined}
+                  aria-label={t("picker.reasoning")}
+                >
+                  <div
+                    className="acpmux-cols-tune-scroll"
+                    data-cmux-card-scroll=""
+                    data-cmux-scroll-only=""
+                    onScroll={(event) => markFades(event.currentTarget)}
+                  >
+                    {/* A model with no levels says None, also one whose harness names its levels only once a
+                  chat runs it (OpenCode, before a chat). */}
+                    {focus && (
+                      <>
+                        {ladder.length === 0 && (
+                          <div className="acpmux-cols-row acpmux-cols-none" aria-disabled="true">
+                            <span className="acpmux-cols-name">{t("picker.effortNone")}</span>
+                          </div>
+                        )}
+                        {ladder.map((choice) =>
+                          tuneRow(
+                            choice.id,
+                            levelChosen && choice.id === level,
+                            focusOff || !canLandEffort || levelOff(choice.id),
+                            () => pickLevel(choice.id),
+                            <>
+                              <span className="acpmux-cols-name">{choice.name}</span>
+                              <span className="acpmux-cols-check">
+                                {levelChosen && choice.id === level && <CheckIcon />}
+                              </span>
+                            </>,
+                            "radio",
+                            undefined,
+                            !!named?.effort && choice.id === named.effort,
+                          ),
+                        )}
+                        {offers.length > 0 && <div className="acpmux-cols-caption">{t("picker.provider")}</div>}
+                        {offers.map((offer) =>
+                          tuneRow(
+                            offer.id,
+                            offer === runningOffer,
+                            focusOff || !!offer.disabled,
+                            () => pickOffer(offer),
+                            <>
+                              <span className="acpmux-cols-name acpmux-cols-provider">{offer.provider}</span>
+                              <span className="acpmux-cols-check">
+                                {offer === runningOffer ? (
+                                  <CheckIcon />
+                                ) : used && offer.id === current && focus.family === families.current ? (
+                                  <UsedMark look={used} />
+                                ) : null}
+                              </span>
+                            </>,
+                            "radio",
+                            `${offer.provider} · ${offer.id}`,
+                          ),
+                        )}
+                      </>
+                    )}
+                  </div>
+                  {focus && fastShown && (
+                    <div className="acpmux-cols-tune-foot">
+                      {tuneRow(
+                        "fast",
+                        fastOn,
+                        focusOff,
+                        toggleFast,
                         <>
-                          <span className="acpmux-cols-name">{choice.name}</span>
-                          <span className="acpmux-cols-check">
-                            {levelChosen && choice.id === level && <CheckIcon />}
-                          </span>
+                          <span className="acpmux-cols-name">{t("picker.chipFast")}</span>
+                          <span className="acpmux-cols-switch" data-on={fastOn ? "" : undefined} aria-hidden="true" />
                         </>,
-                        "radio",
+                        "switch",
                         undefined,
-                        !!named?.effort && choice.id === named.effort,
-                      ),
-                    )}
-                    {offers.length > 0 && <div className="acpmux-cols-caption">{t("picker.provider")}</div>}
-                    {offers.map((offer) =>
-                      tuneRow(
-                        offer.id,
-                        offer === runningOffer,
-                        focusOff || !!offer.disabled,
-                        () => pickOffer(offer),
-                        <>
-                          <span className="acpmux-cols-name acpmux-cols-provider">{offer.provider}</span>
-                          <span className="acpmux-cols-check">
-                            {offer === runningOffer ? (
-                              <CheckIcon />
-                            ) : used && offer.id === current && focus.family === families.current ? (
-                              <UsedMark look={used} />
-                            ) : null}
-                          </span>
-                        </>,
-                        "radio",
-                        `${offer.provider} · ${offer.id}`,
-                      ),
-                    )}
-                  </>
-                )}
-              </div>
-              {focus && fastShown && (
-                <div className="acpmux-cols-tune-foot">
-                  {tuneRow(
-                    "fast",
-                    fastOn,
-                    focusOff,
-                    toggleFast,
-                    <>
-                      <span className="acpmux-cols-name">{t("picker.chipFast")}</span>
-                      <span className="acpmux-cols-switch" data-on={fastOn ? "" : undefined} aria-hidden="true" />
-                    </>,
-                    "switch",
-                    undefined,
-                    !!named?.fast,
+                        !!named?.fast,
+                      )}
+                    </div>
                   )}
                 </div>
+              </div>
+              <hr className="acpmux-cols-sep" />
+              <div
+                className="acpmux-cols-profile-foot"
+                data-split={showDirectFooterAdd ? "" : undefined}
+                data-unsigned={unsigned ? "" : undefined}
+              >
+                {avatarShown ? (
+                  showDirectFooterAdd ? (
+                    <>
+                      <div className="acpmux-cols-profile-foot-main">
+                        <button
+                          type="button"
+                          className="acpmux-cols-profile-bar"
+                          aria-label={`${ownerName} ${t("picker.account")}: ${faceName}`}
+                          title={showFooterHarness ? `${ownerName} ${faceName}` : faceName}
+                          onPointerDown={(event) => event.preventDefault()}
+                          onClick={openAccountsFromFooter}
+                        >
+                          <span className="acpmux-cols-profile-lead">
+                            <span className="acpmux-cols-profile-icon" aria-hidden="true">
+                              {face?.glyph === "key" ? <KeyIcon size={14} /> : <UserIcon size={14} />}
+                            </span>
+                            {showFooterHarness && <span className="acpmux-cols-profile-harness">{ownerName}</span>}
+                            <span className="acpmux-cols-profile-name">{faceName}</span>
+                          </span>
+                        </button>
+                      </div>
+                      <div className="acpmux-cols-profile-foot-add">
+                        <span className="acpmux-cols-profile-divider" aria-hidden="true" />
+                        <button
+                          type="button"
+                          className="acpmux-cols-profile-add"
+                          onPointerDown={(event) => event.preventDefault()}
+                          onClick={() => openAdd("models")}
+                        >
+                          <PlusIcon size={12} />
+                          <span>{t("picker.addAccount")}</span>
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="acpmux-cols-profile-bar"
+                      aria-label={`${ownerName} ${t("picker.account")}: ${faceName}`}
+                      title={`${ownerName} ${faceName}`}
+                      onPointerDown={(event) => event.preventDefault()}
+                      onClick={openAccountsFromFooter}
+                    >
+                      <span className="acpmux-cols-profile-lead">
+                        <span className="acpmux-cols-profile-icon" aria-hidden="true">
+                          {face?.glyph === "key" ? <KeyIcon size={14} /> : <UserIcon size={14} />}
+                        </span>
+                        {showFooterHarness && <span className="acpmux-cols-profile-harness">{ownerName}</span>}
+                        <span className="acpmux-cols-profile-name">{faceName}</span>
+                      </span>
+                      <span className="acpmux-cols-profile-right">
+                        {visibleAccountCount > 1 && (
+                          <span className="acpmux-cols-profile-count">{visibleAccountCount} accounts</span>
+                        )}
+                        <ChevronRightIcon />
+                      </span>
+                    </button>
+                  )
+                ) : (
+                  <span className="acpmux-cols-profile-bar" data-placeholder="">
+                    <span className="acpmux-cols-profile-lead">
+                      <span className="acpmux-cols-profile-icon" data-empty="" aria-hidden="true">
+                        <UserIcon size={14} />
+                      </span>
+                      <span className="acpmux-cols-profile-name">
+                        {owner ? t("picker.notSignedIn") : t("picker.account")}
+                      </span>
+                    </span>
+                  </span>
+                )}
+              </div>
+              {menu.updates ? (
+                <HarnessUpdatesSection
+                  updates={menu.updates}
+                  onOwnUpdate={close}
+                  firstAction={updateAction}
+                  onFirstKeyDown={(event) => {
+                    if (event.key !== "ArrowUp") return;
+                    event.preventDefault();
+                    field.current?.focus();
+                  }}
+                />
+              ) : (
+                menu.update && (
+                  <>
+                    <hr className="acpmux-cols-sep" />
+                    <div className="acpmux-cols-update">
+                      <span>{menu.update.text}</span>
+                      <button
+                        ref={updateAction}
+                        type="button"
+                        className="acpmux-cols-update-action"
+                        onKeyDown={(event) => {
+                          if (event.key !== "ArrowUp") return;
+                          event.preventDefault();
+                          field.current?.focus();
+                        }}
+                        onClick={() => {
+                          menu.update?.run();
+                          close();
+                        }}
+                      >
+                        {t("harness.update")}
+                      </button>
+                    </div>
+                  </>
+                )
               )}
-            </div>
-          </div>
-          {menu.updates ? (
-            <HarnessUpdatesSection
-              updates={menu.updates}
-              onOwnUpdate={close}
-              firstAction={updateAction}
-              onFirstKeyDown={(event) => {
-                if (event.key !== "ArrowUp") return;
-                event.preventDefault();
-                field.current?.focus();
-              }}
-            />
-          ) : (
-            menu.update && (
-              <>
-                <hr className="acpmux-cols-sep" />
-                <div className="acpmux-cols-update">
-                  <span>{menu.update.text}</span>
-                  <button
-                    ref={updateAction}
-                    type="button"
-                    className="acpmux-cols-update-action"
-                    onKeyDown={(event) => {
-                      if (event.key !== "ArrowUp") return;
-                      event.preventDefault();
-                      field.current?.focus();
-                    }}
-                    onClick={() => {
-                      menu.update?.run();
-                      close();
-                    }}
-                  >
-                    {t("harness.update")}
-                  </button>
-                </div>
-              </>
-            )
+            </>
           )}
         </div>
       </Popover>

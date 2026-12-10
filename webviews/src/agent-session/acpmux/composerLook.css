@@ -134,6 +134,20 @@
   margin: 0 0 var(--acpmux-codex-row-bottom);
   padding-inline: 0;
 }
+.acpmux-composer[data-composer-look="codex"]
+  > .acpmux-composer-box[data-composer-grid][data-unsigned-strip]
+  .acpmux-composer-inner
+  > :not(.acpmux-composer-actions),
+.acpmux-composer[data-composer-look="codex"]
+  > .acpmux-composer-box[data-composer-grid][data-unsigned-strip]
+  .acpmux-composer-inner
+  > .acpmux-composer-actions,
+.acpmux-composer[data-composer-look="codex"]
+  > .acpmux-composer-box[data-composer-grid][data-unsigned-strip]
+  > .acpmux-chrome-area
+  > .acpmux-composer-foot {
+  grid-row: 4;
+}
 /* The ring leads the right-hand group, before the model, then the mic and Send (Leo 2026-11-08:
    "put the context ring to the left of the model picker"; it ended the row after the model before).
    The mode keeps the row's left (its own order, composerLocation.css); the ring (a row item: its
