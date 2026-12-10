@@ -69,7 +69,7 @@ extension WorkspaceRowView {
         // The leading status mark (`statusPlacement` `leading`) stands in the icon's slot, before the title.
         let leading = leadingStatusMark
         let marks: [NSView?] = [activity, agentMarkVariant == .replacesStatus ? agentMark : nil, rowBadge, badge, keycap,
-                                pullRequests, rollUp, pinMark, mutedMark, audioSlot.made, presenceDots, tabCount, prBadge,
+                                pullRequests, rollUp, mutedMark, audioSlot.made, presenceDots, tabCount, prBadge,
                                 timeLabel, agentPillView]
         for mark in marks.compactMap(\.self) where mark !== leading { fadeOpacity(mark, to: 0, fades: false) }
         // Controls clear as a hover end clears them, so VoiceOver and clicks drop them too.
@@ -106,7 +106,7 @@ extension WorkspaceRowView {
             // Archived (archiving-DESIGN.md): the title drops to the detail ink, no opacity of its own (Leo 2026-10-27).
             [subtitle, timeLabel, metaLabel, tabCount].forEach { $0.setColor(SidebarStyle.TextInk.tertiary.color) }
             mutedMark.setTint(Palette.textTertiary)
-            pinMark.setTint(Palette.textTertiary)
+            leadingPin.paint(alpha: icon.alphaValue)
             prBadge.setColor(Palette.textSecondary)
             tintSessionTree()
             let waits = if case .waiting = activityState { true } else { false }
@@ -147,9 +147,12 @@ extension WorkspaceRowView {
         let (th, sh, top, cy) = textMetrics(head: b)
         layoutColorRail(in: full, centerY: cy)
         let columns = SidebarStyle.columns(rowWidth: b.width, depth: treeDepth)
+        // A row pinned in its group leads with its pin, as a row of the Pinned band does (`WorkspaceRowLeadingPin`): what
+        // follows (its own icon, a leading status, its title) sits one icon column in. 0 for every other row.
+        let pinColumn = leadingPin.layout(in: self, columns: columns, centerY: cy, hasOwnIcon: iconKind != nil, takesPresses: !renaming)
         // A custom workspace icon or favicon takes the leading slot; without one the title starts
         // at the leading inset (no default kind glyph).
-        let leading = columns.lead
+        let leading = columns.lead + pinColumn
         // A `leftRail` row's bar sits in the row's leading inset, left of the one title edge, so it takes no slot
         // (Lawrence 2026-11-09, "red dot on left feels weird": the dot's slot pushed that one title right).
         let side: CGFloat
@@ -282,10 +285,6 @@ extension WorkspaceRowView {
             activity.frame = columns.trailingFrame(before: trailing, centerY: cy, size: CGSize(width: SidebarStyle.statusGlyphSize, height: SidebarStyle.statusGlyphSize))
             trailing = columns.trailingEdge(before: activity.frame)
         }
-        if !pinMark.isHidden {
-            pinMark.frame = columns.trailingFrame(before: trailing, centerY: cy, size: CGSize(width: ind, height: ind))
-            trailing = columns.trailingEdge(before: pinMark.frame)
-        }
         if !mutedMark.isHidden {
             mutedMark.frame = columns.trailingFrame(before: trailing, centerY: cy, size: CGSize(width: ind, height: ind))
             trailing = columns.trailingEdge(before: mutedMark.frame)
@@ -308,7 +307,9 @@ extension WorkspaceRowView {
         // Without an icon the title starts on lead; with one (or a left rail's kept dot slot), on the text column
         // (`workspaceTitleX`).
         // A leading status keeps the icon slot idle or not, so the title's x never moves as work starts or stops.
-        var textX = SidebarStyle.workspaceTitleX(icon: iconKind, treeDepth: treeDepth, reservesIconSlot: statusLeads)
+        // After a leading pin the title takes the text column, one icon column further in behind an icon or that slot.
+        var textX = SidebarStyle.workspaceTitleX(icon: iconKind, treeDepth: treeDepth, reservesIconSlot: statusLeads || pinColumn > 0)
+            + (iconKind != nil || statusLeads ? pinColumn : 0)
         if !agentMark.isHidden && agentMarkVariant == .besideTitle {
             agentMark.frame = NSRect(x: textX + Self.labelInset, y: cy - ind / 2, width: ind, height: ind)
             textX = SidebarStyle.titleXAfterLeadingMark(textX)
@@ -323,7 +324,7 @@ extension WorkspaceRowView {
                                       width: max(0, textW - 2 * Self.labelInset) * placeholderFraction, height: barHeight)
         // The marquee fades glyphs out across the padding left of them.
         let inset = Self.labelInset
-        let fadeStart = side > 0 ? icon.frame.maxX : columns.lead
+        let fadeStart = side > 0 ? icon.frame.maxX : pinColumn > 0 ? leadingPin.mark.frame.maxX : columns.lead
         // A leading status mark owns its slot: the marquee fades out after it, never across it.
         title.leadingPadding = textX + inset - (statusLeads ? max(fadeStart, leading + columns.iconBox) : fadeStart)
         title.fadeWidth = SidebarStyle.titleFadeWidth
@@ -351,7 +352,7 @@ extension WorkspaceRowView {
         // status stack, the counts and the time hide in place (no layout shift). Only what a person
         // points at keeps its place: the audio button.
         let controlsShow = !shownControls.isEmpty
-        for mark in ([activity, rowBadge, agentMark, pinMark, mutedMark, audioSlot.made, presenceDots, timeLabel, tabCount, prBadge] as [NSView?]).compactMap(\.self) {
+        for mark in ([activity, rowBadge, agentMark, mutedMark, audioSlot.made, presenceDots, timeLabel, tabCount, prBadge] as [NSView?]).compactMap(\.self) {
             // The column's mark gives way while the hover controls show; so does a status spinner left of it.
             // A leading status mark sits before the title, clear of the hover controls: it never gives way.
             let statusMark = mark === activity || (mark === agentMark && markReplacesStatus)
@@ -369,7 +370,7 @@ extension WorkspaceRowView {
         // before it, clears (Leo 2026-11-22: "this too. overlapping icons. over 24 hours ago.": the blue dot
         // drew on a tree parent's ⋮ beside its chevron).
         clearMarksMeetingIcons(keep: [closeSlot.made, moreSlot.made, pinSlot.made, treeFoldSlot.made, audioSlot.made, driveIndicator],
-                               marks: [rowBadge, badge, activity, agentMark, keycap, pullRequests, rollUp, pinMark, mutedMark,
+                               marks: [rowBadge, badge, activity, agentMark, keycap, pullRequests, rollUp, mutedMark,
                                        presenceDots, tabCount, prBadge, timeLabel],
                                fades: fades)
         if showsNeedsYouGlow { hideMarksForNeedsYouGlow() } else { marksHiddenForGlow = false } // the mark pass showed them

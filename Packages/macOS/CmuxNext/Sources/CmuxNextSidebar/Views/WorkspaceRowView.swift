@@ -98,10 +98,10 @@ final class WorkspaceRowView: SidebarRowView {
     /// A muted workspace (`notifications.mutedWorkspaces`): a quiet bell-slash
     /// in the trailing cluster, in the tertiary text color; hidden otherwise.
     let mutedMark = DecorativeImageView()
-    /// A workspace pinned inside its group (`SidebarWorkspace.isPinnedInGroup`): a small filled pin in the trailing
-    /// cluster, in the tertiary text color, beside the row's own icon and status (#56146: a grouped pinned row drew no
-    /// pin at rest, so it read as unpinned).
-    let pinMark = DecorativeImageView()
+    /// A workspace pinned inside its group (`SidebarWorkspace.isPinnedInGroup`) leads with its pin, before its own icon
+    /// and its title, as a pinned workspace's row in the Pinned band does (`WorkspaceRowLeadingPin`; #56146: a grouped
+    /// pinned row drew no pin at rest, so it read as unpinned).
+    let leadingPin = WorkspaceRowLeadingPin()
     /// The workspace's tabs play sound (or are muted): a small speaker in the
     /// trailing cluster, always shown while they do, crossed out while they
     /// are muted. A click mutes or unmutes them (`onToggleAudio`). Made when it first shows
@@ -223,10 +223,7 @@ final class WorkspaceRowView: SidebarRowView {
         mutedMark.imageScaling = .scaleProportionallyDown
         mutedMark.isHidden = true
         mutedMark.setAccessibilityElement(false)
-        pinMark.imageScaling = .scaleProportionallyDown
-        pinMark.isHidden = true
-        pinMark.setAccessibilityElement(false) // the row's label says Pinned
-        [icon, title, subtitle, timeLabel, metaLabel, activity, agentMark, pinMark, mutedMark, badge, rowBadge, presenceDots, driveIndicator, tabCount, prBadge, placeholderBar, statusBlock,
+        [icon, title, subtitle, timeLabel, metaLabel, activity, agentMark, leadingPin.mark, mutedMark, badge, rowBadge, presenceDots, driveIndicator, tabCount, prBadge, placeholderBar, statusBlock,
          treeLine, pullRequests, keycap, rollUp].forEach(addSubview)
         setUpSessionTree()
         tabCount.isHidden = true
@@ -244,7 +241,7 @@ final class WorkspaceRowView: SidebarRowView {
     }
 
     override var interactiveSubviews: [NSView] {
-        ([closeSlot.made, moreSlot.made, pinSlot.made, treeFoldSlot.made, audioSlot.made, driveIndicator] as [NSView?]).compactMap(\.self)
+        ([closeSlot.made, moreSlot.made, pinSlot.made, treeFoldSlot.made, audioSlot.made, driveIndicator, leadingPin.toggle?.button] as [NSView?]).compactMap(\.self)
     }
     override var hoverPaintedControls: [NSView] {
         ([closeSlot.made, moreSlot.made, pinSlot.made, treeFoldSlot.made] as [NSView?]).compactMap(\.self)
@@ -287,7 +284,7 @@ final class WorkspaceRowView: SidebarRowView {
         onClose = nil
         onMore = nil
         showsMenu = false
-        (onPin, isPinned) = (nil, nil)
+        (onPin, isPinned, leadingPin.onUnpin) = (nil, nil, nil)
         onSelect = nil
         onToggleTree = nil
         onToggleAudio = nil
@@ -362,9 +359,11 @@ final class WorkspaceRowView: SidebarRowView {
         // glyph, an agent mark in the status's place); nil (off, idle, failed) keeps the shipped mark.
         let pill = content.agentBadges.showsPills && !isPlaceholderRow && !isShowingPlaceholder ? SidebarAgentPill.of(ws) : nil
         // The leading slot is the row's own icon and its state only, never where it runs: no row draws a cloud, only a
-        // Cloud chat's tab does (2026-11-25, cmux#55668).
-        icon.configure(icon: shown.icon)
-        iconKind = shown.icon
+        // Cloud chat's tab does (2026-11-25, cmux#55668). A row pinned in its group leads with its pin whatever its shown
+        // tab is, as a row of the Pinned band does: a tab's favicon is not the workspace's icon and gives way to the pin.
+        leadingPin.isPinned = ws.isPinnedInGroup && !isShowingPlaceholder
+        iconKind = leadingPin.isPinned && ws.iconFromShownTab ? nil : shown.icon
+        icon.configure(icon: iconKind)
         configureColor(shown)
         let priorTitle = lastTitle
         if titleArrivalPending || titleArrivalScheduled || titleArrivalActive {
@@ -421,9 +420,6 @@ final class WorkspaceRowView: SidebarRowView {
         mutedMark.image = ws.muted && !isShowingPlaceholder
             ? NSImage.icon(symbol: "bell.slash", size: .iconRowSize(forLabelPointSize: SidebarStyle.indicatorSize - Metrics.space1)) : nil
         mutedMark.isHidden = mutedMark.image == nil
-        pinMark.image = ws.isPinnedInGroup && !isShowingPlaceholder
-            ? NSImage.icon(.statePinned, size: SidebarStyle.indicatorSize, style: .solid) : nil
-        pinMark.isHidden = pinMark.image == nil
         // The bell-slash alone does not say what is muted: notifications, not the tabs' sound. The row's hover card
         // and its accessibility label say it (a1315's cut 3: rows carry no tooltips).
         audio = isShowingPlaceholder ? nil : ws.audio
