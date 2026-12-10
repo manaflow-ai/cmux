@@ -32,8 +32,11 @@ import Testing
         let tab = try await tab(showing: PhoneDeviceID(mode: .device, raw: "00008140-0000000000000001"))
         defer { tab.close() }
         let box = try #require(tab.picker.superview)
-        #expect(tab.picker.frame.minX >= 14)
-        #expect(box.bounds.maxX - tab.picker.frame.maxX >= 14)
+        // The alignment rect, what Auto Layout pins: a pop-up's frame reaches 5 pt past it for its bezel,
+        // which a borderless one does not draw (frame.minX was 9 with the text 14 pt in).
+        let text = tab.picker.alignmentRect(forFrame: tab.picker.frame)
+        #expect(text.minX >= 14)
+        #expect(box.bounds.maxX - text.maxX >= 14)
         // The pill is a capsule around the text, so its corner follows its height (the concentric-containers guard).
         let shell = try #require(box.superview)
         #expect(abs(shell.frame.height - 28) < 0.5)
