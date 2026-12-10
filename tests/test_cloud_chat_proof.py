@@ -54,7 +54,7 @@ class CloudChatProofTests(unittest.TestCase):
                   signed_in=True, reply="CLOUD_BROWSER_PROOF_OK title=Example Domain", cleanup_exit=0, app_exits=True,
                   from_folder=False, folder_reply=True, cut_off_chat=False, grant=False, login="", agent="claude",
                   cache=False, secret_exit=0, shipped=False, codex_import=None, owner_stop_exit=0, owner_pids=(),
-                  owner_survives=False):
+                  owner_survives=False, browser_events=None):
         calls = []
         owners = list(owner_pids)
         signals = []
@@ -148,7 +148,7 @@ class CloudChatProofTests(unittest.TestCase):
                     start_words = next(words for words in reversed(calls) if words[1:2] == ["start-chat"])
                     prompt = start_words[start_words.index("--prompt") + 1]
                     browser_url = prompt.split("Navigate to ", 1)[1].split(" with", 1)[0]
-                    value = {"events": [
+                    value = {"events": browser_events(browser_url) if browser_events else [
                         {"seq": 1, "t": "tool", "id": "browser-1", "status": "pending", "title": "Bash",
                          "input": {"command": f"agent-browser open {browser_url}"}},
                         {"seq": 2, "t": "tool", "id": "browser-1", "status": "completed", "title": "Bash",
@@ -369,6 +369,32 @@ class CloudChatProofTests(unittest.TestCase):
                 self.assertFalse(folder.exists(), "The proof removes the folder it made")
             self.assertEqual(stored, {}, "The proof removes every cached login it stored")
             return stopped.exception.code, json.loads(evidence_path.read_text()), calls
+
+    def test_browser_title_comes_from_the_completed_calls_terminal(self):
+        def events(url, tool_id="browser-1", status="completed"):
+            return [
+                {"t": "tool", "id": "browser-1", "status": "pending", "title": "Example Domain",
+                 "input": {"command": f"agent-browser open {url}"}},
+                {"t": "tool", "id": "browser-1", "status": status,
+                 "content": [{"type": "terminal", "terminalId": "term-1"}]},
+                {"t": "tool_output", "id": tool_id, "terminalId": "term-1", "data": "Example "},
+                {"t": "tool_output", "id": tool_id, "terminalId": "term-1", "data": "Domain\r\n"},
+            ]
+
+        # Cloud v2's raw chat events carry the protocol's ToolStatus (pending, running, done, failed):
+        # its machine maps ACP's "completed" to "done" (cloud-ts/apps/machine/src/agents/map.ts toolStatus).
+        for tool_id, status, passed in (("browser-1", "completed", True),
+                                        ("browser-1", "done", True),
+                                        ("other-1", "completed", False),
+                                        ("other-1", "done", False),
+                                        ("browser-1", "running", False),
+                                        ("browser-1", "failed", False)):
+            with self.subTest(tool_id=tool_id, status=status):
+                code, evidence, _ = self.run_proof(browser_events=lambda url: events(url, tool_id, status))
+                proof = next(step["browser_proof"] for step in evidence["steps"]
+                             if step["step"] == "cloud browser event proof")
+                self.assertEqual(code == 0, passed)
+                self.assertEqual(proof["page_read_observed"], passed)
 
     def assert_no_cloud_work(self, calls):
         self.assertFalse(any(words[:2] == ["vm", "token"] for words in calls))
