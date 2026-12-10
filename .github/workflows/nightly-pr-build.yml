@@ -50,7 +50,7 @@ jobs:
     with:
       name: nightly-pr-build
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # One run per 30-minute window on the tip: the first push of each window runs the jobs below over every commit
   # since the last tip this ran on (needs.coalesce.outputs.base); the window's other pushes skip them, no runner

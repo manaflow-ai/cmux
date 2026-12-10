@@ -46,7 +46,7 @@ jobs:
     with:
       name: cmux-next-fast-tier-seed
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # One run per 30-minute window on the feat-cmux-next tip (base-coalesce.yml), RFD 0200 tier 3, behind
   # a switch checked in here, on by default like every other base-coalesce caller: only

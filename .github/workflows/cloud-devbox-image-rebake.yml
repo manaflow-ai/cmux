@@ -98,7 +98,7 @@ jobs:
     with:
       name: cloud-devbox-image-rebake
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   rebake:
     # One canonical branch: the Freestyle account and the devbox-rebake/* PRs
