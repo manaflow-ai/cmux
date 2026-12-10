@@ -4,7 +4,8 @@
 An agent asking why production refused something (prod 2026-11-11: `cmux auth token` refused the app's own
 team as "not a member") reads the Worker's own diagnostic lines here instead of asking a person for a dashboard.
 
-The run log is PUBLIC: stdout contains only row_count and a private HQ issue pointer.
+The run log is PUBLIC: stdout contains only row_count and a private HQ comment pointer. A run's rows are
+comments on the UTC day's one store issue, filed closed, so runs mint no HQ issues and never fill its open list.
 The private payload still uses default-deny projection:
 - A Worker console line is printed only when its `msg` is, exactly, one of PUBLIC_MSGS: constant diagnostic
   ids the Worker itself writes. Any other msg is dropped and only counted. That drops every tenant-written line
@@ -34,14 +35,21 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 ACCOUNT = "0c1675e0def6de1ab3a50a4e17dc5656"
 SERVICE = "cmux-api"
+# cmux-api-staging is the same Worker in the same account (backend/apps/api/wrangler.jsonc env.staging). Staging
+# 2026-11-29: the TeamDO step lines ("personal tenant read step slow/failed", cmux#67607) that name a staging create's
+# "tenant read did not answer" (11:36Z, hq#41915) had no reader at all: this one read only the production Worker.
+SERVICES = (SERVICE, "cmux-api-staging")
 PAGES = 20
 MAX_ROWS = 2000
 HQ_REPO = "manaflow-ai/cmuxterm-hq"
 PRIVATE_PART_CHARS = 50_000
+STORE_TITLE = "Worker diagnostic rows"
+STORE_COMMENTS = 2000  # rotate the day store well before GitHub's per-issue comment ceiling
 NEEDLE_OK = re.compile(r"^[A-Za-z0-9_./ :-]{3,80}$")
 
 # Exact msg ids, constant strings the cmux-api Worker writes in backend/apps/api/src. Add one only when it is a
@@ -173,10 +181,13 @@ PUBLIC_MSGS = frozenset({
     "outbox delivery failed",
     "outbox row dead-lettered",
     "outbox row skipped: no projection",
+    "owner unreachable",
     "owner wake failed",
     "pair.machine_join.mint_failed",
     "pair.machine_join.refused",
     "pair.machine_revoke.failed",
+    "personal tenant read step failed",
+    "personal tenant read step slow",
     "personal vm api tenant not ready",
     "plan.checkout_failed",
     "platform.forward.failed",
@@ -240,7 +251,7 @@ TOKEN = "token"
 ID = "id"
 # Typed fields a printed line may keep; everything else on the line is dropped.
 PUBLIC_FIELDS = {"team": ID, "user": ID, "outcome": TOKEN, "code": TOKEN, "type": TOKEN, "step": TOKEN, "op": TOKEN,
-                 "fails": INT, "attempts": INT, "status": INT}
+                 "fails": INT, "attempts": INT, "status": INT, "ms": INT}
 # Keys only tenant-written lines carry (automation-caps.ts log, automation-tail.ts): such a line is dropped whole.
 TENANT_KEYS = ("source", "run", "automation", "attrs")
 TOKEN_OK = re.compile(r"^[a-z][a-z0-9_.:-]{0,47}$")
@@ -329,7 +340,11 @@ STACK_SYNC_OUTCOMES = frozenset({
     "anonymous_team_ignored",
     "team_mirrored", "member_present", "member_absent", "member_anonymous", "member_anonymous_removed",
 })
-ENUM_FIELDS = {("synced a stack team", "outcome"): STACK_SYNC_OUTCOMES}
+# PersonalTenantStep in backend/apps/api/src/team-vm-api-personal-solo.ts; camelCase, so TOKEN would drop it.
+PERSONAL_TENANT_STEPS = frozenset({"stackUser", "mirrorState", "stackMembers"})
+ENUM_FIELDS = {("synced a stack team", "outcome"): STACK_SYNC_OUTCOMES,
+               ("personal tenant read step slow", "step"): PERSONAL_TENANT_STEPS,
+               ("personal tenant read step failed", "step"): PERSONAL_TENANT_STEPS}
 
 
 def enum_value(allowed, v):
@@ -445,9 +460,9 @@ def publish(events, needles, account=None):
     return head, rows[:MAX_ROWS]
 
 
-def query(token, frm, to, offset=None):
+def query(token, frm, to, offset=None, service=SERVICE):
     body = {"queryId": f"cmux-api-prod-logs-{int(time.time())}", "timeframe": {"from": frm, "to": to}, "view": "events", "limit": 1000,
-            "parameters": {"filters": [{"key": "$metadata.service", "operation": "eq", "type": "string", "value": SERVICE}]}}
+            "parameters": {"filters": [{"key": "$metadata.service", "operation": "eq", "type": "string", "value": service}]}}
     if offset:
         body["offset"] = offset
     req = urllib.request.Request(f"https://api.cloudflare.com/client/v4/accounts/{ACCOUNT}/workers/observability/telemetry/query",
@@ -485,9 +500,22 @@ def hq_request(token, method, suffix="", data=None):
         with urllib.request.urlopen(request, timeout=60) as response:
             return json.load(response)
     except urllib.error.HTTPError as error:
-        sys.exit(f"private log store refused: HTTP {error.code}")
+        sys.exit(f"private log store refused: HTTP {error.code}{refusal_why(error.headers)}")
     except (OSError, ValueError):
         sys.exit("private log store unavailable or returned invalid JSON")
+
+
+def refusal_why(headers):
+    """Name a rate-limit refusal from GitHub's own quota headers (counts and times, never the body or token)."""
+    get = (lambda k: (headers.get(k) or "").strip()) if headers is not None else (lambda k: "")
+    remaining, resource, reset, retry = (get(k) for k in (
+        "x-ratelimit-remaining", "x-ratelimit-resource", "x-ratelimit-reset", "retry-after"))
+    parts = [f"{k}={v}" for k, v in (("remaining", remaining), ("resource", resource), ("reset", reset),
+                                      ("retry_after", retry)) if v and len(v) <= 32 and v.replace("_", "").isalnum()]
+    if not parts:
+        return ""
+    kind = "rate limited" if remaining == "0" or retry else "not rate limited"
+    return f" ({kind}: {' '.join(parts)})"
 
 
 def private_destination():
@@ -501,8 +529,66 @@ def private_destination():
     return token
 
 
+def hq_search(token, query):
+    """GitHub issue search scoped to HQ (the store's day issue lookup); never exposes a response body."""
+    request = urllib.request.Request(
+        "https://api.github.com/search/issues?" + urllib.parse.urlencode({"q": query, "per_page": 30}),
+        headers={"authorization": f"Bearer {token}", "accept": "application/vnd.github+json",
+                 "user-agent": "cmux-private-worker-logs"})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        sys.exit(f"private log store refused: HTTP {error.code}{refusal_why(error.headers)}")
+    except (OSError, ValueError):
+        sys.exit("private log store unavailable or returned invalid JSON")
+
+
+def receipt_id(receipt, key):
+    value = receipt.get(key) if isinstance(receipt, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+
+def day_store(token, day):
+    """The day's store issue: every run that UTC day posts its parts as comments there.
+
+    hq 2026-11-29: one issue per run was 58% of the day's new HQ issues (173 of 300 sampled), 524 open; cmux#68963
+    filed them closed, which still minted an issue per run. Now a day is one issue, filed closed, rotated to
+    "(2)", "(3)" past STORE_COMMENTS comments. A lookup that misses (search lag) makes a second issue for the
+    day at worst, never a lost row.
+    """
+    base = f"{STORE_TITLE}: {day}"
+    found = hq_search(token, f'repo:{HQ_REPO} is:issue in:title "{base}"')
+    items = found.get("items") if isinstance(found, dict) else None
+    best, taken = None, 0
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict) or receipt_id(item, "number") is None:
+            continue
+        title = str(item.get("title") or "")
+        m = re.fullmatch(re.escape(base) + r"(?: \((\d+)\))?", title)
+        if not m:
+            continue
+        seq = int(m.group(1) or 1)
+        taken = max(taken, seq)
+        if int(item.get("comments") or 0) < STORE_COMMENTS and (best is None or seq > best[0]):
+            best = (seq, item["number"])
+    if best is not None and best[0] == taken:
+        return best[1]
+    title = base if taken == 0 else f"{base} ({taken + 1})"
+    created = hq_request(token, "POST", "/issues", {"title": title, "body": (
+        "Private Worker diagnostic rows for one UTC day: each run's parts are comments here, and each run's "
+        "public pointer names its first part. Filed closed so HQ's open list stays for work "
+        "(scripts/cmux-next/cmux-api-prod-logs.py).")})
+    number = receipt_id(created, "number")
+    if number is None:
+        sys.exit("private log store did not return an issue receipt")
+    close_record(token, number)
+    return number
+
+
 def private_upload(token, header, rows):
-    """Keep bounded JSON parts in one private issue; return a pointer only after every write succeeds."""
+    """Keep bounded JSON parts as comments on the day's private store issue; return a pointer to the run's first
+    part only after every write succeeds."""
     lines = [json.dumps({"header": header}, separators=(",", ":"))]
     lines.extend(json.dumps(row, separators=(",", ":")) for row in rows)
     parts, current = [], ""
@@ -517,21 +603,29 @@ def private_upload(token, header, rows):
         parts.append(current)
     run = os.environ.get("GITHUB_RUN_ID", "manual")
     run = run if re.fullmatch(r"[0-9]{1,20}", run) else "manual"
-
-    def body(index):
-        return f"Private diagnostic rows, part {index + 1}/{len(parts)}.\n\n```jsonl\n{parts[index]}```"
-
-    created = hq_request(token, "POST", "/issues", {
-        "title": f"Worker diagnostic rows: run {run}", "body": body(0)})
-    number = created.get("number") if isinstance(created, dict) else None
-    if not isinstance(number, int) or isinstance(number, bool) or number <= 0:
-        sys.exit("private log store did not return an issue receipt")
-    for index in range(1, len(parts)):
-        receipt = hq_request(token, "POST", f"/issues/{number}/comments", {"body": body(index)})
-        comment = receipt.get("id") if isinstance(receipt, dict) else None
-        if not isinstance(comment, int) or isinstance(comment, bool) or comment <= 0:
+    number = day_store(token, datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"))
+    first = None
+    for index, part in enumerate(parts):
+        body = f"Private diagnostic rows: run {run}, part {index + 1}/{len(parts)}.\n\n```jsonl\n{part}```"
+        comment = receipt_id(hq_request(token, "POST", f"/issues/{number}/comments", {"body": body}), "id")
+        if comment is None:
             sys.exit("private log store did not return a comment receipt")
-    return f"https://github.com/{HQ_REPO}/issues/{number}"
+        first = first or comment
+    return f"https://github.com/{HQ_REPO}/issues/{number}#issuecomment-{first}"
+
+
+def close_record(token, number):
+    """File the store closed: the pointer still reads it, but HQ's open issue list stays for work.
+    A refused close still returns (it names only the HTTP status on stderr) rather than hide stored rows."""
+    try:
+        closed = hq_request(token, "PATCH", f"/issues/{number}", {"state": "closed", "state_reason": "completed"})
+    except SystemExit as refused:
+        print(f"private log record left open: {refused}", file=sys.stderr)
+        return False
+    if not isinstance(closed, dict) or closed.get("state") != "closed":
+        print("private log record left open: no closed receipt", file=sys.stderr)
+        return False
+    return True
 
 
 def main():
@@ -543,6 +637,7 @@ def main():
     ap.add_argument("--needles", default="")
     ap.add_argument("--needles-from-event", default="", help="read inputs.needles from this workflow event file")
     ap.add_argument("--account", default="", help="exact parsed team/account id; required")
+    ap.add_argument("--service", default="", help="one of SERVICES (default cmux-api); or inputs.service")
     ap.add_argument("--private-json", default="", help="store a pre-filtered private JSON object through the existing HQ route")
     args = ap.parse_args()
     if args.private_json:
@@ -568,6 +663,9 @@ def main():
         return 0
     if not args.frm:
         sys.exit("logs: --from is required")
+    service = args.service or (event_input(args.needles_from_event, "service") if args.needles_from_event else "") or SERVICE
+    if service not in SERVICES:
+        sys.exit("service: one of " + ", ".join(SERVICES))
     account = args.account or (event_input(args.needles_from_event, "account") if args.needles_from_event else "")
     if not ID_OK.fullmatch(account):
         sys.exit("account: an exact team/account id is required")
@@ -585,7 +683,7 @@ def main():
     token = sys.stdin.readline().strip()
     events, offset, pages, complete = [], None, 0, False
     while pages < PAGES:
-        got = dig(query(token, frm, to, offset), "result", "events", "events") or []
+        got = dig(query(token, frm, to, offset, service), "result", "events", "events") or []
         events += got
         pages += 1
         if len(got) < 1000:
@@ -597,7 +695,7 @@ def main():
             break
     head, rows = publish(events, needles, account=account)
     pointer = private_upload(private_token, {
-        "service": SERVICE, "account": tag(account), "window_utc": [args.frm, minutes],
+        "service": service, "account": tag(account), "window_utc": [args.frm, minutes],
         "truncated": not complete, **head}, rows)
     print(json.dumps({"row_count": len(rows), "pointer": pointer}))
     return 0

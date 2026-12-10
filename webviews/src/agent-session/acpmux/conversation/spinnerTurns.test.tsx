@@ -31,7 +31,7 @@ test("a loading spinner (a harness check) never takes the working dot", () => {
 // brings that default itself, so it holds on any page that draws it.
 test("the spinner brings its own hidden dot and turning ring, not only conversation.css's", async () => {
   const dir = import.meta.dir;
-  const source = await Bun.file(`${dir}/icons.tsx`).text();
+  const source = await Bun.file(`${dir}/Spinner.tsx`).text();
   expect(source).toMatch(/^import "\.\/spinner\.css";$/m);
   const css = await Bun.file(`${dir}/spinner.css`).text();
   expect(css).toMatch(/\.cv-spinner__dot \{\s*display: none;/);
@@ -43,7 +43,7 @@ test("the spinner brings its own hidden dot and turning ring, not only conversat
 });
 
 // The agent working-state mark is the settled thin arc turning smoothly, never the macOS activity
-// indicator's segmented spokes stepping round (#29903 swapped them in; Leo 2026-11-01: "why the f***
+// indicator's segmented spokes stepping round (#29903 swapped them in; Leo 2026-11-01: "why
 // did you make the spinner into this????").
 test("agent work draws the settled turning arc, never stepping spokes", async () => {
   const working = renderToStaticMarkup(<Spinner />);

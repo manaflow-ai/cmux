@@ -19,7 +19,7 @@
 use serde_json::{Value, json};
 
 use super::{Brain, EngineRequest, Phase, ReactionFields};
-use crate::engine::{EngineChoice, resolve};
+use crate::engine::EngineChoice;
 
 /// The efforts acpmux maps onto a harness (`default` clears the field).
 pub const EFFORTS: &[&str] = &["minimal", "low", "medium", "high", "xhigh", "max"];
@@ -91,6 +91,12 @@ impl Brain {
                     Err(reason) => return error("invalid_value", reason),
                 }
             }
+            if let Some(value) = reactions.computer.clone() {
+                match crate::engine::parse_computer(&value) {
+                    Ok(value) => choice.computer = value,
+                    Err(reason) => return error("invalid_value", reason),
+                }
+            }
             if let Some(value) = reactions.permission_mode.clone() {
                 match crate::engine::parse_mode_flag(&value) {
                     Ok(value) => choice.permission_mode = value,
@@ -112,14 +118,13 @@ impl Brain {
                 .or_else(|| choice.harness.clone())
                 .unwrap_or_else(|| s.harness.clone());
             // The compactor's family after this set: the set harness's, else
-            // the turns' when it is Claude, else Claude (a codex Chief
-            // compacts on a Claude route; host::compactor_harness_for).
+            // the turns' (compaction follows the turns' harness,
+            // compactor_follow.rs).
             let compactor_family = match &compactor_harness {
                 Some(_) => set(&compactor_harness),
                 None => choice.compactor_harness.clone(),
             }
-            .map(|h| self.family_of(&h))
-            .unwrap_or(crate::acpmux::Family::Claude);
+            .map_or_else(|| self.family_of(&turn_harness), |h| self.family_of(&h));
             for (value, family) in [
                 (&speed, self.family_of(&turn_harness)),
                 (&compactor_speed, compactor_family),
@@ -195,7 +200,7 @@ impl Brain {
         let reactions = self.reaction_config_for(choice);
         let permission = self.chief_permission_mode(choice);
         let s = &self.settings;
-        let engine = resolve(choice, &s.harness, s.model.as_deref(), s.effort.as_deref());
+        let engine = self.resolve_engine(choice);
         let ends: Vec<Value> = s
             .trace_dir
             .as_deref()

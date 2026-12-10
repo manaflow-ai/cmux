@@ -283,8 +283,11 @@ if [[ $booted != 1 ]]; then
   } >"$out/guest-unreachable.txt" 2>&1
   tail -20 "$out/run.log"
   cat "$out/guest-unreachable.txt"
+  # The probe of our own lume run (its recorded PID) stays apart from the count of the host's VM processes, which is
+  # only read, never signalled.
+  run_state=$(kill -0 "$run_pid" 2>/dev/null && echo alive || echo exited)
   vms=$(pgrep -f com.apple.Virtualization.VirtualMachine 2>/dev/null | wc -l | tr -d ' ')
-  finish "the guest's SSH never answered: lume run $(kill -0 "$run_pid" 2>/dev/null && echo alive || echo exited), $vms VM process(es) on the host (guest-unreachable.txt, run.log)"
+  finish "the guest's SSH never answered: lume run $run_state, $vms VM process(es) on the host (guest-unreachable.txt, run.log)"
   exit 4
 fi
 note "guest $vm answered lume ssh $(( $(date +%s) - t0 )) s after clone"
@@ -340,7 +343,7 @@ if [[ "$sims" -gt 0 ]]; then
   default_booted() { xcrun simctl list devices booted -j 2>/dev/null | python3 -I -c 'import json, sys; print(sum(len(v) for v in json.load(sys.stdin).get("devices", {}).values()))' 2>/dev/null; }
   echo "{\"stage\": \"sim-default-set\", \"when\": \"before\", \"booted\": \"$(default_booted)\"}" >>"$out/sims.jsonl"
   if choice=$(xcrun simctl list -j runtimes devicetypes 2>"$out/sims/list.err" | python3 -I "$root/scripts/ci/ios_sim_runtime.py" 2>"$out/sims/choice.err"); then
-    read -r sim_runtime sim_type <<<"$choice"
+    read -r sim_runtime sim_type < <(printf '%s\n' "$choice")
     sim_udids=""
     for i in $(seq 1 "$sims"); do
       t0=$(python3 -c 'import time; print(time.time())')

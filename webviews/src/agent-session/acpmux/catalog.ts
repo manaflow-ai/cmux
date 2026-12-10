@@ -1,5 +1,5 @@
 import { keepPreviousData, notifyManager, QueryClient, QueryClientContext, useQuery } from "@tanstack/react-query";
-import { useContext, useMemo, useSyncExternalStore } from "react";
+import { useCallback, useContext, useMemo, useSyncExternalStore } from "react";
 import { isDefaultChoice } from "./defaultChoice";
 import { type MachineHarnesses, readMachineHarnesses } from "./machineHarnesses";
 import type { AcpmuxSnapshot } from "./model";
@@ -110,15 +110,17 @@ export function harnessCatalogKey(clientId: number, cwd?: string) {
 /// (every chat folder's) stale, so an open picker re-reads `_acpmux/harnesses` and `_acpmux/models`
 /// at once. Event-driven: no polling, no reconnect.
 export function followHarnessChanges(
-  client: { onHarnessesChanged?: () => void },
+  client: { onHarnessesChanged?: () => void; onCatalogChanged?: () => void },
   queryClient: QueryClient,
   clientId: number,
+  onCatalogChanged?: () => void,
 ): void {
   client.onHarnessesChanged = () => {
     void queryClient.invalidateQueries({ queryKey: harnessCatalogKey(clientId) });
     // A machine's agents are read again with this Mac's: a profile written or a list refreshed.
     void queryClient.invalidateQueries({ queryKey: peerHarnessesKey(clientId) });
   };
+  client.onCatalogChanged = onCatalogChanged;
 }
 
 /** Key per direct client and machine (never under `harnessCatalogKey`: `useHarnessesListed` reads
@@ -211,8 +213,14 @@ export function useHarnessesListed(): boolean {
   // A page drawn with no query client (a gallery entry, a unit test of the New Tab page) has heard
   // no listing: false, as before the fetch lands.
   const client = useContext(QueryClientContext);
+  // A stable subscribe: a new one each render made React resubscribe on every streamed commit.
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      client?.getQueryCache().subscribe(notifyManager.batchCalls(listener)) ?? (() => undefined),
+    [client],
+  );
   return useSyncExternalStore(
-    (listener) => client?.getQueryCache().subscribe(notifyManager.batchCalls(listener)) ?? (() => undefined),
+    subscribe,
     () =>
       client
         ?.getQueryCache()

@@ -1,11 +1,12 @@
 // cmux-web-test-timeout: 600
 // The composer's leading and trailing controls, in every layout and both looks. Leo, 2026-10-31:
-// "composer still looks like shit with the + spacing indent to the text" and "why is our shit not
+// "composer still looks bad with the + spacing indent to the text" and "why is our stuff not
 // vertically centered like claude's is??? applies to the send and mic buttons". leo-workspace
 // design/composer.md (Controls) and design/grid.md 5.1.
 //
 // 1. The + to text gap (Claude's look): the text (the placeholder, the caret, what is typed) starts
-//    one `--acpmux-composer-lead-gap` (8 px) after the + button.
+//    one `--acpmux-composer-lead-gap` (4 px; 8 before Leo 2026-11-22: "we probably ought to be able to
+//    type at least one more character or two ... SHRINK THE INSIDE BIT") after the + button.
 // 2. One left column: + starts on the box's control inset, and the rows that hang off the box stand
 //    on it. A row of boxes (the attachment tiles in it) starts on the inset; a row of marks (the
 //    project and machine strip over it, the quiet row under it, New Tab's suggestions) puts its
@@ -13,7 +14,7 @@
 // 3. Centered controls: +, the mic and Send are one size (`--acpmux-composer-control`), each glyph
 //    sits at its button's center, and every button stands the same inset off the box's edges on
 //    every side it meets (left, top and bottom for +; right, top and bottom for the last trailing
-//    control). Claude's three centers are the prompt's first line's center; Codex's chat look puts
+//    control). Claude's three centers are the prompt's last line's center; Codex's chat look puts
 //    them together on a lower row, below a full-width prompt (Leo 2026-11-04's ChatGPT reference).
 // 4. Room around the text (Claude's look; Leo, 2026-11-01: "this is all still not aligned there's not
 //    enough of a space at the bottom"): the caret's center is +'s center, the first line has as much
@@ -43,12 +44,17 @@ await requireBrowserLane("composer-plus-geometry.test.ts", async () => {
     return;
   }
   /** --acpmux-composer-lead-gap: from the + button's right edge to the text's start. */
-  const GAP = 8;
+  const GAP = 4;
+  /** New Tab's own lead gap (newtab/screen.css: --ds-space-2 at its density). */
+  const NEW_TAB_GAP = 8;
   /** Subpixel rounding. */
   const TOLERANCE = 0.5;
-  /** Codex's chat look: the prompt-to-row gap and the room under the row (composerLook.css). */
+  /** Codex's chat look: the prompt-to-row gap, the room under the row and the prompt's side inset
+   *  (composerLook.css). Since #42247 (aligned with Codex) the row stands the control inset (8 px)
+   *  over the box's bottom and the prompt starts 18 px in. */
   const CODEX_PROMPT_GAP = 16;
-  const CODEX_ROW_BOTTOM = 12;
+  const CODEX_ROW_BOTTOM = 8;
+  const CODEX_PROMPT_SIDE = 18;
   /** The least room under a one-line prompt's text, to the box's bottom (10 px block inset). */
   const MIN_ROOM = 12;
 
@@ -141,8 +147,8 @@ await requireBrowserLane("composer-plus-geometry.test.ts", async () => {
     },
     {
       name: "chat-codex",
-      entry: "agent-pane.composer-row",
-      variant: "claude-auto",
+      entry: "agent-pane.composer-look",
+      variant: "codex-chat",
       width: 760,
       look: "codex",
       type: "helo",
@@ -151,7 +157,7 @@ await requireBrowserLane("composer-plus-geometry.test.ts", async () => {
     {
       name: "home-codex",
       entry: "agent-pane.new-chat-composer",
-      variant: "claude",
+      variant: "codex",
       width: 760,
       look: "codex",
       // Codex's folder tray is set 22 px in from the box's sides (composerLook.css
@@ -164,7 +170,7 @@ await requireBrowserLane("composer-plus-geometry.test.ts", async () => {
       variant: "minimal-default",
       width: 760,
       look: "codex",
-      // A saved Codex chat look leaves New Tab in Claude's layout.
+      // An old Codex preference leaves New Tab in its standard layout.
       expect: ["foot"],
       trailing: ["mic", "send"],
       actionsGap: 2, // New Tab ships the tight arm of new-tab-composer-trailing-gap (Leo's pick)
@@ -199,14 +205,8 @@ await requireBrowserLane("composer-plus-geometry.test.ts", async () => {
 
   const open = async (layout: Layout, scheme: "light" | "dark"): Promise<Page> => {
     const page = await browser!.newPage({ viewport: { width: layout.width, height: 600 }, deviceScaleFactor: 2 });
-    // The look is the viewer's (composerLook.ts, localStorage), read as the page starts.
-    await page.addInitScript((look) => {
-      try {
-        localStorage.setItem("cmux.composer.look", look);
-      } catch {
-        // No storage: the default look.
-      }
-    }, layout.look);
+    if (layout.name === "new-tab-saved-codex")
+      await page.addInitScript(() => localStorage.setItem("cmux.composer.look", "codex"));
     const port = (vite!.httpServer!.address() as { port: number }).port;
     const theme = scheme === "light" ? "Apple System Colors Light" : "Apple System Colors";
     await page.goto(`http://127.0.0.1:${port}${galleryFrame(layout.entry, { variant: layout.variant, theme })}`);
@@ -529,29 +529,30 @@ await requireBrowserLane("composer-plus-geometry.test.ts", async () => {
       // ChatGPT's two-row spacing in Codex's look (Leo 2026-11-04): the prompt starts over the
       // lower row, with one 16px gap before the controls (24px before Leo 2026-11-08: "we need to
       // not have our thing be so tall"). It never reserves +'s blank column.
-      if (m.text === null || Math.abs(m.text - m.box.left - 16) > TOLERANCE)
+      if (m.text === null || Math.abs(m.text - m.box.left - CODEX_PROMPT_SIDE) > TOLERANCE)
         out.push(
-          `the full-width prompt starts ${m.text === null ? "nowhere" : f(m.text - m.box.left)} px into the box, not 16`,
+          `the full-width prompt starts ${m.text === null ? "nowhere" : f(m.text - m.box.left)} px into the box, not ${CODEX_PROMPT_SIDE}`,
         );
       if (!m.line || plus.top - m.line.bottom < CODEX_PROMPT_GAP - TOLERANCE)
         out.push("the lower controls crowd the prompt's first line");
     } else {
       if (m.text === null) return ["the text's start is not drawn"];
       const gap = m.text - plus.right;
-      if (Math.abs(gap - GAP) > TOLERANCE)
-        out.push(`the text (${m.textSource}) starts ${f(gap)} px after +, not ${GAP}`);
+      const want = layout.name.startsWith("new-tab") ? NEW_TAB_GAP : GAP;
+      if (Math.abs(gap - want) > TOLERANCE)
+        out.push(`the text (${m.textSource}) starts ${f(gap)} px after +, not ${want}`);
     }
     // The column is the + glyph's 16 px box (its left edge and center), not its ink.
     const glyph = m.plus.glyphBox;
     const glyphLeft = glyph ? glyph.left - m.box.left : null;
     const glyphCenter = glyph ? centerX(glyph) - m.box.left : null;
     // The suggestions' popover frosts what is under it: every popup's one material, the menu
-    // level's tint (78%) and blur (glass.css GLASS LEVELS; Leo 2026-11-11, "the styles mix").
+    // level's tint (80% light, 72% dark) and blur (glass.css GLASS LEVELS; Leo 2026-11-11, "the styles mix").
     if (layout.expect?.includes("suggestions")) {
       if (!m.popover) out.push("the suggestions' popover is not drawn");
       else {
-        if (m.popover.alpha < 0.77)
-          out.push(`the suggestions' fill is ${f(m.popover.alpha)} opaque, under the menu level's 0.78`);
+        if (m.popover.alpha < 0.71)
+          out.push(`the suggestions' fill is ${f(m.popover.alpha)} opaque, under the menu level's 0.72 (dark)`);
         if (!/blur\(/.test(m.popover.backdrop))
           out.push(`the suggestions' popover has no blur (${m.popover.backdrop})`);
       }
@@ -613,8 +614,8 @@ await requireBrowserLane("composer-plus-geometry.test.ts", async () => {
       if (Math.abs(dy) > TOLERANCE) out.push(`${name}'s center sits ${f(dy)} px off ${target.what}'s center`);
     }
     // Equal insets. In Codex's look + and the last control stand the control inset off the box's
-    // sides, and the row CODEX_ROW_BOTTOM over its bottom (Leo 2026-11-08: "have more padding on the
-    // bottom"; it was the 8px side inset before). In Claude's,
+    // sides, and the row CODEX_ROW_BOTTOM over its bottom (12 px after Leo 2026-11-08: "have more
+    // padding on the bottom"; #42247 set it back to the 8px control inset to match Codex). In Claude's,
     // + stands as far under the box's top as over its bottom (one line), and as far off its left as
     // the last control off its right.
     const floor = m.box.bottom;

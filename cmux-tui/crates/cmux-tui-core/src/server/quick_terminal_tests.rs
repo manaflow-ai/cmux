@@ -7,6 +7,7 @@
 
 use super::super::*;
 use crate::mux::tests::floating_panes::{open_restart_mux, seed as seeded_store};
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 struct Wire {
     mux: Arc<Mux>,
@@ -62,7 +63,13 @@ impl Wire {
         handle_command(
             &self.mux,
             self.mux.local_test_client(0),
-            Command::ListWorkspaces { known: None, limit: None },
+            Command::ListWorkspaces {
+                known: None,
+                limit: None,
+                after: None,
+                since: None,
+                snapshot: None,
+            },
             &self.writer,
         )
         .unwrap()["workspaces"][0]["screens"][0]
@@ -525,8 +532,8 @@ fn layouts(events: &[MuxEvent]) -> Vec<Value> {
 }
 
 /// The frame of a new quick terminal is a field of the pane creation that the daemon makes itself. The public
-/// `pane.split` does not take it: the request is refused, and the screen gets no pane, no floating pane and
-/// no mark.
+/// `pane.split` does not declare it: the field is dropped unread (an unknown param never refuses a request),
+/// so the split makes a plain tiled pane, no floating pane and no mark.
 #[test]
 fn a_public_pane_split_can_not_carry_the_frame_of_a_quick_terminal() {
     let (wire, panes) = Wire::with_panes(2);
@@ -541,18 +548,16 @@ fn a_public_pane_split_can_not_carry_the_frame_of_a_quick_terminal() {
         }),
         Some("quick-frame"),
     );
-    let error = crate::resource_router::handle_resource_message(&wire.mux, &request)
-        .expect_err("a public split with the frame of a quick terminal was taken");
-    assert_eq!(error.code, "validation.invalid", "{error:?}");
-    assert_eq!(error.message, "request contains unknown parameters", "{error:?}");
-    assert_eq!(wire.panes().len(), panes.len(), "no new pane");
+    crate::resource_router::handle_resource_message(&wire.mux, &request)
+        .expect("a public split ignores the unknown quick terminal frame");
+    assert_eq!(wire.panes().len(), panes.len() + 1, "one plain tiled pane");
     assert!(wire.floating().is_empty());
     assert_eq!(wire.mark(), Value::Null);
 }
 
 /// A focus request for a pane that is not the quick terminal changes no floating pane, with a quick terminal
-/// that shows and with one that is hidden: it sends the tree event of a focus and no layout event, and the
-/// mark stays as it was. Each focus that the daemon makes itself goes the same way.
+/// that shows and with one that is hidden: it sends the selection event of a focus (its workspace's
+/// `selection-changed`, never `tree-changed`) and no layout event, and the mark stays as it was. Each focus that the daemon makes itself goes the same way.
 #[test]
 fn a_focus_of_another_pane_sends_no_layout_event_and_keeps_the_mark() {
     let (mut wire, panes) = Wire::with_panes(3);
@@ -571,8 +576,12 @@ fn a_focus_of_another_pane_sends_no_layout_event_and_keeps_the_mark() {
         let events = events.try_iter().collect::<Vec<_>>();
         assert!(layouts(&events).is_empty(), "a layout event, hidden = {hidden}");
         assert!(
-            events.iter().any(|event| matches!(event, MuxEvent::TreeChanged)),
-            "no tree event, hidden = {hidden}"
+            events.iter().any(|event| matches!(event, MuxEvent::TreeSelectionChanged(Some(_)))),
+            "no selection event, hidden = {hidden}"
+        );
+        assert!(
+            !events.iter().any(|event| matches!(event, MuxEvent::TreeChanged)),
+            "a focus sent tree-changed, hidden = {hidden}"
         );
         assert_eq!(wire.active(), json!(target));
         assert_eq!(wire.mark(), mark, "the mark after the focus, hidden = {hidden}");

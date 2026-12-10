@@ -7,7 +7,12 @@ import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage, settle } = await import("./testing");
+const { renderCard, settle } = await import("./testing");
+const { McpServersCard } = await import("./components/McpServersCard");
+const { SettingRow } = await import("./components/SettingRow");
+const { rowsByKey } = await import("./schema");
+
+const open = () => renderCard(<McpServersCard />);
 
 const card = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-card="mcpServers"]')!;
 const names = (element: HTMLElement) =>
@@ -18,7 +23,7 @@ const actions = (element: HTMLElement, name: string) =>
   );
 
 test("it lists each saved server with its state, who has it, and the gestures that help", async () => {
-  const page = await renderPage({ path: "/settings/mcpServers" });
+  const page = await open();
   await settle();
   const element = card(page.container);
   expect(names(element)).toEqual(["linear", "slack", "notes"]);
@@ -42,19 +47,24 @@ test("it lists each saved server with its state, who has it, and the gestures th
 });
 
 test("the page says how to connect a service and has the switch for new chats", async () => {
-  const page = await renderPage({ path: "/settings/mcpServers" });
+  const page = await renderCard(
+    <>
+      <McpServersCard />
+      <SettingRow row={rowsByKey.get("agents.mcpServers.enabled")!} />
+    </>,
+  );
   await settle();
   expect(card(page.container).querySelector("[data-mcp-connect-how]")!.textContent).toBe(
     "To add one, ask an agent in a chat; you approve it there.",
   );
   const toggle = page.container.querySelector<HTMLElement>('[data-row-key="agents.mcpServers.enabled"]');
   expect(toggle).not.toBeNull();
-  expect(toggle!.textContent).toContain("Saved Servers in Agent Chats");
+  expect(toggle!.textContent).toContain("Enable saved servers in chats");
   page.unmount();
 });
 
 test("Sign In starts that server's sign-in and the row waits for the person", async () => {
-  const page = await renderPage({ path: "/settings/mcpServers" });
+  const page = await open();
   await settle();
   const element = card(page.container);
   await act(async () =>
@@ -70,7 +80,7 @@ test("Sign In starts that server's sign-in and the row waits for the person", as
 });
 
 test("Remove asks once more, and only the second click removes it", async () => {
-  const page = await renderPage({ path: "/settings/mcpServers" });
+  const page = await open();
   await settle();
   const element = card(page.container);
   const press = async (selector: string) => {
@@ -92,7 +102,7 @@ test("Remove asks once more, and only the second click removes it", async () => 
 });
 
 test("with no server the page says how to connect one", async () => {
-  const page = await renderPage({ path: "/settings/mcpServers" });
+  const page = await open();
   page.provider.mcpServers = { loading: false, problem: null, servers: [] };
   await act(async () => card(page.container).querySelector<HTMLButtonElement>('[data-mcp-action="refresh"]')!.click());
   await settle();

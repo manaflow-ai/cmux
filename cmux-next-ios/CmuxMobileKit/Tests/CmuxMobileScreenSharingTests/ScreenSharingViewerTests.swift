@@ -37,6 +37,17 @@ import Testing
         #expect(ends.calls.isEmpty)
     }
 
+    /// The stream's RFB handshake asks cmux-vnc's rules; a session left without them fails every
+    /// connect with "no VNC rules channel" (the 11-22 reset dropped them on the phone).
+    @Test func theStreamsScreenCarriesTheVNCRules() throws {
+        let (service, _) = makeService()
+        let viewer = try #require(service.connect(to: mac(), scope: .full))
+        viewer.requestAnswered(.success(HubSession(id: "s1", state: .pending, scope: .full)), scope: .full)
+        service.route(.sessionTicket(ticket("s1", scope: .full)))
+        let screen = try #require(viewer.screen)
+        #expect(screen.vncRules.installed)
+    }
+
     @Test func aTicketBeforeTheHTTPAnswerIsTakenAndTheAnswerChangesNothing() throws {
         let (service, _) = makeService()
         let viewer = try #require(service.connect(to: mac(), scope: .view))
@@ -176,7 +187,7 @@ import Testing
         #expect(ends.calls == [Ends.Call(session: "s10", reason: "failed")])
     }
 
-    /// conn-quiet (Leo, 2026-11-14: "shut the f*** up"): a dropped stream reattaches over its
+    /// conn-quiet (Leo, 2026-11-14: "be quiet"): a dropped stream reattaches over its
     /// last frame with no card, no failed flash and no layout jump until the notice bound.
     @Test func aDroppedStreamSaysNothingUnderTheNoticeBoundAndKeepsItsLayout() throws {
         let (service, _) = makeService()
@@ -338,7 +349,19 @@ import Testing
         #expect(viewer.phase == .refused(.hostOffline, requested: .full))
         viewer.request(.full)
         viewer.requestAnswered(.failure(.transport("offline")), scope: .full)
-        #expect(viewer.phase == .refused(.other, requested: .full))
+        #expect(viewer.phase == .refused(.other(reason: "offline"), requested: .full))
+        // A code this build has no card for keeps the hub's words.
+        viewer.request(.full)
+        viewer.requestAnswered(.failure(.server(status: 429, code: .rateLimited, message: "too many requests; wait a minute")), scope: .full)
+        #expect(viewer.phase == .refused(.other(reason: "too many requests; wait a minute"), requested: .full))
+    }
+
+    @Test func anUnknownRefusalKeepsTheHubsReason() {
+        #expect(ScreenSharingRefusal(.server(status: 403, code: .other("new_code"), message: " ")) == .other(reason: "new_code"))
+        #expect(ScreenSharingRefusal(.http(status: 502)) == .other(reason: "HTTP 502"))
+        #expect(ScreenSharingRefusal(.transport("")) == .other(reason: nil))
+        #expect(ScreenSharingRefusal(.server(status: 409, code: .hostOffline, message: "the host is not connected")) == .hostOffline)
+        #expect(ScreenSharingRefusal.other(reason: "x").isOther && !ScreenSharingRefusal.notShared.isOther)
     }
 
     @Test func theListPutsSharedOnlineMacsFirstAndLeavesOutPhones() {

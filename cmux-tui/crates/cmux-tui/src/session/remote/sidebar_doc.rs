@@ -18,9 +18,7 @@ use serde_json::Map;
 use cmux_tui_core::resource::{PROTOCOL, StreamPublicId};
 
 use super::*;
-use crate::session::sidebar_doc::{
-    BatchOutcome, ItemRow, PINNED_SECTION_ID, SIDEBAR_DOC_CAPABILITY, SidebarDocModel,
-};
+use crate::session::sidebar_doc::{BatchOutcome, ItemRow, SIDEBAR_DOC_CAPABILITY, SidebarDocModel};
 use crate::session::tree::TreeView;
 use cmux_json::JsonSet as _;
 
@@ -322,14 +320,14 @@ impl RemoteSession {
         });
     }
 
-    /// Whether the document has `workspace` in Pinned (`None` without a
-    /// document or an item).
+    /// Whether the document has `workspace` pinned: a row of Pinned, or a
+    /// member pinned inside its group (`None` without a document or an item).
     pub(crate) fn sidebar_workspace_pinned(&self, workspace: &str) -> Option<bool> {
         if !self.sidebar_doc_active() {
             return None;
         }
         let model = self.sidebar_doc.model();
-        model.workspace_item(workspace).map(|item| item.section == PINNED_SECTION_ID)
+        model.workspace_item(workspace).map(ItemRow::pinned)
     }
 
     /// The section and group that hold `workspace` (`None` without a

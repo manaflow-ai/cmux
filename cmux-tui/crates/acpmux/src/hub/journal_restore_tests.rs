@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_hub)]
 //! `journal_restore.rs` against a purge that races it (review of #37284 at df095c5d, F2).
 
 use super::*;
@@ -438,6 +439,15 @@ async fn a_kept_record_the_disk_refuses(rules: u8) -> (bool, Vec<String>) {
     let (_, stored) = hub.append_logged(&session, "mux", "status", kept, None);
     fail.store(true, Ordering::SeqCst);
     hub.unpark_writes(&session);
+    let (behind, stored_behind) = hub.append_logged(
+        &session,
+        "mux",
+        "status",
+        json!({"status": "idle", "detail": "behind"}),
+        None,
+    );
+    assert_eq!(stored_behind, stored);
+    assert_eq!(behind.seq == 0, !stored_behind);
     fail.store(false, Ordering::SeqCst);
     hub.append(&session, "mux", "status", json!({"status": "idle", "detail": "after"}));
     let details = hub
@@ -445,7 +455,7 @@ async fn a_kept_record_the_disk_refuses(rules: u8) -> (bool, Vec<String>) {
         .unwrap()
         .iter()
         .filter_map(|e| e.msg.get("detail").and_then(Value::as_str).map(str::to_owned))
-        .filter(|d| d == "kept" || d == "after")
+        .filter(|d| matches!(d.as_str(), "kept" | "behind" | "after"))
         .collect();
     (stored, details)
 }
@@ -458,10 +468,10 @@ async fn a_kept_record_the_disk_refuses(rules: u8) -> (bool, Vec<String>) {
 async fn a_record_kept_during_a_restore_is_stored_before_it_is_told_stored() {
     let (stored, details) = a_kept_record_the_disk_refuses(super::journal_restore::AT_C4A6).await;
     assert!(stored, "c4a6f4e7 told it stored");
-    assert_eq!(details, vec!["after"], "c4a6f4e7 lost it");
+    assert_eq!(details, vec!["behind", "after"], "c4a6f4e7 lost it");
     let (stored, details) = a_kept_record_the_disk_refuses(0).await;
     assert!(!stored, "told stored before it was in");
-    assert_eq!(details, vec!["kept", "after"]);
+    assert_eq!(details, vec!["kept", "behind", "after"]);
 }
 
 /// A chat whose journal ends with 300 records of its own recovery (one per open subagent, say),
@@ -1536,4 +1546,43 @@ async fn a_restore_that_dates_its_chat_moves_it_in_the_kept_order() {
     hub.journal_restore(&restore_params(&session, records)).await.unwrap();
     assert_eq!(session.read_meta(|m| m.updated_at), now + 2_000_000_000, "the restore dated it");
     assert_eq!(hub.kept_order_for_test(), sorted(&hub), "the kept order after the restore");
+}
+
+/// A restore's file path is the chat's own uploads folder's, as the platform spells it: on
+/// Windows that is drive-qualified, and its `Prefix` component is not a reason to refuse it.
+#[test]
+fn an_upload_path_in_the_chats_folder_is_accepted_as_the_platform_spells_it() {
+    let dir = super::file_uploads::session_dir("chat-1").unwrap();
+    let file = dir.join("a.txt");
+    let file = file.to_str().unwrap();
+    assert_eq!(super::journal_restore::upload_path("chat-1", file), Some(dir.join("a.txt")));
+    assert!(super::journal_restore::upload_path("chat-1", dir.to_str().unwrap()).is_none());
+    assert!(super::journal_restore::upload_path("chat-2", file).is_none());
+}
+
+/// A legacy background result has no outcome marker, including when it failed. Restore
+/// must preserve the old error until a record explicitly proves a later successful turn.
+#[tokio::test]
+async fn tab_recovery_restore_requires_a_successful_result() {
+    for (kind, result, recovered) in [
+        ("background_turn", json!({"state": "ended", "reason": "result"}), false),
+        ("background_turn", json!({"state": "ended", "reason": "result", "failed": true}), false),
+        ("background_turn", json!({"state": "ended", "reason": "result", "failed": false}), true),
+        ("background_turn", json!({"state": "ended", "reason": "prompt", "failed": false}), false),
+        ("turn_result", json!({"trigger": true, "status": "failed"}), false),
+        ("turn_result", json!({"trigger": true, "status": "completed"}), true),
+    ] {
+        let (hub, session) = hub_with_chat(false).await;
+        let last = session.seq.load(Ordering::SeqCst);
+        let records = json!([
+            {"seq": last + 1, "at": 100, "dir": "mux", "kind": "turn_result",
+             "msg": {"turnId": "failed-turn", "status": "failed", "error": "API error"}},
+            {"seq": last + 2, "at": 200, "dir": "mux", "kind": kind, "msg": result},
+        ]);
+        hub.journal_restore(&restore_params(&session, records)).await.unwrap();
+        let meta = session.meta();
+        let turn = meta.last_turn.as_ref().unwrap();
+        assert_eq!(turn.get("status"), Some(&json!("failed")), "{result}");
+        assert_eq!(turn.get("recoveredAt"), recovered.then_some(&json!(200)), "{result}");
+    }
 }

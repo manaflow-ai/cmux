@@ -37,6 +37,12 @@ pub(crate) fn trust_cwd(request: &Value) -> Option<&str> {
     request.pointer("/toolCall/_meta/acpmux/trust/cwd").and_then(Value::as_str)
 }
 
+/// A card the daemon raises for the person alone (folder trust): answered by its picked option
+/// with no `answers`, never by a policy, full access, a parent agent or a remote browser.
+pub(crate) fn person_card(request: &Value) -> bool {
+    trust_cwd(request).is_some()
+}
+
 /// True when policy and batches must not answer the request: a question.
 /// Other interactive requests (plan approval) keep their policy behavior.
 pub(crate) fn needs_person(request: &Value) -> bool {
@@ -59,7 +65,7 @@ pub(crate) fn needs_person(request: &Value) -> bool {
 /// shape is unverified) and the folder-trust card (`trust_cwd`) stay the person's.
 pub(crate) fn ancestor_answerable(request: &Value, from_agent: bool) -> bool {
     let asks = question(request).is_some()
-        && trust_cwd(request).is_none()
+        && !person_card(request)
         && (!from_agent
             || request.pointer("/toolCall/_meta/claude/tool").and_then(Value::as_str)
                 == Some("AskUserQuestion"));
@@ -84,7 +90,7 @@ pub(crate) fn check_reply(
     match answers {
         Some(_) if !allows => Err(RpcError::invalid_params("answers go only with an allow option")),
         Some(answers) => check_answers(request, answers),
-        None if allows && needs_person(request) && trust_cwd(request).is_none() => {
+        None if allows && needs_person(request) && !person_card(request) => {
             Err(RpcError::invalid_params(
                 "this is a question: answer it with `acpmux answer <session> --answer \"<question or id>=<choice>\"` (one --answer per question), in the agent tab or Home card, or decline it with `acpmux deny <session>`",
             ))
@@ -413,85 +419,21 @@ pub(crate) fn check_annotations(
     Ok(Some(Value::Object(out)))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// The first prompt of an agent's question: the normalized copy, else Claude Code's own input.
+pub(crate) fn question_prompt(request: &Value) -> Option<&str> {
+    question(request)
+        .and_then(|q| q.pointer("/items/0/prompt"))
+        .or_else(|| request.pointer("/toolCall/rawInput/questions/0/question"))
+        .and_then(Value::as_str)
+        .filter(|p| !p.is_empty())
+}
 
-    fn ask(preview: &str) -> Value {
-        json!({
-            "toolCall": {
-                "toolCallId": "toolu_1",
-                "rawInput": {"questions": [{
-                    "question": "Which card?", "header": "Card",
-                    "options": [
-                        {"label": "Glass", "description": "Frosted", "preview": preview},
-                        {"label": "Plain", "description": "Flat"},
-                    ],
-                }]},
-                "_meta": {"claude": {"tool": "AskUserQuestion", "interactive": true}},
-            },
-            "options": [{"optionId": "allow_once", "name": "Answer", "kind": "allow_once"}],
-        })
-    }
+#[cfg(all(test, acpmux_tests_rest))]
+#[path = "questions_tests.rs"]
+mod tests;
 
-    fn preview_of(request: &Value) -> &Value {
-        &question(request).unwrap()["items"][0]["options"][0]["preview"]
-    }
-
-    #[test]
-    fn previews_are_monospace_unless_the_launch_says_html() {
-        let mut plain = ask("┌──┐\n│ab│\n└──┘");
-        normalize(&mut plain, PreviewFormat::Monospace);
-        assert_eq!(preview_of(&plain), &json!({"text": "┌──┐\n│ab│\n└──┘", "format": "monospace"}));
-
-        let fragment = r#"<div style="padding:8px">Glass</div>"#;
-        let mut html = ask(fragment);
-        normalize(&mut html, PreviewFormat::Html);
-        assert_eq!(preview_of(&html), &json!({"text": fragment, "format": "html"}));
-        // An option without a preview stays without one.
-        assert!(question(&html).unwrap()["items"][0]["options"][1].get("preview").is_none());
-    }
-
-    #[test]
-    fn only_a_claude_launch_with_the_literal_html_writes_html() {
-        let env = |value: &str| {
-            std::collections::BTreeMap::from([(PREVIEW_FORMAT_ENV.to_owned(), value.to_owned())])
-        };
-        assert_eq!(PreviewFormat::of(true, &env("html")), PreviewFormat::Html);
-        assert_eq!(PreviewFormat::of(true, &env(" html ")), PreviewFormat::Html);
-        assert_eq!(PreviewFormat::of(true, &env("markdown")), PreviewFormat::Monospace);
-        assert_eq!(PreviewFormat::of(true, &env("${FORMAT}")), PreviewFormat::Monospace);
-        assert_eq!(PreviewFormat::of(true, &Default::default()), PreviewFormat::Monospace);
-        // Another harness reading the variable is not Claude Code's preview format.
-        assert_eq!(PreviewFormat::of(false, &env("html")), PreviewFormat::Monospace);
-    }
-
-    #[test]
-    fn a_question_normalized_earlier_keeps_its_format() {
-        let mut request = ask("<b>x</b>");
-        normalize(&mut request, PreviewFormat::Html);
-        normalize(&mut request, PreviewFormat::Monospace);
-        assert_eq!(preview_of(&request)["format"], "html");
-    }
-
-    /// An item that takes no answer of the person's own (an MCP form's choice)
-    /// takes only its labels, each once.
-    #[test]
-    fn an_item_without_other_answers_takes_only_its_labels() {
-        let request = json!({"toolCall": {"_meta": {"acpmux": {"question": {"harness": "claude", "items": [
-            {"id": "q0", "prompt": "Region", "multiSelect": false, "allowsOther": false,
-             "options": [{"id": "EU", "label": "EU"}, {"id": "US", "label": "US"}]},
-            {"id": "q1", "prompt": "Tags", "multiSelect": true, "allowsOther": false,
-             "options": [{"id": "a", "label": "a"}, {"id": "b", "label": "b"}]},
-            {"id": "q2", "prompt": "Note", "multiSelect": false, "allowsOther": true, "options": []},
-        ]}}}}});
-        let check = |region: &str, tags: &str| {
-            check_answers(&request, &json!({"Region": region, "Tags": tags, "Note": "free text"}))
-        };
-        assert!(check("EU", "a, b").is_ok());
-        assert!(check("Mars", "a").is_err());
-        assert!(check("EU", "a, c").is_err());
-        assert!(check("EU", "a, a").is_err());
-        assert!(check("EU, US", "a").is_err());
-    }
+/// True when a permission request is an agent's question: what tells the person about it says
+/// the agent asks, never that it needs a permission.
+pub(crate) fn is_question(request: &Value) -> bool {
+    needs_person(request)
 }

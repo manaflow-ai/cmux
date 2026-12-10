@@ -8,7 +8,7 @@ import Observation
 /// One workspace's content: the layout on top and the screen tab bar along
 /// the bottom edge. The bar takes space only while the workspace has two or
 /// more screens (`showsBar`); with one screen the layout fills the view.
-final class WorkspaceContentView: NSView {
+final class WorkspaceContentView: LiveResizeHoldingView {
     let layoutView: NSView
     let bar: TabStripView
     private(set) var emptyView: NSView?
@@ -22,7 +22,13 @@ final class WorkspaceContentView: NSView {
             needsLayout = true
         }
     }
-    private var tokenObservation: Task<Void, Never>?
+    /// Cancelled on release by ``OwnedTask``'s own nonisolated deinit (cx-t7hu), so this view needs no deinit and does not
+    /// depend on ``LiveResizeHoldingView``'s deinit isolation (nightly run 47262057604).
+    private var tokenObservation: OwnedTask?
+    /// Target size and backing scale supplied by `WindowRootView.show(_:)` right before reveal
+    /// so `awaitsFirstPaint` sees size/scale mismatches even when newly mounted or unhidden.
+    var pendingRevealTarget: (size: CGSize, scale: CGFloat)?
+    var explicitBackingScale: CGFloat?
     /// Parked in its window (``ParkingContainer``): set with `isHidden` by `WindowRootView`, so it is
     /// redundant while hidden parking is the only parking.
     private(set) var isParkedOffScreen = false
@@ -53,19 +59,11 @@ final class WorkspaceContentView: NSView {
         addSubview(bar)
         tokenObservation = Task { [weak self] in
             for await _ in ObservationStream({ Metrics.tabStripHeight }) { self?.needsLayout = true }
-        }
+        }.owned()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
-    nonisolated deinit {
-        guard Thread.isMainThread else { return } // main-proof: returns off the main thread
-        MainActor.assumeIsolated {
-            tokenObservation?.cancel()
-        }
-    }
 
     nonisolated override var isFlipped: Bool { true }
 
@@ -93,8 +91,8 @@ final class WorkspaceContentView: NSView {
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard let backgroundMenu, isBackground(at: event) else { return super.menu(for: event) }
-        return backgroundMenu()
+        guard let backgroundMenu, isBackground(at: event) else { return NSMenu.withoutSystemItems(super.menu(for: event)) }
+        return NSMenu.withoutSystemItems(backgroundMenu())
     }
 
     /// Whether the right-click is on the background itself. A view that showed its own menu or
@@ -139,4 +137,25 @@ final class WorkspaceContentView: NSView {
     }
 }
 
-extension WorkspaceContentView: ParkingContainer {}
+extension WorkspaceContentView: ParkingContainer, RevealPreparable {
+    /// Sizes the workspace and its layout subtree to exact target bounds BEFORE unhide or window
+    /// entry so `viewDidUnhide` / `viewDidMoveToWindow` never runs against stale parked bounds.
+    func prepareForReveal(targetRect: CGRect, scale: CGFloat) {
+        if scale > 0 { explicitBackingScale = scale }
+        guard targetRect.width >= 1, targetRect.height >= 1 else { return }
+        if frame != targetRect { frame = targetRect }
+        let barHeight = showsBar ? TabStripView.preferredHeight : 0
+        let layoutFrame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - barHeight))
+        if layoutView.frame != layoutFrame { layoutView.frame = layoutFrame }
+        bar.frame = NSRect(x: 0, y: bounds.height - barHeight, width: bounds.width, height: barHeight)
+        if scale > 0 { walkRevealPanes(in: layoutView) { $0.explicitBackingScale = scale } }
+        layoutView.layoutSubtreeIfNeeded()
+        walkRevealPanes(in: layoutView) { $0.prepareForReveal(targetRect: $0.frame, scale: scale) }
+    }
+
+    private func walkRevealPanes(in root: NSView, _ body: (PaneContentView) -> Void) {
+        for child in root.subviews where !child.isHidden {
+            if let pane = child as? PaneContentView { body(pane) } else { walkRevealPanes(in: child, body) }
+        }
+    }
+}

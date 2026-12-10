@@ -23,7 +23,7 @@
 //! until it is stored (`stored_only`, an agent host's entry) is not kept: it comes again. Every
 //! other one
 //! is kept; when the store refuses it at the restore's end, it and every later record of the
-//! chat wait, in order, and go in first at the next append ([`Hub::behind_unparked`]).
+//! chat wait, in order, and go in first at the next append ([`Hub::hold_restore_write`]).
 //!
 //! What is kept is durable before its caller hears of it (review of #37284 at b7496c3f, F1:
 //! b7496c3f kept it in memory only, so a crash during the hold lost an answered queue edit, and
@@ -215,6 +215,58 @@ fn holds_token(session: &Session) -> bool {
 }
 
 impl Hub {
+    /// The store's whole-log reads for a client request or a turn, run off the runtime's workers
+    /// ([`crate::qos::off_worker`]): a long chat's log can be a gigabyte, and a read held on a
+    /// worker stalled every task queued behind it (another chat's prompt, a hello, a status).
+    /// What is read, the order and every lock stay as the plain store read's.
+    pub(super) fn scan_off(
+        &self,
+        id: &str,
+        after: u64,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> anyhow::Result<()> {
+        crate::qos::off_worker(|| self.store.scan(id, after, visit))
+    }
+
+    /// [`Self::scan_off`] of [`crate::store::Store::scan_strict`].
+    pub(super) fn scan_strict_off(
+        &self,
+        id: &str,
+        after: u64,
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> anyhow::Result<()> {
+        crate::qos::off_worker(|| self.store.scan_strict(id, after, visit))
+    }
+
+    /// [`Self::scan_off`] of [`crate::store::Store::scan_kinds`] (unindexed kinds: the whole log).
+    pub(super) fn scan_kinds_off(
+        &self,
+        id: &str,
+        kinds: &[&str],
+        visit: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> anyhow::Result<()> {
+        crate::qos::off_worker(|| self.store.scan_kinds(id, kinds, visit))
+    }
+
+    /// [`Self::scan_off`] of [`crate::store::Store::scan_heads`].
+    pub(super) fn scan_heads_off(
+        &self,
+        id: &str,
+        visit: &mut dyn FnMut(&crate::store::RecordHead<'_>) -> bool,
+    ) -> anyhow::Result<()> {
+        crate::qos::off_worker(|| self.store.scan_heads(id, visit))
+    }
+
+    /// [`Self::scan_for_rebuild`] off the runtime's workers, as [`Self::scan_off`].
+    pub(super) fn scan_for_rebuild_off(
+        &self,
+        session: &Session,
+        kinds: &[&str],
+        f: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> anyhow::Result<()> {
+        crate::qos::off_worker(|| self.scan_for_rebuild(session, kinds, f))
+    }
+
     /// From now on `session` parks every record but its restore's (`journal_restore.rs`, at its
     /// admission). Try `n`'s token writes.
     pub(super) fn park_writes(&self, session: &Session, n: u64) {
@@ -236,7 +288,7 @@ impl Hub {
             return;
         }
         tracing::info!(session = %session.id, records = parked.len(), "records kept while a restore owned this chat go in");
-        self.catch_up_locked(session);
+        self.catch_up_locked(session, false);
         if self.at_c4a6() {
             // c4a6f4e7: each appended, its answer not read.
             for p in parked {
@@ -282,7 +334,7 @@ impl Hub {
             || !session.unparked.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
         if !parked.is_empty() {
             tracing::info!(session = %session.id, records = parked.len(), "records kept while a restore owns this chat go in before it is rebuilt");
-            self.catch_up_locked(session);
+            self.catch_up_locked(session, false);
             session.unparked.lock().unwrap_or_else(|e| e.into_inner()).extend(parked);
         }
         let stored = self.store_unparked(session);
@@ -343,6 +395,21 @@ impl Hub {
             return self.store.scan_kinds(&session.id, kinds, f);
         }
         self.scan_kinds_and_kept(session, kinds, f)
+    }
+
+    /// [`Self::scan_for_rebuild`] of the journal records past `after` (an inbox point's seq,
+    /// `inbox_point.rs`), then the kept ones.
+    pub(super) fn scan_for_rebuild_after(
+        &self,
+        session: &Session,
+        after: u64,
+        kinds: &[&str],
+        f: &mut dyn FnMut(EventRecord) -> bool,
+    ) -> anyhow::Result<()> {
+        if self.at_918d() {
+            return self.store.scan_kinds_after(&session.id, after, kinds, f);
+        }
+        self.scan_kinds_after_and_kept(session, after, kinds, f)
     }
 
     /// [`Self::scan_for_rebuild`] of the records whose head `keep` keeps
@@ -457,12 +524,12 @@ impl Hub {
         }
     }
 
-    /// Holds back a record `append_record_locked` was given while records a restore's end could
-    /// not store wait ([`Session::unparked`]): they go first; when one still does not, this one
-    /// waits behind them (or, `stored_only`, goes back to its caller), not stored. None when
-    /// nothing waits: it is written now. The caller holds `append_lock`.
+    /// Holds a write while a restore owns the chat or earlier kept records still cannot be
+    /// stored. A record's caller retries it when required; otherwise keep it in order, durably.
+    /// Returns the untouched message and its stored form when the write can proceed.
+    /// The caller holds `append_lock`.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn behind_unparked(
+    pub(super) fn hold_restore_write(
         &self,
         session: &Session,
         dir: &str,
@@ -474,71 +541,27 @@ impl Hub {
         kept: log_deferral::Kept,
         notify: bool,
     ) -> Result<(EventRecord, bool), (Value, log_deferral::Kept)> {
-        let waits = !session.unparked.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
-        if !waits {
-            // Stored, their flush failed: the next append flushes again, and once it succeeds
-            // the copy on disk lets them go.
-            if !session.unflushed.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+        let parked = session.parked.lock().unwrap_or_else(|e| e.into_inner());
+        let restore_holds = parked.is_some() && !holds_token(session);
+        let mut parked = if restore_holds {
+            Some(parked)
+        } else {
+            drop(parked);
+            let waits = !session.unparked.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
+            if !waits {
+                // Stored, their flush failed: the next append tries to flush them again.
+                if !session.unflushed.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+                    self.keep_durably_after_drain(session);
+                }
+                return Err((msg, kept));
+            }
+            if self.store_unparked(session) {
                 self.keep_durably_after_drain(session);
+                return Err((msg, kept));
             }
-            return Err((msg, kept));
-        }
-        if self.store_unparked(session) {
-            // None is kept now: neither is it on disk.
-            self.keep_durably_after_drain(session);
-            return Err((msg, kept));
-        }
-        let at = at.unwrap_or_else(now_ms);
-        let record = EventRecord {
-            seq: 0,
-            at,
-            dir: dir.into(),
-            kind: kind.into(),
-            msg: msg.clone(),
-            host_seq,
+            None
         };
-        if !again_unstored(stored_only, host_seq) {
-            let after = session.seq.load(Ordering::SeqCst);
-            session.unparked.lock().unwrap_or_else(|e| e.into_inner()).push(Parked {
-                dir: dir.into(),
-                kind: kind.into(),
-                msg,
-                host_seq,
-                at,
-                stored_only,
-                kept,
-                notify,
-                after,
-            });
-            if !self.keep_durably(session) && answered(kind) {
-                // Not kept: its caller undoes its change and answers so.
-                session.unparked.lock().unwrap_or_else(|e| e.into_inner()).pop();
-                UNKEPT.with(|u| u.set(true));
-            }
-        }
-        Ok((record, false))
-    }
 
-    /// Parks a record `append_record_locked` was given while a restore owns `session` and this
-    /// thread holds no token of it; None when it writes now. Not stored yet: its caller hears so
-    /// (c4a6f4e7 said stored). The caller holds `append_lock`.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn parked_write(
-        &self,
-        session: &Session,
-        dir: &str,
-        kind: &str,
-        msg: Value,
-        host_seq: Option<u64>,
-        at: Option<u64>,
-        stored_only: bool,
-        kept: log_deferral::Kept,
-        notify: bool,
-    ) -> Result<(EventRecord, bool), (Value, log_deferral::Kept)> {
-        let mut guard = session.parked.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(parked) = guard.as_mut().filter(|_| !holds_token(session)) else {
-            return Err((msg, kept));
-        };
         let at = at.unwrap_or_else(now_ms);
         let record = EventRecord {
             seq: 0,
@@ -548,12 +571,12 @@ impl Hub {
             msg: msg.clone(),
             host_seq,
         };
-        let old = self.at_c4a6();
-        // One its source sends again until it is stored goes back to it.
+        let old = restore_holds && self.at_c4a6();
+        // A sender that repeats its record until stored keeps its own copy.
         if again_unstored(stored_only, host_seq) && !old {
             return Ok((record, false));
         }
-        parked.push(Parked {
+        let next = Parked {
             dir: dir.into(),
             kind: kind.into(),
             msg,
@@ -563,14 +586,22 @@ impl Hub {
             kept,
             notify,
             after: session.seq.load(Ordering::SeqCst),
-        });
-        drop(guard);
-        // On disk before its caller hears of it (review of #37284 at b7496c3f, F1).
+        };
+        if let Some(queue) = parked.as_deref_mut().and_then(Option::as_mut) {
+            queue.push(next);
+        } else {
+            session.unparked.lock().unwrap_or_else(|e| e.into_inner()).push(next);
+        }
+        drop(parked);
         if !self.keep_durably(session) && answered(kind) {
-            // Not kept: its caller undoes its change and answers so.
-            let mut parked = session.parked.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(parked) = parked.as_mut() {
-                parked.pop();
+            // Not kept: the caller undoes its change and answers so.
+            if restore_holds {
+                let mut parked = session.parked.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(queue) = parked.as_mut() {
+                    queue.pop();
+                }
+            } else {
+                session.unparked.lock().unwrap_or_else(|e| e.into_inner()).pop();
             }
             UNKEPT.with(|u| u.set(true));
         }
@@ -737,53 +768,6 @@ fn fails_flush_after_drain(_: &str) -> bool {
     false
 }
 
-#[cfg(test)]
-mod tests {
-    /// Every append of a chat's journal record is `append_record_locked`'s (the restore's own
-    /// records aside, `journal_restore.rs`): no other code calls the store's `append`, so nothing
-    /// takes a seq while a restore owns the chat but through the writer that parks it. An import
-    /// writes a new chat's log before it is listed; the machine journal is no chat's.
-    #[test]
-    fn a_chat_journal_is_appended_in_one_place() {
-        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
-        let allowed =
-            ["hub/mod.rs", "hub/journal_restore.rs", "hub/transfer.rs", "write_journal.rs"];
-        // A bench home's fixture and the store's stress tests write their own homes, no hub's.
-        let fixtures = ["god_fixture.rs", "stress/"];
-        let mut found = Vec::new();
-        let mut dirs = vec![std::path::PathBuf::from(root)];
-        while let Some(dir) = dirs.pop() {
-            for entry in std::fs::read_dir(&dir).unwrap().flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    dirs.push(path);
-                    continue;
-                }
-                let rel = path.strip_prefix(root).unwrap().to_string_lossy().into_owned();
-                // A test module in its own file (`mod tests;` beside its source) is a test module.
-                if !rel.ends_with(".rs")
-                    || rel.ends_with("_tests.rs")
-                    || rel.ends_with("/tests.rs")
-                    || rel.starts_with("store")
-                    || allowed.contains(&rel.as_str())
-                    || fixtures.iter().any(|f| rel.starts_with(f))
-                {
-                    continue;
-                }
-                let text = std::fs::read_to_string(&path).unwrap();
-                // A file's own test module may write a log directly.
-                let text = text.split("#[cfg(test)]\nmod tests").next().unwrap_or_default();
-                for (n, line) in text.lines().enumerate() {
-                    if line.contains("store.append(") || line.contains(".append_line(") {
-                        found.push(format!("{rel}:{}: {}", n + 1, line.trim()));
-                    }
-                }
-            }
-        }
-        assert!(
-            found.is_empty(),
-            "a chat's journal appended past its writer:\n{}",
-            found.join("\n")
-        );
-    }
-}
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "restore_writer_tests.rs"]
+mod tests;

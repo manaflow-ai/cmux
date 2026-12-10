@@ -36,8 +36,10 @@ public struct CmuxMobileChatLook: Equatable {
     /// The flat color of the chat's ground (the band under the status bar, the composer's fade).
     public var groundColor: UIColor { background.uiColor }
 
-    /// The look the chat draws now (``CmuxMobileMacTheme/chatLook``); nil: the stock chat.
-    public static var current: CmuxMobileChatLook? { CmuxMobileMacTheme.shared.chatLook }
+    /// The look the chat draws now: none for now, so the chat is the stock one on the stock ground
+    /// (2026-11-25, "for now just make every background black"; the options were PR #53342).
+    /// ``CmuxMobileMacTheme/chatLook`` still carries the Mac's look for when it returns.
+    public static var current: CmuxMobileChatLook? { nil }
 }
 
 extension UIColor {
@@ -65,38 +67,22 @@ extension Color {
     }
 }
 
-/// The ground behind the agent chat: the Mac's picture under its theme color at the window's tint,
-/// or the theme color alone; the stock background while there is no chat look.
+/// The ground behind the agent chat: the stock background, black in dark and white in light
+/// (``CmuxMobileChatLook/current`` is nil for now).
 public struct CmuxMobileChatBackdrop: View {
-    private let macTheme: CmuxMobileMacTheme
+    public init(macTheme: CmuxMobileMacTheme = .shared) {}
 
-    public init(macTheme: CmuxMobileMacTheme = .shared) {
-        self.macTheme = macTheme
+    /// The backdrop's color at the page's top edge (the top bar reads it for its light or dark);
+    /// nil over a picture. It is the color the chat draws: ``CmuxMobileChatLook/current``, not the
+    /// Mac theme's chat look, which the chat does not apply yet (Aziz, 2026-12-03: a grey band
+    /// over a black chat came from reading the Mac theme's background here).
+    public static func topColor(look: CmuxMobileChatLook? = CmuxMobileChatLook.current) -> Color? {
+        guard let look else { return .cmuxMobileBackground }
+        return look.picture == nil ? Color(uiColor: look.background.uiColor) : nil
     }
 
     public var body: some View {
-        if let look = macTheme.chatLook {
-            let ground = Color(uiColor: look.background.uiColor)
-            if let picture = look.picture {
-                GeometryReader { proxy in
-                    Image(uiImage: picture)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: proxy.size.width, height: proxy.size.height)
-                        .clipped()
-                        .overlay(ground.opacity(look.backgroundOpacity))
-                }
-                .ignoresSafeArea()
-                .accessibilityHidden(true)
-                .accessibilityIdentifier("agentChat.macBackdrop")
-            } else {
-                ground
-                    .ignoresSafeArea()
-                    .accessibilityIdentifier("agentChat.macBackdrop")
-            }
-        } else {
-            Color.cmuxMobileBackground
-        }
+        Color.cmuxMobileBackground
     }
 }
 

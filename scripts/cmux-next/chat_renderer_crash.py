@@ -31,10 +31,14 @@ import sys
 import time
 import uuid
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from state_wait import wait_stable, wait_until  # noqa: E402
+from safe_log import safe_print  # noqa: E402  (a line before a kill never skips the kill)
+
 ENV = "CMUX_BENCH_CHAT_RENDERER_CRASH"
 CAP = 8
 MIN_PAGES = 10
-SETTLE_S = 20
+SETTLE_S = 60  # the most the killed renderer's pages may take to load again
 CHAT_ORIGIN = "cmux-page://cmux.agent"
 # Hidden chat pages stay loaded and running, so the kill finds every chat page live.
 CONFIG = {"browser": {"hibernation": "off", "freezeHiddenTabs": "off", "keepNeighborTabsAwake": 0}}
@@ -60,8 +64,12 @@ def chat_pages(app) -> list[dict]:
         if not str(page.get("url", "")).startswith(CHAT_ORIGIN):
             continue
         clients = [int(c) for c in page.get("renderer_clients") or []]
-        pages.append({"browser": int(page["browser"]), "hidden": page.get("hidden"),
+        pages.append({"browser": int(page["browser"]), "hidden": page.get("hidden"), "clients": clients,
                       "renderer": next((pids[c] for c in clients if c in pids), None)})
+    if any(p["renderer"] is None for p in pages):
+        # Which side lost the page: no client ids from the shim, or a client no listed helper names.
+        print(f"chat-renderer-crash: helper clients {sorted(pids)}; unmapped pages "
+              f"{[(p['browser'], p['clients']) for p in pages if p['renderer'] is None]}", file=sys.stderr)
     return pages
 
 
@@ -95,9 +103,12 @@ def evaluate(app, browser: int, expression: str) -> tuple[str | None, str | None
 def crash(app) -> dict:
     """Marks every chat page, kills the renderer with the most chat pages, and reads the marks again."""
     pages = chat_pages(app)
-    if len(pages) < MIN_PAGES or any(p["renderer"] is None for p in pages):
+    # The victim must be a renderer the report names. A page it cannot place still counts: if it reloads,
+    # it sat in another renderer or made the victim hold more than CAP pages, and both fail.
+    unmapped = sum(1 for p in pages if p["renderer"] is None)
+    if len(pages) < MIN_PAGES or unmapped == len(pages):
         print(f"chat-renderer-crash: setup: {len(pages)} live chat pages (need {MIN_PAGES}), "
-              f"{sum(1 for p in pages if p['renderer'] is None)} with no renderer pid", file=sys.stderr)
+              f"{unmapped} with no renderer pid", file=sys.stderr)
         return {"setup_failed": True, "pages": pages, "pass": False}
     mark = uuid.uuid4().hex
     for page in pages:
@@ -107,12 +118,27 @@ def crash(app) -> dict:
             return {"setup_failed": True, "pages": pages, "pass": False}
     counts: dict[int, int] = {}
     for page in pages:
-        counts[page["renderer"]] = counts.get(page["renderer"], 0) + 1
+        if page["renderer"] is not None:
+            counts[page["renderer"]] = counts.get(page["renderer"], 0) + 1
     victim = max(counts, key=lambda pid: counts[pid])
     print(f"CHAT-RENDERERS phase=kill pages={len(pages)} renderers={len(counts)} victim_pid={victim} "
           f"victim_pages={counts[victim]} pages_per_renderer={sorted(counts.values(), reverse=True)}", flush=True)
     os.kill(victim, signal.SIGKILL)
-    time.sleep(SETTLE_S)  # test script: the killed renderer's pages reload; the others must not notice
+    # The killed renderer's pages reload: none is on the victim any more and each answers in its new renderer.
+    # Then the page-to-renderer map settles, so a page another renderer lost late is in the read below.
+    victims = [p["browser"] for p in pages if p["renderer"] == victim]
+
+    def reloaded_all():
+        now = {p["browser"]: p["renderer"] for p in chat_pages(app)}
+        if any(now.get(b) in (None, victim) for b in victims):
+            return False
+        return all(evaluate(app, b, "1")[1] is None for b in victims)
+
+    if not wait_until(reloaded_all, f"the {len(victims)} pages of the killed renderer to load again",
+                      timeout=SETTLE_S, interval=0.5, raise_on_timeout=False):
+        safe_print(f"chat-renderer-crash: the killed renderer's pages did not all load again in {SETTLE_S} s", file=sys.stderr)
+    wait_stable(lambda: json.dumps(renderers(app), sort_keys=True), "the chat pages per renderer after the kill",
+                timeout=20, interval=0.5, reads=4, raise_on_timeout=False)
     reloaded, elsewhere = [], []
     for page in pages:
         value, error = evaluate(app, page["browser"], "String(window.__chatRendererCrashMark)")
@@ -122,7 +148,7 @@ def crash(app) -> dict:
         if page["renderer"] != victim:
             elsewhere.append({"browser": page["browser"], "renderer": page["renderer"], "read": value, "error": error})
     result = {"pages": len(pages), "renderers": len(counts), "victim_pid": victim, "victim_pages": counts[victim],
-              "reloaded": len(reloaded), "kept": len(pages) - len(reloaded), "reloaded_outside_victim": elsewhere,
+              "unmapped_pages": unmapped, "reloaded": len(reloaded), "kept": len(pages) - len(reloaded), "reloaded_outside_victim": elsewhere,
               "pages_after": len(chat_pages(app)), "cap": CAP}
     result["pass"] = len(reloaded) <= CAP and not elsewhere
     print(f"CHAT-RENDERERS phase=crash pages={len(pages)} reloaded={len(reloaded)} kept={result['kept']} cap={CAP} "

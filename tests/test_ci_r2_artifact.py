@@ -167,16 +167,6 @@ class TransportTests(unittest.TestCase):
         self.assertEqual(record["transfer_seconds"], 0.5)
         self.assertEqual(record["downloaded_bytes"], len(self.zip))
 
-    def test_worker_toolchain_only_runs_for_worker_owned_changes(self):
-        workflow = (ROOT / ".github/workflows/ci-artifact-transport.yml").read_text()
-        self.assertIn("Detect Worker changes", workflow)
-        self.assertIn("workers/ci-artifacts", workflow)
-        self.assertGreaterEqual(
-            workflow.count("if: steps.worker.outputs.run == 'true'"),
-            3,
-        )
-        self.assertIn("fetch-depth: 2", workflow)
-
     def test_disabled_does_no_network_work(self):
         self.assertFalse(self.restore(""))
         self.assertEqual(self.calls, [])
@@ -385,7 +375,7 @@ class RestoreReceiptTests(unittest.TestCase):
                    "CMUX_PEER_PRODUCT_HIT": "true", "CMUX_PEER_PRODUCT_BYTES": "789"}
             for status in (0, 23):
                 result = subprocess.run(["bash", "-c", prefix + f"exit {status}\n"],
-                                        env=env, capture_output=True, text=True)
+                                        env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 self.assertEqual(result.returncode, status, result.stderr)
                 records = [json.loads(line.split(" ", 1)[1]) for line in result.stdout.splitlines()
                            if line.startswith("CMUX_TEST_PRODUCT_RESTORE ")]

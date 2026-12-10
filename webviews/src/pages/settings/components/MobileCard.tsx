@@ -3,9 +3,9 @@
 // host's live state (`iphone` in the host lists, through cmux.settings.host.changed), every text
 // localized by the host. Room for more mobile parts goes here.
 import { Button } from "../../../ui/Button";
-import { SignInButton } from "../../../ui/SignInButton";
 import { useSettingsState, useStore } from "../context";
 import { ActionRow } from "./ActionRow";
+import { EmptyCallout } from "./EmptyCallout";
 import { LOAD_FADE_CLASS, useLoadFade } from "../../../agent-session/shared/loadFade";
 
 export function MobileCard() {
@@ -21,7 +21,15 @@ export function MobileCard() {
       <div className="rows">
         <ActionRow title={state.status_title} help={state.status}>
           {state.sign_in ? (
-            <SignInButton label={state.sign_in} onSignIn={() => void store.runAction("palette.auth.signIn")} />
+            <Button
+              type="button"
+              variant="subtle"
+              className="button"
+              data-action="sign-in"
+              onClick={() => void store.runAction("palette.auth.signIn")}
+            >
+              {state.sign_in}
+            </Button>
           ) : state.phase === "removed" && state.allow_again_title ? (
             <Button type="button" className="button" data-allow-again="" onClick={() => void store.allowPhonesAgain()}>
               {state.allow_again_title}
@@ -41,6 +49,20 @@ export function MobileCard() {
         <ActionRow title={state.how_title} help={state.how}>
           {null}
         </ActionRow>
+        {state.standby?.line && (
+          <div data-mobile-standby={state.standby.state ?? ""}>
+            <ActionRow title={state.standby.title} help={state.standby.line}>
+              {null}
+            </ActionRow>
+          </div>
+        )}
+        {state.standby?.sleep && (
+          <div data-mobile-sleep="">
+            <ActionRow title={state.standby.sleep_title} help={state.standby.sleep}>
+              {null}
+            </ActionRow>
+          </div>
+        )}
       </div>
       {state.allowed && (state.pending?.length ?? 0) > 0 && (
         <>
@@ -82,8 +104,8 @@ export function MobileCard() {
           <h3 className="group-title">{state.phones_title}</h3>
           <div className="rows" data-mobile-phones="">
             {state.phones.length === 0 ? (
-              <div className="row">
-                <div className="empty">{state.phones_empty}</div>
+              <div className="row row-callout">
+                <EmptyCallout icon="phone" body={state.phones_empty} />
               </div>
             ) : (
               state.phones.map((phone) => (

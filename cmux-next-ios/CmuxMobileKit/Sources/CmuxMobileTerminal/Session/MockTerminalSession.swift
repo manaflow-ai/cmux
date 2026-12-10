@@ -1,5 +1,5 @@
-// DEBUG and Demo builds only: mock content is never compiled into Production.
-#if DEBUG
+// In every build: DEBUG mock mode and the App Review demo account (server-flagged,
+// AppStore.loadReviewDemo) use it. A live account never does (TerminalSessionChoice).
 import CmuxMobileTransport
 import Foundation
 
@@ -15,6 +15,11 @@ public final class MockTerminalSession: TerminalSession {
     private var handler: (@MainActor (TerminalSessionEvent) -> Void)?
     private let clock: any Clock<Duration>
     private let playsIntro: Bool
+    /// The intro is written at once (the review demo): the terminal opens on its
+    /// last commands and takes typing from the first frame. Off: it is typed out.
+    private let instantIntro: Bool
+    /// Pauses are skipped while the instant intro is written.
+    private var paced = true
     private var columns = 50
     private var rows = 40
     private var line = ""
@@ -23,6 +28,10 @@ public final class MockTerminalSession: TerminalSession {
     private var busy = false
     private var escapeBuffer: [UInt8] = []
     private var history: [String] = []
+    /// The shell's working folder (`cd`, `pwd`, the prompt), from the repository it opens in.
+    private var directory = MockOutput.repository
+    /// The folder before the last `cd` (`cd -`).
+    private var previousDirectory = MockOutput.repository
     /// The emulated round trip: each write of input reaches the shell this
     /// much later, in order (`-cmux-mobile-term-rtt-ms N`; predictive echo
     /// dogfood and measurement). Zero answers at once.
@@ -42,18 +51,43 @@ public final class MockTerminalSession: TerminalSession {
     private var transcriptBytes = 0
     private var resizeAnswer: Task<Void, Never>?
     private var answers: [(due: ContinuousClock.Instant, columns: Int, rows: Int)] = []
+    /// `historywindow`: the older rows the "Mac" holds back until the reader
+    /// scrolls near the top of the rows shown, the rows shown, and how long
+    /// the older rows' replay takes to come.
+    private var heldBack: (older: [String], shown: [String], delay: Int)?
+    /// `claude --stream`: the agent's transcript scrolls under its header
+    /// while it works (a line every 120 ms through a scroll region, as
+    /// Claude Code redraws), the input box and header untouched.
+    private var agentLines = 0
+    /// DEBUG bench: the older-row fetches taken (`loadOlderHistory`).
+    public private(set) var historyFetches = 0
+    /// `claude --real`: the agent screen scrolls as a whole, as Claude Code's
+    /// does (no fixed header: its welcome box scrolls away with the
+    /// transcript); only the input box and the footer stay on the last rows.
+    private var agentScrolls = false
+    /// Row codes (`-CmuxMobileTerminalDemoRowCodes`): a full-screen program's
+    /// rows end in two cells whose colors give the row's number
+    /// (`rowCode`), so a frame shows which rows of the grid it shows; the
+    /// continuity check reads them (tools/ios-terminal-row-codes.py).
+    private let rowCodes: Bool
 
     private enum Program {
         case shell
         case htop(tick: Int)
         case vim(MockVim)
+        /// A full-screen agent like Claude Code: a header box on its first
+        /// rows, the transcript, and its input box on the last rows with the
+        /// cursor in it.
+        case agent
     }
 
     /// `playsIntro`: run `ls -la`, `git log` and a build when the session starts.
-    public init(clock: any Clock<Duration> = ContinuousClock(), playsIntro: Bool = true, roundTrip: Duration = .zero,
-                macResize: Duration? = nil) {
+    public init(clock: any Clock<Duration> = ContinuousClock(), playsIntro: Bool = true, instantIntro: Bool = false,
+                roundTrip: Duration = .zero, macResize: Duration? = nil, rowCodes: Bool = false) {
+        self.rowCodes = rowCodes
         self.clock = clock
         self.playsIntro = playsIntro
+        self.instantIntro = instantIntro
         self.roundTrip = roundTrip
         self.macResize = macResize
     }
@@ -65,7 +99,9 @@ public final class MockTerminalSession: TerminalSession {
         self.handler = handler
         handler(.title("zsh — cmux-next"))
         let intro = playsIntro
+        if instantIntro { paced = false }
         run { session in
+            defer { session.paced = true }
             session.write("Last login: Mon Oct 12 09:41:07 on ttys004\r\n")
             session.prompt()
             guard intro else { return }
@@ -113,6 +149,7 @@ public final class MockTerminalSession: TerminalSession {
         case .vim(var vim):
             write(vim.render(columns: columns, rows: rows))
             program = .vim(vim)
+        case .agent: drawAgent()
         }
     }
 
@@ -155,8 +192,29 @@ public final class MockTerminalSession: TerminalSession {
         case .vim(var vim):
             replay += "\u{1B}[?1049h\u{1B}[H\u{1B}[2J" + vim.render(columns: columns, rows: rows)
             program = .vim(vim)
+        case .agent:
+            replay += "\u{1B}[?1049h" + agentScreen()
         }
+        if isAlternateScreen { replay += codeStamp() }
         handler?(.output(Data(replay.utf8)))
+    }
+
+    /// `historywindow`'s older rows: the Mac's reset and replay, `delay` ms
+    /// after the ask, like `DaemonTerminalSession.loadOlderHistory()`.
+    @discardableResult
+    public func loadOlderHistory() -> Bool {
+        guard let held = heldBack else { return false }
+        heldBack = nil
+        historyFetches += 1
+        let task = Task { [weak self] in
+            try? await self?.pause(held.delay)
+            guard let self, !Task.isCancelled else { return }
+            self.handler?(.output(TerminalReclaimHold.reset))
+            self.handler?(.output(Data((held.older + held.shown).map { $0 + "\r\n" }.joined().utf8)))
+            self.prompt()
+        }
+        tasks.append(task)
+        return true
     }
 
     public func stop() {
@@ -175,9 +233,11 @@ public final class MockTerminalSession: TerminalSession {
 
     private func write(_ text: String) {
         if macResize != nil, !isAlternateScreen { record(text) }
-        let data = Data(text.utf8)
+        let data = Data((isAlternateScreen ? text + codeStamp() : text).utf8)
+        #if DEBUG
         // No link in mock mode: the shell's output is what the transport would deliver.
         ReceivedByteCount.shared.add(data.count)
+        #endif
         handler?(.output(data))
     }
 
@@ -200,7 +260,9 @@ public final class MockTerminalSession: TerminalSession {
     }
 
     private func prompt() {
-        write("\r\n\u{1B}[36m~/cmux-next\u{1B}[0m on \u{1B}[35m\u{E0A0} main\u{1B}[0m \u{1B}[2m[!2 ?1]\u{1B}[0m\r\n\u{1B}[32m❯\u{1B}[0m ")
+        // The branch and its changes only inside the repository, as the prompt shows them on a Mac.
+        let branch = MockOutput.isInRepository(directory) ? " on \u{1B}[35m\u{E0A0} main\u{1B}[0m \u{1B}[2m[!2 ?1]\u{1B}[0m" : ""
+        write("\r\n\u{1B}[36m\(MockOutput.displayPath(directory))\u{1B}[0m\(branch)\r\n\u{1B}[32m❯\u{1B}[0m ")
     }
 
     private func run(_ body: @escaping @MainActor (MockTerminalSession) async throws -> Void) {
@@ -214,6 +276,7 @@ public final class MockTerminalSession: TerminalSession {
     }
 
     private func pause(_ milliseconds: Int) async throws {
+        guard paced else { return }
         try await clock.sleep(for: .milliseconds(milliseconds))
     }
 
@@ -256,6 +319,7 @@ public final class MockTerminalSession: TerminalSession {
                 write(vim.render(columns: columns, rows: rows))
                 program = .vim(vim)
             }
+        case .agent: if key == .control("c") || key == .escape { exitProgram() }
         }
     }
 
@@ -283,7 +347,7 @@ public final class MockTerminalSession: TerminalSession {
             write("\u{1B}[H\u{1B}[2J")
             write("\u{1B}[32m❯\u{1B}[0m \(line)")
         case .control("d"):
-            if line.isEmpty { write("\r\n\u{1B}[2m(mock) exit is disabled\u{1B}[0m"); prompt() }
+            if line.isEmpty { write("\r\n\u{1B}[2mexit is disabled in this session\u{1B}[0m"); prompt() }
         case .up:
             guard let last = history.last else { return }
             write(String(repeating: "\u{8} \u{8}", count: line.count))
@@ -321,10 +385,34 @@ public final class MockTerminalSession: TerminalSession {
     private func execute(_ command: String) async throws {
         let parts = command.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
         guard let name = parts.first else { return prompt() }
+        let arguments = Array(parts.dropFirst())
+        let flags = arguments.filter { $0.hasPrefix("-") && $0.count > 1 }
         switch name {
-        case "ls": try await stream(MockOutput.ls(long: parts.contains { $0.hasPrefix("-") && $0.contains("l") }))
-        case "git" where parts.dropFirst().first == "log": try await stream(MockOutput.gitLog)
-        case "git" where parts.dropFirst().first == "status": try await stream(MockOutput.gitStatus)
+        case "ls":
+            let target = arguments.first { !$0.hasPrefix("-") }
+            try await stream(MockOutput.ls(target, in: directory, long: flags.contains { $0.contains("l") }))
+        case "cd":
+            if arguments.first == "-" {
+                (directory, previousDirectory) = (previousDirectory, directory)
+                write(MockOutput.displayPath(directory) + "\r\n")
+            } else {
+                let moved = MockOutput.cd(arguments.first, from: directory)
+                if let error = moved.error {
+                    write(error + "\r\n")
+                } else if moved.directory != directory {
+                    previousDirectory = directory
+                    directory = moved.directory
+                }
+            }
+        case "pwd": write(directory + "\r\n")
+        case "whoami": write(MockOutput.user + "\r\n")
+        case "hostname": write(MockOutput.hostName + "\r\n")
+        case "uname": try await stream(MockOutput.uname(flags))
+        case "date": write(MockOutput.date(utc: flags.contains("-u")) + "\r\n")
+        case "git" where !MockOutput.isInRepository(directory):
+            write("fatal: not a git repository (or any of the parent directories): .git\r\n")
+        case "git":
+            try await git(arguments)
         case "cargo", "make", "build": try await stream(MockOutput.buildLog(), lineDelay: 4, batch: 3)
         case "stream":
             // stream [LINES=3000] [MS=20]: numbered rows like the rig's stream20.py,
@@ -341,13 +429,34 @@ public final class MockTerminalSession: TerminalSession {
             // `codex N`: N rows of an earlier answer above the box.
             let rule = String(repeating: "-", count: max(10, min(40, columns - 2)))
             let earlier = (0..<(parts.count > 1 ? Int(parts[1]) ?? 0 : 0)).map { "• earlier answer row \($0 + 1)\r\n" }.joined()
-            write("\u{1B}[H\u{1B}[2J\u{1B}[3J" + earlier + "╭\(rule)╮\r\n│ >_ OpenAI Codex (mock)\r\n│ model: gpt-6 high   /model to change\r\n│ directory: ~/cmux-next\r\n╰\(rule)╯\r\n\r\n"
+            write("\u{1B}[H\u{1B}[2J\u{1B}[3J" + earlier + "╭\(rule)╮\r\n│ >_ OpenAI Codex\r\n│ model: gpt-6 high   /model to change\r\n│ directory: ~/cmux-next\r\n╰\(rule)╯\r\n\r\n"
                 + "  To get started, describe a task or try one of these commands:\r\n\r\n  /init - create an AGENTS.md file\r\n  /status - show current session configuration\r\n\r\n"
                 + "› Ask Codex to do anything\r\n\r\n  ? for shortcuts                          100% context left")
             write("\u{1B}[2A\r\u{1B}[2C")
             return
+        case "historywindow":
+            // historywindow [SHOWN=150] [OLDER=2000] [MS=60]: a Mac terminal
+            // attached with its latest rows first (DaemonTerminalSession): SHOWN
+            // rows now, and OLDER more once the reader scrolls near the top,
+            // MS ms later, as the Mac delivers them: a mirror reset (ESC c)
+            // and one replay of the whole window.
+            let shown = max(1, parts.count > 1 ? Int(parts[1]) ?? 150 : 150)
+            let older = max(1, parts.count > 2 ? Int(parts[2]) ?? 2000 : 2000)
+            let delay = max(0, parts.count > 3 ? Int(parts[3]) ?? 60 : 60)
+            func row(_ index: Int) -> String { "history row \(index) " + String(repeating: "lorem ", count: 1 + index % 7) }
+            let rows = (older + 1...older + shown).map(row)
+            heldBack = ((1...older).map(row), rows, delay)
+            write(rows.map { $0 + "\r\n" }.joined())
+        case "rowlines":
+            // rowlines [N=200]: numbered shell rows ending in their row code
+            // (mod 64), for the continuity check on the primary screen.
+            let count = max(1, parts.count > 1 ? Int(parts[1]) ?? 200 : 200)
+            let lines = (1...count).lazy.map { [columns] index in
+                "shell row \(index)" + (columns > 2 ? "\u{1B}[\(columns - 1)G" + Self.rowCode(index) : "")
+            }
+            try await stream(lines, lineDelay: 2, batch: 20)
         case "clear": write("\u{1B}[H\u{1B}[2J")
-        case "echo": write(parts.dropFirst().joined(separator: " ") + "\r\n")
+        case "echo": write(MockOutput.expand(arguments.joined(separator: " "), directory: directory) + "\r\n")
         case "cat": try await stream(MockOutput.file(named: parts.dropFirst().first ?? ""))
         case "help": try await stream(MockOutput.help)
         case "htop", "top":
@@ -357,6 +466,15 @@ public final class MockTerminalSession: TerminalSession {
             // htop reports the mouse (button events, SGR coordinates).
             handler?(.output(Data(Self.htopMouse.utf8)))
             startHtopTicker()
+            return
+        case "claude":
+            busy = false
+            program = .agent
+            agentLines = 0
+            agentScrolls = parts.contains("--real")
+            setAlternate(true, program: "claude")
+            drawAgent()
+            if parts.contains("--stream") { startAgentStream() }
             return
         case "vim", "vi", "nvim":
             busy = false
@@ -370,6 +488,23 @@ public final class MockTerminalSession: TerminalSession {
             write("zsh: command not found: \(name)\r\n")
         }
         prompt()
+    }
+
+    /// `git` in the repository: the subcommands a reviewer is likely to try.
+    private func git(_ arguments: [String]) async throws {
+        guard let subcommand = arguments.first else {
+            return write("usage: git [--version] [--help] <command> [<args>]\r\n")
+        }
+        switch subcommand {
+        case "log": try await stream(MockOutput.gitLog)
+        case "status": try await stream(MockOutput.gitStatus)
+        case "branch": try await stream(MockOutput.gitBranch)
+        case "diff": try await stream(arguments.contains("--stat") ? MockOutput.gitDiffStat : MockOutput.gitDiff)
+        case "pull": write("Already up to date.\r\n")
+        case "fetch": break
+        case "--version", "version": write("git version 2.50.1 (Apple Git-155)\r\n")
+        default: write("git: '\(subcommand)' is not a git command. See 'git --help'.\r\n")
+        }
     }
 
     /// Writes `lines` `batch` at a time, `lineDelay` ms apart. Takes them as
@@ -389,6 +524,123 @@ public final class MockTerminalSession: TerminalSession {
     }
 
     // MARK: htop
+
+    /// The agent program's screen at the current grid: its header box on
+    /// rows 1-3, transcript rows, and the input box on the last three rows
+    /// with the cursor after its prompt.
+    private func drawAgent() { write(agentScreen()) }
+
+    /// The agent screen's bytes at the current grid.
+    private func agentScreen() -> String {
+        if agentScrolls { return scrollingAgentScreen() }
+        let rule = String(repeating: "\u{2500}", count: max(10, min(60, columns - 2)))
+        var out = "\u{1B}[H\u{1B}[2J"
+        out += "\u{1B}[1;1H\u{256D}\(rule)\u{256E}"
+        out += "\u{1B}[2;1H\u{2502} \u{1B}[33m\u{273B}\u{1B}[0m Claude Code (mock)  ~/cmux-next"
+        out += "\u{1B}[3;1H\u{2570}\(rule)\u{256F}"
+        let last = max(4, rows - 3)
+        if last >= 5 {
+            for row in 5...last {
+                out += "\u{1B}[\(row);1H" + (row % 4 == 1 ? "\u{1B}[32m\u{23FA}\u{1B}[0m answer \(row - 4)" : "  transcript row \(row - 4)")
+            }
+        }
+        out += "\u{1B}[\(rows - 2);1H\u{256D}\(rule)\u{256E}"
+        out += "\u{1B}[\(rows - 1);1H\u{2502} > "
+        out += "\u{1B}[\(rows);1H\u{2570}\(rule)\u{256F}"
+        out += "\u{1B}[\(rows - 1);5H"
+        return out
+    }
+
+    /// `claude --real`'s screen: the transcript's last rows above the input
+    /// box (3 rows) and the footer, all redrawn at once as Claude Code does.
+    private func scrollingAgentScreen() -> String {
+        let rule = String(repeating: "\u{2500}", count: max(10, min(60, columns - 2)))
+        let lines = Self.agentTranscript(width: columns - 2, streamed: agentLines)
+        let area = max(1, rows - 4)
+        var out = "\u{1B}[H\u{1B}[2J"
+        for (index, text) in lines.suffix(area).enumerated() {
+            out += "\u{1B}[\(index + 1 + max(0, area - lines.count));1H" + text
+        }
+        out += "\u{1B}[\(rows - 3);1H\u{1B}[2m\u{256D}\(rule)\u{256E}\u{1B}[0m"
+        out += "\u{1B}[\(rows - 2);1H\u{1B}[2m\u{2502}\u{1B}[0m > "
+        out += "\u{1B}[\(rows - 1);1H\u{1B}[2m\u{2570}\(rule)\u{256F}\u{1B}[0m"
+        out += "\u{1B}[\(rows);1H  \u{1B}[2m? for shortcuts\u{1B}[0m"
+        out += "\u{1B}[\(rows - 2);5H"
+        return out
+    }
+
+    /// The scrolling agent's transcript: its welcome box (which scrolls away
+    /// like any other row), a few turns, and `streamed` rows written since.
+    nonisolated static func agentTranscript(width: Int, streamed: Int) -> [String] {
+        let rule = String(repeating: "\u{2500}", count: max(10, min(58, width - 2)))
+        var lines = [
+            "\u{1B}[33m\u{256D}\(rule)\u{256E}\u{1B}[0m",
+            "\u{1B}[33m\u{2502}\u{1B}[0m \u{1B}[33m\u{273B}\u{1B}[0m Welcome to Claude Code (mock)",
+            "\u{1B}[33m\u{2502}\u{1B}[0m   cwd: ~/cmux-next",
+            "\u{1B}[33m\u{2570}\(rule)\u{256F}\u{1B}[0m",
+            "",
+        ]
+        for turn in 1...6 {
+            lines.append("\u{1B}[2m>\u{1B}[0m fix the keyboard resize, part \(turn)")
+            lines.append("")
+            lines.append("\u{1B}[32m\u{23FA}\u{1B}[0m Reading the terminal's layout pass (\(turn))")
+            for row in 1...4 { lines.append("  \u{23BF} TerminalViewController.swift:\(1000 + turn * 40 + row)") }
+            lines.append("\u{1B}[32m\u{23FA}\u{1B}[0m The rows follow the stack; turn \(turn) done.")
+            lines.append("")
+        }
+        for n in stride(from: 1, through: streamed, by: 1) {
+            lines.append(n % 5 == 0 ? "\u{1B}[32m\u{23FA}\u{1B}[0m streamed answer \(n)" : "  \u{23BF} streamed row \(n)")
+        }
+        return lines
+    }
+
+    /// Two cells at the end of every row, colored by its number (mod 64):
+    /// the high three bits from a red palette, the low three from a dark
+    /// one, far enough apart to read from a compressed video frame. The
+    /// cursor and its attributes are kept (DECSC/DECRC).
+    private func codeStamp() -> String {
+        guard rowCodes, columns > 2, rows > 0 else { return "" }
+        var out = "\u{1B}7"
+        for row in 1...rows { out += "\u{1B}[\(row);\(columns - 1)H" + Self.rowCode(row - 1) }
+        return out + "\u{1B}8"
+    }
+
+    /// The two cells for row `index` (`codeStamp`).
+    nonisolated static func rowCode(_ index: Int) -> String {
+        let high = rowCodeHigh[(index / 8) % 8], low = rowCodeLow[index % 8]
+        return "\u{1B}[48;2;\(high.0);\(high.1);\(high.2)m \u{1B}[48;2;\(low.0);\(low.1);\(low.2)m \u{1B}[0m"
+    }
+
+    nonisolated static let rowCodeHigh: [(Int, Int, Int)] = [(240, 32, 32), (240, 32, 144), (240, 32, 240), (240, 144, 32),
+                                                 (240, 144, 144), (240, 144, 240), (240, 240, 32), (240, 240, 144)]
+    nonisolated static let rowCodeLow: [(Int, Int, Int)] = [(32, 32, 144), (32, 32, 240), (32, 144, 32), (32, 144, 144),
+                                                (32, 144, 240), (32, 240, 32), (32, 240, 144), (32, 240, 240)]
+
+    /// One transcript line every 120 ms: the rows between the header (1-3)
+    /// and the input box (the last 3) scroll up by one inside a scroll
+    /// region, the new line is written on the region's last row, and the
+    /// cursor goes back to the input box.
+    private func startAgentStream() {
+        let task = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, case .agent = self.program else { return }
+                self.agentLines += 1
+                if self.agentScrolls {
+                    // Claude Code redraws its whole screen for a new line.
+                    self.write(self.scrollingAgentScreen())
+                    do { try await self.pause(120) } catch { return }
+                    continue
+                }
+                let n = self.agentLines
+                let bottom = max(5, self.rows - 4)
+                let text = n % 5 == 0 ? "\u{1B}[32m\u{23FA}\u{1B}[0m streamed answer \(n): the agent is still working"
+                    : "  \u{2514} streamed row \(n) \u{00B7} \(100 + n % 7) skills available"
+                self.write("\u{1B}[4;\(bottom)r\u{1B}[\(bottom);1H\n\u{1B}[2K\(text)\u{1B}[r\u{1B}[\(self.rows - 1);5H")
+                do { try await self.pause(120) } catch { return }
+            }
+        }
+        tasks.append(task)
+    }
 
     private func startHtopTicker() {
         let task = Task { [weak self] in
@@ -441,4 +693,3 @@ enum MockKey: Equatable {
         }
     }
 }
-#endif

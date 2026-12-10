@@ -357,3 +357,79 @@ fn can_make_links() -> bool {
     let made = std::os::windows::fs::symlink_dir(dir.path(), dir.path().join("probe"));
     !matches!(made, Err(e) if e.raw_os_error() == Some(1314))
 }
+
+/// The inodes every inotify instance of this process watches, read from the kernel.
+#[cfg(target_os = "linux")]
+fn inotify_watched_inodes() -> std::collections::HashSet<u64> {
+    let mut out = std::collections::HashSet::new();
+    for entry in std::fs::read_dir("/proc/self/fdinfo").unwrap().flatten() {
+        let Ok(text) = std::fs::read_to_string(entry.path()) else { continue };
+        for line in text.lines().filter(|line| line.starts_with("inotify")) {
+            let ino = line.split_whitespace().find_map(|part| part.strip_prefix("ino:"));
+            if let Some(ino) = ino.and_then(|hex| u64::from_str_radix(hex, 16).ok()) {
+                out.insert(ino);
+            }
+        }
+    }
+    out
+}
+
+/// A root whose adapter names its session folders (Codex) is watched as those folders and its
+/// own entries: no folder of its other trees gets a watch, however many it holds (on a lane VM
+/// `~/.codex/.tmp` held 28,353 folders, 28,910 watches whole). A session folder made later is
+/// watched once the root's own watch has seen it.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_root_with_session_folders_watches_none_of_its_other_folders() {
+    use std::os::unix::fs::MetadataExt as _;
+    let base = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(base.path()).unwrap().join(".codex");
+    let mut other = Vec::new();
+    for a in 0..8 {
+        for b in 0..8 {
+            let dir =
+                root.join(".tmp").join(format!("plugin-{a}")).join(format!("node_modules-{b}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            other.push(dir);
+        }
+    }
+    other.push(root.join(".tmp"));
+    other.push(root.join("log"));
+    std::fs::create_dir_all(root.join("log")).unwrap();
+    std::fs::create_dir_all(root.join("sessions/2026/11/29")).unwrap();
+    let ino = |path: &Path| std::fs::metadata(path).unwrap().ino();
+
+    let codex = WatchedRoot { path: root.clone(), kind: AdapterKind::Codex };
+    let filter = Arc::new(Filter { roots: vec![codex.clone()] });
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let trees = Trees::new(filter, tx, Duration::ZERO).unwrap();
+    let mut watch = FolderWatch::new(
+        0,
+        codex,
+        folders_of(&WatchedRoot { path: root.clone(), kind: AdapterKind::Codex })
+            .expect("Codex names its session folders"),
+    );
+    let mut errors = Vec::new();
+    assert!(watch.arm(&trees, &mut errors));
+    assert!(errors.is_empty(), "{errors:?}");
+
+    let watched = inotify_watched_inodes();
+    for dir in &other {
+        assert!(!watched.contains(&ino(dir)), "{} is watched", dir.display());
+    }
+    for dir in [&root, &root.join("sessions"), &root.join("sessions/2026/11/29")] {
+        assert!(watched.contains(&ino(dir)), "{} is not watched", dir.display());
+    }
+    // Armed again with nothing changed: no change, so no rescan.
+    assert!(!watch.arm(&trees, &mut errors));
+
+    // A session folder made later: the run loop drops any old watch of it and arms again.
+    let archived = root.join("archived_sessions");
+    std::fs::create_dir_all(&archived).unwrap();
+    assert!(watch.is_session_folder(&archived));
+    assert!(!watch.is_session_folder(&root.join(".tmp")));
+    watch.watched.remove(&archived);
+    assert!(watch.arm(&trees, &mut errors));
+    assert!(inotify_watched_inodes().contains(&ino(&archived)));
+    assert!(errors.is_empty(), "{errors:?}");
+}

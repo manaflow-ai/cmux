@@ -40,7 +40,8 @@ const LOOP_AGE_DAYS: i64 = 7;
 /// One model answer to one prompt (the host's deny-all compactor session, or
 /// the Messages API in the eval).
 pub trait DreamModel: Send + Sync {
-    fn ask(&self, system: &str, prompt: &str) -> Result<String, String>;
+    /// The answer, and its cost in dollars when the route reports it.
+    fn ask(&self, system: &str, prompt: &str) -> Result<(String, Option<f64>), String>;
 }
 
 pub const SYSTEM: &str = r#"You are the nightly memory review of Chief, an AI assistant that works for one person. You keep Chief's memory files: small Markdown files Chief reads in every turn (their index and the standing rules) or opens on demand. Chief's chat memory is summarized and loses details; these files are where details that matter later survive.
@@ -52,7 +53,7 @@ When nothing needs a change, answer {"ops":[]}.
 Files:
 - notes/standing-rules.md: every lasting rule the PERSON gave about how Chief should work ("whenever I ...", "always", "never", "from now on", "by default", "next time", "stop doing", "u should lmk ..."), quoted in the person's own words, one bullet each, ending with (msg ID, YYYY-MM-DD). Only rules about how Chief and its agents work for the person, not product feature requests for the software they build ("the sidebar should by default show X" is a feature request, not a rule). Skip a rule the person's profile already holds. Keep every rule unless the person later revoked or replaced it; then replace it.
 - notes/<topic>.md: facts about the person and their world that cannot be looked up again and will matter later: people and who they are, machines and accounts, decisions and defaults they chose, dates and deadlines, numbers, names of things. One topic per file (people, machines, accounts, decisions, schedule, ...). Each fact is one bullet with its date and (msg ID). A later message that contradicts a fact wins: replace the fact and keep "(was: old value until YYYY-MM-DD)".
-- loops/<task>.md: one file per OPEN loop: something the person asked for, or Chief promised, that no later report or message shows as done or dropped. Body: "Asked (YYYY-MM-DD, msg ID): ...", "Done: ...", "Left: ...", "Due: ..." when there is a date, "Pointers: ..." (agent ids, PRs, links). Delete a loop whose work ended (a report says landed, done, answered) or that the person dropped. A routine status question or a task finished in the same exchange is not a loop.
+- loops/<task>.md: one file per OPEN loop: something the person asked for, or Chief promised, that no later report or message shows as done or dropped. Body: "Asked (YYYY-MM-DD, msg ID): ...", "Done: ...", "Left: ...", "Due: ..." when there is a date, "Pointers: ..." (agent ids, PRs, links), and a last line "Closes when: ..." when the end can be checked by the host: "agent aN done" (the agent doing it reports), "pr OWNER/REPO#N merged", or "follow-up sent". Delete a loop whose work ended (a report says landed, done, answered) or that the person dropped. A routine status question or a task finished in the same exchange is not a loop.
 
 Do NOT keep (they live elsewhere, and a copy goes stale):
 - the person's feature requests, bug reports, design asks and review notes for the software they build: they live in the code, PRs, issues and the agents' chats. An ask still open is at most one loop; a lasting product decision ("default project is cmux-next") is one bullet in notes/decisions.md.
@@ -458,12 +459,19 @@ pub fn cited_rules(
 }
 
 /// The review's record, as recursive's `DreamRecord` (local: no suggestions).
-pub fn record(day: &str, model: &str, up_to: u64, pieces: usize, applied: &Applied) -> String {
+pub fn record(
+    day: &str,
+    model: &str,
+    up_to: u64,
+    pieces: usize,
+    applied: &Applied,
+    cost_usd: f64,
+) -> String {
     json!({
         "day": day,
         "at": chrono::Utc::now().timestamp_millis(),
         "model": model,
-        "costUsd": 0,
+        "costUsd": cost_usd,
         "upTo": up_to,
         "pieces": pieces,
         "applied": applied.written.iter().chain(applied.deleted.iter()).collect::<Vec<_>>(),
@@ -510,6 +518,12 @@ pub fn run(
     let night = (FROM_HOUR..TO_HOUR).contains(&now.hour());
     let take = if night { parts.len() } else { DAY_PIECES };
     let mut total = Applied::default();
+    // What this day's review cost so far (a backfill spans several checks).
+    let mut cost = files
+        .dream_record(&day)?
+        .and_then(|r| serde_json::from_str::<Value>(&r).ok())
+        .and_then(|r| r["costUsd"].as_f64())
+        .unwrap_or(0.0);
     let today = now.format("%a %Y-%m-%d").to_string();
     let cutoff = now - chrono::TimeDelta::days(LOOP_AGE_DAYS);
     for part in parts.iter().take(take) {
@@ -528,7 +542,9 @@ pub fn run(
         let mut ops = None;
         let mut last_error = String::new();
         for _ in 0..2 {
-            match parse(&model.ask(SYSTEM, &text)?) {
+            let (answer, usd) = model.ask(SYSTEM, &text)?;
+            cost += usd.unwrap_or(0.0);
+            match parse(&answer) {
                 Ok(o) => {
                     ops = Some(o);
                     break;
@@ -556,7 +572,10 @@ pub fn run(
                 part.first().map_or(0, |l| l.id)
             )),
         }
-        files.put_dream(&day, &record(&day, model_name, last, parts.len(), &total))?;
+        files.put_dream(
+            &day,
+            &record(&day, model_name, last, parts.len(), &total, cost),
+        )?;
     }
     Ok(total)
 }
@@ -624,20 +643,60 @@ pub fn last_person_ms(memory_db: &Path) -> Option<i64> {
         .map(|t| t.timestamp_millis())
 }
 
+/// The nightly memory review's default model on a Claude route.
+pub const DEFAULT_CLAUDE_MODEL: &str = "claude-opus-5-5";
+
+/// Resolves the nightly memory review's model for `route`:
+/// - `explicit` (`OPTCHAT_MEMORY_REVIEW_MODEL`) when set and compatible with `route.family`,
+/// - `DEFAULT_CLAUDE_MODEL` on a Claude route,
+/// - `route.model` (the turns' model, else `None` for the harness's default) on non-Claude routes.
+pub fn model_for_route(
+    explicit: Option<&str>,
+    route: &crate::compactor_follow::Route,
+) -> Option<String> {
+    if let Some(m) =
+        crate::compactor::sanitize_model_for_family(route.family, explicit.map(str::to_owned))
+    {
+        return Some(m);
+    }
+    if route.family == crate::acpmux::Family::Claude {
+        Some(DEFAULT_CLAUDE_MODEL.to_owned())
+    } else {
+        crate::compactor::sanitize_model_for_family(route.family, route.model.clone())
+    }
+}
+
+/// Human-readable label recorded in `DreamRecord.model`.
+pub fn model_label(model: Option<&str>, harness: Option<&str>) -> String {
+    if let Some(m) = model.map(str::trim).filter(|m| !m.is_empty()) {
+        return m.to_owned();
+    }
+    match harness.map(str::trim).filter(|h| !h.is_empty()) {
+        Some(h) => format!("{h}/default"),
+        None => "default".to_owned(),
+    }
+}
+
 /// The review on the host's deny-all compactor sessions (the reaction
 /// classifier's one-shot path).
 pub struct JudgeDream {
     pub judge: std::sync::Arc<dyn crate::brain::ReactionJudge>,
-    pub model: String,
+    /// Resolves `(harness, model)` atomically for each call against the active
+    /// compactor route so a concurrent harness switch can never pair one
+    /// family's model with another family's harness.
+    pub pick_route: std::sync::Arc<dyn Fn() -> (Option<String>, Option<String>) + Send + Sync>,
 }
 
 impl DreamModel for JudgeDream {
-    fn ask(&self, system: &str, prompt: &str) -> Result<String, String> {
-        self.judge.judge(&crate::brain::reaction_wake::JudgeAsk {
-            harness: None,
-            model: self.model.clone(),
-            prompt: format!("{system}\n\n{prompt}"),
-        })
+    fn ask(&self, system: &str, prompt: &str) -> Result<(String, Option<f64>), String> {
+        let (harness, model) = (self.pick_route)();
+        self.judge
+            .judge_priced(&crate::brain::reaction_wake::JudgeAsk {
+                harness,
+                model,
+                effort: None,
+                prompt: format!("{system}\n\n{prompt}"),
+            })
     }
 }
 
@@ -648,7 +707,7 @@ pub const CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(600)
 /// no review yet backfills its whole chat), then every `CHECK_EVERY`.
 pub fn spawn_nightly(
     model: std::sync::Arc<dyn DreamModel>,
-    model_name: String,
+    model_name: std::sync::Arc<dyn Fn() -> String + Send + Sync>,
     files: std::sync::Arc<MemoryFiles>,
     memory_db: std::path::PathBuf,
     person: std::path::PathBuf,
@@ -663,10 +722,11 @@ pub fn spawn_nightly(
                 let now = chrono::Local::now().fixed_offset();
                 if due(&files, now, last_person_ms(&memory_db)) {
                     let profile = std::fs::read_to_string(&person).ok();
+                    let label = model_name();
                     let began = std::time::Instant::now();
                     match run(
                         model.as_ref(),
-                        &model_name,
+                        &label,
                         &files,
                         &memory_db,
                         profile.as_deref(),
@@ -675,7 +735,7 @@ pub fn spawn_nightly(
                         Ok(a) => {
                             note_result(&files, false, now.timestamp_millis());
                             log(&format!(
-                                "memory review: {} written, {} removed, {} dropped in {:.0}s",
+                                "memory review ({label}): {} written, {} removed, {} dropped in {:.0}s",
                                 a.written.len(),
                                 a.deleted.len(),
                                 a.dropped.len(),
@@ -685,7 +745,7 @@ pub fn spawn_nightly(
                         Err(e) => {
                             note_result(&files, true, now.timestamp_millis());
                             log(&format!(
-                                "memory review failed: {e}; it backs off (1 h, doubling)"
+                                "memory review ({label}) failed: {e}; it backs off (1 h, doubling)"
                             ))
                         }
                     }
@@ -696,5 +756,56 @@ pub fn spawn_nightly(
         });
     if let Err(e) = spawned {
         log(&format!("memory review: no thread ({e})"));
+    }
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+    use crate::acpmux::Family;
+    use crate::compactor_follow::Route;
+
+    #[test]
+    fn dream_model_follows_route_and_never_sends_claude_to_non_claude() {
+        let claude = Route {
+            harness: "claude".into(),
+            family: Family::Claude,
+            model: Some("claude-haiku-5-5".into()),
+        };
+        assert_eq!(
+            model_for_route(None, &claude).as_deref(),
+            Some("claude-opus-5-5")
+        );
+        assert_eq!(
+            model_for_route(Some("claude-sonnet-5-5"), &claude).as_deref(),
+            Some("claude-sonnet-5-5")
+        );
+
+        let codex = Route {
+            harness: "codex".into(),
+            family: Family::Codex,
+            model: Some("gpt-6.1-sol".into()),
+        };
+        assert_eq!(model_for_route(None, &codex).as_deref(), Some("gpt-6.1-sol"));
+        assert_eq!(
+            model_for_route(Some("claude-opus-5-5"), &codex).as_deref(),
+            Some("gpt-6.1-sol")
+        );
+        assert_eq!(
+            model_for_route(Some("gpt-5.5-mini"), &codex).as_deref(),
+            Some("gpt-5.5-mini")
+        );
+
+        let agy = Route {
+            harness: "antigravity".into(),
+            family: Family::Other,
+            model: None,
+        };
+        assert_eq!(model_for_route(None, &agy), None);
+        assert_eq!(model_for_route(Some("claude-opus-5-5"), &agy), None);
+        assert_eq!(
+            model_label(None, Some("antigravity")),
+            "antigravity/default"
+        );
     }
 }

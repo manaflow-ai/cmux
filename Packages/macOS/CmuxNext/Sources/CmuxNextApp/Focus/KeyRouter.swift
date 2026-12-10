@@ -6,6 +6,7 @@ import CmuxNextBrowser
 import CmuxNextDesign
 import CmuxNextTerminal
 import CmuxNextFocus
+import CmuxNextPopups
 /// The one key dispatcher (plans/cmux-next/keybindings.md section 4,
 /// focus.md section 5). It decides every key-down of every cmux window in
 /// `CmuxApplication.sendEvent` (``interceptKeyDown(_:in:heldBefore:)``), before any
@@ -145,11 +146,9 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
             }
         }
         // The code editor's Cmd-[ / Cmd-] are outdent and indent (Monaco), not page Back / Forward.
+        // Anywhere else but a web page they do nothing, also on a page with its own history: Go Back
+        // and Go Forward are Opt-Cmd-, / Opt-Cmd-. only (Lawrence 2026-12-02).
         guard !context.bits.contains(.codeEditorFocused), consumesBrowserOnlyChord(event, focus: focus) else { return .deliver }
-        // On a page with its own history, Cmd-[ / Cmd-] are Go Back / Go Forward (history.md 4.2b).
-        if facts.showsPageHistory, let id = BrowserChordTable.pageHistoryAction(for: event, registry: registry) {
-            return .run(Candidate(id: id, tier: registry.keyTier(for: id), source: .registry(argument: nil)))
-        }
         return .consume
     }
 
@@ -179,16 +178,17 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
     func interceptKeyDown(_ event: NSEvent, in window: NSWindow?, heldBefore: Bool = false) -> Bool { // perf-hot: 0.5ms key-dispatch (every key-down of the process)
         guard event.type == .keyDown else { return false }
         services?.linkHints.noteKeyDown(event, in: window) // whether the page had it (Chromium sends back a key it left unhandled)
-        // A key-down the dispatcher already decided (sent again: a view's doCommand re-sending a chord, a replayed
-        // dispatch) is not decided twice: it goes on to AppKit's dispatch, so its action never runs a second time.
-        if decided.contains(event) { return false }
-        if !heldBefore, menuPickKeys.capture(event) { return true } // `heldBefore`: a hold runs the key again; it was typed before the menu, and the hold's rule gets it
-        if answersBlockingDialog(event, in: window) { return true }  // never the view's under the dialog
-        if newTabInputCoordinator.capture(event, in: window) { return true }
-        if creationInputCoordinator.capture(event, in: window) { return true }
+        // A key it offered to a WebKit page and the page sent back unhandled runs the action held for it; any other
+        // key-down the dispatcher already decided (sent again: a view's doCommand re-sending a chord, a replayed
+        // dispatch) goes on to AppKit's dispatch, so its action never runs a second time.
+        if decided.contains(event) { return runResentPageKey(event) }
+        if !heldBefore, menuPickKeys.capture(event) { trace?("hold: menu pick"); return true } // `heldBefore`: a hold runs the key again; it was typed before the menu, and the hold's rule gets it
+        if answersBlockingDialog(event, in: window) { trace?("dialog: blocking"); return true }  // never the view's under the dialog
+        if newTabInputCoordinator.capture(event, in: window) { trace?("hold: new tab"); return true }
+        if creationInputCoordinator.capture(event, in: window) { trace?("hold: creation"); return true }
         // Set again only when this key runs an action (debug.key reports it).
         lastInterception = nil
-        if cancelsMissedModal(event, in: window) { return true }
+        if cancelsMissedModal(event, in: window) { trace?("dialog: cancel missed modal"); return true }
         if runsUndoToast(event, in: window) {
             trace?("undo toast: Cmd-Z ran the toast")
             return true
@@ -200,34 +200,39 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
             return true
         }
         if routesPopupKey(event, in: window) {
+            trace?("popup: key")
             cancelChord()
             return true
         }
         // Link hints are showing: their letters, Backspace and Escape.
         if let hints = services?.linkHints, hints.isActive, hints.interceptKeyDown(event, in: window) {
+            trace?("hints: link")
             cancelChord()
             return true
         }
         // Window hints are showing (Click by Hint): the same keys.
         if let hints = services?.windowHints, hints.isActive, hints.interceptKeyDown(event, in: window) {
+            trace?("hints: window")
             cancelChord()
             return true
         }
         // Cmd-P / Cmd-Shift-P (as bound) in a web view outside a main window: the native palette.
         if routesNativePaletteKey(event, in: window) {
+            trace?("palette: native")
             cancelChord()
             return true
         }
         // Browser focus mode: Esc Esc leaves it (the first Escape still reaches the page).
-        if routesFocusModeEscape(event, in: window) { return true }
+        if routesFocusModeEscape(event, in: window) { trace?("browser: leave focus mode"); return true }
         let isChord = Self.isChord(event.modifierFlags)
         if isChord {
             parkedTyping.keyEndsQueue(event, text: typeAhead.text, for: typeAhead.surface) // before the drop: a New Tab key parks this text
             dropTypeAhead()
         }
         guard chords.isPending || isChord else {
-            if routesBareKey(event, in: window) { return true }
-            if typesAhead(event, in: window) || typesIntoPrimaryInput(event, in: window) { return true }
+            if routesBareKey(event, in: window) { trace?("binding: bare key"); return true }
+            if typesAhead(event, in: window) { trace?("hold: page type-ahead"); return true }
+            if typesIntoPrimaryInput(event, in: window) { trace?("redirect: primary input"); return true }
             onTyping?(window)
             return false
         }
@@ -295,6 +300,7 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
     }
 
     func run(_ candidate: Candidate, context: KeyContext, window: String) {
+        services?.personInput.hostMarks.ranAction(for: inputDispatch.event) // first: the key is the app's, so a page whose view saw it is not touched by it (New Tab reads that)
         lastInterception = (candidate.id, window, true)
         let ran: Bool
         switch candidate.source {
@@ -302,9 +308,7 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
             ran = RegistryKeyBindings(registry).run(KeyBinding(keys: [], command: candidate.id, argument: argument, arguments: candidate.arguments),
                                                     keyContext: context.bits)
         case .ghostty(let arguments):
-            var invocation = ActionInvocation(arguments: arguments)
-            invocation.keyContext = context.bits
-            ran = registry.perform(candidate.id, invocation: invocation)
+            ran = registry.perform(candidate.id, invocation: ActionInvocation(arguments: arguments, keyContext: context.bits))
         }
         // A refused run (Cmd-W on a top page) is still a cmux shortcut; debug.key says it did not run.
         lastInterception = (candidate.id, window, ran)
@@ -314,27 +318,22 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
     /// binding table decides, with the popup's own context (a browser page,
     /// its omnibar while editing; no main-window focus), and the popup takes
     /// the keys that act on it. A close action (Cmd-W) closes the popup,
-    /// never the opener's tab; Focus Location Bar / Focus Address Bar
-    /// (Cmd-L) reach the popup's omnibar, never the opener's. Other keys
-    /// (Opt-Cmd-F: Search All Windows) go on as before.
+    /// never the opener's tab; the popup runs Cmd-L, Back, Forward, Reload
+    /// (``BrowserPopupWindow/perform(command:)``; a sign-in window too). Other
+    /// keys (Opt-Cmd-F: Search All Windows) go on as before.
     private func routesPopupKey(_ event: NSEvent, in window: NSWindow?) -> Bool {
-        guard let services, let popup = services.popups.window(containing: window), Self.isChord(event.modifierFlags) else { return false }
+        guard let services, let popup = services.popups.window(containing: window) ?? BrowserPopupWindow.containing(window),
+              Self.isChord(event.modifierFlags) else { return false }
         var bits = registry.context.subtracting(ActionContext.focusBits).union(.browserFocused)
         if popup.addressBar.isEditing { bits.insert(.omnibarFocused) }
         var context = KeyContext(bits: bits)
         context[KeyContext.windowKind] = .string(KeyContext.WindowKindValue.browserPopup)
         guard let winner = resolve(event, context: context) else { return false }
-        if WindowKeyTable.isClose(winner.command) {
+        if WindowKeyTable.isClose(winner.command), services.popups.window(containing: window) != nil {
             services.popups.close(popup.page)
             return true
         }
-        switch winner.command {
-        case "focusLocation", "focusBrowserAddressBar":
-            popup.focusAddressBar()
-            return true
-        default:
-            return false
-        }
+        return popup.perform(command: winner.command.rawValue)
     }
 
     /// Printable keys typed before a page could take them, and the page
@@ -377,9 +376,17 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
     // MARK: Chords
 
     var chords = ChordTracker()
+    private(set) lazy var keyModes = KeyModeLayer(registry: registry)  // a user key mode (design/key-modes.md)
 
     /// The key-down a page has first, with the action to run if it reports the key unhandled.
-    var pageFirstOffer = PageFirstKeyOffer()
+    var pageFirstOffer = PageFirstKeyOffer<HeldPageAction>()
+
+    /// The cmux action a page-first key runs if its page leaves the key unhandled.
+    struct HeldPageAction {
+        var candidate: Candidate
+        var context: KeyContext
+        var window: String
+    }
 
     /// Whether a chord, the Cmd-J leader included, may arm in `focus`:
     /// where content shortcuts run (a terminal, a page, an agent chat, the
@@ -432,7 +439,7 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
         case .dismissed:
             // A window or navigation shortcut after the leader runs as itself (Cmd-W closes the tab); a stray key
             // and Escape are consumed, as before.
-            return LeaderLayer.decidesAfterChord(event, resolved: registry.resolveShortcut(for: event)) ? nil : true
+            return LeaderLayer.decidesAfterChord(event, resolved: registry.resolveShortcut(for: event), qwerty: registry.matchesQwertyPositions) ? nil : true
         case .run(let id, let argument, let arguments):
             lastInterception = (id, controller.state.id, true)
             let ran = RegistryKeyBindings(registry).run(KeyBinding(keys: [], command: id, argument: argument, arguments: arguments), keyContext: bits)
@@ -441,7 +448,7 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
         case .mismatch:
             // A window or navigation shortcut after a prefix it does not complete runs as itself: Cmd-W after an
             // armed chord prefix went to the page (or terminal) instead of closing the tab.
-            if LeaderLayer.decidesAfterChord(event, resolved: registry.resolveShortcut(for: event)) { return nil }
+            if LeaderLayer.decidesAfterChord(event, resolved: registry.resolveShortcut(for: event), qwerty: registry.matchesQwertyPositions) { return nil }
             if !Self.isChord(event.modifierFlags) { onTyping?(window) }
             return false
         }

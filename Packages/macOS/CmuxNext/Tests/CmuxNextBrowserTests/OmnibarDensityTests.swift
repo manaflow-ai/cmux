@@ -5,11 +5,10 @@ import CmuxNextTestSupport
 import Testing
 
 /// The omnibar follows density and `browser.omnibar.height` / `fontSize`
-/// (https://github.com/manaflow-ai/cmux/issues/28734): the bar and its buttons are the window's one
-/// chrome row (a sidebar workspace row, a tab pill; Lawrence 2026-11-09), 24 pt with 14 pt text at
-/// Standard (the `compact` preset, the default) and 32 pt with 15 pt text at Comfortable, an override
-/// beats density and is clamped, and at every density and override the bar's text, chip, star,
-/// toolbar buttons and suggestion rows stay inside their bounds.
+/// (https://github.com/manaflow-ai/cmux/issues/28734). The bar chrome draws is a tab tall with the tab title's size,
+/// in both address bar layouts (`OmnibarMetrics.current`, Lucas 2026-12-04). The pure metrics keep the density's own
+/// omnibar row. An override beats density and is clamped, and at every density and override the bar's text, chip,
+/// star, toolbar buttons and suggestion rows stay inside their bounds.
 @MainActor @Suite(.serialized, .closesItsWindows) struct OmnibarDensityTests {
     // MARK: Tokens
 
@@ -49,7 +48,7 @@ import Testing
         let bar: CGFloat = preset == .cozy ? 34 : (28 / 0.9 * t * 2).rounded() / 2
         #expect(metrics.barHeight == bar && metrics.buttonSize == (preset == .cozy ? 28 : bar), "\(preset)")
         let font = preset == .cozy ? CGFloat((11 - 0.31) / 0.70459) : CGFloat((10 - 0.31) / 0.70459 / 0.9) * t
-        #expect(abs(metrics.fontSize - font) < 0.000_001)
+        #expect(abs(metrics.fontSize - font) < 0.000_001, "\(preset): the omnibar font is \(metrics.fontSize), want \(font)")
     }
 
     /// Lucas 2026-11-17: Default's omnibar is Compact's, every size the bar draws, on Chrome's 34 pt bar with 11 pt
@@ -110,11 +109,15 @@ import Testing
             DensityTokens.$scoped.withValue(.compact) {
                 design.setOverride(.chromeFontSize, nil)
                 let original = OmnibarMetrics.current
+                let reference = OmnibarMetrics(tokens: .compact)
                 design.setOverride(.chromeFontSize, 16)
                 let enlarged = OmnibarMetrics.current
-                #expect(enlarged.fontSize == original.fontSize * Typography.userScale)
+                // The tab title's font, a real font's size (hundredths of a point).
+                #expect(abs(enlarged.fontSize - original.fontSize * Typography.userScale) < 0.01)
                 #expect(enlarged.barHeight >= OmnibarMetrics.minimumBarHeight(fontSize: enlarged.fontSize))
-                #expect(OmnibarMetrics(tokens: .compact).fontSize == original.fontSize)
+                // The pure metrics ignore Interface Size: the density's own URL text, not the tab title's size that
+                // `current` draws since the bar became a tab (#74486), so they are compared with themselves.
+                #expect(OmnibarMetrics(tokens: .compact) == reference)
                 design.setOverride(.chromeFontSize, nil)
                 #expect(OmnibarMetrics.current == original)
             }
@@ -193,6 +196,7 @@ import Testing
     @Test(arguments: cases.indices)
     func nothingClipsOrOverlaps(index: Int) throws {
         let (preset, height, fontSize) = Self.cases[index]
+        // Back and Reload show here (a debug switch, off by default): the row keeps them beside the bar.
         // A scoped appearance: the app-wide `shared` (and every other suite) is never touched.
         let overrides = OmnibarGlassAppearance()
         overrides.applySize(height: height, fontSize: fontSize)
@@ -209,7 +213,9 @@ import Testing
             let label = "\(preset) height \(String(describing: height)) font \(String(describing: fontSize))"
 
             let barRect = view.rect(bar), toolbar = view.rect(view.chrome.toolbar), page = view.rect(view.chrome.contentContainer)
-            #expect(barRect.height == expected.barHeight, "\(label): the bar is \(barRect.height) pt")
+            // On the window's pixels: a 1x display draws whole points (a half-point bar drew a point short there before).
+            let scale = view.window.backingScaleFactor
+            #expect(barRect.height == ((expected.barHeight) * scale).rounded() / scale, "\(label): the bar is \(barRect.height) pt at \(scale)x")
             #expect(Self.inside(barRect, toolbar), "\(label): the bar \(barRect) runs out of the toolbar \(toolbar)")
             #expect(page.maxY <= toolbar.minY + 0.5, "\(label): the page overlaps the toolbar")
             #expect(abs((bar.field.font?.pointSize ?? 0) - expected.fontSize) < 0.01, "\(label)")
@@ -229,7 +235,8 @@ import Testing
             #expect(field.maxX <= star.minX + 0.5, "\(label): the URL runs under the star")
             for button in [view.chrome.backButton, view.chrome.reloadButton] {
                 let frame = view.rect(button)
-                #expect(frame.width == expected.buttonSize && frame.height == expected.buttonSize, "\(label): a button is \(frame.size)")
+                let side = ((expected.buttonSize) * scale).rounded() / scale
+                #expect(frame.width == side && frame.height == side, "\(label): a button is \(frame.size), want \(side)")
                 #expect(Self.inside(frame, toolbar), "\(label): a toolbar button \(frame) leaves the toolbar \(toolbar)")
                 #expect(frame.maxX <= barRect.minX + 0.5, "\(label): a button overlaps the bar")
             }
@@ -239,8 +246,8 @@ import Testing
             view.chrome.layoutSubtreeIfNeeded()
             #expect(view.rect(bar) == barRect, "\(label): editing moves the bar")
 
-            // The suggestion card: each row is the density's row (the bar's height, Chrome's 40 pt under its 34 pt bar at
-            // Comfortable), its text and glyph inside it.
+            // The suggestion card: each row is the density's row (the bar's height, or its own `omnibarPopupRowHeight`),
+            // its text and glyph inside it.
             let suggestion = BrowserSuggestion(kind: .history, title: "A suggestion title " + String(repeating: "long ", count: 30),
                                                detail: "detail", url: URL(string: "https://example.com/")!, score: 1)
             bar.showRows([suggestion, suggestion], highlighted: 0)

@@ -5,6 +5,7 @@ use super::client_ids::{
     requested_reopen_tab_id,
 };
 use super::*;
+use crate::mux::resource_content::collect_screen_split_ids;
 use crate::state::app_workspaces::{APP_WORKSPACE_FIELD, APP_WORKSPACE_NAME_FIELD};
 use cmux_json::JsonSet as _;
 
@@ -448,6 +449,14 @@ impl Mux {
             }
             ResourceOperation::TabCreateTerminal => {
                 let slots = self.effect_slots(&path)?;
+                // `after` (tab-create-terminal-after-v1) names a tab of the pane
+                // the tab lands in, as for a browser; a workspace-wide create has
+                // no strip to place it in.
+                anyhow::ensure!(
+                    slots.pane.is_some()
+                        || !fields.contains_key(browser_tab_create::PUBLIC_AFTER_FIELD),
+                    "bad request: after names a tab of the pane the tab lands in, and this create has no pane"
+                );
                 match slots.pane {
                     Some(pane) => self.effect_add_terminal_tab(
                         intent,
@@ -457,7 +466,7 @@ impl Mux {
                         optional_owned_string(fields, "name")?,
                         effect_cell_size(fields)?,
                         None,
-                        tab_strip::tab_place::Spot::of(fields),
+                        self.terminal_spot_after(fields, pane)?,
                     ),
                     None if slots.workspace.is_some() => self.effect_create_terminal_in_workspace(
                         intent,
@@ -489,6 +498,14 @@ impl Mux {
             ResourceOperation::TabCreateBrowser => {
                 let slots = self.effect_slots(&path)?;
                 let size = effect_browser_cell_size(self, fields)?;
+                // `after` names a tab of the pane the tab lands in; a pane-less
+                // request has its pane filled before here, so this refuses only a
+                // workspace-wide create, which has no strip to place it in.
+                anyhow::ensure!(
+                    slots.pane.is_some()
+                        || !fields.contains_key(browser_tab_create::PUBLIC_AFTER_FIELD),
+                    "bad request: after names a tab of the pane the tab lands in, and this create has no pane"
+                );
                 let identity = self.effect_browser_reservation(intent)?;
                 let surface = match slots.pane {
                     Some(pane) => self.new_browser_tab_for_effect(fields, pane, size, identity)?,
@@ -715,6 +732,9 @@ impl Mux {
             &workspace_mutation,
             crate::state::home_store::EmptyWorkspaceMark::ephemeral(ephemeral),
             focus,
+            // Only `workspace.create` names the workspace it makes here: the
+            // caller's own name (CLI and MCP `--name`), pinned (#56422).
+            true,
         )?;
         crate::debug_spans::mark("effect.workspace_created");
         self.effect_create_terminal_in_workspace(intent, placement.workspace, options)
@@ -863,14 +883,12 @@ impl Mux {
             (viewport_width.is_some() || row_height.is_some()).then(|| self.next_id());
         let base_row_id = row_height.map(|_| self.next_id());
         let active_at = self.next_active_at();
-        let notifications = self.tree_decorations_placing(&surface);
+        let notifications = self.tab_decorations_placing(&surface);
         // A conversation tab's split (`conversation-tab-split-v1`): its one
         // `pane-added` carries the client transaction.
         let transaction = intent["fields"].as_object().and_then(frontend_browser_transaction);
-        let around = intent
-            .get("fields")
-            .and_then(|fields| fields.get(AROUND_SPLIT_FIELD))
-            .and_then(Value::as_u64);
+        let (around, reopen_chain, sizing) =
+            crate::state::layout_sizing::split_intent_fields(intent, AROUND_SPLIT_FIELD);
         let attached = (|| -> anyhow::Result<(TreeDelta, ScreenId, CreatedTerminalEffect)> {
             let mut state = self.state.lock().unwrap();
             // A reserved pane id that became taken since preparation is
@@ -893,8 +911,12 @@ impl Mux {
             }
             let workspace_id = state.workspaces[workspace].id;
             let screen_id = state.workspaces[workspace].screens[screen_index].id;
-            let screen = &mut state.workspaces[workspace].screens[screen_index];
+            let state_ref = &mut *state;
+            let pane_ids = &state_ref.resource_indexes.pane_ids;
+            let screen = &mut state_ref.workspaces[workspace].screens[screen_index];
             let before = screen.layout_snapshot();
+            let mut old_splits = HashSet::new();
+            collect_screen_split_ids(screen, &mut old_splits);
             if let Some(height) = row_height {
                 anyhow::ensure!(
                     screen.insert_layout_row_below(
@@ -922,56 +944,21 @@ impl Mux {
                     screen.fit_strip_after_insert(column_id);
                 }
             } else if let Some((dir, before_target)) = split_direction {
-                let split = split_id.expect("split direction reserves an id");
-                let in_viewport_column = screen.layout_columns_active();
-                let (root, around) = if in_viewport_column {
-                    let column = screen
-                        .layout_column_for_pane_mut(target)
-                        .context("target pane has no viewport column")?;
-                    column.creation_order_auto_layout = None;
-                    // A row's chain split is no subtree to wrap (rows-v1):
-                    // the new pane splits the target alone, in its row.
-                    let around = around.filter(|split| !column.is_row_split(*split));
-                    (&mut column.root, around)
-                } else {
-                    (&mut screen.root, around)
-                };
-                if let Some(around) = around {
-                    // `split-around-v1`: the new pane after the whole split.
-                    // Refused with the layout unchanged when the split does
-                    // not end at the target.
-                    anyhow::ensure!(
-                        !before_target,
-                        "bad request: around needs direction \"right\" or \"down\""
-                    );
-                    anyhow::ensure!(
-                        root.split_around(around, target, split, dir, pane_id, false),
-                        "bad request: around split {around} does not end at pane {target}"
-                    );
-                } else {
-                    anyhow::ensure!(
-                        root.split_leaf(target, split, dir, pane_id),
-                        "target pane disappeared from its layout"
-                    );
-                }
-                if before_target {
-                    anyhow::ensure!(
-                        root.swap_leaves(target, pane_id),
-                        "new split leaves could not be ordered"
-                    );
-                }
-                if let Some(new_ratio) = ratio {
-                    let split_ratio = if before_target { new_ratio } else { 1.0 - new_ratio };
-                    anyhow::ensure!(
-                        root.set_split_ratio(split, split_ratio),
-                        "new split ratio could not be applied"
-                    );
-                }
-                if in_viewport_column {
-                    screen.sync_layout_column_projection();
-                } else {
-                    screen.creation_order_auto_layout = None;
-                }
+                let split = split_id.context("split direction reserves an id")?;
+                crate::state::closed_pane_chain::apply_split_in_screen(
+                    screen,
+                    target,
+                    around,
+                    split,
+                    pane_id,
+                    dir,
+                    before_target,
+                    ratio,
+                    true,
+                    reopen_chain.as_ref(),
+                    sizing,
+                    pane_ids,
+                )?;
             } else if screen.layout_columns_active() {
                 let column = screen
                     .layout_column_for_pane_mut(target)
@@ -1012,8 +999,8 @@ impl Mux {
             if focus {
                 stamp_pane_focus(self, &mut state, pane_id);
             }
-            Self::rebuild_split_screen_index(&mut state);
-            let entity = crate::server::tree_entity_json(
+            Self::reindex_screen_after_growth(&mut state, workspace, screen_index, &old_splits);
+            let entity = crate::tree_wire::tree_entity_json(
                 &state,
                 &notifications,
                 TreeDeltaKind::PaneAdded,

@@ -36,8 +36,8 @@ for script in "$here"/*.sh; do
     rows+=("| $name | did not run (exit $status) | - |")
     continue
   fi
-  findings="$(sed -n 's/.* findings=\([^ ]*\).*/\1/p' <<<"$summary")"
-  seconds="$(sed -n 's/.* seconds=\([^ ]*\).*/\1/p' <<<"$summary")"
+  findings="$(sed -n 's/.* findings=\([^ ]*\).*/\1/p' < <(printf '%s\n' "$summary"))"
+  seconds="$(sed -n 's/.* seconds=\([^ ]*\).*/\1/p' < <(printf '%s\n' "$summary"))"
   rows+=("| $name | $findings | $seconds |")
 done
 

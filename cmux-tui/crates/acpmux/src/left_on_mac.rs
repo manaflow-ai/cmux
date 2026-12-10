@@ -49,11 +49,11 @@ pub fn part(cwd: &Path) -> Option<ContextPart> {
         measurement: "estimated".into(),
         source_bytes: Some(bytes),
         channel: Some(crate::context_inventory::USER_CONTEXT.into()),
-        text: Some(text),
+        text: Some(text.into()),
     })
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod tests {
     use super::*;
 

@@ -15,7 +15,11 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
+
+# An applied patch asks the chat running these tests for a frame (scripts/cmux-next/live_frames.py): not here.
+os.environ.pop("ACPMUX_SESSION_ID", None)
 from pathlib import Path
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
@@ -179,13 +183,16 @@ class LiveModeTests(unittest.TestCase):
         self.assertEqual(result["mode"], "normal")  # a reload replaced it: live mode is not on
         self.assertEqual(live_mode.line(result), "Swift live mode: off, cmux DEV t runs its normal build")
 
-    def test_only_an_existing_app_file_patches_in_the_rest_waits_for_the_stop_build(self):
-        app, other = f"{live_mode.SOURCES}/CmuxNextApp/Home/A.swift", f"{live_mode.SOURCES}/CmuxNextDesign/B.swift"
+    def test_existing_next_module_files_patch_and_new_or_unsupported_files_wait(self):
+        app = f"{live_mode.SOURCES}/CmuxNextApp/Home/A.swift"
+        design = f"{live_mode.SOURCES}/CmuxNextDesign/B.swift"
+        other = f"{live_mode.SOURCES}/OtherModule/C.swift"
         new = f"{live_mode.SOURCES}/CmuxNextApp/New.swift"
-        built = {app: (1, "a"), other: (1, "b"), f"{live_mode.SOURCES}/CmuxNextApp/Same.swift": (1, "s")}
-        now_sources = {app: (2, "a2"), other: (2, "b2"), new: (2, "n"), f"{live_mode.SOURCES}/CmuxNextApp/Same.swift": (9, "s")}
+        same = f"{live_mode.SOURCES}/CmuxNextApp/Same.swift"
+        built = {app: (1, "a"), design: (1, "b"), other: (1, "c"), same: (1, "s")}
+        now_sources = {app: (2, "a2"), design: (2, "b2"), other: (2, "c2"), new: (2, "n"), same: (9, "s")}
         patchable, waiting = live_mode.changed_sources(built, now_sources)
-        self.assertEqual(patchable, [app])  # a touch with the same bytes is no edit
+        self.assertEqual(patchable, [app, design])  # a touch with the same bytes is no edit
         self.assertEqual(waiting, [new, other])
 
     def test_the_socket_is_found_under_the_account_home_when_home_is_another(self):
@@ -217,6 +224,20 @@ class LiveModeTests(unittest.TestCase):
         self.assertEqual(live_mode.read_state(root), {"mode": "live", "binary": "b"})
         self.assertEqual(sorted(p.name for p in root.iterdir()), ["state.json"])
 
+    def test_the_preview_names_the_live_build_socket_only_while_live(self):
+        # acpmux's turn frames read this file (hub/turn_frames.rs LIVE_PREVIEW) to shoot the
+        # live-code build's window in the chat's preview window (RFD 0152).
+        root = Path(self.dir) / "Library/Caches/cmux-next/live-mode" / "mine"
+        named = root.parent / "preview.json"
+        live_mode.write_state(root, {"mode": "live", "binary": "b", "tag": "Mine"})
+        self.assertEqual(json.loads(named.read_text()),
+                         {"socket": live_mode.tagged_socket("mine"), "tag": "Mine"})
+        live_mode.write_state(root, {"mode": "live", "binary": None, "tag": "Mine"})
+        self.assertFalse(named.exists(), "a failed swap leaves no preview name")
+        live_mode.write_state(root, {"mode": "live", "binary": "b", "tag": "Mine"})
+        live_mode.write_state(root, {"mode": "normal", "binary": "c", "tag": "Mine"})
+        self.assertFalse(named.exists(), "stop takes the preview back to the chat's app")
+
     def test_the_live_folder_and_cache_follow_the_account_home_not_home(self):
         os.environ["HOME"] = str(Path(self.dir) / "step")
         self.assertEqual(live_mode.live_folder(), self.home / "Library/Caches/cmux-next/live-code")
@@ -234,6 +255,97 @@ class LiveModeTests(unittest.TestCase):
         source.write_text("two")
         os.utime(source, ns=(first[rel][0] + 10**9, first[rel][0] + 10**9))
         self.assertNotEqual(live_mode.swift_sources(tree, stale)[rel][1], "remembered")
+
+    def test_a_file_event_rescans_only_the_paths_it_names(self):
+        tree = Path(self.dir) / "tree"
+        base = tree / live_mode.SOURCES / "CmuxNextApp"
+        base.mkdir(parents=True)
+        (base / "A.swift").write_text("one")
+        (base / "B.swift").write_text("one")
+        seen = live_mode.swift_sources(tree)
+        a, b = (str((base / n).relative_to(tree)) for n in ("A.swift", "B.swift"))
+        for name in ("A.swift", "B.swift"):
+            (base / name).write_text("two")
+            os.utime(base / name, ns=(seen[a][0] + 10**9,) * 2)
+        (base / "notes.txt").write_text("x")
+        now = live_mode.rescanned(tree, seen, [str(base / "A.swift"), str(base / "notes.txt"), "/elsewhere/C.swift"])
+        self.assertEqual(live_mode.changed_sources(seen, now), ([a], []))  # B changed too, but no event named it
+        (base / "A.swift").unlink()
+        self.assertNotIn(a, live_mode.rescanned(tree, now, [str(base / "A.swift")]))
+
+    def test_the_watcher_patches_a_save_its_file_event_names_with_no_poll(self):
+        tree = Path(self.dir) / "tree"
+        source = tree / live_mode.SOURCES / "CmuxNextApp/A.swift"
+        source.parent.mkdir(parents=True)
+        source.write_text("one")
+        root = live_mode.cache_root("mine")
+        entry = root / "entry"
+        entry.mkdir(parents=True)
+        live_mode.save_sources(entry / "sources.json", live_mode.swift_sources(tree))
+        live_mode.save_sources(root / "watch-baseline.json", live_mode.swift_sources(tree))
+        app = self.bundle("live.app")
+        live_folder = Path(self.dir) / "tagged-live"
+        live_mode.write_state(root, {"mode": "live", "app": str(app), "binary": live_mode.binary_id(app),
+                                     "tree": str(tree), "entry": str(entry), "folder": str(live_folder)})
+        rel = str(source.relative_to(tree))
+        waits, patched = [], []
+        test = self
+
+        class Events:
+            def wait(self, timeout, settle=0.0):
+                waits.append(timeout)
+                if len(waits) == 1:
+                    source.write_text("two")
+                    os.utime(source, ns=(source.stat().st_mtime_ns + 10**9,) * 2)
+                    return time.time(), {str(source)}
+                if len(waits) == 2:
+                    return None, set()  # nothing in `timeout`: no scan
+                live_mode.write_state(root, {**live_mode.read_state(root), "mode": "off"})
+                return None, set()
+
+        def apply_edits(tree_, entry_, files, folder):
+            patched.append((files, folder))
+            return {"files": files, "exit": 0, "seconds": 0.1,
+                    "output": "patch.py: /live/patch-1-2.dylib lookup_s=0.001 compile_s=0.90 link_s=0.20 "
+                              "place_s=0.001 total_s=1.20 started=100.000 files=1"}
+
+        saved = live_mode.file_events, live_mode.apply_edits, live_mode.swift_sources
+        live_mode.file_events = lambda folder: Events()
+        live_mode.apply_edits = apply_edits
+        scans = []
+        live_mode.swift_sources = lambda *a: scans.append(a) or saved[2](*a)
+        try:
+            args = type("Args", (), {"tag": "mine", "tree": tree})()
+            self.assertEqual(live_mode.watch(args), 0)
+        finally:
+            live_mode.file_events, live_mode.apply_edits, live_mode.swift_sources = saved
+        test.assertEqual(len(scans), 1)  # the first pass (saves since the baseline); the event's save is rescanned alone
+        self.assertEqual(patched, [([rel], live_folder)])
+        self.assertEqual(waits[1], 0.05)  # a patch waiting for the app's applied line is checked often
+
+    def test_a_save_s_phases_join_the_app_s_applied_line(self):
+        log = Path(self.dir) / "live-code.log"
+        log.write_text("old line\n")
+        phases = live_mode.Phases(Path(self.dir) / "phases.jsonl", log=log)
+        seen = {"S/A.swift": (int(99.5 * 1e9), "h")}
+        phases.add(["S/A.swift"], None, seen, 100.0, 100.01, {
+            "exit": 0, "seconds": 1.3,
+            "output": "patch.py: /live/patch-7-1.dylib lookup_s=0.002 compile_s=0.90 link_s=0.25 place_s=0.001 "
+                      "total_s=1.20 started=100.050 files=1"})
+        self.assertFalse((Path(self.dir) / "phases.jsonl").exists())
+        with open(log, "a") as f:
+            f.write("applied patch-7-1.dylib functions=3 load_ms=12 at=101.300\n")
+        phases.settle()
+        row = json.loads((Path(self.dir) / "phases.jsonl").read_text())
+        self.assertEqual((row["saved_to_heard_s"], row["compile_s"], row["link_s"], row["load_ms"]), (0.5, 0.9, 0.25, 12))
+        self.assertEqual((row["placed_at"], row["placed_to_applied_s"], row["saved_to_applied_s"]), (101.25, 0.05, 1.8))
+        self.assertEqual(phases.wait_s(), live_mode.POLL_S)
+
+    def test_without_file_events_the_watcher_scans_every_poll(self):
+        if sys.platform == "darwin":
+            self.skipTest("macOS has FSEvents")
+        events = live_mode.file_events(self.dir)
+        self.assertIsInstance(events, live_mode.PollEvents)
 
     def test_a_save_after_the_start_snapshot_patches_from_the_watch_baseline(self):
         tree = Path(self.dir) / "tree"
@@ -579,6 +691,51 @@ class LiveModeTests(unittest.TestCase):
         same = live_mode.line({"mode": "live", "tag": "t", "commit": "2222222222222222", "since": "now",
                                "built_commit": "2222222222222222"})
         self.assertIn("live code build of 222222222222 since now", same)
+
+    def test_a_reload_of_a_running_live_dev_build_patches_instead_of_building(self):
+        # scripts/reload.sh asks reload-patch first: exit 0 is the reload, 3 builds.
+        tree, source = self.app_tree()
+        root = live_mode.cache_root("t")
+        dev = root / "dev"
+        (dev / "build").mkdir(parents=True)
+        (dev / "build/xcodebuild.log").write_text("")
+        out = dev / "sources.next.json"
+        live_mode.snapshot(live_mode.argparse.Namespace(tree=tree, out=str(out)))
+        out.rename(dev / "sources.json")
+        (dev / "inputs.next.json").rename(dev / "inputs.json")
+        args = live_mode.argparse.Namespace(tag="t", tree=tree)
+        self.assertEqual(live_mode.reload_patch(args), 3)  # live mode never adopted this tag
+        live_mode.write_state(root, {"mode": "live", "kind": "dev", "tag": "t", "app": "/a.app", "binary": "1:1",
+                                     "tree": str(tree), "entry": str(dev), "folder": str(dev / "live-code")})
+        applied, result = [], {"exit": 0}
+        stubs = {"identify": lambda path: {"app_bundle_path": "/a.app"}, "binary_id": lambda app: "1:1",
+                 "apply_edits": lambda tree_, entry, files, folder=None: applied.append(files) or {**result, "files": files,
+                                                                                                    "output": "refused"}}
+        saved = {name: getattr(live_mode, name) for name in stubs}
+        for name, stub in stubs.items():
+            setattr(live_mode, name, stub)
+        try:
+            self.assertEqual(live_mode.reload_patch(args), 3)  # nothing changed: the reload builds as asked
+            source.write_text("two")
+            self.assertEqual(live_mode.reload_patch(args), 0)
+            self.assertEqual(applied, [[str(source.relative_to(tree))]])
+            result["exit"] = 1  # a refused patch (a layout change): build
+            self.assertEqual(live_mode.reload_patch(args), 3)
+            result["exit"] = 0
+            new = tree / live_mode.SOURCES / "CmuxNextApp/New.swift"
+            new.write_text("new")  # a new file waits for a build
+            self.assertEqual(live_mode.reload_patch(args), 3)
+            new.unlink()
+            shared = tree / "Packages/Shared/Kit/Sources/Kit/K.swift"
+            shared.write_text("dirty")  # another input of the build changed
+            self.assertEqual(live_mode.reload_patch(args), 3)
+            shared.write_text("k")
+            self.assertEqual(live_mode.reload_patch(args), 0)
+            live_mode.binary_id = lambda app: "2:2"  # a different app runs under the tag
+            self.assertEqual(live_mode.reload_patch(args), 3)
+        finally:
+            for name, original in saved.items():
+                setattr(live_mode, name, original)
 
     def test_status_with_no_app_running(self):
         args = live_mode.argparse.Namespace(socket=os.path.join(self.dir, "none.sock"), tag="t", tree=ROOT)

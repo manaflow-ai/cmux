@@ -1,0 +1,11 @@
+{
+  "cmuxProfile": 1,
+  "name": "claude-code-project-picker",
+  "description": "Pick a chat's working folder.",
+  "settings": {
+    "sidebar.showNewWorkspaceChooser": true
+  },
+  "files": {
+    "keybindings.json": "[\n  {\n    \"key\": \"cmd+alt+o\",\n    \"command\": \"agentPane.composer.chooseFolder\"\n  }\n]\n"
+  }
+}

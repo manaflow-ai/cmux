@@ -6,15 +6,24 @@
 // says which of the chat's repositories has it.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { act } from "react";
-import { UiProvider } from "../src/ui/UiProvider";
-import { VirtualTranscript } from "../src/agent-session/acpmux/App";
-import { setChipHost } from "../src/agent-session/acpmux/chips/host";
-import { resetLinkStore } from "../src/agent-session/acpmux/chips/linkStore";
-import { resetPullRequestStore } from "../src/agent-session/acpmux/chips/pullRequestStore";
-import { resetReferenceExistence } from "../src/agent-session/acpmux/chips/referenceExistence";
-import { newReferenceScopeCache, referenceScopes } from "../src/agent-session/acpmux/conversation/bareReferences";
-import { setMessageOpened } from "../src/agent-session/acpmux/conversation/incomingOpened";
-import { useDom } from "./support/unknownWrite";
+import { importWithDom } from "./support/importWithDom";
+
+const { UiProvider } = await importWithDom(() => import("../src/ui/UiProvider"));
+const { VirtualTranscript } = await importWithDom(() => import("../src/agent-session/acpmux/App"));
+const { setChipHost } = await importWithDom(() => import("../src/agent-session/acpmux/chips/host"));
+const { resetLinkStore } = await importWithDom(() => import("../src/agent-session/acpmux/chips/linkStore"));
+const { resetPullRequestStore } = await importWithDom(
+  () => import("../src/agent-session/acpmux/chips/pullRequestStore"),
+);
+const { newReferenceScopeCache, referenceScopes, setReferenceChat } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/bareReferences"),
+);
+const { setMessageOpened } = await importWithDom(
+  () => import("../src/agent-session/acpmux/conversation/incomingOpened"),
+);
+const { useDom } = await importWithDom(() => import("./support/unknownWrite"));
+const { resetGithubRefs, resolveBare } = await importWithDom(() => import("../src/githubRefsStore"));
+let chats = 0;
 
 const dom = useDom();
 beforeAll(() => {
@@ -55,8 +64,8 @@ async function render(
   { source, reading = 0, folder = FOLDER }: { source?: Row[]; reading?: number; folder?: string } = {},
 ) {
   resetLinkStore();
+  resetGithubRefs();
   resetPullRequestStore();
-  resetReferenceExistence();
   const calls: { method: string; params: Record<string, unknown> }[] = [];
   setChipHost(async (method, params) => {
     calls.push({ method, params });
@@ -79,6 +88,7 @@ async function render(
         onToggleActivity={() => {}}
         expanded={new Set()}
         githubRepository={folder || undefined}
+        sessionId={`chat-${++chats}`}
       />
     </UiProvider>,
   );
@@ -98,17 +108,17 @@ test("Leo's case: a leo-workspace chat's bare cmux numbers link to manaflow-ai/c
   const view = await render(
     [
       user("Land the agent pane fixes"),
-      // The chat has linked cmux before (a lane's report), so cmux is a candidate.
-      shell("gh pr list -R manaflow-ai/cmux --author @me", ""),
+      // The lane's listing named these numbers in cmux: that, not the folder, binds them.
+      shell(
+        "gh pr list -R manaflow-ai/cmux --author @me --json url -q '.[].url'",
+        NUMBERS.map((number) => pr(CMUX, number)).join("\n"),
+      ),
       assistant(`Merged ${NUMBERS.map((number) => `#${number}`).join(", ")}.`),
     ],
     NUMBERS.map((number) => pr(CMUX, number)),
   );
   expect(view.chips()).toEqual(NUMBERS.map((number) => [`#${number}`, pr(CMUX, number)]));
 });
-
-const inspected = (calls: { method: string; params: Record<string, unknown> }[]) =>
-  calls.filter((call) => call.method === "pr.inspect").map((call) => call.params.url);
 
 test("rule 1: an explicit owner/repo#N or address keeps its own repository", async () => {
   const view = await render(
@@ -167,7 +177,7 @@ test("rule a: a command in the turn names the number's repository (its output to
   expect(view.chips()).toEqual([
     ["#23959", pr(CMUX, 23959)],
     ["#23880", pr(CMUX, 23880)],
-    ["#23027", pr(FOLDER, 23027)],
+    // Named nowhere, and the chat named repositories besides the folder's: text, never a guess.
   ]);
 });
 
@@ -184,48 +194,6 @@ test("rule a reads a message in order, and a hidden prompt still opens its turn"
     ["#5", pr("o/b", 5)],
     ["#6", pr("o/c", 6)],
   ]);
-});
-
-test("rule c: a repository's own address makes a candidate (Leo's case: -R); a slow host read is waited for", async () => {
-  const view = await render(
-    [user("Tracking https://github.com/manaflow-ai/cmux now"), assistant("#24175 landed.")],
-    [pr(CMUX, 24175)],
-    { reading: 2 },
-  );
-  // The host says it is still reading at first; the next round, after it registers again, answers.
-  // Waits on the answer itself (the store's first back-off is 1.5 s), giving up after 10 s.
-  for (const end = Date.now() + 10_000; Date.now() < end && view.chips()[0]?.[1] !== pr(CMUX, 24175);)
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-  expect(view.chips()).toEqual([["#24175", pr(CMUX, 24175)]]);
-  expect(view.calls.filter((call) => call.method === "link.inspect").length).toBeGreaterThanOrEqual(2);
-});
-
-test("rules c, d and 3: the App's cache decides among the candidates, asked in one batch", async () => {
-  const view = await render(
-    [user(`Compare with ${CMUX}#1`), assistant("Now #900, #901, #77 and #843.")],
-    [pr(FOLDER, 900), pr(CMUX, 901), pr(FOLDER, 843), pr(CMUX, 843)],
-  );
-  expect(view.chips()).toEqual([
-    ["#900", pr(FOLDER, 900)],
-    ["#901", pr(CMUX, 901)],
-    // Rule d: no candidate has it. Rule 3: both have it, so the chip names the first.
-    ["#77", pr(FOLDER, 77)],
-    ["leo-workspace#843", pr(FOLDER, 843)],
-  ]);
-  // Every candidate address went to the host in one link.inspect, which reads them in one batch
-  // (the drawn chips register their own addresses for their cards, as every chip does).
-  const urls = [900, 901, 77, 843].flatMap((number) => [pr(FOLDER, number), pr(CMUX, number)]);
-  const batches = view.calls.filter(
-    (call) => call.method === "link.inspect" && (call.params.urls as string[]).includes(pr(CMUX, 900)),
-  );
-  expect(batches.map((call) => call.params.urls)).toEqual([urls]);
-  expect(new Set(inspected(view.calls))).toEqual(new Set(urls));
-});
-
-test("rule c: the repositories linked last are the candidates, in a message's order too", async () => {
-  const links = ["o/a", "o/b", "o/c"].map((repo) => pr(repo, 1)).join(" ");
-  const view = await render([user(`See ${links}`), assistant("#9 is the fix.")], [pr("o/c", 9)]);
-  expect(view.chips()).toEqual([["#9", pr("o/c", 9)]]);
 });
 
 test("with no folder repository, a bare #N links only when the transcript names its repository", async () => {
@@ -255,7 +223,7 @@ test("an agent's message: its own address names the repository of its bare #N", 
   const message = row("user", { text: raw, incoming: { kind: "message", message: { name: "lane", text, raw } } });
   // Another agent's message is one line until opened, its whole text (and its chips) in the panel
   // (IncomingMessageCard.tsx, #27312): the person opened this one.
-  setMessageOpened(undefined, message.id, true);
+  setMessageOpened(`chat-${chats + 1}`, message.id, true);
   const view = await render([message], []);
   const refs = view.chips().filter(([label]) => label === "#24175");
   expect(refs.length).toBeGreaterThan(0);
@@ -264,25 +232,64 @@ test("an agent's message: its own address names the repository of its bare #N", 
 
 test("a streaming reply reads only its own row again; an older row that changed is read again", async () => {
   const cache = newReferenceScopeCache();
+  setReferenceChat(cache, "streaming", undefined);
   const prompt = user(`Watch ${CMUX}#7`);
   const tool = shell("gh pr list", "");
   referenceScopes([prompt, tool, assistant("…")], cache);
   const prefix = cache.prefix;
-  // The reply grew: the rows before it are the same objects, so their reading is kept as it is
-  // (no row before the reply is new, so nothing is read into it and it is not copied).
-  const scopeOf = referenceScopes([prompt, tool, assistant(`#7 and o/r#8`)], cache);
+  // The reply grew: the rows before it are the same objects, so their reading is kept as it is.
+  const scope = referenceScopes([prompt, tool, assistant(`#7 and o/r#8`)], cache)(prompt.id);
   expect(cache.prefix).toBe(prefix);
-  expect(cache.prefix!.mentions).toEqual(new Map([[7, [{ at: 0, repo: CMUX }]]]));
-  expect(scopeOf(prompt.id).turn).toEqual(
-    new Map([
-      [7, CMUX],
-      [8, "o/r"],
-    ]),
-  );
+  expect(resolveBare("streaming", 7, scope.end)).toBe(CMUX);
+  expect(resolveBare("streaming", 8, scope.end)).toBe("o/r");
   // An older row changed (a command finished): everything is read again.
   const done = shell("gh pr list", `${pr("x/y", 9)}`);
-  const again = referenceScopes([prompt, done, assistant("#9")], cache);
-  expect(again(prompt.id).evidence.mentions.get(9)).toEqual([{ at: 1, repo: "x/y" }]);
+  const again = referenceScopes([prompt, done, assistant("#9")], cache)(prompt.id);
+  expect(again.evidence.generation).toBe(scope.evidence.generation + 1);
+  expect(resolveBare("streaming", 9, again.end)).toBe("x/y");
+});
+
+// Leo 2026-11-18: "It's just text. It's literally just text." A reply that streams under a running
+// command changes the transcript's last TWO rows on every chunk (the command's output, then the
+// reply). The kept reading ended above the last row only, so every chunk read the whole chat again
+// and handed every row a new scope: 3 ms of each chunk at 6,000 rows, while the person types.
+test("a reply streaming under a running command reads only those two rows, however long the chat", async () => {
+  const cache = newReferenceScopeCache();
+  setReferenceChat(cache, "long", undefined);
+  const history: Row[] = [];
+  for (let turn = 0; turn < 500; turn++)
+    history.push(user(`turn ${turn}: ${CMUX}#${turn + 1}`), assistant(`#${turn + 1}`));
+  const prompt = user("go on");
+  const chunk = (n: number) => [...history, prompt, shell("make test", `line ${n}`), assistant(`chunk ${n}`)];
+  // The first chunk that changes the row above the last reads everything once more, and from then
+  // on the kept reading ends above both rows.
+  referenceScopes(chunk(0), cache);
+  referenceScopes(chunk(1), cache);
+  const { generation, prefix, reads, evidence } = cache;
+  const first = referenceScopes(chunk(2), cache)(prompt.id);
+  for (let n = 3; n < 40; n++) referenceScopes(chunk(n), cache);
+  const scopeOf = referenceScopes(chunk(40), cache);
+  expect(cache.generation).toBe(generation);
+  expect(cache.prefix).toBe(prefix);
+  expect(cache.reads).toBe(reads);
+  // Nothing new is named, so the evidence and each row's scope are the same objects (no row re-renders).
+  expect(cache.evidence).toBe(evidence);
+  expect(scopeOf(prompt.id)).toBe(first);
+  // What the two rows name is still read: the same answer as a fresh reading of the same rows.
+  const named = [...history, prompt, shell("gh pr view", pr("x/y", 9)), assistant("#9 and #3")];
+  const kept = referenceScopes(named, cache)(prompt.id);
+  const freshCache = newReferenceScopeCache();
+  setReferenceChat(freshCache, "fresh", undefined);
+  const fresh = referenceScopes(named, freshCache)(prompt.id);
+  expect(cache.generation).toBe(generation);
+  for (const number of [3, 9, 600])
+    expect(resolveBare("long", number, kept.end)).toBe(resolveBare("fresh", number, fresh.end));
+  expect(resolveBare("long", 9, kept.end)).toBe("x/y");
+  expect(resolveBare("long", 3, kept.end)).toBe(CMUX);
+  // A row far above the end changed: everything is read again, as before.
+  const edited = [user("other"), ...named.slice(1)];
+  referenceScopes(edited, cache);
+  expect(cache.generation).toBe(generation + 1);
 });
 
 // Leo 2026-10-29: "these auto render to the pr instead of just #1 #2...". The agent quoted his
@@ -312,17 +319,4 @@ test("Leo's #1 / #2: a bare number far below the repository's named numbers stay
     { folder: CMUX },
   );
   expect(view.chips().filter(([label]) => label?.startsWith("#"))).toEqual([["#27262", pr(CMUX, 27262)]]);
-});
-
-test("rule 4: with the folder's repository out of range, only the cache's answer links a number", async () => {
-  const view = await render(
-    [user(`Land ${pr(CMUX, 27262)} and look at ${pr("o/r", 3)}`), assistant("#5 is o/r's; #6 is nobody's.")],
-    [pr("o/r", 5)],
-    { folder: CMUX },
-  );
-  expect(view.chips().filter(([label]) => label?.startsWith("#"))).toEqual([["#5", pr("o/r", 5)]]);
-  const asked = inspected(view.calls);
-  expect(asked).toContain(pr("o/r", 6));
-  // The folder's repository is out of range for both, so neither is asked about there.
-  expect(asked.filter((url) => url === pr(CMUX, 5) || url === pr(CMUX, 6))).toEqual([]);
 });

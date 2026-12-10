@@ -50,22 +50,71 @@ use windows_sys::Win32::System::Threading::{
 #[cfg(test)]
 mod claude_worktree_tests;
 mod codex_trust;
+mod kiro_global;
+#[cfg(test)]
+mod installed_commands_tests;
+mod legacy_hooks;
 mod message_hooks;
+mod resume_offer;
 mod status_conflict;
 #[cfg(unix)]
 use codex_trust::{
-    CODEX_CONFIG_FILE, codex_event_state_label, codex_owned_entry_keys,
-    codex_present_expected_trust_entries, codex_state_key_hooks_path, codex_trust_hash,
+    CODEX_CONFIG_FILE, codex_owned_entry_keys, codex_present_expected_trust_entries,
     read_codex_config_text,
 };
+use codex_trust::{codex_event_state_label, codex_state_key_hooks_path, codex_trust_hash};
 use codex_trust::{
     codex_trust_state_verified, commit_codex_trust_state_or_rollback, prepare_codex_trust_state,
     snapshot_file,
 };
+pub use legacy_hooks::{refresh_all_legacy_hooks, refresh_legacy_hooks};
 #[cfg(unix)]
 use message_hooks::hook_command_with;
-use message_hooks::{delivers_messages, hook_command, journal_hook_command};
+use message_hooks::{
+    delivers_messages, hook_command, journal_hook_command, tmux_only_hook_command,
+};
+pub use resume_offer::{ResumeOfferAgent, resume_offer_agent, resume_offer_needed};
 use status_conflict::{conflict_row, ensure_replaceable_target};
+
+/// Codex's `hooks.state` event label for `event` (`PreToolUse` ->
+/// `pre_tool_use`), for tools that list and edit Codex hooks
+/// (cmux-agent-customize).
+pub fn codex_hook_state_label(event: &str) -> anyhow::Result<&'static str> {
+    codex_event_state_label(event)
+}
+
+/// Codex's trust hash for one command handler as written in hooks.json:
+/// Codex runs the handler only while its `trusted_hash` equals this.
+pub fn codex_hook_trust_hash(
+    state_label: &str,
+    matcher: Option<&str>,
+    command: &str,
+    timeout: Option<u64>,
+    asynchronous: bool,
+    status_message: Option<&str>,
+    additional_context_limit: Option<u64>,
+) -> String {
+    codex_trust::codex_identity_trust_hash(
+        state_label,
+        matcher,
+        command,
+        timeout,
+        asynchronous,
+        status_message,
+        additional_context_limit,
+    )
+}
+
+/// `hooks_path` as Codex writes it into `hooks.state` keys (canonicalized
+/// when `CODEX_HOME` came from the environment).
+pub fn codex_hook_state_key_path(hooks_path: &Path, from_env_override: bool) -> PathBuf {
+    codex_state_key_hooks_path(hooks_path, from_env_override)
+}
+
+/// Whether a hook command is one this installer wrote (a journal hook).
+pub fn is_owned_hook_command(command: &str) -> bool {
+    is_owned_command(command)
+}
 
 const COMMAND_MARKER: &str = "cmux-tui-journal-hook";
 const PLUGIN_MARKER: &str = "cmux-tui-journal-plugin";
@@ -90,8 +139,14 @@ const HERMES_COMMAND_OUTPUT_BYTES: u64 = 4 * 1024 * 1024;
 pub const HOOK_MODE_ARG: &str = "__agent-hook";
 
 /// Builds the helper command embedded in a provider's native hook config.
-fn helper_command(provider: &str, event: &str) -> String {
-    format!("cmux-tui-hook {provider} {event}")
+/// The command an older installer wrote for the Antigravity, Rovo Dev and Kimi
+/// configs: the helper by bare name. No cmux puts a `cmux-tui-hook` on a
+/// terminal's PATH (the app's terminals export `CMUX_TUI_HOOK` instead), so it
+/// ran whatever `cmux-tui-hook` the PATH held (a stale `cargo install` whose
+/// flags differ) or nothing at all: every hook of those agents failed, and their
+/// turns never notified. [`legacy_hooks::refresh_legacy_hooks`] rewrites them.
+fn legacy_bare_helper_prefix(provider: &str) -> String {
+    format!("\"cmux-tui-hook {provider} ")
 }
 
 #[cfg(test)]
@@ -134,40 +189,36 @@ const CODEX_EVENTS: &[&str] = &[
     "SessionEnd",
 ];
 
-/// Leaves out `WorktreeCreate` and `WorktreeRemove`, whose hooks replace Claude
-/// Code's own worktree handling. Claude Code reads the new worktree's path from
-/// a `WorktreeCreate` hook's stdout, and skips its `git worktree remove` when a
-/// `WorktreeRemove` hook exits 0.
+/// Only the events cmux-tui-core reads: a lifecycle kind
+/// (`agent_hooks::semantic_kind`), presence (`mux::agent_presence`, the
+/// pre- and post-tool events) or a question (`agent_hook_question`). Every
+/// hook is a process at each firing in every session, so an event nothing
+/// reads is pure cost: ConfigChange, CwdChanged, Elicitation(Result),
+/// FileChanged, InstructionsLoaded, Setup, UserPromptExpansion,
+/// PermissionDenied, PostToolBatch (PostToolUse carries it), Pre/PostCompact,
+/// TaskCreated and TeammateIdle are left out, and TaskCompleted too: it marks
+/// a task-list item done and was read as a finished turn. A reinstall removes
+/// an older build's hooks for them. Also left out: `WorktreeCreate` and
+/// `WorktreeRemove`, whose hooks replace Claude Code's own worktree handling.
+/// Claude Code reads the new worktree's path from a `WorktreeCreate` hook's
+/// stdout, and skips its `git worktree remove` when a `WorktreeRemove` hook
+/// exits 0.
 const CLAUDE_EVENTS: &[&str] = &[
-    "ConfigChange",
-    "CwdChanged",
-    "Elicitation",
-    "ElicitationResult",
-    "FileChanged",
-    "InstructionsLoaded",
     "SessionStart",
-    "Setup",
     "UserPromptSubmit",
-    "UserPromptExpansion",
     "Stop",
     "StopFailure",
     "SessionEnd",
     "Notification",
-    "PermissionDenied",
     "PermissionRequest",
     "PreToolUse",
-    "PostToolBatch",
     "PostToolUse",
     "PostToolUseFailure",
-    "PreCompact",
-    "PostCompact",
     "SubagentStart",
     "SubagentStop",
-    "TaskCreated",
-    "TaskCompleted",
-    "TeammateIdle",
 ];
 
+/// PreCompress is left out: nothing reads it (see [`CLAUDE_EVENTS`]).
 const GEMINI_EVENTS: &[&str] = &[
     "SessionStart",
     "BeforeAgent",
@@ -175,7 +226,6 @@ const GEMINI_EVENTS: &[&str] = &[
     "BeforeTool",
     "AfterTool",
     "Notification",
-    "PreCompress",
     "SessionEnd",
 ];
 
@@ -236,8 +286,7 @@ const GROK_EVENTS: &[&str] = &[
     "SessionEnd",
 ];
 
-const KIRO_EVENTS: &[&str] =
-    &["agentSpawn", "userPromptSubmit", "stop", "preToolUse", "postToolUse"];
+const KIRO_EVENTS: &[&str] = &["SessionStart", "UserPromptSubmit", "Stop", "SessionEnd"];
 const ANTIGRAVITY_EVENTS: &[&str] =
     &["SessionStart", "PreInvocation", "Stop", "turn-completion", "Notification", "SessionEnd"];
 const ROVODEV_EVENTS: &[&str] = &["on_complete", "on_error", "on_tool_permission"];
@@ -285,6 +334,7 @@ enum Format {
     RovoYaml,
     KimiToml,
     AntigravityJson,
+    KiroGlobalJson { timeout: u64 },
 }
 
 #[derive(Clone, Copy)]
@@ -296,6 +346,18 @@ struct Provider {
     override_relative_path: &'static str,
     format: Format,
     events: &'static [&'static str],
+}
+
+macro_rules! journal_plugin {
+    ($file:literal) => {
+        Format::Plugin {
+            template: concat!(
+                include_str!("../assets/agent-hooks/plugin-stream.js"),
+                "\n",
+                include_str!(concat!("../assets/agent-hooks/", $file))
+            ),
+        }
+    };
 }
 
 const PROVIDERS: &[Provider] = &[
@@ -375,7 +437,7 @@ const PROVIDERS: &[Provider] = &[
         default_path: ".omp/agent/config.json",
         override_env: None,
         override_relative_path: "config.json",
-        format: Format::Plugin { template: include_str!("../assets/agent-hooks/omp.ts") },
+        format: journal_plugin!("omp.ts"),
         events: &[],
     },
     Provider {
@@ -384,16 +446,16 @@ const PROVIDERS: &[Provider] = &[
         default_path: ".campfire/agent/config.json",
         override_env: None,
         override_relative_path: "config.json",
-        format: Format::Plugin { template: include_str!("../assets/agent-hooks/campfire.ts") },
+        format: journal_plugin!("campfire.ts"),
         events: &[],
     },
     Provider {
         id: "kiro",
         binary: "kiro-cli",
-        default_path: ".kiro/agents/cmux.json",
+        default_path: ".kiro/hooks/cmux.json",
         override_env: Some("KIRO_HOME"),
-        override_relative_path: "agents/cmux.json",
-        format: Format::Flat { timeout: COMMAND_HOOK_TIMEOUT_SECONDS },
+        override_relative_path: "hooks/cmux.json",
+        format: Format::KiroGlobalJson { timeout: COMMAND_HOOK_TIMEOUT_SECONDS },
         events: KIRO_EVENTS,
     },
     Provider {
@@ -465,7 +527,7 @@ const PROVIDERS: &[Provider] = &[
         default_path: ".config/opencode/plugins/cmux-tui-journal.js",
         override_env: Some("OPENCODE_CONFIG_DIR"),
         override_relative_path: "plugins/cmux-tui-journal.js",
-        format: Format::Plugin { template: include_str!("../assets/agent-hooks/opencode.js") },
+        format: journal_plugin!("opencode.js"),
         events: &[],
     },
     Provider {
@@ -474,7 +536,7 @@ const PROVIDERS: &[Provider] = &[
         default_path: ".config/amp/plugins/cmux-tui-journal.ts",
         override_env: None,
         override_relative_path: "plugins/cmux-tui-journal.ts",
-        format: Format::Plugin { template: include_str!("../assets/agent-hooks/amp.ts") },
+        format: journal_plugin!("amp.ts"),
         events: &[],
     },
     Provider {
@@ -483,7 +545,7 @@ const PROVIDERS: &[Provider] = &[
         default_path: ".pi/agent/extensions/cmux-tui-journal.ts",
         override_env: Some("PI_CODING_AGENT_DIR"),
         override_relative_path: "extensions/cmux-tui-journal.ts",
-        format: Format::Plugin { template: include_str!("../assets/agent-hooks/pi.ts") },
+        format: journal_plugin!("pi.ts"),
         events: &[],
     },
 ];
@@ -521,6 +583,21 @@ impl Context {
             path: std::env::var_os("PATH"),
             environment,
         })
+    }
+
+    /// This context with only the helper that ships beside this binary (or
+    /// the launcher of this binary), never one found on PATH: a repair cmux
+    /// starts on its own must not install a stale `cargo install` of the
+    /// helper over the installed one.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    fn with_bundled_helper_only(mut self) -> Self {
+        self.helper_source = self
+            .helper_launcher
+            .as_deref()
+            .and_then(Path::parent)
+            .map(|parent| parent.join("cmux-tui-hook"))
+            .filter(|path| is_executable_file(path));
+        self
     }
 
     fn installed_helper(&self) -> PathBuf {
@@ -1456,7 +1533,7 @@ fn install_provider(
             lines.push("  events:");
             let mut owned = lines.iter().map(|line| (*line).to_string()).collect::<Vec<_>>();
             for event in provider.events {
-                let command = helper_command(provider.id, event);
+                let command = hook_command(provider.id, event);
                 owned.push(format!("    - name: {event}"));
                 owned.push("      commands:".into());
                 owned.push(format!("        - command: {command:?}"));
@@ -1488,7 +1565,7 @@ fn install_provider(
                 lines.push(format!("event = \"{event}\""));
                 lines.push(format!(
                     "command = \"{}\"",
-                    helper_command(provider.id, event).replace('\\', "\\\\").replace('"', "\\\"")
+                    hook_command(provider.id, event).replace('\\', "\\\\").replace('"', "\\\"")
                 ));
                 lines.push("timeout = 5".into());
                 lines.push(String::new());
@@ -1507,7 +1584,7 @@ fn install_provider(
             let existing = root.clone();
             let mut group = Map::new();
             for event in provider.events {
-                let command = helper_command(provider.id, event);
+                let command = hook_command(provider.id, event);
                 let hook = json!({"type": "command", "command": command, "timeout": 10});
                 let entry = if *event == "PreToolUse" || *event == "PostToolUse" {
                     json!({"matcher": "*", "hooks": [hook]})
@@ -1528,6 +1605,10 @@ fn install_provider(
                 )?;
             }
             Ok(("installed", changed))
+        }
+        Format::KiroGlobalJson { timeout } => {
+            ensure_replaceable_target(path)?;
+            kiro_global::install(path, timeout)
         }
     }
 }
@@ -1646,6 +1727,10 @@ fn uninstall_provider(
             }
             Ok(("absent", changed))
         }
+        Format::KiroGlobalJson { timeout } => {
+            ensure_replaceable_target(path)?;
+            kiro_global::uninstall(path, timeout)
+        }
     }
 }
 
@@ -1672,19 +1757,18 @@ fn provider_status(
                 state
             }
         }
-        Format::Plugin { .. } => match fs::read(path) {
-            Ok(content) if is_current_plugin(&content) => "installed",
+        Format::Plugin { template } => match fs::read(path) {
+            Ok(content) if content == template.as_bytes() => "installed",
             Ok(content) if is_owned_plugin(&content) => "partial",
             _ => "absent",
         },
-        Format::HermesPlugin { .. } => {
+        Format::HermesPlugin { module: expected_module, manifest: expected_manifest } => {
             let module = fs::read(path.join("__init__.py"));
             let manifest = fs::read(path.join("plugin.yaml"));
             match (module, manifest) {
                 (Ok(module), Ok(manifest))
-                    if [module.as_slice(), manifest.as_slice()]
-                        .into_iter()
-                        .all(is_current_plugin) =>
+                    if module == expected_module.as_bytes()
+                        && manifest == expected_manifest.as_bytes() =>
                 {
                     "installed"
                 }
@@ -1697,6 +1781,7 @@ fn provider_status(
             }
         }
         Format::RovoYaml => match fs::read_to_string(path) {
+            Ok(content) if legacy_hooks::holds_legacy_helper(provider, &content) => "partial",
             Ok(content)
                 if content.contains("# cmux hooks rovodev begin")
                     && content.contains("# cmux hooks rovodev end") =>
@@ -1707,6 +1792,7 @@ fn provider_status(
             _ => "absent",
         },
         Format::KimiToml => match fs::read_to_string(path) {
+            Ok(content) if legacy_hooks::holds_legacy_helper(provider, &content) => "partial",
             Ok(content)
                 if content
                     .contains("# cmux-kimi-hooks-7c3a9f12-4e8b-4d2a-9f15-6b8c0d1e2a3f begin")
@@ -1718,9 +1804,17 @@ fn provider_status(
             _ => "absent",
         },
         Format::AntigravityJson => match read_json_object(path) {
+            Ok(root)
+                if root.get("cmux").is_some_and(|group| {
+                    legacy_hooks::part_holds_legacy_helper(provider, &group.to_string())
+                }) =>
+            {
+                "partial"
+            }
             Ok(root) if root.contains_key("cmux") => "installed",
             _ => "absent",
         },
+        Format::KiroGlobalJson { .. } => return kiro_global::status(path),
     };
     Ok((state, false))
 }
@@ -1882,10 +1976,6 @@ fn is_owned_plugin(content: &[u8]) -> bool {
         .any(|needle| content.windows(needle.len()).any(|window| window == needle))
 }
 
-fn is_current_plugin(content: &[u8]) -> bool {
-    content.windows(PLUGIN_MARKER.len()).any(|window| window == PLUGIN_MARKER.as_bytes())
-}
-
 fn ensure_owned_plugin_directory(path: &Path) -> anyhow::Result<()> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
@@ -2000,6 +2090,28 @@ fn muse_hook_command(helper: &Path, event: &str) -> anyhow::Result<String> {
     Ok(format!("{program} muse {event} #{COMMAND_MARKER}"))
 }
 
+/// How long `provider` waits for the hook command this installer writes for
+/// `event` before it gives up on it (and Claude Code shows "A hook didn't
+/// answer in time"): the `timeout` written, in the provider's own unit, as a
+/// duration. 5 s for a provider or file shape that writes none, the shortest
+/// any of them is given. The helper answers inside it (cmux-tui-hook
+/// `answer_deadline`).
+pub fn installed_hook_wait(provider: &str, event: &str) -> Duration {
+    let Some(entry) = PROVIDERS.iter().find(|entry| entry.id == provider) else {
+        return Duration::from_secs(COMMAND_HOOK_TIMEOUT_SECONDS);
+    };
+    match entry.format {
+        Format::Nested { timeout, .. } if entry.id == "gemini" => {
+            Duration::from_millis(installed_hook_timeout(*entry, event, timeout))
+        }
+        Format::Nested { timeout, .. } | Format::Flat { timeout } => {
+            Duration::from_secs(installed_hook_timeout(*entry, event, timeout))
+        }
+        Format::AntigravityJson => Duration::from_secs(10),
+        _ => Duration::from_secs(COMMAND_HOOK_TIMEOUT_SECONDS),
+    }
+}
+
 /// Pre-tool gates allow time for repo sync. Codex SessionEnd stays below its 3s cap.
 fn installed_hook_timeout(provider: Provider, event: &str, timeout: u64) -> u64 {
     if provider.id == "codex" {
@@ -2046,12 +2158,13 @@ pub fn claude_session_hook_settings(
     let binary = shell_quote(binary.to_str().context("the cmux-tui path is not UTF-8")?);
     let hooks = root.get_mut("hooks").and_then(Value::as_object_mut).context("hooks missing")?;
     for (event, groups) in hooks.iter_mut() {
-        let command = emit_hook_command(&binary, provider.id, event);
         for group in groups.as_array_mut().into_iter().flatten() {
             let handlers = group.get_mut("hooks").and_then(Value::as_array_mut);
             for handler in handlers.into_iter().flatten() {
                 if let Some(handler) = handler.as_object_mut() {
-                    handler.insert("command".into(), Value::String(command.clone()));
+                    let timeout = handler.get("timeout").and_then(Value::as_u64).unwrap_or(timeout);
+                    let command = emit_hook_command(&binary, provider.id, event, timeout);
+                    handler.insert("command".into(), Value::String(command));
                     // The pre-tool helper is synchronous; journal-only events are asynchronous.
                     handler.insert("async".into(), Value::Bool(!sync_barrier_event(event)));
                 }
@@ -2117,18 +2230,30 @@ fn sync_barrier_event(event: &str) -> bool {
 
 #[cfg(unix)]
 /// The fallback for `claude_session_hook_settings`. Pre-tool decisions are
-/// preserved; journal receipts from other events are discarded.
-fn emit_hook_command(quoted_binary: &str, provider: &str, event: &str) -> String {
+/// preserved; journal receipts from other events are discarded. The emit
+/// ends itself at [`emit_deadline_ms`] of the hook's installed `timeout`
+/// (seconds), so a stalled daemon never runs the hook past it.
+fn emit_hook_command(quoted_binary: &str, provider: &str, event: &str, timeout: u64) -> String {
     if sync_barrier_event(event) {
         return format!(
             "{quoted_binary} {HOOK_MODE_ARG} {provider} {event}||exit 2;#{COMMAND_MARKER}"
         );
     }
     format!(
-        "{quoted_binary} agent hook emit --source {} --event {} >/dev/null 2>&1||:;echo {{}};#{COMMAND_MARKER}",
+        "{quoted_binary} agent hook emit --source {} --event {} --deadline-ms {} >/dev/null 2>&1||:;echo {{}};#{COMMAND_MARKER}",
         shell_quote(provider),
         shell_quote(event),
+        emit_deadline_ms(timeout),
     )
+}
+
+/// When a hook installed with `timeout_seconds` answers: the timeout minus a
+/// tenth, the margin held between 1.5 s and 5 s (5 s gives 3.5 s, 3 s gives
+/// 1.5 s, 90 s gives 85 s), the rule the hook helper and leo-workspace#10655 use.
+pub fn emit_deadline_ms(timeout_seconds: u64) -> u64 {
+    let timeout = timeout_seconds.saturating_mul(1000);
+    let margin = (timeout / 10).clamp(1500, 5000);
+    timeout.saturating_sub(margin).max(500)
 }
 
 /// Codex's shared app-server may run hooks without the launching terminal's
@@ -2224,19 +2349,94 @@ fn codex_session_hook_settings_with_context(
     }
     for event in CODEX_EVENTS {
         let command = codex_contextual_hook_command(event, socket, terminal, launcher);
-        let timeout = codex_hook_timeout(event);
-        let label = codex_event_state_label(event)?;
-        let hash = codex_trust_hash(label, &command, timeout);
-        settings.push(format!(
-            "hooks.{event}=[{{hooks=[{{type=\"command\",command={},timeout={timeout}}}]}}]",
-            toml_edit::Value::from(command),
-        ));
+        let flag = codex_session_flag_hook(event, &command, codex_hook_timeout(event))?;
+        settings.push(flag.setting);
         let mut entry = toml_edit::InlineTable::new();
-        entry.insert("trusted_hash", hash.into());
-        state.insert(format!("/<session-flags>/config.toml:{label}:0:0"), entry.into());
+        entry.insert("trusted_hash", flag.trusted_hash.into());
+        state.insert(flag.state_key, entry.into());
     }
     settings.push(format!("hooks.state={state}"));
     Ok(settings)
+}
+
+/// One command hook in a Codex launch's session-flag layer (`-c` values): the hook itself, and
+/// the trust-state key and hash Codex runs it under without a review prompt.
+pub struct CodexSessionFlagHook {
+    /// `hooks.<Event>=[{hooks=[{type="command",command=...,timeout=N}]}]`.
+    pub setting: String,
+    /// `/<session-flags>/config.toml:<event label>:0:0`.
+    pub state_key: String,
+    /// Codex's hash of the hook's normalized identity (`codex_trust.rs`).
+    pub trusted_hash: String,
+}
+
+/// [`CodexSessionFlagHook`] for `command` on `event`, the only hook of that event in the
+/// session-flag layer (group 0, handler 0).
+pub fn codex_session_flag_hook(
+    event: &str,
+    command: &str,
+    timeout: u64,
+) -> anyhow::Result<CodexSessionFlagHook> {
+    let label = codex_event_state_label(event)?;
+    Ok(CodexSessionFlagHook {
+        setting: format!(
+            "hooks.{event}=[{{hooks=[{{type=\"command\",command={},timeout={timeout}}}]}}]",
+            toml_edit::Value::from(command),
+        ),
+        state_key: format!("/<session-flags>/config.toml:{label}:0:0"),
+        trusted_hash: codex_trust_hash(label, command, timeout),
+    })
+}
+
+/// The `-c` values that run `command` as Codex's only session-flag hook for `event`, trusted:
+/// the hook and a `hooks.state` holding its trust entry alone, which Codex merges with the
+/// persisted state key by key (the user's own hooks keep their trust).
+pub fn codex_session_flag_hook_settings(
+    event: &str,
+    command: &str,
+    timeout: u64,
+) -> anyhow::Result<[String; 2]> {
+    let flag = codex_session_flag_hook(event, command, timeout)?;
+    let mut entry = toml_edit::InlineTable::new();
+    entry.insert("trusted_hash", flag.trusted_hash.into());
+    let mut state = toml_edit::InlineTable::new();
+    state.insert(&flag.state_key, entry.into());
+    Ok([flag.setting, format!("hooks.state={state}")])
+}
+
+/// The `-c` values that run several commands as Codex session-flag hooks, trusted: one
+/// `hooks.<Event>=[...]` per event, each command its own group in the order given (group `i`,
+/// handler 0), and one `hooks.state` holding every trust entry. Two hooks on one event (the
+/// repository gate and the dedupe, both PreToolUse) need this: a second `hooks.PreToolUse=`
+/// would replace the first.
+pub fn codex_session_flag_hooks_settings(
+    hooks: &[(&str, &str, u64)],
+) -> anyhow::Result<Vec<String>> {
+    let mut events: Vec<(&str, Vec<String>)> = Vec::new();
+    let mut state = toml_edit::InlineTable::new();
+    for &(event, command, timeout) in hooks {
+        let label = codex_event_state_label(event)?;
+        if !events.iter().any(|(e, _)| *e == event) {
+            events.push((event, Vec::new()));
+        }
+        let Some((_, group)) = events.iter_mut().find(|(e, _)| *e == event) else {
+            anyhow::bail!("Codex hook event {event} was not recorded");
+        };
+        let mut entry = toml_edit::InlineTable::new();
+        entry.insert("trusted_hash", codex_trust_hash(label, command, timeout).into());
+        let key = format!("/<session-flags>/config.toml:{label}:{}:0", group.len());
+        state.insert(&key, entry.into());
+        group.push(format!(
+            "{{hooks=[{{type=\"command\",command={},timeout={timeout}}}]}}",
+            toml_edit::Value::from(command),
+        ));
+    }
+    let mut out: Vec<String> = events
+        .into_iter()
+        .map(|(event, groups)| format!("hooks.{event}=[{}]", groups.join(",")))
+        .collect();
+    out.push(format!("hooks.state={state}"));
+    Ok(out)
 }
 
 /// Returns persisted trust hashes for the current cmux-owned hook identities.
