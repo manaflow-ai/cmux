@@ -268,14 +268,14 @@ def jobs_text() -> dict[str, str]:
 
 
 class Wiring(unittest.TestCase):
-    """The two jobs, their routes and the script agree with each other."""
+    """The billing jobs, overlay and routes agree with the script."""
 
     def setUp(self) -> None:
         self.jobs = jobs_text()
 
     def test_two_jobs(self) -> None:
-        # Two jobs only: every job a pull request starts costs a runner.
-        self.assertEqual(set(self.jobs), {"billing", "ios-billing"})
+        # The reusable overlay uploads the shared scripts before the two billing jobs run.
+        self.assertEqual(set(self.jobs), {"ci-infra-overlay", "billing", "ios-billing"})
 
     def test_route_outputs_match_the_script(self) -> None:
         outputs = set(re.findall(r"^      ([a-z_]+): \$\{\{ steps\.route\.outputs\.\1 \}\}",
