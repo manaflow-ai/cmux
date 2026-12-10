@@ -470,6 +470,11 @@ path = "tests/test_gate_read_errors.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_generate_stays_on_signer.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_generate_stays_on_signer.py"
+
+[[test]]
 path = "tests/test_generated_files_guard.py"
 lane = "linux-guard"
 

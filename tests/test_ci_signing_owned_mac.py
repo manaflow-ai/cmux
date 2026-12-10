@@ -43,8 +43,9 @@ A job that holds a Sparkle private key (SPARKLE_KEY) is a signing job too: the k
 serves, so on a shared mini any other job could read it from the environment. It makes no keychain, so only rule 4
 does not apply to it. A signing job whose runs-on has no ephemeral route (owned_only: no blacksmith-* or ubuntu-*
 label and no EPHEMERAL_RUNNER_VARIABLES variable, which nightlies never use) runs on an owned Mac however it reaches
-it, so rules 1 to 4 apply to it even when it reads no owned pick. The nightly-only delta jobs are explicitly outside
-this exclusive signing class: they use the shared nightly build route and do not hold a whole-Mac claim.
+it, so rules 1 to 4 apply to it even when it reads no owned pick. nightly.yml's generate-nightly-deltas held the
+nightly-next Sparkle key on an owned mini beside other jobs (glaeda's isolated class; run 41180899369 on
+cmux14-glaeda-2, 2026-10-31) with no claim gate.
 
 The claim script and the drained-mini pick are tested here too.
 """
@@ -374,30 +375,6 @@ def twin_failures(jobs: dict, name: str, owned_reads: list[str], workflow: str =
     return failures
 
 
-# Shared nightly delta jobs retain their Sparkle signing key so they can publish
-# asynchronously, but deliberately do not take the exclusive signing-Mac claim.
-SHARED_NIGHTLY_SPARKLE_JOBS: dict[tuple[str, str], str] = {
-    ("nightly.yml", "generate-nightly-deltas"):
-        "runs on shared nightly build capacity and intentionally has no whole-Mac claim",
-    ("nightly.yml", "nightly-next-deltas"):
-        "runs on shared nightly build capacity and intentionally has no whole-Mac claim",
-}
-
-
-def shared_nightly_sparkle_failures(job: dict) -> list[str]:
-    """Keep shared Sparkle delta jobs keychain- and claim-free."""
-    failures: list[str] = []
-    steps = [step for step in keychain_guard.inline_step_scripts(job).get("steps") or []
-             if isinstance(step, dict)]
-    if keychain_job(job):
-        failures.append("shared nightly delta job must not create or hold a signing keychain")
-    if any(str(step.get("id", "")) == CLAIM_GATE_ID for step in steps):
-        failures.append("shared nightly delta job must not carry the whole-Mac claim gate")
-    if any(keychain_guard.runs_the_claim_script(step, job) for step in steps):
-        failures.append("shared nightly delta job must not run the whole-Mac claim script")
-    return failures
-
-
 def check(documents: dict[str, dict]) -> tuple[list[str], int]:
     failures: list[str] = []
     owned_jobs = 0
@@ -410,9 +387,6 @@ def check(documents: dict[str, dict]) -> tuple[list[str], int]:
             label = f"{workflow} {name}"
             if (workflow, name) in KEY_HANDOFF_JOBS:
                 failures.extend(f"{label}: {why}" for why in key_handoff_failures(document, job))
-                continue
-            if (workflow, name) in SHARED_NIGHTLY_SPARKLE_JOBS:
-                failures.extend(f"{label}: {why}" for why in shared_nightly_sparkle_failures(job))
                 continue
             runs_on = runs_on_text(job)
             if runs_on is None:
@@ -645,9 +619,6 @@ def classification_failures(documents: dict[str, dict]) -> tuple[list[str], int,
                                     f"{OWNED_PICKER}'s job, so it may read the owned pick")
             trait = exclusive_trait(jobs, job)
             reads = owned_pick_reads(jobs, runs_on or "")
-            if key in SHARED_NIGHTLY_SPARKLE_JOBS:
-                failures.extend(f"{label}: {why}" for why in shared_nightly_sparkle_failures(job))
-                trait = ""
             exclusive += bool(trait)
             picked += bool(reads)
             if key in KEY_HANDOFF_JOBS:

@@ -291,7 +291,10 @@
       "class": "apple-swift-tests",
       "picker_followup": "Kept in the maintainers' notes."
     },
-    "auto-resume-nightly-notarization.yml#generate-deltas": "apple-app-build",
+    "auto-resume-nightly-notarization.yml#generate-deltas": {
+      "class": "apple-signing-release",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
     "auto-resume-nightly-notarization.yml#staple-outer": {
       "class": "apple-signing-release",
       "picker_followup": "Kept in the maintainers' notes."
@@ -577,7 +580,10 @@
       "class": "apple-signing-release"
     },
     "nightly.yml#build-nightly-deltas": "apple-app-build",
-    "nightly.yml#generate-nightly-deltas": "apple-app-build",
+    "nightly.yml#generate-nightly-deltas": {
+      "class": "apple-signing-release",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
     "nightly.yml#recover-nightly-next-notarization": "apple-signing-release",
     "nightly.yml#promote-nightly-next": {
       "class": "apple-signing-release",
@@ -868,7 +874,10 @@
     "nightly.yml#nightly-next-hedge": {
       "class": "apple-signing-release"
     },
-    "nightly.yml#nightly-next-deltas": "apple-app-build",
+    "nightly.yml#nightly-next-deltas": {
+      "class": "apple-signing-release",
+      "picker_followup": "Kept in the maintainers' notes."
+    },
     "nightly.yml#published-build": {
       "class": "portable-checks"
     },
