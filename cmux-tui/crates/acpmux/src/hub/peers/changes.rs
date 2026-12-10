@@ -261,6 +261,8 @@ impl Hub {
             else {
                 continue;
             };
+            // The hub's own copy, only for the row it keeps (`peer_row_patch.rs`).
+            let session = Arc::unwrap_or_clone(session);
             if let Some(mut change) =
                 self.session_change_build(&peer, generation, mux_id, session, kind, seq)
             {
