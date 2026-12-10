@@ -276,8 +276,7 @@ final class CloudService {
 
     func signOut() async {
         guard !isSigningOut else { return }
-        isSigningOut = true
-        defer { isSigningOut = false }
+        isSigningOut = true; defer { isSigningOut = false }
         for hook in willSignOut { hook() }
         // cloudLimits: the account observer clears it on every session end.
         if let stackUser = auth.user?.id {
