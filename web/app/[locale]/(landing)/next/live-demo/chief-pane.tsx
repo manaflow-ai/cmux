@@ -1,6 +1,6 @@
 "use client";
 
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { ArrowUp, Mic, Plus } from "./icons";
 
 export type ChiefTable = {
@@ -29,6 +29,8 @@ export type ChiefItem =
       id: string;
       kind: "outgoing";
       text: string;
+      /** A screenshot sent with the message, drawn above its bubble. */
+      attachment?: ReactNode;
       repliesLabel?: string;
       receipt?: string;
     }
@@ -264,6 +266,7 @@ export function ChiefPane({
           if (item.kind === "outgoing") {
             return (
               <div key={item.id} className="cm-chief-out-wrap">
+                {item.attachment && <div className="cm-chief-attach">{item.attachment}</div>}
                 <div className="cm-chief-bubble-out">
                   {item.text}
                   <ChiefBubbleTail outgoing />

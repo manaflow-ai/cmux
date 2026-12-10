@@ -1,4 +1,6 @@
 import { withNextEditionName } from "@/app/lib/next-edition";
+import type { ReactNode } from "react";
+import { ChiefMock } from "./chief-mock";
 import { DemoChapters, type Keycap } from "./demo-chapters";
 import { DesktopStage } from "./desktop-stage";
 import { StageWindows, type StageWindow } from "./stage-windows";
@@ -67,12 +69,15 @@ function DemoRow({
   copy,
   wallpaper,
   label,
-  windows,
+  windows = [],
+  stage,
 }: {
   copy: Omit<DemoCopy, "label">;
   wallpaper: readonly [string, string];
   label: string;
-  windows: StageWindow[];
+  /** Recordings as windows; or `stage`, the stage's own window. */
+  windows?: StageWindow[];
+  stage?: ReactNode;
 }) {
   return (
     <section className="grid gap-5 lg:grid-cols-[18rem_minmax(0,1fr)] lg:gap-10">
@@ -97,7 +102,7 @@ function DemoRow({
       </div>
       <div className="min-w-0">
         <DesktopStage wallpaper={wallpaper[0]} wallpaperPos={wallpaper[1]} label={label} windows>
-          <StageWindows windows={windows} />
+          {stage ?? <StageWindows windows={windows} />}
         </DesktopStage>
       </div>
     </section>
@@ -128,7 +133,7 @@ export function NextDemos({ copy }: { copy: NextDemosCopy }) {
         copy={chief}
         wallpaper={WALLPAPERS.chief}
         label={name(chief.label)}
-        windows={single("chief", name(chief.label))}
+        stage={<ChiefMock label={name(chief.label)} />}
       />
       <DemoRow
         copy={use}
