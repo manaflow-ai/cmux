@@ -20,6 +20,7 @@
         "scripts/ci/git_tree.py",
         "scripts/ci/affected_jobs_replay.py",
         "scripts/ci/tree_result.py",
+        "scripts/ci/apt-retry.sh",
         ".github/actions/tree-result/**",
         "tests/test_ci_tree_result.py",
         "tests/test_ci_affected_jobs.py",
