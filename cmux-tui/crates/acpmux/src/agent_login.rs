@@ -403,6 +403,26 @@ impl Cli {
         stored_sign_in(agent, &self.store(agent), &self.home(), false)
     }
 
+    /// The Google account the CLI's own sign-in is for, from what it wrote: Antigravity's token
+    /// (`id_token_email`), Gemini CLI's `google_accounts.json` (`active`). None for other agents.
+    pub(crate) fn stored_sign_in_email(&self, agent: Agent) -> Option<String> {
+        let store = self.store(agent);
+        let read = |path: PathBuf, key: &str| -> Option<String> {
+            // The token file holds secrets: its text is wiped once the email is read.
+            let text = Zeroizing::new(std::fs::read_to_string(path).ok()?);
+            let value: Value = serde_json::from_str(&text).ok()?;
+            let email = value.get(key)?.as_str()?.trim();
+            email.contains('@').then(|| email.to_owned())
+        };
+        match agent {
+            Agent::Antigravity => antigravity_token_paths(self, &store)
+                .into_iter()
+                .find_map(|path| read(path, "id_token_email")),
+            Agent::Gemini => read(store.join("google_accounts.json"), "active"),
+            _ => None,
+        }
+    }
+
     /// The command, its env shaped as the module docs say, in `cwd`; no
     /// stdio set.
     pub fn command(&self, args: &[&str], cwd: &Path) -> Command {

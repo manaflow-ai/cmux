@@ -532,7 +532,12 @@ export function connectionMethodLabel(connection: ModelConnection, plan?: string
     case "copilot-plan":
     case "kimi-plan":
     case "subscription":
-    case "native-login":
       return plan || "Subscription";
+    // A CLI's own sign-in: Antigravity and Gemini CLI name no plan, only the Google account.
+    case "native-login":
+      return (
+        plan ||
+        (connection.provider === "antigravity" || connection.provider === "gemini" ? "Google account" : "Subscription")
+      );
   }
 }

@@ -1189,7 +1189,7 @@ fn native_sign_in(agent: Agent, id: &str, label: &str, cli: &Cli) -> Option<Conn
         provider: agent.name().into(),
         families: vec![agent.name().into()],
         label: label.into(),
-        email: None,
+        email: cli.stored_sign_in_email(agent),
         plan: None,
         signed_in: true,
         sign_in_reason: None,

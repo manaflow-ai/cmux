@@ -126,7 +126,7 @@ test("Antigravity native-login row renders its options menu without duplicate De
     "Google Work",
   );
   expect(agyStack.querySelector('[data-connection="antigravity-login"] .models-stack-role')?.textContent).toBe(
-    "Subscription",
+    "Google account",
   );
 });
 

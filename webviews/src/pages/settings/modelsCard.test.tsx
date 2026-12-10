@@ -500,7 +500,10 @@ test("detected Gemini, Grok Build and Cursor sign-ins render in provider stacks"
   });
   for (const { id, label } of detected) {
     expect(row(rendered, id).textContent).toContain(label);
-    expect(row(rendered, id).querySelector(".models-stack-role")?.textContent).toBe("Subscription");
+    // A Google CLI sign-in names its account; the others keep Subscription.
+    expect(row(rendered, id).querySelector(".models-stack-role")?.textContent).toBe(
+      id.startsWith("gemini") ? "Google account" : "Subscription",
+    );
   }
   expect(connectionIds(rendered)).toEqual([
     "codex-login",
