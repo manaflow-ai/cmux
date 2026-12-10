@@ -181,7 +181,7 @@ class BaseRerunBoundTest(unittest.TestCase):
         for text in (base_script, head_script):
             (d / "check.sh").write_text(text)
             git(d, "add", "-A")
-            git(d, "commit", "-q", "-m", "c")
+            git(d, "commit", "-q", "--allow-empty", "-m", "c")
         return d
 
     def run_wrapper(self, d: Path, left_s: int):
@@ -225,13 +225,14 @@ class BaseRerunBoundTest(unittest.TestCase):
         sys.path.insert(0, str(ROOT / "scripts" / "ci"))
         import ci_steps  # noqa: PLC0415
         d = self.repo("#!/usr/bin/env bash\nsleep 30\nexit 1\n", self.HEAD)
-        step = ci_steps.Step(name="chk", job="linux", timeout=15,
-                             run=f"cd {shlex.quote(str(d))} && NEW_RED_ONLY_MARGIN_S=0 bash {shlex.quote(str(WRAPPER))} "
+        # The margin leaves the wrapper time to say "no verdict" before the step's own kill at 30 s.
+        step = ci_steps.Step(name="chk", job="linux", timeout=30,
+                             run=f"cd {shlex.quote(str(d))} && NEW_RED_ONLY_MARGIN_S=12 bash {shlex.quote(str(WRAPPER))} "
                                  "chk -- bash check.sh")
         result = ci_steps.run_step(step, {**ENV})
         self.assertTrue(result.skipped, result.output)
         self.assertTrue(result.ok)
-        self.assertLess(result.seconds, 15, "the base re-run ended inside the step's time")
+        self.assertLess(result.seconds, 30, "the base re-run ended inside the step's time")
         # 75 without the marker line is a red, not a skipped step.
         plain = ci_steps.run_step(ci_steps.Step(name="x", job="linux", run="exit 75", timeout=10), {**ENV})
         self.assertFalse(plain.ok)

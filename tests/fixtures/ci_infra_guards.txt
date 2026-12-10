@@ -185,6 +185,7 @@ tests/test_ci_nightly_labels_reserved.py
 tests/test_ci_nightly_network_fetch_retry.py
 tests/test_ci_nightly_no_hosted_mac.py
 tests/test_ci_nightly_off_blacksmith.py
+tests/test_ci_nightly_tree_match_says_why.py
 tests/test_ci_nightly_tree_wait_follows_owner.py
 tests/test_ci_nightly_warm_checkout_mirror.sh
 tests/test_ci_no_bare_shallow_fetch.py
