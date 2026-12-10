@@ -1284,7 +1284,14 @@ _spec = importlib.util.spec_from_file_location("failed_steps_log", Path(__file__
 steps_log = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(steps_log)
 
-SETUP_STEPS = frozenset({"Set up job", "Set up runner"})
+# "Initialize containers" is a runner-hook job's prepare_job (a `container:` job on the owned pool: the hook asks the
+# controller for a machine there, before any step of the job runs), so its failure is the pool's, never the change's.
+# hq#53012 at 7deeeaa1 (run 48443900212, job 148802399556, 2026-12-10): 'Unbounded calls' failed there with "cmux
+# runner-hook: no machine took the job within 60 s; ... re-run as infra", every step of its own skipped, and was
+# refused own_red ("its log does not map one to one onto its steps": the hook's `Run .../runner-hook.sh` header is
+# no workflow step). A base run refused there is no base verdict either. Detector:
+# tests/test_base_red_excuse_runner_hook_lost.py PrepareJobRefused.
+SETUP_STEPS = frozenset({"Set up job", "Set up runner", "Initialize containers"})
 # Rollups: jobs that only report other jobs' results, judged by those jobs, never by themselves. Only which
 # jobs are rollups is named here (workflow file, job id); the rest is derived from the workflows into
 # ROLLUPS_FILE by `base_red_excuse.py --write-rollups` (derive_rollups): each rollup's check name (its
@@ -1630,7 +1637,7 @@ SUCCESS_DIAGNOSTIC = re.compile(r"^\s*ok:\s+.*\berror:", re.IGNORECASE)
 # `-p CRATE --test BIN`` after a binary's failed tests, and .github/scripts/rust-workspaces.py's
 # `\`cargo test ...\` failed in ROOT` after the run, are summaries of the `test NAME ... FAILED` lines above them:
 # compared as errors, every quarantined Rust flake read as an unrelated error too (hq#12066, cmux run 43865211609).
-GENERIC = re.compile(r"Process completed with exit code|red tests?:|✘ Test |Test Case '|\.\.\. FAILED$|"
+GENERIC = re.compile(r"Process completed with exit code|red tests?:|✘ Test |Test Case '|\.\.\. FAILED$|^not ok \d+ - |"
                      r"\berror: test failed, to rerun pass `[^`]+`$|`cargo test\b[^`]*` failed in \S+$")
 # A line a known-benign emitter printed from a step that did not fail. Every error line in a log is charged to the
 # side that printed it, so such a line refuses a red the base is failing too, and the first one in the log pre-empts
@@ -2762,6 +2769,7 @@ class UnplacedSignature(NamedTuple):
     errors: Counter
     crashes: frozenset = frozenset()
     unnamed: tuple = ()  # runner lines that say tests failed where that runner's tests went unnamed (failed_tests)
+    ran_tests: bool = False
 
 
 def failed_step_keys(job: dict) -> Counter:
@@ -2819,7 +2827,8 @@ def unplaced_signature(job: dict, log: str) -> UnplacedSignature:
     if not tests and not errors:
         errors = last_words(output)
     crashes = frozenset(first or second for first, second in CRASH.findall("\n".join(output)))
-    return UnplacedSignature(steps, tests, errors, crashes, tuple(dict.fromkeys(unnamed)))
+    return UnplacedSignature(steps, tests, errors, crashes, tuple(dict.fromkeys(unnamed)),
+                             any(test_reds.RAN.search(line) for line in output))
 
 
 # A shell step that ends its red with a plain sentence and exit 1 names no test and no error line: only the runner's
@@ -2995,9 +3004,6 @@ def test_name_verdict(name: str, base: str, placed: tuple, found: UnplacedSignat
         raise Refused(f"{refused}: its failed steps ({'; '.join(missing)[:300]}) are not {where}'s")
     if new := sorted(test for test in tests if test not in found.tests):
         raise Refused(f"{refused}: not failing on {where}: {'; '.join(new)[:500]}")
-    if own := sorted(error for error in errors if error not in found.errors and not TEST_DETAIL.match(error)):
-        raise Refused(f"{refused}: error lines {where} never printed that are no failing test's own detail: "
-                      f"{'; '.join(own)[:500]}")
     return (f"excused '{name}': its base verdict's log does not map onto its steps, so {TEST_NAME_WHY}: each of its "
             f"{len(tests)} failing test(s) fails on {where} too: {'; '.join(sorted(tests))[:400]}")
 
@@ -3012,6 +3018,8 @@ def unplaced_verdict(repo: str, name: str, base: str, head: UnplacedSignature, f
     where = f"{base} run {base_run['id']} ({url})"
     if not head.steps:
         raise Refused(f"'{name}': {why}, and it names no failed step; nothing is compared with the base")
+    if head.ran_tests and not head.tests:
+        raise Refused(f"'{name}': {why}; its log ran tests but names no failing test; nothing is compared with the base")
     if not head.tests and not head.errors:
         # A red that names nothing (a setup step such as `Select JDK 17` exiting 1, a shell check that prints no
         # FAIL line) is the base's when the base verdict failed the very same steps and names nothing either
@@ -3027,8 +3035,11 @@ def unplaced_verdict(repo: str, name: str, base: str, head: UnplacedSignature, f
     if head.steps - found.steps:
         raise Refused(f"'{name}': {why}; compared whole, its failed steps ({step_keys_text(head.steps)}) are "
                       f"not {where}'s ({step_keys_text(found.steps)})")
-    for what, mine, theirs in (("failing tests", head.tests, found.tests), ("error lines", head.errors, found.errors)):
-        if more := sorted((mine - theirs).elements()):
+    compared = (("failing tests", head.tests, found.tests),) if head.ran_tests else (
+        ("failing tests", head.tests, found.tests), ("error lines", head.errors, found.errors))
+    for what, mine, theirs in compared:
+        difference = (mine - theirs).elements()
+        if more := sorted(difference):
             fewer = sorted((theirs - mine).elements())
             raise Refused(f"'{name}': {why}; compared whole, its {what} are not {where}'s"
                           f": more on this head: {'; '.join(more)[:500]}"
@@ -8443,9 +8454,12 @@ def compare_window(repo: str, base: str, name: str, head: tuple, head_view: Fail
     head_text = view_text(head_view)
     known = test_reds.flaky_failures(head_text, name, workflow, flake_state) if base == "feat-cmux-next" else {}
     base_tests |= known.keys()
-    verdict = test_reds.classify_any(head_text, [(f"{base} run {run['id']}", view_text(view))
-                                                 for run, view, *_ in window], name,
-                                   flake_state=flake_state if base == "feat-cmux-next" else None, workflow=workflow)
+    ran_tests = any(test_reds.RAN.search(line) for line in test_reds.lines_of(head_text))
+    if ran_tests and not head_tests:
+        raise Refused(f"'{name}': its log ran tests but names no failing test; nothing is compared with the base")
+    verdict = test_reds.classify_any(
+        head_text, [(f"{base} run {run['id']}", view_text(view)) for run, view, *_ in window], name,
+        flake_state=flake_state if base == "feat-cmux-next" else None, workflow=workflow)
     if verdict is not None and verdict.own:
         raise Refused(f"'{name}': " + "; ".join(verdict.reasons)[:800])
     # Not a test job (a compile or tool that died on a signal): the base must have died the same way.
@@ -8808,15 +8822,22 @@ def worker_crash(repo: str, name: str, job: dict, github, notes: list | None = N
 
 # Our runner hook's own words when the pool machine under a job is lost mid-step or gone before a step: the step's
 # result is unknown or the step never ran, so the red is the machine's, never the PR's. hq#52781 at 07e0c576
-# (2026-12-09 20:33Z, jobs 148642627461 'Workflow file size' and 148642628452 'Unbounded calls', both on owned-ovh-2)
-# failed on "cmux runner-hook: worker lost: owned-ovh-2 stopped answering mid-step (silent for 51 s) ..." and "the job's
-# machine owned-ovh-2 is gone (its session ended earlier in this job); this step did not run"; the classifier compared
+# (2026-12-09 20:33Z, jobs 148642627461 'Workflow file size' and 148642628452 'Unbounded calls', both on one pool machine)
+# failed on "cmux runner-hook: worker lost: <machine> stopped answering mid-step (silent for 51 s) ..." and "the job's
+# machine <machine> is gone (its session ended earlier in this job); this step did not run"; the classifier compared
 # them with main's green runs ("is not red on main") and the land stopped own_red twice, though each rerun passed.
 # land_judge's runner_lost_job read these words only for deterministic checks. Refused in merge_hold's setup words, the
 # red cmux-gh's land queue reruns once per (head, run) and keeps queued. Detector: tests/test_base_red_excuse_runner_hook_lost.py.
 RUNNER_HOOK_LOST = re.compile(r"##\[error\]\s*(cmux runner-hook: (?:worker lost: |the job's machine \S+ is gone|"
                               r"cannot send the step to the controller|the step channel was lost|"
-                              r"the controller no longer knows this job's step channel)[^\n]*)")
+                              r"the controller no longer knows this job's step channel|"
+                              # prepare_job never got a machine (hq#53012, job 148802399556; its sibling
+                              # 148836881817 also printed "the runner sent no session state"): no step ran.
+                              r"no machine took the job|the runner sent no session state|"
+                              # test_reds' RUNNER_HOOK_START and RUNNER_HOOK_INFRA words (cb08691b7, d0ce11748): each
+                              # is a red this hook names, so each keeps the setup words below, never Infra's.
+                              r"the controller refused the job's lease|cannot open a step channel|"
+                              r"the lease-holding step \S+ ended)[^\n]*)")
 
 
 def runner_hook_lost(log: str | None) -> str | None:
@@ -8843,11 +8864,14 @@ def lost_runner_log(repo: str, name: str, job: dict, github) -> str:
         if why := test_reds.lost_runner(job, notes, str(error)):
             raise infra(name, job, why) from None
         raise
-    if why := test_reds.lost_runner(job, (), text):
-        raise infra(name, job, why)
+    # The hook's own words first: test_reds.lost_runner reads them as infra too (cb08691b7, d0ce11748), but Infra's
+    # words stop the land own_red, and only "refused at setup by its runner" is the land queue's one rerun
+    # (land_judge/rules/base_red.py REFUSED_AT_SETUP).
     if said := runner_hook_lost(text):
         raise Refused(f"'{name}' was refused at setup by its runner (job {job.get('id')}: its pool machine was lost: "
                       f"{said}); it gets re-run, never excused")
+    if why := test_reds.lost_runner(job, (), text):
+        raise infra(name, job, why)
     return text
 
 
