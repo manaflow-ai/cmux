@@ -71,31 +71,23 @@ try="$fx/checkout/scripts/cmux-next/try-pr.sh"
 side="$fx/checkout/scripts/cmux-next/side-instance.sh"
 # The copy draws its own main window (debug.window_snapshot, as live-code-app.py does): a fleet Mac's step
 # has no Screen Recording grant, so screencapture fails there with "could not create image from display".
-# lsof does not show the copy's control socket, so every cmux control socket is asked system.identify, and
-# the one whose pid is the copy's recorded pid answers. copy_rpc METHOD PARAMS prints its reply as JSON,
-# and exits 2 when the reply is an error.
+# Use the named side socket and validate the copy's recorded pid. copy_rpc METHOD PARAMS prints JSON.
 copy_rpc() {
-  python3 - "$CMUX_SIDE_ROOT/pr-1/pid" "$1" "$2" <<'PY'
-import glob, json, os, sys, time
+  python3 - "$CMUX_SIDE_ROOT/pr-1/pid" "$1" "$2" "$("$side" socket pr-1)" <<'SOCKET_PY'
+import json, os, sys, time
 sys.path.insert(0, os.path.join(os.getcwd(), "scripts", "cmux-next"))
-from bench_launch import account_home, rpc_at
+from bench_launch import control_socket_for_pid, rpc_at
 pid, method, params = int(open(sys.argv[1]).read().strip()), sys.argv[2], json.loads(sys.argv[3])
-# A step has its own HOME; the copy, opened through Launch Services, keeps the account's.
-homes = dict.fromkeys([account_home(), os.path.expanduser("~")])
-seen = {}
 deadline = time.time() + 30
 while time.time() < deadline:
-    socks = sorted(set(glob.glob("/tmp/cmux-*.sock")).union(*(glob.glob(os.path.join(h, ".local/state/cmux/*.sock")) for h in homes)))
-    for sock in socks:
-        reply = rpc_at(sock, "system.identify", timeout=5)
-        seen[sock] = reply.get("pid") if isinstance(reply, dict) else None
-        if seen[sock] == pid:
-            reply = rpc_at(sock, method, params, timeout=60)
-            print(json.dumps(reply))
-            sys.exit(2 if isinstance(reply, dict) and "error" in reply else 0)
+    sock = control_socket_for_pid(pid, sys.argv[4])
+    if sock:
+        reply = rpc_at(sock, method, params, timeout=60)
+        print(json.dumps(reply))
+        sys.exit(2 if isinstance(reply, dict) and "error" in reply else 0)
     time.sleep(1)
-sys.exit(f"try-pr-live-code: no control socket answers as the copy (pid {pid}); sockets and their pids: {seen}")
-PY
+sys.exit(f"try-pr-live-code: no control socket answers as the copy (pid {pid}); named socket: {sys.argv[4]}")
+SOCKET_PY
 }
 # The copy starts with fresh settings, so it may open on something other than Home; Home is what the
 # patch paints. While the app still starts, home.show can be refused, so it is asked again for up to
