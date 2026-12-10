@@ -3557,6 +3557,22 @@ def bundled_resource(path: str) -> bool:
 HELPER_SOURCE_ROOTS = ("Native/",)
 
 
+# The app packages every app build copies into the bundle (build-web-bundles.sh runs sync-app-runtime.sh --store:
+# first-party-apps/<name> with a BUNDLED or STORE marker, samples/apps/<name>; plain copies of committed packages).
+APP_PACKAGE_ROOTS = ("first-party-apps/", "samples/apps/")
+
+
+def app_package(path: str) -> bool:
+    """Whether PATH is a file of an app package the complete app bundles (APP_PACKAGE_ROOTS). cmux#79316 changed
+    first-party-apps/widget-projects (src, dist/main.js, preview/scenes.json) beside web: live_apply planned them
+    `Swift, resources or manifests` ("other app file") with no .swift path, so the look was refused a fleet app,
+    `--record` exited 3 and cmux/ui-proof stayed pending with no way to pass. Scripts and configuration
+    (RESOURCE_NOT_DATA) stay a build, as under Resources/."""
+    name = path.rsplit("/", 1)[-1]
+    return (path.startswith(APP_PACKAGE_ROOTS) and path.count("/") >= 2 and not name.startswith(".")
+            and not name.endswith(RESOURCE_NOT_DATA))
+
+
 def helper_source(path: str) -> bool:
     """Whether PATH is source a bundled helper is built from (Native/...), which the head's complete fleet app builds
     and bundles. cmux#78616 changed only Native/OptChat/optchat-chief/inspector/index.html (the page optchat-chief
@@ -3604,7 +3620,7 @@ def can_build_swift_app(planned: dict) -> bool:
     # crate, so Cargo.lock) planned that reason beside Swift and was refused a build, so it could get no look.
     return all(paths and all(True if reason in FLEET_APP_REASONS else copy(path) if reason == "strings"
                              else (swift(path) or bundled_resource(path) or helper_source(path) or manifest(path)
-                                   or web_bundle_output(path))
+                                   or web_bundle_output(path) or app_package(path))
                              for path in paths)
                for reason, paths in build.items())
 
