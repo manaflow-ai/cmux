@@ -186,6 +186,11 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_nightly_label_nightly_only.py
 
+      # A main twin of a feat-cmux-next workflow that signs with the web OTA key also passes its ML-DSA-87 partner.
+      - name: Validate main twins pass the PQ signing key
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_main_twin_passes_pq_signing_key.py
+
       - name: Validate machine-failure detection for focused reruns
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_machine_failure.py
@@ -1661,6 +1666,10 @@ jobs:
       - name: Validate external TestFlight group assignment helper
         if: ${{ matrix.group == 'release-ios' }}
         run: python3 tests/test_ios_testflight_external_distribution.py
+
+      - name: Validate internal TestFlight group assignment 404 retry
+        if: ${{ matrix.group == 'release-ios' }}
+        run: python3 tests/test_asc_assign_internal_group_retry.py
 
       - name: Validate iOS App Store lane identity
         if: ${{ matrix.group == 'release-ios' }}
