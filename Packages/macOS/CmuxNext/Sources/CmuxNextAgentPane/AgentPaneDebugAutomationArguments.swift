@@ -3,6 +3,24 @@ import Foundation
 
 /// The native agent-pane debug request's positional arguments, passed unchanged to its web handler.
 public struct AgentPaneDebugAutomationArguments {
+    /// Native request verbs and their page handlers, kept beside the positional argument contract.
+    /// `race_start` starts a race for the current chat from catalog targets `{harness, model?, effort?}`.
+    /// `race_state` reads its record and stats, with an optional event-driven wait of up to 45 seconds.
+    public static let functions: [String: String] = [
+        "seed_rows": "seedRows", "fling": "startFling", "fling_stats": "flingStats",
+        "perf_stats": "perfStats", "tick_watch": "tickWatch", "typing_stats": "typingStats", "reset_typing": "resetTyping",
+        "open_menu": "openMenu", "acp_log": "acpLog", "acp_log_export": "acpLogExport",
+        "chat_state": "chatState", "send_prompt": "sendPrompt", "new_chat": "newChat",
+        "select_session": "selectSession", "answer_permission": "answerPermission", "open_changes": "openChanges",
+        "set_model": "setModel", "models": "models", "stream": "stream", "pick_folder": "pickFolder",
+        "compose_send": "composeSend", "run_mode": "runMode", "toast": "toast", "select_text": "selectText",
+        "race_start": "raceStart", "race_state": "raceState",
+        "load_seed": "loadSeed", "load_run": "loadRun", "layout_watch": "layoutWatch", "idle_probe": "idleProbe", "paste_probe": "pasteProbe",
+    ]
+
+    /// Actions that record the person's gesture before the native host forwards them to the page.
+    public static let userVerbs: Set<String> = ["new_chat", "send_prompt", "select_session", "answer_permission", "pick_folder", "compose_send", "run_mode", "race_start"]
+
     private let action: String
     private let params: [String: JSONValue]
 

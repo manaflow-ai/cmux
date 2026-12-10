@@ -51,32 +51,19 @@ import WebKit
 /// pausing the page while another window covers it, so a tagged build can
 /// be measured behind the user's windows.
 /// `query` (`selector`): the pane's elements as `debug.page` reads them (PageDebugQuery), acting on nothing; `resize_probe` (AgentPaneView+ResizeProbe).
-/// `race_start` (`prompt`, `candidates` and `reviewer`, each target `{harness, model?, effort?}`)
-/// starts a model race for the current chat using the live catalog. `race_state` (`raceId`
-/// optional, `waitMs` up to 45 s) reads the record and engine stats, waiting on race events.
 /// `session_info_action` (`id`) sends a page-owned native Session Info action through the same
 /// bridge as a native row click (DEBUG capture tours only).
 @MainActor
 enum DebugAgentPane {
     static let deadline = AgentPaneView.debugVerbDeadline
 
-    private static let functions: [String: String] = [
-        "seed_rows": "seedRows", "fling": "startFling", "fling_stats": "flingStats",
-        "perf_stats": "perfStats", "tick_watch": "tickWatch", "typing_stats": "typingStats", "reset_typing": "resetTyping",
-        "open_menu": "openMenu", "acp_log": "acpLog", "acp_log_export": "acpLogExport",
-        "chat_state": "chatState", "send_prompt": "sendPrompt", "new_chat": "newChat",
-        "select_session": "selectSession", "answer_permission": "answerPermission", "open_changes": "openChanges",
-        "set_model": "setModel", "models": "models", "stream": "stream", "pick_folder": "pickFolder",
-        "compose_send": "composeSend", "run_mode": "runMode", "toast": "toast", "select_text": "selectText",
-        "race_start": "raceStart", "race_state": "raceState",
-        "load_seed": "loadSeed", "load_run": "loadRun", "layout_watch": "layoutWatch", "idle_probe": "idleProbe", "paste_probe": "pasteProbe",
-    ]
+    private static let functions = AgentPaneDebugAutomationArguments.functions
 
     /// The chat verbs drive the chat as a person does, so each records a user gesture first: the
     /// relay treats a folder the verb names, a send, a pick or an answer as the user's (the trust
     /// question, not `transport.path_outside_roots`; cx-nn3e P0b). `answer_permission` records a click,
     /// as Allow once is one (cx-ocdz: an answer needs a fresh click). Measuring verbs record none.
-    static let userVerbs: Set<String> = ["new_chat", "send_prompt", "select_session", "answer_permission", "pick_folder", "compose_send", "run_mode", "race_start"]
+    static let userVerbs = AgentPaneDebugAutomationArguments.userVerbs
 
     static func actAsUser(_ action: String, gestures: AgentPaneUserGestures) {
         if userVerbs.contains(action) { gestures.record(click: action == "answer_permission") }
