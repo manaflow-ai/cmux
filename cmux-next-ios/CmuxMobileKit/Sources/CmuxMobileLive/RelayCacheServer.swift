@@ -6,8 +6,8 @@ import OSLog
 
 private let log = Logger(subsystem: "dev.cmux.mobile", category: "relay-cache-server")
 
-/// Where the phone reads its sealed session cache (RFD 0142 R2): the cmux service, or one of
-/// our own hosts running the same cache nearer the person (cmux-platform `src/session-cache`).
+/// Where the phone reads its sealed session cache (RFD 0142 R2): the cmux service or a
+/// configured cache server that can answer faster.
 /// Leo, 2026-11-30: "like the server can serve the cache instead of relying on the mac/phone
 /// to do that".
 ///
@@ -19,7 +19,7 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "relay-cache-se
 actor RelayCacheServer {
     static let shared = RelayCacheServer()
 
-    /// The override origin, e.g. `https://session-cache-15-204-46-6.sslip.io`. Empty: off.
+    /// The override origin, such as `https://cache.example.com`. An empty value disables it.
     nonisolated static let overrideKey = "cmuxMobile.settings.relayCacheServer"
     /// How long one measurement stands.
     static let remeasureAfter: Duration = .seconds(600)
