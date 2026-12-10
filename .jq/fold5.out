@@ -1,0 +1,8 @@
+cmux-ci: COMMAND was one shell string, so it runs as `bash -c 'cd webviews && bun test test/chat-flow-shift-budget-browser.test.ts'`
+cmux-ci test: the fleet route does not need an open PR, so the PR was not read; origin's lane/jq-flow-shift-rest is at 1b79d82a16ff7b004e0214578a55d290ff18adb9 (a branch-tip read, no API quota); running on the fleet's Linux pool, no Actions dispatch
+cmux-ci test (fleet): the controller did not say whether this ran before
+cmux-ci test (fleet): request key lane-test-manaflow-ai-cmux-1b79d82a16ff-8f13bfd3 (saved in /Users/cmux/.cache/cmux-ci-fleet/request-keys/lane-test-manaflow-ai-cmux-tdb568866e8f-8647f6badc9cf14c.key before the submit); if this run loses the controller's answer, cmux-ci status --request-key lane-test-manaflow-ai-cmux-1b79d82a16ff-8f13bfd3 reads the job and a rerun reuses the key
+cmux-ci test (fleet): base 5d8f80ceffd8 as 730 tree part(s) (731 MiB; 0 put --public, 730 already put)
+cmux-ci test (fleet): source 1b79d82a16ff7b004e0214578a55d290ff18adb9 (9 MiB in 1 part(s) past 730 shared base part(s)) uploaded; submitting to the Linux pool
+cmux-ci test (fleet): client source prep 20.8 s (the commit's objects past base 730 part(s)), upload 4.6 s; the worker's phases (input_restore): cmux-ci status JOB
+cmux-ci test (fleet): job 24cb3c37c82ef1018832aa5c (route fleet-linux-pool); log: cmux-ci log 24cb3c37c82ef1018832aa5c
