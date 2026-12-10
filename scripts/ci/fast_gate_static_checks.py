@@ -22,8 +22,12 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
+import json
 import os
+import platform
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -32,10 +36,11 @@ from pathlib import Path
 
 PKG = "Packages/macOS/CmuxNext/"
 S = "scripts/cmux-next/"
+Guard = tuple[str, list[str], tuple[str, ...]]
 
 # (the checks job's step name, argv with {root} for the tree, the path prefixes that are its inputs). The step names
 # are cmux-next.yml's, so a red here names the same check a base tier run would.
-GUARDS: list[tuple[str, list[str], tuple[str, ...]]] = [
+GUARDS: list[Guard] = [
     ("Default cursor (no pointing hand in app UI)",
      ["python3", "-I", S + "check-default-cursor.py", "{root}"], (PKG, "webviews/", S + "check-default-cursor.py")),
     ("Main-thread concurrency",
@@ -106,9 +111,76 @@ GUARDS: list[tuple[str, list[str], tuple[str, ...]]] = [
      ("schemas/settings/", "persisted-formats/", "cmux-tui/persisted-formats/", "cmux-tui/crates/",
       "Packages/", "cmux-next-ios/", "webviews/src/", "scripts/ci/persisted_formats.py",
       "scripts/ci/fast_gate_static_checks.py")),
+    # 2026-12-09: cmux#78738 fixed a red short-timeout ratchet on feat-cmux-next. Its one run was a step of `pr pipeline
+    # / linux`, which the router starts for some changes only, and that step was red on the base, so each pull request
+    # that added a hit in webviews/src/agent-session/, acpmux or the CmuxNext app merged with its new red excused.
+    # Here it runs on every change to a file it scans, and only finding lines the base does not print fail. The name
+    # is ci-guards.yml's step; the script and allowlist are each tree's own, as for every guard here.
+    ("Validate short timeout ratchet",
+     ["python3", "-I", "scripts/ci/check_short_timeouts.py", "--root", "{root}",
+      "--allowlist", "{root}/tests/short-timeout-allowlist.json"],
+     ("Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/", "Packages/macOS/CmuxNext/Sources/CmuxNextApp/",
+      "Packages/macOS/CmuxNext/Sources/CmuxNextApps/", "cmux-tui/crates/acpmux/src/",
+      "cmux-tui/crates/cmux-tui/src/cli/", "webviews/src/agent-session/", "scripts/ci/check_short_timeouts",
+      "tests/short-timeout-allowlist.json", "tests/test_short_timeout_guard.py",
+      "scripts/ci/fast_gate_static_checks.py")),
 ]
 
+# The CI copy guard (ci/steps.d/ci-copy-of-cmux-infra.toml: a new file under scripts/ci/ or a hand edit of a file
+# .github/ci-infra.manifest lists is refused). Its step is a land_gate step of pr-pipeline.yml's linux job, and that
+# job runs only on the full tier, so a head that never reached it merged unjudged: cmux#77612 added
+# scripts/ci/overflow_memory_floor.py with no pr pipeline run on its cheap-tier run (the pipeline it got later turned
+# red at the second the lander merged it), and cmux#77627 hand-edited scripts/ci/one_linux_label.py. Here it runs on
+# every pull request whose change touches the step's own inputs, read from the step file so the two cannot drift.
+COPY_STEP_FILE = "ci/steps.d/ci-copy-of-cmux-infra.toml"
+COPY_STEP = "ci-copy-of-cmux-infra"
+COPY_GUARD = "scripts/ci and the CI guard tests are cmux-infra's copy"
+# The step's inputs as path prefixes, for a tree without the step file (cmux-infra's own checkout).
+COPY_INPUTS_FALLBACK = ("scripts/ci/", "tests/test_", ".github/ci-infra.manifest", ".github/ci-infra.pin")
+
+
+def glob_prefix(pattern: str) -> str:
+    """A step input glob as the path prefix every path it matches starts with ("scripts/ci/**" -> "scripts/ci/"):
+    the prefix matches a superset, so the guard runs on at least every change the step would."""
+    return re.split(r"[*?\[]", pattern, maxsplit=1)[0]
+
+
+def copy_step_inputs(root: Path) -> tuple[str, ...]:
+    try:
+        import tomllib
+        step = tomllib.loads((root / COPY_STEP_FILE).read_text(encoding="utf-8"))["step"][COPY_STEP]
+        return tuple(glob_prefix(str(p)) for p in step["inputs"]) or COPY_INPUTS_FALLBACK
+    except (ImportError, OSError, ValueError, KeyError, TypeError):
+        return COPY_INPUTS_FALLBACK
+
+
+# The step's base is the merge's first parent; here that is HEAD^1 in both trees (the base export's HEAD^1 is the
+# base's parent, see give_history), so each tree is judged on its own change: the merge's red names the pull request's
+# files, which the base's output does not (added_findings).
+GUARDS.append((COPY_GUARD,
+               ["env", "CMUX_CI_COPY_BASE=HEAD^1", "python3", "-I", "tests/test_scripts_ci_moved_to_cmux_infra.py"],
+               copy_step_inputs(Path(__file__).resolve().parents[2])))
+
 TIMEOUT_S = 600
+
+# These guards read files in the two trees and do not query Git history. The
+# routing prefixes in GUARDS are not their full read set.
+CONCURRENCY_GUARDS = {
+    "Main-thread concurrency": ("check-concurrency: ok", r"check-concurrency: \d+ violation\(s\)\."),
+    "Main-thread concurrency (main-actor work)": (
+        "check-main-actor-work: ok", r"check-main-actor-work: \d+ violation\(s\):",
+    ),
+}
+CONCURRENCY_INPUTS = (
+    "Packages/macOS/CmuxNext", "Packages/Shared", "scripts/cmux-next",
+    "scripts/ci/api_call_log",
+    "scripts/ci/fast_gate_static_checks.py", "scripts/ci/tree_result.py",
+    "scripts/ci/cache_restore_receipt.py", ".github/workflows/cmux-next-fast-gates.yml",
+    ".github/actions/tree-result", ".github/actions/cache-restore", ".github/actions/cache-save",
+    ".gitattributes", ".github/.gitattributes", ".github/actions/.gitattributes",
+    ".github/workflows/.gitattributes", "Packages/.gitattributes", "Packages/macOS/.gitattributes",
+    "scripts/.gitattributes", "scripts/ci/.gitattributes",
+)
 
 
 def git(repo: Path, *args: str) -> str:
@@ -124,8 +196,106 @@ def matches(path: str, pattern: str) -> bool:
     return path.endswith(pattern[1:]) if pattern.startswith("*") else path.startswith(pattern)
 
 
-def selected(changed: list[str]) -> list[tuple[str, list[str], tuple[str, ...]]]:
+def selected(changed: list[str]) -> list[Guard]:
     return [g for g in GUARDS if any(matches(p, pre) for p in changed for pre in g[2])]
+
+
+def concurrency_key(repo: Path, base: str, head: str, guards: list[Guard]) -> str:
+    commands = [(name, argv) for name, argv, _ in guards if name in CONCURRENCY_GUARDS]
+    overrides = ("ENV", "CDPATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "PYTHONHOME", "PYTHONUSERBASE",
+                 "CHECK_CONCURRENCY_ONLY", "CHECK_CONCURRENCY_CALLER_PENDING")
+    if not commands or any(os.environ.get(name) for name in overrides):
+        return ""
+    bootstrap = concurrency_bootstrap(repo)
+    image = runner_image()
+    if not image or bootstrap is None:
+        return ""
+    if git(repo, "rev-parse", "HEAD") != git(repo, "rev-parse", head):
+        return ""
+    if git(repo, "status", "--porcelain", "--untracked-files=all", "--ignored=matching",
+           "--", *CONCURRENCY_INPUTS):
+        return ""
+    index = git(repo, "ls-files", "-v", "-z", "--", *CONCURRENCY_INPUTS)
+    if any(not row.startswith("H ") for row in index.split("\0") if row):
+        return ""
+    attributes = [git(repo, "rev-parse", "--git-path", "info/attributes").strip()]
+    for var in ("GIT_ATTR_GLOBAL", "GIT_ATTR_SYSTEM"):
+        attributes.extend(git(repo, "var", var).splitlines())
+    if any((repo / path).exists() for path in attributes):
+        return ""
+    trees = []
+    for rev in (base, head):
+        entries = git(repo, "ls-tree", "-r", "-z", rev, "--", *CONCURRENCY_INPUTS)
+        if any(not row.startswith(("100644 blob ", "100755 blob ")) for row in entries.split("\0") if row):
+            return ""  # A symlink or gitlink could read objects outside the declared inputs.
+        # Export substitution can make archived bytes depend on the commit SHA
+        # even with identical blobs. Checkout filters can read outside the tree.
+        check = subprocess.run(
+            ["git", "-C", str(repo), "grep", "-q", "-e", "export-subst",
+             "-e", "working-tree-encoding", "-e", "filter=", rev, "--",
+             ".gitattributes", ":(glob)**/.gitattributes"],
+            timeout=10,
+        )
+        if check.returncode != 1:  # Only Git's definite no-match is reusable.
+            return ""
+        trees.append(entries)
+    runtime = [
+        subprocess.check_output([exe, "--version"], cwd=repo, text=True, timeout=5)
+        for exe in ("python3", "bash", "git", "tar")
+    ]
+    payload = (image, platform.machine(), runtime, bootstrap, commands, trees)
+    return hashlib.sha256(json.dumps(payload).encode()).hexdigest()
+
+
+def concurrency_bootstrap(repo: Path) -> str | None:
+    bash_env = os.environ.get("BASH_ENV")
+    python_path = os.environ.get("PYTHONPATH")
+    if not bash_env and not python_path:
+        return "default"
+    runner_temp = os.environ.get("RUNNER_TEMP")
+    if not runner_temp:
+        return None
+    # Actions loads this tracked bootstrap in each bash step and copies it to
+    # a runner-local directory. Check the copies, and key on the Git inputs
+    # rather than paths that differ between runners.
+    bootstrap = Path(runner_temp) / "api-call-log"
+    if (bash_env, python_path, os.environ.get("API_CALL_LOG_DIR")) != (
+        str(bootstrap / "env.sh"), str(bootstrap / "py"), str(bootstrap),
+    ):
+        return None
+    source = repo / "scripts/ci/api_call_log"
+    try:
+        files = ("env.sh", "py/sitecustomize.py", "py/isolated.py")
+        if all((bootstrap / name).read_bytes() == (source / Path(name).name).read_bytes() for name in files):
+            return "api-call-log"
+    except OSError:
+        pass
+    return None
+
+
+def runner_image() -> list[str]:
+    os_name, version = os.environ.get("ImageOS"), os.environ.get("ImageVersion")
+    if os_name or version:
+        return [os_name, version] if os_name and version else []
+    # The owned Actions workers are provisioned Linux hosts and don't supply
+    # the hosted image variables. Key on their installed runtime inventory.
+    manifest = Path("/var/lib/dpkg/status")
+    if os.environ.get("RUNNER_ENVIRONMENT") != "self-hosted" or not manifest.is_file():
+        return []
+    files = [manifest, Path("/etc/os-release")]
+    for tool in ("python3", "bash", "git", "tar"):
+        executable = shutil.which(tool)
+        if not executable:
+            return []
+        files.append(Path(executable))
+    return ["installed", platform.release(), *(hashlib.sha256(file.read_bytes()).hexdigest() for file in files)]
+
+
+def concurrency_completed(name: str, result: tuple[int, str, float]) -> bool:
+    rc, output, _ = result
+    passed, findings = CONCURRENCY_GUARDS[name]
+    last = output.rstrip().rsplit("\n", 1)[-1]
+    return (rc == 0 and last.startswith(passed)) or (rc == 1 and re.match(findings, last) is not None)
 
 
 def run(argv: list[str], root: Path) -> tuple[int, str, float]:
@@ -248,6 +418,10 @@ def main(argv: list[str] | None = None) -> int:
     output.add_argument("--list", action="store_true", help="print the guards the change selects and exit")
     output.add_argument("--route", action="store_true", help="print true if the change selects any guards, else false")
     ap.add_argument("--summary", help="append a markdown table here (GITHUB_STEP_SUMMARY)")
+    reuse = ap.add_mutually_exclusive_group()
+    reuse.add_argument("--concurrency-key", action="store_true", help="print a key for the two concurrency guards")
+    reuse.add_argument("--concurrency-hit", action="store_true", help="reuse the validated concurrency guard verdict")
+    reuse.add_argument("--concurrency-receipt", type=Path, help="write a result output after a cacheable comparison")
     args = ap.parse_args(argv)
     repo = Path(args.repo).resolve()
     changed = (Path(args.changed).read_text().splitlines() if args.changed
@@ -256,6 +430,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.route:
         print("true" if guards else "false")
         return 0
+    if args.concurrency_key:
+        if not args.changed:
+            print(concurrency_key(repo, args.base, args.head, guards))
+        return 0
+    if args.concurrency_hit:
+        remaining = [guard for guard in guards if guard[0] not in CONCURRENCY_GUARDS]
+        if len(remaining) != len(guards):
+            print("static checks: reusing the prior concurrency comparison")
+            if not remaining:
+                return 0
+        guards = remaining
     if args.list or not guards:
         for name, _, _ in guards:
             print(name)
@@ -313,6 +498,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.summary:
         with open(args.summary, "a") as fh:
             fh.write("### cmux-next checks on the merge\n\n" + "\n".join(lines) + "\n")
+    cacheable = results.keys() & CONCURRENCY_GUARDS.keys()
+    if args.concurrency_receipt and not new and cacheable and all(
+        concurrency_completed(name, results[name])
+        and (name not in base_results or concurrency_completed(name, base_results[name]))
+        for name in cacheable
+    ):
+        with args.concurrency_receipt.open("a") as fh:
+            fh.write("concurrency_pass=true\n")
     return 1 if new else 0
 
 

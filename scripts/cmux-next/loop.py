@@ -72,7 +72,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import uuid
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve()
@@ -711,6 +710,7 @@ def jobs(state) -> int:
 
 def build_env(p, state) -> dict:
     """The environment every build step runs in: the xcodebuild shim first on PATH, its -jobs from LOOP_JOBS."""
+    ensure_shim(p, state)
     env = dict(os.environ)
     env["PATH"] = f"{p['bin']}:{Path.home()}/.local/bin:{TOOLCHAIN_BIN}:/opt/homebrew/bin:{env.get('PATH', '')}"
     env["LOOP_JOBS"] = str(jobs(state))
@@ -746,10 +746,9 @@ def slot_cas(p) -> Path:
 
 def write_shim(p, cores: int) -> None:
     """xcodebuild on the slot's PATH: the real one with -jobs capped to the slot's cores (RFD 0106) and,
-    unless LOOP_CAS=0, the compilation cache on with one CAS per Mac that every slot reads and fills
+    unless LOOP_CAS=0, the compilation cache on in the slot's own CAS (slot_cas)
     (hq docs/findings/2026-12-05-xcode-path-keyed-state.md): scripts/ci/fleet-compilation-cache.sh's
-    prefix maps, with this slot's DerivedData mapped too, so a job one slot compiled replays in every
-    other slot's build at once, whatever its seat path."""
+    prefix maps, with this slot's DerivedData mapped too, so a job the slot compiled replays in its next build."""
     p["bin"].mkdir(parents=True, exist_ok=True)
     real = run(["xcrun", "--find", "xcodebuild"]).stdout.strip() or "/usr/bin/xcodebuild"
     # One CAS per slot, not per Mac: a store another slot's checkout filled crashed Xcode's build service when it
@@ -766,7 +765,7 @@ def write_shim(p, cores: int) -> None:
             pass
     shim = p["bin"] / "xcodebuild"
     body = f"""#!/bin/bash
-# loop.py's xcodebuild for slot {p['cache'].name}: capped jobs, the Mac's shared compilation cache.
+# loop.py's xcodebuild for slot {p['cache'].name}: capped jobs, the slot's own compilation cache.
 real={shlex.quote(real)}
 case " $* " in
   *" -version "*|*" -showsdks "*|*" -list "*|*" -showBuildSettings "*|*" -find"*|*" -resolvePackageDependencies "*) exec "$real" "$@" ;;
@@ -792,8 +791,25 @@ fi
 exec "$real" "${{extra[@]}}" "$@" "${{tail[@]}}"
 """
     if not shim.is_file() or shim.read_text() != body:
-        shim.write_text(body)
-        shim.chmod(0o755)
+        # Replaced whole, never rewritten in place: a build still running the old shim keeps reading its own copy.
+        # A private name beside it (the noclobber guard, #78535), so two loops never write one temp file.
+        fd, name = tempfile.mkstemp(prefix=".xcodebuild.", dir=shim.parent)
+        with os.fdopen(fd, "w") as out:
+            out.write(body)
+        tmp = Path(name)
+        tmp.chmod(0o755)
+        tmp.replace(shim)
+
+
+def ensure_shim(p, state) -> None:
+    """The slot's shim as this loop.py writes it, before any build uses it. Only `setup` wrote it before, so a slot
+    set up before a shim change kept the old one: one slot's still pointed at the per-Mac shared CAS after
+    the move to one CAS per slot, and every push and lease there crashed SWBBuildService replaying another slot's
+    diagnostics (2026-12-09). Once per process: write_shim rewrites only when the contents differ."""
+    if state.get("_shim"):
+        return
+    write_shim(p, int(state.get("cores") or 6))
+    state["_shim"] = True
 
 
 def side(p, *args, check=True, timeout=600) -> subprocess.CompletedProcess:
@@ -1367,7 +1383,7 @@ def remote_setup(args) -> int:
         if f"{os.environ.get('USER')} " not in sessions or "console" not in sessions:
             raise SystemExit(f"loop setup: {os.environ.get('USER')} has no GUI login session here; a side instance needs one")
         state["console_user"] = console
-        write_shim(p, args.cores)
+        ensure_shim(p, state)
         # Fresh: no clone yet, or a first setup that died before its checkout finished (an ssh drop mid-clone left
         # a .git with no tree and no submodules, and every later setup then skipped the checkout and failed on
         # missing scripts, then on an empty ghostty-next, 2026-12-09). The tree's own copy of this
@@ -1519,11 +1535,14 @@ def remote_apply(args) -> int:
             else:
                 sha = args.sha
             out["sha"] = sha
-            clean = [] if getattr(args, "allow_clean", False) else needs_clean(
-                [f for _, f in changed_files(p, state["built_sha"], sha)])
+            # A change to build config (Package.swift, the project, ...) takes the slot's full rebuild, never a refusal:
+            # no subcommand set allow_clean, so `push --rebuild` of a lane that moved Package.swift read "needs a clean
+            # build" and the slot stayed wedged until someone hand-edited it (2026-12-10). Leo (2026-12-06): "stop
+            # needing this ceremony all the time". The JSON keeps mode=clean, the files, and phases.build's seconds.
+            clean = needs_clean([f for _, f in changed_files(p, state["built_sha"], sha)])
             if clean:
-                out.update(needs_clean=clean[:10], mode="clean", error=f"needs a clean build: {', '.join(clean[:3])}")
-                raise CleanBuild()
+                out.update(mode="clean", clean_files=clean[:10])
+                log(f"slot-{args.slot}: {', '.join(clean[:3])} changed: a full rebuild")
             if args.background:
                 os.environ["LOOP_BACKGROUND"] = "1"
             old_pins = git(p, "ls-tree", "HEAD", "ghostty", "ghostty-next", "homebrew-cmux", check=False)
@@ -1534,7 +1553,7 @@ def remote_apply(args) -> int:
             out["sha"] = sha
             phases["checkout"] = round(time.monotonic() - t, 2)
             rows = changed_files(p, state["built_sha"], sha)
-            rung = "rebuild" if args.rebuild else classify(rows)
+            rung = "rebuild" if args.rebuild or out.get("clean_files") else classify(rows)
             if rung == "swift-live" and state.get("build") != "live":
                 rung = "rebuild"  # a Debug slot has no live code build to patch
             # Rust edits since the build ride with Swift ones only by a rebuild.
@@ -1599,7 +1618,7 @@ def remote_apply(args) -> int:
             out["error"] = str(e)[-2000:]
         out["total_s"] = out["seconds"] = round(time.monotonic() - T, 2)
         out["mode"] = out.get("mode") or MODES.get(out.get("rung") or "", "incremental")
-        state["last"] = {k: out.get(k) for k in ("sha", "rung", "ok", "phases", "total_s", "error")}
+        state["last"] = {k: out.get(k) for k in ("sha", "rung", "mode", "ok", "phases", "total_s", "error")}
         state["last"]["ts"] = time.time()
         state["last"]["owner"] = getattr(args, "owner", None) or args.branch
         state["health"] = out.get("health")
@@ -2390,7 +2409,7 @@ def remote_release(args) -> int:
     return 0
 
 
-def main() -> int:
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="loop", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="verb", required=True)
 
@@ -2546,8 +2565,11 @@ def main() -> int:
     s.add_argument("--out")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=remote_shot)
+    return ap
 
-    args = ap.parse_args()
+
+def main() -> int:
+    args = build_parser().parse_args()
     try:
         return args.fn(args)
     except SlotBusy as e:
