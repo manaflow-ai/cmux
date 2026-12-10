@@ -56,6 +56,25 @@ Regression detector: `python3.9 tests/test_accounts_nightly_transport.py` checks
 subprocess arguments/environment, launcher/parser compatibility and failure before probe
 actions, including doctor refusal and terminal MCP denial.
 
+## Native macOS app compilation
+
+Run `scripts/bench/cmux-bench native-app-build --host fleet --arg configuration=nightly --arg ref=SHA`.
+Use `configuration=debug` or `configuration=release` for the other variants.
+Run each revision on the same idle worker and repeat in reversed revision order.
+
+The bench starts with empty DerivedData, immediately rebuilds it without
+changes, then edits a private Swift function body and rebuilds it again.
+The final build uses fresh DerivedData after the machine has seen the same
+inputs. Fleet compiler caching is disabled for this experiment. Dependency
+and filesystem caches are left as the worker provides them. The checkout
+must be disposable. The bench restores the Swift edit and keeps per-phase
+Xcode logs and build metrics under `.build/native-app-build`.
+
+This uses the `CmuxNextApp` package compile check. It does not measure the
+shipping Xcode app scheme, external helper build, embedding, signing,
+packaging, or app runtime. Compare those through the corresponding Nightly
+job phases, the bundle-size bench, and tagged runtime benchmarks.
+
 ## Registered benches
 
 | bench | wraps (script) | what |
