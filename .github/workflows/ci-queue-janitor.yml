@@ -85,6 +85,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: ci-queue-janitor
+    secrets:
+      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+
   sweep:
     environment:
       name: ci-bot
@@ -96,6 +103,7 @@ jobs:
     name: Sweep wasted macOS demand
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 10
+    needs: ci-infra-overlay
     steps:
       - name: Skip when the pool snapshot is fresh
         id: fresh
@@ -140,6 +148,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.fresh.outputs.skip != 'true'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Cancel wasted macOS runs
         if: steps.fresh.outputs.skip != 'true'
         env:
