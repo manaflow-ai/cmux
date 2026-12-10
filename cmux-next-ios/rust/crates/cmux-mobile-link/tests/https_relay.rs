@@ -541,3 +541,44 @@ async fn a_slow_turn_allocation_on_the_mac_gets_its_window_before_the_relay() {
     assert!(matches!(rig.mac_path(), Some(LinkPath::Turn | LinkPath::TurnTls)), "{:?}", rig.mac_path());
     connected.link.close("done");
 }
+
+/// Plain UDP for the test below: it works, then is lost.
+static UDP_LOST_MID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn udp_lost_mid(_: &std::net::SocketAddr) -> bool {
+    UDP_LOST_MID.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// A link on a direct path loses every route in the middle of the session
+/// (plain UDP lost both ways, no TURN): the phone joins the relay once it
+/// has had no route for `RELAY_NO_ROUTE` (6 s), not after 16 s of silence,
+/// asks the Mac to, and the session goes on there. Prints the time without
+/// a usable link for the PR's table (2026-12-10: 29 s in the field).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_link_that_loses_every_route_rides_the_relay_soon() {
+    const WITHIN: Duration = Duration::from_secs(12);
+    let mac_options = DialOptions { drop_udp_to: Some(udp_lost_mid), ..options() };
+    let rig = rig(FakeOptions::default(), mac_options, true).await;
+    let phone = DialOptions {
+        drop_udp_to: Some(udp_lost_mid),
+        relay: relay(&rig.server, &rig.phone_id),
+        ..options()
+    };
+    let connected =
+        dial::connect(&rig.phone, &rig.mac_id, TransportKind::WireGuard, &phone, LinkConfig::default())
+            .await
+            .expect("a direct dial");
+    echo(&connected.link, 1).await;
+    assert_eq!(*connected.path.borrow(), LinkPath::Direct);
+    UDP_LOST_MID.store(true, std::sync::atomic::Ordering::Relaxed);
+    let lost = std::time::Instant::now();
+    echo(&connected.link, 1).await;
+    let took = lost.elapsed();
+    println!(
+        "route_lost_to_usable_ms={:.0} path={:?}",
+        took.as_secs_f64() * 1000.0,
+        *connected.path.borrow()
+    );
+    assert_eq!(*connected.path.borrow(), LinkPath::HttpsRelay);
+    assert!(took < WITHIN, "usable again after {took:?}, not within {WITHIN:?}");
+    connected.link.close("done");
+}

@@ -1747,6 +1747,7 @@ impl HybridUnderlay {
         }
         self.path.send_if_modified(|current| std::mem::replace(current, path) != path);
         self.relay_shared.set_on_relay(path == LinkPath::HttpsRelay || path == LinkPath::NoPath);
+        self.relay_shared.set_no_route(path == LinkPath::NoPath || !self.confirmed);
         self.relay_shared.set_confirmed_elsewhere(
             self.confirmed && self.direct.is_some_and(|route| route.carrier != Carrier::Relay),
         );
