@@ -6,3 +6,63 @@ cmux-ci test (fleet): base 5d8f80ceffd8 as 730 tree part(s) (731 MiB; 0 put --pu
 cmux-ci test (fleet): source 044a2edc2328dffea62a8c7f399f1d30a1f6add3 (9 MiB in 1 part(s) past 730 shared base part(s)) uploaded; submitting to the Linux pool
 cmux-ci test (fleet): client source prep 38.9 s (the commit's objects past base 730 part(s)), upload 8.1 s; the worker's phases (input_restore): cmux-ci status JOB
 cmux-ci test (fleet): job 0be62c218f7a7c1d3afa3891 (route fleet-linux-pool); log: cmux-ci log 0be62c218f7a7c1d3afa3891
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 60 s (bound 240 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): job 0be62c218f7a7c1d3afa3891 is running on cmux-linux-pool-1210-080527-a80d0ae4 after 65 s; waiting for its verdict
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 60 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 120 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 180 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 240 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 300 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 360 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 421 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 481 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 541 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 601 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 661 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 721 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 781 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 841 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+Received: 168.7
+  dom {"rows":11,"scroll":true,"text":"Papercuts\nWhich retry loops sleep a fixed time? (chromium-send-1)\njust now\n\nThe upload queue sleeps a fixed second between tries; the fetch client and the socket reconnect back off.\n\nfetch client\nsocket reconnect\nupload queue\n\nOnly the queue needs the cap.\n\njust now\nRun the dev server and tell me wh"}
+  warning [cmux perf budget] react-commit: 99 ms over the budget of 16 ms at the React root in main#root (one commit's render). Fix: re-render only what changed: give a streamed item its own subscription or a memoized row, and batch updates to one commit per frame.
+  error Each child in a list should have a unique "key" prop.%s%s See https://react.dev/link/warning-keys for more information. 
+Check the render method of `Context`.  It was passed a child from Composer.
+  warning [layoutWatch] unexplained layout change [Object, Object]
+  warning [layoutWatch] unexplained layout change [Object]
+  warning [layoutWatch] unexplained layout change [Object]
+  warning [layoutWatch] unexplained layout change [Object]
+  warning [layoutWatch] unexplained layout change [Object]
+  warning [layoutWatch] unexplained layout change [Object]
+  warning [layoutWatch] unexplained layout change [Object]
+703 |           rowsBefore.set(text, (rowsBefore.get(text) ?? 0) + 1);
+704 |         for (const [index, [step, play]] of flows(turn)[flow].entries()) {
+705 |           // The send flow's reply streams in over a live line that stays where it first showed.
+706 |           if (flow === "send" && step === "reply") await takeLiveDrift(page);
+707 |           report.push(await measure(page, step, () => play(pane!, page), seeded && index === 1));
+708 |           if (flow === "send" && step === "reply" && !seeded) expect(await takeLiveDrift(page)).toBeLessThanOrEqual(1);
+                                                                                                      ^
+error: expect(received).toBeLessThanOrEqual(expected)
+Expected: <= 1
+Received: 168.7
+      at <anonymous> (/srv/cmux-ci/work/jobs/0be62c218f7a7c1d3afa3891/src/webviews/test/chat-flow-shift-budget-browser.test.ts:708:97)
+      at async <anonymous> (/srv/cmux-ci/work/jobs/0be62c218f7a7c1d3afa3891/src/webviews/test/chat-flow-shift-budget-browser.test.ts:745:35)
+(fail) webkit > send: the transcript and the composer stay inside the flow's shift budget [7547.69ms]
+flow-shift webkit background send: stray 0px composer 0px cls 0 
+flow-shift webkit background background starts: stray 0px composer 0px cls 0 
+flow-shift webkit background reply: stray 0px composer 0px cls 0 
+flow-shift webkit background turn ends: stray 0px composer 0px cls 0 
+flow-shift webkit background background ends: stray 0px composer 0px cls 0 
+(pass) webkit > background: the transcript and the composer stay inside the flow's shift budget [7226.56ms]
+ 1 pass
+ 17 filtered out
+ 3 fail
+ 8 expect() calls
+Ran 4 tests across 1 file. [76.77s]
+CMUX_CI_FLEET_RECEIPT={"source_sha": "044a2edc2328dffea62a8c7f399f1d30a1f6add3", "head_after": "044a2edc2328dffea62a8c7f399f1d30a1f6add3", "exit_code": 1, "timed_out": false, "command_sha256": "0da8339b79be6ecb7043ab3e50be826021d62213480fd619c4ad2e2eabc9fb87", "tree_sha": "c95ccc8abf7d787199f76426af6d7739836d28d5"}
+command failed: exit status 1
+failed-job artifact artifacts/fast-checks-out.tgz: sha256:567069f391524eb48513106e7387afdbc0e483305325714809c4360638c84091 (cmux-ci artifact JOB OUTPUT --failed)
+job 0be62c218f7a7c1d3afa3891 failed: exit status 1
+Full log: /Users/cmux/.cache/cmux-ci-fleet/0be62c218f7a7c1d3afa3891.log (3624 lines)
+cmux-ci test: FAILURE route=fleet-linux-pool source=044a2edc2328dffea62a8c7f399f1d30a1f6add3 job=0be62c218f7a7c1d3afa3891 exit=1: the command exited 1; this proves nothing for PR #79196 (--at is not its head or under it)
+cmux-ci test: UNRELATED-TO-PR source=044a2edc2328dffea62a8c7f399f1d30a1f6add3 pr_head=1b79d82a16ff7b004e0214578a55d290ff18adb9 exit=1: --at 044a2edc2328dffea62a8c7f399f1d30a1f6add3 is not PR #79196's head or an ancestor of it, so this proves nothing for PR #79196; test what it lands: cmux-ci test --at 1b79d82a16ff7b004e0214578a55d290ff18adb9 -- ...
+exit 1

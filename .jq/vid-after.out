@@ -6,3 +6,61 @@ cmux-ci test (fleet): base 5d8f80ceffd8 as 730 tree part(s) (731 MiB; 0 put --pu
 cmux-ci test (fleet): source 2565f189e966eaa9cb3c885836ccdb4cc37e9a79 (9 MiB in 1 part(s) past 730 shared base part(s)) uploaded; submitting to the Linux pool
 cmux-ci test (fleet): client source prep 35.0 s (the commit's objects past base 730 part(s)), upload 11.6 s; the worker's phases (input_restore): cmux-ci status JOB
 cmux-ci test (fleet): job f5b9ca9225ef0d32302154da (route fleet-linux-pool); log: cmux-ci log f5b9ca9225ef0d32302154da
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 60 s (bound 240 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): job f5b9ca9225ef0d32302154da is running on cmux-linux-pool-1210-080715-6e9b0131 after 64 s; waiting for its verdict
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 60 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 120 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 180 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 240 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 300 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 360 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 420 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 481 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 541 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 601 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 661 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 721 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 781 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+flow-shift chromium background send: stray 0px composer 0px cls 0 
+flow-shift chromium background background starts: stray 32px composer 0px cls 0.0085 article.acpmux-row[row thinking-live] -32px; article.acpmux-row[row thinking-live] -3px cls by div.acpmux-dock y672->640 h88->120 (0.0056); article.acpmux-row.acpmux-thinking[thinking-live] y585->553 h32->32 (0.0026); section.acpmux-running-tray y638->635 h50->53 (0.0002); article.acpmux-row.acpmux-thinking[thinking-live] y553->550 h32->32 (0.0001)
+flow-shift chromium background reply: stray 0px composer 0px cls 0 
+flow-shift chromium background turn ends: stray 0px composer 0px cls 0.006  cls by div.acpmux-dock y635->658 h125->102 (0.0042); section.acpmux-running-tray.acpmux-running-tray--ghost y635->658 h53->30 (0.0042); div.acpmux-dock y658->667 h102->93 (0.0013); section.acpmux-running-tray.acpmux-running-tray--ghost y658->667 h30->21 (0.0013)
+flow-shift chromium background background ends: stray 0px composer 0px cls 0 
+740 |   for (const [engine] of engines)
+741 |     describe(engine, () => {
+742 |       for (const flow of FLOWS) {
+743 |         test(`${flow}: the transcript and the composer stay inside the flow's shift budget`, async () => {
+744 |           const budget = { ...BUDGET[flow], ...KNOWN[`${engine} ${flow}`] };
+745 |           expect(overBudget(await runFlow(engine, flow, false), budget)).toEqual([]);
+                                                                               ^
+error: expect(received).toEqual(expected)
+- []
++ [
++   "background starts: stray 32px > 1px (article.acpmux-row[row thinking-live])",
++ ]
+- Expected  - 1
++ Received  + 3
+      at <anonymous> (/srv/cmux-ci/work/jobs/f5b9ca9225ef0d32302154da/src/webviews/test/chat-flow-shift-budget-browser.test.ts:745:74)
+(fail) chromium > background: the transcript and the composer stay inside the flow's shift budget [7116.77ms]
+flow-shift webkit send send: stray 0px composer 0px cls 0 
+flow-shift webkit send reply: stray 0px composer 0px cls 0 
+flow-shift webkit send turn ends: stray 0px composer 0px cls 0 
+(pass) webkit > send: the transcript and the composer stay inside the flow's shift budget [8201.01ms]
+flow-shift webkit background send: stray 0px composer 0px cls 0 
+flow-shift webkit background background starts: stray 0px composer 0px cls 0 
+flow-shift webkit background reply: stray 0px composer 0px cls 0 
+flow-shift webkit background turn ends: stray 0px composer 0px cls 0 
+flow-shift webkit background background ends: stray 0px composer 0px cls 0 
+(pass) webkit > background: the transcript and the composer stay inside the flow's shift budget [6859.73ms]
+ 3 pass
+ 17 filtered out
+ 1 fail
+ 14 expect() calls
+Ran 4 tests across 1 file. [81.73s]
+CMUX_CI_FLEET_RECEIPT={"source_sha": "2565f189e966eaa9cb3c885836ccdb4cc37e9a79", "head_after": "2565f189e966eaa9cb3c885836ccdb4cc37e9a79", "exit_code": 1, "timed_out": false, "command_sha256": "0da8339b79be6ecb7043ab3e50be826021d62213480fd619c4ad2e2eabc9fb87", "tree_sha": "35addbdc523eeb33cb1af4b407c3f43dc0b5f160"}
+command failed: exit status 1
+failed-job artifact artifacts/fast-checks-out.tgz: sha256:b69c3e31465479cd0092fed2f28e02c9b15babd8fcaa1cf2576ae9227965eae1 (cmux-ci artifact JOB OUTPUT --failed)
+job f5b9ca9225ef0d32302154da failed: exit status 1
+Full log: /Users/cmux/.cache/cmux-ci-fleet/f5b9ca9225ef0d32302154da.log (3555 lines)
+cmux-ci test: FAILURE route=fleet-linux-pool source=2565f189e966eaa9cb3c885836ccdb4cc37e9a79 job=f5b9ca9225ef0d32302154da exit=1: the command exited 1
+exit 1

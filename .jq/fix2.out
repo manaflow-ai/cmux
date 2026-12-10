@@ -1,0 +1,18 @@
+cmux-ci: COMMAND was one shell string, so it runs as `bash -c 'cd webviews && PAPERCUT_VIDEO_DIR=$PWD/../flow-video bun test test/chat-flow-shift-budget-browser.test.ts'`
+cmux-ci test: PR #79196 is at 1b79d82a16ff7b004e0214578a55d290ff18adb9 on GitHub, not this checkout's HEAD 5ae5b8badebb36ef92c87c07cf55156135835ec5; the fleet's Linux pool tests 5ae5b8badebb36ef92c87c07cf55156135835ec5 itself, its source sent from this checkout (no PR, no push, no Actions dispatch)
+cmux-ci test (fleet): the controller did not say whether this ran before
+cmux-ci test (fleet): request key lane-test-manaflow-ai-cmux-5ae5b8badebb-145cb1e3 (saved in /Users/cmux/.cache/cmux-ci-fleet/request-keys/lane-test-manaflow-ai-cmux-t39b5e75cbbe-23403e0541db8cc2.key before the submit); if this run loses the controller's answer, cmux-ci status --request-key lane-test-manaflow-ai-cmux-5ae5b8badebb-145cb1e3 reads the job and a rerun reuses the key
+cmux-ci test (fleet): base 5d8f80ceffd8 as 730 tree part(s) (731 MiB; 0 put --public, 730 already put)
+cmux-ci test (fleet): source 5ae5b8badebb36ef92c87c07cf55156135835ec5 (9 MiB in 1 part(s) past 730 shared base part(s)) uploaded; submitting to the Linux pool
+cmux-ci test (fleet): client source prep 28.2 s (the commit's objects past base 730 part(s)), upload 2.3 s; the worker's phases (input_restore): cmux-ci status JOB
+cmux-ci test (fleet): job 9024fe73a61a73c85cd0fa6e (route fleet-linux-pool); log: cmux-ci log 9024fe73a61a73c85cd0fa6e
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 60 s (bound 240 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): job 9024fe73a61a73c85cd0fa6e is running on cmux-linux-pool-1210-083745-2d91c5f8 after 66 s; waiting for its verdict
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 60 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 120 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 180 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 240 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 300 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 360 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 420 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile
+cmux-ci test (fleet): still waiting on `cmux-ci wait` after 480 s (bound 4680 s; the build controller is slow to answer); next: it ends by itself at the bound, cmux-ci status reads the controller meanwhile

@@ -1,0 +1,119 @@
+{
+  "chromium background": [
+    {
+      "step": "send",
+      "stray": 0,
+      "strays": [],
+      "composer": 0,
+      "clsBy": [],
+      "cls": 0
+    },
+    {
+      "step": "background starts",
+      "stray": 0,
+      "strays": [],
+      "composer": 0,
+      "clsBy": [
+        "div.acpmux-dock y672->640 h88->120 (0.0056)"
+      ],
+      "cls": 0.0056
+    },
+    {
+      "step": "reply",
+      "stray": 0,
+      "strays": [],
+      "composer": 0,
+      "clsBy": [
+        "article.acpmux-row.acpmux-thinking[thinking-live] y198->229 h32->32 (0.0025)"
+      ],
+      "cls": 0.0025
+    },
+    {
+      "step": "turn ends",
+      "stray": 1.5,
+      "strays": [
+        {
+          "label": "follow reversed",
+          "dy": -1.5,
+          "dx": 0,
+          "follow": 1,
+          "frame": 24
+        },
+        {
+          "label": "follow reversed",
+          "dy": 0.6,
+          "dx": 0,
+          "follow": -1.5,
+          "frame": 26
+        },
+        {
+          "label": "follow reversed",
+          "dy": -0.7,
+          "dx": 0,
+          "follow": 0.6,
+          "frame": 27
+        }
+      ],
+      "composer": 0,
+      "clsBy": [
+        "div.acpmux-dock y635->658 h125->102 (0.0042)",
+        "section.acpmux-running-tray.acpmux-running-tray--ghost y635->658 h53->30 (0.0042)",
+        "div.acpmux-dock y658->667 h102->93 (0.0013)",
+        "section.acpmux-running-tray.acpmux-running-tray--ghost y658->667 h30->21 (0.0013)"
+      ],
+      "cls": 0.006
+    },
+    {
+      "step": "background ends",
+      "stray": 0,
+      "strays": [],
+      "composer": 0,
+      "clsBy": [
+        "button.cv-iconbtn.cv-iconbtn--compact[summary-85] y233->233 h24->24 (0.0000)"
+      ],
+      "cls": 0
+    }
+  ],
+  "webkit background": [
+    {
+      "step": "send",
+      "stray": 0,
+      "strays": [],
+      "composer": 0,
+      "clsBy": [],
+      "cls": 0
+    },
+    {
+      "step": "background starts",
+      "stray": 0,
+      "strays": [],
+      "composer": 0,
+      "clsBy": [],
+      "cls": 0
+    },
+    {
+      "step": "reply",
+      "stray": 0,
+      "strays": [],
+      "composer": 0,
+      "clsBy": [],
+      "cls": 0
+    },
+    {
+      "step": "turn ends",
+      "stray": 0,
+      "strays": [],
+      "composer": 0,
+      "clsBy": [],
+      "cls": 0
+    },
+    {
+      "step": "background ends",
+      "stray": 0,
+      "strays": [],
+      "composer": 0,
+      "clsBy": [],
+      "cls": 0
+    }
+  ]
+}

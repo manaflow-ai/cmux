@@ -491,8 +491,10 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     session: string | undefined;
     promptId: string | undefined;
     room: number;
-    /// The room's unrounded height, for the live line's seat at its foot.
-    tail?: number;
+    /// Where the live line's foot sits (content px), set once per sent prompt and pane height: the
+    /// dock growing (a tray, a longer draft) or shrinking never re-seats it.
+    seat?: number;
+    seatFor?: string;
     released?: boolean;
   }>({
     session: sessionId,
@@ -500,15 +502,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     room: 0,
   });
   const sendTopRoom = !canLoadNewer && sendTopState.session === sessionId ? sendTopState.room : 0;
-  // While a sent turn holds its room below the reply, the running turn's live line sits at the room's
-  // foot (where the anchored list's bottom follow shows it), not under the reply: each line the reply
-  // streams in shrinks the room by its height, so the line holds still instead of being pushed down
-  // the pane (chat-flow-shift-budget send). Once the reply reaches it the room is gone and it rides
-  // under the reply as before.
-  const liveLift =
-    !canLoadNewer && sendTopState.session === sessionId && rows.at(-1)?.id === LIVE_THINKING
-      ? Math.max(0, Math.min(sendTopState.tail ?? 0, sendTopRoom + 3))
-      : 0;
   if (sendTopState.session !== sessionId) {
     setSendTopState({ session: sessionId, promptId: undefined, room: 0 });
   }
@@ -872,6 +865,20 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const holdOffset = virtualizer.holdOffset;
   const virtualApi = virtualizer.api;
 
+  // While a sent turn holds its room below the reply, the running turn's live line sits at the room's
+  // foot (where the anchored list's bottom follow shows it), not under the reply: each line the reply
+  // streams in shrinks the room by its height, so the line holds still instead of being pushed down
+  // the pane (chat-flow-shift-budget send). Once the reply reaches it the room is gone and it rides
+  // under the reply as before.
+  const liveLift = (() => {
+    if (canLoadNewer || sendTopState.session !== sessionId || sendTopRoom <= 0 || sendTopState.seat === undefined)
+      return 0;
+    if (rows.at(-1)?.id !== LIVE_THINKING) return 0;
+    const live = virtualizer.measurementsCache[rows.length - 1];
+    if (!live) return 0;
+    // Never past the content's end (the room plus the dock's padding under it).
+    return Math.max(0, Math.min(sendTopState.seat - live.end, sendTopRoom + baseBottomPadding));
+  })();
   const placedLayout = useMemo(
     () =>
       createVirtualPlacedLayout(
@@ -2669,14 +2676,18 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     }
     const visibleHeight = Math.max(0, box.height - topInset - baseBottomPadding);
     const turnHeight = Math.max(0, lastItem.end - promptItem.start);
-    const tail = Math.max(0, visibleHeight - turnHeight - SCROLL_PREVIOUS_ITEM_PEEK);
-    const rawTail = Math.round(tail);
+    const rawTail = Math.max(0, Math.round(visibleHeight - turnHeight - SCROLL_PREVIOUS_ITEM_PEEK));
     const needed = rawTail <= 2 ? 0 : rawTail;
-    setSendTopState((prev) =>
-      prev.session === sessionId && prev.promptId === promptId && prev.room === needed && prev.tail === tail
+    const seatFor = `${promptId}:${box.height}`;
+    setSendTopState((prev) => {
+      const seat =
+        prev.seatFor === seatFor && prev.seat !== undefined
+          ? prev.seat
+          : promptItem.start + visibleHeight - SCROLL_PREVIOUS_ITEM_PEEK;
+      return prev.session === sessionId && prev.promptId === promptId && prev.room === needed && prev.seat === seat
         ? prev
-        : { session: sessionId, promptId, room: needed, tail },
-    );
+        : { session: sessionId, promptId, room: needed, seat, seatFor };
+    });
   }, [
     canLoadNewer,
     box.height,
