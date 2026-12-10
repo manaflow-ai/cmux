@@ -58,4 +58,28 @@ import Testing
         #expect(again == registry, "an order pass after a reconcile moved a workspace, at \(count) workspaces")
         #expect(registry.window("a")?.workspaceIDs.last == "unlisted", "an id no daemon lists did not keep its place after the ordered ones")
     }
+
+    /// The store leaves the order pass out only after a step that ordered the lists itself (`after`), and only while no
+    /// window lists a guest: a list takes its guests at its end, out of the daemons' order. Every other step (a move, a
+    /// new window, a gather, a shared space) says nothing and sends every live id through the rule, as before the skip.
+    @MainActor @Test(arguments: [15, 1_500])
+    func theOrderPassIsLeftOutOnlyAfterAnOrderedStepWithNoGuest(count: Int) throws {
+        var (registry, live) = registry(count)
+        registry.reconcile(live: live, dead: [], fallbackWindow: "a")
+        let store = WindowRegistryStore()
+
+        let ordered = registry
+        store.order(&registry, like: live, after: true)
+        #expect(store.takeMembershipWork().orderedIDs == 0, "an ordered step with no guest sent ids through the order rule, at \(count) workspaces")
+        #expect(registry == ordered, "the pass that was left out changed the registry, at \(count) workspaces")
+
+        store.order(&registry, like: live)
+        #expect(store.takeMembershipWork().orderedIDs == live.count, "a step that did not order the lists skipped the order pass, at \(count) workspaces")
+
+        // Window a lists a workspace window b owns (two windows on one space).
+        registry.setGuests(["ws1"], of: "a")
+        try #require(registry.window("a")?.guests.contains("ws1") == true, "fixture: window a lists no guest")
+        store.order(&registry, like: live, after: true)
+        #expect(store.takeMembershipWork().orderedIDs == live.count, "with a guest listed, an ordered step skipped the order pass, at \(count) workspaces")
+    }
 }
