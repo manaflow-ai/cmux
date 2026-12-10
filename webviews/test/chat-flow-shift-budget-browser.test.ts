@@ -560,18 +560,46 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
   const runFlow = async (engine: string, flow: FlowName, seeded: boolean): Promise<StepReport[]> => {
     current = browsers.get(engine)!;
     const turn = `${engine}-${flow}-${++serial}`;
-    const page = await pane!.open({ width: 900, height: 760 }, async (page) => {
-      await installClsRecorder(page);
-      if (flow === "reload") {
-        await installBoxTrackerOnLoad(page);
-        if (seeded)
-          await page.addInitScript(SEED, {
-            ...seedArgs,
-            frames: 10,
-            once: true,
-          });
-      }
-    });
+    // What the page said, printed when the flow fails: a page that never draws a row waits out 120 s.
+    const said: string[] = [];
+    let opening: Page | undefined;
+    const tell = async (why: unknown) => {
+      const dom = await opening
+        ?.evaluate(() => ({
+          rows: document.querySelectorAll("article.acpmux-row").length,
+          scroll: document.querySelector(".acpmux-scroll") !== null,
+          text: document.body.innerText.slice(0, 300),
+        }))
+        .catch((error: unknown) => String(error));
+      console.log(
+        `flow-shift ${engine} ${flow} failed: ${String(why).slice(0, 300)}\n  dom ${JSON.stringify(dom)}\n  ${said.slice(-20).join("\n  ")}`,
+      );
+    };
+    const page = await pane!
+      .open({ width: 900, height: 760 }, async (page) => {
+        opening = page;
+        page.on("pageerror", (error) => said.push(`pageerror ${error.message}`));
+        page.on("console", (message) => {
+          if (message.type() === "error" || message.type() === "warning")
+            said.push(`${message.type()} ${message.text()}`);
+        });
+        page.on("crash", () => said.push("crash"));
+        await installClsRecorder(page);
+        if (flow === "reload") {
+          await installBoxTrackerOnLoad(page);
+          if (seeded)
+            await page.addInitScript(SEED, {
+              ...seedArgs,
+              frames: 10,
+              once: true,
+            });
+        }
+      })
+      .catch(async (error: unknown) => {
+        await tell(error);
+        await opening?.close();
+        throw error;
+      });
     try {
       const report: StepReport[] = [];
       if (flow === "reload") {
@@ -648,6 +676,9 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         );
       reports[`${engine} ${flow}${seeded ? " seeded" : ""}`] = report;
       return report;
+    } catch (error) {
+      await tell(error);
+      throw error;
     } finally {
       await page.close();
     }
