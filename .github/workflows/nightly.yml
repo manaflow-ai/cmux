@@ -2809,7 +2809,12 @@ jobs:
         run: ./scripts/install-zig-ci.sh
       - name: Set up pinned cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
-      # Why: docs/ci/nightly-workflow-notes/2026-12-10-shelf-stable-target.md
+      # Why: the R2 seed's key hashes the workspace path, and every elastic runner slot has its own, so this job
+      # missed the seed and compiled about 690 crates cold: 45 min and cut on a loaded runner (nightly runs
+      # 48096817891 and 48114731212, 2026-12-08). The runner's stable target dir (scripts/ci/fleet-rust-cache.sh,
+      # as reload-build.yml uses) and a CARGO_HOME beside it keep the last nightly's build on the runner, so the
+      # next build commit compiles only what changed. Before the seed restore: a warm target takes no R2 target,
+      # and the registry lands in the stable CARGO_HOME. Detector: tests/test_ci_nightly_shelf_warm_target.py.
       - name: Keep the shelf build in the runner's stable target dir
         if: ${{ runner.environment == 'self-hosted' }}
         continue-on-error: true
@@ -6506,7 +6511,11 @@ jobs:
 
       - *wipe-owned-credentials
 
-  # Why: docs/ci/nightly-workflow-notes/2026-12-10-supersede-queued-nightly-next.md
+  # Pushes and retry dispatches can resolve the same source while different signers are free.
+  # Newest wins (Leo, 2026-12-09: "we can always do it if it's proven useless builds"): this nightly-next build
+  # cancels each older nightly-next push run or loop retry that is still queued (no job started, so no runner held and
+  # nothing signed) and whose commit this run's commit contains (GitHub compare). Proof per cancel in the log;
+  # scripts/ci/nightly_next_supersede_queued.py. vars.NIGHTLY_NEXT_SUPERSEDE_QUEUED: off or dry.
   supersede-queued-nightly-next:
     needs: [decide]
     if: >-
@@ -8805,7 +8814,23 @@ jobs:
               --out "$RUNNER_TEMP/reel" --publish | tee "$RUNNER_TEMP/reel.log"
       - name: Summarize the reel
         if: steps.clips.outputs.found != 'false'
-        run: python3 -I scripts/cmux-next/media/reel_summary.py "$RUNNER_TEMP/reel/reel.json" "$RUNNER_TEMP/reel.log" >> "$GITHUB_STEP_SUMMARY"
+        run: |
+            # The page the reel lists its clips on: raw.githubusercontent.com shows
+            # index.html as text, so the summary carries the list itself.
+            python3 - "$RUNNER_TEMP/reel/reel.json" "$RUNNER_TEMP/reel.log" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+            import json, sys
+            report = json.load(open(sys.argv[1]))
+            urls = [line.strip() for line in open(sys.argv[2]) if line.startswith("https://")]
+            reel = next((url for url in urls if url.endswith("/reel.mp4")), None)
+            print(f"### cmux NEXT nightly reel, build {report['build']}\n")
+            print(f"[Reel (mp4)]({reel})\n" if reel else "No pull request in this build has a tour clip.\n")
+            print("| PR | Title | Clip |\n| --- | --- | --- |")
+            for pr in report["prs"]:
+                title = str(pr.get("title", "")).replace("|", "\\|").replace("\n", " ")
+                clip = pr.get("clip", "")
+                cell = f"[{pr.get('tour') or 'clip'}]({clip})" if clip.startswith("https://") else "no clip"
+                print(f"| #{pr['pr']} | {title} | {cell} |")
+            PY
       - *drop-mirror-borrowing-git-store
 
   # Why: docs/ci/nightly-workflow-notes.md#note-24
