@@ -1166,6 +1166,21 @@ mod tests {
     }
 
     #[test]
+    fn pi_completes_a_turn_only_when_it_settles() {
+        let kind =
+            |event: &str| agent_hook_journal_ingress("pi", event, None, json!({})).unwrap().kind;
+        assert_eq!(kind("turn_end"), "agent.state.changed");
+        assert_eq!(kind("agent_end"), "agent.state.changed");
+        assert_eq!(kind("agent_settled"), "agent.turn.completed");
+        assert_eq!(kind("turn_start"), "agent.turn.started");
+        // Other providers keep their own `agent_end` and `turn_end` boundaries.
+        for (source, event) in [("campfire", "agent_end"), ("campfire", "turn_end")] {
+            let ingress = agent_hook_journal_ingress(source, event, None, json!({})).unwrap();
+            assert_eq!(ingress.kind, "agent.turn.completed", "{source}:{event}");
+        }
+    }
+
+    #[test]
     fn opencode_idle_is_a_completed_turn_not_a_session_end() {
         let idle = agent_hook_journal_ingress("opencode", "session.idle", None, json!({})).unwrap();
         assert_eq!(idle.kind, "agent.turn.completed");
