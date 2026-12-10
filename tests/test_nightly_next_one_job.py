@@ -186,6 +186,22 @@ class NightlyNextOneJobTests(unittest.TestCase):
         )
         self.assertLess(claim, first_secret, "the claim script runs before any secret is in reach")
 
+    def test_claim_script_exists_where_it_runs(self) -> None:
+        # Run 48451980253 (cmux32-glaeda): the claim ran `bash scripts/ci/signing-runner-claim.sh` before any
+        # checkout on an owned Mac (the build ref is checked out for hosted runners only) and exited 127.
+        steps = self.job.get("steps") or []
+        def index(pred):
+            return next(i for i, s in enumerate(steps) if pred(s))
+        bare = index(lambda s: str(s.get("run") or "").strip() == "bash scripts/ci/signing-runner-claim.sh")
+        checkout = index(lambda s: s.get("name") == "Checkout build ref")
+        self.assertLess(checkout, bare, "the bare scripts/ path needs the build ref checked out first")
+        self.assertIn("self-hosted", str(steps[bare].get("if")))
+        self.assertIn("!=", str(steps[bare].get("if")), "that claim is for hosted runners only")
+        owned = index(lambda s: str(s.get("run") or "").strip() == "bash .publish-tooling/scripts/ci/signing-runner-claim.sh")
+        tooling = index(lambda s: s.get("name") == "Checkout publication tooling at the workflow commit")
+        self.assertLess(tooling, owned, "an owned Mac claims from the publication tooling, after it is brought")
+        self.assertIn("== 'self-hosted'", str(steps[owned].get("if")))
+
     def test_it_keeps_the_split_paths_checks(self) -> None:
         names = [str(s.get("name") or "") for s in self.job.get("steps") or []]
         for name in ("Import signing cert", "Codesign apps", "Notarize app ticket through final DMG",

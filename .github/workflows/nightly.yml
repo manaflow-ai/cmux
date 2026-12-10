@@ -6886,8 +6886,10 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           submodules: recursive
-      # Claim before the CI-infra bootstrap steps can reach any secret-backed action.
+      # Claim before the CI-infra bootstrap steps can reach any secret-backed action. Only a hosted runner has the
+      # checkout above; an owned Mac's workspace has no scripts/ yet (nightly run 48451980253: exit 127 on cmux32-glaeda).
       - name: Claim the whole Mac for signing
+        if: runner.environment != 'self-hosted'
         run: bash scripts/ci/signing-runner-claim.sh
       - *ci-infra-scripts
       - *bring-mirror-checkout-action
@@ -6902,6 +6904,11 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: scripts
+      # An owned Mac claims from the publication tooling it just brought; the claim comes before any secret beyond the
+      # read-only CI-infra token.
+      - name: Claim the whole Mac for signing (owned Mac)
+        if: runner.environment == 'self-hosted'
+        run: bash .publish-tooling/scripts/ci/signing-runner-claim.sh
       - *ci-infra-scripts
       - name: Wait through GitHub API rate limits in this job's gh calls
         if: inputs.nightly_next_unsigned_run == ''
