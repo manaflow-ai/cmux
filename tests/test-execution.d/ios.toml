@@ -237,6 +237,11 @@ path = "tests/test_ios_sim_runtime.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ios_sim_set_volume.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_ios_sim_set_volume.py"
+
+[[test]]
 path = "tests/test_ios_sim_warm_dd.py"
 lane = "linux-guard"
 
@@ -244,6 +249,11 @@ lane = "linux-guard"
 path = "tests/test_ios_snappy.py"
 lane = "manual"
 reason = "No workflow step runs it yet. Run it yourself: python3 -I tests/test_ios_snappy.py"
+
+[[test]]
+path = "tests/test_ios_testflight_archive_bound.py"
+lane = "manual"
+reason = "A cmux-infra copy (.github/ci-infra.manifest, tests/fixtures/ci_infra_guards.txt): cmux-infra's Linux cmux-guards runs it, no cmux job does. Run it yourself: python3 tests/test_ios_testflight_archive_bound.py"
 
 [[test]]
 path = "tests/test_ios_testflight_archive_log.py"
