@@ -1,8 +1,7 @@
 /// The prompt field's growth motion, told to what moves with it (fieldGrowth.ts). Dispatched on the
 /// field (`.acpmux-md-field`), bubbling, in the edit's own task as the motion starts or retargets.
-/// The transcript (VirtualTranscript) takes the field's end height into its room at once, in one
-/// render, and moves its rows from where they are drawn on the same curve and clock, so no frame of
-/// the motion renders it again.
+/// The transcript (VirtualTranscript) records the event without doing layout in the observer callback,
+/// then takes the field's end height into its room and moves its rows in the following frame.
 export const FIELD_GROWTH_EVENT = "acpmux-field-growth";
 
 /// An attachment tile in the text took a new shape with no edit (its header read, its loading tile
