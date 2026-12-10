@@ -73,6 +73,7 @@ jobs:
       # Candidate mode only: the open pull request whose head this run signs.
       pr: ${{ steps.resolve.outputs.pr }}
     env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
       SOURCE_RUN_ID: ${{ inputs.source_run_id }}
       PR_HEAD_SHA: ${{ inputs.pr_head_sha }}
       RELEASE_TAG: cmux-next-dev
