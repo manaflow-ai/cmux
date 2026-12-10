@@ -31,11 +31,8 @@ WORKFLOWS_DIR = ROOT / ".github" / "workflows"
 CI_WORKFLOW = WORKFLOWS_DIR / "ci.yml"
 CI_GUARDS_WORKFLOW = WORKFLOWS_DIR / "ci-guards.yml"
 
-spec = importlib.util.spec_from_file_location("check_reusable_workflow_permissions", CHECKER)
-assert spec and spec.loader
-module = importlib.util.module_from_spec(spec)
-sys.modules[spec.name] = module
-spec.loader.exec_module(module)
+sys.path.insert(0, str(CHECKER.parent))
+import check_reusable_workflow_permissions as module  # noqa: E402
 
 # The manaflow-ai/cmux Actions setting "Workflow permissions" is "Read and write" (verified via
 # `gh api repos/manaflow-ai/cmux/actions/permissions/workflow` on 2026-09-08). It only matters for
