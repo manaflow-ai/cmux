@@ -52,6 +52,11 @@ match = re.fullmatch(r"cmux DEV (.+)\.app", os.path.basename(bundle))
 if not match:
     sys.exit(f"crash-ends-app-gate: expected a `cmux DEV <tag>.app` bundle, got {bundle}")
 tag = match.group(1)
+# The gate names the socket and hands it to the app (CMUX_NEXT_SOCKET_PATH, LaunchIdentity.socketOverrideKey); it never
+# guesses it from the copy's name. The app derives its own socket from its bundle id and shipped tag
+# (BuildIdentity.KeptNames), and the build fleet's app is `com.cmuxterm.app.debug.ci.scheme.<hash>`: its copy named
+# `cmux DEV ci-crash-<run>.app` listened on another path, so every launch of a fleet app read "first frame never drew"
+# while its window was up (run 47231268137, ultra2-glaeda-8; the cmux13s pass compiled locally, an untagged bundle).
 sock = f"/tmp/cmux-debug-{tag}.sock"
 os.makedirs(opts.out, exist_ok=True)
 
@@ -149,7 +154,7 @@ def run(kind):
            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_NEXT_SOCKET_MODE": "automation",
            "CMUX_NEXT_CONFIG_FILE": config, "CMUX_NEXT_GHOSTTY_CONFIG": ghostty,
            "CMUX_NEXT_CHIEF_ISOLATED": "1", "CMUX_NEXT_CHIEF_HOME": os.path.join(scratch, "chief"),
-           "CMUX_NEXT_DEV_SENTRY": "1"}
+           "CMUX_NEXT_DEV_SENTRY": "1", "CMUX_NEXT_SOCKET_PATH": sock}
     teardown = TagTeardown(bundle)
     teardown.install()
     log = open(os.path.join(opts.out, f"app-{kind}.log"), "a")

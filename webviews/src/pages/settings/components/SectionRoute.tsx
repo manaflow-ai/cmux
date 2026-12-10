@@ -1,6 +1,6 @@
-import { useParams, useSearch } from "@tanstack/react-router";
+import { useParams, useRouterState, useSearch } from "@tanstack/react-router";
 import { shownSection } from "../categories";
-import { useSettingsState } from "../context";
+import { useDevBuild, useSettingsRouter } from "../context";
 import type { SettingsSearch } from "../router";
 import { resolveSettingsLink } from "../settingsLinks";
 import { SectionView } from "./SectionView";
@@ -14,11 +14,19 @@ import { SectionView } from "./SectionView";
  * a link that names nothing the page knows says so at the top of the page it opened.
  */
 export function SectionRoute() {
+  const router = useSettingsRouter();
   const { section } = useParams({ strict: false }) as { section?: string };
   const search = useSearch({ strict: false }) as SettingsSearch;
-  const state = useSettingsState();
+  const landingKey = useRouterState({
+    router,
+    select: (routerState) => {
+      const state = routerState.location.state as { __TSR_key?: string } | undefined;
+      return state?.__TSR_key ?? routerState.location.href;
+    },
+  });
+  const devBuild = useDevBuild();
   const link = resolveSettingsLink(section, search.focus);
-  const shown = shownSection(link.section, state.host?.dev_build === true);
+  const shown = shownSection(link.section, devBuild);
   const same = shown === link.section;
   return (
     <SectionView
@@ -30,6 +38,7 @@ export function SectionRoute() {
       target={same ? link.target : null}
       targetRequired={same && link.targetRequired}
       missing={link.missing}
+      landingKey={landingKey}
     />
   );
 }

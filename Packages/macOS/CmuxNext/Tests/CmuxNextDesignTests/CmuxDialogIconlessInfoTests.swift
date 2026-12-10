@@ -46,7 +46,8 @@ struct CmuxDialogIconlessInfoTests {
         let card = CmuxDialogView(dialog: .standalone(Self.spec, activeLook: nil, onPress: { _ in }))
         card.layoutSubtreeIfNeeded()
         let circle = try #require(Self.find(NSImageView.self, in: card) { $0.identifier?.rawValue == "cmux.dialog.info" })
-        let title = try #require(Self.find(NSTextField.self, in: card) { $0.stringValue == "Add Machine" })
+        // The title is a ThemedLabel (a ChromeLabel, an NSView that draws its text), as every card line is since #41667.
+        let title = try #require(Self.find(ChromeLabel.self, in: card) { $0.stringValue == "Add Machine" })
         let c = circle.convert(circle.bounds, to: card), t = title.convert(title.bounds, to: card)
         #expect(c.minX >= t.maxX && c.minX - t.maxX < 16)
         #expect(c.maxX < card.bounds.width / 2)
@@ -61,7 +62,7 @@ struct CmuxDialogIconlessInfoTests {
         func point(_ view: NSView) -> NSPoint { view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil) }
         let field = Self.find(NSTextField.self, in: card) { $0.isEditable }
         let button = card.buttonView("add")
-        let title = Self.find(NSTextField.self, in: card) { $0.stringValue == "Add Machine" }
+        let title = Self.find(ChromeLabel.self, in: card) { $0.stringValue == "Add Machine" }
         #expect(field.map { panel.startsDrag(at: point($0)) } == false)
         #expect(button.map { panel.startsDrag(at: point($0)) } == false)
         #expect(title.map { panel.startsDrag(at: point($0)) } == true)

@@ -19,6 +19,8 @@ nonisolated public extension Array where Element == [String: Any] {
     /// The option of these offered ones an allow once (`allow`) or a deny maps to; nil when not
     /// offered exactly once.
     func acpmuxOption(allow: Bool) -> String? { AcpmuxPermissionPrompt.option(allow: allow, offered: self) }
+    /// The offered `allow_always` option (an Always allow), else nil.
+    var acpmuxAlwaysOption: String? { AcpmuxPermissionPrompt.alwaysOption(offered: self) }
 }
 
 nonisolated public extension String {

@@ -222,13 +222,36 @@
   background: none;
 }
 .acpmux-md ul {
-  padding-left: 22px;
+  --acpmux-ul-indent: 1.65em;
+  padding-left: var(--acpmux-ul-indent);
 }
-/* A number hangs left of its item, and WebKit puts about 1.2em between it and the text. The
-   editor scrolls and clips at its own edge, so this padding is all the room a number has: 22px
-   cut the left of "1." (Austin 2026-10-20). 3em holds "10." in SF and in DejaVu Sans (the gallery runner). */
+/* Ordered list numbers draw at a fixed 0.55em (~7.7px) lead via a left-aligned counter rather than
+   WebKit's right-aligned UA ::marker, which needed 3em of padding to avoid clipping "10." (Austin
+   2026-10-20) and left ~24px of empty space before single-digit items. Multi-digit lists widen via
+   data-ol-digits (MarkdownField.tsx) so numbers never touch item text. */
 .acpmux-md ol {
-  padding-left: 3em;
+  --acpmux-ol-lead: 0.55em;
+  --acpmux-ol-indent: 1.9em;
+  list-style: none;
+  padding-left: var(--acpmux-ol-indent);
+}
+.acpmux-md ol[data-ol-digits="2"] {
+  --acpmux-ol-indent: 2.6em;
+}
+.acpmux-md ol[data-ol-digits="3"] {
+  --acpmux-ol-indent: 3.3em;
+}
+.acpmux-md ol[data-ol-digits="4"] {
+  --acpmux-ol-indent: 4em;
+}
+.acpmux-md ol > li::before {
+  content: counter(list-item) ".";
+  position: absolute;
+  left: calc(var(--acpmux-ol-lead) - var(--acpmux-ol-indent));
+  top: 0;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  user-select: none;
 }
 .acpmux-md li > p {
   margin: 0;
@@ -343,9 +366,12 @@
   border: 2px solid var(--agent-accent);
   pointer-events: none;
 }
-/* A selected numbered item: around its number, inside the editor's edge. */
+/* A selected list item: around its marker, inside the editor's edge. */
+.acpmux-md ul > li.ProseMirror-selectednode::after {
+  left: calc(var(--grid-half-step) - var(--acpmux-ul-indent));
+}
 .acpmux-md ol > li.ProseMirror-selectednode::after {
-  left: calc(2px - 3em);
+  left: calc(var(--grid-half-step) - var(--acpmux-ol-indent));
 }
 .acpmux-md img.ProseMirror-separator {
   display: inline !important;
@@ -751,4 +777,12 @@
 .acpmux-md .is-titled[data-title][data-icon]::after {
   margin-inline-start: calc(-1 * (var(--cmux-link-chip-pad-inline) + var(--cmux-link-chip-icon)));
   padding-inline-start: calc(var(--cmux-link-chip-pad-inline) + var(--cmux-link-chip-icon) + var(--ds-space-1, 4px));
+}
+
+/* idleCaret.ts: after a quiet spell the page's caret stops blinking and stays drawn. A blinking
+   caret on a shown, idle pane kept the GPU process waking at the refresh rate. */
+html.caret-still [contenteditable],
+html.caret-still input,
+html.caret-still textarea {
+  caret-animation: manual;
 }

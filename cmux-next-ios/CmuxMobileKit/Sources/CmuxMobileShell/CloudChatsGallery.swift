@@ -1,34 +1,23 @@
 #if DEBUG && os(iOS)
-import CmuxMobileDesign
 import CmuxMobileLive
 import Observation
-import QuartzCore
 import SwiftUI
 
-private let theme = CmuxMobileTheme.standard
-
-/// A Cloud machine's chats (``CloudMachineChatsList``, on the shared ``PagedList``) on fixed chats,
-/// for screenshots and UI tests of every state (verify/paged-list.md), with the lab's measurement
-/// line (`lab.hud`). Launch with `-cmux-mobile-paged-screen cloudchats:SCENARIO`:
-/// - `fast`: 600 chats: a page of 100 more is read as the reader nears the end, and lands at once;
-/// - `slow`: 300 chats: a page more is read slowly, so the end spins until `lab.deliver` answers
-///   the read (as acpmux's page lands);
+/// A Cloud machine's chats (``CloudMachineChatsList``, the screen's own `List`) on fixed chats, for
+/// screenshots and UI tests of every state. Launch with `-cmux-mobile-paged-screen cloudchats:SCENARIO`:
+/// - `fast`: 600 chats, a page of 100 shown; Show Older Chats adds a page;
 /// - `end`: 150 chats; `empty`: none;
 /// - `connecting`: the machine never answers (the wait shows); `connectfail`: the connect failed
 ///   (Retry connects again, then as `fast`);
-/// - `olderfail`: 300 chats, and the first read of a page more fails (the end's Try Again reads it);
-/// - `live`: 300 chats; `lab.bump` updates a chat near the top (the 6th, then the 7th…), which
-///   moves to the top, as a chat that just ran does.
-/// `-cmux-mobile-paged-lab-clean` hides the measurement line and the buttons for screenshots.
+/// - `live`: 300 chats; the toolbar's Bump (`lab.bump`) has a chat near the top (the 6th, then the
+///   7th…) run again, so it moves to the top, as a chat that just ran does.
+/// `-cmux-mobile-paged-lab-clean` hides the Bump button for screenshots.
 struct CloudChatsGallery: View {
     let scheme: ColorScheme?
     let clean: Bool
     @State private var hub: CloudChatsGalleryHub
     @State private var shown = CloudChatList.pageSize
     @State private var connectingSince = Date.now
-    @State private var hud = PagedLabHUD()
-    @State private var probe = PagedListProbe()
-    @State private var hitchLog = CloudChatsHitchLog()
 
     init(scenario: String, scheme: ColorScheme?, clean: Bool) {
         self.scheme = scheme
@@ -37,8 +26,6 @@ struct CloudChatsGallery: View {
     }
 
     var body: some View {
-        let state = CloudChatsListState(rows: hub.rows, hasOlder: hub.hasOlder, pageShown: hub.pageShown, shown: shown,
-                                        failure: hub.failure)
         NavigationStack {
             Group {
                 switch hub.state {
@@ -48,128 +35,27 @@ struct CloudChatsGallery: View {
                     CloudChatsConnectFailed(cause: "Studio Mac didn't reach Build Box. Check that the Mac is awake and online.",
                                             retry: { Task { await hub.connect() } })
                 case .ready:
-                    CloudMachineChatsList(state: state, shown: $shown, select: { _ in },
-                                          retry: { Task { await hub.read(shown: shown, again: true) } }, probe: probe)
+                    let listed = hub.newest(shown: shown)
+                    CloudMachineChatsList(rows: listed.rows, hasOlder: listed.hasOlder, shown: $shown, select: { _ in })
                 }
             }
-            // A page more is read when the list asks for it, as the screen reads acpmux's.
-            .task(id: shown) { await hub.read(shown: shown) }
-            .background(theme.colors.bg.color.ignoresSafeArea())
             .navigationTitle("Build Box")
             .navigationBarTitleDisplayMode(.inline)
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if !clean { controls(edge: state.edge) }
+            .toolbar {
+                if !clean, hub.scenario == "live" {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Bump") { hub.bump() }
+                            .accessibilityIdentifier("lab.bump")
+                    }
+                }
             }
         }
         .preferredColorScheme(scheme)
-        .task {
-            probe.pageLanded = { [hud, hitchLog] shift, rows in
-                hud.landed(shift: shift, rows: rows)
-                hitchLog.landed(rows: rows)
-            }
-            probe.scrolling = { [hud, hitchLog] moving in
-                hud.scrolling(moving)
-                hitchLog.scrolling(moving)
-            }
-            await hub.connect()
-        }
-    }
-
-    private func controls(edge: PagedListEdge) -> some View {
-        VStack(spacing: 4) {
-            Text(hud.line)
-                .font(theme.type.meta)
-                .monospacedDigit()
-                .foregroundStyle(theme.colors.label2.color)
-                .accessibilityIdentifier("lab.hud")
-                .accessibilityValue(hud.json(edge: Self.name(edge)))
-            // Each hitch: when, how long, the main thread's CPU in it, and the nearest page landing.
-            Text(verbatim: "hitches \(hitchLog.hitches.count)")
-                .font(theme.type.meta)
-                .foregroundStyle(theme.colors.label2.color)
-                .accessibilityIdentifier("lab.hitches")
-                .accessibilityValue(hitchLog.json)
-            HStack(spacing: 16) {
-                Button("Deliver") { hub.deliver() }
-                    .accessibilityIdentifier("lab.deliver")
-                Button("Bump") { hub.bump() }
-                    .accessibilityIdentifier("lab.bump")
-            }
-            .buttonStyle(.cmuxPressFill)
-            .font(theme.type.meta)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 4)
-        .background(.bar)
-    }
-
-    static func name(_ edge: PagedListEdge) -> String {
-        switch edge {
-        case .more: "more"
-        case .loading: "loading"
-        case .failed: "failed"
-        case .end: "end"
-        }
+        .task { await hub.connect() }
     }
 }
 
-/// Every hitch of the gallery's scrolls, each with the main thread's CPU time in its frame and how
-/// far it was from the nearest page landing: a hitch at a landing with a busy main thread is the
-/// list's work; one far from any landing with an idle main thread is the simulator's renderer.
-@MainActor
-@Observable
-final class CloudChatsHitchLog {
-    struct Hitch: Codable {
-        var ms: Double
-        var cpuMs: Double?
-        /// Seconds from the hitch's frame to the nearest page landing in its window (nil: none).
-        var fromLanding: Double?
-        var rowsAtLanding: Int?
-    }
-
-    private(set) var hitches: [Hitch] = []
-    @ObservationIgnored private let log = FrameIntervalLog(enabled: true)
-    @ObservationIgnored private var start: CFTimeInterval = 0
-    @ObservationIgnored private var landings: [(at: CFTimeInterval, rows: Int)] = []
-
-    init() {
-        log.onSummary = { [weak self] stats in self?.add(stats) }
-    }
-
-    func scrolling(_ moving: Bool) {
-        if moving {
-            log.begin("cloud-chats")
-            start = CACurrentMediaTime()
-            landings = []
-        } else {
-            log.end()
-        }
-    }
-
-    func landed(rows: Int) {
-        landings.append((CACurrentMediaTime() - start, rows))
-    }
-
-    private func add(_ stats: FrameIntervalStats) {
-        guard let intervals = stats.intervalsMs else { return }
-        let cpu = stats.mainThreadCPUPerFrameMs
-        var at = 0.0
-        for (index, ms) in intervals.enumerated() {
-            at += ms / 1000
-            guard ms > stats.expectedMs * 1.5 else { continue }
-            let nearest = landings.min { abs($0.at - at) < abs($1.at - at) }
-            hitches.append(Hitch(ms: ms, cpuMs: cpu.flatMap { $0.indices.contains(index) ? $0[index] : nil },
-                                 fromLanding: nearest.map { (($0.at - at) * 1000).rounded() / 1000 }, rowsAtLanding: nearest?.rows))
-        }
-    }
-
-    var json: String {
-        (try? String(decoding: JSONEncoder().encode(hitches), as: UTF8.self)) ?? "[]"
-    }
-}
-
-/// What the gallery's Cloud machine holds (its chats newest first), the page of them read last, and
-/// the connect's state: the screen's acpmux page read, on fixed chats.
+/// What the gallery's Cloud machine holds (its chats newest first) and the connect's state, on fixed chats.
 @MainActor
 @Observable
 final class CloudChatsGalleryHub {
@@ -177,18 +63,9 @@ final class CloudChatsGalleryHub {
 
     let scenario: String
     private(set) var state = Phase.connecting
-    /// The chats drawn: the first `pageShown` of the machine's.
-    private(set) var rows: [CloudChatsListItem] = []
-    private(set) var hasOlder = false
-    private(set) var pageShown = 0
-    /// The last read of a page more failed.
-    private(set) var failure: String?
-    @ObservationIgnored private var all: [CloudChatsListItem] = []
+    private var all: [CloudChatsListItem] = []
     @ObservationIgnored private var connects = 0
     @ObservationIgnored private var bumps = 0
-    @ObservationIgnored private var failedOnce = false
-    /// `slow`: the read of a page more waits here until `deliver`.
-    @ObservationIgnored private var held: CheckedContinuation<Void, Never>?
 
     init(scenario: String) { self.scenario = scenario }
 
@@ -205,37 +82,15 @@ final class CloudChatsGalleryHub {
         switch scenario {
         case "empty": all = []
         case "end": all = (0..<150).map(Self.chat)
-        case "slow", "olderfail", "live": all = (0..<300).map(Self.chat)
+        case "live": all = (0..<300).map(Self.chat)
         default: all = (0..<600).map(Self.chat)
         }
-        page(CloudChatList.pageSize)
         state = .ready
     }
 
-    /// Reads the first `shown` chats, as the screen reads acpmux's page: a page more is slow in
-    /// `slow` (until `deliver`) and fails once in `olderfail`.
-    func read(shown: Int, again: Bool = false) async {
-        guard state == .ready, shown > pageShown, hasOlder else { return }
-        if again { failure = nil }
-        switch scenario {
-        case "slow":
-            // One read waits at a time: an earlier one answers first.
-            deliver()
-            await withCheckedContinuation { held = $0 }
-        case "olderfail" where !failedOnce:
-            failedOnce = true
-            failure = "Couldn't load older chats."
-            return
-        default:
-            break
-        }
-        page(shown)
-    }
-
-    /// The slow read of a page more answers (`slow`).
-    func deliver() {
-        held?.resume()
-        held = nil
+    /// The first `shown` chats, as the screen draws the hub's (``CloudChatList/newest(_:shown:)``).
+    func newest(shown: Int) -> (rows: [CloudChatsListItem], hasOlder: Bool) {
+        (Array(all.prefix(shown)), all.count > shown)
     }
 
     /// A chat near the top ran again: it moves to the top with its new prompt.
@@ -245,14 +100,6 @@ final class CloudChatsGalleryHub {
         guard let index = all.firstIndex(where: { $0.id == id }) else { return }
         let chat = all.remove(at: index)
         all.insert(CloudChatsListItem(id: chat.id, title: chat.title, prompt: "Ran again (\(bumps)): \(chat.prompt ?? "a new turn")"), at: 0)
-        page(pageShown)
-    }
-
-    private func page(_ shown: Int) {
-        rows = Array(all.prefix(shown))
-        hasOlder = all.count > shown
-        pageShown = shown
-        failure = nil
     }
 
     static func chat(_ n: Int) -> CloudChatsListItem {

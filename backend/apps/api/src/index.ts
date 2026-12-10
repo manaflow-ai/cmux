@@ -49,9 +49,7 @@ export { ModelKeys } from "./model-keys.ts"
 export { HandoffDO } from "./handoffs/handoff-do.ts"
 export { HandoffIndexDO } from "./handoffs/index-do.ts"
 import { handleHandoffs, HANDOFFS_PATH } from "./handoffs/routes.ts"
-export { AutoSessionDO } from "./auto-sessions/session-do.ts"
-export { AutoSessionIndexDO } from "./auto-sessions/index-do.ts"
-import { AUTO_SESSIONS_PATH, handleAutoSessions } from "./auto-sessions/routes.ts"
+export { AutoSessionDO, AutoSessionIndexDO, CloudDO, TrajectoryDO } from "./cloud-do-retired.ts"
 export { AddressDO } from "./address-do.ts"
 export { ConversationDO } from "./conversation-do.ts"
 export { MuxDO } from "./mux-do.ts"
@@ -72,8 +70,6 @@ export { HandDO } from "./hand-do.ts"
 import { HAND_PATH, handleHands } from "./hand-routes.ts"
 export { TeamVmDO } from "./team-vm-do.ts"
 export { WireTicketDO } from "./wire-ticket.ts"
-export { TrajectoryDO } from "./cloud-trajectory-store.ts"
-export { CloudDO } from "./cloud-do-retired.ts"
 import { BILLING_LEVELS_PATH, BILLING_SYNC_PATH, handleBillingLevels, handleBillingSync } from "./billing-levels.ts"
 import { BILLING_TEAM_MODE_PATH, handleBillingTeamMode } from "./billing-team-mode.ts"
 import { CREDITS_ADMIN_PATH, handleCreditsAdmin } from "./credits-admin.ts"
@@ -280,13 +276,14 @@ export default {
     // Cloud work mode's hand-offs (handoffs/routes.ts): the owner's sessions on cloud machines, and their machines' reports.
     const handoff = url.pathname.match(HANDOFFS_PATH)
     if (handoff) return handleHandoffs(request, env, handoff)
-    // Auto mode (auto-sessions/routes.ts): chats that move to the owner's Cloud machine when the laptop goes away, and back.
-    const autoSession = url.pathname.match(AUTO_SESSIONS_PATH)
-    if (autoSession) return handleAutoSessions(request, env, autoSession)
     if (url.pathname === "/v1/presence-key" && request.method === "POST") return handlePresenceKey(request, env)
     if (url.pathname.startsWith("/v1/inference/")) return inference(url.pathname, request, env, ctx)
     // The live model catalog (models-catalog/route.ts): public reads, internal publish and kill switch.
     if (url.pathname.startsWith("/v1/models/") || url.pathname.startsWith("/internal/v1/models/")) return (await import("./models-catalog/route.ts")).handleModelsCatalog(env, request, url.pathname)
+    // cmux-next feature flags (feature-flags/route.ts): edge evaluation, PostHog exposure bridge, and PlanetScale admin API.
+    if (url.pathname.startsWith("/v1/flags/") || url.pathname === "/internal/v1/flags" || url.pathname.startsWith("/internal/v1/flags/")) {
+      return (await import("./feature-flags/route.ts")).handleFeatureFlags(env, request, url.pathname, ctx)
+    }
     // Home attachments (home-attachments.ts): intent, commit and URL mint need a bearer; the slot and the signed URL are the credential.
     if (url.pathname === "/v1/home/attachments/intent" && request.method === "POST") return handleAttachmentIntent(request, env)
     if (url.pathname === "/v1/home/attachments/commit" && request.method === "POST") return handleAttachmentCommit(request, env)

@@ -1,5 +1,6 @@
 import CmuxNextDaemon
 import CmuxNextSettings
+import Foundation
 import Observation
 import Testing
 @testable import CmuxNextAgentPane

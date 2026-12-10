@@ -62,8 +62,6 @@ class StaleTooling(unittest.TestCase):
         self.assertLess(wf.index(branch), wf.index('[[ "$rc" -le 1 ]] ||'))
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 LOOP = "scripts/ci/ios_verify.py"
@@ -146,3 +144,7 @@ class AutoRunsPastBaseOnlyHarnessChanges(unittest.TestCase):
         git = fake_git3({SIM: "old"}, {SIM: "old"}, {SIM: "new"})
         with mock.patch.object(ios_verify, "git", git), mock.patch.object(ios_verify, "SCRIPTS_AT", None):
             self.assertFalse(ios_verify.auto_tolerates("a" * 40, "origin/feat-cmux-next", [SIM]))
+
+
+if __name__ == "__main__":
+    unittest.main()

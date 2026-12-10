@@ -19,7 +19,12 @@ async fn a_marker_that_is_on_decides_acpmuxs_build_over_the_r2_channel() {
         (MARKER_COMMIT, sha_of(&new).as_str())
     );
     let asked = files.asked();
-    assert_eq!(asked[0], channel_url(CHANNEL).unwrap(), "the R2 channel is still read first");
+    assert_eq!(asked[0], signed_url(CHANNEL).unwrap(), "the signed R2 channel is tried first");
+    assert_eq!(
+        asked[1],
+        channel_url(CHANNEL).unwrap(),
+        "pre-ratchet falls back to the legacy R2 channel"
+    );
     assert!(asked.contains(&artifact_url(&sha_of(&new))), "{asked:?}");
     assert!(asked.contains(&presigned(&sha_of(&new))), "{asked:?}");
     assert!(!asked.contains(&binary_url()), "the R2 binary is not downloaded: {asked:?}");

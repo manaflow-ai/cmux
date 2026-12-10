@@ -6,7 +6,7 @@
     fixit_handoff.py land --culprit SHA --tip SHA --clear true|false [--patch FILE] ...   push it, or open its pull request
 
 Leo, 2026-11-22: "should've been caught and fixed faster. hell, maybe even should've been automatic. how are our fixit
-type things for lint errors and random bullshit?" and, at 06:01Z: "if the fix is clear i think you guys should be able
+type things for lint errors and random nonsense?" and, at 06:01Z: "if the fix is clear i think you guys should be able
 to unilaterally push commits directly." #49052 broke the webview type check on feat-cmux-next; fixit-compile saw the
 error from 02:10Z in the nightly, logged "the red is left for a fix agent", and nothing picked it up until a human
 pushed the fix at 05:06Z.
@@ -28,7 +28,7 @@ no machine fix. `signal` reads it in the job that ran the check; a separate job 
         TEAMMATE_HOLD for a teammate, for next-autoland to land pinned. A revert that conflicts opens nothing.
 
 cargo (the cmux-tui-lib check, `cargo check --locked -p cmux-tui-lib --lib --tests`). Leo, 2026-11-29: "a lot of these
-should be deterministic/should honestly block changes from going in, like this is lint level shit you would've seen
+should be deterministic/should honestly block changes from going in, like this is lint level stuff you would've seen
 block scompiles and thereforeshouldnt merge". #67401 made `error[E0365]: ChatName is private` on feat-cmux-next at
 11:48Z and no fixer existed for a Rust red; a person fixed it in #67967 3 h 2 min later. For cargo, find first tries
 the machine fixes on the tip (PATCHERS: fixit_compile's MachineApplicable plan, then clippy --fix): the first patch
@@ -69,7 +69,7 @@ CHECKS = {
     "web": ("web", "bun install --frozen-lockfile >/dev/null", "bun run typecheck"),
     # The Rust compile the base build jobs run (cmux-tui artifacts' "Build cmux-tui (Linux cross)", the machine
     # channel, the journey stub leg), as one cargo check of the crate that pulls in the workspace. Leo, 2026-11-29:
-    # "this is lint level shit you would've seen block scompiles". The setup is the probe commit's ghostty-next pin
+    # "this is lint level stuff you would've seen block scompiles". The setup is the probe commit's ghostty-next pin
     # (libghostty-vt for ghostty-vt-sys) and its locked crates; the target dir stays between probes (ignored by git
     # clean), so each probe after the first is an incremental check.
     "cargo": ("cmux-tui",
@@ -77,6 +77,14 @@ CHECKS = {
               "cargo fetch --locked >/dev/null 2>&1",
               "cargo check --locked -p cmux-tui-lib --lib --tests"),
 }
+# The checks whose red stops a build. cargo is the Rust compile the base build jobs run; webviews and web are
+# source type checks only: the app build runs `vp build` with --skip-checks (scripts/build-webviews-app.sh), so a
+# type error there never stops a build or the NIGHTLY. Leo, 2026-12-04, on a revert of #68753 for exactly such a
+# red: "do we really need to reert 68753? if it's red but nonblocknig why not just... imrpove ti?". A red outside
+# this set gets a fix-forward issue for the culprit's author, not a revert. FIXIT_REVERT_NONBLOCKING=1 restores
+# the revert for every check.
+BUILD_BLOCKING = {"cargo"}
+FIX_FORWARD_LABEL = "fixit-fix-forward"
 # A red the check must show to count as red: a cargo check killed for memory, or a toolchain download that failed
 # inside it, prints no compiler error and is no verdict on the commit (ProbeError), not a culprit.
 # rustc's rendered error always has its `--> file:line:col` line under it; cargo's own `error: failed to run custom
@@ -475,8 +483,62 @@ def land_patch(args: argparse.Namespace, cwd: Path, out: dict, api=pmb.gh_api, p
     body.append("Opened by .github/workflows/fixit-handoff.yml (scripts/ci/oops/fixit_handoff.py land --patch).")
     created = api(f"repos/{args.repo}/pulls", method="POST",
                   fields={"head": branch_name, "base": args.branch, "title": title, "body": "\n\n".join(body)}) or {}
+    label_nightly(args.repo, created, api=api)
     out.update(action="pr", url=created.get("html_url", ""), kind="patch")
     return out
+
+
+def fix_forward(args: argparse.Namespace, out: dict, pr: str, who: str, subject: str, api=pmb.gh_api) -> dict:
+    """A red that stops no build: no revert. One open issue (never a second for the same change) tells the culprit's
+    author to fix it forward, and is assigned to them when their login is readable."""
+    title = f"fixit-handoff: fix forward the {args.check} type check on {args.branch} ({who})"
+    open_issues = api(f"repos/{args.repo}/issues?state=open&labels={FIX_FORWARD_LABEL}&per_page=100") or []
+    for issue in open_issues:
+        if issue.get("title") == title and "pull_request" not in issue:
+            out.update(action="exists", url=issue.get("html_url", ""))
+            return out
+    author = ""
+    if pr:
+        try:
+            author = ((api(f"repos/{args.repo}/pulls/{pr}") or {}).get("user") or {}).get("login") or ""
+        except RuntimeError:
+            author = ""
+    body = (f"The {args.check} type check went red on {args.branch} at {who} (`{args.culprit}`, \"{subject}\"). It "
+            f"stops no build and no NIGHTLY (the app build runs `vp build` only), so it is not reverted: fix it forward "
+            f"in a pull request, keeping the change's behaviour, with no `any` and no check disabled.\n\n"
+            f"Leo, 2026-12-04: \"if it's red but nonblocknig why not just... imrpove ti?\"\n\n"
+            f"{args.reason}. {args.origin}".rstrip())
+    fields = {"title": title, "body": body, "labels": [FIX_FORWARD_LABEL]}
+    if author:
+        fields["assignees"] = [author]
+    try:
+        created = api(f"repos/{args.repo}/issues", method="POST", fields=fields) or {}
+    except RuntimeError as error:
+        # An agent author (a coding agent's PR) cannot be assigned with the App's installation token: GitHub answers
+        # 403 "Assigning agents is not supported with GitHub App installation tokens", and the land job went red on
+        # feat-cmux-next (2026-12-09, runs 48271640273, 48289009068). The issue still opens, naming the author.
+        if "assignees" not in fields or "ssign" not in str(error):
+            raise
+        print(f"fixit-handoff: assigning {author} refused ({str(error)[-160:]}); opening the issue unassigned",
+              file=sys.stderr)
+        fields.pop("assignees")
+        fields["body"] = f"{body}\n\nAuthor: `{author}` (not assignable with the App's token)."
+        created = api(f"repos/{args.repo}/issues", method="POST", fields=fields) or {}
+    out.update(action="fix-forward", url=created.get("html_url", ""), author=author)
+    return out
+
+
+def label_nightly(repo: str, created: dict, api=pmb.gh_api) -> None:
+    """The opened fix or revert unblocks the NIGHTLY (a red feat-cmux-next holds it): label it pmb.NIGHTLY_LABEL, so an
+    App approves its head at compile-green (leo-workspace tools/review_approve.py). Leo, 2026-12-04: "we cant have
+    approval holds for these. we need to remove these in thsi case". A refused label is one stderr line."""
+    number = str(created.get("number") or str(created.get("html_url") or "").rstrip("/").rsplit("/", 1)[-1])
+    if not number.isdigit():
+        return
+    try:
+        api(f"repos/{repo}/issues/{number}/labels", method="POST", fields={"labels": [pmb.NIGHTLY_LABEL]})
+    except RuntimeError as err:
+        print(f"label {pmb.NIGHTLY_LABEL} on #{number}: {err}", file=sys.stderr)
 
 
 def land(args: argparse.Namespace, api=pmb.gh_api, push=direct_push, start=pmb.start_branch,
@@ -498,6 +560,8 @@ def land(args: argparse.Namespace, api=pmb.gh_api, push=direct_push, start=pmb.s
     if existing:
         out.update(action="exists", url=existing[0].get("html_url", ""))
         return out
+    if args.check not in BUILD_BLOCKING and os.environ.get("FIXIT_REVERT_NONBLOCKING") != "1":
+        return fix_forward(args, out, pr, who, subject, api=api)
     git("checkout", "--quiet", "--force", "--detach", args.tip, cwd=cwd)
     parents = git("rev-list", "--parents", "-n1", args.culprit, cwd=cwd).split()[1:]
     mainline = ["-m", "1"] if len(parents) > 1 else []
@@ -531,6 +595,8 @@ def land(args: argparse.Namespace, api=pmb.gh_api, push=direct_push, start=pmb.s
     created = api(f"repos/{args.repo}/pulls", method="POST",
                   fields={"head": branch_name, "base": args.branch, "title": title,
                           "body": revert_body(args, author, who, refusal)}) or {}
+    if not author:  # a teammate's held revert is theirs: no agent labels it (post_merge_batch TEAMMATE_HOLD)
+        label_nightly(args.repo, created, api=api)
     out.update(action="held" if author else "pr", url=created.get("html_url", ""), author=author)
     return out
 
@@ -558,8 +624,10 @@ def cmd_land(args: argparse.Namespace) -> int:
             say(f"the direct push to {args.branch} was refused:\n\n```\n{out['refusal']}\n```", args.summary)
         say(f"revert pull request{' (held: ' + out.get('author', '') + ')' if action == 'held' else ''}: {out['url']}",
             args.summary)
+    elif action == "fix-forward":
+        say(f"the {args.check} red stops no build, so no revert: fix-forward issue {out['url']}", args.summary)
     elif action == "exists":
-        say(f"a revert pull request is already open: {out['url']}", args.summary)
+        say(f"a revert pull request or fix-forward issue is already open: {out['url']}", args.summary)
     else:
         say(f"nothing pushed or opened: {out.get('note', action)}", args.summary)
     pmb.write_outputs(args.github_output, {k: str(v) for k, v in out.items() if k != "refusal"})

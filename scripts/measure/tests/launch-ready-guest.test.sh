@@ -38,7 +38,7 @@ plutil() {
   echo "plutil $*" >>"$calls"
   case "$1" in
     -extract) echo "$stub_id" ;;
-    -replace) stub_id="$4" ;;
+    -replace) if [[ "$2" == CFBundleIdentifier ]]; then stub_id="$4"; fi ;;
   esac
 }
 codesign() { echo "codesign $*" >>"$calls"; }
@@ -47,6 +47,8 @@ line="$(guest_copy "$root/out" head "$app"; echo "apps=$LR_GUEST_APPS")"
   || fail "guest_copy printed '$line'"
 grep -qx "plutil -replace CFBundleIdentifier -string com.cmuxterm.next.nightly.launch-ready $app/Contents/Info.plist" "$calls" \
   || fail "bundle id not replaced: $(cat "$calls")"
+grep -qx "plutil -replace CrProductDirName -string com.cmuxterm.next.nightly.launch-ready/Chromium $app/Contents/Info.plist" "$calls" \
+  || fail "CrProductDirName not replaced: $(cat "$calls")"
 for key in CFBundleURLTypes CFBundleDocumentTypes UTExportedTypeDeclarations NSServices; do
   grep -qx "plutil -remove $key $app/Contents/Info.plist" "$calls" || fail "$key not removed"
 done

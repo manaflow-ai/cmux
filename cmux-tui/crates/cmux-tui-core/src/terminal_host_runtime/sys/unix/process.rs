@@ -1,16 +1,14 @@
 //! Process probes and process-group signals (cx-ko2e `ProcessProbe` and
 //! `ProcessTree` seams, Unix side). Moved from `unix/unadoptable.rs`.
 
-/// Positive proof that no process has `pid` (ESRCH). Permission errors and
-/// live processes are not proof.
+/// Positive proof that no process has `pid` (ESRCH), or that it exited and
+/// waits to be reaped (a zombie). Permission errors and live processes are not
+/// proof.
 pub(crate) fn process_definitely_absent(pid: u32) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(pid) else { return true };
-    // SAFETY: signal zero performs a liveness/permission probe and does not
-    // deliver a signal to the target process.
-    if unsafe { libc::kill(pid, 0) } == 0 {
-        return false;
+    if libc::pid_t::try_from(pid).is_err() {
+        return true;
     }
-    std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+    cmux_process::pid::gone(pid)
 }
 
 /// SIGKILL the process group `pid` leads. Ok(false) when the signal was not

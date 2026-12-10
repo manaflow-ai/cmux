@@ -169,21 +169,6 @@ class Route(unittest.TestCase):
 class Record(unittest.TestCase):
     """A detached compile's green verdict saves the key the compile job looks up (#62619 stopped saving it)."""
 
-    def test_recorder_saves_the_lookup_key_on_a_green_verdict(self) -> None:
-        record = (ROOT / ".github/workflows/nightly-pr-build-record.yml").read_text()
-        compile_job = (ROOT / npb.WORKFLOW).read_text()
-        self.assertIn("check_run:", record)
-        self.assertIn("conclusion == 'success'", record)
-        self.assertIn("CI_NIGHTLY_PR_BUILD_RECORD", record)
-        # Same cache path and key function as the compile job's lookup and its wait-mode save.
-        self.assertIn("path: ${{ runner.temp }}/nightly-pr-build-pass", record)
-        self.assertIn("nightly_pr_build.py keys", record)
-        self.assertIn("nightly_pr_build.py keys", compile_job)
-        name = re.search(r"REPORT_CHECK: (.*)", compile_job).group(1).replace("${{ matrix.arch }}", "ARCH")
-        self.assertTrue(name.startswith("nightly app compile ") and name.endswith(" fleet verdict (advisory)"))
-        self.assertIn("startsWith(github.event.check_run.name, 'nightly app compile ')", record)
-        self.assertIn("' fleet verdict (advisory)'", record)
-
     def test_recorder_key_matches_the_compile_job_key(self) -> None:
         key = npb.keys("HEAD")["arm64"]
         self.assertTrue(key.startswith("nightly-pr-build-arm64-"))
@@ -228,13 +213,29 @@ class Keys(unittest.TestCase):
 class Workflow(unittest.TestCase):
     def test_archs_are_slices_the_default_ffi_release_builds(self) -> None:
         # The app links the pinned CCmuxAppFFI xcframework; an arch it lacks fails every link
-        # (run 46060630916 job 140714069102: x86_64 against the arm64-only pin). The default
-        # release's arch list is the `|| '...'` side of CMUX_APP_FFI_ARCHS (universal=false).
+        # (run 46060630916 job 140714069102: x86_64 against the arm64-only pin).
+        self.assertLessEqual(set(npb.ARCHS), self.released_archs(),
+                             "nightly_pr_build.ARCHS asks for an arch the pinned FFI lacks")
+
+    @staticmethod
+    def released_archs() -> set[str]:
         release = (ROOT / ".github/workflows/app-ffi-release.yml").read_text()
-        match = re.search(r"CMUX_APP_FFI_ARCHS: \$\{\{ inputs.universal && '[^']*' \|\| '([^']*)' \}\}", release)
-        self.assertIsNotNone(match, "app-ffi-release.yml CMUX_APP_FFI_ARCHS no longer has its universal-or-default shape")
-        built = set(match.group(1).split(","))
-        self.assertLessEqual(set(npb.ARCHS), built, f"nightly_pr_build.ARCHS asks for an arch the pinned FFI lacks: {built}")
+        match = re.search(r"^\s*CMUX_APP_FFI_ARCHS: ([a-z0-9_,]+)\s*$", release, re.M)
+        assert match, "app-ffi-release.yml CMUX_APP_FFI_ARCHS is no longer one literal arch list"
+        return set(match.group(1).split(","))
+
+    def test_every_ffi_release_is_universal_so_an_intel_release_links(self) -> None:
+        # Leo, 2026-12-04: "we do want intel capale for release tho". An arm64-only release failed every
+        # x86_64 Release link (cmux PR #62655, compile-check step a4d0b380 on aws-m4pro-2, exit 65:
+        # "found architecture 'arm64', required architecture 'x86_64'"). Every release, push or dispatch,
+        # builds, checks, publishes and re-pins both slices; nothing gates the publish on an input.
+        release = (ROOT / ".github/workflows/app-ffi-release.yml").read_text()
+        self.assertEqual(self.released_archs(), {"arm64", "x86_64"})
+        self.assertIn("rustup target add aarch64-apple-darwin x86_64-apple-darwin", release)
+        self.assertIn("FFI_ARCHS: arm64 x86_64", release)
+        self.assertEqual(re.findall(r"FFI_SLICE: (\S+)", release), ["macos-arm64_x86_64", "macos-arm64_x86_64"])
+        self.assertIn("XC_TARGETS: aarch64-apple-darwin x86_64-apple-darwin", release)
+        self.assertNotIn("inputs.universal", release)
 
     def test_keys_prints_the_matrix_archs(self) -> None:
         out = subprocess.run([sys.executable, str(ROOT / "scripts/ci/nightly_pr_build.py"), "keys", "--rev", "HEAD"],

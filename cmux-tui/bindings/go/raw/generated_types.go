@@ -2094,6 +2094,42 @@ func (value *CloseReason) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+type CloseSizingPolicy struct {
+	// Equalize the surviving same-axis split chain of each closed pane when the screen is unzoomed after removal.
+	Even *bool `json:"even,omitempty"`
+	// Rescale surviving scrolling columns equally across the viewport when they fit before the close.
+	FitColumns *bool `json:"fit_columns,omitempty"`
+}
+
+func (value *CloseSizingPolicy) UnmarshalJSON(data []byte) error {
+	if !isJSONObject(data) {
+		return fmt.Errorf("decode CloseSizingPolicy: expected object")
+	}
+	var fields struct {
+		Even       optionalNonNullJSON[bool] `json:"even"`
+		FitColumns optionalNonNullJSON[bool] `json:"fit_columns"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return fmt.Errorf("decode CloseSizingPolicy: %w", err)
+	}
+	type wire CloseSizingPolicy
+	var decoded wire
+	if fields.Even.null {
+		return fmt.Errorf("decode CloseSizingPolicy: non-nullable field even is null")
+	}
+	if fields.Even.set {
+		decoded.Even = &fields.Even.value
+	}
+	if fields.FitColumns.null {
+		return fmt.Errorf("decode CloseSizingPolicy: non-nullable field fit_columns is null")
+	}
+	if fields.FitColumns.set {
+		decoded.FitColumns = &fields.FitColumns.value
+	}
+	*value = CloseSizingPolicy(decoded)
+	return nil
+}
+
 type CloseTerminalResult struct {
 	AlreadyClosed       bool                     `json:"already_closed"`
 	Closed              bool                     `json:"closed"`
@@ -3423,6 +3459,8 @@ type ConversationTabSplit struct {
 	Direction string `json:"direction"`
 	// Caller-minted public id of the new pane (pane_ and 32 hex digits), as split-client-keys-v1; refused when it exists or ever existed.
 	PaneID Presence[string] `json:"-"`
+	// Atomic split sizing policy applied in the same layout commit (even or halve).
+	Sizing Presence[SplitSizingPolicy] `json:"-"`
 	// Caller-minted public id of the new split (split_ and 32 hex digits), as split-client-split-id-v1; refused when it exists or ever existed.
 	SplitID Presence[string] `json:"-"`
 }
@@ -3461,6 +3499,18 @@ func (value ConversationTabSplit) MarshalJSON() ([]byte, error) {
 		}
 		object["pane_id"] = encodedField
 	}
+	if value.Sizing.IsAbsent() {
+		delete(object, "sizing")
+	} else if value.Sizing.IsNull() {
+		object["sizing"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.Sizing.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ConversationTabSplit.Sizing: %w", err)
+		}
+		object["sizing"] = encodedField
+	}
 	if value.SplitID.IsAbsent() {
 		delete(object, "split_id")
 	} else if value.SplitID.IsNull() {
@@ -3481,10 +3531,11 @@ func (value *ConversationTabSplit) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ConversationTabSplit: expected object")
 	}
 	var fields struct {
-		Around    Presence[ID]     `json:"around"`
-		Direction *string          `json:"direction"`
-		PaneID    Presence[string] `json:"pane_id"`
-		SplitID   Presence[string] `json:"split_id"`
+		Around    Presence[ID]                `json:"around"`
+		Direction *string                     `json:"direction"`
+		PaneID    Presence[string]            `json:"pane_id"`
+		Sizing    Presence[SplitSizingPolicy] `json:"sizing"`
+		SplitID   Presence[string]            `json:"split_id"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ConversationTabSplit: %w", err)
@@ -3497,6 +3548,7 @@ func (value *ConversationTabSplit) UnmarshalJSON(data []byte) error {
 	}
 	decoded.Direction = *fields.Direction
 	decoded.PaneID = fields.PaneID
+	decoded.Sizing = fields.Sizing
 	decoded.SplitID = fields.SplitID
 	*value = ConversationTabSplit(decoded)
 	return nil
@@ -11160,11 +11212,13 @@ type Screen struct {
 	// split-divider-visibility-v1: splits whose divider is hidden.
 	HiddenDividers *[]ID `json:"hidden_dividers,omitempty"`
 	// The screen icon.
-	Icon   Presence[string]         `json:"-"`
-	ID     ID                       `json:"id"`
-	Layout Layout                   `json:"layout"`
-	Name   RequiredNullable[string] `json:"-"`
-	Panes  []Pane                   `json:"panes"`
+	Icon   Presence[string] `json:"-"`
+	ID     ID               `json:"id"`
+	Layout Layout           `json:"layout"`
+	// Monotonic layout revision incremented on structural or ratio changes to this screen.
+	LayoutRevision *uint64                  `json:"layout_revision,omitempty"`
+	Name           RequiredNullable[string] `json:"-"`
+	Panes          []Pane                   `json:"panes"`
 	// The screen is pinned.
 	Pinned *bool `json:"pinned,omitempty"`
 	// quick-terminal-v1: the screen's quick terminal.
@@ -11281,6 +11335,7 @@ func (value *Screen) UnmarshalJSON(data []byte) error {
 		Icon              Presence[string]                          `json:"icon"`
 		ID                *ID                                       `json:"id"`
 		Layout            *Layout                                   `json:"layout"`
+		LayoutRevision    optionalNonNullJSON[uint64]               `json:"layout_revision"`
 		Name              RequiredNullable[string]                  `json:"name"`
 		Panes             *[]Pane                                   `json:"panes"`
 		Pinned            optionalNonNullJSON[bool]                 `json:"pinned"`
@@ -11333,6 +11388,12 @@ func (value *Screen) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode Screen: required field layout is missing or null")
 	}
 	decoded.Layout = *fields.Layout
+	if fields.LayoutRevision.null {
+		return fmt.Errorf("decode Screen: non-nullable field layout_revision is null")
+	}
+	if fields.LayoutRevision.set {
+		decoded.LayoutRevision = &fields.LayoutRevision.value
+	}
 	if !fields.Name.IsSet() {
 		return fmt.Errorf("decode Screen: required field name is missing")
 	}
@@ -15056,6 +15117,42 @@ func (value *SplitRespawn) UnmarshalJSON(data []byte) error {
 	decoded.TerminalID = fields.TerminalID
 	decoded.URL = fields.URL
 	*value = SplitRespawn(decoded)
+	return nil
+}
+
+type SplitSizingPolicy string
+
+const (
+	SplitSizingPolicyEven  SplitSizingPolicy = "even"
+	SplitSizingPolicyHalve SplitSizingPolicy = "halve"
+)
+
+func (value SplitSizingPolicy) valid() bool {
+	switch value {
+	case SplitSizingPolicyEven, SplitSizingPolicyHalve:
+		return true
+	default:
+		return false
+	}
+}
+
+func (value SplitSizingPolicy) MarshalJSON() ([]byte, error) {
+	if !value.valid() {
+		return nil, fmt.Errorf("%s has invalid value %v", "SplitSizingPolicy", value)
+	}
+	return json.Marshal(string(value))
+}
+
+func (value *SplitSizingPolicy) UnmarshalJSON(data []byte) error {
+	var decoded string
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	candidate := SplitSizingPolicy(decoded)
+	if !candidate.valid() {
+		return fmt.Errorf("%s has invalid value %v", "SplitSizingPolicy", decoded)
+	}
+	*value = candidate
 	return nil
 }
 

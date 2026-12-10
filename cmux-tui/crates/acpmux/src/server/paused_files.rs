@@ -13,7 +13,7 @@
 //! before them answers `invalid_params`, which a client takes as not answered and wakes as before.
 //!
 //! The person only (their app on this machine or a paired phone): what is on a machine's disk is
-//! theirs, as with `_acpmux/review_brief`.
+//! theirs.
 
 use std::path::PathBuf;
 use std::sync::Arc;

@@ -26,4 +26,9 @@ public nonisolated enum OmnibarEndReason: Equatable, Sendable {
 public nonisolated enum OmnibarEvent: Equatable, Sendable {
     case didBeginEditing
     case didEndEditing(OmnibarEndReason)
+    /// Cmd-Return, Option-Shift-Return, Cmd-click or middle-click: opens `url`
+    /// in a background tab while the omnibar keeps focus, text and popup.
+    case didOpenInBackground(URL)
+    /// Background-tab commit inside an extension keyword session.
+    case didEnterKeywordInBackground(extensionID: String, text: String)
 }

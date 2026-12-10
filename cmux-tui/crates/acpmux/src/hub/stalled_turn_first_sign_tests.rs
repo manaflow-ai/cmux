@@ -58,8 +58,9 @@ fn a_turn_waiting_on_an_open_model_request_is_not_cut_at_ten_minutes() {
 }
 
 /// The beats an adopted turn's log holds count as its harness alive (`hosts/journal.rs`): Claude's
-/// `requesting` status, its retry and API error lines, and acpmux's `turn_retrying`; its other
-/// bookkeeping does not.
+/// `requesting` status, its retry and API error lines, and acpmux's `turn_retrying` the model API
+/// answered (live, `turn_retry.rs` beats on no other); a retry with no status and its other
+/// bookkeeping do not.
 #[test]
 fn logged_harness_beats_are_the_request_and_its_retries() {
     let rec = |dir: &str, kind: &str, msg: Value| crate::store::EventRecord {
@@ -72,7 +73,9 @@ fn logged_harness_beats_are_the_request_and_its_retries() {
     assert!(beat(&rec("in", "claude.system.status", json!({"status": "requesting"}))));
     assert!(!beat(&rec("in", "claude.system.status", json!({"status": "compacting"}))));
     assert!(beat(&rec("in", "claude.system.api_retry", json!({"attempt": 1}))));
-    assert!(beat(&rec("mux", "turn_retrying", json!({"attempt": 1}))));
+    assert!(beat(&rec("mux", "turn_retrying", json!({"attempt": 1, "errorStatus": 529}))));
+    assert!(!beat(&rec("mux", "turn_retrying", json!({"attempt": 1}))));
+    assert!(!beat(&rec("mux", "turn_retrying", json!({"attempt": 1, "errorStatus": null}))));
     assert!(!beat(&rec("in", "claude.command_lifecycle", json!({"state": "started"}))));
     assert!(!beat(&rec("mux", "usage_stats", json!({}))));
 }

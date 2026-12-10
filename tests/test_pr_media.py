@@ -545,6 +545,17 @@ class ConvertTests(unittest.TestCase):
                 MODULE.convert(self.upload(source), Path(scratch), 10, 900, runner=runner)
             self.assertIn("moov atom not found", str(raised.exception))
 
+    def test_a_killed_ffmpeg_says_how_it_ended(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            source = written(scratch, "clip.mp4", MP4)
+
+            def runner(argv, **kwargs):
+                return SimpleNamespace(returncode=-9, stdout="", stderr="")
+
+            with self.ffmpeg(runner), self.assertRaises(MODULE.MediaError) as raised:
+                MODULE.convert(self.upload(source), Path(scratch), 10, 900, runner=runner)
+            self.assertIn("killed by signal 9", str(raised.exception))
+
     def test_a_conversion_that_claims_success_but_writes_nothing_is_caught(self):
         with tempfile.TemporaryDirectory() as scratch:
             source = written(scratch, "clip.mp4", MP4)
@@ -712,6 +723,17 @@ class ReadTests(unittest.TestCase):
         origin.write({"12/late.png": b"late"})
         MODULE._BRANCHES.clear()
         self.assertEqual(MODULE.existing_sha("o/r", "pr-media", "12/late.png"), origin.blob("12/late.png"))
+
+    def test_a_cache_clone_that_lost_its_head_is_cloned_again(self):
+        # Nightly reel reds 2026-12-08: a clone dir left without HEAD failed every later upload on the host
+        # with "Directory not empty" when the fresh clone was renamed onto it.
+        origin = Origin(self, existing=["12/shot.png"])
+        clone = origin.root / "cache" / "o_r.git"
+        (clone / "objects" / "pack").mkdir(parents=True)
+        (clone / "objects" / "pack" / "stale.pack").write_bytes(b"stale")
+        self.assertEqual(MODULE.existing_sha("o/r", "pr-media", "12/shot.png"), origin.blob("12/shot.png"))
+        self.assertTrue((clone / "HEAD").is_file())
+        self.assertFalse((clone / "objects" / "pack" / "stale.pack").exists())
 
     def test_a_path_that_climbs_out_is_refused(self):
         Origin(self)
@@ -1309,6 +1331,29 @@ class MainTests(unittest.TestCase):
             files = origin.files()
             self.assertEqual((files["8/drag.gif"], files["8/drag.mp4"]), (GIF, MP4))
 
+    def test_a_gif_that_cannot_be_made_drops_only_the_gif(self):
+        # cmux#72893's look: one killed ffmpeg failed the whole batch, and the comment showed no shots and no video.
+        origin = Origin(self)
+        with tempfile.TemporaryDirectory() as scratch:
+            clip = written(scratch, "drag.mp4", MP4)
+            shot = written(scratch, "after.png", PNG)
+
+            def runner(argv, **kwargs):
+                if argv[0] == "ffmpeg":
+                    return SimpleNamespace(returncode=-9, stdout="", stderr="")
+                return FakeGh()(argv, **kwargs)
+
+            with mock.patch.object(MODULE.shutil, "which", return_value="/usr/bin/ffmpeg"):
+                code, out, err = self.run_main(["--pr", "8", str(clip), str(shot)], runner=runner)
+            self.assertEqual(code, 0, err)
+            files = origin.files()
+            self.assertEqual((files["8/drag.mp4"], files["8/after.png"]), (MP4, PNG))
+            self.assertNotIn("8/drag.gif", files)
+            self.assertIn("uploaded 8/drag.mp4", out)
+            self.assertNotIn("pr-media/8/drag.gif", out)  # no Markdown links the gif that never went up
+            self.assertIn("pr-media/8/drag.mp4", out)
+            self.assertIn("killed by signal 9", err)
+
     def test_an_upload_over_an_existing_clip_needs_force_and_says_what_it_replaces(self):
         origin = Origin(self, existing=["7/shot.png"])
         with tempfile.TemporaryDirectory() as scratch:
@@ -1401,7 +1446,7 @@ class PrivacyTests(unittest.TestCase):
             self.ocr_calls.append(local.name)
             data = local.read_bytes()
             # TERM: a frame showing the private-terms list's "glow-box".
-            return ["cmux@cmux7s-Mac-mini ~ %"] if b"LEAK" in data else ["ssh glow-box"] if b"TERM" in data else ["ok"]
+            return ["cmux@cmux82s Mac mini ~ %"] if b"LEAK" in data else ["ssh glow-box"] if b"TERM" in data else ["ok"]
 
         def lookup(numbers):
             self.lookups.append(numbers)
@@ -1435,7 +1480,7 @@ class PrivacyTests(unittest.TestCase):
         self.assertEqual(self.landed(), [])
         self.assertIn("7/02-leak.png", err)
         self.assertIn("refused", err)
-        self.assertNotIn("cmux7s", out + err)
+        self.assertNotIn("cmux82s", out + err)
 
     def test_a_clean_capture_is_uploaded_and_checked_once(self):
         clean = written(self.scratch, "shot.png", PNG)
@@ -1466,7 +1511,7 @@ class PrivacyTests(unittest.TestCase):
         self.assertEqual(self.landed(), [])
         self.assertIn("fleet Mac mini name", err)
         self.assertIn("fleet shell prompt", err)
-        self.assertNotIn("cmux7s", out + err)
+        self.assertNotIn("cmux82s", out + err)
 
     def test_the_gif_made_from_an_mp4_is_what_gets_checked(self):
         clip = written(self.scratch, "drag.mp4", MP4)
@@ -1547,7 +1592,7 @@ class PrivacyTests(unittest.TestCase):
 class HelpTests(unittest.TestCase):
     def test_the_script_runs_and_documents_itself(self):
         done = subprocess.run([sys.executable, str(ROOT / "scripts/pr-media.py"), "--help"],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("--pr", done.stdout)
         self.assertIn("pr-media", done.stdout)

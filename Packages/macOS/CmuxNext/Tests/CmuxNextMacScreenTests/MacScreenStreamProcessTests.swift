@@ -74,7 +74,7 @@ import Testing
     case "$setup" in *'"exclude_windows":[7,9]'*'"name":"Mac"'*|*'"name":"Mac"'*'"exclude_windows":[7,9]'*) ;; *) echo "bad setup $setup" >&2; exit 3;; esac
     printf '%s\\n' '{"signal":{"type":"answer","sdp":"v=0 child"}}' '{"ice_request":1}'
     read ice
-    case "$ice" in *'"id":1'*'stun:stun.example:3478'*) ;; *) echo "bad ice $ice" >&2; exit 4;; esac
+    case "$ice" in *'"id":1'*'stun:stun.example:3478'*|*'stun:stun.example:3478'*'"id":1'*) ;; *) echo "bad ice $ice" >&2; exit 4;; esac
     printf '%s\\n' '{"event":"viewer_connected"}' '{"close":true}' '{"done":{}}'
     cat >/dev/null
     """

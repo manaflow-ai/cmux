@@ -979,7 +979,7 @@ test("every model row with levels names one at rest, on the chat's own tab too",
   expect(sonnet.querySelector(".acpmux-quick-effort-now")?.textContent).toContain("Medium");
 });
 
-// Leo 2026-10-31: "WHY THE FUCK IS THERE NO FUCKING FAST MODE FOR FUCKIGN CODEX". Another tab's
+// Leo 2026-10-31: "Why is there no fast mode for codex". Another tab's
 // models get the same Fast mode row and effort column as the chat's own: the row holds the choice
 // (off as the menu opens) and a model picked there lands with it.
 test("another tab whose models honor Fast mode draws the Fast row and lands its pick with it", async () => {
@@ -1062,8 +1062,8 @@ test("another tab whose models honor Fast mode draws the Fast row and lands its 
   expect(picks.map(({ id, fast }) => ({ id, fast }))).toEqual([{ id: "sol", fast: true }]);
 });
 
-// Leo 2026-10-31: "FUCKING HELL WHY DO YOU GUYS STILLLLLLLLLLLLLLLLLLLLLL SHOW THESE AS SEPARATE
-// HARNESSES" / "THE FUCKING APP SERVER THE FUCKING SR" / "WHERE IS THE FUCKING ACCOUNTS". The
+// Leo 2026-10-31: "Hell why do you guys stillllllllllllllllllllll show these as separate
+// HARNESSES" / "The app server the sr" / "Where is the accounts". The
 // symbols row has one tab per model family; a family's routes (direct CLI, the SR route, the app
 // server, a work login) are an Account choice in the menu, never tabs.
 const route = (id: string, name: string, group: string, extra: Partial<QuickFamily> = {}): QuickFamily => ({
@@ -1091,6 +1091,36 @@ test("familyTabs: one tab per model family, its routes in rail order", async () 
     ["openai", "Codex", ["codex", "codex-app-server"]],
     ["vercel", "Vercel AI Gateway", ["vercel"]],
   ]);
+});
+
+test("familyTabs: the cmux tab sits under Antigravity and over OpenCode, else over OpenCode, Codex, or Claude", async () => {
+  const { familyTabs } = await import("./quickModelMenuModel");
+  // Its tab is the cmux mark's brand: the entry has no family of its own.
+  const cmux = route("cmux-models", "cmux", "", { mark: "provider:cmux" });
+  const keys = (list: QuickFamily[]) => familyTabs(list).map((tab) => tab.key);
+  const gemini = route("gemini", "Gemini CLI", "gemini");
+  const opencode = route("opencode", "OpenCode", "opencode");
+  const vercel = route("vercel", "Vercel AI Gateway", "vercel");
+  const claude = route("claude", "Claude Code", "claude");
+  const codex = route("codex", "Codex", "openai");
+  // Antigravity present: cmux goes directly under it, over OpenCode, whether it started at the end (this Mac) or
+  // first (Cloud).
+  expect(keys([claude, codex, opencode, vercel, gemini, cmux])).toEqual([
+    "claude",
+    "openai",
+    "gemini",
+    "cmux",
+    "opencode",
+    "vercel",
+  ]);
+  expect(keys([cmux, claude, codex, gemini, opencode])).toEqual(["claude", "openai", "gemini", "cmux", "opencode"]);
+  // No Antigravity: directly over OpenCode.
+  expect(keys([cmux, claude, codex, opencode, vercel])).toEqual(["claude", "openai", "cmux", "opencode", "vercel"]);
+  // Neither: under Codex, else under Claude, else where it was.
+  expect(keys([claude, codex, vercel, cmux])).toEqual(["claude", "openai", "cmux", "vercel"]);
+  expect(keys([cmux, claude, codex])).toEqual(["claude", "openai", "cmux"]);
+  expect(keys([claude, vercel, cmux])).toEqual(["claude", "cmux", "vercel"]);
+  expect(keys([vercel, cmux])).toEqual(["vercel", "cmux"]);
 });
 
 test("familyTabs: Antigravity is a route of the Gemini tab, drawn with the Gemini mark", async () => {
