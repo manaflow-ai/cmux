@@ -1,0 +1,1 @@
+- 2026-12-10 (lane/usage-display): Sidebar-Look: Leo, 2026-12-10: "the bottom left i wanted the usage as an option". The footer usage readout draws each provider's brand mark through `AgentBrandCatalog.brand(for:)` (codex resolves to the OpenAI mark), where it drew the family's initial ("C") on the leased DEV build.

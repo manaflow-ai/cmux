@@ -173,7 +173,9 @@ public final class SidebarUsageView: NSView {
     }
 
     private func drawMark(_ family: String, in rect: NSRect) {
-        guard let image = AgentBrandCatalog.templateImage(brand: family, size: rect.width) else {
+        // The family names an agent (codex), the catalog maps it to its brand (openai).
+        let brand = AgentBrandCatalog.brand(for: family)?.rawValue ?? family
+        guard let image = AgentBrandCatalog.templateImage(brand: brand, size: rect.width) else {
             // No registered mark: the provider's initial.
             drawText(String(family.prefix(1)).uppercased(), at: rect.minX, color: Palette.textSecondary)
             return
