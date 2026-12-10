@@ -71,7 +71,9 @@ function ensureTarget(env, run) {
   try {
     run("rustup", ["target", "add", TARGET]); // idempotent
   } catch (error) {
-    console.warn(`gen-github-refs-wasm: rustup target add ${TARGET} failed (${error instanceof Error ? error.message.split("\n")[0] : String(error)}); trying a private RUSTUP_HOME`);
+    console.warn(
+      `gen-github-refs-wasm: rustup target add ${TARGET} failed (${error instanceof Error ? error.message.split("\n")[0] : String(error)}); trying a private RUSTUP_HOME`,
+    );
   }
   if (hasTarget(run)) return;
   const home = process.env.CMUX_WASM_RUSTUP_HOME || join(homedir(), ".cache", "cmux", "rustup-wasm");
@@ -79,7 +81,9 @@ function ensureTarget(env, run) {
   try {
     run("rustup", ["toolchain", "install", channel(), "--profile", "minimal", "--target", TARGET, "--no-self-update"]);
   } catch (error) {
-    throw new Error(`rustup could not install ${channel()} with ${TARGET} in ${home}: ${error instanceof Error ? error.message : String(error)}`);
+    throw new Error(
+      `rustup could not install ${channel()} with ${TARGET} in ${home}: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
   if (!hasTarget(run)) throw new Error(`${TARGET} is still missing from ${channel()} in ${home}`);
 }
