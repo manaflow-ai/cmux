@@ -1,16 +1,14 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextAgentPane
-import CmuxNextChiefPetWiring
 import WebKit
 
-/// Copy Last Code Block (Opt-Cmd-;) and Archive Chat (Ctrl-Cmd-A), as in the Codex app (cx-ncc.72), and Show in Mini:
+/// Copy Last Code Block (Opt-Cmd-;) and Archive Chat (Ctrl-Cmd-A), as in the Codex app (cx-ncc.72):
 /// the focused agent chat's page copies its latest answer's last code block, or archives the chat
 /// the way its menu's Archive does.
 enum AgentChatKeyHandlers {
     static func bind(into registry: ActionRegistry, context: AppActionContext) {
         AgentChatCopyHandlers.bind(into: registry, context: context)
-        context.services.chiefPetMini.bind(into: registry) { chatView(context, $0, refusing: nil)?.model }
         registry.bind("agentPane.copyLastCodeBlock", run: { invocation in
             guard let view = chatView(context, invocation, refusing: "agentPane.copyLastCodeBlock") else { return }
             let registry = context.registry

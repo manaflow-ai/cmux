@@ -24,9 +24,12 @@ extension SidebarListViewComponents {
     }
 
     /// Whether this list makes spares now: it keeps them, it shows (no hidden ancestor, its window on screen and not
-    /// covered: hidden windows do no view work), and it holds fewer than `spareRowsWanted`.
+    /// covered: hidden windows do no view work), and it holds fewer than `spareRowsWanted`. None while a held drag's
+    /// rows wait for views of their own: those are made a frame at a time too (`fillDragRows`), and a spare made
+    /// beside them is one row view more in their pass.
     var wantsSpareRow: Bool {
-        guard keepsSpareRow, rowPool.spares.count < spareRowsWanted, let window, !isHiddenOrHasHiddenAncestor else {
+        guard keepsSpareRow, rowPool.spares.count < spareRowsWanted, drag.map({ !dragRowsWait($0) }) ?? true,
+              let window, !isHiddenOrHasHiddenAncestor else {
             return false
         }
         return windowShowsRows(window)

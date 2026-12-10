@@ -174,6 +174,14 @@ class WorkflowShape(unittest.TestCase):
             # the decision takes no pool runner.
             if key == "resolve":
                 continue
+            # post holds the App key and a statuses write, so it reads the hosted gate switch (Blacksmith, then the gate
+            # label on attempt 1, Namespace on a re-run) like pr-router's gate jobs, not cmux-linux (cmux#77433; Leo,
+            # 2026-12-08: "I think it's fine to go to blacksmith or namespace at the least").
+            # tests/test_ci_namespace_overflow_read.py holds its exact tail.
+            if key == "post":
+                self.assertIn("|| vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || github.run_attempt == 1 && "
+                              "'cmux-need-gate' || 'nscloud-ubuntu-", str(each.get("runs-on")))
+                continue
             # A reusable-workflow caller (the head fail-fast job) takes its runner and bound in the called workflow.
             if "uses" in each:
                 continue
@@ -3645,10 +3653,15 @@ class ControllerPlacementHandoffTests(unittest.TestCase):
         self.assertIn("steps.route.outputs.static", route["outputs"]["static"])
         route_step = next(s for s in route["steps"] if s.get("id") == "route")
         self.assertIn('fast_gate_static_checks.py --route --changed "$RUNNER_TEMP/changed.txt"', route_step["run"])
+        # The step that runs the guards; #76594's "Key the fallback concurrency comparison" step also calls the script,
+        # with --concurrency-key, only to name the reuse key, and runs under the same controller condition.
         guard_steps = [s for s in static["steps"]
-                       if "fast_gate_static_checks.py" in s.get("run", "")]
+                       if "fast_gate_static_checks.py" in s.get("run", "") and "--concurrency-key" not in s["run"]]
         self.assertEqual(len(guard_steps), 1)
         self.assertIn("steps.controller.outputs.verdict != 'pass'", guard_steps[0]["if"])
+        key_steps = [s for s in static["steps"] if "--concurrency-key" in s.get("run", "")]
+        for step in key_steps:
+            self.assertIn("steps.controller.outputs.verdict != 'pass'", step["if"])
 
         # cmux-tui-spec.yml's clippy job reads no controller verdict: a controller pass skipped its clippy step, and
         # with it the draw ratchet, frame work contracts, changed-module tests and host identity tests, which the
