@@ -71,7 +71,7 @@ jobs:
     with:
       name: classic-api-guard
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   classic-api:
     # A skipped run would read as a pass and replace a failing one, so the edit that skips it
