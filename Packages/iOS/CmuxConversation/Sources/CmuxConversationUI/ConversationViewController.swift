@@ -233,10 +233,13 @@ public final class ConversationViewController: UIViewController {
     #endif
     /// Draws the frame UIKit skips when a fling starts.
     private(set) lazy var decelerationFill = ConversationDecelerationFillDriver(collectionView: collectionView)
-    /// A status-bar tap's animated scroll to the top is running. Messages
-    /// loads history only once it comes to rest at the spinner, so a page
-    /// never lands under (and is never chased by) that animation.
-    var isScrollingToTop = false
+    /// A status-bar tap's animated scroll to the top (`ConversationScrollToTop`).
+    /// Messages loads history only once it comes to rest at the spinner, so a
+    /// page never lands under (and is never chased by) that animation.
+    var scrollToTop = ConversationScrollToTop()
+    var isScrollingToTop: Bool { scrollToTop.isRunning }
+    /// Watches a running scroll to the top for the rest nothing reports.
+    private let scrollToTopFrames = ConversationLiveFramePacer()
     /// Each side's own layout margin: the system margin plus that side's
     /// safe-area inset. Rows place incoming bubbles on the left one and
     /// outgoing bubbles on the right one; an iPhone Duo's vertical system
@@ -1104,8 +1107,46 @@ public final class ConversationViewController: UIViewController {
             isTracking: collectionView.isTracking,
             isDecelerating: collectionView.isDecelerating,
             offsetY: collectionView.contentOffset.y,
-            topInset: collectionView.adjustedContentInset.top
+            topInset: collectionView.adjustedContentInset.top,
+            isScrollingToTop: isScrollingToTop
         )
+    }
+
+    // MARK: Scroll to the top
+
+    /// A status-bar tap: UIKit starts its scroll to the top of what is loaded.
+    private func beginScrollToTop() {
+        scrollToTop.begin(at: CACurrentMediaTime(), offsetY: collectionView.contentOffset.y)
+        scrollToTopFrames.start { [weak self] in self?.scrollToTopFrame() ?? false }
+    }
+
+    /// A display frame during the scroll: one that stopped moving is over
+    /// (something cancelled UIKit's animation, which then reports nothing).
+    private func scrollToTopFrame() -> Bool {
+        if scrollToTop.hasRested(at: CACurrentMediaTime(), offsetY: collectionView.contentOffset.y) {
+            endScrollToTop(stoppingAt: collectionView.contentOffset.y)
+        }
+        return isScrollingToTop
+    }
+
+    /// The scroll to the top is over (`ConversationScrollToTop`).
+    /// `stoppingAt`: UIKit's animation may have frames left, and ends here at
+    /// that offset, so none of them moves the transcript after a page lands.
+    /// `landing`: a page that waited lands now, and the page above is asked
+    /// for; false from inside a transcript update or the scroll view's own
+    /// update, which do both themselves.
+    func endScrollToTop(stoppingAt offsetY: CGFloat? = nil, landing: Bool = true) {
+        guard isScrollingToTop else { return }
+        scrollToTop.end()
+        scrollToTopFrames.stop()
+        // The scroll indicator showed for the scroll: its rest begins.
+        scrollKnob.knob.rested()
+        if let offsetY {
+            collectionView.setContentOffset(CGPoint(x: collectionView.contentOffset.x, y: offsetY), animated: false)
+        }
+        guard landing else { return }
+        landHeldPageIfFree()
+        maybeLoadOlder()
     }
 
     /// Lands a page that waited, with what waited for it, once nothing
@@ -1807,9 +1848,9 @@ public final class ConversationViewController: UIViewController {
         } else {
             if isScrollingToTop, !isLive {
                 // Stop a running scroll-to-top so it cannot carry the reader
-                // past the anchor into the page that just landed.
-                collectionView.setContentOffset(collectionView.contentOffset, animated: false)
-                isScrollingToTop = false
+                // past the anchor this update keeps (a page of older messages
+                // waits for the scroll instead: `ConversationPageLanding`).
+                endScrollToTop(stoppingAt: collectionView.contentOffset.y, landing: false)
             }
             // A whole new window (the server's newest page over the kept messages, a trim) while the
             // reader rests on the newest message: it stays on the newest, as a first load does. A row
@@ -2264,14 +2305,18 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
         if view.subviews.contains(where: { $0 is MessageActionOverlay }) { return false }
         // A status-bar tap leaves the bottom on purpose.
         isPinnedToBottom = false
-        isScrollingToTop = true
+        beginScrollToTop()
         return true
     }
 
     public func scrollViewDidScrollToTop(_ scrollView: UIScrollView) {
-        isScrollingToTop = false
-        scrollKnob.knob.rested()
+        endScrollToTop()
         maybeLoadOlder()
+    }
+
+    public func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        // Another animated scroll replaced the status-bar tap's, and ended.
+        endScrollToTop()
     }
 
     public func scrollViewWillEndDragging(_ scrollView: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset: UnsafeMutablePointer<CGPoint>) {
@@ -2292,7 +2337,9 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
         // A flight is pinned to the screen; once the reader scrolls, show the real row.
         landAllFlights()
         dismissPhotoDrawer()
-        isScrollingToTop = false
+        // The finger stopped UIKit's animation; a page that waited follows the
+        // finger's rules from here (`ConversationPageLanding`).
+        endScrollToTop(landing: false)
         #if DEBUG
         transcriptDynamics?.dragBegan(atContentY: scrollView.panGestureRecognizer.location(in: scrollView).y)
         #endif
@@ -2428,10 +2475,14 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
         if scrollView.isTracking || scrollView.isDecelerating {
             isPinnedToBottom = store.isAtNewest && isNearBottom(tolerance: 44)
         }
-        // The scroll-to-top is over once it rests at the top (not every path
-        // reports scrollViewDidScrollToTop).
-        if isScrollingToTop, scrollView.contentOffset.y <= -scrollView.adjustedContentInset.top + 0.5 {
-            isScrollingToTop = false
+        // The scroll-to-top is over once it is at the top (not every path
+        // reports scrollViewDidScrollToTop). UIKit's animation still has
+        // frames to run there, under a pixel of travel: they end here, at the
+        // top, before the page above is asked for below. A frame of them after
+        // that page landed scrolled the transcript on into it.
+        let top = -scrollView.adjustedContentInset.top
+        if scrollToTop.hasReachedTop(offsetY: scrollView.contentOffset.y, topInset: -top) {
+            endScrollToTop(stoppingAt: top, landing: false)
         }
         maybeLoadOlder()
         maybeLoadNewer()

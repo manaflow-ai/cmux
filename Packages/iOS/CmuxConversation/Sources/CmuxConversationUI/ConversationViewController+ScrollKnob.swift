@@ -75,7 +75,8 @@ extension ConversationViewController {
             guard let self else { return }
             // As a finger on the transcript does: a flight lands, the photo drawer goes.
             landAllFlights()
-            isScrollingToTop = false
+            // A scroll to the top stops where it is: the finger says where to go now.
+            endScrollToTop(stoppingAt: collectionView.contentOffset.y, landing: false)
         }
         knob.released = { [weak self] in
             guard let self else { return }
