@@ -3693,8 +3693,8 @@
           "a": "Alle. Alle agenter som kjører i en terminal, virker i en cmux-terminal: Claude Code, Codex, Gemini CLI, OpenCode, Amp, Aider og resten. Agenter som bruker Agent Client Protocol, som Claude Code, Codex, OpenCode og Pi, kan også kjøre som chatfaner som viser verktøykall og diffs."
         },
         "orchestration": {
-          "q": "Kan den kjøre mange agenter samtidig?",
-          "a": "Ja. Chief, assistenten på Home-skjermen, starter agenter i egne arbeidsområder, følger med på dem og sier fra når en trenger deg. En subagent får sitt eget arbeidsområde og sin egen chat, så du kan åpne den, lese den og stoppe den som alle andre. <code>cmux agent launch-claude-teams</code> og <code>launch-codex-teams</code> kjører lagkamerater som ruter."
+          "q": "Hva er Chief?",
+          "a": "Chief, assistenten på Home-skjermen, starter agenter i egne arbeidsområder, følger med på dem og sier fra når en trenger deg. En subagent får sitt eget arbeidsområde og sin egen chat, så du kan åpne den, lese den og stoppe den som alle andre. <code>cmux agent launch-claude-teams</code> og <code>launch-codex-teams</code> kjører lagkamerater som ruter."
         },
         "notifications": {
           "q": "Hvordan virker varsler?",

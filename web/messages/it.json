@@ -3696,8 +3696,8 @@
           "a": "Con tutti. Qualsiasi agente che gira in un terminale funziona in un terminale cmux: Claude Code, Codex, Gemini CLI, OpenCode, Amp, Aider e gli altri. Gli agenti che parlano l'Agent Client Protocol, come Claude Code, Codex, OpenCode e Pi, possono anche girare come schede di chat che mostrano le chiamate agli strumenti e i diff."
         },
         "orchestration": {
-          "q": "Può eseguire molti agenti insieme?",
-          "a": "Sì. Chief, l'assistente nella schermata Home, avvia agenti nei loro spazi di lavoro, li tiene d'occhio e ti avvisa quando uno ha bisogno di te. Un subagente ha il suo spazio di lavoro e la sua chat, quindi puoi aprirlo, leggerlo e fermarlo come qualsiasi altro. <code>cmux agent launch-claude-teams</code> e <code>launch-codex-teams</code> eseguono i compagni di squadra come riquadri."
+          "q": "Cos'è Chief?",
+          "a": "Chief, l'assistente nella schermata Home, avvia agenti nei loro spazi di lavoro, li tiene d'occhio e ti avvisa quando uno ha bisogno di te. Un subagente ha il suo spazio di lavoro e la sua chat, quindi puoi aprirlo, leggerlo e fermarlo come qualsiasi altro. <code>cmux agent launch-claude-teams</code> e <code>launch-codex-teams</code> eseguono i compagni di squadra come riquadri."
         },
         "notifications": {
           "q": "Come funzionano le notifiche?",

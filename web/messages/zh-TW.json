@@ -3695,8 +3695,8 @@
           "a": "全部。任何在終端機中執行的代理，都能在 cmux 終端機中使用：Claude Code、Codex、Gemini CLI、OpenCode、Amp、Aider 等。支援 Agent Client Protocol 的代理，例如 Claude Code、Codex、OpenCode 和 Pi，也能以對話分頁的形式執行，顯示工具呼叫和差異。"
         },
         "orchestration": {
-          "q": "可以同時執行多個代理嗎？",
-          "a": "可以。Home 畫面上的助理 Chief 會在各自的工作區中啟動代理，盯著它們，並在有代理需要你時通知你。子代理有自己的工作區和對話，你可以像其他代理一樣開啟、閱讀和停止它。<code>cmux agent launch-claude-teams</code> 和 <code>launch-codex-teams</code> 會以窗格形式執行隊友。"
+          "q": "Chief 是什麼？",
+          "a": "Home 畫面上的助理 Chief 會在各自的工作區中啟動代理，盯著它們，並在有代理需要你時通知你。子代理有自己的工作區和對話，你可以像其他代理一樣開啟、閱讀和停止它。<code>cmux agent launch-claude-teams</code> 和 <code>launch-codex-teams</code> 會以窗格形式執行隊友。"
         },
         "notifications": {
           "q": "通知是怎麼運作的？",

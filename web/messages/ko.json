@@ -3693,8 +3693,8 @@
           "a": "전부입니다. 터미널에서 실행되는 에이전트라면 cmux 터미널에서도 작동합니다: Claude Code, Codex, Gemini CLI, OpenCode, Amp, Aider 등. Claude Code, Codex, OpenCode, Pi처럼 Agent Client Protocol을 지원하는 에이전트는 도구 호출과 diff를 보여 주는 채팅 탭으로도 실행할 수 있습니다."
         },
         "orchestration": {
-          "q": "여러 에이전트를 한꺼번에 실행할 수 있나요?",
-          "a": "네. Home 화면의 어시스턴트 Chief가 에이전트를 각자의 워크스페이스에서 시작하고, 지켜보다가, 내가 필요한 에이전트가 있으면 알려 줍니다. 서브에이전트도 자체 워크스페이스와 채팅을 가지므로, 다른 에이전트처럼 열어 보고, 읽고, 멈출 수 있습니다. <code>cmux agent launch-claude-teams</code>와 <code>launch-codex-teams</code>는 팀원을 패인으로 실행합니다."
+          "q": "Chief는 무엇인가요?",
+          "a": "Home 화면의 어시스턴트 Chief가 에이전트를 각자의 워크스페이스에서 시작하고, 지켜보다가, 내가 필요한 에이전트가 있으면 알려 줍니다. 서브에이전트도 자체 워크스페이스와 채팅을 가지므로, 다른 에이전트처럼 열어 보고, 읽고, 멈출 수 있습니다. <code>cmux agent launch-claude-teams</code>와 <code>launch-codex-teams</code>는 팀원을 패인으로 실행합니다."
         },
         "notifications": {
           "q": "알림은 어떻게 작동하나요?",

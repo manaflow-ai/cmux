@@ -3696,8 +3696,8 @@
           "a": "全部支持。任何能在终端里运行的智能体都能在 cmux 终端中运行：Claude Code、Codex、Gemini CLI、OpenCode、Amp、Aider 等。支持 Agent Client Protocol 的智能体，如 Claude Code、Codex、OpenCode 和 Pi，还能以对话标签页的形式运行，显示工具调用和差异。"
         },
         "orchestration": {
-          "q": "能同时运行很多智能体吗？",
-          "a": "可以。Home 屏幕上的助手 Chief 会在各自的工作区里启动智能体，盯着它们，并在有智能体需要你时通知你。每个子智能体都有自己的工作区和对话，你可以像对待其他智能体一样打开、查看和停止它。<code>cmux agent launch-claude-teams</code> 和 <code>launch-codex-teams</code> 会把队友作为窗格运行。"
+          "q": "Chief 是什么？",
+          "a": "Home 屏幕上的助手 Chief 会在各自的工作区里启动智能体，盯着它们，并在有智能体需要你时通知你。每个子智能体都有自己的工作区和对话，你可以像对待其他智能体一样打开、查看和停止它。<code>cmux agent launch-claude-teams</code> 和 <code>launch-codex-teams</code> 会把队友作为窗格运行。"
         },
         "notifications": {
           "q": "通知是如何工作的？",

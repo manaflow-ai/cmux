@@ -63,15 +63,15 @@ export async function generateMetadata({
 
 const FAQ = [
   "whatIs",
-  "os",
   "ghostty",
   "browser",
-  "layout",
-  "platform",
-  "agents",
   "orchestration",
+  "agents",
   "notifications",
   "scriptable",
+  "os",
+  "layout",
+  "platform",
   "remote",
   "sessions",
   "shortcuts",
@@ -85,7 +85,7 @@ const FAQ = [
 ] as const;
 
 // The FAQ shows its first questions; the rest open under "More questions".
-const FAQ_SHOWN = 10;
+const FAQ_SHOWN = 7;
 
 const linkClass =
   "underline underline-offset-2 decoration-link-underline hover:decoration-foreground transition-colors";
@@ -264,9 +264,8 @@ export default function NextLandingPage() {
           __html: JSON.stringify(faqJsonLd).replace(/</g, "\\u003c"),
         }}
       />
-      {/* Full width like the docs header, so the logo, links and Download
-          stay put going between /next and its docs. */}
-      <SiteHeader edition="next" wide />
+      {/* The same header as the rest of cmux.com. */}
+      <SiteHeader edition="next" />
 
       <main className="mx-auto w-full max-w-4xl px-6 py-16 sm:py-24">
         {/* English cycles the blank in "The open-source ___ multiplexer for

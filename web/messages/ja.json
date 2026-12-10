@@ -5226,8 +5226,8 @@
           "a": "すべてです。ターミナルで動くエージェントなら、cmuxのターミナルで動作します。Claude Code、Codex、Gemini CLI、OpenCode、Amp、Aiderなどです。Claude Code、Codex、OpenCode、PiのようにAgent Client Protocolに対応したエージェントは、ツール呼び出しや差分を表示するチャットタブとしても実行できます。"
         },
         "orchestration": {
-          "q": "多数のエージェントを同時に動かせますか？",
-          "a": "はい。Home画面のアシスタントであるChiefが、エージェントを専用のワークスペースで起動し、見守り、対応が必要になったら知らせます。サブエージェントにも専用のワークスペースとチャットがあるので、ほかのエージェントと同じように開いて読み、停止できます。<code>cmux agent launch-claude-teams</code>と<code>launch-codex-teams</code>は、チームメイトをペインとして実行します。"
+          "q": "Chiefとは？",
+          "a": "Home画面のアシスタントであるChiefが、エージェントを専用のワークスペースで起動し、見守り、対応が必要になったら知らせます。サブエージェントにも専用のワークスペースとチャットがあるので、ほかのエージェントと同じように開いて読み、停止できます。<code>cmux agent launch-claude-teams</code>と<code>launch-codex-teams</code>は、チームメイトをペインとして実行します。"
         },
         "notifications": {
           "q": "通知はどのように動作しますか？",

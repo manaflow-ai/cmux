@@ -3694,8 +3694,8 @@
           "a": "Hepsiyle. Terminalde çalışan her ajan bir cmux terminalinde çalışır: Claude Code, Codex, Gemini CLI, OpenCode, Amp, Aider ve diğerleri. Claude Code, Codex, OpenCode ve Pi gibi Agent Client Protocol konuşan ajanlar, araç çağrılarını ve diff'lerini gösteren sohbet sekmeleri olarak da çalışabilir."
         },
         "orchestration": {
-          "q": "Aynı anda çok sayıda ajan çalıştırabilir mi?",
-          "a": "Evet. Home ekranındaki asistan Chief, ajanları kendi çalışma alanlarında başlatır, izler ve biri size ihtiyaç duyduğunda haber verir. Her alt ajanın kendi çalışma alanı ve sohbeti olur; böylece onu diğerleri gibi açabilir, okuyabilir ve durdurabilirsiniz. <code>cmux agent launch-claude-teams</code> ve <code>launch-codex-teams</code> takım arkadaşlarını bölmeler olarak çalıştırır."
+          "q": "Chief nedir?",
+          "a": "Home ekranındaki asistan Chief, ajanları kendi çalışma alanlarında başlatır, izler ve biri size ihtiyaç duyduğunda haber verir. Her alt ajanın kendi çalışma alanı ve sohbeti olur; böylece onu diğerleri gibi açabilir, okuyabilir ve durdurabilirsiniz. <code>cmux agent launch-claude-teams</code> ve <code>launch-codex-teams</code> takım arkadaşlarını bölmeler olarak çalıştırır."
         },
         "notifications": {
           "q": "Bildirimler nasıl çalışır?",

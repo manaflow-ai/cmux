@@ -3696,8 +3696,8 @@
           "a": "Sa svima. Svaki agent koji radi u terminalu radi i u cmux terminalu: Claude Code, Codex, Gemini CLI, OpenCode, Amp, Aider i ostali. Agenti koji govore Agent Client Protocol, kao Claude Code, Codex, OpenCode i Pi, mogu raditi i kao chat kartice koje prikazuju njihove pozive alata i diffove."
         },
         "orchestration": {
-          "q": "Može li pokretati mnogo agenata odjednom?",
-          "a": "Da. Chief, asistent na ekranu Home, pokreće agente u njihovim radnim prostorima, prati ih i javlja vam kad vas neki treba. Podagent dobija svoj radni prostor i chat, pa ga možete otvoriti, čitati i zaustaviti kao bilo koji drugi. <code>cmux agent launch-claude-teams</code> i <code>launch-codex-teams</code> pokreću saradnike kao panele."
+          "q": "Šta je Chief?",
+          "a": "Chief, asistent na ekranu Home, pokreće agente u njihovim radnim prostorima, prati ih i javlja vam kad vas neki treba. Podagent dobija svoj radni prostor i chat, pa ga možete otvoriti, čitati i zaustaviti kao bilo koji drugi. <code>cmux agent launch-claude-teams</code> i <code>launch-codex-teams</code> pokreću saradnike kao panele."
         },
         "notifications": {
           "q": "Kako rade obavijesti?",
