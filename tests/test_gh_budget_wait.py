@@ -868,6 +868,11 @@ class WorkflowTests(unittest.TestCase):
                         self.assertIsNotNone(cap, script)
                         self.assertLess(int(cap.group(1)), int(mode_off_timeout(step["timeout-minutes"])) * 60, script)
                         continue
+                    inline = str(step["env"].get("GH_BUDGET_WAIT_MAX_SECONDS", "")).strip()
+                    if inline.isdigit():
+                        # Capped in the step's own env (publish-nightly-reel's PR lookup takes "0": no wait at all).
+                        self.assertLess(int(inline), int(mode_off_timeout(step["timeout-minutes"])) * 60, step.get("name"))
+                        continue
                     self.assertGreaterEqual(int(mode_off_timeout(step["timeout-minutes"])), 65, (name, step.get("name")))
 
     def test_the_attestation_signs_offline_and_never_waits_for_the_budget(self) -> None:
