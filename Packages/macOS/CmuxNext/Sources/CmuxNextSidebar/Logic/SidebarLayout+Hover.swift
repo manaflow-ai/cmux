@@ -13,7 +13,8 @@ public import CoreGraphics
 /// Other rows (headers, empty sections, blocks) hover on their whole tile.
 extension SidebarLayout {
     /// Main actor: `frame` is the list view's own `frame(for:)`; `horizontalInset`
-    /// trims the hit shape to the fill the row actually draws.
+    /// trims the hit shape to the fill the row actually draws. The trailing margin
+    /// is intentionally outside the hit shape because it contains no row controls.
     @MainActor func hoverRow(
         at point: CGPoint, current: SidebarRowKey?, frame: (SidebarRow) -> CGRect,
         cornerRadius: CGFloat, inset: CGFloat, horizontalInset: CGFloat = 0
