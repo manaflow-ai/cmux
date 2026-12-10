@@ -41,9 +41,8 @@ pub(super) const MAX_EVENTS: u64 = 1_000_000;
 const BUILTIN: &str = include_str!("profiles.json");
 /// The schema of a captured session (the mirror's export).
 pub(super) const CAPTURE_SCHEMA: &str = "cmux-perf-sim-profile/1";
-/// Captured sessions shipped with the binary, by the name a shape's `capture` gives.
-const CAPTURES: &[(&str, &str)] =
-    &[("baseline-2026-11-21", include_str!("captures/baseline-2026-11-21.json"))];
+/// Synthetic fixtures shipped with the binary, by the name a shape's `capture` gives.
+const CAPTURES: &[(&str, &str)] = &[("baseline", include_str!("captures/baseline.json"))];
 pub(super) const MAX_SCALE: usize = 100;
 const TIMEOUT: Duration = Duration::from_secs(30);
 
