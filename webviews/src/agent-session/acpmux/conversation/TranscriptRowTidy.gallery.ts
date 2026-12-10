@@ -1,7 +1,7 @@
 // l10n-allow-file: gallery fixtures (sample commands, lane names and messages), not shipped UI.
-// One turn's rows as they stack (Leo, 2026-10-29: "Man, what the fuck is this spacing? Why is there
-// space between ran and two? And why is one of these bold? And why is there space, a fucking gap in
-// between them? And why do you have the fucking open chat? Nobody asked for open chat. We can just
+// One turn's rows as they stack (Leo, 2026-10-29: "Man, what is this spacing? Why is there
+// space between ran and two? And why is one of these bold? And why is there space, a gap in
+// between them? And why do you have the open chat? Nobody asked for open chat. We can just
 // click. Just have the thing be clickable, and then you can open it."): a command, a group of two
 // that reads "Ran 2 commands" with one space (ToolGroupRow.tsx), a started sub-session and another
 // chat's message, both regular weight with no gap between them, each line its chat's button and its
@@ -66,10 +66,10 @@ const snapshot = {
   ],
 };
 
-/// The pointer on the sub-session's line: the line itself lights as the chat's button.
+/// The pointer on the sub-session's name: only its chip lights, the chat's one opener.
 const hoverStart: Play = async (ctx) => {
   await ctx.waitFor(() => ctx.document.querySelector(".cv-disclosure__open") !== null);
-  await ctx.hover({ selector: ".cv-disclosure__open" });
+  await ctx.hover({ selector: ".cv-disclosure__open button.cv-agent-tag.is-open" });
 };
 
 export default agentPaneEntry({

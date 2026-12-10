@@ -66,6 +66,7 @@ import Testing
         let store = FeedStore(items: [
             Self.item("done", ago: 1), Self.item("ask", ago: 2, kind: .needsInput), Self.item("fail", ago: 3, kind: .failed, workspace: "w2"),
         ])
+        // In time order, the open ask too (FeedNeedsYouTests).
         #expect(store.visibleItems.map(\.id) == ["done", "ask", "fail"])
         #expect(store.needsYouCount == 1)
         store.filter = .errors

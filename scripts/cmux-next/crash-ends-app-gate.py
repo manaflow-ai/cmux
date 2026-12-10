@@ -21,7 +21,8 @@ nothing received. This guard launches a Debug `cmux DEV <tag>.app` twice, with S
              launch names the crash) must be in the app's marker folder.
 
 Before each crash it checks with `sample` that Sentry's primary Mach handler thread runs, so the
-guard holds the failing setup. A process that does not end is sampled into --out and then stopped
+guard holds the failing setup. The tagged bundle is opted in to crash reports first
+(`defaults write <bundle id> sendAnonymousTelemetry -bool true`, removed after): reports are opt-in. A process that does not end is sampled into --out and then stopped
 by its exact PID. Exit 0 when every run ended in time.
 
 Usage: crash-ends-app-gate.py --app "<dir>/cmux DEV <tag>.app" --out <dir>
@@ -30,6 +31,8 @@ import argparse, json, os, re, signal, socket, subprocess, sys, tempfile, time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tag_teardown import TagTeardown  # noqa: E402
+from safe_log import safe_print  # noqa: E402  (a line before a kill never skips the kill)
+from crash_gate_no_socket import no_socket_message  # noqa: E402  (infra vs code when the socket never answers)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PRIMARY = "SentryCrash Exception Handler (Primary)"
@@ -49,6 +52,11 @@ match = re.fullmatch(r"cmux DEV (.+)\.app", os.path.basename(bundle))
 if not match:
     sys.exit(f"crash-ends-app-gate: expected a `cmux DEV <tag>.app` bundle, got {bundle}")
 tag = match.group(1)
+# The gate names the socket and hands it to the app (CMUX_NEXT_SOCKET_PATH, LaunchIdentity.socketOverrideKey); it never
+# guesses it from the copy's name. The app derives its own socket from its bundle id and shipped tag
+# (BuildIdentity.KeptNames), and the build fleet's app is `com.cmuxterm.app.debug.ci.scheme.<hash>`: its copy named
+# `cmux DEV ci-crash-<run>.app` listened on another path, so every launch of a fleet app read "first frame never drew"
+# while its window was up (run 47231268137, ultra2-glaeda-8; the cmux13s pass compiled locally, an untagged bundle).
 sock = f"/tmp/cmux-debug-{tag}.sock"
 os.makedirs(opts.out, exist_ok=True)
 
@@ -91,13 +99,45 @@ def sample(pid, path, seconds=1):
         return ""
 
 
-def marker_folder():
-    """The app's run marker folder (AppRunMarker.standardDirectory: the bundle id, made path-safe)."""
+def main_thread(text, lines=40):
+    """The main thread's call graph from a `sample` report, its first `lines` lines (the deepest frames that matter
+    sit near the top of a stuck wait)."""
+    out, inside = [], False
+    for line in text.splitlines():
+        if not inside and "Thread_" in line and "main-thread" in line:
+            inside = True
+        elif inside and ("Thread_" in line or not line.strip()):
+            break
+        if inside:
+            out.append("    " + line.rstrip())
+            if len(out) >= lines:
+                break
+    return "\n".join(out)
+
+
+def bundle_id():
     import plistlib
     with open(os.path.join(bundle, "Contents/Info.plist"), "rb") as file:
-        bundle_id = plistlib.load(file).get("CFBundleIdentifier", "unknown")
+        return plistlib.load(file).get("CFBundleIdentifier", "unknown")
+
+
+# Crash reports are opt-in since cmux#55065 (CrashReportingPolicy.telemetryOptIn: an unset
+# `sendAnonymousTelemetry` preference means off), so CMUX_NEXT_DEV_SENTRY=1 alone no longer starts
+# Sentry and the gate read "primary Mach exception thread does not run". The gate opts this tagged
+# bundle in, in its own defaults domain (nobody's real install), and takes the key back after.
+CONSENT_KEY = "sendAnonymousTelemetry"
+
+
+def consent(on):
+    args = ["write", bundle_id(), CONSENT_KEY, "-bool", "true"] if on else ["delete", bundle_id(), CONSENT_KEY]
+    subprocess.run(["/usr/bin/defaults"] + args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
+                   check=on)
+
+
+def marker_folder():
+    """The app's run marker folder (AppRunMarker.standardDirectory: the bundle id, made path-safe)."""
     root = os.path.expanduser("~/Library/Application Support/cmux-next")
-    safe = re.sub(r"[^A-Za-z0-9._-]", "_", bundle_id)
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", bundle_id())
     return os.path.join(root, safe)
 
 
@@ -114,14 +154,22 @@ def run(kind):
            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_NEXT_SOCKET_MODE": "automation",
            "CMUX_NEXT_CONFIG_FILE": config, "CMUX_NEXT_GHOSTTY_CONFIG": ghostty,
            "CMUX_NEXT_CHIEF_ISOLATED": "1", "CMUX_NEXT_CHIEF_HOME": os.path.join(scratch, "chief"),
-           "CMUX_NEXT_DEV_SENTRY": "1"}
+           "CMUX_NEXT_DEV_SENTRY": "1", "CMUX_NEXT_SOCKET_PATH": sock}
     teardown = TagTeardown(bundle)
     teardown.install()
     log = open(os.path.join(opts.out, f"app-{kind}.log"), "a")
-    process = subprocess.Popen([os.path.join(bundle, "Contents/MacOS/cmux DEV")], env=env,
+    # -ApplePersistenceIgnoreState: the crashes this gate causes are crash history, so a later launch on the same
+    # runner opened AppKit's modal "reopen windows?" alert before the debug socket, and the gate read a freeze
+    # (cmux#37269's run 42315815296: both launches' main threads in promptToIgnorePersistentStateWithCrashHistory).
+    # -sendAnonymousTelemetry <true/>: since #55065 crash reports are opt-in (CrashReportingPolicy.telemetryOptIn reads
+    # UserDefaults.standard, off when unset), so a fresh launch never started Sentry and every run failed "primary Mach
+    # exception thread does not run". This is consent in the argument domain for this launch only: no stored default
+    # changes. A plist bool, since `as? Bool` does not take the string YES.
+    process = subprocess.Popen([os.path.join(bundle, "Contents/MacOS/cmux DEV"), "-ApplePersistenceIgnoreState", "YES",
+                                "-sendAnonymousTelemetry", "<true/>"], env=env,
                                stdout=log, stderr=log, stdin=subprocess.DEVNULL)
     pid = process.pid
-    print(f"crash-ends-app-gate: {kind}: launched {tag} pid {pid}", flush=True)
+    safe_print(f"crash-ends-app-gate: {kind}: launched {tag} pid {pid}", flush=True)
     try:
         last = {}
 
@@ -132,11 +180,18 @@ def run(kind):
         if not wait(answered, 180):
             # Infra, not a crash freeze: say what the socket did, so the cause is in the log.
             state = "a socket" if os.path.exists(sock) else "absent"
-            return (f"{kind}: the app's debug socket never answered (a Debug build is required); "
-                    f"{sock} is {state}, alive={process.poll() is None}, last reply {last.get('reply')}")
+            # The app keeps its socket in its state folder with a /tmp link to it (ControlSocketPath).
+            moved = os.path.expanduser(f"~/.local/state/cmux/cmux-debug-{tag}.sock")
+            moved_state = "a socket" if os.path.exists(moved) else "absent"
+            # Where the app is instead of serving its socket: its main thread, saved whole beside the logs.
+            stack = ""
+            if process.poll() is None:
+                stack = main_thread(sample(pid, os.path.join(opts.out, f"no-socket-{kind}.txt"), seconds=2))
+            return no_socket_message(kind, sock, state, moved, moved_state, process.poll() is None, last.get("reply"),
+                                     stack, os.environ.get("RUNNER_NAME", ""))
         before = sample(pid, os.path.join(opts.out, f"before-{kind}.txt"))
         if PRIMARY not in before:
-            return f"{kind}: Sentry's primary Mach exception thread does not run before the crash (CMUX_NEXT_DEV_SENTRY=1 not honored?)"
+            return f"{kind}: Sentry's primary Mach exception thread does not run before the crash (CMUX_NEXT_DEV_SENTRY=1 or -sendAnonymousTelemetry not honored?)"
         limit = {"exception": opts.exception_seconds, "frozen": opts.frozen_seconds}.get(kind, opts.suspended_seconds)
         started = time.time()
         if kind == "suspended":
@@ -157,8 +212,8 @@ def run(kind):
         if process.poll() is None:
             text = sample(pid, os.path.join(opts.out, f"frozen-{kind}.txt"), seconds=2)
             main = text.split("com.apple.main-thread", 1)[-1][:1600] if text else ""
-            print(f"crash-ends-app-gate: {kind}: the app still runs {elapsed:.0f} s after the crash; "
-                  f"main thread:\n{main}", flush=True)
+            safe_print(f"crash-ends-app-gate: {kind}: the app still runs {elapsed:.0f} s after the crash; "
+                       f"main thread:\n{main}", flush=True)
             return f"{kind}: the crash froze the app instead of ending it within {limit:.0f} s"
         if result.returncode != 0:
             return f"{kind}: exception-report-e2e.py exited {result.returncode}"
@@ -175,7 +230,7 @@ def run(kind):
                 path = os.path.join(folder, name)
                 if not os.path.exists(path) or os.path.getmtime(path) < started - 300:
                     return f"suspended: no fresh {name} in {folder}"
-        print(f"crash-ends-app-gate: {kind}: ended in {elapsed:.1f} s (exit status {process.returncode})", flush=True)
+        safe_print(f"crash-ends-app-gate: {kind}: ended in {elapsed:.1f} s (exit status {process.returncode})", flush=True)
         return None
     finally:
         if process.poll() is None:
@@ -184,7 +239,11 @@ def run(kind):
         teardown.end()
 
 
-failures = [failure for failure in (run(kind.strip()) for kind in opts.runs.split(",") if kind.strip()) if failure]
+consent(True)
+try:
+    failures = [failure for failure in (run(kind.strip()) for kind in opts.runs.split(",") if kind.strip()) if failure]
+finally:
+    consent(False)
 for failure in failures:
     print(f"FAIL {failure}", flush=True)
 if failures:

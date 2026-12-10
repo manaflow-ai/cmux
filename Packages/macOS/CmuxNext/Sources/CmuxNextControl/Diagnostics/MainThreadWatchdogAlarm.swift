@@ -19,6 +19,8 @@ final class MainThreadWatchdogAlarm: Sendable {
     // every conversion here fits; `truncatingIfNeeded:` says so without a trap path.
     private static let timerIdent: UInt = 1
     private static let stopIdent: UInt = 2
+    /// The sample timer's flags: nanoseconds, never coalesced (``arm(afterNanos:)``).
+    static let timerFlags = UInt32(truncatingIfNeeded: NOTE_NSECONDS | NOTE_CRITICAL)
 
     init() {
         descriptor = kqueue()
@@ -36,10 +38,16 @@ final class MainThreadWatchdogAlarm: Sendable {
     var isAvailable: Bool { descriptor >= 0 }
 
     /// Fires once, `nanos` from now, unless ``disarm()`` comes first (the main run loop woke).
+    ///
+    /// `NOTE_CRITICAL`: the kernel fires it on time instead of coalescing it. An inactive app's
+    /// timers get the system's coalescing leeway (App Nap), which ran this 30 ms timer past whole
+    /// stalls: the stall ended before the watchdog thread woke, so it had no stack to report
+    /// (about half of cmux NEXT's `MainThreadStall` events, 2026-12-01..03, all `app_active=no`).
+    /// It fires only for a main-thread turn that outlasts it, so an idle app still never wakes it.
     func arm(afterNanos nanos: UInt64) {
         guard descriptor >= 0 else { return }
         var change = kevent(ident: Self.timerIdent, filter: Int16(truncatingIfNeeded: EVFILT_TIMER), flags: UInt16(truncatingIfNeeded: EV_ADD | EV_ONESHOT),
-                            fflags: UInt32(truncatingIfNeeded: NOTE_NSECONDS), data: Int(clamping: nanos), udata: nil)
+                            fflags: Self.timerFlags, data: Int(clamping: nanos), udata: nil)
         _ = kevent(descriptor, &change, 1, nil, 0, nil)
     }
 

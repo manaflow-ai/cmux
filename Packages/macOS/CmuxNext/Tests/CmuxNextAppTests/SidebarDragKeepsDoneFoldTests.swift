@@ -35,6 +35,7 @@ import Testing
     static func list() -> (SidebarListView, NSWindow) {
         _ = NSApplication.shared
         let model = SidebarModel(sections: sections(), activeWorkspaceID: WorkspaceID("e"))
+        model.foldsDone = true
         let list = SidebarListView(model: model)
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 240, height: 700), styleMask: [.borderless],
                               backing: .buffered, defer: false)
@@ -59,11 +60,8 @@ import Testing
     /// Drags `a` to the top, then down past the last row, a few points per frame: every frame draws the same rows
     /// (the two Done rows too), never a folded workspace; the drop draws the order the last frame showed.
     @Test func aDragKeepsTheDoneRowsFoldedOnEveryFrame() throws {
-        // `sidebar.doneFold` on (its default), whatever another suite left in the store.
         TunableStore.shared.activate(file: nil)
         TunableStore.shared.register(SidebarTunables.all)
-        TunableStore.shared.set(SidebarTunables.doneFold.key, .bool(true))
-        defer { TunableStore.shared.set(SidebarTunables.doneFold.key, nil) }
         let (list, window) = Self.list()
         defer { window.close() }
         let dragged = SidebarRowKey.workspace(WorkspaceID("a"))
@@ -200,8 +198,6 @@ import Testing
     @Test func aGroupDragCarriesItsDoneRow() throws {
         TunableStore.shared.activate(file: nil)
         TunableStore.shared.register(SidebarTunables.all)
-        TunableStore.shared.set(SidebarTunables.doneFold.key, .bool(true))
-        defer { TunableStore.shared.set(SidebarTunables.doneFold.key, nil) }
         let (list, window) = Self.list()
         defer { window.close() }
         let fold = SidebarRowKey.doneFold(SidebarDoneFoldID(section: Self.section, group: Self.group))
@@ -251,13 +247,12 @@ import Testing
     @Test func aDragThatCarriesADoneRowDrawsItsRowsTogether() throws {
         TunableStore.shared.activate(file: nil)
         TunableStore.shared.register(SidebarTunables.all)
-        TunableStore.shared.set(SidebarTunables.doneFold.key, .bool(true))
-        defer { TunableStore.shared.set(SidebarTunables.doneFold.key, nil) }
         let loose = SidebarDoneFoldID(section: Self.section, group: nil)
         _ = NSApplication.shared
         let model = SidebarModel(sections: [SidebarSection(kind: .machine(Self.machine), nodes: [
             .workspace(Self.ws("a")), .workspace(Self.ws("d", done: true)), .workspace(Self.ws("b")), .workspace(Self.ws("e", done: true)),
         ])], activeWorkspaceID: WorkspaceID("a"))
+        model.foldsDone = true
         let list = SidebarListView(model: model)
         let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 240, height: 500), styleMask: [.borderless],
                               backing: .buffered, defer: false)

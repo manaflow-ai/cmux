@@ -31,6 +31,30 @@ public struct TerminalArtifact: Identifiable, Hashable, Sendable {
         self.detail = detail
     }
 
+    /// The most artifacts a session's browser holds (MEM-CAP). A terminal that prints paths for
+    /// hours (`find /`, a build log) found one per path and kept every one: the list, its chip
+    /// counts and the fragment check (``ArtifactExtractor/droppingFragments(_:)``, quadratic in
+    /// the list) grew with the output. Past it the oldest go (``newest(_:)``).
+    public static let heldLimit = 1_000
+    /// What a trim leaves: past ``heldLimit`` the oldest go in a batch, so each new path does not
+    /// cost a trim.
+    public static let trimmedTo = 875
+
+    /// `list` itself while it holds at most ``heldLimit``; else its ``trimmedTo`` highest `order`
+    /// (the newest, or the most relevant where `order` ranks), in `list`'s order.
+    public static func newest(_ list: [TerminalArtifact]) -> [TerminalArtifact] {
+        guard list.count > heldLimit else { return list }
+        let floor = list.map(\.order).sorted(by: >)[trimmedTo - 1]
+        // Every order above the floor stays; ties at the floor fill what is left.
+        var ties = trimmedTo - list.count(where: { $0.order > floor })
+        return list.filter { artifact in
+            if artifact.order > floor { return true }
+            guard artifact.order == floor, ties > 0 else { return false }
+            ties -= 1
+            return true
+        }
+    }
+
     public var name: String {
         if kind == .link { return URL(string: reference)?.host() ?? reference }
         let trimmed = reference.hasSuffix("/") ? String(reference.dropLast()) : reference
@@ -127,10 +151,30 @@ extension ArtifactContent {
 
 public typealias SessionArtifact = TerminalArtifact
 
+/// An authenticated owner for a thumbnail cached on this iPhone. The
+/// account, machine and resource identify the actual bytes; a file path alone
+/// is shared across Macs, users, working directories and agent sessions.
+public enum ArtifactThumbnailOwner {
+    public static func remote(accountID: String, macID: String, resource: String) -> String? {
+        guard !accountID.isEmpty, !macID.isEmpty, !resource.isEmpty else { return nil }
+        // Length-prefix each component so paths and identifiers cannot alias
+        // by containing the separator. These strings live in an in-memory cache.
+        let parts = [accountID, macID, resource]
+        return parts.map { "\($0.utf8.count):\($0)" }.joined(separator: "|")
+    }
+}
+
 /// Loads artifact contents: from the Mac over the `file` link service
 /// (`LinkFileArtifactSource`), from inline data, or from the mock.
 public protocol ArtifactSource: Sendable {
+    /// An explicit owner for cache reuse. Nil: the caller must read the
+    /// source anew rather than reuse another account or Mac's preview.
+    var thumbnailCacheScope: String? { get }
     func load(_ artifact: TerminalArtifact) async throws -> ArtifactContent
+}
+
+extension ArtifactSource {
+    public var thumbnailCacheScope: String? { nil }
 }
 
 public struct ArtifactNotFound: Error, LocalizedError {
@@ -340,6 +384,13 @@ public struct ArtifactExtractor: Sendable {
             return String(reference.dropFirst("/private".count))
         }
         return reference
+    }
+
+    /// Forgets the references `held` no longer lists (``TerminalArtifact/newest(_:)`` let them
+    /// go): the extractor's memory of what it reported stays as capped as the list, and a path
+    /// printed again lists anew, as the newest.
+    public mutating func retain(_ held: [TerminalArtifact]) {
+        seen = Set(held.map { Self.canonical($0.reference) })
     }
 
     private mutating func add(_ artifact: TerminalArtifact, to found: inout [TerminalArtifact]) {

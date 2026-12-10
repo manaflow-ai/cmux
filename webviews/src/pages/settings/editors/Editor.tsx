@@ -4,15 +4,21 @@ import { ChoiceOrNumberEditor } from "./ChoiceOrNumberEditor";
 import { ChoiceOrUrlEditor } from "./ChoiceOrUrlEditor";
 import { ChoiceSetEditor } from "./ChoiceSetEditor";
 import { ColorEditor } from "./ColorEditor";
+import { DefaultMachineSizeEditor, DEFAULT_MACHINE_SIZE_KEY } from "./DefaultMachineSizeEditor";
 import { DomainListEditor } from "./DomainListEditor";
 import { ChatRootsEditor } from "./ChatRootsEditor";
 import { FolderListEditor } from "./FolderListEditor";
 import { HostListEditor } from "./HostListEditor";
 import { MenuEditor } from "./MenuEditor";
 import { NumberEditor } from "./NumberEditor";
+import { DiscreteNumberEditor } from "./DiscreteNumberEditor";
+import { ZoomEditor } from "./ZoomEditor";
+import { DurationEditor, isDuration } from "./DurationEditor";
 import { NumberListEditor } from "./NumberListEditor";
+import { JsonEditor } from "./JsonEditor";
 import { OrderedChoicesEditor } from "./OrderedChoicesEditor";
-import { SegmentedEditor } from "./SegmentedEditor";
+import { RowLayoutEditor } from "./RowLayoutEditor";
+import { isLayoutKey } from "../rowLayout";
 import { SoundEditor } from "./SoundEditor";
 import { StringMapEditor } from "./StringMapEditor";
 import { TextEditor } from "./TextEditor";
@@ -21,30 +27,46 @@ import { TimeRangeEditor } from "./TimeRangeEditor";
 import { ToggleEditor } from "./ToggleEditor";
 import { SearchTemplateEditor } from "./SearchTemplateEditor";
 import { UrlEditor } from "./UrlEditor";
+import {
+  CLOUD_GITHUB_AUTH_MODE_KEY,
+  CLOUD_USE_MY_GITHUB_LOGIN_KEY,
+  CloudGitHubAuthModeEditor,
+  CloudGitHubLoginEditor,
+} from "../components/CloudGitHubRows";
+import { InterfaceThemeEditor, ThemeFileButtonEditor, TransparencyThumbsEditor } from "./Phase1Editors";
 import type { EditorProps } from "./types";
+import { ACCENT_KEY, LIQUID_GLASS_KEY, MODE_KEY } from "./editorFaceKind";
 
-const ACCENT_KEY = "appearance.accent";
+const THEME_FILE_KEY = "appearance.themeFile";
 
 /** The editor for a row's kind. Every kind in the schema has one (editors.test.tsx). */
 export function Editor(props: EditorProps): ReactNode {
   const { row } = props;
   switch (row.kind) {
     case "toggle":
+      if (row.key === LIQUID_GLASS_KEY) return <TransparencyThumbsEditor {...props} />;
+      if (row.key === CLOUD_USE_MY_GITHUB_LOGIN_KEY) return <CloudGitHubLoginEditor {...props} />;
       return <ToggleEditor {...props} />;
     case "choice":
       // The accent is a swatch popup like the Theme section's, wherever it shows.
       if (row.key === ACCENT_KEY) return <AccentRowEditor {...props} />;
-      return (row.choices?.length ?? 0) <= 3 && row.default !== null ? (
-        <SegmentedEditor {...props} />
-      ) : (
-        <MenuEditor {...props} />
-      );
+      if (row.key === MODE_KEY) return <InterfaceThemeEditor {...props} />;
+      if (row.key === DEFAULT_MACHINE_SIZE_KEY) return <DefaultMachineSizeEditor {...props} />;
+      if (row.key === CLOUD_GITHUB_AUTH_MODE_KEY) return <CloudGitHubAuthModeEditor {...props} />;
+      // Every choice is a menu (Lucas 2026-11-12, after segments read as "containers inside
+      // containers" in the cards): one control shape for every row, as Aside's settings draw it.
+      return <MenuEditor {...props} />;
     case "choice_or_number":
       return <ChoiceOrNumberEditor {...props} />;
     case "choice_or_url":
       return <ChoiceOrUrlEditor {...props} />;
     case "number":
-      return <NumberEditor {...props} />;
+      if (row.key === "app.uiScale" || row.key === "agentPane.zoom") return <ZoomEditor {...props} />;
+      if (row.key === "terminal.fontSize" || row.key === "editor.fontSize" || row.key === "editor.tabSize") {
+        return <DiscreteNumberEditor {...props} />;
+      }
+      // A time row with a wide range is a menu of durations; a slider would park its value at the start.
+      return isDuration(row) ? <DurationEditor {...props} /> : <NumberEditor {...props} />;
     case "color":
       return <ColorEditor {...props} />;
     case "theme":
@@ -55,6 +77,7 @@ export function Editor(props: EditorProps): ReactNode {
     case "sound":
       return <SoundEditor {...props} />;
     case "text":
+      if (row.key === THEME_FILE_KEY) return <ThemeFileButtonEditor {...props} />;
       return <TextEditor {...props} />;
     case "url":
       return row.validation === "domain:search_template" ? (
@@ -79,5 +102,9 @@ export function Editor(props: EditorProps): ReactNode {
     case "string_map":
       // A site per line with its engine (browser.siteEngines); appearance.themeEdits never shows as a row.
       return <StringMapEditor {...props} />;
+    case "json":
+      // The sidebar row layouts (CMUX-383) share one editor, a tab per key; any other nested value
+      // is JSON text the daemon checks.
+      return isLayoutKey(row.key) ? <RowLayoutEditor {...props} /> : <JsonEditor {...props} />;
   }
 }

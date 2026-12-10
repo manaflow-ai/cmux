@@ -1,13 +1,12 @@
 @testable import CmuxNextApp
-import CmuxNextFloating
 @testable import CmuxNextHome
+@testable import CmuxNextHomeModel
 @testable import CmuxNextHomeEngine
 import Foundation
 import Testing
 
 /// A Chief with no avatar of its own wears its iMessage-style monogram (Lawrence 2026-10-30: "CH
-/// for chief? like in imessage. no profile pic by default"), never the pet character. A Chief that
-/// sets its own avatar, or wears an upload, keeps it.
+/// for chief? like in imessage. no profile pic by default"). A Chief that sets its own avatar keeps it.
 @Suite struct ChiefDefaultAvatarTests {
     static func home() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-chief-default-\(UUID().uuidString)", isDirectory: true)
@@ -19,26 +18,17 @@ import Testing
         let files = HomeChiefFiles(muxHome: try Self.home())
         // A new Chief has no profile, so the tile falls back to the default: the CH monogram.
         #expect(files.tileAvatar() == nil)
-        #expect(HomeHostView.defaultTileAvatar(picture: nil) == .text("CH"))
-        let upload = URL(fileURLWithPath: "/tmp/upload.png")
-        #expect(HomeHostView.defaultTileAvatar(picture: upload) == .picture(upload), "a worn upload still shows")
-    }
-
-    @Test func eachCharacterStillHasAPetPicture() throws {
-        for mascot in ChiefPetMascot.allCases {
-            let url = try #require(mascot.avatarURL, "\(mascot.rawValue) has an avatar picture")
-            #expect(FileManager.default.fileExists(atPath: url.path))
-        }
+        #expect(HomeChiefAvatar.chiefDefault == .text("CH"))
     }
 
     @Test func theHeaderHasNoPictureWithoutAnAvatar() async throws {
         let bare = HomeChiefFiles(muxHome: try Self.home())
-        let shown = await HomeChiefAvatars.headerAvatar(files: bare, fallback: nil)
+        let shown = await HomeChiefAvatars.headerAvatar(files: bare)
         #expect(shown.text == nil)
         #expect(shown.picture == nil)
         let own = HomeChiefFiles(muxHome: try Self.home())
         own.writeAvatar("AB")
-        let kept = await HomeChiefAvatars.headerAvatar(files: own, fallback: nil)
+        let kept = await HomeChiefAvatars.headerAvatar(files: own)
         #expect(kept.text == "AB")
         #expect(kept.picture == nil)
     }

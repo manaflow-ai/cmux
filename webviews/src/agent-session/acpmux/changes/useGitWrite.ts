@@ -2,12 +2,14 @@
 // write at a time, and keeps the outcome until the next write or a dismiss. A stale reply never
 // shows: each status read and each write is numbered, and only the latest settles.
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useAutoRetry } from "../autoRetry";
 import { translate } from "../i18n";
 import type { ChangesSource } from "./model";
 import {
   canPush,
   commitParams,
   failureText,
+  isNoRepository,
   pushParams,
   readCommitDone,
   readNewFiles,
@@ -34,6 +36,9 @@ export type GitWrite = {
   available: boolean;
   status?: WriteStatus;
   statusFailed: boolean;
+  /// The status read has kept failing past the house deadline while it is read again on its own
+  /// (autoRetry.ts): the view says so in one quiet line, with no button.
+  statusStillTrying?: boolean;
   state?: GitWriteState;
   commit: (message: string, scope: CommitScope, includeNew: boolean) => Promise<boolean>;
   /// The untracked files "Include new files" would commit, from the Uncommitted diff.
@@ -41,9 +46,12 @@ export type GitWrite = {
   push: () => Promise<boolean>;
   /// Runs the failed write again with its params and key.
   retry: () => void;
-  /// Reads the status again, reloads the scope and drops the outcome (a stale view, or a
-  /// status read that failed).
+  /// Reads the status again, reloads the scope and drops the outcome (a stale view after a failed
+  /// write). A status read that failed alone is read again on its own, never by a click.
   refresh: () => void;
+  /// Reads the status again only while the folder was found outside a repository, so a `git init`
+  /// made while the view is open brings Commit and Push back (the view calls it on each scope load).
+  recheck: () => void;
   dismiss: () => void;
 };
 
@@ -58,7 +66,11 @@ export function useGitWrite(
   onChanged: (op?: GitWriteOp) => void,
   keys?: WriteKeys,
 ): GitWrite {
-  const available = !!(source?.status && source.commit && source.push);
+  const capable = !!(source?.status && source.commit && source.push);
+  // A folder outside a repository has no branch to read: no Commit or Push, and no error either.
+  const [noRepository, setNoRepository] = useState(false);
+  const noRepositoryRef = useRef(false);
+  const available = capable && !noRepository;
   const [status, setStatus] = useState<WriteStatus>();
   const [statusFailed, setStatusFailed] = useState(false);
   const [state, setState] = useState<GitWriteState>();
@@ -79,13 +91,18 @@ export function useGitWrite(
         statusRef.current = next;
         setStatus(next);
         setStatusFailed(!next);
+        noRepositoryRef.current = false;
+        setNoRepository(false);
       }
       return next;
-    } catch {
+    } catch (error) {
       if (read === reads.current) {
+        const outside = isNoRepository(error);
         statusRef.current = undefined;
         setStatus(undefined);
-        setStatusFailed(true);
+        setStatusFailed(!outside);
+        noRepositoryRef.current = outside;
+        setNoRepository(outside);
       }
       return undefined;
     }
@@ -93,8 +110,11 @@ export function useGitWrite(
 
   // The status is read when the view opens.
   useEffect(() => {
-    if (available) void readStatus();
-  }, [available, readStatus]);
+    if (capable) void readStatus();
+  }, [capable, readStatus]);
+  // A status read that failed is read again on its own (a re-read is no decision: Leo, 2026-11-22, "vacuous
+  // decisions like that should be just done"); only one that keeps failing is said, with no button.
+  const { stillTrying: statusStillTrying } = useAutoRetry(capable && statusFailed, () => void readStatus());
 
   const run = useCallback(
     async (op: GitWriteOp, params: Record<string, unknown>): Promise<boolean> => {
@@ -114,6 +134,8 @@ export function useGitWrite(
         return true;
       } catch (error) {
         const failure = readWriteFailure(error);
+        // A merge or rebase began after the status was read: read it again, so Commit turns off.
+        if (failure.reason === "merge_in_progress") void readStatus();
         if (write === writes.current)
           setState({
             phase: "failed",
@@ -157,7 +179,8 @@ export function useGitWrite(
           ? translate("git.push.detachedHead")
           : current
             ? translate("git.push.nothing")
-            : translate("git.statusFailed"),
+            : // retry-prompt-ok: a push refused on an unread status; Refresh then Push is the person's write.
+              translate("git.statusFailed"),
         canRetry: false,
         canRefresh: !current,
       });
@@ -174,6 +197,9 @@ export function useGitWrite(
     void readStatus();
     onChanged();
   }, [readStatus, onChanged]);
+  const recheck = useCallback(() => {
+    if (capable && noRepositoryRef.current) void readStatus();
+  }, [capable, readStatus]);
   const dismiss = useCallback(() => setState(undefined), []);
   const listNewFiles = useCallback(async () => {
     const files = source ? readNewFiles(await source.diff("uncommitted")) : undefined;
@@ -182,7 +208,20 @@ export function useGitWrite(
     return files;
   }, [source]);
 
-  return { available, status, statusFailed, state, commit, listNewFiles, push, retry, refresh, dismiss };
+  return {
+    available,
+    status,
+    statusFailed,
+    statusStillTrying,
+    state,
+    commit,
+    listNewFiles,
+    push,
+    retry,
+    refresh,
+    recheck,
+    dismiss,
+  };
 }
 
 function doneText(op: GitWriteOp, result: unknown): string {

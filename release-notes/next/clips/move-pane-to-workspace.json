@@ -1,0 +1,25 @@
+{
+  "caption": "Run Move Pane to Workspace… from the command palette and pick where the pane goes.",
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Launch", "wait": 3},
+    {"title": "Workspace web", "cmux": ["workspace", "create", "--name", "web"], "wait": 2},
+    {"title": "Workspace api", "cmux": ["workspace", "create", "--name", "api"], "wait": 2},
+    {"title": "Show api", "cmux": ["workspace", "name:api", "focus"], "wait": 2},
+    {"title": "Split api right", "cmux": ["action", "run", "splitRight"], "wait": 1.5},
+    {
+      "title": "Find Move Pane to Workspace… in the palette",
+      "rpc": {"method": "action.run", "params": {"action": "palette.open", "args": {"query": "move pane to workspace"}, "focus": true}},
+      "wait": 1.5,
+      "clip": true
+    },
+    {
+      "title": "Open the workspace picker",
+      "rpc": {"method": "debug.key", "params": {"key": "return", "target": "palette"}},
+      "wait": 1.5,
+      "clip": true
+    },
+    {"title": "End", "wait": 0.3}
+  ],
+  "crop": [0.2, 0.05, 0.6, 0.85]
+}

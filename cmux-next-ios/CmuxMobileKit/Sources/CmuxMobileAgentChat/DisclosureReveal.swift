@@ -16,6 +16,12 @@ struct TranscriptFoldHold {
     let begin: @MainActor () -> Void
     /// Lets go when the disclosure's animation completes.
     let end: @MainActor () -> Void
+    /// Shows a settling row's SwiftUI view now, in the state it draws before the change (a native
+    /// row is swapped for its SwiftUI view at rest), so the change has a view to animate.
+    var swap: @MainActor () -> Void = {}
+    /// Sizes the rows again on the disclosure's spring: the row's height and the rows below follow
+    /// the body's edge instead of jumping to their final places on the next layout pass.
+    var resize: @MainActor () -> Void = {}
 }
 
 extension EnvironmentValues {
@@ -25,8 +31,14 @@ extension EnvironmentValues {
 /// The body's insertion and removal: revealed from the top edge down (a mask the height of the
 /// body's progress) while its opacity follows. The rows below move by the body's height on the same
 /// animation, so the mask's bottom edge and the next row travel together and never overlap.
+///
+/// `body` is `nonisolated`: `Transition` is a `@preconcurrency @MainActor` protocol, so under Swift 6
+/// a main-actor `body` gets a runtime isolation check, and SwiftUI's async renderer
+/// (`com.apple.SwiftUI.AsyncRenderer`, `ViewListTransition.updateValue`) calls it off the main
+/// thread: the app trapped in `_swift_task_checkIsolatedSwift` (EXC_BREAKPOINT) while a
+/// disclosure animated. The body only reads `phase` and applies nonisolated modifiers.
 struct DisclosureReveal: Transition {
-    func body(content: Content, phase: TransitionPhase) -> some View {
+    nonisolated func body(content: Content, phase: TransitionPhase) -> some View {
         content
             .opacity(phase.isIdentity ? 1 : 0)
             .mask(alignment: .top) {
@@ -44,7 +56,14 @@ extension AnyTransition {
 /// One disclosure tap: the transcript holds the tapped line, the change plays on the shared spring,
 /// and the hold ends when that animation completes. Reduce Motion opens and closes at once, and
 /// lets go on the next turn of the main loop (after the change is laid out).
-@MainActor func toggleDisclosure(_ hold: TranscriptFoldHold, _ change: () -> Void) {
+///
+/// `key` and `disclosures`: the transcript's disclosure (a tool row's `tool-`, a group's `group-`, a
+/// thought's `thought-` key). Every such disclosure animates the same way, native or SwiftUI, open
+/// or close: its row is SwiftUI while it settles (`ChatDisclosures.settle`), shown in its current
+/// state first (`TranscriptFoldHold.swap`); on the next turn of the main loop the change plays on the
+/// spring in SwiftUI (the body's `DisclosureReveal`) and in the list (`TranscriptFoldHold.resize`).
+@MainActor func toggleDisclosure(_ hold: TranscriptFoldHold, key: String? = nil, in disclosures: ChatDisclosures? = nil,
+                                 _ change: @escaping @MainActor () -> Void) {
     hold.begin()
     if UIAccessibility.isReduceMotionEnabled {
         var transaction = Transaction()
@@ -52,8 +71,22 @@ extension AnyTransition {
         withTransaction(transaction, change)
         let end = hold.end
         Task { @MainActor in end() }
-    } else {
-        withAnimation(.cmuxMobileSmooth, completionCriteria: .logicallyComplete, change) { hold.end() }
+        return
+    }
+    guard let key, let disclosures else {
+        withAnimation(.cmuxMobileSmooth.unlessReduceMotion, completionCriteria: .logicallyComplete, change) { hold.end() }
+        return
+    }
+    disclosures.settle(key, true)
+    hold.swap()
+    // After the swapped row drew its current state: a view inserted and changed in one update
+    // has no "before" to animate from.
+    Task { @MainActor in
+        withAnimation(.cmuxMobileSmooth.unlessReduceMotion, completionCriteria: .logicallyComplete, change) {
+            disclosures.settle(key, false)
+            hold.end()
+        }
+        hold.resize()
     }
 }
 #endif

@@ -3,6 +3,7 @@
 //! `profile` on the wire. Every change emits `personal-changed`.
 
 use crate::panic_free::JsonFields;
+use anyhow::Context as _;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -149,6 +150,10 @@ pub(super) fn put_session(
     follow_with: Option<&str>,
 ) -> anyhow::Result<Value> {
     let ((record, created), _) = mux.personal_mutation(|registry| {
+        // put_session's bool means "created", not "changed": an update
+        // emits a change, but an identical registration must not refetch
+        // every subscriber's personal snapshot or wake journal maintenance.
+        let before = registry.personal_revision()?;
         let result = registry.put_session(
             session,
             machine_name,
@@ -157,7 +162,7 @@ pub(super) fn put_session(
             capabilities,
             follow_with,
         )?;
-        Ok((result, true))
+        Ok((result, registry.personal_revision()? != before))
     })?;
     Ok(json!({"session": record, "created": created}))
 }
@@ -171,9 +176,31 @@ pub(super) fn set_session_icon(mux: &Mux, params: SetSessionIconParams) -> anyho
 }
 
 pub(super) fn forget_session(mux: &Mux, session: &str, force: bool) -> anyhow::Result<Value> {
-    let ((), changed) =
-        mux.personal_mutation(|registry| Ok(((), registry.forget_session(session, force)?)))?;
-    Ok(json!({"changed": changed}))
+    // The machine's sidebar section and placements go with its record, also
+    // when the record was already gone (a section outlived it before). A
+    // forced forget drops the sidebar rows first, so a failure there keeps the
+    // record and the caller's next pass over records tries both again; an
+    // unforced one may be refused (pinned workspaces), so the record goes
+    // first. A sidebar failure fails the call either way.
+    let forget_record = || -> anyhow::Result<bool> {
+        let ((), changed) =
+            mux.personal_mutation(|registry| Ok(((), registry.forget_session(session, force)?)))?;
+        Ok(changed)
+    };
+    let forget_sidebar = || -> anyhow::Result<bool> {
+        let commit = mux.state_sidebar_forget_machine(session);
+        let commit = commit.with_context(|| format!("forget-session {session}: sidebar rows"))?;
+        let inverse = commit.as_ref().and_then(|commit| commit.result.get("inverse"));
+        Ok(inverse.and_then(Value::as_array).is_some_and(|ops| !ops.is_empty()))
+    };
+    let (changed, sidebar_changed) = if force {
+        let sidebar_changed = forget_sidebar()?;
+        (forget_record()?, sidebar_changed)
+    } else {
+        let changed = forget_record()?;
+        (changed, forget_sidebar()?)
+    };
+    Ok(json!({"changed": changed || sidebar_changed}))
 }
 
 pub(super) fn import_session_organization(

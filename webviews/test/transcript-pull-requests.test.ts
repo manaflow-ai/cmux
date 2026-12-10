@@ -1,10 +1,10 @@
 // l10n-allow-file: test fixture commands and replies, not shipped UI.
 // Every pull request a chat created, merged, steered or named, across repositories (the
-// Inspector's Changes, Claude Code desktop's; Leo 2026-10-21: "THERE SHOULD BE A LOT MORE CHANGES
+// Session Info's Changes, Claude Code desktop's; Leo 2026-10-21: "THERE SHOULD BE A LOT MORE CHANGES
 // IN THIS CHAT"): `gh pr create` and `glaeda-gh post pr` output, the pull request a `gh pr` verb,
 // `gh-merge-green` or `glaeda-gh … pr` names (with `-R` or the chat folder's repository), URLs in
 // any command, and as mentions (maybe issues) `owner/repo#N` in other commands and, for the
-// Inspector, the agent's replies.
+// Session Info, the agent's replies.
 import { expect, test } from "bun:test";
 import { sessionPullRequests, sessionSummary } from "../src/agent-session/acpmux/summary/sessionSummary";
 import {
@@ -176,11 +176,13 @@ test("a row is read once, whether or not replies are read", () => {
   // reader with replies too.
   view.tool!.command = "gh pr view 4 -R acme/a";
   expect(transcriptPullRequests(rows, { replies: true }).map((pr) => pr.number)).toEqual([3]);
-  // A new row object is read again.
-  expect(refs([{ ...rows[0]! }])).toEqual(["acme/a#4"]);
+  // A new row object reads each call it holds by the call object: a kept call keeps its reading
+  // (calls are never changed in place), a new call object is read.
+  expect(refs([{ ...rows[0]! }])).toEqual(["acme/a#3"]);
+  expect(refs([{ ...rows[0]!, items: [{ ...view, tool: { ...view.tool! } }] }])).toEqual(["acme/a#4"]);
 });
 
-test("the summary card leaves out the pull requests the agent only named; the Inspector keeps them", () => {
+test("the summary card leaves out the pull requests the agent only named; Session Info keeps them", () => {
   const rows = [activity([shell("gh pr view 3 -R acme/a")], 1), assistant("See #9 and acme/b#2.", 2)];
   expect(sessionSummary(rows).pullRequests.map((pr) => pr.number)).toEqual([3]);
   expect(sessionSummary(rows, "acme/a").pullRequests.map((pr) => pr.number)).toEqual([3, 2, 9]);
@@ -368,6 +370,19 @@ test("OrderedRows summary revisions track row addition, settling and removal", (
   expect(transcriptPullRequests(rows.sorted(), { replies: true })[0]?.number).toBe(41);
   rows.delete(streaming.id);
   expect(transcriptSummaryVersion(rows.sorted())).not.toBe(settled);
+});
+
+test("OrderedRows adopts an echoed prompt's event order while keeping its row id", () => {
+  const rows = new OrderedRows();
+  rows.set("local-prompt", { id: "local-prompt", kind: "user", text: "prompt", at: 1, version: 1 });
+  rows.current = 10;
+  rows.set("local-prompt", { id: "local-prompt", kind: "user", text: "prompt", at: 10, version: 2 });
+  rows.adoptEventOrder("local-prompt");
+  rows.current = 11;
+  rows.set("reply", { ...assistant("reply", 10), id: "reply", at: 11 });
+  rows.current = undefined;
+  rows.placeLocalLast();
+  expect(rows.sorted().map((row) => row.id)).toEqual(["local-prompt", "reply"]);
 });
 
 test("sessionSummary skips history across 50 mixed activity and assistant chunks", () => {
@@ -960,4 +975,61 @@ test("escaped whitespace keeps the whole title payload out of Sources", () => {
   );
   expect(transcriptPullRequests(rows).map((pr) => pr.number)).toEqual([41]);
   expect(sessionSummary(rows, "acme/app").sources).toEqual([]);
+});
+
+test("a running turn's row written again with one more call parses only the new call, and finds the same", () => {
+  // Each streamed event writes the turn's activity row anew (`OrderedRows.set`), which compares PR
+  // fingerprints of the old and new row. The kept calls are the same objects, so their commands are
+  // read once, not once per event (O(calls²) per turn).
+  let reads = 0;
+  const counted = (command: string) => {
+    const item = shell(command, "https://github.com/manaflow-ai/cmux/pull/7");
+    const fields = item.tool!;
+    item.tool = {
+      ...fields,
+      get command() {
+        reads += 1;
+        return fields.command;
+      },
+    };
+    return item;
+  };
+  const items = Array.from({ length: 20 }, (_, n) => counted(`gh pr view manaflow-ai/cmux#${n + 1}`));
+  const rows = new OrderedRows();
+  for (let n = 1; n <= items.length; n += 1) rows.set("turn", activity(items.slice(0, n), 1));
+  // 20 writes over 1..20 calls: each call is parsed on its first write only.
+  const perCall = reads / items.length;
+  expect(perCall).toBeLessThanOrEqual(4);
+  const fresh = activity(
+    items.map((item) => shell(item.tool!.command!, item.tool!.output)),
+    1,
+  );
+  expect(refs([rows.get("turn")!])).toEqual(refs([fresh]));
+  expect(refs([fresh])).toHaveLength(20);
+});
+
+test("a running turn's row read from its previous object: a new call, a settled last call and a changed earlier call each find what a fresh read finds", () => {
+  const view = (n: number, status: "pending" | "completed" = "completed") =>
+    tool(`gh pr view manaflow-ai/cmux#${n}`, "execute", status, {
+      command: `gh pr view manaflow-ai/cmux#${n}`,
+      output: "",
+      exitCode: status === "completed" ? 0 : undefined,
+    });
+  const fresh = (items: ReturnType<typeof view>[]) =>
+    refs([
+      activity(
+        items.map((item) => ({ ...item, tool: { ...item.tool! } })),
+        1,
+      ),
+    ]);
+  const rows = new OrderedRows();
+  const a = view(1),
+    b = view(2),
+    pending = view(3, "pending"),
+    settled = view(3);
+  const steps = [[a], [a, b], [a, b, pending], [a, b, settled], [a, view(9), settled], [settled]];
+  for (const items of steps) {
+    rows.set("turn", activity(items, 1));
+    expect(refs([rows.get("turn")!])).toEqual(fresh(items));
+  }
 });

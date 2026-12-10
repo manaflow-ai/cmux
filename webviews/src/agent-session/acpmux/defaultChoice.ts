@@ -16,10 +16,15 @@ export function isDefaultChoice(choice: { id: string; name?: string }): boolean 
   return choice.id.toLowerCase() === DEFAULT_ID || DEFAULT_NAME.test(choice.name ?? "");
 }
 
+/// The agent a Cloud v2 model id names first (cloudV2.ts `CLOUD_V2_AGENTS`), as a prefix to read past.
+const CLOUD_V2_AGENT = /^(?:claude|codex)\//i;
+
 /// A readable name for a Claude model id the catalog does not list: "claude-opus-5-5" is
 /// "Opus 5.5", "claude-haiku-4-5-20251001" is "Haiku 4.5", a `[1m]` suffix adds "1M context".
+/// A Cloud v2 chat's id names its agent first (`claude/claude-opus-5-5`, cloudV2.ts): the name is the model's.
 /// Any other id is returned as it is.
 export function modelIdName(id: string, t: Translate): string {
+  if (CLOUD_V2_AGENT.test(id)) return modelIdName(id.replace(CLOUD_V2_AGENT, ""), t);
   const claude = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?(\[1m\])?$/i.exec(id);
   if (!claude) return id;
   const [, family, major, minor, wide] = claude;
@@ -61,5 +66,35 @@ export function rememberResolvedDefault(harness: string, model: string): void {
     globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify({ ...all, [harness]: model }));
   } catch {
     // Storage unavailable: the next new chat says "Default" until it starts.
+  }
+}
+
+const ALIAS_STORAGE_KEY = "cmux.acpmux.resolvedAliases";
+
+/// The release a harness's alias ("opus") last ran here ("claude-opus-5-5"), so a chat on the alias
+/// is named by its version before its session reports what it runs. Per viewer; a missing or blocked
+/// store only means the alias's own name until then.
+export function loadResolvedAlias(harness: string, alias: string): string | undefined {
+  try {
+    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(ALIAS_STORAGE_KEY) ?? "{}");
+    const value =
+      parsed && typeof parsed === "object"
+        ? (parsed as Record<string, unknown>)[`${harness}\u0000${alias}`]
+        : undefined;
+    return typeof value === "string" && value ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function rememberResolvedAlias(harness: string, alias: string, release: string): void {
+  try {
+    const key = `${harness}\u0000${alias}`;
+    const parsed: unknown = JSON.parse(globalThis.localStorage?.getItem(ALIAS_STORAGE_KEY) ?? "{}");
+    const all = parsed && typeof parsed === "object" ? (parsed as Record<string, string>) : {};
+    if (all[key] === release) return;
+    globalThis.localStorage?.setItem(ALIAS_STORAGE_KEY, JSON.stringify({ ...all, [key]: release }));
+  } catch {
+    // Storage unavailable: the alias keeps its own name until its session reports the release.
   }
 }

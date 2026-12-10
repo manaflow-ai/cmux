@@ -9,7 +9,7 @@ import CmuxNextTestSupport
 import Testing
 
 /// Leo, 2026-10-19: "the dragged workspaces and dragged tabs turning from glassy to solid themed is
-/// so shitty". In a translucent window a picked-up tab and the drag ghost are glass over the
+/// so poor". In a translucent window a picked-up tab and the drag ghost are glass over the
 /// window's art and tint (`WindowBackdrop.dragsOnGlass`), not a flat theme card; a lifted sidebar row
 /// is the overlay glass (`DragLiftView`) and its ghost keeps it; a window opened for a torn-off
 /// workspace or tab gets the same backdrop as the window it left.
@@ -49,6 +49,36 @@ import Testing
         #expect(DragLiftView(content: NSView(), count: 1, material: .liquidGlass).isGlass)
         #expect(DragLiftView(content: NSView(), count: 1, material: .vibrancy).isGlass)
         #expect(!DragLiftView(content: NSView(), count: 1, material: .opaque).isGlass)
+    }
+
+    /// Leo 2026-10-23: "they don't need to be solid when you pick them up". In a translucent window
+    /// a lifted sidebar card draws no material of its own (no Liquid Glass, no blur, no fill), so it
+    /// shows the window's own material as the rows around it do; clear Liquid Glass still frosted it
+    /// (ask-116775fd17 capture: card spread 9 over a sidebar at 40). An opaque window keeps the card.
+    @Test(arguments: [OverlayMaterial.liquidGlass, .vibrancy])
+    func aLiftedSidebarCardStandsOnATranslucentWindow(material: OverlayMaterial) {
+        let saved = ReduceTransparency.shared.override
+        ReduceTransparency.shared.override = false
+        defer { ReduceTransparency.shared.override = saved }
+        translucent {
+            let lift = DragLiftView(content: NSView(), count: 1, material: material)
+            lift.frame = NSRect(x: 0, y: 0, width: 220, height: 28)
+            lift.layout()
+            #expect(lift.background.drawsNoMaterial)
+            #expect(lift.isGlass, "the ghost out of the window still supplies the glass")
+            let views = Self.descendants(lift.background)
+            #expect(!views.contains { $0 is GlassPanelView || $0 is NSVisualEffectView }, "the card frosts the window under it")
+            #expect(views.allSatisfy { $0.layer?.backgroundColor == nil || $0.layer?.backgroundColor?.alpha == 0 },
+                    "the card paints a fill of its own")
+        }
+        let opaque = DragLiftView(content: NSView(), count: 1, material: material)
+        opaque.frame = NSRect(x: 0, y: 0, width: 220, height: 28)
+        opaque.layout()
+        #expect(!opaque.background.drawsNoMaterial, "an opaque window keeps the overlay surface")
+    }
+
+    private static func descendants(_ view: NSView) -> [NSView] {
+        view.subviews + view.subviews.flatMap { descendants($0) }
     }
 
     @Test func aLiftedTabLetsTheWindowsGlassReadThrough() throws {

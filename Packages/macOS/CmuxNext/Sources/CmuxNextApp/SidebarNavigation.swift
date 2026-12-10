@@ -43,14 +43,14 @@ enum SidebarNavigation {
         guard let window = services.windows.active else { return }
         let model = window.sidebar.model
         let walk = stepping(settings(services), scope: scope)
-        guard let item = model.itemOrder.step(from: current(in: window, services), by: offset, walk) else { return }
+        guard let item = model.step(from: current(in: window, services), by: offset, walk) else { return }
         activate(item, in: window, services)
     }
 
     /// The window's selection, from the window state (the truth), not the sidebar's mirror of it, which may lag a turn.
     static func current(in window: WindowController, _ services: AppServices) -> SidebarItem? {
         selectedItem(page: window.state.page, workspace: window.state.workspaceID,
-                     creationRow: window.state.cloudCreation.flatMap { services.cloud.creations.creation($0)?.rowID }, layout: window.sidebar.model.layout,
+                     creationRow: nil, layout: window.sidebar.model.layout,
                      room: window.state.profileID.rawValue, refs: WorkspaceLayoutRefs(machines: services.machines),
                      home: services.home.dockedHomeID(in: window.state), channels: services.home.dockShowsChannels)
     }
@@ -81,12 +81,7 @@ enum SidebarNavigation {
 
     /// A Cloud creation's row (cx-lu8f) is no workspace: selecting it shows
     /// the creation's progress in the window. False for any other row.
-    static func showCreation(row: String, in state: WindowState, _ services: AppServices) -> Bool {
-        guard let creation = services.cloud.creations.creation(row: row) else { return false }
-        state.page = nil
-        state.cloudCreation = creation.id
-        return true
-    }
+    static func showCreation(row: String, in state: WindowState, _ services: AppServices) -> Bool { false }
 
     /// The `scope` argument of workspaces as tabs' Cmd-Shift-] / [ (`KeyBindingDefaults.workspacesAsTabs`).
     static let workspacesScope = "workspaces"

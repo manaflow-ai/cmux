@@ -37,7 +37,8 @@ file; the hook is below). The command line does the same for one state file, for
    it, so the cron and the pre-push rule agree; an applied entry's rise is already in the total and allows nothing
    more. Only the file at SHA is read (never the file at its `measured_sha`, which a rebase can have dropped). A
    tip over the file's total but within the pending entries' allowance opens no issue; the log says to run
-   --update.
+   --update. The entries are the json's `exceptions` list and then each plans/cmux-next/arch-exceptions/<id>.json
+   file at SHA (one entry per file; arch-ratchet.py exceptions_with_files reads the same set).
 4. Keeps the last HISTORY_POINTS points under the state's key `arch_history` (the other keys are left as they
    are). Only a tip measurement (`kind` "tip") adds a point. A tip older than the last point (GitHub compare
    "behind") adds nothing and changes nothing; so does a run that cannot tell the order this time (no token, a
@@ -89,8 +90,12 @@ import urllib.error, urllib.parse, urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 RATCHET_PATH = "plans/cmux-next/arch-ratchet.json"
+# One dated exception per file (<id>.json), read after the json's `exceptions` list (arch-ratchet.py EXCEPTIONS_DIR).
+EXCEPTIONS_DIR = "plans/cmux-next/arch-exceptions"
 COUNTS_DIR = "scripts/cmux-next"
 COUNTS_SCRIPT = f"{COUNTS_DIR}/arch_counts.py"
+# arch_counts.py loads its git reads from git_batch.py beside it (#53561), so a count exports both when the commit has it.
+COUNTS_HELPER = f"{COUNTS_DIR}/git_batch.py"
 COUNTS_METHOD = "arch_counts"
 # The first fetch (count_files): what a count before method v5 reads (the CmuxNext sources, the layer map) and what
 # this script reads (the ratchet file, the count script), with every Package.swift of the commit (MANIFEST_NAME):
@@ -98,7 +103,7 @@ COUNTS_METHOD = "arch_counts"
 # closure), which the second fetch brings. (path, suffix, recursive); suffix None: exactly this file.
 FIRST_PATHS = (("Packages/macOS/CmuxNext/Sources", ".swift", True),
                ("plans/cmux-next", ".json", False),
-               (COUNTS_SCRIPT, None, False))
+               (COUNTS_SCRIPT, None, False), (COUNTS_HELPER, None, False))
 MANIFEST_NAME = "Package.swift"
 STATE_KEY = "arch_history"
 ISSUE_KEY = "arch_issue"
@@ -267,7 +272,7 @@ def read_paths_at(dl, root, sha, listing):
     if script is None:
         return None
     with tempfile.TemporaryDirectory(prefix="arch-report-paths-") as tree:
-        export_file(dl, root, script, COUNTS_SCRIPT, tree)
+        export_counts_script(dl, root, listing, tree)
         try:
             proc = run(dl, [sys.executable, "-I", os.path.join(tree, COUNTS_SCRIPT), "--repo", root, "--rev", sha,
                             "--read-paths"], cwd=tree, capture_output=True, text=True, env=count_env())
@@ -296,7 +301,7 @@ def count_files(dl, root, sha, listing=None):
     paths = read_paths_at(dl, root, sha, listing)
     if paths is None:
         return first
-    paths += [(COUNTS_SCRIPT, None, False), (RATCHET_PATH, None, False)]
+    paths += [(COUNTS_SCRIPT, None, False), (COUNTS_HELPER, None, False), (RATCHET_PATH, None, False)]
     files = [(oid, name) for oid, name in listing if wanted(name, paths)]
     have = set(first)
     prefetch_blobs(dl, root, [f for f in files if f not in have])
@@ -324,6 +329,13 @@ def prefetch_blobs(dl, root, files):
         input="".join(f"{oid}\n" for oid in oids), capture_output=True, text=True, check=True)
     log(f"fetched {len(oids)} blob(s) in one fetch, {time.monotonic() - started:.1f} s")
     return len(oids)
+
+
+def export_counts_script(dl, root, files, dest):
+    """Write the commit's COUNTS_SCRIPT, and COUNTS_HELPER when FILES ([(oid, path)]) has it, into dest."""
+    for oid, name in files:
+        if name in (COUNTS_SCRIPT, COUNTS_HELPER):
+            export_file(dl, root, oid, name, dest)
 
 
 def export_file(dl, root, oid, name, dest):
@@ -511,7 +523,7 @@ def counts_at(dl, root, sha, files):
     if script is None:
         raise CountError(f"{COUNTS_SCRIPT} is not in the commit (the ratchet-file slice has not landed there)")
     with tempfile.TemporaryDirectory(prefix="arch-report-") as tree:
-        export_file(dl, root, script, COUNTS_SCRIPT, tree)
+        export_counts_script(dl, root, files, tree)
         # -I: the contract makes arch_counts.py self-contained (standard library only), so neither its directory
         # nor PYTHON* nor the user site is on the path.
         try:
@@ -530,13 +542,39 @@ def counts_at(dl, root, sha, files):
     return record
 
 
+def exception_files_at(dl, root, sha):
+    """The entries of the EXCEPTIONS_DIR/<id>.json files at sha, in name order (a file that does not parse is
+    skipped: the ratchet reads it as an entry that allows nothing)."""
+    proc = run(dl, ["git", "-C", root, "ls-tree", "-z", sha, "--", EXCEPTIONS_DIR + "/"], capture_output=True, text=True)
+    if proc.returncode != 0:
+        return []
+    paths = []
+    for item in proc.stdout.split("\0"):
+        meta, _, path = item.partition("\t")
+        rest = path[len(EXCEPTIONS_DIR) + 1:]
+        if (meta.split()[1:2] == ["blob"] and path.startswith(EXCEPTIONS_DIR + "/") and rest.endswith(".json")
+                and "/" not in rest):
+            paths.append(path)
+    entries = []
+    for path in sorted(paths):
+        try:
+            entries.append(json.loads(file_at(dl, root, sha, path) or ""))
+        except ValueError:
+            continue
+    return entries
+
+
 def ratchet_at(dl, root, sha):
     """(record, None), (None, why it cannot judge) or (None, None) when the commit has no ratchet file."""
     raw = file_at(dl, root, sha, RATCHET_PATH)
     if raw is None:
         return None, None
     try:
-        return checked_record(json.loads(raw), f"{RATCHET_PATH} at {sha[:12]}"), None
+        value = json.loads(raw)
+        if isinstance(value, dict):
+            listed = value.get("exceptions") if isinstance(value.get("exceptions"), list) else []
+            value = dict(value, exceptions=listed + exception_files_at(dl, root, sha))
+        return checked_record(value, f"{RATCHET_PATH} at {sha[:12]}"), None
     except ValueError as error:
         return None, f"{RATCHET_PATH} at {sha[:12]} is not JSON ({error})"
     except CountError as error:

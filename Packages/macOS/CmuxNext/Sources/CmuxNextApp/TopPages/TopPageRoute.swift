@@ -52,7 +52,6 @@ extension TopPageRoute {
             switch ref.value {
             case homeAppID: return .home
             case appStoreAppID: return .page(.appStore)
-            case CodeRouterPageTab.appID: return .page(.coderouter)
             default: return .page(AppPanePage.pageID(ref.value))
             }
         }
@@ -63,17 +62,12 @@ extension TopPageRoute {
         case .history: return .page(.history)
         case .bookmarks: return .page(.bookmarks)
         case .automations: return .page(.automations)
+        case .forum: return .page(.forum)
+        case .feed: return .page(.feed)
         default: return nil
         }
     }
 
     static let homeAppID = "cmux/home"
     static let appStoreAppID = "cmux/app-store"
-}
-
-extension SidebarLayoutDocument {
-    /// The region of the section that holds item `id`.
-    func region(of id: LayoutItemID) -> SidebarRegion? {
-        locate(id).map { sections[$0.section].region }
-    }
 }

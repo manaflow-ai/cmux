@@ -24,11 +24,10 @@ mod navigation_hold_tests;
 mod surface_input;
 mod surface_navigation;
 mod surface_paint_verification;
-mod url_input;
 use cdp_events::{
     dialog_response, handle_frame_navigated, handle_same_document_navigated, handle_target_created,
 };
-pub use url_input::normalize_url;
+pub use cmux_url_input::normalize_url;
 mod runtime;
 mod surface_authority;
 mod surface_frames;
@@ -717,11 +716,15 @@ const LEGACY_POINTER_PRESS_LEASE: Duration = Duration::from_secs(30);
 const LOCAL_POINTER_PRESS_LEASE: Duration = Duration::from_secs(30);
 const MAX_RECONFIGURE_WAITERS_PER_RESERVATION: usize = 64;
 const BROWSER_NOT_RESPONDING_MESSAGE: &str = "browser is not responding";
+// retry-prompt-ok: the surface already retried the resize itself; a reload
+// discards the page's in-memory state (forms, scroll, script state), so the person chooses it.
 const BROWSER_RESIZE_RECOVERY_FAILED_MESSAGE: &str =
     "browser resize recovery failed; reload to retry";
 const BROWSER_NEW_PAGE_VERIFICATION_FAILED_PREFIX: &str = "could not verify new page pixels: ";
 const BROWSER_UPDATED_PAGE_VERIFICATION_FAILED_PREFIX: &str =
     "could not verify updated page pixels: ";
+// retry-prompt-ok: capture already retried AUTHORITY_CAPTURE_ATTEMPTS times; a reload
+// discards the page's in-memory state, so the person chooses it.
 const BROWSER_VERIFICATION_FAILED_SUFFIX: &str = "; reload to retry";
 const AUTHORITY_CAPTURE_ATTEMPTS: usize = 3;
 #[cfg(not(test))]

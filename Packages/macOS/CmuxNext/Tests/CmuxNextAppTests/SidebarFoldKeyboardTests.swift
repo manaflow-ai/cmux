@@ -1,10 +1,11 @@
 import AppKit
 @testable import CmuxNextDesign
 @testable import CmuxNextSidebar
+import CmuxNextTestSupport
 import Testing
 
 /// Disclosure rows participate in the keyboard walk without selecting a workspace.
-@MainActor @Suite(.serialized) struct SidebarFoldKeyboardTests {
+@MainActor @Suite(.serialized, .closesItsWindows) struct SidebarFoldKeyboardTests {
     private static let fold = SidebarDoneFoldID(section: .machine(.local), group: nil)
 
     @Test(arguments: [false, true])
@@ -138,12 +139,8 @@ import Testing
         _ = NSApplication.shared
         TunableStore.shared.activate(file: nil)
         TunableStore.shared.register(SidebarTunables.all)
-        TunableStore.shared.set(SidebarTunables.doneFold.key, .bool(true))
         TunableStore.shared.set(SidebarTunables.groupRowLimit.key, .number(2))
-        defer {
-            TunableStore.shared.set(SidebarTunables.doneFold.key, nil)
-            TunableStore.shared.set(SidebarTunables.groupRowLimit.key, nil)
-        }
+        defer { TunableStore.shared.set(SidebarTunables.groupRowLimit.key, nil) }
         let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
         let nodes = (0..<5).map { index -> SidebarNode in
             var workspace = SidebarWorkspace(id: WorkspaceID("w\(index)"), title: "Workspace \(index)")
@@ -152,11 +149,12 @@ import Testing
         }
         let model = SidebarModel(sections: [SidebarSection(kind: .machine(machine), nodes: nodes)],
                                  activeWorkspaceID: WorkspaceID("w1"))
+        model.foldsDone = true
         let list = SidebarListView(model: model)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 800),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        defer { window.close() }
+        defer { window.closeAfterTest() }
         window.contentView = list
         list.reload(animated: false)
         try body(list)

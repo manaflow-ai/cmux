@@ -35,6 +35,7 @@ import Testing
     static func options(open: Set<SidebarDoneFoldID> = [], active: String? = nil) -> SidebarLayoutOptions {
         var o = SidebarLayoutOptions()
         o.foldsDone = true
+        o.foldsArchived = true // these cover the per-list "Archived (N)" rows, off by default since `sinksArchived`
         o.openDoneFolds = open
         o.activeWorkspaceID = active.map(WorkspaceID.init)
         return o

@@ -30,6 +30,13 @@ EXPECTED_XCODE_LOCKFILES = {
     XCODE_PACKAGE_RESOLVED,
     IOS_WORKSPACE_PACKAGE_RESOLVED,
 }
+# Lockfiles of a package a test writes at run time, so no Package.swift sits beside them in the tree. Each is
+# copied in as that package's Package.resolved, and its pins are what the test builds against.
+GENERATED_PACKAGE_LOCKFILES = {
+    # tests/relay_tls/system_keychain.py's relay TLS probe, at its iroh-ffi pin (#60065 moved it here when the
+    # CmuxIrohTransport package whose lock it was had no consumer and was deleted).
+    "tests/relay_tls/Package.resolved",
+}
 XCODE_PACKAGE_REFERENCE_TOKENS = (
     "XCRemoteSwiftPackageReference",
     "repositoryURL",
@@ -60,7 +67,7 @@ PACKAGE_DEPENDENCY_RE = re.compile(r"\.package\(([^)]*)\)", re.DOTALL)
 PACKAGE_PATH_ARGUMENT_RE = re.compile(r'\bpath\s*:\s*"([^"]+)"')
 PACKAGE_URL_ARGUMENT_RE = re.compile(r'\burl\s*:\s*"[^"]+"')
 WORKSPACE_GROUP_LOCATION_RE = re.compile(r'\blocation\s*=\s*"group:([^"]+)"')
-# The manifest gate of the Linux package jobs (swift-packages-linux.yml), the
+# The manifest gate of the Linux package jobs (swift-linux-packages.yml), the
 # only builds that set CMUX_SWIFTPM_TARGET_LINUX. A dependency appended inside
 # it exists only in a build for Linux: no Apple build (Xcode, the app, the
 # fleet's app compile, Mac `swift test`) resolves it, so it is no input of any
@@ -377,7 +384,7 @@ def xcode_package_reference_changed(
 
 
 def is_expected_lockfile_path(lockfile: str, roots: set[str]) -> bool:
-    if lockfile in EXPECTED_XCODE_LOCKFILES:
+    if lockfile in EXPECTED_XCODE_LOCKFILES or lockfile in GENERATED_PACKAGE_LOCKFILES:
         return True
     if has_skipped_part(lockfile):
         return False

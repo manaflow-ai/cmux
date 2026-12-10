@@ -9,7 +9,7 @@ import Testing
 /// records after the reply arrive one by one (live), and a reattach catches up
 /// from the last seq as one batch, never sending what was shown again.
 @MainActor
-@Suite struct ChatOpenSnapshotLiveTests {
+@Suite(.timeLimit(.minutes(2))) struct ChatOpenSnapshotLiveTests {
     /// Every attach, in order, with its `afterSeq` (0: none).
     final class Attaches: @unchecked Sendable {
         private let lock = NSLock()
@@ -80,7 +80,7 @@ import Testing
         return (collected, task)
     }
 
-    static func userMessages(_ events: [AgentSessionEvent]) -> [String] {
+    nonisolated static func userMessages(_ events: [AgentSessionEvent]) -> [String] {
         events.compactMap { if case .userMessage(_, _, let turn, _, _) = $0 { turn } else { nil } }
     }
 
@@ -89,14 +89,16 @@ import Testing
         events.flatMap { event -> [AgentSessionEvent] in if case .batch(let inner) = event { inner } else { [event] } }
     }
 
-    /// Waits on the clock until `done`, for at most 10 s, with the main actor free. A count of
-    /// `Task.yield()`s is no deadline: in a full kit run the hub actor, the mock link and each
-    /// reader's own task may not have run when the yields run out (a reattach test saw the
-    /// store draw the catch-up while its collecting reader had not yet: `batches.count` 0).
+    /// Waits on the clock until `done`, with the main actor free. A count of `Task.yield()`s is
+    /// no deadline: in a full kit run the hub actor, the mock link and each reader's own task
+    /// may not have run when the yields run out (a reattach test saw the store draw the
+    /// catch-up while its collecting reader had not yet: `batches.count` 0). Nor is 10 s of the
+    /// wall clock: a full run gives the main actor to a hundred tests at once, and a reattach
+    /// test read the chat before its catch-up landed (cmux#40598). The suite's time limit
+    /// bounds a hang.
     static func waitUntil(_ done: () -> Bool) async {
-        let deadline = ContinuousClock.now + .seconds(10)
-        while !done(), ContinuousClock.now < deadline {
-            try? await Task.sleep(for: .milliseconds(5)) // test: polls the condition until a deadline
+        while !done(), !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(5)) // test: polls the condition; the suite's time limit bounds it
         }
     }
 
@@ -237,12 +239,14 @@ import Testing
         #expect(store.turns.count == Self.turns + missedTurns)
     }
 
-    /// A chat whose history is longer than the attach keeps says so: its first turn shown
+    /// A chat whose history is longer than the attach's page says so: its first turn shown
     /// is not where the session started. It used to read "Session started <that turn>".
+    /// The open reads that one page; older ones come as the reader scrolls up
+    /// (`LongChatOpenLiveTests`).
     @Test(arguments: [true, false])
     func cappedHistorySaysEarlierMessagesExist(_ long: Bool) async throws {
-        // Pages of 80 turns (400 records), newest first; a long chat has more than the cap.
-        let total = long ? 1000 : 120
+        // Pages of 80 turns (400 records), newest first; a long chat has more than one page.
+        let total = long ? 1000 : 60
         let link = MockMacLink { _, data in
             guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let method = object["method"] as? String else { return [] }
@@ -271,12 +275,10 @@ import Testing
         let hub = AcpmuxHub()
         await hub.bind(try await link.openChannel(service: "acpmux", args: [:]))
         let store = AgentChatStore(source: hub.source(sessionID: "s1", summary: Self.summary))
-        let shown = long ? 400 : total  // 2000 records kept: the newest 400 turns
-        // Five pages through the mock link: wait with the main actor free (a yield loop
-        // this long starves the other main-actor suites running beside it).
-        let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(30)
-        while store.turns.count < shown, clock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        let shown = long ? 80 : total  // the newest page: 80 turns
+        // Wait with the main actor free (a yield loop this long starves the other
+        // main-actor suites running beside it).
+        await Self.waitUntil { store.turns.count >= shown }
         #expect(store.turns.count == shown)
         #expect(store.turns.first?.id == "t\(total - shown)")
         #expect(store.hasEarlierHistory == long)

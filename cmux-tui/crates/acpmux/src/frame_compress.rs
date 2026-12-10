@@ -30,7 +30,7 @@ pub const ZLIB: &str = "zlib";
 /// Messages shorter than this stay Text: compressing them saves little and costs a copy.
 pub const MIN_BYTES: usize = 16 << 10;
 
-/// Past this, the writer compresses on a blocking thread (15 MiB takes tens of milliseconds).
+/// Past this, the writer compresses on a blocking thread (31 MiB takes tens of milliseconds).
 const BLOCKING_BYTES: usize = 1 << 20;
 
 /// The `initialize` `_meta.acpmux.compression` a client sends to get compressed frames.
@@ -107,6 +107,6 @@ pub fn inflate(bytes: &[u8], limit: usize) -> Result<String, String> {
     String::from_utf8(text).map_err(|_| "a compressed frame is not UTF-8 text".to_owned())
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_rest))]
 #[path = "frame_compress_tests.rs"]
 mod tests;

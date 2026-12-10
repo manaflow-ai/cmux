@@ -6,9 +6,16 @@
 //! its home, socket and lock, and shuts down normally once any of the three is no longer the
 //! file it started with: removed, renamed away, or replaced by another one.
 //!
-//! Event-driven, never a timer: on Linux/macOS, watch the individual home/socket/lock paths
-//! and their lexical and resolved ancestors for rename/removal only. Kernel subscription masks
-//! exclude directory-entry activity, so unrelated writes under /tmp or /Users never wake us.
+//! Event-driven, with one look every [`LOOK`] behind it: on Linux/macOS, watch the individual
+//! home/socket/lock paths and their lexical and resolved ancestors for rename/removal only.
+//! Kernel subscription masks exclude directory-entry activity, so unrelated writes under /tmp or
+//! /Users never wake us. The look is the same few `stat`s an event runs, so its cost is constant;
+//! it is there because an event can be missed (a folder watch under load, a watch whose channel
+//! closed), and a daemon that missed the one event saying another daemon took its socket kept
+//! running for hours beside the socket's owner (2026-12-06, a Mac under heavy load; RFD 0082: the
+//! old instance drains and stops once the new one has the listener).
+//! A socket replaced by a listener that answers and is not this daemon's is a takeover, not a
+//! loss to bind again: the daemon stops (its hosted agents live on for the owner to adopt).
 //! One exception, macOS: kqueue cannot watch a socket (open(2) refuses one), so the entries of
 //! the folder that holds the socket wake a check instead (`record_watch::DirWatch`).
 //! Other Unix platforms keep a nearest-directory notify watch with event filtering.
@@ -64,6 +71,9 @@ struct OwnedPath {
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) struct Owned {
     paths: Vec<OwnedPath>,
+    /// The folder the last path given to [`Owned::now`] sits in, as resolved then: a socket
+    /// lost from the same folder may be bound again ([`Owned::only_leaf_lost`]).
+    leaf_folder: Option<(PathBuf, Identity)>,
 }
 
 impl Owned {
@@ -84,13 +94,19 @@ impl Owned {
             let id = identity(&resolved)?;
             owned.push(OwnedPath { path: path.to_path_buf(), identity: id, resolved: true });
         }
-        Some(Self { paths: owned })
+        let leaf_folder = paths.last().and_then(|leaf| {
+            let folder = leaf_folder(leaf);
+            let id = std::fs::canonicalize(&folder).ok().and_then(|p| identity(&p))?;
+            Some((folder, id))
+        });
+        Some(Self { paths: owned, leaf_folder })
     }
 
     /// These paths and `other`'s.
     #[cfg(unix)]
     fn with(mut self, other: Owned) -> Self {
         self.paths.extend(other.paths);
+        self.leaf_folder = other.leaf_folder;
         self
     }
 
@@ -120,6 +136,42 @@ impl Owned {
     }
 }
 
+impl Owned {
+    /// Whether `leaf`'s own entry is the one path lost: every ancestor is still the folder it
+    /// was, and so is the folder its resolved path sits in (a symlinked folder moved away and
+    /// made again is another folder, never this daemon's to bind into).
+    #[cfg(unix)]
+    pub(crate) fn only_leaf_lost(&self, leaf: &Path) -> bool {
+        let mut leaf_lost = false;
+        for entry in &self.paths {
+            let now = if entry.resolved {
+                std::fs::canonicalize(&entry.path).ok().and_then(|path| identity(&path))
+            } else {
+                identity(&entry.path)
+            };
+            if now == Some(entry.identity) {
+                continue;
+            }
+            // The leaf has two entries: itself as a lexical ancestor, and resolved.
+            if entry.path != leaf {
+                return false;
+            }
+            leaf_lost = true;
+        }
+        leaf_lost
+            && self.leaf_folder.as_ref().is_some_and(|(path, id)| {
+                path == &leaf_folder(leaf)
+                    && std::fs::canonicalize(path).ok().and_then(|p| identity(&p)) == Some(*id)
+            })
+    }
+}
+
+/// The folder a leaf's resolved path sits in, spelled lexically.
+#[cfg(unix)]
+fn leaf_folder(leaf: &Path) -> PathBuf {
+    leaf.parent().unwrap_or(Path::new("/")).to_path_buf()
+}
+
 /// Preserve `..` components too: resolving them lexically would change symlink semantics.
 #[cfg(unix)]
 fn lexical_ancestors(path: &Path) -> Vec<PathBuf> {
@@ -127,6 +179,37 @@ fn lexical_ancestors(path: &Path) -> Vec<PathBuf> {
         .filter(|p| !p.as_os_str().is_empty() && *p != Path::new("/"))
         .map(Path::to_path_buf)
         .collect()
+}
+
+/// How often the watch looks again with no event: the bound on how long a daemon whose socket
+/// another daemon took keeps running before its stop begins.
+#[cfg(unix)]
+pub(crate) const LOOK: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// How long the look at who answers a replaced socket waits for its connect.
+#[cfg(unix)]
+const ANSWER_PROBE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Debug builds only: `ACPMUX_TEST_HOME_WATCH_NO_EVENTS` drops every event, so a test proves
+/// the look alone sees a takeover (as when the event was missed).
+#[cfg(unix)]
+fn events_dropped_for_tests() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("ACPMUX_TEST_HOME_WATCH_NO_EVENTS").is_some()
+}
+
+/// Who answers at `socket` when it is not this process: another daemon took the path. `None`
+/// when nothing answers (removed, or a dead socket file) or this process does.
+#[cfg(unix)]
+pub(crate) async fn served_by_other(socket: &Path) -> Option<String> {
+    let stream = tokio::time::timeout(ANSWER_PROBE, tokio::net::UnixStream::connect(socket))
+        .await
+        .ok()?
+        .ok()?;
+    let pid = stream.peer_cred().ok().and_then(|c| c.pid()).and_then(|p| u32::try_from(p).ok());
+    if pid == Some(std::process::id()) {
+        return None;
+    }
+    Some(pid.map_or_else(|| "another listener".to_owned(), |pid| format!("pid {pid}")))
 }
 
 /// Set just before a shutdown removes the socket it bound: from then on the watch leaves the
@@ -140,9 +223,19 @@ pub(crate) fn release_socket() {
     SOCKET_RELEASED.store(true, std::sync::atomic::Ordering::SeqCst);
 }
 
+/// What the watch saw lost, and why.
+#[derive(Debug)]
+pub(crate) enum Lost {
+    /// The home, the lock, or the folder that holds the socket: the daemon stops.
+    Stop(String),
+    /// Only the socket's own entry, in the same folder of a home and lock still this daemon's:
+    /// the daemon binds it again (`daemon/socket_rebind.rs`). Nothing is fenced.
+    Socket(String),
+}
+
 /// Resolves once the home, the socket or the lock is lost; never when the watch could not be
 /// set up (it logs why). Dropping it ends the watch.
-pub(crate) type HomeGone = Pin<Box<dyn Future<Output = String> + Send>>;
+pub(crate) type HomeGone = Pin<Box<dyn Future<Output = Lost> + Send>>;
 
 /// Watch `home`, `socket` and `lock` (see the module doc).
 #[cfg(unix)]
@@ -239,7 +332,7 @@ pub(crate) fn watch(
                     } else {
                         crate::config::mark_socket_lost();
                     }
-                    return Box::pin(std::future::ready(why));
+                    return Box::pin(std::future::ready(Lost::Stop(why)));
                 }
                 tracing::warn!("home watch off: watch {}: {e}", dir.display());
                 return Box::pin(std::future::pending());
@@ -257,19 +350,38 @@ pub(crate) fn watch(
         };
         // A loss between reading the identities and the first watch.
         let mut lost = check();
+        // An event wakes a look at once; with none, one look every `LOOK` (a missed event, or a
+        // watch whose channel closed, then costs at most `LOOK`, never the daemon's lifetime).
+        let mut events = !events_dropped_for_tests();
         while lost.is_none() {
-            if rx.recv().await.is_none() {
-                return std::future::pending().await;
+            if events {
+                tokio::select! {
+                    got = rx.recv() => events = got.is_some(),
+                    () = tokio::time::sleep(LOOK) => {}
+                }
+            } else {
+                tokio::time::sleep(LOOK).await;
             }
             lost = check();
         }
+        let why = lost.unwrap_or_default();
         // At once, before the shutdown starts: no write may make the old home again.
         if held_for_classification.as_ref().is_some_and(|held| held.lost().is_some()) {
             crate::config::mark_home_lost();
+        } else if owned.only_leaf_lost(&socket) {
+            // Taken, not lost: another daemon serves the path now. Binding it again would take
+            // it back from its owner; this daemon is the superseded one and stops.
+            if let Some(owner) = served_by_other(&socket).await {
+                crate::config::mark_socket_lost();
+                return Lost::Stop(format!(
+                    "{why}: {owner} serves it now, so this daemon was superseded"
+                ));
+            }
+            return Lost::Socket(why);
         } else {
             crate::config::mark_socket_lost();
         }
-        lost.unwrap_or_default()
+        Lost::Stop(why)
     })
 }
 
@@ -297,7 +409,7 @@ pub(crate) fn watch(
     Box::pin(std::future::pending())
 }
 
-#[cfg(all(test, unix))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 mod tests {
     use super::*;
 
@@ -317,6 +429,23 @@ mod tests {
         assert!(owned.lost().unwrap().ends_with("was replaced"), "{:?}", owned.lost());
         std::fs::remove_dir_all(&home).unwrap();
         assert!(owned.lost().unwrap().ends_with("was removed"), "{:?}", owned.lost());
+    }
+
+    #[test]
+    fn ctime_and_link_count_changes_on_the_watched_executable_are_not_a_loss() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+        let dir = tempfile::tempdir().unwrap();
+        let installed = dir.path().join("acpmux");
+        std::fs::write(&installed, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&installed, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let owned = Owned::now(&[&installed]).unwrap();
+        let before = std::fs::symlink_metadata(&installed).unwrap();
+        std::fs::hard_link(&installed, dir.path().join("acpmux.prev")).unwrap();
+        let after = std::fs::symlink_metadata(&installed).unwrap();
+        assert_eq!((before.dev(), before.ino()), (after.dev(), after.ino()));
+        assert!(after.nlink() > before.nlink(), "hard-link changed no link count");
+        assert_eq!(owned.lost(), None, "ctime/link-count-only change was treated as replacement");
     }
 
     #[test]
@@ -382,6 +511,29 @@ mod tests {
         assert_eq!(owned.lost_except(Some(&socket)), None, "unless the daemon removed it");
         std::fs::remove_dir_all(&home).unwrap();
         assert!(owned.lost_except(Some(&socket)).is_some(), "the home still counts");
+    }
+
+    #[test]
+    fn a_socket_lost_alone_is_bound_again_but_one_in_a_replaced_folder_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir(&home).unwrap();
+        let lock = home.join("daemon.lock");
+        let socket = home.join("acpmux.sock");
+        std::fs::write(&lock, "").unwrap();
+        std::fs::write(&socket, "").unwrap();
+        let owned =
+            Owned::now(&[&home, &lock]).unwrap().with(Owned::now(&[socket.as_path()]).unwrap());
+        assert!(!owned.only_leaf_lost(&socket), "nothing was lost");
+        // Replaced: made while the first one exists, so its inode cannot be the first one's reused.
+        std::fs::write(dir.path().join("other"), "").unwrap();
+        std::fs::rename(dir.path().join("other"), &socket).unwrap();
+        assert!(owned.only_leaf_lost(&socket), "the socket alone was replaced");
+        std::fs::remove_file(&socket).unwrap();
+        assert!(owned.only_leaf_lost(&socket), "the socket alone was removed");
+        std::fs::rename(&home, dir.path().join("moved")).unwrap();
+        std::fs::create_dir(&home).unwrap();
+        assert!(!owned.only_leaf_lost(&socket), "its folder is another one");
     }
 
     #[test]

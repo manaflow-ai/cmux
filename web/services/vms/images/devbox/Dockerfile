@@ -56,6 +56,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     iputils-arping \
     openssh-client \
     pkg-config \
+    locales \
     jq \
     fd-find \
     fzf \
@@ -71,6 +72,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     util-linux \
     e2fsprogs \
   && rm -rf /var/lib/apt/lists/* \
+  && locale-gen C.UTF-8 >/dev/null \
   && ln -s "$(command -v fdfind)" /usr/local/bin/fd \
   && echo 'LANG=C.UTF-8' > /etc/default/locale \
   && fd --version && jq --version && fzf --version && sqlite3 --version && tmux -V && ss -V
@@ -158,9 +160,14 @@ RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/b
   && uv --version
 
 # Media layer for agent-browser and display capture: ffmpeg for x11grab,
-# Xvfb + xdpyinfo/xprop for a headless display, xdotool, fonts for Chrome.
+# Xvfb + xdpyinfo/xprop for a headless display, xdotool, fonts for Chrome;
+# imagemagick, poppler-utils and git-lfs for people's own media, PDFs and LFS
+# repos (Leo, 2026-11-25: a chat on a folder of MP4s had no ffprobe).
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
+    imagemagick \
+    poppler-utils \
+    git-lfs \
     xvfb \
     xauth \
     x11-utils \
@@ -168,7 +175,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fonts-dejavu-core \
     fonts-liberation \
   && rm -rf /var/lib/apt/lists/* \
-  && command -v Xvfb && command -v xdpyinfo && command -v xprop && command -v xdotool
+  && git lfs install --system --skip-repo \
+  && command -v Xvfb && command -v xdpyinfo && command -v xprop && command -v xdotool \
+  && ffprobe -hide_banner -version >/dev/null && convert -version >/dev/null && command -v pdftotext
 
 # Google Chrome stable from the official .deb (amd64 only; every provider
 # here runs amd64 sandboxes) with the managed policy (DuckDuckGo default
@@ -193,6 +202,29 @@ RUN curl -fsSL https://cua.ai/driver/install.sh -o /tmp/cua-install.sh \
   && rm -f /tmp/cua-install.sh \
   && chmod -R a+rX /opt/cua-driver \
   && cua-driver --version
+
+# agent-desktop (vercel-labs, Apache-2.0): computer use through the AT-SPI
+# accessibility tree (snapshot with refs, find, click, type, launch, window
+# and screenshot commands). The release archive is pinned by URL and SHA-256
+# (`gh attestation verify --repo vercel-labs/agent-desktop` passed on it when
+# it was pinned); its clipboard helper stays beside the binary, which finds it
+# through the link. Like cua-driver it acts on the display a shell points it
+# at: the VNC desktop below, through /etc/cmux/desktop-env.sh (DISPLAY, the
+# session bus and the accessibility bus). Verified against openbox under
+# TigerVNC, not only GNOME. build-devbox-freestyle.ts reads these pins and
+# replays this install command.
+ARG CMUX_IMAGE_AGENT_DESKTOP_URL=https://github.com/vercel-labs/agent-desktop/releases/download/v1.0.2/agent-desktop-v1.0.2-x86_64-unknown-linux-gnu.tar.gz
+ARG CMUX_IMAGE_AGENT_DESKTOP_SHA256=ad661b7a3fd8f990a769243f4889a240ca0e2c8dab3ef5bddd6019086c71e0b4
+RUN curl -fsSL -o /tmp/agent-desktop.tar.gz $CMUX_IMAGE_AGENT_DESKTOP_URL \
+  && echo "$CMUX_IMAGE_AGENT_DESKTOP_SHA256  /tmp/agent-desktop.tar.gz" | sha256sum -c - \
+  && rm -rf /opt/agent-desktop \
+  && mkdir -p /opt/agent-desktop \
+  && tar -xzf /tmp/agent-desktop.tar.gz -C /opt/agent-desktop --no-same-owner \
+  && rm -f /tmp/agent-desktop.tar.gz \
+  && chmod -R a+rX /opt/agent-desktop \
+  && test -x /opt/agent-desktop/agent-desktop-linux-clipboard-owner \
+  && ln -sfn /opt/agent-desktop/agent-desktop /usr/local/bin/agent-desktop \
+  && test "$(agent-desktop --version)" = "agent-desktop 1.0.2"
 
 # Desktop layer: TigerVNC serving an openbox session with the tint2 dock
 # (Chrome, Files, Ghostty), Thunar, the CC0 wallpaper, the accessibility bus
@@ -335,13 +367,17 @@ RUN bash -n /etc/cmux/bashrc \
 # Seed ble.sh tput caches for the TERMs cmux uses, exactly as the chatmux
 # template does (its Dockerfile carries the full rationale): without them the
 # FIRST shell on a machine prints "ble/term.sh: updating tput cache ... done"
-# into the pane before its first prompt. Both cache homes are seeded: the
+# into the pane before its first prompt, and "ble.sh: updating cache/keymap.emacs..."
+# (about 0.25 s, seconds on a slow clone) without the keymap one. Both cache homes are seeded: the
 # XDG seed copied by cmux-bashrc from /etc/cmux/blesh-cache-seed, and
 # <blesh>/cache.d for uid 0 plus the uid-1000 work user (numeric chown: the
-# provider's name for that user is not guaranteed).
+# provider's name for that user is not guaranteed). ble.sh loads the emacs keymap
+# lazily, so a seed shell fed a bare `exit` quits before writing keymap.emacs
+# (rebake 46100366318 failed its `test -s` on that): `ble-bind -m emacs` forces the
+# load, and the file it writes is byte-identical to a real session's.
 RUN mkdir -p /etc/cmux/blesh-cache-seed \
   && for term in xterm-256color screen-256color tmux-256color linux xterm-ghostty; do \
-       echo exit | TERM="$term" HOME=/tmp/blesh-seed-home XDG_CACHE_HOME=/etc/cmux/blesh-cache-seed \
+       echo 'ble-bind -m emacs -P >/dev/null; exit' | TERM="$term" HOME=/tmp/blesh-seed-home XDG_CACHE_HOME=/etc/cmux/blesh-cache-seed \
          script -qec 'bash -i' /dev/null >/dev/null 2>&1 || true; \
      done \
   && rm -rf /tmp/blesh-seed-home \
@@ -351,10 +387,11 @@ RUN mkdir -p /etc/cmux/blesh-cache-seed \
   && test -s /etc/cmux/blesh-cache-seed/blesh/*/term.tmux-256color \
   && test -s /etc/cmux/blesh-cache-seed/blesh/*/term.linux \
   && test -s /etc/cmux/blesh-cache-seed/blesh/*/term.xterm-ghostty \
+  && test -s /etc/cmux/blesh-cache-seed/blesh/*/keymap.emacs \
   && mkdir -p /usr/local/share/blesh/cache.d/0 /usr/local/share/blesh/cache.d/1000 \
   && chmod a+rwxt /usr/local/share/blesh/cache.d \
-  && cp /etc/cmux/blesh-cache-seed/blesh/*/term.* /usr/local/share/blesh/cache.d/0/ \
-  && cp /etc/cmux/blesh-cache-seed/blesh/*/term.* /usr/local/share/blesh/cache.d/1000/ \
+  && cp /etc/cmux/blesh-cache-seed/blesh/*/term.* /etc/cmux/blesh-cache-seed/blesh/*/keymap.emacs /usr/local/share/blesh/cache.d/0/ \
+  && cp /etc/cmux/blesh-cache-seed/blesh/*/term.* /etc/cmux/blesh-cache-seed/blesh/*/keymap.emacs /usr/local/share/blesh/cache.d/1000/ \
   && chmod 700 /usr/local/share/blesh/cache.d/0 /usr/local/share/blesh/cache.d/1000 \
   && chown -R 1000:1000 /usr/local/share/blesh/cache.d/1000
 
@@ -368,6 +405,13 @@ RUN mkdir -p /etc/cmux/blesh-cache-seed \
 # ships no generated config.
 COPY agent-config.sh /etc/cmux/agent-config.sh
 COPY claude-onboarding.py /etc/cmux/claude-onboarding.py
+# Claude Code user-settings defaults: messages from the person's other Claude
+# Code sessions are delivered, not held (Leo, 2026-11-18: "they shouldnt hold
+# em"). User settings, not managed ones, so the person's own value wins
+# (devboxClaudeSettingsDefaultsCommand).
+RUN python3 -I /etc/cmux/claude-onboarding.py --settings-default /root/.claude/settings.json \
+  && sudo -n -u cmux python3 -I /etc/cmux/claude-onboarding.py --settings-default /home/cmux/.claude/settings.json \
+  && python3 -c 'import json; assert all("crossSessionInbound" in (row := json.load(open(p))) and row["crossSessionInbound"] in ("accept", "hold", "refuse") for p in ["/root/.claude/settings.json", "/home/cmux/.claude/settings.json"])'
 # Agent sign-in launchers: /usr/local/bin/<agent> resolves the team or
 # own-login mode per launch (agent-auth.sh) and execs
 # /usr/local/libexec/cmux-<agent>-real. mise's shims come first on PATH, so
@@ -435,9 +479,9 @@ RUN bash -n /etc/cmux/agent-config.sh \
 COPY cmux-devbox-boot /usr/local/bin/cmux-devbox-boot
 COPY cmux-vm-kind-sync /usr/local/bin/cmux-vm-kind-sync
 COPY cmux-tui-state-mount /usr/local/bin/cmux-tui-state-mount
-# The Ghostty generation panes announce as TERM_PROGRAM_VERSION next to
-# TERM_PROGRAM=ghostty (the supervisor reads it; base images without the .deb
-# still record the pin). The Freestyle bake writes the same file.
+# The Ghostty .deb pin, recorded for the acpmux daemon launch (base images
+# without the .deb still record it); terminal panes say TERM_PROGRAM=cmux with
+# cmux's own version. The Freestyle bake writes the same file.
 RUN chmod 0755 /usr/local/bin/cmux-devbox-boot \
   && chmod 0755 /usr/local/bin/cmux-vm-kind-sync \
   && chmod 0755 /usr/local/bin/cmux-tui-state-mount \

@@ -5,7 +5,13 @@ import CmuxNextIcons
 /// The "Done (N)", "Archived (N)" and "Show N more" rows at the end of a list (`SidebarLayout+DoneFold`): a chevron and the count in
 /// the folder header's quiet style. A click opens or folds the rows it holds; it is no drop target and has no menu of
 /// its own (its list's menu shows).
-final class SidebarDoneFoldRowView: SidebarRowView {
+/// A disclosure row that draws the keyboard focus ring (`SidebarGroupKeys.focusFold`): the Done, Archived and Show more
+/// rows, and Group by Status's headers.
+@MainActor protocol SidebarFoldRingView: AnyObject {
+    var isKeyboardFocused: Bool { get set }
+}
+
+final class SidebarDoneFoldRowView: SidebarRowView, SidebarFoldRingView {
     var isKeyboardFocused = false {
         didSet {
             performWithTheme {
@@ -29,6 +35,8 @@ final class SidebarDoneFoldRowView: SidebarRowView {
         switch row.key {
         case .showMore:
             name.setString(row.isCollapsed ? Strings.showMore(row.childCount) : Strings.showFewer)
+        case let .doneFold(fold) where fold.kind == .settled:
+            name.setString(Strings.settledFold(row.childCount))
         case let .doneFold(fold) where fold.kind == .archived:
             name.setString(Strings.archivedFold(row.childCount))
         default:
@@ -60,13 +68,14 @@ final class SidebarDoneFoldRowView: SidebarRowView {
     override func layout() {
         super.layout()
         let b = layoutBounds
+        let columns = SidebarStyle.columns(rowWidth: b.width)
         let h = ceil(name.intrinsicContentSize.height)
-        let icon = chevron.image?.size ?? .zero
-        // The chevron starts where a row's title does, the count right after it.
-        let start = SidebarStyle.titleLeading - SidebarStyle.labelCellPadding
-        chevron.frame = NSRect(x: start, y: (b.height - icon.height) / 2, width: icon.width, height: icon.height)
-        let x = chevron.frame.maxX + Metrics.space1
-        name.frame = NSRect(x: x, y: (b.height - h) / 2, width: max(0, b.width - x - Metrics.space2), height: h)
+        // Done and Show N more use the shared trailing fold column; their label uses the common text line.
+        chevron.frame = columns.trailingFrame(centerY: b.midY, side: SidebarStyle.controlSize)
+        let x = columns.text(hasLeadingMark: false) - SidebarStyle.labelCellPadding
+        name.frame = NSRect(x: x, y: columns.textOriginY(centerY: b.midY, baseline: name.firstBaselineOffsetFromTop,
+                                                           capHeight: name.font?.capHeight ?? SidebarStyle.headerFont.capHeight),
+                             width: max(0, columns.textEnd(trailingMarks: 1) - x), height: h)
         needsDisplay = true
     }
 

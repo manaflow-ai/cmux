@@ -2,12 +2,12 @@
 // host's iPhone card (host lists `iphone`), which follows the host live; Accounts no longer has it.
 import { act } from "react";
 import { afterAll, expect, test } from "bun:test";
-import type { IPhoneHostState } from "./ops";
+import type { IPhoneHostState, IPhoneStandbyState } from "./ops";
 import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage, settle } = await import("./testing");
+const { renderPage, rowElement, settle } = await import("./testing");
 
 const card = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-card="mobile"]');
 const state: IPhoneHostState = {
@@ -63,7 +63,8 @@ test("Mobile is its own category with the allow switch; Accounts has no iPhone c
   await act(async () => page.provider.setHost({ ...page.provider.host, iphone: state }));
   await settle();
   expect(page.container.querySelector('[data-row-key="mobile.allowIPhoneConnections"]')).not.toBeNull();
-  // The terminal sizing policy row; its priority order is set on the phone and stays hidden here.
+  // The terminal sizing policy row sits directly on Mobile in Phase 1;
+  // its priority order is set on the phone and stays hidden here.
   expect(page.container.querySelector('[data-row-key="mobile.terminalSizing"]')).not.toBeNull();
   expect(page.container.querySelector('[data-row-key="mobile.terminalSizingOrder"]')).toBeNull();
   expect(card(page.container)).not.toBeNull();
@@ -97,7 +98,8 @@ test("the card shows status, space and phones with their transport, and follows 
   await act(async () =>
     page.provider.setHost({
       ...page.provider.host,
-      iphone: { ...state, allowed: false, account: null, space: null, phase: "off" },
+      // Off and signed out with no phones left; trusted phones stay listed while off (next test).
+      iphone: { ...state, allowed: false, account: null, space: null, phase: "off", phones: [] },
     }),
   );
   await settle();
@@ -106,10 +108,47 @@ test("the card shows status, space and phones with their transport, and follows 
   page.unmount();
 });
 
+test("Phone Access rows remain visible and removable when the legacy host is off", async () => {
+  const page = await renderPage({ path: "/settings/mobile" });
+  await act(async () =>
+    page.provider.setHost({
+      ...page.provider.host,
+      iphone: {
+        ...state,
+        allowed: false,
+        account: null,
+        space: null,
+        phase: "off",
+        phones: [
+          {
+            id: "iroh:peer",
+            title: "Demo iPhone · cmux next",
+            subtitle: "Device key demo",
+            connected: false,
+            removable: true,
+            transport: "iroh",
+            path: null,
+          },
+        ],
+      },
+    }),
+  );
+  await settle();
+  const element = card(page.container)!;
+  expect(element.querySelector('[data-mobile-phone="iroh:peer"]')).not.toBeNull();
+  await act(async () => element.querySelector<HTMLButtonElement>('[data-remove-phone="iroh:peer"]')!.click());
+  await settle();
+  expect(page.provider.log.some((entry) => entry.op === "cmux.settings.mobile.remove_phone")).toBe(true);
+  page.unmount();
+});
+
 test("the switch writes the setting through cmux.settings.set", async () => {
+  // The old Mobile link opens Devices, whose device list has switches of its own above this row.
   const page = await renderPage({ path: "/settings/mobile" });
   await settle();
-  const toggle = page.container.querySelector<HTMLButtonElement>('[role="switch"]')!;
+  const toggle = rowElement(page.container, "mobile.allowIPhoneConnections").querySelector<HTMLButtonElement>(
+    '[role="switch"]',
+  )!;
   await act(async () => toggle.click());
   await settle();
   const writes = page.provider.log.filter((entry) => entry.op === "cmux.settings.set");
@@ -205,5 +244,87 @@ test("a waiting pairing request has Allow and Don't Allow, and the blocked count
   );
   await settle();
   expect(card(page.container)!.querySelector("[data-pair-request]")).toBeNull();
+  page.unmount();
+});
+
+// Lawrence, msg 3790: "everywhere we say sign in, we need to have a button for signing in". Signed
+// out, the status ("Sign in to cmux to allow iPhone connections.") shows the shared Sign In button,
+// which runs the app's Sign In; signed in, it does not.
+test("signed out, the status row offers Sign In, which runs the app's Sign In", async () => {
+  const page = await renderPage({ path: "/settings/mobile" });
+  const signedOut: IPhoneHostState = {
+    ...state,
+    account: null,
+    space: null,
+    phase: "off",
+    phones: [],
+    status: "Sign in to cmux to allow iPhone connections.",
+    sign_in: "Sign In",
+  };
+  await act(async () => page.provider.setHost({ ...page.provider.host, iphone: signedOut }));
+  await settle();
+  const button = card(page.container)!.querySelector<HTMLButtonElement>('[data-action="sign-in"]');
+  expect(button?.textContent).toBe("Sign In");
+  await act(async () => button!.click());
+  await settle();
+  expect(
+    page.provider.log.some(
+      (entry) =>
+        entry.op === "cmux.app.action.run" && (entry.params as { action?: string }).action === "palette.auth.signIn",
+    ),
+  ).toBe(true);
+  await act(async () => page.provider.setHost({ ...page.provider.host, iphone: { ...state, sign_in: null } }));
+  await settle();
+  expect(card(page.container)!.querySelector('[data-action="sign-in"]')).toBeNull();
+  page.unmount();
+});
+
+const standbyOff: IPhoneStandbyState = {
+  title: "Starting cmux From Your Phone",
+  line: null,
+  state: null,
+  sleep_title: "When This Mac Sleeps",
+  sleep: "While this Mac is asleep, your phone can't wake it or start cmux on it. Wake for network access is off.",
+};
+
+test("the standby line shows only while it applies, and the sleep line says a phone cannot wake the Mac", async () => {
+  const page = await renderPage({ path: "/settings/mobile" });
+  await act(async () => page.provider.setHost({ ...page.provider.host, iphone: state }));
+  await settle();
+  let element = card(page.container)!;
+  // An older app sends neither line.
+  expect(element.querySelector("[data-mobile-standby]")).toBeNull();
+  expect(element.querySelector("[data-mobile-sleep]")).toBeNull();
+  // Off by default: the sleep line, but no standby line.
+  await act(async () => page.provider.setHost({ ...page.provider.host, iphone: { ...state, standby: standbyOff } }));
+  await settle();
+  element = card(page.container)!;
+  expect(element.querySelector("[data-mobile-standby]")).toBeNull();
+  expect(element.querySelector("[data-mobile-sleep]")!.textContent).toContain("When This Mac Sleeps");
+  const on =
+    "On. When cmux isn't open, your paired phones can start it in the background. Last started from “Aziz's iPhone”.";
+  await act(async () =>
+    page.provider.setHost({
+      ...page.provider.host,
+      iphone: { ...state, standby: { ...standbyOff, line: on, state: "on" } },
+    }),
+  );
+  await settle();
+  element = card(page.container)!;
+  const row = element.querySelector<HTMLElement>("[data-mobile-standby]")!;
+  expect(row.dataset.mobileStandby).toBe("on");
+  expect(row.textContent).toContain("Starting cmux From Your Phone");
+  expect(row.textContent).toContain("Last started from “Aziz's iPhone”.");
+  expect(element.querySelector("[data-mobile-sleep]")!.textContent).toContain("your phone can't wake it");
+  const waiting = "Waiting for you to allow cmux in System Settings > General > Login Items.";
+  await act(async () =>
+    page.provider.setHost({
+      ...page.provider.host,
+      iphone: { ...state, standby: { ...standbyOff, line: waiting, state: "needs_approval" } },
+    }),
+  );
+  await settle();
+  const waitingRow = card(page.container)!.querySelector<HTMLElement>("[data-mobile-standby]")!;
+  expect(waitingRow.dataset.mobileStandby).toBe("needs_approval");
   page.unmount();
 });

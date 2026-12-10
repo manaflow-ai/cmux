@@ -6,11 +6,14 @@ use serde_json::{Value, json};
 use super::adapter::{Draft, DraftKind, Drafts, UiEvent, adapt};
 use super::chat::Chat;
 use super::editor::{Editor, EditorAction};
-use super::link::{envelope, is_brain_socket, select_chief, send_params};
+use super::link::{is_brain_socket, select_chief};
 use super::pipe::finish_text;
 use super::render::wrap;
 use super::turn::TurnWatch;
 use super::{Args, parse_args};
+
+#[path = "attachment_tests.rs"]
+mod attachment_tests;
 
 const CONV: &str = "conv_01J0000000000000000000000A";
 
@@ -74,6 +77,77 @@ fn args_select_pipe_text_timeout_and_history() {
 }
 
 #[test]
+fn an_agents_prompt_names_its_sender_and_a_persons_none() {
+    use cmux_conversation::agent_sender::AgentSender;
+    let parsed = parse_args(&strings(&[
+        "-p", "hi", "--from", "lane-a", "--class", "question", "--thread", "t1",
+    ]))
+    .unwrap();
+    let want = AgentSender::new("lane-a", Some("question"), Some("t1"));
+    let session = |name: &'static str| {
+        move |key: &str| (key == "ACPMUX_SESSION_NAME").then(|| name.to_owned())
+    };
+    let none = |_: &str| None::<String>;
+    let host = || Some("mini-7.local".to_owned());
+    assert_eq!(parsed.sender(&none, &host), want);
+    // `--from` wins over the acpmux session this runs in.
+    assert_eq!(parsed.sender(&session("other"), &host), want);
+    let plain = parse_args(&strings(&["-p", "hi"])).unwrap();
+    assert_eq!(plain.sender(&session("lane-b"), &host), AgentSender::new("lane-b", None, None));
+    // The person at a terminal: no acpmux session and no coding agent, no sender.
+    assert_eq!(plain.sender(&none, &host), None);
+    assert_eq!(plain.sender(&session(""), &host), None);
+    // A Claude Code terminal outside acpmux is that Claude, on this machine (u19922).
+    let claude = |key: &str| match key {
+        "CLAUDECODE" => Some("1".to_owned()),
+        "CLAUDE_CODE_SESSION_ID" => Some("9d1c0e7a-1111".to_owned()),
+        _ => None,
+    };
+    // The chat shows it as Claude Code › its session on this machine (u20190).
+    assert_eq!(
+        plain.sender(&claude, &host),
+        AgentSender::new("claude-9d1c0e7a@mini-7", None, None)
+            .map(|s| s.with_display("Claude Code", Some("9d1c0e7a@mini-7")))
+    );
+}
+
+#[test]
+fn a_prompt_goes_to_the_chief_it_names() {
+    let to = parse_args(&strings(&["-p", "hi", "--chief", "Codex Chief"])).unwrap();
+    assert_eq!(to.target.chat.as_deref(), Some("Codex Chief"));
+    assert_eq!(to.chief, None);
+    let alias = parse_args(&strings(&["-p", "hi", "--to", "muse"])).unwrap();
+    assert_eq!(alias.target.chat.as_deref(), Some("muse"));
+    assert!(parse_args(&strings(&["-p", "hi", "--to", "a", "--chat", "b"])).is_err());
+    // With engine the flag still names the Chief to change.
+    let engine = parse_args(&strings(&["engine", "--chief", "agent_7"])).unwrap();
+    assert_eq!((engine.chief.as_deref(), engine.target.chat), (Some("agent_7"), None));
+}
+
+#[test]
+fn a_chat_is_named_by_its_chiefs_name_or_id() {
+    use super::backend::Owner;
+    let chat = |id: &str, title: &str, chief: &str| {
+        json!({"id": id, "title": title,
+            "participants": [{"id": "user_local", "kind": "person"}, {"id": chief, "kind": "agent"}]})
+    };
+    let chats = vec![
+        chat("conv_A", "Chief", "agent_mux"),
+        chat("conv_B", "Codex Chief", "agent_01CODEX"),
+        chat("conv_C", "Muse Chief", "agent_01MUSE"),
+    ];
+    let id = |wanted: Option<&str>| {
+        super::pick_chat(&chats, wanted, Owner::Local)
+            .map(|c| c["id"].as_str().unwrap_or_default().to_owned())
+    };
+    assert_eq!(id(Some("codex")).as_deref(), Ok("conv_B"));
+    assert_eq!(id(Some("Muse Chief")).as_deref(), Ok("conv_C"));
+    assert_eq!(id(Some("agent_01CODEX")).as_deref(), Ok("conv_B"));
+    assert_eq!(id(Some("conv_C")).as_deref(), Ok("conv_C"));
+    assert!(id(Some("Austin")).is_err());
+}
+
+#[test]
 fn chief_conversation_is_the_oldest_with_agent_mux() {
     let conv = |id: &str, created: &str, chief: bool| {
         let mut participants =
@@ -98,21 +172,6 @@ fn a_brain_session_socket_is_refused() {
     assert!(is_brain_socket(Path::new("/Users/me/.cmux/brains/chief/daemon.sock")));
     assert!(!is_brain_socket(Path::new("/tmp/cmux-501/main.sock")));
     assert!(!is_brain_socket(Path::new("/Users/me/brains/.cmux/x.sock")));
-}
-
-#[test]
-fn requests_are_v2_operations_on_the_current_session() {
-    let line = envelope("chief-1", "conversation.send", send_params(CONV, "hi"), Some("cli-1"));
-    assert_eq!(line["protocol"], "cmux.protocol/2");
-    assert_eq!(line["type"], "request");
-    assert_eq!(line["operation"], "conversation.send");
-    assert_eq!(line["idempotency_key"], "cli-1");
-    assert_eq!(
-        line["params"],
-        json!({"conversation": CONV, "text": "hi", "machine": "current", "session": "current"})
-    );
-    let read = envelope("chief-2", "conversation.list", json!({}), None);
-    assert!(read.get("idempotency_key").is_none());
 }
 
 #[test]
@@ -302,12 +361,72 @@ fn the_chief_home_resolves_as_the_app_resolves_it() {
     assert_eq!(by_env.session(), "cmux-chief-36e35ec2");
 }
 
+/// One Chief, one acpmux (2026-12-01 18:35 PT): `cmux chief` started NIGHTLY's brain on the home's
+/// own `acpmux/` while the app's Home runs it on the app's `~/.acpmux` (#22900); each host then
+/// called the other daemon's live subagents gone. The CLI gives the brain the daemon the app
+/// would, supervised as the app gives it.
+#[test]
+fn cmux_chief_starts_nightlys_brain_on_the_apps_acpmux() {
+    use super::home::ChiefHome;
+    use super::launch::brain_acpmux_env;
+    use cmux_agent_pane_policy::build_identity::BuildIdentity;
+    use std::path::{Path, PathBuf};
+    let user = Path::new("/Users/a");
+    let cwd = Path::new("/work");
+    let env_of = |home: &ChiefHome| -> std::collections::BTreeMap<&str, Option<String>> {
+        brain_acpmux_env(home, 501).into_iter().collect()
+    };
+    let nightly = BuildIdentity::new(Some("com.cmuxterm.app.nightly"), None);
+    let named =
+        |key: &str| (key == "CMUX_CHIEF_HOME").then(|| "/Users/a/.cmux/chief/default".to_owned());
+    let work =
+        |key: &str| (key == "CMUX_CHIEF_HOME").then(|| "/Users/a/.cmux/chief/work".to_owned());
+    let homes = [
+        ChiefHome::resolve_for(None, |_| None, user, cwd, Some(&nightly)),
+        ChiefHome::resolve_for(None, |_| None, user, cwd, None),
+        // A Chief's own turn names the home (CMUX_CHIEF_HOME).
+        ChiefHome::resolve_for(None, named, user, cwd, Some(&nightly)),
+        // ...another account's home, named with no CMUX_NEXT_CHIEF_ACCOUNT.
+        ChiefHome::resolve_for(None, work, user, cwd, Some(&nightly)),
+    ];
+    for (build, home) in [0, 1, 2, 3].into_iter().zip(homes) {
+        let account = if build == 3 { "work" } else { "default" };
+        assert_eq!(home.root, PathBuf::from("/Users/a/.cmux/chief").join(account));
+        let env = env_of(&home);
+        assert_eq!(env["ACPMUX_HOME"].as_deref(), Some("/Users/a/.acpmux"), "{build:?}");
+        assert_eq!(env["ACPMUX_SOCKET"].as_deref(), Some("/Users/a/.acpmux/acpmux.sock"));
+        assert_eq!(env["OPTCHAT_ACPMUX_SUPERVISED"].as_deref(), Some("1"));
+        assert_eq!(env["OPTCHAT_ACPMUX_SHARED"], None);
+    }
+    // The kill switch, a build with a home of its own, an isolated or explicit home: the home's
+    // own daemon, which the brain starts.
+    let own = |key: &str| (key == "CMUX_CHIEF_OWN_ACPMUX").then(|| "1".to_owned());
+    let dev = BuildIdentity::new(Some("com.cmuxterm.app.debug.my-tag"), None);
+    let isolated = |key: &str| (key == "CMUX_NEXT_NO_ACTIVATE").then(|| "1".to_owned());
+    let homes = [
+        ChiefHome::resolve_for(None, own, user, cwd, Some(&nightly)),
+        ChiefHome::resolve_for(None, |_| None, user, cwd, Some(&dev)),
+        ChiefHome::resolve_for(None, isolated, user, cwd, Some(&nightly)),
+        ChiefHome::resolve_for(Some(Path::new("/tmp/c")), |_| None, user, cwd, Some(&nightly)),
+    ];
+    for home in homes {
+        let env = env_of(&home);
+        let own_home = home.root.join("acpmux").display().to_string();
+        assert_eq!(env["ACPMUX_HOME"].as_deref(), Some(own_home.as_str()), "{home:?}");
+        assert_eq!(env["OPTCHAT_ACPMUX_SUPERVISED"], None, "{home:?}");
+    }
+}
+
 #[test]
 fn the_acpmux_socket_follows_acpmux_length_rule() {
     use super::home::ChiefHome;
-    let short = ChiefHome { root: "/h/c".into(), isolated: true };
+    let short = ChiefHome { root: "/h/c".into(), isolated: true, app_acpmux: None };
     assert_eq!(short.acpmux_socket(501), std::path::PathBuf::from("/h/c/acpmux/acpmux.sock"));
-    let long = ChiefHome { root: format!("/{}", "x".repeat(100)).into(), isolated: true };
+    let long = ChiefHome {
+        root: format!("/{}", "x".repeat(100)).into(),
+        isolated: true,
+        app_acpmux: None,
+    };
     let socket = long.acpmux_socket(501).to_string_lossy().into_owned();
     assert!(socket.starts_with("/tmp/acpmux-501/") && socket.ends_with(".sock"), "{socket}");
 }
@@ -326,6 +445,13 @@ fn engine_and_stop_are_one_call_each() {
     assert!(parse_args(&strings(&["--model", "m"])).is_err(), "--model goes with engine");
     let report = json!({"engine": {"harness": "claude", "model": "", "effort": "high"}});
     assert_eq!(engine_line(&report), "claude · default · high");
+    // An unset model names what the default runs, as the pickers do.
+    let resolved = json!({"engine": {"harness": "claude", "model": null, "effort": "medium"},
+        "offered": {"models": [{"id": "default", "name": "Default", "resolvedModel": "claude-opus-5-5"}]}});
+    assert_eq!(engine_line(&resolved), "claude · claude-opus-5-5 · medium");
+    let chosen = json!({"engine": {"harness": "claude", "model": "claude-sonnet-5-5", "effort": "high"},
+        "offered": {"models": [{"id": "default", "name": "Default", "resolvedModel": "claude-opus-5-5"}]}});
+    assert_eq!(engine_line(&chosen), "claude · claude-sonnet-5-5 · high", "a chosen model wins");
 }
 
 #[test]
@@ -736,4 +862,67 @@ fn chat_rows_name_the_chief_and_unread() {
     let line = chat_row_text(1, &row);
     assert!(line.starts_with("*  1  "), "{line}");
     assert!(line.contains("#9  unread 3"), "{line}");
+}
+
+/// `cmux chief primary CHIEF` runs the app's `home primary-chief` with the Chief (the same path as
+/// Chief Settings' Primary row and the `/primary` text); no Chief, or two, is a usage error.
+#[test]
+fn chief_primary_runs_the_home_action_with_the_chief() {
+    use super::primary::{ACTION, action_args};
+    assert_eq!(ACTION, "home primary-chief");
+    assert_eq!(action_args(&strings(&["muse"])), Ok(Some(strings(&["--chief", "muse"]))));
+    assert_eq!(
+        action_args(&strings(&["agent_7J78"])),
+        Ok(Some(strings(&["--chief", "agent_7J78"])))
+    );
+    assert_eq!(action_args(&strings(&["--help"])), Ok(None));
+    assert!(action_args(&strings(&[])).is_err());
+    assert!(action_args(&strings(&["muse", "codex"])).is_err());
+    assert!(action_args(&strings(&["--force"])).is_err());
+}
+
+#[test]
+fn runs_plain_text_makes_agent_terminal_controls_inert() {
+    use super::script::{run_row_text, step_line};
+    let osc52 = "\u{1b}]52;c;cHduZWQ=\u{7}";
+    let clear = "\u{1b}[2J";
+    let step = serde_json::json!({"kind": "talk", "status": "done",
+                                  "text": format!("hi{osc52}{clear}\u{9b}31m there\nsecond")});
+    let line = step_line(&step);
+    assert!(!line.chars().any(|c| c.is_control()), "{line:?}");
+    assert!(line.contains("hi") && line.contains("there") && !line.contains("second"), "{line:?}");
+    let run =
+        serde_json::json!({"id": "turn:1", "status": "done", "title": format!("t{clear}{osc52}")});
+    let row = run_row_text(&run);
+    assert!(!row.chars().any(|c| c.is_control()), "{row:?}");
+    assert!(row.starts_with("turn:1  done"), "{row:?}");
+}
+
+#[test]
+fn runs_steps_updated_between_pages_keep_the_newest_copy_once() {
+    use super::script::merge_steps;
+    let mut steps = Vec::new();
+    merge_steps(
+        &mut steps,
+        vec![
+            serde_json::json!({"id": "tool:1", "rev": 1, "status": "running"}),
+            serde_json::json!({"id": "talk:1", "rev": 2}),
+        ],
+        "rev",
+    );
+    // The next page: tool:1 was updated (newer rev), and an older copy of
+    // talk:1 must not replace the newer one.
+    merge_steps(
+        &mut steps,
+        vec![
+            serde_json::json!({"id": "tool:1", "rev": 3, "status": "done"}),
+            serde_json::json!({"id": "talk:1", "rev": 1}),
+            serde_json::json!({"id": "talk:2", "rev": 4}),
+        ],
+        "rev",
+    );
+    let ids: Vec<&str> = steps.iter().map(|s| s["id"].as_str().unwrap()).collect();
+    assert_eq!(ids, ["tool:1", "talk:1", "talk:2"]);
+    assert_eq!(steps[0]["status"], "done");
+    assert_eq!(steps[1]["rev"], 2);
 }

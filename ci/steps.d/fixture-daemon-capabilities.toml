@@ -1,0 +1,13 @@
+[step.fixture-daemon-capabilities]
+job = "linux"
+timeout = 120
+title = "Test stand-in daemons advertise what their commands need"
+about = "every stand-in daemon in the cmux-next Swift tests advertises the capability each generated request it answers requires, so the app does not refuse to send it (LayoutSizeCommandsTests, #69977)"
+inputs = [
+  "Packages/macOS/CmuxNext/Tests/**",
+  "cmux-tui/bindings/codegen/swift_app/bindings.json",
+  "cmux-tui/spec/sdk-schema.json",
+  "scripts/cmux-next/check-fixture-daemon-capabilities.py",
+  "tests/test_cmux_next_fixture_daemon_capabilities.py",
+]
+run = "python3 tests/test_cmux_next_fixture_daemon_capabilities.py"

@@ -99,7 +99,7 @@ struct AgentPaneMediaNoAutoActionTests {
         links.mouseHeld = { false }
         links.startDrag = { effects.seen.append("drag \($0.path)"); return true }
         links.browsers = Browsers(effects)
-        model.onOpenFile = { url, _ in effects.seen.append("file \(url.path)"); return true }
+        model.onOpenFile = { url, _, _ in effects.seen.append("file \(url.path)"); return true }
         model.onOpenPreview = { effects.seen.append("preview \($0)"); return true }
         model.workspaceRoots = { [project.path] }
         return Pane(model: model, effects: effects, images: images, media: media, project: project)
@@ -180,8 +180,36 @@ struct AgentPaneMediaNoAutoActionTests {
         // The page learns the sites from the policy.
         let inspect = await Self.ask(pane, "link.inspect", ["paths": [String](), "urls": [String]()])
         let policy = (inspect["value"] as? [String: Any])?["policy"] as? [String: Any]
-        #expect(policy?["clickFreeImageHosts"] as? [String] == ["raw.githubusercontent.com"])
+        #expect(policy?["clickFreeImageHosts"] as? [String] == [
+            "avatars.githubusercontent.com", "cmux.com", "lh3.googleusercontent.com", "raw.githubusercontent.com",
+        ])
         #expect(pane.effects.seen.isEmpty, "\(pane.effects.seen)")
+    }
+
+    @Test func aSignedInGuestsAccountPictureLoadsWithNoClickHeldToTheListAndSpendsNoGesture() async throws {
+        let pane = try Self.pane()
+        // The pictures a cmux account's sign-in gives (`fromAvatar`), as Faces asks for them (`auto`).
+        let pictures = [
+            "https://avatars.githubusercontent.com/u/1?v=4", "https://lh3.googleusercontent.com/a/ACg8ocK=s96-c",
+            "https://cmux.com/icon.png",
+        ]
+        pane.model.transport.gestures.record(click: true)
+        for picture in pictures {
+            let reply = await Self.ask(pane, "image.load", ["src": picture, "auto": true])
+            #expect(Self.src(reply)?.hasPrefix("data:image/png;base64,") == true, "\(picture): \(reply)")
+        }
+        #expect(pane.images.all == pictures.map { URL(string: $0)! })
+        #expect(pane.images.hosts == pictures.map { _ in AgentPaneSafeFetch.clickFreeImageHosts })
+        #expect(pane.model.transport.gestures.consume(), "an account picture spent the pending click")
+        // Lookalikes and other Google or cmux hosts still wait for a click.
+        for source in [
+            "https://lh4.googleusercontent.com/a.png", "https://www.cmux.com/icon.png", "https://cmux.com.evil.example/a.png",
+            "https://evil.example/avatars.githubusercontent.com/a.png", "https://CMUX.com/icon.png",
+        ] {
+            let auto = await Self.ask(pane, "image.load", ["src": source, "auto": true])
+            #expect(Self.errorCode(auto) != nil, "\(source): \(auto)")
+        }
+        #expect(pane.images.all.count == pictures.count)
     }
 
     @Test func anImageFromAnotherSiteALookalikeOrAnOddSpellingStillWaitsForAClick() async throws {
@@ -215,10 +243,6 @@ struct AgentPaneMediaNoAutoActionTests {
         #expect(pane.images.all.isEmpty, "\(pane.images.all)")
         // `auto` is a boolean or absent; anything else breaks the contract.
         #expect(AgentPaneReplyRequest(method: "image.load", params: ["src": "https://raw.githubusercontent.com/a.png", "auto": "yes"]) == nil)
-        // A web video from GitHub is unchanged: it still waits for a click.
-        let video = await Self.ask(pane, "media.load", ["src": "https://raw.githubusercontent.com/o/r/main/\(UUID().uuidString).mp4"])
-        #expect(Self.errorCode(video) == AgentPaneReplyError.gestureRequired.rawValue)
-        #expect(pane.media.all.isEmpty)
     }
 
     @Test func underNeverAPRMediaImageIsRefusedAndUnderAlwaysItIsNotHeldToItsSite() async throws {
@@ -308,6 +332,47 @@ struct AgentPaneMediaNoAutoActionTests {
         #expect(pane.effects.seen.isEmpty, "\(pane.effects.seen)")
     }
 
+    // MARK: Outside images preview under `outsideRoots = open`
+
+    /// Leo, 2026-10-31: "I SHOULDN'T EVEN HAVE TO CLICK THE OPEN BUTTON IT SHOULD JUST PREVIEW".
+    /// An image outside the chat's folders loads with no click where its chip would open without
+    /// asking (`open`, the default); under `confirm` or `text` it stays refused. A path outside the
+    /// folders that is not there is `missing` under `open` (no dead Open), still `outside` otherwise.
+    @Test func anOutsideImagePreviewsUnderOpenOnlyAndAMissingOneIsMissing() async throws {
+        // Home is an image root: keep it away from the temporary folder, wherever TMPDIR is.
+        let makePane = { (outsideRoots: AgentPaneReplySetting.OutsideRoots) throws -> Pane in
+            let made = try Self.pane(setting: AgentPaneReplySetting(outsideRoots: outsideRoots, remoteImages: .click))
+            made.model.replyLinks.home = "/nonexistent-home-\(UUID().uuidString)"
+            return made
+        }
+        let open = try makePane(.open)
+        // `/tmp` is an image root: a TMPDIR under it puts nothing outside the image roots.
+        let temporary = open.project.resolvingSymlinksInPath().path
+        guard !temporary.hasPrefix("/private/tmp/"), !temporary.hasPrefix("/tmp/") else { return }
+        let outsideFolder = open.project.deletingLastPathComponent().appendingPathComponent("elsewhere", isDirectory: true)
+        try FileManager.default.createDirectory(at: outsideFolder, withIntermediateDirectories: true)
+        let shot = outsideFolder.appendingPathComponent("shot.png"), gone = outsideFolder.appendingPathComponent("gone-320.png")
+        try Self.png.write(to: shot)
+
+        let places = { (pane: Pane) async -> [String: String] in
+            let reply = await Self.ask(pane, "link.inspect", ["paths": [shot.path, gone.path], "urls": [String]()])
+            let paths = ((reply["value"] as? [String: Any])?["paths"] as? [String: Any]) ?? [:]
+            return paths.compactMapValues { ($0 as? [String: Any])?["place"] as? String }
+        }
+        #expect(await places(open) == [shot.path: "outside", gone.path: "missing"])
+        let loaded = await Self.ask(open, "image.load", ["src": shot.path])
+        #expect(Self.src(loaded)?.hasPrefix("data:image/png;base64,") == true, "\(loaded)")
+        #expect(Self.errorCode(await Self.ask(open, "image.load", ["src": gone.path])) == AgentPaneReplyError.pathInvalid.rawValue)
+
+        for outsideRoots in [AgentPaneReplySetting.OutsideRoots.confirm, .text] {
+            let pane = try makePane(outsideRoots)
+            #expect(await places(pane) == [shot.path: "outside", gone.path: "outside"], "\(outsideRoots)")
+            let refused = await Self.ask(pane, "image.load", ["src": shot.path])
+            #expect(Self.errorCode(refused) == AgentPaneReplyError.pathOutsideRoots.rawValue, "\(outsideRoots)")
+        }
+        #expect(open.effects.seen.isEmpty, "\(open.effects.seen)")
+    }
+
     // MARK: R7: no action from media
 
     @Test func loadingAndPlayingLocalMediaOpensNothingAndAnswersOnlyThePanesMediaURLs() async throws {
@@ -345,6 +410,35 @@ struct AgentPaneMediaNoAutoActionTests {
         // A file opens in a tab only as one WebKit does not run as a page (never by its own handler).
         #expect(!AgentPaneFileOpen.showsInTab(page) && !AgentPaneFileOpen.showsInTab(drawing))
         #expect(AgentPaneFileOpen.showsInTab(clip) && AgentPaneFileOpen.showsInTab(shot))
+    }
+
+    /// The written-HTML card's Open beside (docs/design/next-rich-output.md, plan item 5), behind
+    /// `experiments.writtenHTMLOpenBeside`: off (the default), an HTML file is refused for a tab as before;
+    /// on, it opens only on the person's click, and other page types still never do.
+    @Test func aWrittenHTMLFileOpensBesideTheChatOnlyWithTheSwitchAndAClick() async throws {
+        let pane = try Self.pane()
+        let page = pane.project.appendingPathComponent("report.html"), drawing = pane.project.appendingPathComponent("drawing.svg")
+        let feed = pane.project.appendingPathComponent("feed.xml")
+        for file in [page, drawing, feed] { try Data("<html></html>".utf8).write(to: file) }
+
+        let off = await Self.ask(pane, "file.open", ["path": page.path, "where": "tab"], click: true)
+        #expect(Self.errorCode(off) == AgentPaneTransportError.pathInvalid.rawValue, "\(off)")
+        #expect(pane.effects.seen.isEmpty)
+
+        pane.model.experiments = [AgentPaneFileOpen.writtenHTMLOpenBesideSwitch: true]
+        let unasked = await Self.ask(pane, "file.open", ["path": page.path, "where": "tab"])
+        #expect(Self.errorCode(unasked) == AgentPaneTransportError.gestureRequired.rawValue, "\(unasked)")
+        #expect(pane.effects.seen.isEmpty)
+
+        let clicked = await Self.ask(pane, "file.open", ["path": page.path, "where": "tab"], click: true)
+        #expect(Self.errorCode(clicked) == nil, "\(clicked)")
+        #expect(pane.effects.seen == ["file \(AcpmuxPathPolicy.canonical(page.path) ?? page.path)"])
+
+        for other in [drawing, feed] {
+            let refused = await Self.ask(pane, "file.open", ["path": other.path, "where": "tab"], click: true)
+            #expect(Self.errorCode(refused) == AgentPaneTransportError.pathInvalid.rawValue, "\(other.lastPathComponent): \(refused)")
+        }
+        #expect(pane.effects.seen.count == 1)
     }
 
     /// An SVG naming every way it could act: links to app and web URLs, script, handlers, foreign

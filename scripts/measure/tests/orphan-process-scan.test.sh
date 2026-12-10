@@ -77,24 +77,24 @@ STUB
 chmod +x "$TMP/bin/ps"
 out=$(PATH="$TMP/bin:$PATH" ORPHAN_SCAN_PROC="$TMP/no-proc" bash "$SCRIPT")
 echo "$out"
-grep -q '^ORPHAN-SCAN-HOST host=' <<<"$out" || fail "host line"
-for pid in 101 102 103 106 108 110 111 112; do grep -q "^ORPHAN pid=$pid " <<<"$out" || fail "orphan $pid not listed"; done
-for pid in 104 105 107 109 113; do ! grep -q "^ORPHAN pid=$pid " <<<"$out" || fail "pid $pid is not an orphan"; done
-grep -q "^ORPHAN pid=102 .*socket_state=missing group=counted kind=daemon" <<<"$out" || fail "102 socket missing"
-grep -q "^ORPHAN pid=103 .*owner_alive=no socket=$TMP/live.sock socket_state=present group=counted kind=terminal_host" <<<"$out" || fail "103"
-grep -q '^ORPHAN pid=101 .*lstart="Fri Oct 31 10:00:00 2026 UTC" .*owner_alive=- socket=- socket_state=- group=counted kind=terminal_host' <<<"$out" || fail "101"
-grep -q '^ORPHAN pid=110 .*group=counted kind=acpmux' <<<"$out" || fail "110 cmux-tui acp"
-grep -q '^ORPHAN pid=111 .*group=via_cmux kind=daemon' <<<"$out" || fail "111 multicall"
-grep -q '^ORPHAN pid=112 .*group=unreadable kind=unknown' <<<"$out" || fail "112 unreadable"
-grep -q '^ORPHAN-SCAN-SUMMARY count=6 terminal_hosts=2 daemons=1 acpmux=2 unknown=1 spinning=1 via_cmux=1 unreadable=1$' <<<"$out" || fail "summary"
-grep -q '^ORPHAN-SCAN-BUILDS path="/opt/b/cmux-tui" processes=5 orphans=3 fix29349=- ' <<<"$out" || fail "builds"
-grep -q "^ORPHAN-SCAN-BUILDS path=\"$TMP/fixed/cmux-tui\" processes=1 orphans=0 fix29349=yes replaced_after_start=0\$" <<<"$out" || fail "a build with the fix"
-grep -q "^ORPHAN-SCAN-BUILDS path=\"$TMP/old/cmux-tui\" processes=1 orphans=1 fix29349=no replaced_after_start=0\$" <<<"$out" || fail "a build without the fix"
-grep -q '^ORPHAN-SCAN-BUILDS path="cmux-tui" processes=1 orphans=1 fix29349=- replaced_after_start=0$' <<<"$out" || fail "a bare name is not a file"
-grep -q '^ORPHAN-SCAN-BUILDS path="/h/bin/cmux" processes=1 orphans=1 fix29349=- ' <<<"$out" || fail "multicall build"
+grep -q '^ORPHAN-SCAN-HOST host=' < <(printf '%s\n' "$out") || fail "host line"
+for pid in 101 102 103 106 108 110 111 112; do grep -q "^ORPHAN pid=$pid " < <(printf '%s\n' "$out") || fail "orphan $pid not listed"; done
+for pid in 104 105 107 109 113; do ! grep -q "^ORPHAN pid=$pid " < <(printf '%s\n' "$out") || fail "pid $pid is not an orphan"; done
+grep -q "^ORPHAN pid=102 .*socket_state=missing group=counted kind=daemon" < <(printf '%s\n' "$out") || fail "102 socket missing"
+grep -q "^ORPHAN pid=103 .*owner_alive=no socket=$TMP/live.sock socket_state=present group=counted kind=terminal_host" < <(printf '%s\n' "$out") || fail "103"
+grep -q '^ORPHAN pid=101 .*lstart="Fri Oct 31 10:00:00 2026 UTC" .*owner_alive=- socket=- socket_state=- group=counted kind=terminal_host' < <(printf '%s\n' "$out") || fail "101"
+grep -q '^ORPHAN pid=110 .*group=counted kind=acpmux' < <(printf '%s\n' "$out") || fail "110 cmux-tui acp"
+grep -q '^ORPHAN pid=111 .*group=via_cmux kind=daemon' < <(printf '%s\n' "$out") || fail "111 multicall"
+grep -q '^ORPHAN pid=112 .*group=unreadable kind=unknown' < <(printf '%s\n' "$out") || fail "112 unreadable"
+grep -q '^ORPHAN-SCAN-SUMMARY count=6 terminal_hosts=2 daemons=1 acpmux=2 unknown=1 spinning=1 via_cmux=1 unreadable=1$' < <(printf '%s\n' "$out") || fail "summary"
+grep -q '^ORPHAN-SCAN-BUILDS path="/opt/b/cmux-tui" processes=5 orphans=3 fix29349=- ' < <(printf '%s\n' "$out") || fail "builds"
+grep -q "^ORPHAN-SCAN-BUILDS path=\"$TMP/fixed/cmux-tui\" processes=1 orphans=0 fix29349=yes replaced_after_start=0\$" < <(printf '%s\n' "$out") || fail "a build with the fix"
+grep -q "^ORPHAN-SCAN-BUILDS path=\"$TMP/old/cmux-tui\" processes=1 orphans=1 fix29349=no replaced_after_start=0\$" < <(printf '%s\n' "$out") || fail "a build without the fix"
+grep -q '^ORPHAN-SCAN-BUILDS path="cmux-tui" processes=1 orphans=1 fix29349=- replaced_after_start=0$' < <(printf '%s\n' "$out") || fail "a bare name is not a file"
+grep -q '^ORPHAN-SCAN-BUILDS path="/h/bin/cmux" processes=1 orphans=1 fix29349=- ' < <(printf '%s\n' "$out") || fail "multicall build"
 # Fed on stdin, as `ssh HOST bash -s < orphan-process-scan.sh` runs it on a host the fleet cannot
 # reach: BASH_SOURCE is unset there, and the report must still come out the same.
 stdin_out=$(PATH="$TMP/bin:$PATH" ORPHAN_SCAN_PROC="$TMP/no-proc" bash -s <"$SCRIPT" 2>&1) || fail "bash -s: $stdin_out"
-[[ "$(grep '^ORPHAN-SCAN-SUMMARY' <<<"$stdin_out")" == "$(grep '^ORPHAN-SCAN-SUMMARY' <<<"$out")" ]] \
+[[ "$(grep '^ORPHAN-SCAN-SUMMARY' < <(printf '%s\n' "$stdin_out"))" == "$(grep '^ORPHAN-SCAN-SUMMARY' < <(printf '%s\n' "$out"))" ]] \
   || fail "the report on stdin differs: $stdin_out"
 echo "orphan-process-scan.test.sh: ok"

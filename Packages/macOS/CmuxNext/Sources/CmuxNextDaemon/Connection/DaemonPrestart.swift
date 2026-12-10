@@ -39,11 +39,18 @@ public final class DaemonPrestart: Sendable {
     /// The connection's retry wake, which the owning service fires on app
     /// activation (the connection watches its socket through it too).
     public let wake: RetryWake
+    /// The daemon-request probe of the attempt's connection (its configuration's), which the owning
+    /// service keeps reading after it takes the connection over.
+    public let requestLatency: DaemonRequestLatency?
+    /// The slow request log of the attempt's connection (its configuration's), which the owning service keeps.
+    public let slowRequestLog: SlowRequestLog?
+    /// App health's sink of the attempt's launcher and connection, which the owning service forwards.
+    public let health: DaemonHealthSink?
     private let attempt: Task<Outcome, Never>
-    /// The bundled binary's build commit (`--version`), for the version
+    /// The bundled binary's build (`--version --json`), for the version
     /// handoff check: read from here, because a run begun only once the app
     /// started its services was still going when the connection came back.
-    public let bundledCommit: Task<String?, Never>
+    public let bundledBuild: Task<DaemonBuildStamp?, Never>
 
     /// Starts the attempt now. `configuration.retryWake` is replaced by `wake`.
     public init(launcher: DaemonLauncher, configuration: DaemonConnection.Configuration,
@@ -52,9 +59,12 @@ public final class DaemonPrestart: Sendable {
         self.wake = wake
         var configuration = configuration
         configuration.retryWake = wake
+        requestLatency = configuration.requestLatency
+        slowRequestLog = configuration.slowRequestLog
+        health = configuration.health
         let fixed = configuration
-        // task-owner: one `--version` run per launch, bounded by its timeout
-        bundledCommit = Task.detached(priority: .userInitiated) { try? await launcher.bundledBuildCommit() }
+        // task-owner: one `--version --json` run per launch, bounded by its timeout
+        bundledBuild = Task.detached(priority: .userInitiated) { try? await launcher.bundledBuild() }
         // task-owner: one attempt per launch; its requests carry the connection's deadlines
         let holder = DaemonPrestartConnectionHolder()
         attempt = Task.detached(priority: .userInitiated) {

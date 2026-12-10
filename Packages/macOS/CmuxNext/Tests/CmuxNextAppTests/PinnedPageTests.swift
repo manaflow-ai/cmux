@@ -3,6 +3,7 @@ import CmuxNextActions
 @testable import CmuxNextAgentPane
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
+import CmuxNextDesign
 import Foundation
 import Darwin
 import Testing
@@ -245,8 +246,26 @@ struct PinnedPageTests {
         try #require(condition(), "timed out: \(report())", sourceLocation: sourceLocation)
     }
 
-    /// The app's services on a fresh same-tree daemon, ready once restore made its first terminal.
-    static func withApp(_ body: (AppServices, DaemonConnection) async throws -> Void) async throws {
+    /// The close question that shows in one of `services`' own windows. `CmuxDialogCenter.shared` is one for the test
+    /// process, and a suite that runs beside this one has its own app in it: the centre's first confirmation can be
+    /// that suite's. The two Cmd-W suites in one process each read, and cancelled, the other's question.
+    static func closeQuestion(of services: AppServices) -> CmuxDialogCenter.Record? {
+        let center = CmuxDialogCenter.shared
+        for controller in services.windows.controllers {
+            guard let window = controller.window, let id = center.dialogBlockingKeys(in: window), let record = center.record(id),
+                  record.spec.identifier == "cmux.dialog.confirmation" else { continue }
+            return record
+        }
+        return nil
+    }
+
+    /// The app's services on a fresh same-tree daemon, ready once the launch's restore is over and
+    /// its first terminal shows.
+    /// `heldKeyReplay`: where a creation hold's keys run again (the app's own unless a test passes another).
+    /// `bridge`: the app reaches the daemon's socket (its path) through this bridge, a proxy a test scripts.
+    static func withApp(heldKeyReplay: @escaping HeldKeyReplay = { event, _, _ in NSApp?.sendEvent(event) },
+                        bridge: (@Sendable (String) -> DaemonBridge)? = nil,
+                        _ body: (AppServices, DaemonConnection) async throws -> Void) async throws {
         let binary = try #require(SameTreeDaemonBinary.url)
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("cn-pinned-\(UUID().uuidString.prefix(8))")
         var reaped = false
@@ -257,16 +276,21 @@ struct PinnedPageTests {
             environment: { ["HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "SHELL": "/bin/sh", "TERM": "xterm-256color"] })
         let owner = AppTestDaemonOwner(launcher)
         _ = NSApplication.shared
-        let services = AppServices(environment: AppEnvironment.current([:]))
+        let services = AppServices(environment: AppEnvironment.current([:]), heldKeyReplay: heldKeyReplay)
         AppActions.bind(services)
         services.windows.ordersWindowsIn = false
         services.daemon.start {
-            DaemonConnection(configuration: DaemonConnection.Configuration(terminalEnvironment: nil, sessionEvents: true), endpointProvider: owner.endpointProvider)
+            let owned = owner.endpointProvider
+            var endpoints = owned
+            if let bridge { endpoints = { var endpoint = try await owned(); endpoint.bridge = bridge(endpoint.socketPath); return endpoint } }
+            return DaemonConnection(configuration: DaemonConnection.Configuration(terminalEnvironment: nil, sessionEvents: true), endpointProvider: endpoints)
         }
         services.windows.restoreWhenLoaded()
         // Registered before restore can suspend or fail, including before the test body starts.
         defer {
             for controller in services.windows.controllers { controller.window?.close() }
+            // A tool window a test (or the launch) showed: no test leaves it open (WindowLeakCheck).
+            services.onboarding.controller?.window?.close()
             for key in Array(services.cache.browsers.keys) { services.cache.release(key) }
             let panels = NSApp.windows.filter { services.palette.owns($0) }
             services.palette.hide()
@@ -275,8 +299,19 @@ struct PinnedPageTests {
         let result: Result<Void, any Error>
         do {
             try await until({ services.daemon.store.workspaces.contains { $0.screens.contains { !$0.panes.isEmpty } } }, within: .seconds(90))
+            // The launch is over: restore installed the saved windows (or gave up). The panes show
+            // before that, and a restore that lands mid-body installs the saved registry over what
+            // the body made: a workspace just moved to a new window lost that window (base8 at
+            // 61ad0ed216f, MoveToNewWindowTests), and a save asked for then was still blocked
+            // (SavedWindowsLaunchTests).
+            try await until({ !services.windows.registry.isLaunching || services.windows.restoreGaveUp }, within: .seconds(90))
             // Actions reach tabs through the window's panes, which attach after the daemon's.
             try await until({ services.windows.active?.workspaceContent?.panes.isEmpty == false }, within: .seconds(30))
+            // And one of them is focused: bodies start with `#require(services.windows.active?.focusedPane)`,
+            // and on a busy runner the panes attach before the focus lands. `PasswordManagerRouteTests.withApp`
+            // waits the same way.
+            try await until({ services.windows.active?.focusedPane != nil }, within: .seconds(30),
+                            report: { "the active window's panes attached but none is focused" })
             result = .success(try await body(services, try #require(services.daemon.connection)))
         } catch { result = .failure(error) }
         reaped = await owner.stop(services)

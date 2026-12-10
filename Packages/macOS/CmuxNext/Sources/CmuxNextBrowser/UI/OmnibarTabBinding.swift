@@ -31,11 +31,14 @@ public final class OmnibarTabBinding {
         addressBar.allowsChromiumSchemes = tab.engineKind == .cef
         addressBar.onPageInfo = { [weak self] in self?.pageInfo.toggle() }
         addressBar.onEvent = { [weak self] event in self?.handle(event) }
+        // A link dragged out of the location icon is named after the page, as in a tab's toolbar.
+        addressBar.pageTitle = { [weak self] in self?.tab.state.title }
         addressBar.onTypedHTTPSUpgrade = { [weak self] url in
             guard let self else { return }
             httpsFallback.expect(url, current: tab.state.loadError)
         }
         addressBar.bindKeywords(of: tab)
+        addressBar.bindPreloading(of: tab)
         observation = ObservationLoop { [weak self] in self?.render() }
     }
 
@@ -77,12 +80,16 @@ public final class OmnibarTabBinding {
             // window, asked of the page's host as a link's new tab is (a
             // popup's host opens it beside the opener's tab).
             tab.delegate?.browserTab(tab, didRequest: .openURL(url, Self.newTabDisposition(disposition)))
+        case .didOpenInBackground(let url):
+            tab.delegate?.browserTab(tab, didRequest: .openURL(url, .backgroundTab))
         case .didEndEditing(.switchToTab(let key)):
             addressBar.suggestionEngine.revealTab(key)
         case .didEndEditing(.keyword(let extensionID, let text, let disposition)):
             // Enter in an extension keyword session: the text goes to the extension.
             (tab as? any BrowserOmniboxKeywordProviding)?.omniboxKeywordEntered(extensionID, text: text, disposition: disposition)
             tab.setFocused(true)
+        case .didEnterKeywordInBackground(let extensionID, let text):
+            (tab as? any BrowserOmniboxKeywordProviding)?.omniboxKeywordEntered(extensionID, text: text, disposition: .newBackgroundTab)
         case .didEndEditing(.cancel):
             tab.setFocused(true)
         case .didBeginEditing, .didEndEditing(.blur):

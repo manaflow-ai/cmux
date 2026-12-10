@@ -2,8 +2,9 @@
 // The running tray's trailing column in real Chromium (Playwright; CI fails the file when it cannot
 // launch, requireBrowserLane). Leo's open tray (2026-10-31) hung each line's Stop below and right of
 // the line, outside its box and off its centre, and put the header's chevron and the lines' in two
-// columns; his folded header floated its elapsed time far from its counts. Here: every Stop is inside
-// its line and on the line's centre (on its controls' row when the line is narrow), every chevron
+// columns; his folded header floated its elapsed time far from its counts. Running lines carry a
+// Stop square in the fixed Stop track, while ended lines keep the slot empty; every line's Stop
+// track is inside its line and on the line's centre (on its controls' row when the line is narrow), every chevron
 // (the header's, each line's, View all's) ends on one x, and the header's time follows its counts.
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdir } from "node:fs/promises";
@@ -11,6 +12,7 @@ import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { requireBrowserLane } from "./support/requireBrowserLane";
+import { RUNNING_TRAY_LINE, RUNNING_TRAY_LIST_LINE } from "../src/agent-session/acpmux/subagents/subagentSelectors";
 
 await requireBrowserLane("subagent-tray-trailing.test.ts", async () => {
   setDefaultTimeout(180_000);
@@ -44,38 +46,44 @@ await requireBrowserLane("subagent-tray-trailing.test.ts", async () => {
     });
 
   const measure = (page: Page) =>
-    page.evaluate(() => {
-      const box = (node: Element | null) => {
-        if (!node) return null;
-        const rect = node.getBoundingClientRect();
-        return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
-      };
-      const tray = document.querySelector<HTMLElement>(".acpmux-running-tray")!;
-      const head = tray.querySelector<HTMLElement>(".acpmux-running-tray__head")!;
-      return {
-        tray: box(tray)!,
-        head: {
-          row: box(head)!,
-          title: box(head.querySelector(".acpmux-running-tray__title"))!,
-          time: box(head.querySelector(".acpmux-running-tray__time"))!,
-          chevron: box(head.querySelector(".acpmux-running-tray__status > svg"))!,
-        },
-        more: box(tray.querySelector(".acpmux-running-tray__finished > svg")),
-        lines: [...tray.querySelectorAll<HTMLElement>(".acpmux-running-tray__list .acpmux-agent-line")].map((line) => ({
-          row: box(line)!,
-          state: box(line.querySelector(".acpmux-summary-agent__state"))!,
-          track: box(line.querySelector(".acpmux-agent-line__stop-track"))!,
-          stop: box(line.querySelector(".acpmux-agent-line__stop-slot > button")),
-          chevron: box(line.querySelector(".acpmux-agent-line__chevron > svg")),
-        })),
-      };
-    });
+    page.evaluate(
+      ({ RUNNING_TRAY_LIST_LINE }) => {
+        const box = (node: Element | null) => {
+          if (!node) return null;
+          const rect = node.getBoundingClientRect();
+          return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom };
+        };
+        const tray = document.querySelector<HTMLElement>(".acpmux-running-tray")!;
+        const head = tray.querySelector<HTMLElement>(".acpmux-running-tray__head")!;
+        return {
+          tray: box(tray)!,
+          head: {
+            row: box(head)!,
+            title: box(head.querySelector(".acpmux-running-tray__title"))!,
+            time: box(head.querySelector(".acpmux-running-tray__time"))!,
+            chevron: box(head.querySelector(".acpmux-running-tray__status svg"))!,
+          },
+          more: box(tray.querySelector(".acpmux-running-tray__finished > svg")),
+          lines: [...tray.querySelectorAll<HTMLElement>(RUNNING_TRAY_LIST_LINE)].map((line) => ({
+            row: box(line)!,
+            // The line's time: on its row of controls, after its state word; the pair ends before Stop's
+            // track on every line, empty or not (Leo, 2026-11-03: "let's align the right").
+            time: box(line.querySelector(".acpmux-agent-line__time"))!,
+            track: box(line.querySelector(".acpmux-agent-line__stop-track"))!,
+            slot: box(line.querySelector(".acpmux-agent-line__stop-slot"))!,
+            stops: line.querySelectorAll(".acpmux-agent-line__stop-slot > button").length,
+            chevron: box(line.querySelector(".acpmux-agent-line__chevron > svg")),
+          })),
+        };
+      },
+      { RUNNING_TRAY_LIST_LINE },
+    );
 
   const middle = (box: { top: number; bottom: number }) => (box.top + box.bottom) / 2;
 
   for (const width of [760, 300]) {
     for (const theme of ["Apple System Colors", "Apple System Colors Light"]) {
-      test(`Stop sits inside its line on its centre, and every chevron shares one x at ${width}px (${theme})`, async () => {
+      test(`row Stop controls stay in their track, and every chevron shares one x at ${width}px (${theme})`, async () => {
         const port = (server.httpServer!.address() as { port: number }).port;
         const page = await browser.newPage({
           viewport: { width, height: 420 },
@@ -85,44 +93,49 @@ await requireBrowserLane("subagent-tray-trailing.test.ts", async () => {
         try {
           await page.goto(`http://127.0.0.1:${port}${galleryFrame(entry, { variant: "open", theme })}`);
           await page.waitForFunction(() => document.documentElement.dataset.galleryReady === "1");
-          await page.locator(".acpmux-running-tray__list .acpmux-agent-line").first().waitFor();
+          await page.locator(RUNNING_TRAY_LIST_LINE).first().waitFor();
           await settle(page);
           const geometry = await measure(page);
-          const stopped = geometry.lines.filter((line) => line.stop);
           expect(geometry.lines.length).toBeGreaterThanOrEqual(3);
-          expect(stopped.length).toBeGreaterThanOrEqual(1);
-          for (const line of stopped) {
-            const stop = line.stop!;
+          expect(geometry.lines.every((line) => line.stops <= 1)).toBe(true);
+          expect(geometry.lines.some((line) => line.stops === 1)).toBe(true);
+          for (const line of geometry.lines) {
+            const slot = line.slot;
             // Inside the line's box.
-            expect(stop.top).toBeGreaterThanOrEqual(line.row.top - 0.5);
-            expect(stop.bottom).toBeLessThanOrEqual(line.row.bottom + 0.5);
-            expect(stop.left).toBeGreaterThanOrEqual(line.row.left - 0.5);
-            expect(stop.right).toBeLessThanOrEqual(line.row.right + 0.5);
+            expect(slot.top).toBeGreaterThanOrEqual(line.row.top - 0.5);
+            expect(slot.bottom).toBeLessThanOrEqual(line.row.bottom + 0.5);
+            expect(slot.left).toBeGreaterThanOrEqual(line.row.left - 0.5);
+            expect(slot.right).toBeLessThanOrEqual(line.row.right + 0.5);
             // On the centre line of its row of controls: the line's own when it is one row, its second
-            // row (where its state sits) when the line is narrow.
-            expect(Math.abs(middle(stop) - middle(line.state))).toBeLessThanOrEqual(1);
-            if (width > 400) expect(Math.abs(middle(stop) - middle(line.row))).toBeLessThanOrEqual(1);
-            // In its own track, between the state and the chevron.
+            // row (where its time sits) when the line is narrow.
+            expect(Math.abs(middle(slot) - middle(line.time))).toBeLessThanOrEqual(1);
+            if (width > 400) expect(Math.abs(middle(slot) - middle(line.row))).toBeLessThanOrEqual(1);
+            // Over its own track, between the time and the chevron.
             expect(
-              Math.abs((stop.left + stop.right) / 2 - (line.track.left + line.track.right) / 2),
+              Math.abs((slot.left + slot.right) / 2 - (line.track.left + line.track.right) / 2),
             ).toBeLessThanOrEqual(1);
-            expect(stop.left).toBeGreaterThanOrEqual(line.state.right - 0.5);
-            if (line.chevron) expect(line.chevron.left).toBeGreaterThanOrEqual(stop.right - 0.5);
+            // Every line's time ends before Stop's track, a line with no Stop too.
+            expect(line.track.left).toBeGreaterThanOrEqual(line.time.right - 0.5);
+            if (line.chevron) expect(line.chevron.left).toBeGreaterThanOrEqual(slot.right - 0.5);
           }
-          // Each Stop, scrolled into the list's view, is the thing under the pointer at its centre.
-          const hits = await page.evaluate(() =>
-            [
-              ...document.querySelectorAll<HTMLElement>(".acpmux-running-tray .acpmux-agent-line__stop-slot > button"),
-            ].map((stop) => {
-              stop.scrollIntoView({ block: "nearest" });
-              const rect = stop.getBoundingClientRect();
-              return stop.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
-            }),
+          // A populated slot targets its Stop button; an empty slot targets the line's own button.
+          const hits = await page.evaluate(
+            ({ RUNNING_TRAY_LINE }) =>
+              [...document.querySelectorAll<HTMLElement>(RUNNING_TRAY_LINE)].map((line) => {
+                const slot = line.querySelector<HTMLElement>(".acpmux-agent-line__stop-slot")!;
+                slot.scrollIntoView({ block: "nearest" });
+                const rect = slot.getBoundingClientRect();
+                const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+                const target =
+                  slot.querySelector("button") ?? line.querySelector<HTMLElement>(".acpmux-agent-line__button");
+                return Boolean(hit && target?.contains(hit));
+              }),
+            { RUNNING_TRAY_LINE },
           );
-          expect(hits.length).toBe(stopped.length);
+          expect(hits.length).toBe(geometry.lines.length);
           expect(hits.every(Boolean)).toBe(true);
           await page.evaluate(() => document.querySelector(".acpmux-running-tray__list")?.scrollTo(0, 0));
-          // Stop's track holds its x on every line, with a Stop or without.
+          // Stop's track holds its x on every line.
           expect(new Set(geometry.lines.map((line) => line.track.left)).size).toBe(1);
           // One chevron column: the header's, every line's and View all's end on one x.
           const chevrons = [
@@ -133,8 +146,9 @@ await requireBrowserLane("subagent-tray-trailing.test.ts", async () => {
           expect(chevrons.length).toBeGreaterThanOrEqual(2);
           for (const right of chevrons) expect(Math.abs(right - geometry.head.chevron.right)).toBeLessThanOrEqual(0.5);
           expect(geometry.head.chevron.right).toBeLessThanOrEqual(geometry.tray.right + 0.5);
-          // The header is one row; its time follows its counts one 8px gap later.
-          expect(geometry.head.row.bottom - geometry.head.row.top).toBeLessThanOrEqual(28.5);
+          // The header is one row (the `roomy` 34px since ec1f23e06ae, #48542); its time follows its
+          // counts one 8px gap later.
+          expect(geometry.head.row.bottom - geometry.head.row.top).toBeLessThanOrEqual(34.5);
           expect(geometry.head.time.left - geometry.head.title.right).toBeGreaterThanOrEqual(7.5);
           expect(geometry.head.time.left - geometry.head.title.right).toBeLessThanOrEqual(8.5);
           expect(Math.abs(middle(geometry.head.time) - middle(geometry.head.title))).toBeLessThanOrEqual(1);

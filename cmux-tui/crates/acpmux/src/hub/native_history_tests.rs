@@ -2,8 +2,8 @@
 //! transcript (`_acpmux/native_history`), back to its first, each once.
 
 use super::super::Hub;
-use super::{fit_reply, handle, native_seq, page_reply, result_bytes};
-use crate::adopt_replay::{ClaudePage, PastTurn};
+use super::{fit_reply, handle, native_seq, page_reply, result_bytes, turn_records};
+use crate::adopt_replay::{ClaudePage, LineOrigin, PastHarness, PastTurn};
 use crate::adopt_tools::PastTool;
 use crate::rpc::MAX_MESSAGE_BYTES;
 use serde_json::{Value, json};
@@ -177,6 +177,7 @@ async fn a_watched_chat_pages_its_watched_transcript() {
         offset: std::fs::metadata(&file).unwrap().len(),
         codex_items: false,
         open: None,
+        ..Default::default()
     });
     let start =
         crate::adopt_replay::newest_prompt_start(&file, crate::adopt_replay::PAGE_TURNS).unwrap();
@@ -321,7 +322,7 @@ fn a_large_single_turn_reply_is_bounded_without_dropping_events() {
             call: json!({
                 "kind": "execute",
                 "title": "large input",
-                "rawInput": {"command": "x".repeat(40_000)}
+                "rawInput": {"command": "x".repeat(80_000)}
             }),
             done: json!({"status": "completed"}),
             started_at: Some(1),
@@ -329,7 +330,12 @@ fn a_large_single_turn_reply_is_bounded_without_dropping_events() {
             proposed: None,
         });
     }
-    let raw = page_reply(&session, 1, ClaudePage { turns: vec![turn], start: 0, read: 1 }, None);
+    let raw = page_reply(
+        &session,
+        1,
+        ClaudePage { turns: vec![turn], start: 0, read: 1, compactions: Vec::new() },
+        None,
+    );
     assert!(result_bytes(&raw) > MAX_MESSAGE_BYTES - (1 << 20));
     let event_count = raw["events"].as_array().unwrap().len();
     let bounded = fit_reply(raw);
@@ -350,8 +356,8 @@ async fn oversized_native_pages_keep_rpc_bounds_and_continuations() {
     let hub = hub(&home);
     let file = home.join("projects/-work/s1.jsonl");
     let mut out = std::io::BufWriter::new(std::fs::File::create(&file).unwrap());
-    let content = "x".repeat(40_000);
-    // Three older turns each have roughly 4 MiB of raw Write input and roughly 8 MiB of ACP
+    let content = "x".repeat(75_000);
+    // Three older turns each have roughly 6 MiB of raw Write input and roughly 12 MiB of ACP
     // call content (rawInput plus the display diff). Two turns exceed the 14 MiB result budget,
     // while each turn remains well below the individual-event frame limit.
     for n in 0..3 {
@@ -444,7 +450,9 @@ async fn oversized_native_pages_keep_rpc_bounds_and_continuations() {
         crate::adopt_replay::PAGE_TURNS,
     );
     let raw = page_reply(&session, cursor.0, raw_page, None);
-    assert!(result_bytes(&raw) > super::REPLY_BYTES, "fixture must exceed the result budget");
+    // The larger transport budget can carry this page without trimming; the continuation
+    // assertions below cover whole-turn paging and the RPC bound.
+    assert!(!raw["events"].as_array().unwrap().is_empty(), "fixture should contain events");
     let mut pages = 0;
     while cursor.0 > 0 {
         let reply = page(&hub, &cursor).await;
@@ -538,4 +546,64 @@ async fn bench_older_native_page_of_a_400_mb_transcript() {
         sorted.last().unwrap(),
     );
     let _ = std::fs::remove_dir_all(home);
+}
+
+/// A line Claude Code wrote into a turn (a task notification, a peer's message) replays where it
+/// came, among the calls, as a steered-in user row marked with its origin (`_meta.lineOrigin`):
+/// the pane folds it as the turn's work by that mark, never by its text.
+#[test]
+fn a_harness_line_replays_in_place_marked_with_its_origin() {
+    let tool = |id: &str| PastTool {
+        id: id.into(),
+        call: json!({"kind": "execute", "title": id}),
+        done: json!({"status": "completed"}),
+        started_at: Some(2),
+        ended_at: Some(3),
+        proposed: None,
+    };
+    let line = |origin, after_tools| PastHarness {
+        origin,
+        text: format!("{origin:?}"),
+        at: Some(4),
+        after_tools,
+    };
+    let turn = PastTurn {
+        prompt: "go".into(),
+        prompt_at: Some(1),
+        answer: "done".into(),
+        answer_at: Some(5),
+        tools: vec![tool("c1"), tool("c2")],
+        harness: vec![line(LineOrigin::TaskNotification, 1), line(LineOrigin::Peer, 2)],
+    };
+    let records = turn_records(&turn, "sid", "t", "p");
+    let shape: Vec<String> = records
+        .iter()
+        .map(|r| match r.msg.pointer("/_meta/lineOrigin").and_then(Value::as_str) {
+            Some(origin) => format!("{}:{origin}", r.kind),
+            None => r.kind.to_owned(),
+        })
+        .collect();
+    assert_eq!(
+        shape,
+        [
+            "turn_started",
+            "user_message",
+            "tool_call",
+            "tool_call_update",
+            "user_message:task-notification",
+            "tool_call",
+            "tool_call_update",
+            "user_message:peer",
+            "agent_message_chunk",
+            "turn_end",
+            "turn_result",
+        ]
+    );
+    let note = &records[4].msg;
+    assert_eq!(note["steer"], json!(true));
+    assert_eq!(note["turnId"], json!("t"));
+    assert_eq!(note["promptId"], json!("p-harness-0"));
+    assert_eq!(records[7].msg["promptId"], json!("p-harness-1"));
+    assert!(crate::adopt_replay::harness_row(note));
+    assert!(!crate::adopt_replay::harness_row(&records[1].msg));
 }

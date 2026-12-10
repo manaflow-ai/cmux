@@ -8,17 +8,23 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 /**
  * The timing, in ms. AppKit's tooltip waits `NSInitialToolTipDelay` (about 1000 ms at the default
- * setting). cmux waits 450 ms (Leo, 2026-10-14: 400-500): a pointer sweeping across a toolbar
+ * setting). cmux waits 250 ms (Leo, 2026-10-14 asked 400-500; 2026-11-22, on a keyed tooltip:
+ * "such a nonsense long hover"): a pointer sweeping across a toolbar
  * button is on it for 30-100 ms, far under the delay, while a deliberate rest gets its answer in
- * under half a second. Mirrors `HoverIntentTiming.standard`.
+ * a quarter second. Mirrors `HoverIntentTiming.standard`.
  */
 export const HOVER_INTENT = {
   /** Pointer rest before the first tooltip of a group shows. */
-  tooltipDelay: 450,
+  tooltipDelay: 250,
   /** After the last tooltip hid, how long the next one still shows at once. */
   tooltipWarm: 500,
-  /** Pointer rest on a row before its hover card shows. */
-  cardDwell: 1000,
+  /**
+   * Pointer rest before any hover card shows: Chrome's 1300 ms for a standard-width tab
+   * (tab_hover_card_controller.cc `GetShowDelay`: `kMaximumTriggerDelay` 800 ms plus
+   * `kTabHoverCardAdditionalMaxWidthDelay` 500 ms), the native `HoverIntentTiming.cardDelay`
+   * (Lawrence 2026-11-15: "copy chrome's delay exactly ... consistent between every thing").
+   */
+  cardDwell: 1300,
   /** How long a card stays after the pointer leaves its target and the card. */
   cardGrace: 200,
   /** How long a pointer heading for a shown card may pause on a target it crosses. */
@@ -439,13 +445,56 @@ export class HoverBridge {
     if (containsRect(trigger, point, HOVER_BRIDGE_PADDING) || containsRect(card, point, HOVER_BRIDGE_PADDING))
       return true;
     if (!trigger || !card) return false;
+    if (insideCorridor(point, trigger, card)) return true;
     const from = nearestPoint(trigger, card);
     const to = nearestPoint(card, trigger);
     return distanceToSegment(point, from, to) <= HOVER_BRIDGE_PADDING;
   }
 }
 
+/** How far outside the trigger, the card and their corridor the pointer may stray. */
 const HOVER_BRIDGE_PADDING = 10;
+
+/**
+ * The gap between the trigger and the card, from the trigger's facing edge to the card's: a card
+ * that opens above its trigger is reached across the band from the trigger's top edge to the
+ * card's whole bottom edge, so a diagonal path to the card's far corner stays on it. The band
+ * stops at the two facing edges; it never reaches past them into a neighboring row.
+ */
+function insideCorridor(point: Point, trigger: Rect, card: Rect): boolean {
+  let edges: [Point, Point, Point, Point] | undefined;
+  if (card.bottom <= trigger.top)
+    edges = [
+      { x: trigger.left, y: trigger.top },
+      { x: trigger.right, y: trigger.top },
+      { x: card.right, y: card.bottom },
+      { x: card.left, y: card.bottom },
+    ];
+  else if (card.top >= trigger.bottom)
+    edges = [
+      { x: trigger.left, y: trigger.bottom },
+      { x: trigger.right, y: trigger.bottom },
+      { x: card.right, y: card.top },
+      { x: card.left, y: card.top },
+    ];
+  else if (card.left >= trigger.right)
+    edges = [
+      { x: trigger.right, y: trigger.top },
+      { x: trigger.right, y: trigger.bottom },
+      { x: card.left, y: card.bottom },
+      { x: card.left, y: card.top },
+    ];
+  else if (card.right <= trigger.left)
+    edges = [
+      { x: trigger.left, y: trigger.top },
+      { x: trigger.left, y: trigger.bottom },
+      { x: card.right, y: card.bottom },
+      { x: card.right, y: card.top },
+    ];
+  if (!edges) return false;
+  const [a, b, c, d] = edges;
+  return insideTriangle(point, a, b, c) || insideTriangle(point, a, c, d);
+}
 
 function containsRect(rect: Rect | undefined, point: Point, padding: number): boolean {
   return Boolean(

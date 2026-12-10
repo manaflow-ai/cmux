@@ -3,7 +3,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-SCRIPT="$ROOT_DIR/scripts/ci/compile-app-host-test-product.sh"
+SCRIPT="$ROOT_DIR/scripts/ci/fleet-compilation-cache.sh"
+COMPILE="$ROOT_DIR/scripts/ci/compile-app-host-test-product.sh"
 WORKFLOW="$ROOT_DIR/.github/workflows/ci-macos.yml"
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
@@ -20,6 +21,21 @@ for setting in \
   grep -Fq "$setting" "$SCRIPT" || fail "$SCRIPT must pass $setting"
 done
 
+# A moved checkout root must map too, or a dependency package's compile jobs
+# miss the cache (they read the checkout outside their own project directory).
+root_out="$(CMUX_FLEET_CAS_REPO_ROOT=/tmp/fleet-root CMUX_FLEET_CAS_ROOT=/nonexistent bash "$SCRIPT")"
+for setting in 'SWIFT_OTHER_PREFIX_MAPPINGS=/tmp/fleet-root=/^repo' 'CLANG_OTHER_PREFIX_MAPPINGS=/tmp/fleet-root=/^repo'; do
+  grep -Fxq "$setting" < <(printf '%s\n' "$root_out") || fail "$SCRIPT must map the checkout root ($setting)"
+done
+spaced_out="$(CMUX_FLEET_CAS_REPO_ROOT='/tmp/fleet root' CMUX_FLEET_CAS_ROOT=/nonexistent bash "$SCRIPT")"
+if grep -Fq 'OTHER_PREFIX_MAPPINGS' < <(printf '%s\n' "$spaced_out"); then fail 'a root with whitespace must not be mapped'; fi
+# A DerivedData outside the checkout maps too: its explicit modules and module
+# cache are outside any project's intermediates.
+dd_out="$(CMUX_FLEET_CAS_REPO_ROOT=/tmp/fleet-root CMUX_FLEET_CAS_DERIVED_DATA=/tmp/fleet-dd/ CMUX_FLEET_CAS_ROOT=/nonexistent bash "$SCRIPT")"
+grep -Fxq 'SWIFT_OTHER_PREFIX_MAPPINGS=/tmp/fleet-root=/^repo /tmp/fleet-dd=/^dd' < <(printf '%s\n' "$dd_out") || fail "$SCRIPT must map CMUX_FLEET_CAS_DERIVED_DATA"
+default_out="$(cd / && CMUX_FLEET_CAS_ROOT=/nonexistent bash "$SCRIPT")"
+grep -Fxq "SWIFT_OTHER_PREFIX_MAPPINGS=$ROOT_DIR=/^repo" < <(printf '%s\n' "$default_out") || fail "$SCRIPT must map its own checkout root by default"
+
 grep -Fq 'fleet-cas-settings.sh' "$SCRIPT" || fail 'compile script must query fleet-cas settings'
 grep -Fq 'COMPILATION_CACHE_REMOTE_SERVICE_PATH' "$SCRIPT" || fail 'compile script must pass the fleet CAS socket setting'
 grep -Fq 'fleet_plugin_ok' "$SCRIPT" || fail 'compile script must require a healthy fleet plugin response before switching CAS'
@@ -28,4 +44,6 @@ grep -Fq 'fleet_cache_setting+=("COMPILATION_CACHE_CAS_PATH=$fleet_cas_root/cas"
 
 grep -Fq 'glaeda-compile-telemetry.json' "$WORKFLOW" || fail 'compile admission must publish the host telemetry sidecar'
 
+grep -Fq 'bash "$SCRIPT_DIR/fleet-compilation-cache.sh"' "$COMPILE" || fail 'admission must use the shared settings'
+python3 "$ROOT_DIR/tests/test_ci_fleet_compilation_cache.py"
 echo 'PASS: fleet compiler-cache settings and host telemetry are wired'

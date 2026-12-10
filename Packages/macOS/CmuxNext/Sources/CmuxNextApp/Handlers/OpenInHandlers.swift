@@ -20,13 +20,16 @@ enum OpenInHandlers {
             let file = try focusedFile(context, invocation)
             let name = invocation["app"]?.stringValue ?? ""
             guard let app = LinkMenu.application(named: name) else { throw ActionFailure(message: MiscHandlerStrings.appNotFound(name)) }
-            NSWorkspace.shared.open([file], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+            NSWorkspace.shared.openInBackground([file], withApplicationAt: app)
         })
     }
 
     static func focusedFile(_ context: AppActionContext, _ invocation: ActionInvocation) throws -> URL {
         // A markdown or code editor page tab (diff-host S6, S7) shows a file.
-        if let key = context.scope(invocation).tab?.id.rawValue, let file = FilePageHandlers.file(ofTab: key, context.services) {
+        if let id = context.scope(invocation).tab?.id.rawValue,
+           let page = LocalPageTab.page(of: FilePageHandlers.providerKey(id, context.services)),
+           FilePageKind.allCases.contains(where: { $0.page == page }) {
+            guard let file = FilePageHandlers.file(ofTab: id, context.services) else { throw ActionFailure(message: MiscHandlerStrings.noFile) }
             return file
         }
         guard case .browser(let entry) = context.scope(invocation).pane?.currentContent,

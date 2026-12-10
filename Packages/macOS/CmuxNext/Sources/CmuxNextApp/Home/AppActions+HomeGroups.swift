@@ -1,6 +1,7 @@
 import CmuxHomeCore
 import CmuxNextActions
 import CmuxNextHome
+import CmuxNextHomeModel
 import CmuxNextHomeEngine
 import Foundation
 
@@ -12,7 +13,7 @@ import Foundation
 extension AppActions {
     static func bindHomeGroups(_ services: AppServices) {
         let registry = services.registry
-        registry.bind("home.conversationInfo", invoke: { invocation in
+        registry.bind("home.conversationInfo", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             guard let id = conversation(invocation, services) else { return }
             guard services.home.dock.isClassic else {
                 return withDock(services) { dock in
@@ -22,22 +23,22 @@ extension AppActions {
             }
             homePage(services)?.presentGroupInfo(id)
         })
-        registry.bind("home.renameConversation", invoke: { invocation in
+        registry.bind("home.renameConversation", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             guard let id = conversation(invocation, services) else { return }
             let title = invocation["title"]?.stringValue ?? ""
             runGroup(services) { await $0.rename(id, to: title) }
         })
-        registry.bind("home.addMembers", invoke: { invocation in
+        registry.bind("home.addMembers", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             guard let id = conversation(invocation, services) else { return }
             let people = invocation["people"]?.stringValue ?? ""
             runGroup(services) { await $0.add(named: people, to: id) }
         })
-        registry.bind("home.removeMember", invoke: { invocation in
+        registry.bind("home.removeMember", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             guard let id = conversation(invocation, services) else { return }
             let person = invocation["person"]?.stringValue ?? ""
             runGroup(services) { await $0.remove(named: person, from: id) }
         })
-        registry.bind("home.leaveConversation", invoke: { invocation in
+        registry.bind("home.leaveConversation", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             guard let id = conversation(invocation, services) else { return }
             // The page showing it moves to its neighbor once the owner took the leave.
             let page = shownPage(services)
@@ -57,7 +58,7 @@ extension AppActions {
         }
         // Group chats with Chiefs (chief-group-chats-DESIGN.md): the CLI and MCP get the new
         // group's id back; a person's run (palette) also shows it on the Home page.
-        registry.bind("home.createGroup", invoke: { invocation in
+        registry.bind("home.createGroup", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             let members = invocation["members"]?.stringValue ?? ""
             let title = invocation["title"]?.stringValue ?? ""
             var replies: ChiefReplyPolicy?
@@ -82,30 +83,17 @@ extension AppActions {
                 }
             })
         })
-        registry.bind("home.setChiefReplies", invoke: { invocation in
+        registry.bind("home.setChiefReplies", unavailable: HomeMessagingPolicy.peopleUnavailable, invoke: { invocation in
             guard let id = conversation(invocation, services) else { return }
             guard let policy = invocation["replies"]?.stringValue.flatMap(ChiefReplyPolicy.init(argument:)) else {
                 return registry.refuse(HomeGroupOutcome.refused("").message ?? "")
             }
             runGroup(services) { await $0.setChiefReplies(policy, id) }
         })
-        // One pin path for a Home conversation: the row's Pin/Unpin and grid drags call it too.
-        registry.bind("home.togglePin", invoke: { invocation in
-            guard let id = conversation(invocation, services) else { return }
-            let source = pinSource(services)
-            let pinned = invocation["pinned"]?.boolValue ?? !source.isPinned(id)
-            source.setPinned(pinned, id)
-            shownPage(services)?.listPinsChanged()
-        })
-        ActionTargetTitles.set("home.togglePin", in: registry) { invocation in
-            let text = invocation["conversation"]?.stringValue?.trimmingCharacters(in: .whitespaces)
-            guard let id = text.flatMap({ $0.isEmpty ? nil : ConversationID($0) }) ?? shownPage(services)?.shown else { return nil }
-            return pinSource(services).isPinned(id) ? PinStrings.unpinConversation : PinStrings.pinConversation
-        }
-        ActionTargetTitles.setPaletteState("home.togglePin", in: registry) {
-            guard let id = shownPage(services)?.shown else { return false }
-            return pinSource(services).isPinned(id)
-        }
+        HomeListActions(page: { shownPage(services) }, source: { pinSource(services) }, conversation: { conversation($0, services) },
+                        notReady: RefusalStrings.homeNotReady, pinTitles: (PinStrings.pinConversation, PinStrings.unpinConversation)).bind(into: registry)
+        HomeChannelActions(directory: services.home.directory, contact: { services.home.groupActions.contact($0) }, enableBrain: { _ = await services.home.hostedChief.enableBrain(of: $0) },
+                           show: { services.home.pendingSelection = $0 }).bind(into: registry)  // New Channel (chief-channels-DESIGN.md)
         // A chat's own colours: arguments set them (`cmux chat colors`, MCP); a person's run with none opens the panel.
         registry.bindEffect("home.chatColors", requires: nil, effect: { invocation in
             guard let id = conversation(invocation, services) else { return .done }
@@ -116,7 +104,7 @@ extension AppActions {
             return .done
         })
         registry.bind("home.sendMessage", invoke: { invocation in
-            guard let id = conversation(invocation, services) else { return }
+            guard let id = conversation(invocation, services) else { return }; guard ChiefProfilePagePolicy.allowsConversation(id, rows: services.home.homeStore.rows, visible: services.home.visibleHomeRows(services.home.homeStore.rows)) else { return registry.refuse(HomeMessagingPolicy.peopleMessagingDisabledMessage) }
             let text = invocation["text"]?.stringValue ?? ""
             runGroup(services) { await $0.send(text, to: id) }
         })

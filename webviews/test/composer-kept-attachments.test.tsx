@@ -6,10 +6,16 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, jest, test } from "
 import { JSDOM } from "jsdom";
 import { act, createRef } from "react";
 import type { Root } from "react-dom/client";
-import { noChat } from "../src/gallery/fixtures/acpmux";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
 import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
-import { KEPT_ATTACHMENTS_SETTLE_MS, type KeptAttachments } from "../src/agent-session/acpmux/composer/keptAttachments";
+import type { KeptAttachments } from "../src/agent-session/acpmux/composer/keptAttachments";
+import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { noChat } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
+const { KEPT_ATTACHMENTS_SETTLE_MS } = await importWithDom(
+  () => import("../src/agent-session/acpmux/composer/keptAttachments"),
+);
 
 const scope = globalThis as Record<string, unknown>;
 const keys = [
@@ -65,14 +71,14 @@ beforeEach(() => {
 afterEach(() => {
   closePage();
   jest.useRealTimers();
+  // Each test opens its chats fresh: the composer's remount cache (composerDraft.ts) is page
+  // storage, and a prompt one test left there (its inline chips' tokens) must not fill the next
+  // test's composer. It once did, which hid a test's chip that went in outside act.
+  localStorage.clear();
 });
 
-afterAll(() => {
-  dom.window.close();
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
-  }
+afterAll(async () => {
+  await teardownDom(saved, { window: dom.window, scope });
 });
 
 function Chips() {
@@ -265,6 +271,72 @@ test("a chip's contents go to the host once; later writes name it without them",
   expect(store.chats.get("chat-a")?.map((chip) => chip.data)).toEqual([btoa("png-bytes-1"), btoa("png-bytes-2")]);
 });
 
+// Regression (SW-00): a file's full-resolution original can arrive after its
+// preview was already saved. It updates the existing chip, without changing its ID.
+test("an original upload finishing after the preview was kept updates that draft", async () => {
+  const store = new Host();
+  const page = await openPage("chat-a", store);
+  act(() => page.current!.attach(screenshot(1)));
+  await settle();
+  expect(store.chats.get("chat-a")?.[0]?.originalPath).toBeUndefined();
+  const before = store.writes.length;
+
+  act(() =>
+    page.current!.attach({
+      ...screenshot(1),
+      originalPath: "/remote/Screenshot 1.png",
+      originalName: "Screenshot 1.png",
+    }),
+  );
+  await settle();
+
+  expect(store.writes).toHaveLength(before + 1);
+  // The host already holds the preview bytes: the metadata update sends no second image copy.
+  expect(store.writes.at(-1)!.attachments[0]?.data).toBeUndefined();
+  closePage();
+  const restored = await openPage("chat-a", store);
+  expect(shown(restored)[0]?.originalPath).toBe("/remote/Screenshot 1.png");
+  expect(shown(restored)[0]?.originalName).toBe("Screenshot 1.png");
+  expect(shown(restored)[0]?.data).toBe(btoa("png-bytes-1"));
+});
+
+// The upload may finish inside the 300-ms draft settle window. Its newer path
+// must replace the pending preview-only write before that timer submits.
+test("an original upload updates the pending draft snapshot before it settles", async () => {
+  const store = new Host();
+  const page = await openPage("chat-a", store);
+  act(() => page.current!.attach(screenshot(2)));
+  act(() =>
+    page.current!.attach({
+      ...screenshot(2),
+      originalPath: "/remote/Screenshot 2.png",
+      originalName: "Screenshot 2.png",
+    }),
+  );
+  await settle();
+
+  expect(store.writes).toHaveLength(1);
+  expect(store.chats.get("chat-a")?.[0]?.originalPath).toBe("/remote/Screenshot 2.png");
+  closePage();
+  const restored = await openPage("chat-a", store);
+  expect(shown(restored)[0]?.originalPath).toBe("/remote/Screenshot 2.png");
+});
+
+test("an image original path cleared on the same chip is cleared in its saved draft", async () => {
+  const store = new Host();
+  const page = await openPage("chat-a", store);
+  act(() => page.current!.attach({ ...screenshot(3), originalPath: "/remote/old.png" }));
+  await settle();
+
+  act(() => page.current!.attach(screenshot(3)));
+  await settle();
+  closePage();
+
+  const restored = await openPage("chat-a", store);
+  expect(shown(restored)[0]?.originalPath).toBeUndefined();
+  expect(shown(restored)[0]?.data).toBe(btoa("png-bytes-3"));
+});
+
 test("moving to another chat shows that chat's chips; a harness switch carries the ones held", async () => {
   const store = new Host();
   store.chats.set("chat-c", [screenshot(3)]);
@@ -337,10 +409,59 @@ test("a chip the host no longer holds goes again with its contents", async () =>
 test("a page going away sends a write still resting", async () => {
   const store = new Host();
   const page = await openPage("chat-a", store);
-  act(() => page.current!.attach(screenshot(1)));
+  // Async: the field tells the composer of the chip's inline node in a microtask (MarkdownField
+  // `tellInlineViews`), which has to land inside act. The write still rests: no timer moves.
+  await act(async () => page.current!.attach(screenshot(1)));
   // The tab closes: the web page hides before React unmounts anything.
   act(() => {
     window.dispatchEvent(new window.Event("pagehide"));
   });
   expect(store.writes.map((write) => write.attachments.map((chip) => chip.id))).toEqual([["shot-1"]]);
+});
+
+// Leo 2026-11-22: "there's prob additional lifecycle stuff with making sure they dont get lost
+// sometimes if random state happens". The pane's store keeps the chips in acpmux with the session
+// (composer/draftAttachmentsStore.ts), the host's store only for an older daemon: the composer's
+// chips go there and come back from there through a reopen, a refusal's put-back and a reconnect.
+test("through acpmux's store: a reopen, a refused send's put-back and a reconnect keep chips in order", async () => {
+  const { draftAttachmentsStore } = await import("../src/agent-session/acpmux/composer/draftAttachmentsStore");
+  // acpmux's session folder: contents once per chip, `[]` forgets.
+  const disk = new Map<string, ComposerAttachment[]>();
+  const connection = () => ({
+    read: async (sessionId: string) => ({ sessionId, draft: null, attachments: disk.get(sessionId) ?? [] }),
+    write: async (sessionId: string, attachments: ComposerAttachment[]) => {
+      const had = disk.get(sessionId) ?? [];
+      const kept = attachments.map((chip) =>
+        chip.data || chip.text ? chip : { ...chip, data: had.find((old) => old.id === chip.id)?.data },
+      );
+      if (kept.length) disk.set(sessionId, kept);
+      else disk.delete(sessionId);
+      return { sessionId, held: kept.filter((chip) => chip.data || chip.text).map((chip) => chip.id) };
+    },
+  });
+  let actions = connection();
+  const host = new Host();
+  const store = draftAttachmentsStore(() => actions, host);
+  const page = await openPage("chat-a", store);
+  act(() => {
+    for (const index of [1, 2, 3]) page.current!.attach(screenshot(index));
+  });
+  await settle();
+  expect(disk.get("chat-a")?.map((chip) => chip.id)).toEqual(["shot-1", "shot-2", "shot-3"]);
+  expect(host.chats.size).toBe(0);
+  // Sent, and refused: the composer gets the chips back as they were.
+  act(() => {
+    page.current!.send();
+  });
+  act(() => page.current!.restore("", [screenshot(1), screenshot(2), screenshot(3)]));
+  await settle();
+  closePage();
+  // A reconnect: the new client's actions read the same folder.
+  actions = connection();
+  const reopened = await openPage(
+    "chat-a",
+    draftAttachmentsStore(() => actions, new Host()),
+  );
+  expect(shown(reopened).map((chip) => chip.id)).toEqual(["shot-1", "shot-2", "shot-3"]);
+  expect(shown(reopened).map((chip) => chip.data)).toEqual([1, 2, 3].map((index) => btoa(`png-bytes-${index}`)));
 });

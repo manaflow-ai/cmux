@@ -29,9 +29,9 @@ final class SidebarTabDropTarget: TabDropTargetProviding {
     /// The raw sidebar hit (opens a gap, lights a row or group). `slotDwell`: a tab drag's slot
     /// between two rows opens only after `DragTunables.sidebarSlotDwell`; workspace and screen
     /// drags open it at once.
-    func hit(screenPoint: CGPoint, slotDwell: CFTimeInterval = 0) -> SidebarTabDropHit? {
+    func hit(screenPoint: CGPoint, slotDwell: CFTimeInterval = 0, wholeGroup: Bool = false) -> SidebarTabDropHit? {
         guard let bridge, let hit = bridge.container.sidebarView.tabDragUpdate(screenPoint: screenPoint, sourceMachine: sourceMachine,
-                                                                                slotDwell: slotDwell) else {
+                                                                                slotDwell: slotDwell, wholeGroup: wholeGroup) else {
             return nil
         }
         active = true
@@ -74,9 +74,11 @@ final class SidebarTabDropTarget: TabDropTargetProviding {
         bridge?.container.sidebarView.tabDragExited()
     }
 
-    func dropEnded(committed: TabDropProposal?) {
+    @discardableResult
+    func dropEnded(committed: TabDropProposal?) -> (@MainActor (Bool) -> Void)? {
         active = false
         bridge?.container.sidebarView.tabDragEnded()
+        return nil
     }
 }
 
@@ -181,8 +183,10 @@ final class LayoutTabDropTarget: TabDropTargetProviding {
         touched = nil
     }
 
-    func dropEnded(committed: TabDropProposal?) {
+    @discardableResult
+    func dropEnded(committed: TabDropProposal?) -> (@MainActor (Bool) -> Void)? {
         dropExited()
+        return nil
     }
 }
 
@@ -190,7 +194,7 @@ extension TabDragPayload {
     /// Tab or group id, for surfaces that key a drag by one string.
     var dragID: String {
         switch self {
-        case .tab(let id, _): id
+        case .tab(let id, _, _): id
         case .tabGroup(let id, _, _, _): id
         }
     }

@@ -42,7 +42,7 @@ REPO = "manaflow-ai/cmux"
 REMOTE_URL = f"git@github.com:{REPO}.git"
 WORKFLOW = "test-ios.yml"
 WORKFLOW_PATH = ".github/workflows/test-ios.yml"
-PACKAGE_JOB = "mobile-core-package"
+PACKAGE_JOB = "mobile-core-linux"
 BRANCH_PREFIX = "bisect/"
 # Everything the package job runs from its checkout, taken from the CI base.
 OVERLAY_PATHS = (WORKFLOW_PATH, "scripts/ci", "scripts/select-ci-xcode.sh")
@@ -190,13 +190,19 @@ class State:
 
 
 def drop_lint_gate(workflow: str) -> str:
+    """Open the package job's lint gate, if it has one, so a lint red cannot hide a test verdict.
+
+    The Linux package job needs only detect-ios-changes, so it has no gate and the workflow is unchanged.
+    """
     start = workflow.find(f"\n  {PACKAGE_JOB}:")
     if start < 0:
         raise SystemExit(f"{WORKFLOW_PATH}: no {PACKAGE_JOB} job")
-    body = workflow[start:]
-    if LINT_GATE not in body:
-        raise SystemExit(f"{WORKFLOW_PATH}: {PACKAGE_JOB} lint gate not found")
-    return workflow[:start] + body.replace(LINT_GATE, "&& (true", 1)
+    end = re.search(r"\n  [A-Za-z0-9_-]+:", workflow[start + 1 :])
+    stop = len(workflow) if end is None else start + 1 + end.start()
+    job = workflow[start:stop]
+    if LINT_GATE not in job:
+        return workflow
+    return workflow[:start] + job.replace(LINT_GATE, "&& (true", 1) + workflow[stop:]
 
 
 def probe_commit(sha: str, ci_base: str, patches: list[str] = ()) -> str:
@@ -255,8 +261,7 @@ def find_dispatched_run(branch: str, since: str) -> int | None:
 
 
 def job_log(job_id: int) -> str:
-    """A job's own log. gh refuses one holding ANSI colours unless given the escape flag; a gh too old to know
-    the flag (base_red_excuse.escape_flag_unknown) is asked once more without it, and any other failure exits."""
+    """A job's own log; ANSI is normalized by the Python red classifiers."""
     import importlib.util  # noqa: PLC0415
     spec = importlib.util.spec_from_file_location("base_red_excuse", Path(__file__).with_name("base_red_excuse.py"))
     excuse = importlib.util.module_from_spec(spec)
@@ -264,7 +269,7 @@ def job_log(job_id: int) -> str:
     route = f"repos/{REPO}/actions/jobs/{job_id}/logs"
     result = subprocess.run(["gh", "api", excuse.ESCAPE_FLAG, route], text=True, capture_output=True)
     if result.returncode != 0 and excuse.escape_flag_unknown(result.stderr):
-        return run("gh", "api", route)
+        result = subprocess.run(["gh", "api", route], text=True, capture_output=True)
     if result.returncode != 0:
         raise SystemExit(f"gh api {excuse.ESCAPE_FLAG} {route} failed: {result.stderr.strip()}")
     return result.stdout

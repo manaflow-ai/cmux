@@ -91,11 +91,19 @@ impl<B: Backend> Server<B> {
         let mut with_place = Map::clone(&unplaced);
         match placement {
             crate::cli::beside::Placement::Pane { workspace, pane } => {
+                if let Some(after) = self.terminal_anchor(&unplaced, &workspace, &pane) {
+                    with_place.insert("after".into(), json!(after));
+                }
                 with_place.insert("workspace".into(), json!(workspace));
                 with_place.insert("pane".into(), json!(pane));
             }
             crate::cli::beside::Placement::NewColumn { workspace, chat_pane } => {
-                return Err(self.new_column(&unplaced, &workspace, &chat_pane));
+                let split = crate::cli::beside::split_params(&unplaced, &workspace, &chat_pane);
+                return Err(self.split_for(&unplaced, &workspace, split));
+            }
+            crate::cli::beside::Placement::SplitBelow { workspace, pane } => {
+                let split = crate::cli::beside::split_below_params(&unplaced, &workspace, &pane);
+                return Err(self.split_for(&unplaced, &workspace, split));
             }
         }
         Ok(Cow::Owned(with_place))
@@ -120,16 +128,16 @@ impl<B: Backend> Server<B> {
         }
     }
 
-    /// The terminal a `tab_create_terminal` asked for, opened as a new
-    /// column right of the chat, then given its name.
-    fn new_column(
+    /// The terminal a `tab_create_terminal` asked for, opened by `split` (a
+    /// new column right of the chat, or a pane below the column's lone pane
+    /// of another kind), then given its name.
+    fn split_for(
         &self,
         arguments: &Map<String, Value>,
         workspace: &str,
-        chat_pane: &str,
+        mut split: Map<String, Value>,
     ) -> Value {
         let key = arguments.get("idempotency_key").and_then(Value::as_str);
-        let mut split = crate::cli::beside::split_params(arguments, workspace, chat_pane);
         if let Some(key) = key {
             split.insert("idempotency_key".into(), json!(format!("{key}-beside")));
         }
@@ -171,6 +179,17 @@ impl<B: Backend> Server<B> {
         if call.session.is_some() {
             return Ok(());
         }
+        // A `current` browser is the one nearest the caller (#26648). A bare
+        // `browser: current` that the app cannot place keeps the daemon's chain,
+        // as before; a `current` level still needs the caller.
+        let browser = crate::cli::caller_browser::wants(params);
+        if browser
+            && !caller_scope::wants_caller(params)
+            && let Ok(Some(identity)) = self.backend.identity()
+            && identity.get("caller").is_some_and(caller_scope::is_placed)
+        {
+            crate::cli::caller_browser::apply(params, &identity)?;
+        }
         let caller = if caller_scope::wants_caller(params) {
             match self.backend.identity() {
                 // The app answers an agent session it has no chat for
@@ -179,6 +198,9 @@ impl<B: Backend> Server<B> {
                     let caller = identity.get("caller").cloned().unwrap_or(Value::Null);
                     if !caller_scope::is_placed(&caller) {
                         return Err(caller_scope::unresolved("the app does not know this chat"));
+                    }
+                    if browser {
+                        crate::cli::caller_browser::apply(params, &identity)?;
                     }
                     Some(caller)
                 }
@@ -313,6 +335,29 @@ impl<B: Backend> Server<B> {
         }
         let record = answer.get("structuredContent").cloned().unwrap_or(Value::Null);
         Ok(record.get("value").cloned().unwrap_or(record))
+    }
+
+    /// The tab an agent's `tab_create_terminal` placed in `pane` goes right
+    /// after, as `cmux tab create terminal` does ([`crate::cli::beside::anchor_tab`]):
+    /// its latest tab there, else the selected one (Leo, ask-cc97b9bb08: "it'd
+    /// be nice if you could literally open the tab right after your existing
+    /// tab"). `None` from a daemon without `tab-create-terminal-after-v1`, which
+    /// would refuse the field, or an empty pane: the strip's end.
+    fn terminal_anchor(
+        &self,
+        create: &Map<String, Value>,
+        workspace: &str,
+        pane: &str,
+    ) -> Option<String> {
+        let identity = self.backend.daemon(json!({"cmd": "identify"})).ok()?;
+        let capabilities = crate::session::parse_identity_capabilities(&identity).ok()?;
+        if !capabilities.contains(cmux_tui_core::server::TAB_CREATE_TERMINAL_AFTER_CAPABILITY) {
+            return None;
+        }
+        let list = crate::cli::beside::pane_tabs_params(create, workspace, pane);
+        let call = v2_tools::find("tab_list")?.plan(&list).ok()?;
+        let tabs = self.backend.resource(None, call.plan, &call.prefixes).ok()?;
+        crate::cli::beside::anchor_tab(&tabs, crate::cli::wire::agent_session().as_deref())
     }
 
     /// The app's `system.identify` answer built from the session daemon

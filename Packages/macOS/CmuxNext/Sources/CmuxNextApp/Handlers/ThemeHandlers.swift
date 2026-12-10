@@ -2,11 +2,10 @@ import CmuxNextActions
 import CmuxNextDaemon
 import CmuxNextDesign
 
-/// Set / Reset Room, Workspace and Terminal Theme
+/// Set / Reset Room and Workspace Theme
 /// (plans/cmux-next/data-model.md 6). Room and workspace themes are
-/// personal rows of the home daemon (`profiles-v1`), terminal themes too
-/// (`personal-terminals-v1`; an app-local file while the home daemon lacks
-/// it). The theme is any spec Ghostty accepts. Every entrypoint (palette, context
+/// personal rows of the home daemon (`profiles-v1`); a terminal has no theme
+/// of its own, it follows its workspace, room or the app. The theme is any spec Ghostty accepts. Every entrypoint (palette, context
 /// menus, CLI, shortcuts, Settings) runs these handlers; the pickers preview
 /// through `ThemeCoordinator` first.
 enum ThemeHandlers {
@@ -30,24 +29,15 @@ enum ThemeHandlers {
         personal("workspace.clearTheme") { invocation in
             try setWorkspace(invocation, to: nil, context)
         }
-        registry.bind("terminal.setTheme", run: { invocation in
-            try setTerminal(invocation, to: try spec(invocation, context), context)
-        })
-        registry.bind("terminal.clearTheme", run: { invocation in
-            try setTerminal(invocation, to: nil, context)
-        })
-        context.services.themes.previewTarget = { action, target in previewTarget(action, target, context) }
+        context.services.themes.previewTarget = { action, target, machine in previewTarget(action, target, machine, context) }
     }
 
     /// What a theme action would act on, without running it (pickers).
-    private static func previewTarget(_ action: ActionID, _ target: ActionTargetRef?, _ context: AppActionContext) -> ThemePreview.Target? {
-        let invocation = ActionInvocation(target: target)
+    private static func previewTarget(_ action: ActionID, _ target: ActionTargetRef?, _ machine: String?, _ context: AppActionContext) -> ThemePreview.Target? {
+        let invocation = ActionInvocation(target: target).onMachine(machine)
         switch action {
         case "space.setTheme": return (try? context.room(invocation)).map { .room($0.id) }
         case "workspace.setTheme": return (try? context.workspace(invocation)).map { .workspace($0.model.id) }
-        case "terminal.setTheme":
-            guard let (pane, id) = context.tab(invocation), let tab = pane.tab(id), tab.kind != .browser else { return nil }
-            return .terminal(TerminalThemeKey(machine: pane.daemon.machineID, tab: tab))
         default: return nil
         }
     }
@@ -79,12 +69,6 @@ enum ThemeHandlers {
             try await $0.setPersonalWorkspace(SetPersonalWorkspaceRequest(
                 sessionID: qualified.session, workspaceKey: WorkspaceKey(rawValue: qualified.key), theme: update))
         }
-    }
-
-    private static func setTerminal(_ invocation: ActionInvocation, to spec: String?, _ context: AppActionContext) throws {
-        guard let (pane, id) = context.tab(invocation) else { return }
-        guard let tab = pane.tab(id), tab.kind != .browser else { throw ActionFailure.invalidTarget(RefusalStrings.notATerminal) }
-        context.services.themes.commit(.terminal(TerminalThemeKey(machine: pane.daemon.machineID, tab: tab)), spec: spec)
     }
 }
 

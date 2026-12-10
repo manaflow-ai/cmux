@@ -6,6 +6,9 @@
 import { createContext } from "react";
 import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { documentName, type Artifact } from "./artifactPreview";
+import { isCmuxExec, readAnswer } from "./cmuxExec";
+import { mcpCall } from "./mcpCalls";
+import { PrefixFlatCache, type PrefixFlat } from "./prefixFlatMap";
 
 type Tool = NonNullable<AcpmuxActivity["tool"]>;
 
@@ -24,6 +27,8 @@ export const RENDER_FRAME_MIN_HEIGHT = 120;
 
 /// The tool's own name at the end of its title; a trailing "(server)" note is allowed.
 const NAME = /(?:^|[_./:\s])(?:html_)?render(?:\s*\([^)]*\))?$/i;
+/// Code-mode `cmux_exec` calls that invoked `cmux.render(...)` record the page on `call_log[].shown`.
+const EXEC_NAME = /(?:^|[_./:\s])cmux_exec(?:\s*\([^)]*\))?$/i;
 
 /// Statuses of a call that did not render: it failed, or its turn was cancelled before it ran.
 const NOT_RENDERED = new Set(["failed", "pending", "in_progress"]);
@@ -48,9 +53,95 @@ export function renderCall(tool: Tool): RenderCall | undefined {
 }
 
 function readCall(tool: Tool): RenderCall | undefined {
-  if (NOT_RENDERED.has(tool.status ?? "") || !NAME.test(tool.title.trim())) return undefined;
-  if (tool.output && REFUSED.test(tool.output) && !RENDERED.test(tool.output)) return undefined;
-  const input = parseInput(tool.inputSummary);
+  if (NOT_RENDERED.has(tool.status ?? "")) return undefined;
+  const call = mcpCall(tool);
+  if (call && isCmuxExec(call)) return readExecRender(tool.output);
+  if (call && /^(?:html_)?render$/i.test(call.tool)) {
+    if (tool.output && REFUSED.test(tool.output) && !RENDERED.test(tool.output)) return undefined;
+    return buildRenderCall(isRecord(call.args) ? call.args : undefined);
+  }
+  const title = tool.title.trim();
+  if (NAME.test(title)) {
+    if (tool.output && REFUSED.test(tool.output) && !RENDERED.test(tool.output)) return undefined;
+    return buildRenderCall(parseInput(tool.inputSummary));
+  }
+  if (EXEC_NAME.test(title) || isWrappedCmuxExec(tool, Boolean(call))) return readExecRender(tool.output);
+  return undefined;
+}
+
+const MAX_EXEC_RENDER_CHARS = 1_000_000;
+const MAX_NESTED_RENDER_NODES = 256;
+const MAX_NESTED_RENDER_FANOUT = 64;
+const WRAPPED_CMUX_EXEC_CALL = /(?:tools\.cmux\.)?cmux_exec\s*\(/;
+
+/// A harness wrapper (such as OpenCode's code-mode `execute` tool) that runs `cmux_exec` without
+/// naming `cmux_exec` in `tool.title`. Rejects shell commands, file/search/fetch tools, and
+/// third-party MCP tools so external tool outputs cannot spoof a render card.
+function isWrappedCmuxExec(tool: Tool, hasMcpCall: boolean): boolean {
+  if (hasMcpCall || tool.command) return false;
+  if (tool.kind && tool.kind !== "other") return false;
+  if (tool.title.trim().toLowerCase() !== "execute") return false;
+  return Boolean(tool.inputSummary && WRAPPED_CMUX_EXEC_CALL.test(tool.inputSummary));
+}
+
+function readExecRender(output: string | undefined): RenderCall | undefined {
+  if (!output || output.length > MAX_EXEC_RENDER_CHARS) return undefined;
+  const fromAnswer = pickShownRender(readAnswer(output)?.callLog);
+  if (fromAnswer) return fromAnswer;
+  if (!output.includes('"call_log"')) return undefined;
+  return findNestedRender(parseInput(output), 0, { left: MAX_NESTED_RENDER_NODES });
+}
+
+function pickShownRender(
+  log: readonly { name?: unknown; ok?: unknown; shown?: unknown }[] | undefined,
+): RenderCall | undefined {
+  if (!log) return undefined;
+  for (let i = log.length - 1; i >= 0; i -= 1) {
+    const entry = log[i];
+    if (entry?.name === "render" && entry.ok === true && isRecord(entry.shown)) {
+      const call = buildRenderCall(entry.shown);
+      if (call) return call;
+    }
+  }
+  return undefined;
+}
+
+function findNestedRender(value: unknown, depth: number, budget: { left: number }): RenderCall | undefined {
+  if (depth > 4 || value == null || budget.left <= 0) return undefined;
+  budget.left -= 1;
+  if (typeof value === "string") {
+    return value.length <= MAX_EXEC_RENDER_CHARS && value.includes('"call_log"')
+      ? findNestedRender(parseInput(value), depth + 1, budget)
+      : undefined;
+  }
+  if (Array.isArray(value)) {
+    const stop = Math.max(0, value.length - MAX_NESTED_RENDER_FANOUT);
+    for (let i = value.length - 1; i >= stop && budget.left > 0; i -= 1) {
+      const call = findNestedRender(value[i], depth + 1, budget);
+      if (call) return call;
+    }
+    return undefined;
+  }
+  if (!isRecord(value)) return undefined;
+  if (Array.isArray(value.call_log)) {
+    const call = pickShownRender(value.call_log);
+    if (call) return call;
+  }
+  let seen = 0;
+  for (const child of Object.values(value)) {
+    if (seen >= MAX_NESTED_RENDER_FANOUT || budget.left <= 0) break;
+    seen += 1;
+    const call = findNestedRender(child, depth + 1, budget);
+    if (call) return call;
+  }
+  return undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function buildRenderCall(input: Record<string, unknown> | undefined): RenderCall | undefined {
   const html = input?.html;
   if (typeof html !== "string" || !html.trim()) return undefined;
   // A call with no title of its own is named by its page's <title>, as a fence's card is.
@@ -87,14 +178,12 @@ export type RenderPage = { first: string; id: string; calls: RenderCall[] };
 /// the most recent card that answers to that id, which shows its last page; one that finds none is
 /// its own card.
 export function renderPages(rows: readonly AcpmuxRow[]): Map<string, RenderPage> {
-  const found: [string, RenderCall][] = [];
-  for (const row of rows) {
-    if (row.kind !== "activity") continue;
-    for (const item of row.items ?? []) {
-      const call = item.tool && renderCall(item.tool);
-      if (call?.id) found.push([item.tool!.id, call]);
-    }
-  }
+  // Read on every snapshot: only the rows after the last kept one are read again
+  // (prefixFlatMap.ts), so a snapshot costs the rows it changed.
+  const read = renderCallReads.read(rows);
+  const kept = lastPages.get(read);
+  if (kept) return kept;
+  const found = read.items;
   // A snapshot whose render calls are the last one's (a streaming delta, most snapshots) keeps its
   // pages, so the cards and the panel do not draw again.
   if (
@@ -119,9 +208,24 @@ export function renderPages(rows: readonly AcpmuxRow[]): Map<string, RenderPage>
     latest.set(page.id, page);
   }
   last = { found, pages };
+  lastPages.set(read, pages);
   return pages;
 }
-let last: { found: [string, RenderCall][]; pages: Map<string, RenderPage> } | undefined;
+const renderCallReads = new PrefixFlatCache<AcpmuxRow, [string, RenderCall]>(rowRenderCalls);
+let last: { found: readonly [string, RenderCall][]; pages: Map<string, RenderPage> } | undefined;
+/// The pages of each kept pass (a pass the cache dropped goes with its entry).
+const lastPages = new WeakMap<PrefixFlat<AcpmuxRow, [string, RenderCall]>, Map<string, RenderPage>>();
+
+/// One row's render calls with an id, by tool-call id.
+function rowRenderCalls(row: AcpmuxRow): [string, RenderCall][] {
+  if (row.kind !== "activity") return [];
+  const found: [string, RenderCall][] = [];
+  for (const item of row.items ?? []) {
+    const call = item.tool && renderCall(item.tool);
+    if (call?.id) found.push([item.tool!.id, call]);
+  }
+  return found;
+}
 
 /// The open chat's render pages (`renderPages`); unset where there is no transcript (a gallery).
 export const RenderPages = createContext<Map<string, RenderPage> | undefined>(undefined);

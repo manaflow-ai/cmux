@@ -3,6 +3,7 @@ import { afterAll, afterEach, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { ComposerHandle } from "../src/agent-session/acpmux/Composer";
 import type { ComposerAttachment } from "../src/agent-session/acpmux/attachments";
+import { teardownDom } from "./support/domTeardown";
 const dom = new JSDOM("<!doctype html><div id=composer></div>", {
   url: "https://cmux.test/",
   pretendToBeVisual: true,
@@ -53,16 +54,27 @@ const { noChat } = await import("../src/gallery/fixtures/acpmux");
 const { readPersistedDraft, writePersistedDraft } = await import("../src/agent-session/acpmux/composerDraft");
 const host = document.getElementById("composer")!;
 let root: ReturnType<typeof createRoot>;
+// acpmux's draft store: a chat hydrates only once its read answers (composerDraft.ts
+// readDurableDraftState), so the fixture answers it as acpmux does, from what was written.
+const daemonDrafts = new Map<string, string>();
+const page = dom.window as unknown as { cmuxAcpmuxActions?: Record<string, (params: unknown) => Promise<unknown>> };
+page.cmuxAcpmuxActions = {
+  "chat.readDraft": async (params) => ({
+    draft: daemonDrafts.get(String((params as { sessionId: string }).sessionId)),
+  }),
+  "chat.writeDraft": async (params) => {
+    const { sessionId, text } = params as { sessionId: string; text: string };
+    if (text.trim()) daemonDrafts.set(sessionId, text);
+    else daemonDrafts.delete(sessionId);
+  },
+};
 afterEach(() => {
   act(() => root.unmount());
   dom.window.localStorage.clear();
+  daemonDrafts.clear();
 });
-afterAll(() => {
-  dom.window.close();
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
-  }
+afterAll(async () => {
+  await teardownDom(saved, { window: dom.window, scope });
 });
 const attachment: ComposerAttachment = {
   id: "file-one",

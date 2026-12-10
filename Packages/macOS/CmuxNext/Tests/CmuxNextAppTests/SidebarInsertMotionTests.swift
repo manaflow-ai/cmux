@@ -4,8 +4,8 @@ import CoreGraphics
 import Testing
 
 /// Leo 2026-10-21: "when you create a workspace at the top it's a huge cascade". The rows below a new workspace row
-/// make room by the chosen `sidebar.insertMotion` (`SidebarInsertMotion`): by default they travel at most the nudge
-/// (6 pt) on the short critically damped `.tabOpen` spring, not a whole row height on `.move`.
+/// make room by the chosen `sidebar.insertMotion` (`SidebarInsertMotion`): by default they land in place while
+/// the new row fades in, so a top insert does not cascade through the list.
 @MainActor
 struct SidebarInsertMotionTests {
     /// A 28 pt workspace row at the top of a list whose first row stood at y 8.
@@ -13,8 +13,8 @@ struct SidebarInsertMotionTests {
     /// The row that was first, before and after the insert.
     private static let below = (was: CGRect(x: 8, y: 8, width: 220, height: 28), now: CGRect(x: 8, y: 36, width: 220, height: 28))
 
-    @Test func theDefaultIsTheNudge() {
-        #expect(SidebarInsertMotion.tunable.defaultValue == .nudge)
+    @Test func theDefaultIsTheSnap() {
+        #expect(SidebarInsertMotion.tunable.defaultValue == .snap)
         #expect(SidebarInsertMotion.nudgeDistance.defaultValue == 6)
         #expect(SidebarTunables.all.contains { $0.key == "sidebar.insertMotion" })
         #expect(SidebarTunables.all.contains { $0.key == "sidebar.insertMotion.nudge" })
@@ -109,11 +109,11 @@ struct SidebarInsertMotionTests {
     }
 
     /// The chosen motion: the rows below are within half a point of their slots in under 100 ms, the spring never
-    /// passes its target (critically damped under the default `ui.animations.bounce` none), and it is at rest by 150 ms.
+    /// passes its target (critically damped, as every spring is), and it is at rest by 150 ms.
     /// The full spring took a 28 pt row height about 140 ms to come within half a point.
     @Test func theNudgeLandsWithinAHundredMillisecondsWithNoOvershoot() {
         let nudge = SidebarInsertMotion.nudgeDistance.defaultValue
-        let spring = MotionPolicy(speed: .fast, reduceMotion: false, bounce: .none, enabledKinds: [.newWorkspace], liveResize: false,
+        let spring = MotionPolicy(speed: .fast, reduceMotion: false, enabledKinds: [.newWorkspace], liveResize: false,
                                   animationsEnabled: true, disabledCategories: []).spring(SidebarInsertMotion.nudge.token)
         #expect(spring.dampingFraction >= 1, "the nudge passes its target")
         let landed = spring.settlingTime(within: 0.5 / nudge)

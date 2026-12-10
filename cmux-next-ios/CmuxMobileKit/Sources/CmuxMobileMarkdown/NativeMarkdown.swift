@@ -481,6 +481,14 @@ public final class NativeMarkdownView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    /// The drawn text a hold can select in place: paragraphs, quotes, code and table cells
+    /// (each label in the view that holds it, so a selection in a code card scrolls with it).
+    public var selectableLabels: [UILabel] {
+        labels.filter { !$0.isHidden }
+            + codes.filter { !$0.isHidden }.map(\.codeLabel)
+            + tables.filter { !$0.isHidden }.flatMap(\.cellLabels)
+    }
+
     /// The link at `point` (in this view), if a label's text has one there.
     public func link(at point: CGPoint) -> URL? {
         for label in labels where !label.isHidden && label.frame.contains(point) {
@@ -490,11 +498,19 @@ public final class NativeMarkdownView: UIView {
     }
 
     /// The link under `point` (in `label`'s coordinates): only on the glyph itself, not the blank
-    /// space after a line or between paragraphs.
-    public static func link(in label: UILabel, at point: CGPoint) -> URL? {
+    /// space after a line or between paragraphs. `asDrawn`: lay the text out as UILabel draws it,
+    /// with no font leading between lines and centered in a frame taller than the text (the chat's
+    /// labels); otherwise with TextKit's leading from the frame's top (the Feed's fixed-height lines).
+    public static func link(in label: UILabel, at point: CGPoint, asDrawn: Bool = false) -> URL? {
         guard let text = label.attributedText, text.length > 0 else { return nil }
+        var point = point
         let storage = NSTextStorage(attributedString: text)
         let manager = NSLayoutManager()
+        if asDrawn {
+            manager.usesFontLeading = false
+            let drawn = label.textRect(forBounds: label.bounds, limitedToNumberOfLines: 0).height
+            point.y -= max(0, label.bounds.height - drawn) / 2
+        }
         // Unbounded height: the label's height leaves out the last line's leading TextKit adds.
         let container = NSTextContainer(size: CGSize(width: label.bounds.width, height: .greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
@@ -588,6 +604,8 @@ final class NativeCodeCardView: UIView, UIScrollViewDelegate {
     private let scroll = UIScrollView()
     private let code = UILabel()
     private let fade = CAGradientLayer()
+    /// The code's label (in the scroll area), for in-place selection.
+    var codeLabel: UILabel { code }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -626,6 +644,12 @@ final class NativeCodeCardView: UIView, UIScrollViewDelegate {
 
     private func updateFade() {
         let more = scroll.contentOffset.x + scroll.bounds.width < scroll.contentSize.width - 1
+        // The mask is a bare layer, whose frame changes animate implicitly (0.25 s): it trailed the
+        // scroll, so the code the finger brought in stayed masked until the mask caught up. It
+        // moves with the content in the same frame (ChatCodeCardView does the same).
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         if more {
             fade.frame = scroll.bounds
             let width = max(scroll.bounds.width, 1)
@@ -641,6 +665,8 @@ final class NativeCodeCardView: UIView, UIScrollViewDelegate {
 final class NativeTableView: UIScrollView {
     private var labels: [UILabel] = []
     private var rules: [UIView] = []
+    /// The shown cells' labels, for in-place selection.
+    var cellLabels: [UILabel] { labels.filter { !$0.isHidden } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -677,63 +703,6 @@ final class NativeTableView: UIScrollView {
             rule.isHidden = index >= block.rules.count
             if index < block.rules.count { rule.frame = block.rules[index] }
         }
-    }
-}
-
-/// The web renderer as a plain UIKit view, for bodies only it can draw
-/// (math): a pooled web view, its content height reported as it measures.
-public final class WebMarkdownUIView: UIView {
-    private var web: PooledWebView?
-    private var shown: String?
-    public var onHeight: ((CGFloat) -> Void)?
-    public var onTap: (() -> Void)?
-
-    public override init(frame: CGRect) {
-        super.init(frame: frame)
-        clipsToBounds = true
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    /// Shows `markdown` (a JavaScript render into a pooled view; nothing when it already shows it).
-    public func show(_ markdown: String, contentHeight: CGFloat) {
-        let view: PooledWebView
-        if let web {
-            view = web
-        } else {
-            view = WebMarkdownRenderer.shared.dequeue()
-            addSubview(view)
-            web = view
-        }
-        view.onHeight = { [weak self] height in
-            guard let self, let shown = self.shown else { return }
-            WebMarkdownRenderer.shared.store(height: height, markdown: shown, style: .body, width: self.bounds.width)
-            self.onHeight?(height)
-        }
-        view.onTap = { [weak self] in self?.onTap?() }
-        view.contentHeight = contentHeight
-        view.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(contentHeight, bounds.height))
-        if shown != markdown {
-            shown = markdown
-            view.render(markdown: markdown, style: .body)
-        }
-    }
-
-    /// Gives the web view back to the pool (a placeholder shows instead).
-    public func release() {
-        guard let web else { return }
-        web.onHeight = nil
-        WebMarkdownRenderer.shared.enqueue(web)
-        self.web = nil
-        shown = nil
-    }
-
-    public var isShowing: Bool { web != nil }
-
-    public override func layoutSubviews() {
-        super.layoutSubviews()
-        if let web { web.frame.size.width = bounds.width }
     }
 }
 #endif

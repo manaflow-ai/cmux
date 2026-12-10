@@ -11,7 +11,7 @@ extension SidebarViewComponents {
     /// a band or in a document block among the rows. No slot is hard-coded.
     ///
     /// Each frame is the row's content: its drawn fill, ending on the trailing mark column's right edge
-    /// (`horizontalInset` inside the fill), so a chip right-aligned in it (with no further inset) ends on one x for
+    /// (the shared slot inside the fill), so a chip right-aligned in it (with no further inset) ends on one x for
     /// every row kind. A band or block row's view runs `horizontalInset` past its pill on each side; its bounds put
     /// Home's and the pinned rows' chips at another x than the workspace rows' (Lawrence 2026-10-29: "alignmnet
     /// here is generally pretty bad"). An icon tile's frame is its pill, where its chip centers.
@@ -51,14 +51,29 @@ extension SidebarViewComponents {
     /// (`SidebarStyle.trailingColumnCenterX`), where every trailing mark and the hint chip end.
     private static func hintContent(ofFill fill: CGRect) -> CGRect {
         var content = fill
-        content.size.width = max(0, fill.width - SidebarStyle.horizontalInset)
+        content.size.width = max(0, SidebarStyle.trailingColumnStart(rowWidth: fill.width) + SidebarStyle.trailingSlotSide)
         return content
     }
 
-    /// Space-switcher slots in sidebar coordinates, in the space selection order.
-    public var shortcutHintSpaceFrames: [CGRect] {
+    /// The drawn space-switcher slots in sidebar coordinates, each with the Select Space digit that reaches it: 1…8
+    /// are the first eight spaces and 9 the last (`targets::ordinal`, as Select Tab), so a ninth space that is not the
+    /// last gets none. A dot the strip does not draw (scrolled under the "+", past the bar's edge or into its leading
+    /// inset) gets no hint (#32981).
+    public var shortcutHintSpaceFrames: [(digit: Int, rect: CGRect)] {
         // No hints over a strip faded out (`sidebar.spacesVisibility` hover).
         guard !isHiddenOrHasHiddenAncestor, !profileBar.isHidden, profileBar.alphaValue > 0.5, bounds.width > 1 else { return [] }
-        return profileBar.slotRects().prefix(model.profiles.count).map { profileBar.convert($0, to: self) }
+        let rects = profileBar.slotRects(), last = model.profiles.count - 1
+        return profileBar.drawnDotIndices(in: rects).compactMap { index in
+            guard index < 8 || index == last else { return nil }
+            return (index == last && index >= 8 ? 9 : index + 1, profileBar.convert(rects[index], to: self))
+        }
+    }
+
+    /// The titlebar row's New Workspace button (+) in sidebar coordinates, where its titlebar chip centers; nil
+    /// while it is hidden, faded out (`sidebar.controlsOnHover`, Minimal Mode) or the sidebar is closed.
+    public var shortcutHintNewButtonFrame: CGRect? {
+        guard !isHiddenOrHasHiddenAncestor, bounds.width > 1, !newButton.isHidden, newButton.alphaValue > 0.5,
+              newButton.frame.width > 0, bounds.intersects(newButton.frame) else { return nil }
+        return newButton.frame
     }
 }

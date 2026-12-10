@@ -14,7 +14,16 @@ import Testing
                                                  centered: true, screen: Self.screen)
         #expect(side == .below)
         #expect(frame.midX == pill.midX, "card \(frame) is not centered on the pill \(pill)")
-        #expect(frame.maxY <= pill.minY)
+        #expect(frame.maxY == pill.minY - PopupPlacement.defaultGap)
+        #expect(PopupPlacement.defaultGap == 1)
+    }
+
+    @Test func anAbovePopupKeepsTheDefaultVerticalGap() {
+        let pill = CGRect(x: 680, y: 100, width: 80, height: 24)
+        let (frame, side) = PopupPlacement.frame(anchor: pill, size: CGSize(width: 320, height: 400), preferred: .above,
+                                                 screen: Self.screen)
+        #expect(side == .above)
+        #expect(frame.minY == pill.maxY + PopupPlacement.defaultGap)
     }
 
     @Test func aLeadingPopupStillStartsAtItsAnchorsLeadingEdge() {
@@ -40,5 +49,21 @@ import Testing
         let (frame, _) = PopupPlacement.frame(anchor: pill, size: CGSize(width: 320, height: 400), preferred: .below,
                                               centered: true, screen: Self.screen, margin: 6)
         #expect(frame.minX == 6)
+    }
+
+    @Test func aSubmenuOpensToTheRightWhenThereIsRoom() {
+        let row = CGRect(x: 600, y: 500, width: 120, height: 28)
+        let placed = PopupPlacement.sideBySideFrame(anchor: row, size: CGSize(width: 240, height: 300), screen: Self.screen)
+        #expect(placed.side == .right)
+        #expect(placed.frame.minX == row.maxX + 4)
+        #expect(placed.frame.maxY == row.maxY)
+    }
+
+    @Test func aSubmenuFlipsToTheLeftAtTheScreenEdge() {
+        let row = CGRect(x: 1300, y: 500, width: 90, height: 28)
+        let placed = PopupPlacement.sideBySideFrame(anchor: row, size: CGSize(width: 240, height: 300), screen: Self.screen)
+        #expect(placed.side == .left)
+        #expect(placed.frame.maxX == row.minX - 4)
+        #expect(placed.frame.maxX <= Self.screen.maxX - 6)
     }
 }

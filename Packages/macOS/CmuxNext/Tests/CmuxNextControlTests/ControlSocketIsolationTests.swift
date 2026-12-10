@@ -39,6 +39,36 @@ import Testing
         }
     }
 
+    /// One reply longer than the outbox cap could never be sent: the connection closed, and the client read only EOF
+    /// (`debug.journal` with `last: 4096` in a busy app, a fleet focus run, 2026-11-30). It is answered with an error
+    /// for that request naming the cap, and the connection keeps serving.
+    @Test func aReplyLongerThanTheOutboxCapIsAnsweredWithAnErrorNamingTheCap() throws {
+        let cap = 64 << 10
+        let router = ControlRouter(identity: testIdentity(), executor: CountingExecutor(), configuration: .loadTolerant)
+        router.snapshots.publish { $0 = .sample() }
+        router.register([.snapshot("test.big") { call in .string(String(repeating: "x", count: call.request.params["bytes"]?.intValue ?? 0)) }])
+        let server = ControlSocketServer(
+            configuration: .init(path: temporarySocketPath(), accessMode: .automation, maxOutboxBytesPerConnection: cap),
+            router: router
+        )
+        try server.start()
+        defer { server.stop() }
+        let client = try LineClient(path: server.configuration.path)
+
+        let small = try client.call("test.big", ["bytes": JSONValue(1_000)])
+        #expect(small["ok"] == true)
+        let big = try client.call("test.big", ["bytes": JSONValue(cap * 2)])
+        #expect(big["id"] == "t1")
+        #expect(big["ok"] == false)
+        #expect(big["error"]?["code"] == "response_too_large")
+        #expect(big["error"]?["data"]?["limit"] == JSONValue(cap))
+        #expect((big["error"]?["data"]?["bytes"]?.intValue ?? 0) > cap)
+        #expect(big["error"]?["message"]?.stringValue?.contains(String(cap)) == true)
+        // The same connection still answers.
+        #expect(try client.call("system.ping")["ok"] == true)
+        #expect(server.connectionCount == 1)
+    }
+
     @Test func aClientThatStopsReadingIsDroppedWithoutSlowingOthers() throws {
         let server = try makeServer(outboxBytes: 256 << 10)
         defer { server.stop() }

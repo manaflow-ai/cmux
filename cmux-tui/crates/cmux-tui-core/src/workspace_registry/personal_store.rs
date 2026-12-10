@@ -178,6 +178,7 @@ pub(crate) fn migrate_personal_v1(
     let tx = connection.unchecked_transaction()?;
     create_personal_schema(&tx)?;
     super::personal_browser_profiles::create_browser_profile_schema(&tx)?;
+    super::personal_browser_grants::create_browser_grant_schema(&tx)?;
     super::personal_bookmarks::create_bookmark_schema(&tx)?;
     blobs::open_blob_store(&tx)?;
     tx.execute("INSERT OR IGNORE INTO meta(key, value) VALUES(?1, '0')", [REVISION_META_KEY])?;
@@ -415,7 +416,7 @@ pub fn validate_personal_json(
     Ok(text)
 }
 
-/// A session's capability list: unique tokens of `[a-z][a-z0-9._-]`, each at
+/// A session's capability list: unique tokens of `[a-z][a-z0-9._:-]`, each at
 /// most [`MAX_CAPABILITY_TOKEN_BYTES`], at most
 /// [`MAX_SESSION_CAPABILITIES_BYTES`] as JSON. Returns the stored text.
 pub fn validate_session_capabilities(value: &Value) -> anyhow::Result<String> {
@@ -434,9 +435,9 @@ pub fn validate_session_capabilities(value: &Value) -> anyhow::Result<String> {
                 && bytes.iter().all(|byte| {
                     byte.is_ascii_lowercase()
                         || byte.is_ascii_digit()
-                        || matches!(byte, b'.' | b'_' | b'-')
+                        || matches!(byte, b'.' | b'_' | b'-' | b':')
                 }),
-            "bad request: capability {token:?} must be 1-{MAX_CAPABILITY_TOKEN_BYTES} of [a-z0-9._-], starting with a letter"
+            "bad request: capability {token:?} must be 1-{MAX_CAPABILITY_TOKEN_BYTES} of [a-z0-9._:-], starting with a letter"
         );
         anyhow::ensure!(seen.insert(token), "bad request: capability {token} is listed twice");
     }
@@ -512,12 +513,28 @@ pub(crate) fn personal_revision(connection: &Connection) -> anyhow::Result<u64> 
 }
 
 pub(crate) fn read_sessions(connection: &Connection) -> anyhow::Result<Vec<PersonalSession>> {
-    let mut statement = connection.prepare(
-        "SELECT session_id, machine_name, session_name, transport_json, last_seen_ms,
-                capabilities_json, migrated, icon
-         FROM sessions ORDER BY session_id",
-    )?;
-    let rows = statement.query_map([], |row| {
+    read_sessions_where(connection, None)
+}
+
+/// Every session, or with `id` only that one (a lookup by key: a
+/// registration of one session no longer reads and parses every session's
+/// capability list, on each of the app's repeated registrations).
+fn read_sessions_where(
+    connection: &Connection,
+    id: Option<&str>,
+) -> anyhow::Result<Vec<PersonalSession>> {
+    // Two statements, so the keyed one is an index lookup, not a scan.
+    let columns = "SELECT session_id, machine_name, session_name, transport_json, last_seen_ms,
+                capabilities_json, migrated, icon FROM sessions";
+    let mut statement = match id {
+        Some(_) => connection.prepare(&format!("{columns} WHERE session_id = ?1"))?,
+        None => connection.prepare(&format!("{columns} ORDER BY session_id"))?,
+    };
+    let params: &[&dyn rusqlite::ToSql] = match &id {
+        Some(id) => &[id],
+        None => &[],
+    };
+    let rows = statement.query_map(params, |row| {
         Ok((
             row.get::<_, String>(0)?,
             row.get::<_, Option<String>>(1)?,
@@ -560,7 +577,7 @@ pub(crate) fn read_session(
     connection: &Connection,
     id: &str,
 ) -> anyhow::Result<Option<PersonalSession>> {
-    Ok(read_sessions(connection)?.into_iter().find(|session| session.session_id == id))
+    Ok(read_sessions_where(connection, Some(id))?.into_iter().next())
 }
 
 fn read_follows(connection: &Connection) -> anyhow::Result<HashMap<String, Vec<String>>> {

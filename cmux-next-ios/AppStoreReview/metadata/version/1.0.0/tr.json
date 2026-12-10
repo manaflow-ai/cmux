@@ -1,0 +1,7 @@
+{
+  "description": "iPhone için cmux, Mac'indeki cmux ile birlikte çalışır. Aynı hesapla giriş yap, Mac'in kendiliğinden görünsün.\n\n• Mac'inin çalışma alanlarını aç, terminallerini ve tarayıcı sekmelerini kullan.\n• Kodlama ajanlarının sohbetlerini takip et ve iPhone'dan yanıtla.\n• Mac'inde diğer ajanlarını yöneten ajan Chief'e mesaj gönder.\n• Bir ajan soru sorduğunda, izin istediğinde ya da bir görevi bitirdiğinde bildirim al.\n\ncmux'ı açmak için Face ID iste ve hesabını istediğin zaman Ayarlar'dan sil.\n\nUygulama İngilizcedir. iPhone'da cmux kullanmak için bir cmux hesabı ve Mac'te cmux gerekir.\n\nKullanım Koşulları: https://cmux.com/terms-of-service\nGizlilik Politikası: https://cmux.com/privacy-policy",
+  "keywords": "terminal,yapay zeka,ajan,kod,programlama,geliştirici,çalışma alanı,uzak,shell,Mac",
+  "promotionalText": "Mac'inin terminalleri, tarayıcı sekmeleri ve kodlama ajanları iPhone'unda.",
+  "marketingUrl": "https://cmux.com",
+  "supportUrl": "https://cmux.com/support"
+}

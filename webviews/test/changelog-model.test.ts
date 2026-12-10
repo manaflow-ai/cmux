@@ -2,6 +2,7 @@
 // (scripts/cmux-next/release-notes.py). The page must show the line once, not "Title  Title".
 import { expect, test } from "bun:test";
 import { releaseView } from "../src/pages/changelog/model";
+import { parseCompareMode } from "../src/pages/changelog/store";
 import type { ReleaseNotes, WhatsNewEntry } from "../src/pages/changelog/types";
 
 function entry(id: string, title: string, summary: string): WhatsNewEntry {
@@ -41,12 +42,84 @@ test("a summary that repeats its title is dropped", () => {
   expect(summaries(view)).toEqual({ "summary-0": "", "summary-1": "" });
 });
 
+test("a quoted summary that repeats its title is dropped", () => {
+  const view = releaseView(notes([entry("tabs", "Tabs stay put", '"Tabs stay put."')]), "en");
+  expect(summaries(view)).toEqual({ tabs: "" });
+});
+
 test("a summary that says more than its title is kept", () => {
   const view = releaseView(
     notes([entry("tabs", "Tab groups", "Colored labels, icons, and pins that keep a group.")]),
     "en",
   );
   expect(summaries(view)).toEqual({ tabs: "Colored labels, icons, and pins that keep a group." });
+});
+
+test("All Changes suppresses a title-fallback description without changing the source notes", () => {
+  const title = "Tabs keep their position, even after restarting with several windows open";
+  const source = notes([]);
+  // Missing or rejected PR prose produces this full-title description at release time.
+  source.items = [
+    { title: `fix(tabs): ${title}`, pr: 123, description: `${title}.` },
+    { title: "fix(tabs): Tabs stay put", pr: 124, description: "tabs stay put." },
+    {
+      title: "Provider allocations stay consistent",
+      internal: true,
+      description: "Provider allocations stay consistent.",
+    },
+  ];
+  const original = structuredClone(source);
+  const view = releaseView(source, "en");
+  expect(view.changes.map((item) => [item.title, item.description])).toEqual([
+    [title, ""],
+    ["Tabs stay put", ""],
+  ]);
+  expect(view.underTheHood[0]?.description).toBe("");
+  expect(source).toEqual(original);
+  expect(source.items[0]?.description).toBe(`${title}.`);
+});
+
+test("All Changes preserves distinct descriptions and changes without descriptions", () => {
+  const source = notes([]);
+  source.items = [
+    { title: "fix(tabs): Tabs stay put", description: "Your layout comes back after restart." },
+    { title: "fix(panes): Panes restore" },
+  ];
+  const view = releaseView(source, "en");
+  expect(view.changes.map((item) => item.description)).toEqual(["Your layout comes back after restart.", undefined]);
+});
+
+test("a shortened digest title and its full summary title appear as one change", () => {
+  const title = "Tabs keep their position, even after restarting with several windows open";
+  const description = "Your workspace comes back where you left it.";
+  const source = notes([entry("summary-0", "Tabs keep their position", description)]);
+  source.summary = [{ group: "new", title, description }];
+
+  const view = releaseView(source, "en");
+  expect(view.count).toBe(1);
+  expect(view.groups.flatMap((group) => group.items).map((item) => [item.id, item.title, item.summary])).toEqual([
+    ["summary-0", "Tabs keep their position", description],
+  ]);
+});
+
+test("summary entries missing from the digest remain visible beside deduplicated entries", () => {
+  const description = "Your workspace comes back where you left it.";
+  const source = notes([entry("summary-1", "Tabs keep their position", description)]);
+  source.summary = [
+    { group: "new", title: "Search open tabs", description: "Find a tab by its name." },
+    {
+      group: "new",
+      title: "Tabs keep their position, even after restarting with several windows open",
+      description,
+    },
+  ];
+
+  const view = releaseView(source, "en");
+  expect(view.count).toBe(2);
+  expect(view.groups.flatMap((group) => group.items).map((item) => [item.id, item.title])).toEqual([
+    ["summary-1", "Tabs keep their position"],
+    ["summary-0", "Search open tabs"],
+  ]);
 });
 
 // An older pipeline cut long titles with "…" and carried the whole line as the summary: the row
@@ -63,8 +136,10 @@ test("a title cut with an ellipsis is made whole from its summary", () => {
 });
 
 // The digest of a new pipeline carries a shortened title and the rest of its line as the summary;
-// an older one carries the whole line. Either way the row reads the line once.
-test("a summary that continues its title shows only what it adds", () => {
+// an older one carries the whole line. Either way the row reads the line once: as one title, since
+// "so a column scrolled in is never blank" is the rest of a sentence, not one of its own (Leo
+// 2026-11-02: "the 0 information density one", on rows whose grey line was a piece of the title).
+test("a summary that continues its title reads as one whole title", () => {
   const view = releaseView(
     notes([
       entry(
@@ -75,7 +150,10 @@ test("a summary that continues its title shows only what it adds", () => {
     ]),
     "en",
   );
-  expect(summaries(view)).toEqual({ "summary-0": "So a column scrolled in is never blank" });
+  expect(summaries(view)).toEqual({ "summary-0": "" });
+  expect(view.groups.flatMap((g) => g.items)[0]?.title).toBe(
+    "Terminals in the keep-alive band keep drawing, so a column scrolled in is never blank",
+  );
 });
 
 // A reviewed entry is a person's words: product names, a "Word:" lead and a long title stay, and
@@ -102,4 +180,40 @@ test("a reviewed entry keeps its words and its summary", () => {
       "Everything comes back where you left it.",
     ],
   ]);
+});
+
+// No picture, clip or before/after pair reaches the page (Lucas, 2026-12-08): not from a What's New
+// entry, a highlight file or a digest entry's highlight, today or in later notes.
+const after = { url: "data:image/png;base64,QUZURVI=", kind: "image", alt: "The sidebar now", role: "after" as const };
+const before = {
+  url: "data:image/png;base64,QkVGT1JF",
+  kind: "image",
+  alt: "The sidebar before",
+  role: "before" as const,
+};
+
+test("a release with pictures shows none of them", () => {
+  const withMedia = notes([
+    {
+      ...entry("sidebar", "A calmer sidebar", "Rows line up."),
+      media: { kind: "image", light: after.url, dark: after.url, alt: { en: after.alt } },
+    },
+    entry("tabs", "Tabs that remember", "Tabs come back."),
+  ]);
+  withMedia.highlights = [
+    { id: "tabs", title: "Tabs that remember", body: "Tabs come back.", media: [after, before] },
+    { id: "clip", title: "A new tour", body: "Watch it.", media: [{ ...after, kind: "video" }] },
+  ];
+  const view = releaseView(withMedia, "en");
+  const items = [view.hero, ...view.groups.flatMap((g) => g.items)].filter((i) => i !== undefined);
+  expect(items.length).toBeGreaterThan(0);
+  expect(view.hero).toBeUndefined();
+  expect(items.filter((i) => i.media)).toEqual([]);
+});
+
+test("the route names the compare mode; the dragged split by default", () => {
+  expect(parseCompareMode("#/?compare=side")).toBe("side");
+  expect(parseCompareMode("#/?compare=toggle")).toBe("toggle");
+  expect(parseCompareMode("#/?compare=other")).toBe("slider");
+  expect(parseCompareMode("")).toBe("slider");
 });

@@ -99,8 +99,13 @@ import Testing
     func dotsAndSpinnersShareOneSlot(_ look: Look) throws {
         try Self.withDensity(look.density, textSize: look.textSize) {
             let sidebar = Self.sidebar(look)
-            let slots = try Self.indicatorRows.map { try Self.glyph(sidebar, $0).size }
-            #expect(Set(slots.map { "\($0.width)x\($0.height)" }).count == 1, "\(look.testDescription): slot sizes \(slots)")
+            // The shared slot is the badge cell; the larger unread artwork may use a different
+            // glyph box without moving or resizing that cell (Leo 2026-11-01).
+            let slots = try Self.indicatorRows.map { id in
+                let row = try #require(sidebar.list.rowViews[.workspace(id)] as? WorkspaceRowView)
+                return row.rowBadge.cellSide
+            }
+            #expect(Set(slots).count == 1, "\(look.testDescription): slot sizes \(slots)")
         }
     }
 
@@ -148,7 +153,7 @@ import Testing
     static let home = LayoutItemID("itm_home"), lead = LayoutItemID("itm_lead"), browserLead = LayoutItemID("itm_browser_lead")
     static let selected = WorkspaceID("tc-selected"), unread = WorkspaceID("tc-unread"), busy = WorkspaceID("tc-busy")
     static let waiting = WorkspaceID("tc-waiting")
-    static let member = WorkspaceID("tc-member"), nested = WorkspaceID("tc-nested"), loading = WorkspaceID("tc-loading")
+    static let member = WorkspaceID("tc-member"), idle = WorkspaceID("tc-idle"), nested = WorkspaceID("tc-nested"), loading = WorkspaceID("tc-loading")
     static let open = GroupID("tc-open"), sub = GroupID("tc-sub"), folded = GroupID("tc-folded")
     static let pinned = GroupID("tc-pinned"), deep = GroupID("tc-deep")
     static let pinnedMember = WorkspaceID("tc-pinned-member"), deepMember = WorkspaceID("tc-deep-member")
@@ -186,7 +191,8 @@ import Testing
                 // Lawrence msg 12086: "loading spinners must align too": the selected row works (a spinner).
                 .workspace(SidebarWorkspace(id: T.selected, title: "Selected working", agentWorking: true, activity: .working)),
                 .group(SidebarGroup(id: T.open, name: "cmux-next app", color: .blue,
-                                    workspaces: [SidebarWorkspace(id: T.member, title: "Member unread", unread: .dot)])),
+                                    workspaces: [SidebarWorkspace(id: T.member, title: "Member unread", unread: .dot),
+                                                 SidebarWorkspace(id: T.idle, title: "Idle workspace")])),
                 .group(subgroup),
                 .group(deepGroup),
                 .group(SidebarGroup(id: T.folded, name: "Folded loading", color: .blue, isCollapsed: true,
@@ -203,6 +209,7 @@ import Testing
             var leadInfo = SidebarItemInfo(title: "cmux Performance Lead", symbol: "textformat", isActive: true)
             leadInfo.textOnly = true
             leadInfo.activity = .waiting
+            leadInfo.workspace = WorkspaceID("tc-band-lead")
             // A band item that works: its spinner and nothing else (msg 12086).
             var browserInfo = SidebarItemInfo(title: "Computer & browser use lead", symbol: "textformat")
             browserInfo.textOnly = true
@@ -213,7 +220,8 @@ import Testing
             sidebar.frame = NSRect(x: 0, y: 0, width: width, height: 900)
             // Clear of the pointer, so no row starts hovered: only the tests that hover a row do.
             let pointer = NSEvent.mouseLocation
-            window = NSWindow(contentRect: NSRect(x: pointer.x + 40, y: pointer.y - 450, width: width, height: 900), styleMask: [.borderless],
+            // 2x whatever the display (a fleet runner's is 1x): the marks' half-pixel tolerance is a 2x pixel's.
+            window = TwoXWindow(contentRect: NSRect(x: pointer.x + 40, y: pointer.y - 450, width: width, height: 900), styleMask: [.borderless],
                               backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
             window.contentView?.addSubview(sidebar)
@@ -399,9 +407,10 @@ import Testing
         } }
     }
 
-    /// Leo 2026-10-21: "no empty pin symbol by default" (cmux#24371). An expanded unpinned row draws no pin on
-    /// hover (Pin Workspace stays in its ⋮ menu); an expanded pinned row still offers Unpin there.
-    @Test func anExpandedUnpinnedRowDrawsNoPinOnHover() throws {
+    /// Leo 2026-10-21: "no empty pin symbol by default" (cmux#24371): no row draws a pin at rest. Under the pointer
+    /// an expanded row offers its pin either way (David Beyer 2026-11-20: pinning by drag is awkward,
+    /// `SidebarHoverPinTests`): Pin on an unpinned row, Unpin on a pinned one.
+    @Test func anExpandedRowOffersItsPinOnHoverOnly() throws {
         Motion.reduceMotionOverride = true // the controls show at once instead of fading in from 0
         defer { Motion.reduceMotionOverride = nil }
         try SidebarGroupRailAlignmentTests.with(.expanded, .off) {
@@ -412,18 +421,20 @@ import Testing
             h.sidebar.contextMenuProvider = { _ in NSMenu() } // a row with no menu shows neither ⋮ nor its pin
             h.list.reload(animated: false)
             h.sidebar.layoutSubtreeIfNeeded()
-            @MainActor func pinShows(_ id: WorkspaceID) throws -> Bool {
+            @MainActor func pinShows(_ id: WorkspaceID, hovered: Bool) throws -> Bool {
                 let row = try #require(h.list.rowViews[.workspace(id)] as? WorkspaceRowView)
-                row.isHovered = true
+                row.isHovered = hovered
                 row.layoutSubtreeIfNeeded()
                 defer { row.isHovered = false; row.layoutSubtreeIfNeeded() }
-                return !row.pinButton.isHidden && row.pinButton.alphaValue > 0
+                guard let pin = row.pinSlot.made else { return false }
+                return !pin.isHidden && pin.alphaValue > 0
             }
             let shown = try #require(h.list.rowViews[.workspace(Self.unread)] as? WorkspaceRowView)
             try #require(shown.isExpanded, "the row is not expanded, so the check proves nothing")
-            let unpinned = try pinShows(Self.unread), pinned = try pinShows(Self.busy)
-            #expect(!unpinned, "an unpinned row shows a pin on hover")
-            #expect(pinned, "a pinned row lost its hover Unpin")
+            for id in [Self.unread, Self.busy] {
+                #expect(try !pinShows(id, hovered: false), "\(id.rawValue) draws a pin at rest")
+                #expect(try pinShows(id, hovered: true), "\(id.rawValue) offers no pin on hover")
+            }
         }
     }
 }

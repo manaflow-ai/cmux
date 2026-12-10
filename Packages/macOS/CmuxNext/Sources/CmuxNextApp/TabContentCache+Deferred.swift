@@ -11,10 +11,11 @@ extension TabContentCache {
     func deferred(_ tab: TabModel, url: URL?) -> BrowserEntry {
         let key = tab.id
         let engine: BrowserEngineKind = tab.browserEngine == BrowserEngineTag.cef.rawValue ? .cef : .webkit
-        let page = DeferredBrowserTab(id: BrowserTabID(rawValue: key), engine: engine, url: url, title: tab.title.isEmpty ? nil : tab.title)
+        let page = DeferredBrowserTab(id: BrowserTabID(rawValue: key), engine: engine, url: url, title: tab.titleText.isEmpty ? nil : tab.titleText,
+                                      siteChrome: cef.stores.siteChrome)
         page.onStart = { [weak self] url in self?.startDeferred(key, url: url) }
         let entry = install(page, for: key)
-        entry.chrome.showNotice(CrashStrings.crashedPageNotice)
+        entry.state.showNotice(CrashStrings.crashedPageNotice)
         return entry
     }
 
@@ -27,15 +28,15 @@ extension TabContentCache {
     }
 }
 
-/// A Chromium tab in a process whose Chromium failed to start is shown as "Chromium unavailable"; its URL never
-/// loads in WebKit (`CEFUnavailableReason.keepsChromiumTabsOutOfWebKit`). The notice asks for a restart of cmux;
-/// Reload asks the engine again. A new tab never gets here as Chromium once the failure is known: the engine
-/// resolver gives it WebKit when it opens.
+/// A Chromium tab in a process whose Chromium failed to start, or whose profile another copy holds, waits unloaded;
+/// its URL never loads in WebKit (`CEFUnavailableReason.keepsChromiumTabsOutOfWebKit`). Its notice says why and asks
+/// for a restart of cmux (`CEFUnavailableReason.waitingNotice`); Reload asks the engine again. A new tab never gets
+/// here as Chromium once the failure is known: the engine resolver gives it WebKit when it opens.
 extension TabContentCache {
     private static let unavailableLogger = Logger(subsystem: "com.cmuxterm.app.next", category: "browser.engine")
 
-    /// The page of Chromium record `tab` when Chromium is unavailable for `reason`: the "Chromium unavailable"
-    /// stand-in when Chromium failed to start, else the WebKit fallback.
+    /// The page of Chromium record `tab` when Chromium is unavailable for `reason`: a waiting stand-in that names
+    /// `reason` when Chromium failed to start or another copy holds its profile, else the WebKit fallback.
     func chromiumUnavailable(_ tab: TabModel, url: URL?, reason: CEFUnavailableReason) -> BrowserEntry {
         guard reason.keepsChromiumTabsOutOfWebKit else {
             return fallBack(tab, url: url, reason: reason)
@@ -44,15 +45,15 @@ extension TabContentCache {
         Self.unavailableLogger.notice("tab \(key, privacy: .public) waits: Chromium unavailable (\(reason.code, privacy: .public)); its page is not loaded in WebKit")
         // The tab's own profile: an incognito tab's URL must not show in another profile's suggestions.
         let page = DeferredBrowserTab(id: BrowserTabID(rawValue: key), engine: .cef, profile: browserProfile?(key) ?? .default,
-                                      url: url, title: tab.title.isEmpty ? nil : tab.title)
+                                      url: url, title: tab.titleText.isEmpty ? nil : tab.titleText, siteChrome: cef.stores.siteChrome)
         let entry = install(page, for: key)
         // The tab the page shows when Reload is pressed: a stand-in's page moves to its daemon tab
         // (`moveBrowser`), which rebinds the chrome's key but not this closure.
         // A plain Reload starts on the page it shows; only another address was typed.
         page.onStart = { [weak self, weak entry] requested in
-            self?.retryChromium(entry?.chrome.addressBar.tabKey ?? key, shown: requested, typed: requested != url)
+            self?.retryChromium(entry?.state.tabKey ?? key, shown: requested, typed: requested != url)
         }
-        entry.chrome.showNotice(BrowserEngineStrings.chromiumUnavailableRestoredTab)
+        entry.state.showNotice(reason.waitingNotice, untilResolved: true)  // the page waits until cmux restarts
         return entry
     }
 

@@ -5,7 +5,7 @@ import CmuxNextCompat
 /// back button opens history. The strip holds one: `start` on a press on +, `end` on mouse-up.
 @MainActor final class TabNewTabHold {
     private weak var strip: TabStripView?
-    private var task: Task<Void, Never>?
+    private(set) var task: Task<Void, Never>?
     private var openedMenu = false
 
     init(strip: TabStripView) { self.strip = strip }
@@ -23,7 +23,7 @@ import CmuxNextCompat
             strip.pressedNewTab = false
             // From a run-loop callout, not this Task's main-queue job: a menu tracking inside a job
             // holds the main queue until it closes, and the click that closes it waits on everything
-            // queued meanwhile (Leo, 2026-10-29: "clicking out of a fucking context menu is sometimes slow").
+            // queued meanwhile (Leo, 2026-10-29: "clicking out of a context menu is sometimes slow").
             MainRunLoopBlock.perform { [weak strip] in
                 guard let strip, strip.window != nil else { return }
                 strip.showNewTabMenu()

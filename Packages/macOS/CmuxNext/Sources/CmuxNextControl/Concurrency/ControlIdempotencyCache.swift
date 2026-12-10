@@ -40,6 +40,8 @@ public final class ControlIdempotencyCache: Sendable {
         case run(ControlActionRequest)
         /// One `action.batch` request: its ops in order.
         case batch([ControlActionRequest])
+        /// A browser-page tab request before topology determines its action target.
+        case page(method: String, params: [String: JSONValue], callerApp: String?)
     }
 
     private struct Entry {
@@ -78,6 +80,18 @@ public final class ControlIdempotencyCache: Sendable {
                 state.entries.removeValue(forKey: evicted)
             }
             return .run
+        }
+    }
+
+    /// Looks up an existing run without creating an entry on a cache miss.
+    /// Join-only reconciliation uses this so an evicted key cannot start a
+    /// second mutation.
+    func peek(_ key: String, fingerprint: Fingerprint) -> Claim? {
+        state.withLock { state in
+            guard let entry = state.entries[key] else { return nil }
+            guard entry.fingerprint == fingerprint else { return .conflict }
+            if let outcome = entry.outcome { return .finished(outcome) }
+            return .join(Joiner(cache: self, key: key))
         }
     }
 

@@ -6,12 +6,12 @@
 import { act } from "react";
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { installDom } from "../src/pages/settings/testDom";
-import { EditorFind } from "../src/pages/editor/editorFind";
-import {
-  MARKDOWN_FIND_ACTIVE_HIGHLIGHT,
-  MARKDOWN_FIND_HIGHLIGHT,
-  markdownFindTarget,
-} from "../src/pages/markdown/markdownFind";
+import { importWithDom } from "./support/importWithDom";
+
+const { EditorFind } = await importWithDom(() => import("../src/pages/editor/editorFind"));
+const { MARKDOWN_FIND_ACTIVE_HIGHLIGHT, MARKDOWN_FIND_HIGHLIGHT, markdownFindTarget } = await importWithDom(
+  () => import("../src/pages/markdown/markdownFind"),
+);
 
 const restore = installDom();
 afterAll(() => restore());
@@ -161,4 +161,15 @@ test("the pill shows the count and steps with Enter", async () => {
   });
   expect(host.querySelector("#md-find-count")?.textContent).toBe("find.count:2/2");
   await act(async () => root.unmount());
+});
+
+test("a match after İ in source mode is selected at the right characters", () => {
+  const find = page("", "source", "İa needle\nİİ NEEDLE");
+  find.show("needle");
+  expect(find.getState().matches.length).toBe(2);
+  const textarea = document.querySelector<HTMLTextAreaElement>(".md-source")!;
+  const selected = () => textarea.value.slice(textarea.selectionStart, textarea.selectionEnd);
+  expect(selected()).toBe("needle");
+  find.next();
+  expect(selected()).toBe("NEEDLE");
 });

@@ -39,14 +39,14 @@ struct AgentChatPullRequestTests {
         ((try? String(contentsOfFile: gh + ".calls", encoding: .utf8)) ?? "").split(separator: "\n").count
     }
 
-    /// Checks sum to the worst: a failure beats one still running; skipped ones count as passed.
+    /// Checks sum to the worst: a failure beats one still running; skipped ones are not counted.
     @Test func readsThePullRequestAndSumsItsChecks() async throws {
         let rig = try Self.rig()
         let read = try #require(await AgentChatPullRequestReader(gh: rig.gh).read(in: rig.folder))
         #expect(read.url == "https://github.com/o/r/pull/7")
         #expect(read.number == 7)
         #expect(read.state == "open")
-        #expect(read.checks == .init(state: "failing", passed: 3, total: 5))
+        #expect(read.checks == .init(state: "failing", passed: 2, total: 4))
         let pending = AgentPanePullRequest(ghView: Data(#"{"url":"https://github.com/o/r/pull/8","number":8,"state":"OPEN","isDraft":true,"statusCheckRollup":[{"status":"QUEUED"},{"status":"COMPLETED","conclusion":"SUCCESS"}]}"#.utf8))
         #expect(pending?.state == "draft")
         #expect(pending?.checks == .init(state: "pending", passed: 1, total: 2))
@@ -71,6 +71,27 @@ struct AgentChatPullRequestTests {
         _ = pullRequests.badge(cwd: elsewhere)
         try await Task.sleep(for: .milliseconds(300))
         #expect(pullRequests.badge(cwd: elsewhere) == nil)
+    }
+
+    /// A stale answer is not asked again by the header's watch reading it (a wake of shared stores would start one `gh` per
+    /// open chat), only by the header's own event: the page reading the header (``AgentChatPullRequest/askIfStale()``).
+    @Test func aStaleAnswerIsAskedOnlyOnThePagesRead() async throws {
+        let rig = try Self.rig()
+        let pullRequests = AgentChatPullRequest(reader: AgentChatPullRequestReader(gh: rig.gh), freshness: .milliseconds(50))
+        _ = pullRequests.badge(cwd: rig.folder)
+        for _ in 0..<200 where pullRequests.badge(cwd: rig.folder) == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(Self.calls(rig.gh) == 1)
+        try await Task.sleep(for: .milliseconds(120)) // the answer is older than `freshness` now
+        for _ in 0..<10 { _ = pullRequests.badge(cwd: rig.folder) }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(Self.calls(rig.gh) == 1, "a watch's reads asked gh again")
+        pullRequests.askIfStale()
+        for _ in 0..<200 where Self.calls(rig.gh) < 2 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(Self.calls(rig.gh) == 2)
     }
 
     /// While checks run, the chat asks again on its own once the answer is stale, so the dot turns

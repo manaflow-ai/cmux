@@ -21,6 +21,7 @@ use super::super::{
 use super::{Principal, denied, project};
 use crate::conversation_store::{ConversationEvent, ConversationRejected};
 use crate::remote_relay_state::remote_participant;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 
 /// A remote peer resolved from its connection's peer record.
 pub(super) struct RemoteCaller {
@@ -164,7 +165,7 @@ pub(in crate::server) fn typing(
     let TypingParams { conversation, actor, on } = params;
     require_owned(mux, &caller, &conversation)?;
     check_actor(&caller, actor.as_deref())?;
-    publish_typing(mux, &conversation, &caller.participant, on)?;
+    publish_typing(mux, client, &conversation, &caller.participant, on)?;
     Ok(json!({}))
 }
 
@@ -214,7 +215,8 @@ pub(in crate::server) fn remote_event(
         ConversationEvent::Run { .. }
         | ConversationEvent::Live { .. }
         | ConversationEvent::Avatar { .. }
-        | ConversationEvent::Chief { .. } => None,
+        | ConversationEvent::Chief { .. }
+        | ConversationEvent::Scheduled { .. } => None,
     }
 }
 

@@ -5,7 +5,7 @@
 import React, { useRef, useState } from "react";
 import { componentEntry } from "../../gallery/format";
 import type { Play } from "../../gallery/play";
-import type { QuickFamily, QuickMenu } from "./QuickModelMenu";
+import type { QuickFamily, QuickMenu } from "./quickModelMenuModel";
 
 type Props = {
   tab?: string;
@@ -20,6 +20,12 @@ type Props = {
   anchorTop?: boolean;
   anchorMiddle?: boolean;
   routeLayout?: QuickMenu["routeLayout"];
+  widthLook?: QuickMenu["widthLook"];
+  /** Leo's rail: Claude Code with claude-sr2 and a work login, Codex with its app server and an SR route. */
+  routes?: boolean;
+  noFamilies?: boolean;
+  /** Gemini CLI and Antigravity, the Google tab's two routes. */
+  google?: boolean;
 };
 
 const models = (family: string, names: string[]) =>
@@ -31,6 +37,11 @@ const models = (family: string, names: string[]) =>
     // variants leave inlineEffort false and retain their standalone Effort row.
     efforts: ["low", "medium", "high"],
   }));
+
+const plainModels = models(
+  "plain",
+  Array.from({ length: 28 }, (_, index) => `Plain model ${index + 1}`),
+).map(({ family: _family, ...model }) => model);
 
 const families: QuickFamily[] = [
   {
@@ -63,6 +74,49 @@ const families: QuickFamily[] = [
     ]),
   },
   { id: "claude-sr", name: "Claude Code (sr)", mark: "claude", models: [], more: [], launch: true },
+];
+
+/// The rail Leo saw as nine tabs (2026-11-01: "we have too many harnesses because you didn't put
+/// those things into accounts or whatever"): each Claude and OpenAI route is its own harness entry.
+const routeFamilies: QuickFamily[] = [
+  families[0]!,
+  {
+    id: "claude-sr2",
+    name: "claude-sr2",
+    mark: "claude",
+    models: models("claude-sr2", ["Opus 5.5", "Sonnet 5.5"]),
+    more: [],
+  },
+  families[1]!,
+  {
+    id: "codex-app-server",
+    name: "Codex (app server)",
+    mark: "codex",
+    models: models("codex-app-server", ["GPT-6.1-Sol"]),
+    more: [],
+  },
+  { id: "codex-sr2", name: "codex-sr2", mark: "codex", models: [], more: [], launch: true },
+  { id: "cursor", name: "Cursor", mark: "cursor", models: models("cursor", ["Composer 2"]), more: [] },
+  { id: "claude-work", name: "Claude Code (work)", mark: "claude", models: [], more: [], launch: true },
+  families[2]!,
+];
+
+/// Gemini CLI (`gemini`) and Antigravity (`agy`): two routes of one Google tab.
+const googleFamilies: QuickFamily[] = [
+  {
+    id: "gemini",
+    name: "Antigravity",
+    mark: "gemini",
+    models: models("gemini", ["Gemini 4 Neon", "Gemini 4 Argon"]),
+    more: [],
+  },
+  {
+    id: "antigravity",
+    name: "Antigravity",
+    mark: "antigravity",
+    models: models("antigravity", ["Gemini 4 Carbon"]),
+    more: [],
+  },
 ];
 
 const extras: Pick<QuickMenu, "effort" | "fast"> = {
@@ -106,6 +160,10 @@ export default componentEntry<Props>({
           stress,
           inlineEffort = false,
           routeLayout,
+          widthLook,
+          routes,
+          noFamilies,
+          google,
         }: Props) {
           const [isOpen, setOpen] = useState(false);
           const trigger = useRef<HTMLButtonElement | null>(null);
@@ -126,7 +184,11 @@ export default componentEntry<Props>({
                   more: [],
                 })),
               ]
-            : families;
+            : routes
+              ? routeFamilies
+              : google
+                ? [...families, ...googleFamilies]
+                : families;
           const list = tab ? [...available].sort((a, b) => (a.id === tab ? -1 : b.id === tab ? 1 : 0)) : available;
           return (
             <OnNewTab.Provider value={!chat}>
@@ -144,7 +206,7 @@ export default componentEntry<Props>({
                   trigger={trigger}
                   chip={{ "data-menu": "model", label: "Model", title: "Model" }}
                   menu={{
-                    models: [],
+                    models: noFamilies ? plainModels : [],
                     current: "claude/Opus 5.5",
                     onModel: () => undefined,
                     ...extras,
@@ -154,6 +216,7 @@ export default componentEntry<Props>({
                     inlineEffort,
                     ...(placement ? { harnessPlacement: placement } : {}),
                     routeLayout,
+                    ...(widthLook ? { widthLook } : {}),
                     search: {
                       find: (query) =>
                         list
@@ -180,23 +243,29 @@ export default componentEntry<Props>({
                       },
                     },
                     fast: { checked: isFast, onChange: setFast },
-                    families: {
-                      list,
-                      current: tab ?? "claude",
-                      onPick: (model) =>
-                        setSelection(JSON.stringify({ family: model.family, model: model.id, effort: model.effort })),
-                      onLaunch: (harness) => setSelection(harness),
-                      onAddHarness: () => undefined,
-                      stars: {
-                        has: (model) => stars.has(model.id),
-                        toggle: (model) =>
-                          setStars((current) => {
-                            const next = new Set(current);
-                            if (!next.delete(model.id)) next.add(model.id);
-                            return next;
-                          }),
-                      },
-                    },
+                    ...(noFamilies
+                      ? {}
+                      : {
+                          families: {
+                            list,
+                            current: tab ?? "claude",
+                            onPick: (model) =>
+                              setSelection(
+                                JSON.stringify({ family: model.family, model: model.id, effort: model.effort }),
+                              ),
+                            onLaunch: (harness) => setSelection(harness),
+                            onAddHarness: () => undefined,
+                            stars: {
+                              has: (model) => stars.has(model.id),
+                              toggle: (model) =>
+                                setStars((current) => {
+                                  const next = new Set(current);
+                                  if (!next.delete(model.id)) next.add(model.id);
+                                  return next;
+                                }),
+                            },
+                          },
+                        }),
                   }}
                   onMore={() => undefined}
                 >
@@ -241,13 +310,30 @@ export default componentEntry<Props>({
         await ctx.click({ selector: ".acpmux-quick-disclosure" });
       },
     },
+    "plain-overflow": { height: 320, props: { noFamilies: true }, play: open },
     "newtab-midpoint": { props: { anchorMiddle: true }, play: open },
     "chat-flipped": { props: { chat: true, anchorTop: true }, play: open },
+    "google-routes": { props: { google: true, tab: "gemini" }, play: open },
     "claude-many-harnesses": { props: { many: true }, play: open },
     "claude-many-harnesses-inline-effort": { props: { many: true, inlineEffort: true }, play: open },
     // As a chat's composer opens it: each row's effort dropdown on (ModelPicker passes inlineEffort).
     "in-chat": { props: { chat: true, inlineEffort: true }, play: open },
     combined: { props: { chat: true }, play: open },
+    // The compact menu's widths (Leo 2026-11-01: "surely we can get more compact horizontally").
+    "width-fit": { props: { chat: true, inlineEffort: true, widthLook: "fit" }, play: open },
+    "width-stable": { props: { chat: true, inlineEffort: true, widthLook: "stable" }, play: open },
+    "width-snug": { props: { chat: true, inlineEffort: true, widthLook: "snug" }, play: open },
+    "width-wide": { props: { chat: true, inlineEffort: true, widthLook: "wide" }, play: open },
+    // One tab per harness; its routes are its Account choices.
+    "routes-one-tab": { props: { chat: true, inlineEffort: true, routes: true }, play: open },
+    "routes-account": {
+      props: { chat: true, inlineEffort: true, routes: true },
+      play: async (ctx) => {
+        await open(ctx);
+        await ctx.focus({ role: "menuitem", name: /^Account/ });
+        await ctx.press("Enter");
+      },
+    },
     "combined-fast": { props: { chat: true, fast: true }, play: open },
     "harness-symbols": { props: { placement: "symbols" }, play: open },
     "harness-symbols-many": { props: { placement: "symbols", many: true }, play: open },

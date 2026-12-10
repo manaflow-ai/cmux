@@ -2,7 +2,7 @@
 //! whose browser is in the room, the bridge opens a same-user connection to this daemon, served by
 //! the real connection path, binds it with `agent-session-proxy-bind {link_guest}` on its first
 //! line, and attaches. So every frame is the bound guest's and passes the daemon's per-frame
-//! checks (its share and guest live, the guest verbs only, every prompt held for the owner), and
+//! checks (its share and guest live, the guest verbs only, with Talk prompts held for the owner), and
 //! revoke, kick and expiry end the connection at the daemon first.
 //!
 //! What the relay sends the room names this guest only: a `snapshot` first (the newest records
@@ -31,7 +31,7 @@ const MAX_FRAME: usize = 512 * 1024;
 /// A record bigger than this is sent cut.
 const MAX_RECORD: usize = 256 * 1024;
 /// Records one attach or history page asks for.
-const PAGE: u64 = 200;
+pub(super) const PAGE: u64 = 200;
 /// A guest's prompts held at once, and the decided ones a snapshot names.
 const MAX_HELD: usize = 16;
 const MAX_DECIDED: usize = 16;
@@ -44,13 +44,20 @@ const MAX_WAITING: usize = 64;
 /// pages among them: past these an ask is refused at once (`share.busy`, an empty page).
 pub(super) const MAX_ASKS: usize = 64;
 const MAX_PENDING: usize = 32;
+/// The relay's calls the daemon listens to at once on its attachment: the daemon refuses one past
+/// its `MAX_CALLS` (`agent_session.limit`). A prompt past it waits in the guest's ledger and goes
+/// when an answer frees a slot: a burst of 9 or more while acpmux was slow to accept had its
+/// later prompts refused though the guest was under [`MAX_HELD`].
+const DAEMON_CALLS: usize = crate::server::agent_session_attach::MAX_CALLS;
 const MAX_PAGES: usize = 2;
-/// The records the daemon sends before the attach answer, kept for after the snapshot.
+/// The records the daemon sends before the attach answer, kept for after the snapshot (each
+/// cut first), by count and by bytes.
 const MAX_EARLY: usize = 256;
+const MAX_EARLY_BYTES: usize = 4 * 1024 * 1024;
 
 /// The prompt states that never change again.
 fn decided(state: &str) -> bool {
-    matches!(state, "approved" | "declined" | "removed")
+    matches!(state, "sent" | "approved" | "declined" | "removed")
 }
 
 /// Whether a prompt's state may go from `from` to `to`: forward only. A decision is final;
@@ -160,8 +167,11 @@ impl Ledger {
 
     fn remember(&mut self, prompt: &str, client_id: String) {
         if !self.clients.contains_key(prompt) && self.clients.len() >= MAX_CLIENTS {
-            let oldest =
-                self.clients.keys().min_by_key(|p| self.states.get(*p).map_or(0, |s| s.at));
+            // Never a prompt still counted (held, or sent and unanswered: at most MAX_HELD of
+            // MAX_CLIENTS), whose later state the guest must hear.
+            let oldest = (self.clients.keys())
+                .filter(|p| !self.open.contains(*p))
+                .min_by_key(|p| self.states.get(*p).map_or(0, |s| s.at));
             if let Some(oldest) = oldest.cloned() {
                 self.clients.remove(&oldest);
             }
@@ -201,6 +211,7 @@ fn lock(held: &Held) -> MutexGuard<'_, Ledger> {
 /// What the room asked of one guest.
 pub(super) enum Ask {
     Prompt { client_id: String, text: String },
+    Cancel,
     Typing(bool),
     Older(u64),
     Status(Vec<String>),
@@ -219,7 +230,7 @@ pub(super) fn refuse(held: &Held, ids: (&str, &str), ask: Ask, reason: &str) -> 
             ledger.frame(ids.1, &prompt)
         }
         Ask::Older(_) => Some(bounded(json!({"v": 1, "t": "page", "to": ids.1}), Vec::new(), true)),
-        Ask::Prompt { .. } | Ask::Typing(_) | Ask::Status(_) => None,
+        Ask::Prompt { .. } | Ask::Cancel | Ask::Typing(_) | Ask::Status(_) => None,
     }
 }
 
@@ -232,6 +243,8 @@ pub(super) enum Out {
     /// Try again to start the relay of this connected guest (no connection permit was free, or
     /// its last relay ended while the guest stayed connected).
     Retry(String),
+    /// A frame for the room from other work of the host socket (a fork's refusal).
+    Room(Value),
 }
 
 /// One running relay, as the host socket keeps it. Dropping it ends the relay.
@@ -316,6 +329,10 @@ async fn run(
         {
             open = link.ask(ask).await;
         }
+        // An answer may have freed a call slot for a prompt waiting in the ledger.
+        if open && link.attached {
+            open = link.pump().await;
+        }
     }
     // The prompts it sent and did not get answered stay in the guest's ledger: its next relay
     // sends them again.
@@ -328,6 +345,7 @@ enum Pending {
     Page,
     /// A prompt sent: its id.
     Prompt(String),
+    Cancel,
     Ignore,
 }
 
@@ -338,14 +356,18 @@ struct Link {
     out: mpsc::UnboundedSender<Out>,
     write: OwnedWriteHalf,
     next_id: u64,
-    /// The calls awaiting the daemon's answer (at most [`MAX_PENDING`] the room's asks made).
+    /// The calls awaiting the daemon's answer (room asks are bounded by [`MAX_PENDING`],
+    /// plus one cancellation).
     pending: HashMap<u64, Pending>,
     /// The attachment answered: the room's asks go to the daemon.
     attached: bool,
     /// The room's asks that came before the attachment answered, sent once it does.
     waiting: VecDeque<Ask>,
-    /// The records the daemon sent before the attachment answered, sent after the snapshot.
-    early: VecDeque<Value>,
+    /// The records the daemon sent before the attachment answered (cut), each with the prompt
+    /// state it said (read before the cut), sent after the snapshot.
+    early: VecDeque<(Value, Option<(String, &'static str)>)>,
+    /// The bytes of `early` (at most [`MAX_EARLY_BYTES`]).
+    early_bytes: usize,
     /// This guest's prompts (kept by the bridge across relays and host sockets).
     held: Held,
 }
@@ -369,6 +391,7 @@ impl Link {
             attached: false,
             waiting: VecDeque::new(),
             early: VecDeque::new(),
+            early_bytes: 0,
             held,
         }
     }
@@ -403,8 +426,12 @@ impl Link {
                 }
                 // Before the snapshot nothing reaches the room; too many and the relay ends
                 // (the guest's next one starts from a fresh snapshot).
-                self.early.push_back(record);
-                return self.early.len() <= MAX_EARLY;
+                // The prompt state it says is read whole: a cut record no longer names it.
+                let decided = decision(&record);
+                let record = cut(record);
+                self.early_bytes = self.early_bytes.saturating_add(record.to_string().len());
+                self.early.push_back((record, decided));
+                return self.early.len() <= MAX_EARLY && self.early_bytes <= MAX_EARLY_BYTES;
             }
             // share_ended, detached, overflow: the guest's page reconnects for a fresh snapshot.
             Some("agent-session-closed") => return false,
@@ -427,9 +454,10 @@ impl Link {
             Pending::Attach => {
                 self.attached = true;
                 let watermark = self.snapshot(frame.get("data").unwrap_or(&Value::Null));
-                for record in std::mem::take(&mut self.early) {
+                self.early_bytes = 0;
+                for (record, decided) in std::mem::take(&mut self.early) {
                     if record.get("seq").and_then(Value::as_u64).is_none_or(|s| s > watermark) {
-                        self.record(record);
+                        self.relay(record, decided);
                     }
                 }
                 let view = json!({"cmd": "agent-session-view", "surface": 0, "visible": true});
@@ -437,14 +465,8 @@ impl Link {
                     return false;
                 }
                 // The guest's prompts no daemon answered yet (taken before this attachment, or
-                // by an earlier relay): sent again.
-                let unanswered = self.ledger().unanswered.clone();
-                for (prompt, client_id, text) in unanswered {
-                    if !self.send(prompt, client_id, text).await {
-                        return false;
-                    }
-                }
-                true
+                // by an earlier relay): sent again, as call slots allow.
+                self.pump().await
             }
             Pending::Page if ok => {
                 let page = json!({"v": 1, "t": "page", "to": self.guest_id});
@@ -464,9 +486,10 @@ impl Link {
                 self.busy(Ask::Older(0));
                 true
             }
-            // Held unless acpmux's records said otherwise first (a retried prompt it ran).
+            // Follow acpmux's actual acceptance, including an older peer that still holds Drive.
             Pending::Prompt(prompt) if ok => {
-                self.note(&prompt, "held", None);
+                let unheld = frame.pointer("/data/awaiting_owner") == Some(&Value::Bool(false));
+                self.note(&prompt, if unheld { "sent" } else { "held" }, None);
                 true
             }
             Pending::Prompt(prompt) => {
@@ -478,7 +501,7 @@ impl Link {
                 self.note(&prompt, "refused", Some(reason));
                 true
             }
-            Pending::Ignore => true,
+            Pending::Cancel | Pending::Ignore => true,
         }
     }
 
@@ -495,6 +518,29 @@ impl Link {
         }
         self.note(&prompt, "refused", Some("share.too_many_held".into()));
         None
+    }
+
+    /// The calls the daemon counts against the attachment's slots: a cancel is a notification,
+    /// and the bind and attach come before the attachment.
+    fn calls_in_flight(&self) -> usize {
+        (self.pending.values())
+            .filter(|p| !matches!(p, Pending::Bind | Pending::Attach | Pending::Cancel))
+            .count()
+    }
+
+    /// Sends the guest's unanswered prompts, oldest first, while the attachment has a call slot
+    /// free ([`DAEMON_CALLS`]); the rest wait in the ledger for a later answer.
+    async fn pump(&mut self) -> bool {
+        let unanswered = self.ledger().unanswered.clone();
+        for (prompt, client_id, text) in unanswered {
+            if self.calls_in_flight() >= DAEMON_CALLS {
+                break;
+            }
+            if !self.send(prompt, client_id, text).await {
+                return false;
+            }
+        }
+        true
     }
 
     /// Sends a prompt the ledger took, unless this relay sent it and awaits its answer.
@@ -527,10 +573,18 @@ impl Link {
                     self.busy(Ask::Prompt { client_id, text });
                     return true;
                 }
-                match self.take(client_id.clone(), text.clone()) {
-                    Some(prompt) => self.send(prompt, client_id, text).await,
+                match self.take(client_id, text) {
+                    Some(_) => self.pump().await,
                     None => true,
                 }
+            }
+            // Keep one cancellation in flight even when other asks fill the relay.
+            Ask::Cancel if self.pending.values().any(|call| matches!(call, Pending::Cancel)) => {
+                true
+            }
+            Ask::Cancel => {
+                let frame = json!({"cmd": "agent-session-cancel", "surface": 0});
+                self.call(frame, Pending::Cancel).await
             }
             // Dropped when the daemon is behind: the next one says the same.
             Ask::Typing(_) if full => true,
@@ -580,7 +634,9 @@ impl Link {
         let watermark =
             records.iter().filter_map(|r| r.get("seq").and_then(Value::as_u64)).max().unwrap_or(0);
         let session = data.get("session").unwrap_or(&Value::Null);
-        let chat = json!({"title": session.get("title").or_else(|| session.get("name")),
+        let text =
+            |key: &'static str| session.get(key).and_then(Value::as_str).filter(|t| !t.is_empty());
+        let chat = json!({"title": text("title").or_else(|| text("name")),
             "harness": session.get("harness"), "status": session.get("status")});
         let snapshot = json!({"v": 1, "t": "snapshot", "to": self.guest_id, "chat": chat,
             "watermark": watermark, "prompts": prompts});
@@ -590,6 +646,11 @@ impl Link {
 
     fn record(&mut self, record: Value) {
         let decided = decision(&record);
+        self.relay(record, decided);
+    }
+
+    /// Sends `record` (cut) to the room, then notes the prompt state it said (read whole).
+    fn relay(&mut self, record: Value, decided: Option<(String, &'static str)>) {
         let records =
             json!({"v": 1, "t": "records", "to": [self.guest_id], "records": [cut(record)]});
         self.emit(records);
@@ -615,7 +676,7 @@ impl Link {
 }
 
 /// The page's records, oldest first.
-fn ordered(data: &Value) -> Vec<Value> {
+pub(super) fn ordered(data: &Value) -> Vec<Value> {
     let mut records = data.get("events").and_then(Value::as_array).cloned().unwrap_or_default();
     records.sort_by_key(|record| record.get("seq").and_then(Value::as_u64).unwrap_or(0));
     records
@@ -636,7 +697,7 @@ fn decision(record: &Value) -> Option<(String, &'static str)> {
 }
 
 /// A record over [`MAX_RECORD`] as its seq, dir and kind, `truncated` with its size.
-fn cut(record: Value) -> Value {
+pub(super) fn cut(record: Value) -> Value {
     let full = record.to_string().len();
     if full <= MAX_RECORD {
         return record;
@@ -672,34 +733,5 @@ fn bounded(mut frame: Value, records: Vec<Value>, more: bool) -> Value {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn link(out: mpsc::UnboundedSender<Out>, write: OwnedWriteHalf) -> Link {
-        let mut link = Link::new(("s", "g"), 1, out, write, Held::default());
-        link.next_id = 2;
-        link
-    }
-    /// A record the daemon sends before the attach answer reaches the room after the snapshot.
-    #[test]
-    fn records_before_the_attach_answer_follow_the_snapshot() {
-        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        runtime.block_on(async {
-            let (ours, _theirs) = tokio::net::UnixStream::pair().unwrap();
-            let (_read, write) = ours.into_split();
-            let (out, mut frames) = mpsc::unbounded_channel();
-            let mut link = link(out, write);
-            link.pending.insert(1, Pending::Attach);
-            let record = json!({"event": "agent-session-record",
-                "record": {"seq": 5, "kind": "agent_message"}});
-            assert!(link.inbound(&record.to_string()).await);
-            let reply = json!({"id": 1, "ok": true, "data": {"events": [{"seq": 4}]}});
-            assert!(link.inbound(&reply.to_string()).await);
-            let mut kinds = Vec::new();
-            while let Ok(Out::Frame(_, _, frame)) = frames.try_recv() {
-                kinds.push(frame["t"].clone());
-            }
-            assert_eq!(kinds, vec![json!("snapshot"), json!("records")]);
-        });
-    }
-}
+#[path = "agent_session_share_relay_tests.rs"]
+mod tests;

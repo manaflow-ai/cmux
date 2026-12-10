@@ -3,6 +3,7 @@ import CmuxAgentQuestion
 import CmuxConversationCore
 import CmuxMobileAgentChat
 import CmuxMobileChief
+import enum CmuxMobileModel.UserFacingError
 import CmuxMobileNotifications
 import CmuxMobileTransport
 import Foundation
@@ -26,8 +27,6 @@ extension LiveCoordinator {
             case unreachable
             /// The Mac refused or the prompt moved on: Retry won't help.
             case refused(String)
-            /// Face ID was cancelled.
-            case cancelled
         }
 
         public var reason: Reason
@@ -79,13 +78,11 @@ extension LiveCoordinator {
                 let blocks = AcpmuxSessionSource.promptBlocks(text: text, attachments: await Self.attachments(attachments))
                 _ = try await hub.request("session/prompt", .object([
                     "sessionId": .string(sessionID), "prompt": .array(blocks),
-                    "_meta": .object(["acpmux": .object(["promptId": .string(promptID), "steer": .bool(false), "resend": .bool(true)])]),
+                    "_meta": PushReplyPlan.promptMeta(promptID: promptID),
                 ]))
             case .chief, .terminal:
                 break
             }
-        } catch is AcpmuxHub.ApprovalCancelled {
-            throw PushReplyFailure(reason: .cancelled)
         } catch let error as LinkError {
             log.error("push reply failed on the link: \(error.message, privacy: .public)")
             throw PushReplyFailure(reason: .unreachable)
@@ -130,7 +127,9 @@ extension LiveCoordinator {
             guard let data = attachment.data, let mime = attachment.imageMIMEType, let size = UIImage(data: data)?.size else { return nil }
             return ConversationComposeImage(data: data, width: Int(size.width), height: Int(size.height), mimeType: mime)
         }
-        chief.send(ConversationComposeMessage(text: text, images: images))
+        guard chief.send(ConversationComposeMessage(text: text, images: images)) else {
+            throw PushReplyFailure(reason: .unreachable)
+        }
     }
 
     /// Text into the terminal that posted the notification, over the Mac's
@@ -180,7 +179,7 @@ extension LiveCoordinator {
 
     /// Sends `reply` through the service's mailbox, sealed to its Mac's box
     /// key and signed by this phone's identity key (PROTOCOL.md "Reply
-    /// mailbox"). An Allow is signed by the approval key first (Face ID).
+    /// mailbox"). An Allow is signed by the approval key first.
     /// Throws `PushReplyFailure` (`unreachable` when the Mac has no box key or
     /// the service is out of reach, `refused` when the reply can't go this way).
     public func deliverViaMailbox(_ reply: PushReply, now: Date = Date()) async throws -> MailboxOutcome {
@@ -203,12 +202,11 @@ extension LiveCoordinator {
                                           permission: permission, option: optionID, nonce: nonce,
                                           expiresAt: Int(now.timeIntervalSince1970 + Self.mailboxApprovalLifetime))
             do {
-                let sign = try await pairing.keys.authorizeApproval(reason: String(localized: "Allow this request on your Mac"))
+                let sign = try pairing.keys.approvalSigner()
                 approval = Self.pushJSON(payload.meta(signature: try sign(payload.message)))
-            } catch PhoneKeys.Failure.cancelled {
-                throw PushReplyFailure(reason: .cancelled)
             } catch {
-                throw PushReplyFailure(reason: .refused((error as? PhoneKeys.Failure)?.message ?? String(describing: error)))
+                throw PushReplyFailure(reason: .refused((error as? PhoneKeys.Failure)?.message
+                    ?? UserFacingError.message(error, fallback: "This reply couldn't be signed. Open the chat to answer.")))
             }
         }
         guard let lifetime = Self.mailboxLifetime(reply, now: now) else {
@@ -298,56 +296,6 @@ extension LiveCoordinator {
     public func waitUntil(within budget: Duration, _ condition: @escaping @MainActor () -> Bool) async -> Bool {
         if condition() { return true }
         return await ObservationWait(condition, clock: clock, budget: budget).value
-    }
-}
-
-/// Resolves true once `condition` reads true (Observation re-arms after each
-/// change), or false when `budget` ends or the task is cancelled.
-@MainActor
-public final class ObservationWait {
-    private let condition: @MainActor () -> Bool
-    private let clock: any Clock<Duration>
-    private let budget: Duration
-    private var continuation: CheckedContinuation<Bool, Never>?
-    private var timer: Task<Void, Never>?
-
-    public init(_ condition: @escaping @MainActor () -> Bool, clock: any Clock<Duration> = ContinuousClock(), budget: Duration) {
-        self.condition = condition
-        self.clock = clock
-        self.budget = budget
-    }
-
-    public var value: Bool {
-        get async {
-            await withTaskCancellationHandler {
-                await withCheckedContinuation { continuation in
-                    self.continuation = continuation
-                    let clock = self.clock, budget = self.budget
-                    self.timer = Task { [weak self] in
-                        do { try await clock.sleep(for: budget) } catch { return }
-                        self?.finish(false)
-                    }
-                    self.arm()
-                }
-            } onCancel: {
-                Task { @MainActor [weak self] in self?.finish(false) }
-            }
-        }
-    }
-
-    private func arm() {
-        guard continuation != nil else { return }
-        let ready = withObservationTracking { condition() } onChange: { [weak self] in
-            Task { @MainActor in self?.arm() }
-        }
-        if ready { finish(true) }
-    }
-
-    private func finish(_ result: Bool) {
-        timer?.cancel()
-        timer = nil
-        continuation?.resume(returning: result)
-        continuation = nil
     }
 }
 #endif

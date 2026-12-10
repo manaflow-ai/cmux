@@ -1,3 +1,4 @@
+#![cfg(acpmux_tests_server)]
 //! Every session list page and session detail fits one message as a whole. On 2026-10-31
 //! `acpmux ls` failed on a fleet host with "message too large to send: 16927852 bytes, the
 //! limit is 15728640": a page of `limit` rows was cut by count alone, and a reply refused as
@@ -16,9 +17,10 @@ use tokio::sync::mpsc;
 const ROWS: usize = 1000;
 const BIG: &str = "peer-chat-big";
 const LOCAL: &str = "local-long-title";
+const BIG_BYTES: usize = crate::hub::reply_fit::REPLY_BYTES + (1 << 20);
 
-/// A hub with a chat of its own titled with 16 MiB, and mirroring `ROWS` chats of 20 KB each
-/// from its peer, plus one of 16 MiB: the list and that one row are each past the limit.
+/// A hub with a chat of its own titled above the reply budget, and mirroring `ROWS` chats of 20 KB
+/// each from its peer, plus one oversized row: the list and that one row are each past the limit.
 async fn big_hub() -> Arc<crate::hub::Hub> {
     big_hub_with(Vec::new()).await
 }
@@ -30,7 +32,7 @@ async fn big_hub_with(extra: Vec<Value>) -> Arc<crate::hub::Hub> {
     config.store.mode = StoreMode::Memory;
     let store = crate::store::open(&config.store, std::path::Path::new("/nonexistent")).unwrap();
     let meta = serde_json::from_value(json!({
-        "schema": crate::store::META_SCHEMA, "id": LOCAL, "name": LOCAL, "title": "t".repeat(16 << 20),
+        "schema": crate::store::META_SCHEMA, "id": LOCAL, "name": LOCAL, "title": "t".repeat(BIG_BYTES),
         "harness": "fake", "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 1
     }))
     .unwrap();
@@ -41,14 +43,14 @@ async fn big_hub_with(extra: Vec<Value>) -> Arc<crate::hub::Hub> {
     hub.peers.lock().unwrap().insert("box".to_owned(), peer.clone());
     let row = |id: String, at: usize, step: usize| {
         json!({"sessionId": id, "name": "lane", "harness": "claude", "cwd": "/work",
-            "status": "idle", "updatedAt": at as u64 + 10, "planStep": "x".repeat(step)})
+            "status": "idle", "updatedAt": at as u64 + 10, "preview": "x".repeat(step)})
     };
     let mut list: Vec<Value> =
         (0..ROWS).map(|i| row(format!("peer-chat-{i}"), i, 20_000)).collect();
-    list.push(row(BIG.to_owned(), ROWS / 2, 16 << 20));
+    list.push(row(BIG.to_owned(), ROWS / 2, BIG_BYTES));
     list.extend(extra);
     let mut settled = peer.settled();
-    for notice in [PeerNotice::Sessions(list), PeerNotice::Connected] {
+    for notice in [PeerNotice::sessions_from_values(list), PeerNotice::Connected] {
         hub.peer_notices.send(("box".to_owned(), peer.generation, notice)).await.unwrap();
     }
     tokio::time::timeout(Duration::from_secs(10), settled.wait_for(|n| *n >= 1))
@@ -123,6 +125,14 @@ impl Client {
 
 #[tokio::test]
 async fn a_list_and_a_row_each_past_the_message_limit_still_list_every_id() {
+    super::list_web_page_tests::list_test_within(
+        "a_list_and_a_row_each_past_the_message_limit_still_list_every_id",
+        a_list_and_a_row_each_past_the_message_limit_still_list_every_id_body(),
+    )
+    .await
+}
+
+async fn a_list_and_a_row_each_past_the_message_limit_still_list_every_id_body() {
     let hub = big_hub().await;
     let mut client = Client::new(&hub).await;
     // `acpmux ls`'s pages (limit 1000), with tools, and with no limit at all.
@@ -143,11 +153,11 @@ async fn a_list_and_a_row_each_past_the_message_limit_still_list_every_id() {
         // The row is trimmed, not dropped: its keys stay, and it says what it lost.
         assert_eq!((big["status"].as_str(), big["peer"].as_str()), (Some("idle"), Some("box")));
         assert_eq!(big["cwd"], "/work", "{params}");
-        assert!(big["planStep"].as_str().is_some_and(|s| s.len() <= 1 << 10), "{params}");
+        assert!(big["preview"].as_str().is_some_and(|s| s.len() <= 1 << 10), "{params}");
         assert_eq!(big["omitted"]["reason"], "too_large", "{params}");
-        assert_eq!(big["omitted"]["fields"], json!(["planStep"]), "{params}");
+        assert_eq!(big["omitted"]["fields"], json!(["preview"]), "{params}");
         let small = rows.iter().find(|r| r["sessionId"] == "peer-chat-7").unwrap();
-        assert_eq!(small["planStep"].as_str().map(str::len), Some(20_000), "{params}");
+        assert_eq!(small["preview"].as_str().map(str::len), Some(20_000), "{params}");
     }
 }
 
@@ -175,12 +185,20 @@ fn token(seed: &str) -> String {
 /// secret its preview's cut would split is masked before the cut, never left as a head.
 #[tokio::test]
 async fn a_trimmed_row_still_goes_to_a_peer_masked() {
+    super::list_web_page_tests::list_test_within(
+        "a_trimmed_row_still_goes_to_a_peer_masked",
+        a_trimmed_row_still_goes_to_a_peer_masked_body(),
+    )
+    .await
+}
+
+async fn a_trimmed_row_still_goes_to_a_peer_masked_body() {
     let (head, cut) = (token("Head"), token("Cut"));
     // The second starts 20 bytes before the 1 KiB preview ends: the cut would split it.
     let mut prompt = format!("run {head} then ");
     prompt.push_str(&"p".repeat(1004 - prompt.len()));
     prompt.push_str(&cut);
-    prompt.push_str(&"q".repeat(16 << 20));
+    prompt.push_str(&"q".repeat(BIG_BYTES));
     let row = json!({"sessionId": "secret-chat", "harness": "claude", "lastSeq": 3,
         "cwd": "/work", "status": "idle", "updatedAt": 99_999, "lastPrompt": prompt});
     let hub = big_hub_with(vec![row]).await;
