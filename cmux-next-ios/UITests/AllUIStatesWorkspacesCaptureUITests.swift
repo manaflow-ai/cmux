@@ -76,6 +76,15 @@ final class AllUIStatesWorkspacesCaptureUITests: UIStateCaptureCase {
                     { C.tap(C.any(app, "workspaces.openRecent"), "Open Recent") },
                 ])
             },
+            // Open Recent at a large text size runs past the panel's tallest (Aziz, 2026-12-10): the list
+            // stays in view above it to tap out on, and its options scroll with no indicator.
+            Scene(group: g, id: "new-workspace-menu-open-recent-xxxl",
+                  args: Self.list + ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXXL"]) { app in
+                C.steps([
+                    { C.tap(C.any(app, "workspaces.new"), "New Workspace compose button") },
+                    { C.tap(C.any(app, "workspaces.openRecent"), "Open Recent") },
+                ])
+            },
             Scene(group: g, id: "new-workspace-menu-agent-workspace", args: Self.list) { app in
                 C.steps([
                     { C.tap(C.any(app, "workspaces.new"), "New Workspace compose button") },
