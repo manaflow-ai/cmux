@@ -12,6 +12,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import warnings
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/cmux-next"))
@@ -33,7 +34,7 @@ class ControlSocketTests(unittest.TestCase):
         self.glob = glob_patch.start()
         self.addCleanup(glob_patch.stop)
 
-    def serve(self, name, pid):
+    def serve(self, name, pid, envelope=None):
         path = self.root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -56,7 +57,7 @@ class ControlSocketTests(unittest.TestCase):
                     reply = {"ok": True, "result": {"pid": pid}}
                     if request["method"] != "system.identify":
                         reply = {"ok": False, "error": "unexpected method"}
-                    conn.sendall((json.dumps(reply) + "\n").encode())
+                    conn.sendall((json.dumps(reply if envelope is None else envelope) + "\n").encode())
 
         thread = threading.Thread(target=answer, daemon=True)
         thread.start()
@@ -81,10 +82,20 @@ class ControlSocketTests(unittest.TestCase):
                 self.assertEqual(bench.control_socket_for_pid(4242), path)
         self.glob.assert_not_called()
 
-    def test_named_foreign_pid_is_refused_without_scan(self):
+    def test_authoritative_named_foreign_pid_is_refused_without_scan(self):
         path = self.serve("side/control.sock", 9999)
-        self.assertIsNone(bench.control_socket_for_pid(4242, path))
+        self.assertIsNone(bench.control_socket_for_pid(4242, path, named_authoritative=True))
         self.glob.assert_not_called()
+
+    def test_unresponsive_named_socket_keeps_legacy_fallback(self):
+        named = self.root / "stale.sock"
+        named.touch()
+        own = self.serve("cmux-old.sock", 4242)
+        self.glob.side_effect = lambda pattern: [own] if pattern == "/tmp/cmux-*.sock" else []
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", ResourceWarning)
+            self.assertEqual(bench.control_socket_for_pid(4242, str(named)), own)
+        self.assertFalse([warning for warning in caught if issubclass(warning.category, ResourceWarning)])
 
     def test_inherited_foreign_socket_does_not_select_another_app(self):
         foreign = self.serve("foreign/control.sock", 9999)
@@ -92,6 +103,12 @@ class ControlSocketTests(unittest.TestCase):
         self.glob.side_effect = lambda pattern: [own] if pattern == "/tmp/cmux-*.sock" else []
         with mock.patch.dict(os.environ, {"CMUX_SOCKET_PATH": foreign}):
             self.assertEqual(bench.control_socket_for_pid(4242), own)
+
+    def test_malformed_envelope_does_not_hide_a_valid_socket(self):
+        bad = self.serve("cmux-bad.sock", 9999, envelope=[])
+        own = self.serve("cmux-good.sock", 4242)
+        self.glob.side_effect = lambda pattern: [bad, own] if pattern == "/tmp/cmux-*.sock" else []
+        self.assertEqual(bench.control_socket_for_pid(4242), own)
 
     def test_private_tmpdir_short_path(self):
         path = self.serve("cmux-side-abc.sock", 4242)

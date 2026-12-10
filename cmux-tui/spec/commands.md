@@ -1696,12 +1696,16 @@ snapshot (`snapshot: "<id>"`, with `after`) from the copy, so pages joined
 have no gap and no repeat whatever changes between them. Every such page
 carries `snapshot` and `page_tree_revision` (the daemon's `tree_revision` read
 before the copy); the first also carries `epoch` and `seq`, the
-`workspace-list-delta-v1` cursor of a read at or before the copy. A
-connection holds one snapshot: a new one replaces it, and it is dropped after
-its last page, when the connection closes, or 60 s after its last page
-request. A page that names a snapshot the connection does not hold is
-`{snapshot_expired: true, workspaces: [], total: 0}`; read again from the
-first page. After the last page, `since` from the first page's cursor with
+`workspace-list-delta-v1` cursor of a read at or before the copy. The
+daemon holds the last 4 snapshots: a connection's new one replaces the one it
+took before, and a snapshot is dropped after its last page or 180 s after its
+last page request. A snapshot is named by its id, not by its connection: a
+page on any connection that names it is cut from it, so a client may read the
+pages on another connection than the one that took it, several requests at
+once (each `after` and `limit` its own rows), and go on from the next page on
+a new connection after the first closed. A page that names a snapshot the
+daemon does not hold is `{snapshot_expired: true, workspaces: [], total: 0}`;
+read again from the first page. After the last page, `since` from the first page's cursor with
 `limit` set catches up with what changed after the copy; with `limit`, a
 cursor the ring cannot answer is `{since_stale: true, workspaces: [], epoch,
 seq}`, never the whole tree (a batch that changed more rows than the ring

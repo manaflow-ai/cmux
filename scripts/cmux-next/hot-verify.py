@@ -96,6 +96,7 @@ from __future__ import annotations
 
 import ast
 import argparse
+import concurrent.futures
 import contextlib
 import fcntl
 import hashlib
@@ -1237,7 +1238,7 @@ def process_runs(pid: int, name: str) -> bool:
 
 def control_socket(pid: int, named: str | None = None) -> str | None:
     """Find the side copy's socket and validate its app PID."""
-    return control_socket_for_pid(pid, named)
+    return control_socket_for_pid(pid, named, named_authoritative=True)
 
 
 def rpc(path: str, method: str, params: dict | None = None, timeout: float = STEP_SECONDS) -> dict:
@@ -1885,6 +1886,14 @@ def prepare_kit_home(kit, state: str | None, repo: Path, head: str, side: Side, 
     return env, prepared
 
 
+# The app's own arguments for a kit look's copy. A kit look launches the copy shown on a fresh defaults domain, so
+# cmux 2.0's first-launch walk opened full screen over the app and every click of the look landed on it (cmux#79121's
+# look, 2026-12-10: "Load video" never clicked, every step ok). --skip-onboarding is the app's switch that shows no
+# first-run walk (AppEnvironment.launchSteps); a look of the onboarding itself opens it from the palette
+# (Immersive Onboarding).
+KIT_APP_ARGS = ("--skip-onboarding",)
+
+
 def kit_launch_args(env: dict) -> list[str]:
     """Only the isolated runtime's explicit settings cross Launch Services, never arbitrary worker variables."""
     return [part for key in ("HOME", "CFFIXED_USER_HOME", "PATH", "CMUX_NEXT_CONFIG_FILE", "ACPMUX_HOME",
@@ -2194,7 +2203,8 @@ HEAD_KEY_SECONDS = 3
 
 def head_web_key(tree: Path) -> str | None:
     """The web source key CI published for TREE's HEAD commit (cmux-next-web-bundle-publish.yml writes
-    head/<sha>.json after it publishes a pushed commit's bundles), in one bounded fetch, when TREE is that commit
+    head/<sha>.json after it publishes a pushed commit's bundles; for a squash merge, its PR's merged layer
+    pr/<N>/latest.json too), in one bounded round of fetches, when TREE is that commit
     with no edit (clean_tree_identity) and no toolchain override; else None. web-bundle-key.py --source took 6 s
     and 11 s for two landed feat-cmux-next commits on a Mac (2026-12-07), against the 5 s a dev build has
     end to end (goal team-dev-build-is-swap)."""
@@ -2208,20 +2218,101 @@ def head_web_key(tree: Path) -> str | None:
         return None
     if not SHA.fullmatch(head):
         return None
-    value = fetch_json(f"{WEB_BASE}/head/{head}.json", timeout=HEAD_KEY_SECONDS)
-    key = str((value or {}).get("key"))
-    return key if (value or {}).get("head") == head and re.fullmatch(r"[0-9a-f]{64}", key) else None
+    return pointed_web_key(tree, head)
+
+
+def pointed_web_key(tree: Path, commit: str) -> str | None:
+    """The key CI published for COMMIT: head/COMMIT.json, or for a squash-merged "... (#N)" commit its PR's merged
+    layer pr/N/latest.json naming COMMIT as head; both read at once, each bounded. None when CI wrote neither."""
+    urls = [f"{WEB_BASE}/head/{commit}.json"]
+    # A squash-merged commit ("... (#N)") whose push predates head/<sha>.json (cmux#76849, 2026-12-09 20:34Z), or
+    # whose push publish failed, still has its PR's merged layer: the publish workflow writes pr/N/latest.json with
+    # head = merge = that commit. team-dev-build-swap 23:40Z 2026-12-09: commit 0a84d075c9db (#78374) had no head
+    # pointer, so its re-try hashed the tree (about 5 s) inside an apply of 7.2 s.
+    try:
+        subject = git(tree, "log", "-1", "--format=%s", commit, check=False).strip()
+    except (Usage, LookError, OSError, subprocess.SubprocessError):
+        subject = ""
+    squashed = re.search(r"\(#(\d+)\)$", subject)
+    if squashed:
+        urls.append(f"{WEB_BASE}/pr/{squashed.group(1)}/latest.json")
+    with concurrent.futures.ThreadPoolExecutor(len(urls)) as pool:
+        answers = list(pool.map(lambda url: fetch_json(url, timeout=HEAD_KEY_SECONDS), urls))
+    for value in answers:
+        key = str((value or {}).get("key"))
+        if (value or {}).get("head") == commit and re.fullmatch(r"[0-9a-f]{64}", key):
+            return key
+    return None
+
+
+# The web publish workflow, whose push paths name every file a web bundle builds from (web-bundle-key.py INPUTS and
+# what webviews sources import outside webviews/; tests/test_web_bundle_key_inputs.sh keeps the list complete).
+WEB_PUBLISH_WORKFLOW = ".github/workflows/cmux-next-web-bundle-publish.yml"
+# Files under webviews/ that the bundles hash but never ship: no Vite entry imports a test, a benchmark or their
+# fixtures, so the bundles built with or without an edit to one are the same files.
+UNSHIPPED_WEB = re.compile(r"^webviews/(?:test|tests|bench)/|^webviews/.+\.(?:test|spec|bench)\.[cm]?[jt]sx?$")
+
+
+def bundle_pathspecs(tree: Path, commit: str) -> list[str]:
+    """COMMIT's web publish push paths as git pathspecs (`webviews/**` is `:(glob)webviews/**`), read from git, so
+    a sparse TREE without the workflow file reads them too; empty when the workflow is not there or not parsed."""
+    text = git(tree, "show", f"{commit}:{WEB_PUBLISH_WORKFLOW}", check=False)
+    block = re.search(r"^  push:\n(?:    .*\n)*?    paths:\n((?:      .*\n|[ \t]*\n)+)", text or "", re.M)
+    if block is None:
+        return []
+    paths = []
+    for line in block.group(1).splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        listed = re.fullmatch(r'- "([^"!]+)"', line)
+        if listed is None:
+            return []  # a form this reader does not know (a negation, an unquoted entry): trust nothing
+        paths.append(f":(glob){listed.group(1)}")
+    return paths
+
+
+def unshipped_edit_key(tree: Path) -> str | None:
+    """The published key of the newest first-parent ancestor of TREE's HEAD that changed a bundle input, when TREE
+    differs from it in no bundle input but tests, benchmarks and their fixtures (UNSHIPPED_WEB), edits and
+    untracked files included: its bundles are byte for byte the ones TREE builds. Else None. CI writes head/<sha>.json
+    only for a push that changes a bundle input, so the Nightly's own commit has none; and an edit to a webviews
+    benchmark fixture changes the source key though no bundle changes. Both took the cold path: hash the tree
+    (about 5 s), find no manifest, start a dev server and wait for it to serve the agent pane (team-dev-build-swap
+    probe run 48491866490, 2026-12-10: apply 18.5 s of its 19.3 s for a fixture edit on the Nightly's commit)."""
+    if os.environ.get("CMUX_WEB_BUN_VERSION") or os.environ.get("CMUX_WEB_NODE_VERSION"):
+        return None
+    if not (tree / ".git").exists():
+        return None
+    try:
+        head = git(tree, "rev-parse", "--verify", "HEAD^{commit}")
+        if not SHA.fullmatch(head):
+            return None
+        specs = bundle_pathspecs(tree, head)
+        if not specs:
+            return None
+        base = git(tree, "log", "--first-parent", "-1", "--format=%H", head, "--", *specs)
+        if not SHA.fullmatch(base):
+            return None
+        changed = git(tree, "diff", "--name-only", "-z", base, "--", *specs).split("\0")
+        untracked = git(tree, "ls-files", "-z", "--others", "--exclude-standard", "--", *specs).split("\0")
+    except (Usage, LookError, OSError, subprocess.SubprocessError):
+        return None
+    if any(path and not UNSHIPPED_WEB.search(path) for path in changed + untracked):
+        return None
+    return pointed_web_key(tree, base)
 
 
 def tree_web_key(tree: Path) -> str | None:
     """TREE's web source key as it is on disk, edits and untracked files included (web-bundle-key.py hashes
     every file git sees under the bundle inputs), when CI published bundles for exactly that key; else None.
     A clean checkout of a commit CI published reads its key from head/<sha>.json instead (head_web_key): that
-    pointer is written only after the bundles are."""
+    pointer is written only after the bundles are. A tree that differs from its last published bundle-input commit
+    only in tests, benchmarks and fixtures reads that commit's (unshipped_edit_key)."""
     script = tree / "scripts/cmux-next/web-bundle-key.py"
     if not script.is_file():
         return None
-    published = head_web_key(tree)
+    published = head_web_key(tree) or unshipped_edit_key(tree)
     if published:
         return published
     key = tree_source_key(tree, script)
@@ -2568,10 +2659,18 @@ def daemon_logs(side) -> list[str]:
 def set_theme(sock: str, mode: str, side=None, pid: int | None = None) -> None:
     """The copy in light or dark: its own appearance where the build serves debug.appearance, and its terminal
     theme (cmux's chrome follows it while App Theme is Match Terminal Theme). Never the Mac's appearance."""
-    rpc(sock, "debug.appearance", {"mode": mode}, timeout=10)
+    appearance = rpc(sock, "debug.appearance", {"mode": mode}, timeout=10)
     # A new copy answers before its settings writer (its daemon) connects: retried while "unavailable" (#64610).
     answer = control_settings.settings_set(lambda method, params: rpc(sock, method, params, timeout=30),
                                            "appearance.theme", THEMES[mode])
+    if "error" in answer and control_settings.unavailable(answer["error"]) and isinstance(appearance, dict) \
+            and "error" not in appearance:
+        # A bench or DEBUG build took debug.appearance: the copy is in MODE already, and only its terminal theme
+        # stays as it was. Its settings writer never connected (cmux#78469's gesture look, 2026-12-10: every copy
+        # of scripts/measure/ui-proof-look.sh answered "settings are not available" with daemon_state=connected),
+        # which must not cost the look its shots.
+        log(f"theme {mode}: by debug.appearance only; {control_settings.failure('settings.set appearance.theme', answer)}")
+        return
     if "error" in answer:
         said = control_settings.failure("settings.set appearance.theme", answer)
         # A writer that never connected: the published NIGHTLY has no debug.daemon, so the daemon's account
@@ -3001,7 +3100,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             receipt["ffi_baseline"] = apply_ffi_baseline(rules, planned, side)
         # The kit's Recorder records the main display (Video), so a kit look shows the copy there; else the copy
         # is parked on a display no person looks at (side-instance.sh launch, "parked") and shot by its window.
-        launch_args = ["--shown", *kit_launch_args(step_env)] if kit is not None else []
+        launch_args = ["--shown", *kit_launch_args(step_env), "--", *KIT_APP_ARGS] if kit is not None else []
         launched = side.run("launch", *launch_args, timeout=launch_seconds())
         found = re.search(r"pid (\d+)", launched)
         if not found:
@@ -3034,20 +3133,32 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 built_app = build_swift_app(repo, planned, args.source, scratch)
         with phases("side"):
             pid, sock, repaint = copy_of(the_app)
+        before_ok = True
         with phases("before"):
-            if route_steps:
-                arrive("before", route_steps, sock, side, receipt["route"])
-            for index, mode in enumerate(("light", "dark")):
-                set_theme(sock, mode, side, pid)
-                # The first theme may be the one the copy has: only a later switch must show a change.
-                repaint.wait(f"the {mode} theme", REPAINT_THEME, changed=index > 0)
-                shoot(pid, out / "before" / f"{mode}.png")
-                repaint.saw(out / "before" / f"{mode}.png")
+            try:
+                if route_steps:
+                    arrive("before", route_steps, sock, side, receipt["route"])
+                for index, mode in enumerate(("light", "dark")):
+                    set_theme(sock, mode, side, pid)
+                    # The first theme may be the one the copy has: only a later switch must show a change.
+                    repaint.wait(f"the {mode} theme", REPAINT_THEME, changed=index > 0)
+                    shoot(pid, out / "before" / f"{mode}.png")
+                    repaint.saw(out / "before" / f"{mode}.png")
+            except LookError as error:
+                if built_app is None:
+                    raise
+                # The before shots are NIGHTLY's own copy, not the change: when it cannot be driven (cmux#78225's
+                # look, 2026-12-10: its settings writer never connected), the head's own app, with its own
+                # bundled CLI and daemon, is still the look. Its after shots go on; the record says before is missing.
+                before_ok = False
+                receipt["before_skipped"] = str(error)[:600]
+                receipt["errors"].append(f"before (NIGHTLY's copy, not the change): {str(error)[:400]}")
+                log(f"before: NIGHTLY's copy could not be driven; the look goes on with the head's app: {error}")
         def flow_ctx() -> dict:
             return {"out": out, "kit": kit, "pid": pid, "sock": sock, "app": side.app(), "env": step_env,
                     "prepared": prepared, "scratch": scratch, "no_video": args.no_video}
 
-        if flow is not None:
+        if flow is not None and before_ok:
             # The flow's steps on the NIGHTLY copy, before the change goes in: the motion the change moves from.
             with phases("flow-before"):
                 flow_pass("before", flow, steps, flow_info, flow_ctx())
@@ -3513,6 +3624,22 @@ def bundled_resource(path: str) -> bool:
 HELPER_SOURCE_ROOTS = ("Native/",)
 
 
+# The app packages every app build copies into the bundle (build-web-bundles.sh runs sync-app-runtime.sh --store:
+# first-party-apps/<name> with a BUNDLED or STORE marker, samples/apps/<name>; plain copies of committed packages).
+APP_PACKAGE_ROOTS = ("first-party-apps/", "samples/apps/")
+
+
+def app_package(path: str) -> bool:
+    """Whether PATH is a file of an app package the complete app bundles (APP_PACKAGE_ROOTS). cmux#79316 changed
+    first-party-apps/widget-projects (src, dist/main.js, preview/scenes.json) beside web: live_apply planned them
+    `Swift, resources or manifests` ("other app file") with no .swift path, so the look was refused a fleet app,
+    `--record` exited 3 and cmux/ui-proof stayed pending with no way to pass. Scripts and configuration
+    (RESOURCE_NOT_DATA) stay a build, as under Resources/."""
+    name = path.rsplit("/", 1)[-1]
+    return (path.startswith(APP_PACKAGE_ROOTS) and path.count("/") >= 2 and not name.startswith(".")
+            and not name.endswith(RESOURCE_NOT_DATA))
+
+
 def helper_source(path: str) -> bool:
     """Whether PATH is source a bundled helper is built from (Native/...), which the head's complete fleet app builds
     and bundles. cmux#78616 changed only Native/OptChat/optchat-chief/inspector/index.html (the page optchat-chief
@@ -3560,7 +3687,7 @@ def can_build_swift_app(planned: dict) -> bool:
     # crate, so Cargo.lock) planned that reason beside Swift and was refused a build, so it could get no look.
     return all(paths and all(True if reason in FLEET_APP_REASONS else copy(path) if reason == "strings"
                              else (swift(path) or bundled_resource(path) or helper_source(path) or manifest(path)
-                                   or web_bundle_output(path))
+                                   or web_bundle_output(path) or app_package(path))
                              for path in paths)
                for reason, paths in build.items())
 
