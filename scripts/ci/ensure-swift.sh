@@ -35,13 +35,10 @@ if [ "${#missing[@]}" -gt 0 ] && [ -n "$sudo" ] && ! sudo -n true 2>/dev/null; t
   missing=()
 fi
 if [ "${#missing[@]}" -gt 0 ]; then
-  bound=(bash "$(dirname "${BASH_SOURCE[0]}")/timeout.sh")
-  for try in 1 2 3; do
-    "${bound[@]}" 80 $sudo apt-get update -qq -o Acquire::Retries=3 && \
-      "${bound[@]}" 300 $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing[@]}" && break
-    [ "$try" = 3 ] && { echo "::error::ensure-swift: could not install ${missing[*]}" >&2; exit 1; }
-    sleep $((try * 5))
-  done
+  # apt-retry.sh bounds each apt call and moves off a stalled archive; its own apt-get update loop here never did
+  # (5 of 9 mobile-core-linux runs on feat-cmux-next failed "could not install libcurl4-openssl-dev", 2026-12-09).
+  bash "$(dirname "${BASH_SOURCE[0]}")/apt-retry.sh" -y -qq --no-install-recommends "${missing[@]}" \
+    || { echo "::error::ensure-swift: could not install ${missing[*]}" >&2; exit 1; }
 fi
 
 if [ -z "$bin" ]; then
