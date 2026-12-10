@@ -58,6 +58,76 @@ class PairE2EGuardTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "dimensions"):
                     PAIR.attachment_image_ready(root, f"original=100 payload={count} confirmed={count} sent={count} path={picked}")
 
+    def test_open_live_uses_the_linked_chats_layout_key_or_does_not_send(self):
+        new_tab = "tab_" + "a" * 32
+        old_tab = "tab_" + "b" * 32
+        public_pane = "pane_" + "c" * 32
+        layout_key = "local-layout-key"
+        connected = {"pane": layout_key, "connection": "connected"}
+        wrapped = {"pane": layout_key, "result": json.dumps({"connection": "connected"})}
+        cases = (
+            ("flat reply", new_tab, new_tab, connected, True),
+            ("wrapped reply", new_tab, new_tab, wrapped, True),
+            ("selected but not shown", new_tab, old_tab, connected, False),
+            ("wrong tab", old_tab, old_tab, connected, False),
+            ("wrong pane", new_tab, new_tab, dict(connected, pane="other-layout-key"), False),
+            ("RPC error", new_tab, new_tab, dict(wrapped, error="view unavailable"), False),
+            ("page error", new_tab, new_tab, dict(connected, error="page unavailable"), False),
+            ("no connection", new_tab, new_tab, {"pane": layout_key}, False),
+        )
+        for case, selected, shown, chat_reply, should_send in cases:
+            with self.subTest(case=case):
+                calls = []
+                workspaces = [{"id": "ws_existing", "panes": [{"tabs": []}]}]
+
+                def rpc(method, params=None, **kwargs):
+                    calls.append((method, params))
+                    if method == "snapshot.get":
+                        return {"topology": {"workspaces": workspaces}}
+                    if method == "action.run":
+                        action = params["action"]
+                        if action == "workspace.newAtBottom":
+                            workspaces.append({"id": "ws_new", "panes": [{"id": public_pane, "tabs": []}]})
+                        elif action == "goToWorkspace":
+                            self.assertEqual(params["args"], {"workspace": "ws_new"})
+                            self.assertTrue(params["focus"])
+                        elif action == "palette.newAgentChat":
+                            self.assertEqual(params["target"], "workspace:ws_new")
+                            self.assertTrue(params["focus"])
+                            self.assertEqual(params["args"], {"harness": "claude"})
+                            workspaces[0]["panes"][0]["tabs"].append({"id": old_tab, "kind": "conversation"})
+                            workspaces[1]["panes"][0]["tabs"].append({"id": new_tab, "kind": "conversation"})
+                        elif action == "tab.focus":
+                            self.assertEqual(params["target"], f"tab:{new_tab}")
+                        return {}
+                    if method == "debug.surfaces":
+                        return {"windows": [{"panes": [
+                            {"pane": "other-layout-key", "selected_tab": old_tab, "shown_tab": old_tab},
+                            {"pane": layout_key, "selected_tab": selected, "shown_tab": shown},
+                        ]}]}
+                    self.assertEqual(method, "debug.agent_pane")
+                    self.assertEqual(params["pane"], layout_key)
+                    if params["action"] == "chat_state":
+                        return chat_reply
+                    self.assertEqual(params["action"], "send_prompt")
+                    return {"pane": layout_key, "result": {}}
+
+                with patch.object(PAIR, "wait_for", side_effect=lambda fn, *args, **kwargs: fn()):
+                    notes = []
+                    self.assertFalse(PAIR.open_live_leg([], "sim", "app", {}, None, rpc, ".", 1, notes.append))
+                actions = [params["action"] for method, params in calls
+                           if method in {"action.run", "debug.agent_pane"}]
+                self.assertEqual(actions[:4], ["workspace.newAtBottom", "goToWorkspace",
+                                              "palette.newAgentChat", "tab.focus"])
+                sends = [params["text"] for method, params in calls
+                         if method == "debug.agent_pane" and params["action"] == "send_prompt"]
+                if should_send:
+                    self.assertEqual(sends, ["Reply with the single word ready."])
+                    self.assertIn("NOT at rest", notes[-1])
+                else:
+                    self.assertEqual(sends, [])
+                    self.assertIn("did not become ready", notes[-1])
+
     def test_connect_timeline_skips_attachment_and_normal_run_records_failure(self):
         calls = []
 

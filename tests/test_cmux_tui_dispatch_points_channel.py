@@ -13,7 +13,10 @@ import unittest
 
 import yaml
 
-from test_cmux_tui_tree_critical_path import evaluate
+import sys  # noqa: E402
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this file's siblings, under `python3 -I` too
+from test_cmux_tui_tree_critical_path import evaluate  # noqa: E402
 from test_ci_reused_sparse_checkout import Fixture, git, git_fixture_env
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

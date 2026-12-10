@@ -305,7 +305,8 @@ class Workflow(unittest.TestCase):
             "r2-census-ci-cache": ("41 6 * * 1", "r2-census"),
             "pr-media": ("41 6 * * 1", "pr-media"),
         }
-        self.assertEqual(set(workflow["jobs"]), set(routes))
+        # ci-infra-overlay (cmux#79189) lays ci-stable scripts/ci for the routes; it is no storage task of its own.
+        self.assertEqual(set(workflow["jobs"]) - {"ci-infra-overlay"}, set(routes))
         for name, (cron, task) in routes.items():
             with self.subTest(job=name):
                 job = workflow["jobs"][name]

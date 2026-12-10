@@ -7,11 +7,14 @@ machine channel on every land-tier head whatever it changed."""
 
 from __future__ import annotations
 
+import importlib.util
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/cmux_tui_tree_key.py"
@@ -44,6 +47,53 @@ class TreeKeyVerb(unittest.TestCase):
 
     def test_extra_arguments_still_refused(self):
         self.assertEqual(run("key", "HEAD", "HEAD").returncode, 2)
+
+
+class TreeKeyInputList(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("tree_key_under_test", SCRIPT)
+        self.module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.module)
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        inputs = root / self.module.INPUTS_PATH
+        inputs.parent.mkdir(parents=True)
+        inputs.write_text("tree checkout-only\n", encoding="utf-8")
+        for name, value in (("ROOT", root), ("INPUTS", inputs)):
+            patcher = mock.patch.object(self.module, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_revision_own_list(self):
+        with mock.patch.object(self.module.subprocess, "check_output", return_value="tree revision-only\n"):
+            self.assertEqual(self.module.inputs_text("old"), "tree revision-only\n")
+
+    def test_confirmed_legacy_absence_uses_checkout_list(self):
+        missing = subprocess.CalledProcessError(128, ["git", "show"])
+        with mock.patch.object(self.module.subprocess, "check_output", side_effect=[missing, ""]):
+            self.assertEqual(self.module.inputs_text("old"), "tree checkout-only\n")
+
+    def test_unreadable_tree_cannot_use_checkout_list(self):
+        for failure in (
+            subprocess.CalledProcessError(128, ["git", "ls-tree"]),
+            subprocess.TimeoutExpired(["git", "ls-tree"], 60),
+        ):
+            with self.subTest(failure=failure), mock.patch.object(
+                self.module.subprocess, "check_output",
+                side_effect=[subprocess.CalledProcessError(128, ["git", "show"]), failure],
+            ):
+                with self.assertRaisesRegex(RuntimeError, "cannot determine whether"):
+                    self.module.inputs_text("old")
+
+    def test_non_blob_input_list_is_rejected(self):
+        listing = f"040000 tree {'a' * 40}\t{self.module.INPUTS_PATH}"
+        with mock.patch.object(
+            self.module.subprocess, "check_output",
+            side_effect=[subprocess.CalledProcessError(128, ["git", "show"]), listing],
+        ):
+            with self.assertRaisesRegex(RuntimeError, "is not a blob"):
+                self.module.inputs_text("old")
 
 
 if __name__ == "__main__":

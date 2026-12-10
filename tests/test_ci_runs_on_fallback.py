@@ -288,6 +288,12 @@ SHARED_GROUP_ALLOWED = {
     # measures the same branch, so no head is evicted. gate-fallback is its no-gate.json record, not a compile route.
     ("screen-stream-eval.yml",
      "screen-stream-eval-${{ inputs.targets || 'rd,webrtc' }}-${{ inputs.worker || 'default' }}"),
+    # Branch-tip only, never cancelling (cancel-in-progress: false): every feat-cmux-next push compiles the tip in
+    # Release, one at a time, and a newer pending push takes the place of an older pending one because it compiles
+    # that commit's change too (the promote takes the newest commit with its own green status). A dispatch from
+    # another branch queues apart by ref.
+    ("nightly-golden-compile.yml",
+     "nightly-golden-compile${{ github.ref != 'refs/heads/feat-cmux-next' && format('-{0}', github.ref) || '' }}"),
 }
 
 
@@ -875,8 +881,14 @@ class RunsOnFallbackTests(unittest.TestCase):
         import datetime as dt
         import dev_landing_place
 
+        def run_text(step: dict) -> str:
+            # A step whose body moved to scripts/ci/cmux-next-steps runs that script: read it too.
+            run = str(step.get("run") or "")
+            moved = re.fullmatch(r"\s*bash -e (scripts/ci/cmux-next-steps/[A-Za-z0-9_.-]+\.sh)\s*", run)
+            return run + (ROOT / moved.group(1)).read_text(encoding="utf-8") if moved else run
+
         readers = [job_id for path in workflows() for job_id, job in (load(path).get("jobs") or {}).items()
-                   if any("FRESH_LABEL" in (step.get("env") or {}) and "dev_landing_place.py" in str(step.get("run"))
+                   if any("FRESH_LABEL" in (step.get("env") or {}) and "dev_landing_place.py" in run_text(step)
                           for step in job.get("steps") or [])]
         self.assertEqual(readers, ["dev-daily-place"], "the placements that hand a runs-on the reserved slot label")
         now = dt.datetime(2026, 11, 2, 10, 12, tzinfo=dt.timezone.utc)
@@ -922,8 +934,9 @@ class RunsOnFallbackTests(unittest.TestCase):
         expression = runs_on_text(fast)
         retry = expression.index("needs.macos-placement.outputs.retry_runner")
         deferred = expression.index("needs.macos-placement.outputs.deferred_runner")
-        # The legacy owned fallback, not the Blacksmith macOS off switch's side-lane read (note-350).
-        legacy = expression.index("vars.CI_PR_POOL_OWNED == '1' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER)")
+        # The legacy owned fallback, not the Blacksmith macOS off switch's side-lane read (note-350). cmux#75070 folded
+        # CI_SIDE_LANE_LABELS (set nowhere) out of it.
+        legacy = expression.index("vars.CI_PR_POOL_OWNED == '1' && vars.CI_SIDE_LANE_RUNNER")
         self.assertLess(retry, deferred)
         self.assertLess(deferred, legacy)
         self.assertIn(".github/workflows/cmux-next.yml", rescued_paths())

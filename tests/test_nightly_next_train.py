@@ -442,8 +442,59 @@ class Verdicts(unittest.TestCase):
     def test_verdict_binds_to_the_attempt_that_measured_the_artifact(self) -> None:
         jobs = [{"name": f"canary {self.BUILD}", "status": "completed", "conclusion": "success", "run_attempt": 1},
                 {"name": f"verdict pass {self.BUILD}", "status": "in_progress", "run_attempt": 2}]
-        doc = train.checked_verdict(self.api(jobs=jobs), REPO, self.BUILD, "pass", "555")
+        with unittest.mock.patch.object(train, "download_canary_report") as download:
+            doc = train.checked_verdict(self.api(jobs=jobs), REPO, self.BUILD, "pass", "555")
+        download.assert_not_called()
         self.assertEqual(doc["canaryAttempt"], 1)
+
+    def no_source_run(self, status=404, **kwargs):
+        api = self.api(**kwargs)
+
+        def call(path):
+            if path.endswith("/runs/39473493290"):
+                raise train.TrainError(f"HTTP {status}")
+            return api(path)
+
+        return call
+
+    def test_a_pass_can_use_the_verified_bundle_source_when_the_source_run_is_absent(self) -> None:
+        jobs = [{"name": f"canary {self.BUILD}", "status": "completed", "conclusion": "success", "run_attempt": 1},
+                {"name": f"verdict pass {self.BUILD}", "status": "in_progress", "run_attempt": 2}]
+        run_url = f"https://github.com/{REPO}/actions/runs/555"
+        report = {"build": self.BUILD, "canaryRun": run_url, "canaryAttempt": 1, "source_commit": self.COMMIT}
+
+        def download(cmd, **kwargs):
+            self.assertEqual(cmd[:-1], ["gh", "run", "download", "555", "--repo", REPO, "--name",
+                                       f"canary-latency-{self.BUILD}-1", "--dir"])
+            (Path(cmd[-1]) / "canary-latency.json").write_text(json.dumps(report))
+            return subprocess.CompletedProcess(cmd, 0)
+
+        with unittest.mock.patch.object(train.subprocess, "run", side_effect=download):
+            doc = train.checked_verdict(self.no_source_run(jobs=jobs), REPO, self.BUILD, "pass", "555", now=lambda: "T")
+        self.assertEqual(doc, {"schema": 1, "build": self.BUILD, "verdict": "pass", "commit": self.COMMIT,
+                               "canaryRun": run_url, "canaryAttempt": 1, "checkedAt": "T"})
+
+        wrong_values = {"build": "999", "canaryRun": run_url + "1", "canaryAttempt": 2, "source_commit": "a" * 7}
+        for field, wrong in wrong_values.items():
+            for update in ({field: wrong}, {field: None}):
+                with self.subTest(update=update), unittest.mock.patch.object(train, "download_canary_report",
+                                                                             return_value={**report, **update}):
+                    with self.assertRaisesRegex(train.TrainError, "source report does not match"):
+                        train.checked_verdict(self.no_source_run(jobs=jobs), REPO, self.BUILD, "pass", "555")
+
+    def test_a_missing_source_run_requires_an_authenticated_pass_and_attempt(self) -> None:
+        producer = {"name": f"canary {self.BUILD}", "status": "completed", "conclusion": "success", "run_attempt": 1}
+        passing = {"name": f"verdict pass {self.BUILD}", "status": "in_progress"}
+        with unittest.mock.patch.object(train, "download_canary_report") as download:
+            for kwargs, verdict, message in (
+                ({"jobs": [producer]}, "pass", "recorded no pass"),
+                ({"jobs": [{**producer, "run_attempt": None}, passing]}, "pass", "no producer attempt"),
+                ({"jobs": [producer, passing]}, "fail", "has no nightly-next run"),
+                ({"jobs": [producer, passing], "status": 403}, "pass", "HTTP 403"),
+            ):
+                with self.subTest(message=message), self.assertRaisesRegex(train.TrainError, message):
+                    train.checked_verdict(self.no_source_run(**kwargs), REPO, self.BUILD, verdict, "555")
+            download.assert_not_called()
 
     def test_a_pass_needs_the_canary_job_green(self) -> None:
         with self.assertRaises(train.TrainError):

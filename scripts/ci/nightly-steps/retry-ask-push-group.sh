@@ -44,11 +44,22 @@ ref_sha() {
 }
 attempt=0
 asked_tick=
+dead_head=
 while :; do
   if head=$(ref_sha nightly-next) && [ -n "$head" ]; then
-    if [ "$head" != "$SHA" ]; then
-      echo "nightly-next moved to $head: its push run takes the group's pending place, so no retry"
-      exit 0
+    if [ "$head" != "$SHA" ] && [ "$head" != "$dead_head" ]; then
+      # The hand-off is real only while the head's run can still build. A run whose admission already ended as a
+      # duplicate builds nothing (2026-12-10, 3422f101ec28: runs 48596190009 and 48597550271 ended as duplicates
+      # of this run's reservation, this step deferred to them, and NIGHTLY published nothing 16:12Z-17:38Z).
+      # nightly_next_head_handoff.py exits 3 only for that; any other answer keeps the hand-off.
+      handoff=0
+      dead=$(python3 "$(dirname "${BASH_SOURCE[0]}")/../nightly_next_head_handoff.py" "$GITHUB_REPOSITORY" "$head" 2>/dev/null) || handoff=$?
+      if [ "$handoff" != 3 ]; then
+        echo "nightly-next moved to $head: its push run takes the group's pending place, so no retry"
+        exit 0
+      fi
+      dead_head=$head
+      echo "nightly-next moved to $head, but its runs ended as duplicates (${dead#duplicate }): nothing takes the group's pending place, so retry"
     fi
     if [ -z "$asked_tick" ]; then
       asked_tick=1

@@ -76,6 +76,20 @@ class Relay(unittest.TestCase):
         self.assertEqual(self.read("scripts/ci/spm_artifact_preflight.py"), "pinned\n")
 
 
+    def test_a_tooling_dir_with_no_git_relays_against_the_workflow_commit(self) -> None:
+        # The host-mirror checkout serves .publish-tooling with no .git (keep-git: false). `git status` there read the
+        # workspace's repository and listed nothing, so every warm checkout warned "infra overlay lost ... in no file"
+        # (nightly runs 48514857455, 48537218588 and others, 12-10). The workflow commit is read from the workspace.
+        git(self.tool, "rev-parse", "HEAD")
+        sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.tool, text=True, capture_output=True,
+                             check=True).stdout.strip()
+        subprocess.run(["mv", str(self.tool / ".git"), str(self.ws / ".git")], check=True)
+        r = self.run_relay(CI_INFRA_SHA=SHA, GITHUB_SHA=sha, GLAEDA_GIT_MIRROR_DIR=str(self.tmp / "none"))
+        self.assertNotIn("::warning", r.stdout)
+        self.assertIn("infra overlay re-laid after the warm checkout: 2 file(s)", r.stdout)
+        self.assertEqual(self.read("scripts/ci/spm_artifact_preflight.py"), "fixed\n")
+        self.assertEqual(self.read("scripts/ci/same.sh"), "pinned\n")
+
 class Wiring(unittest.TestCase):
     def test_the_warm_checkout_calls_it_after_the_reset(self) -> None:
         text = (STEPS / "warm-checkout.sh").read_text()

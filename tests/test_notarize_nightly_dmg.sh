@@ -456,6 +456,29 @@ run_stapled() {
   APPLE_CERTIFICATE_PASSWORD=fixture-password \
   run_helper "$@"
 }
+# Apple has accepted round one, but its ticket is temporarily unreadable.
+# Preserve the exact submitted DMG and accepted id even if every staple fails.
+: > "$LOG"
+rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$IMMUTABLE" "$DMG.notarization.state" "$DMG.notarization.log" "$TMP_DIR/staple-count"
+if CMUX_TEST_STAPLE_FAILS=99 CMUX_TEST_STAPLE_COUNT="$TMP_DIR/staple-count" \
+  CMUX_STAPLE_ATTEMPTS=3 CMUX_STAPLE_RETRY_SECONDS=0 run_stapled >/dev/null 2>"$TMP_DIR/accepted-staple-failure.err"; then
+  echo "FAIL: an accepted first submission whose staple fails must stop" >&2
+  exit 1
+fi
+if [ ! -s "$DMG.notarization.state" ] || [ ! -s "$DMG.notarization.log" ] \
+  || ! grep -Fxq 'submission_id=fixture-id' "$DMG.notarization.state" \
+  || ! grep -Fxq 'status=Accepted' "$DMG.notarization.state" \
+  || ! grep -Fxq "dmg_sha256=$(shasum -a 256 "$DMG" | awk '{print $1}')" "$DMG.notarization.state" \
+  || [ "$(grep -c '^xcrun notarytool submit ' "$LOG")" -ne 1 ] \
+  || [ "$(grep -cFx "xcrun stapler staple $APP" "$LOG")" -ne 3 ] \
+  || [ -e "$IMMUTABLE" ]; then
+  echo "FAIL: retain accepted first-round evidence and publish nothing after ticket failure" >&2
+  cat "$LOG" >&2
+  exit 1
+fi
+rm -f "$TMP_DIR/staple-count" "$DMG.notarization.log"
+echo "PASS: accepted first-round submission survives exhausted staple retries"
+
 : > "$LOG"
 rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$IMMUTABLE" "$DMG.notarization.state"
 if ! run_stapled >/dev/null 2>"$TMP_DIR/stapled.err"; then

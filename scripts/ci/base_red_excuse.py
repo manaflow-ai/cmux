@@ -57,7 +57,8 @@ for three days on a cloud lane VM, holding 27.6 GB.
 """
 from __future__ import annotations
 import os as _jd_os, sys as _jd_sys  # noqa: E402
-_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+import sys  # noqa: E402
+sys.path.append(_jd_os.path.dirname(_jd_os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
     import job_deadline  # noqa: E402
 except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline
@@ -549,6 +550,7 @@ def sibling_jobs_route(route: str) -> str:
 
 def settle(route: str, found) -> None:
     """Keep FOUND, ROUTE's live answer, when it can no longer change (settled_answer serves it)."""
+    note_branch_tip(route, found)
     if SETTLED_FOREVER.fullmatch(route) is not None:
         settled_put(route, found)
     elif SETTLED_JOB.fullmatch(route) is not None:
@@ -556,6 +558,7 @@ def settle(route: str, found) -> None:
             settled_put(route, found)
     elif (match := SETTLED_RUN.fullmatch(route) or RUNS_LIST.fullmatch(route)) is not None:
         note_live_runs(match["repo"], found)
+        keep_base_window(route, found)
     elif (match := SETTLED_RUN_JOBS.fullmatch(route)) is not None:
         state = completed_state(run_now(match["repo"], int(match["run"])))
         jobs = [job for page in (found if isinstance(found, list) else [found]) if isinstance(page, dict)
@@ -590,6 +593,123 @@ def jobless_settled(found, state: tuple) -> bool:
     except ValueError:
         return False
     return time.time() - done >= JOBLESS_SETTLE_SECONDS
+
+# One base window per base tip, shared by every judge on the host (2026-12-10, forge-gh-calls-per-pr-90). Each judge is
+# its own process, and every judge of a red into BASE lists the same "runs of workflow W on BASE" window
+# (list_base_runs), so on one land host (2 h to 17:35Z) base_red_excuse.py spent 1,598 reads on 21 workflow windows,
+# 1,577 of them the same window read again by another judge of a PR on the same base. The window is an answer about
+# now, but at one base tip (the compare this judge read, `compare/BASE...SHA`'s base_commit) a window whose every run
+# is completed is settled: a completed run is immutable, and a new push is a new tip, so a new key. So such a window
+# is kept on the host under (repo, base, tip, workflow, page) and served to the next judge at that tip, for at most
+# BASE_WINDOW_KEEP_SECONDS (a schedule or dispatch run at an unmoved tip shows up once it passes). Never kept: a window
+# with any run queued, waiting or in progress (its finished jobs are verdicts that are still arriving), one read before
+# the judge knew its tip, or a stacked parent's runs (another route). A judge that serves a kept window takes its runs
+# as read live (note_live_runs), so their completed job lists come from the settled store as before. Every lookup is
+# counted on the host's gh-quota log (count_base_window): a hit as an uncharged `via: kept` line beside the calls it
+# replaced, and hits and misses in base-window.jsonl. BASE_RED_EXCUSE_BASE_WINDOW=off reads every window live.
+# Detector: cmux/tests/test_base_red_excuse_base_window.py (cmux-infra).
+BASE_WINDOW_ENV = "BASE_RED_EXCUSE_BASE_WINDOW"
+BASE_WINDOW_KEEP_SECONDS = 600
+BASE_WINDOW_ROUTE = re.compile(rf"{_SETTLED_REPO}/actions/workflows/(?P<workflow>[^/?]+)/runs\?branch=(?P<base>[^&]+)"
+                         r"&per_page=(?P<per_page>\d+)")
+BRANCH_COMPARE = re.compile(rf"{_SETTLED_REPO}/compare/(?P<base>[^.]+)\.\.\.(?P<sha>[0-9a-f]{{40}})(?:\?.*)?")
+SHA40 = re.compile(r"[0-9a-f]{40}")
+
+
+def branch_tips() -> dict[tuple[str, str], str]:
+    """Each base's tip this judgement read (repo, base) -> sha, from its live `compare/BASE...SHA` (note_branch_tip).
+    Kept in the judgement's memo (JUDGEMENT_READS); outside a judgement, none, so no window is shared."""
+    memo = JUDGEMENT_READS.get()
+    return {} if memo is None else memo.setdefault(("branch tips",), {})
+
+
+def note_branch_tip(route: str, found) -> None:
+    """Remember BASE's tip from a live compare of a branch with a commit (ROUTE, its answer FOUND)."""
+    match = BRANCH_COMPARE.fullmatch(route)
+    if match is None or SHA40.fullmatch(match["base"]) or not isinstance(found, dict):
+        return
+    tip = ((found.get("base_commit") or {}) if isinstance(found.get("base_commit"), dict) else {}).get("sha")
+    if isinstance(tip, str) and SHA40.fullmatch(tip):
+        branch_tips()[(match["repo"], urllib.parse.unquote(match["base"]))] = tip
+
+
+def base_window_state(route: str) -> tuple | None:
+    """The key a base window ROUTE is kept under at this judgement's tip, or None when it is not one, the tip is not
+    known yet, or the store is off."""
+    if os.environ.get(BASE_WINDOW_ENV) == "off":
+        return None
+    match = BASE_WINDOW_ROUTE.fullmatch(route)
+    if match is None:
+        return None
+    tip = branch_tips().get((match["repo"], urllib.parse.unquote(match["base"])))
+    return None if tip is None else ("base window", tip)
+
+
+def window_settled(found) -> bool:
+    """Whether FOUND (a workflow's runs list) names its runs and every one is completed."""
+    runs = found.get("workflow_runs") if isinstance(found, dict) else None
+    return isinstance(runs, list) and all(isinstance(run, dict) and run.get("status") == "completed"
+                                          for run in runs)
+
+
+def base_window_answer(route: str):
+    """ROUTE's kept base window at this judgement's tip (base_window_state) when kept at most
+    BASE_WINDOW_KEEP_SECONDS ago, else NOT_KEPT. Counted either way."""
+    state = base_window_state(route)
+    if state is None:
+        return NOT_KEPT
+    kept = settled_get(route, state)
+    fresh = (isinstance(kept, dict) and isinstance(kept.get("at"), (int, float))
+             and 0 <= time.time() - kept["at"] <= BASE_WINDOW_KEEP_SECONDS and window_settled(kept.get("found")))
+    count_base_window(route, state[1], fresh)
+    if not fresh:
+        return NOT_KEPT
+    found = copy.deepcopy(kept["found"])
+    note_live_runs(BASE_WINDOW_ROUTE.fullmatch(route)["repo"], found)
+    return found
+
+
+def keep_base_window(route: str, found) -> None:
+    """Keep FOUND, ROUTE's live base window, at this judgement's tip when every run in it is completed."""
+    state = base_window_state(route)
+    if state is not None and window_settled(found):
+        settled_put(route, {"at": time.time(), "found": found}, state)
+
+
+BASE_WINDOW_COUNTS: Counter = Counter()  # this process's hits and misses, for a test or a caller's summary
+
+
+def count_base_window(route: str, tip: str, hit: bool) -> None:
+    """Count one lookup of the kept base windows: in BASE_WINDOW_COUNTS, in GH_QUOTA_STATE's base-window.jsonl (hits
+    and misses), and for a hit as an uncharged `via: kept` line in its calls.jsonl, the log every GitHub tally reads,
+    so the read a hit replaced is counted beside the reads that went out (caller and parent as the shim names them)."""
+    BASE_WINDOW_COUNTS["hit" if hit else "miss"] += 1
+    try:
+        state = Path(os.environ.get("GH_QUOTA_STATE") or home_dir() / ".local" / "state" / "gh-quota")
+    except NoHome:
+        return
+    if not state.is_dir():
+        return
+    at = round(time.time(), 3)
+    caller = os.environ.get("GH_QUOTA_CALLER") or "unnamed"
+    path = route.split("?", 1)[0]
+    rows = [("base-window.jsonl", {"at": at, "kind": "base-window", "hit": hit, "route": route, "tip": tip,
+                                   "caller": caller})]
+    if hit:
+        rows.append(("calls.jsonl", {"at": at, "caller": caller, "parent": " ".join(sys.argv)[:400],
+                                     "call": f"api {path}", "method": "GET", "ok": True, "ms": 0, "charged": False,
+                                     "via": "kept", "kept": "base-window", "bucket": "none"}))
+    for name, row in rows:
+        try:
+            # One short line, appended in one write: whole even beside the shim's own appends.
+            fd = os.open(state / name, os.O_WRONLY | os.O_APPEND)
+            try:
+                os.write(fd, (json.dumps(row) + "\n").encode())
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
+
 
 # Conditional CI reads. Every judgement is a new process, and every landing check of a head judges its reds again: on
 # 2026-11-17 (2 h to 12:58Z on a lead Mac) this script spent 673 REST under land-judge, 402 of them a run's jobs and
@@ -772,10 +892,14 @@ class GitHub(_evidence.GitHub):
                 raise
         return test_reds.plain(self.run(["api", route]).replace("\ufeff", ""))
 
+    shares_base_window = True  # its json serves and keeps the host's base windows (base_window_answer)
+
     def json(self, route: str, *, paginate: bool = False, per_page: int = 100):
-        """ROUTE's answer: kept on this host when it is settled (settled_answer), else read live and kept when it
-        can no longer change (settle)."""
+        """ROUTE's answer: kept on this host when it is settled (settled_answer, base_window_answer), else read live
+        and kept when it can no longer change (settle)."""
         kept = settled_answer(route)
+        if kept is NOT_KEPT and not paginate:
+            kept = base_window_answer(route)
         if kept is not NOT_KEPT:
             return kept
         found = self.live_json(route, paginate=paginate, per_page=per_page)
@@ -5144,13 +5268,61 @@ def pool_controller() -> str:
     return (base if base.startswith(("http://", "https://")) else POOL_CONTROLLER_DEFAULT).rstrip("/")
 
 
+# Base commits' combined statuses from the controller (goal forge-land-no-github-read, RFD 0006: GitHub is write-only
+# for agents; Leo: "stop relying on github"). A base commit is settled, so the controller's rollup of it answers when it
+# says its statuses are complete; any doubt (no controller named, unreachable, incomplete, another sha, a count that
+# does not add up) reads GitHub as before, counted. lost_deliveries is not tested: it counts losses since the controller
+# started, not this commit's (tools/land_judge/engine.py says the same). A head's statuses are still read live
+# (head_status, derived_status_parts): the controller's lagged both ways there (cmux#46235, cmux#66039).
+STATUS_CONTROLLER_ENV = "BASE_RED_EXCUSE_STATUS_CONTROLLER"
+STATUS_CONTROLLER_S = 3.0
+STATUS_READS = {"controller": 0, "github": 0}
+
+
+def controller_status(repo: str, sha: str) -> dict | None:
+    """SHA's combined status (REST's shape) from the controller STATUS_CONTROLLER_ENV names, when its rollup says the
+    statuses are complete; None otherwise (none named, unreachable, incomplete or not SHA's)."""
+    base = (os.environ.get(STATUS_CONTROLLER_ENV) or "").strip().rstrip("/")
+    if not base.startswith(("http://", "https://")) or not re.fullmatch(r"[0-9a-f]{40}", sha or ""):
+        return None
+    url = f"{base}/v1/github/commits/{sha}/rollup?repo={urllib.parse.quote(repo, safe='')}"
+    try:
+        request = urllib.request.Request(url, headers={"User-Agent": "base-red-excuse", "Accept": "application/json"})
+        code, body, _ = deadline_http.request(request, STATUS_CONTROLLER_S, follow_redirects=False)
+        if code != 200:
+            return None
+        doc = json.loads(body)
+    except (OSError, ValueError, deadline_http.RequestTimeout):
+        return None
+    if not isinstance(doc, dict) or doc.get("status_complete") is not True:
+        return None
+    if doc.get("sha") != sha or str(doc.get("repo") or "").lower() != repo.lower():
+        return None
+    status = doc.get("status")
+    if not isinstance(status, dict) or status.get("sha") not in (None, sha):
+        return None
+    statuses = status.get("statuses")
+    if not isinstance(statuses, list) or status.get("total_count", len(statuses)) != len(statuses):
+        return None
+    return status
+
+
+def base_commit_status(repo: str, commit: str, github) -> dict:
+    """A base COMMIT's combined status: the controller's (controller_status) when it has it whole, else GitHub's."""
+    if (status := controller_status(repo, commit)) is not None:
+        STATUS_READS["controller"] += 1
+        return status
+    STATUS_READS["github"] += 1
+    return github.json(f"repos/{repo}/commits/{commit}/status?per_page=100")
+
+
 def pool_base_seen(repo: str, base: str, name: str, github, evidence: "Evidence | None" = None) -> str:
     """The base's newest commit status NAME (or why it is unread), for a pool red's refusal."""
     seen = ""
     if base:
         try:
             for commit in (evidence or Evidence(repo, base, github)).status_commits():
-                statuses = github.json(f"repos/{repo}/commits/{commit}/status?per_page=100").get("statuses") or []
+                statuses = (base_commit_status(repo, commit, github).get("statuses") or [])
                 if (found := next((s for s in statuses if s.get("context") == name), None)) is not None:
                     seen = (f"; base {commit[:12]} has it {found.get('state')}: "
                             f"{found.get('description') or 'no description'}")
@@ -5712,7 +5884,7 @@ def base_status(repo: str, base: str, name: str, state: str, description: str, g
     evidence = evidence or Evidence(repo, base, github)
     commits = evidence.status_commits()
     for commit in commits:
-        statuses = github.json(f"repos/{repo}/commits/{commit}/status?per_page=100").get("statuses") or []
+        statuses = (base_commit_status(repo, commit, github).get("statuses") or [])
         found = next((found for found in statuses if found.get("context") == name), None)
         if found is None:
             continue
@@ -10282,8 +10454,9 @@ class Evidence:
     run or commit of the branch, and its head is the merge-base and the tip every comparison reads. The parent is BASE's stacked_parent, asked on the first read any path makes (CACHE
     keeps it per judge), so a judge with nothing to compare reads none; each workflow's list is read once per judge."""
 
-    def __init__(self, repo: str, base: str, github, cache: dict | None = None):
+    def __init__(self, repo: str, base: str, github, cache: dict | None = None, head: str | None = None):
         self.repo, self.base, self.github = repo, base, github
+        self.head = head  # the judged head: its compare names the base tip a shared base window is kept at
         self.cache = {} if cache is None else cache
         self.listed: dict[int | str, list[dict]] = {}  # by workflow id, or file name (a BASE_WORKFLOW_FOR caller)
         self.reads: dict[tuple[str, str], dict] = {}  # compares and commits, read once per judge
@@ -10315,6 +10488,11 @@ class Evidence:
         """WORKFLOW's runs, newest first: the base's window (list_base_runs), or the parent's at its head."""
         if workflow not in self.listed:
             if self.parent is None:
+                if (self.head and os.environ.get(BASE_WINDOW_ENV) != "off"
+                        and getattr(self.github, "shares_base_window", False)):
+                    # The judge's one compare (read by before_merge_base anyway) first: its base tip keys the
+                    # host's kept window, so this list is read at most once per tip on the host.
+                    self.diff(self.head)
                 list_base_runs(self.verdict_repo, self.base, workflow, self.github, self.listed)
             else:
                 listed = self.github.json(f"repos/{self.repo}/actions/workflows/{workflow}/runs?"
@@ -10393,10 +10571,10 @@ class Evidence:
         return f"PR #{self.parent.number}'s head {self.parent.head[:12]}"
 
 
-def evidence_source(repo: str, base: str, github, cache: dict) -> Evidence:
+def evidence_source(repo: str, base: str, github, cache: dict, head: str | None = None) -> Evidence:
     """The one Evidence for a judge of a red into BASE: its stacked parent's (stacked_parent) when BASE heads one,
     else BASE's own, told on its first read (Evidence.parent)."""
-    return Evidence(repo, base, github, cache)
+    return Evidence(repo, base, github, cache, head)
 
 
 def stacked_parent_verdicts(name: str, base: str, parent: StackedParent, verdicts, cut=lambda: None):
@@ -10702,7 +10880,7 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
     load_rollups(repo, base, github)
     # Where every base verdict below is read, chosen once, before any path (Evidence: the base's own, or a stacked
     # parent's head), and passed to each, so no path reads runs on its own (cmux#41235's review, F1 and F2).
-    evidence = evidence_source(repo, base, github, run_reads)
+    evidence = evidence_source(repo, base, github, run_reads, sha)
     checks = list(checks)
     if repo in WS_CHECK_REPOS and WS_CHECK in checks:
         # Its one gate is the ws-check Actions job, whose verdict is already relative to the merge base.

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 
 # Parse this whole file before anything runs. bash reads a script one command
 # at a time, and macOS /bin/bash 3.2 exits 0 on a parse error once the EXIT
@@ -587,6 +588,17 @@ if [ "$DMG_STATUS" != "Accepted" ]; then
   echo "DMG notarization failed for $DMG_RELEASE with status: $DMG_STATUS (submission $DMG_SUBMIT_ID); details: $NOTARY_OUTPUT_FILE" >&2
   exit 1
 fi
+# Preserve the accepted first-round submission before any local ticket or
+# Gatekeeper checks. A transient ticket distribution failure must not discard
+# the already accepted, still unmodified first DMG. This is the same checkpoint
+# used for second-round failures; move it ahead of the first staple.
+WROTE_ACCEPTED_STATE=false
+if [ "$STAPLE_APP_IN_DMG" = true ] && [ -z "$CONTINUE_STATE" ] && [ -z "$STAPLED_DMG_HANDOFF_FILE" ]; then
+  write_notary_state
+  save_notary_output
+  WROTE_ACCEPTED_STATE=true
+fi
+
 # The Screen Sharing helper ("<app> Helper.app", executable cmux-screen-sharing) has no stapled
 # ticket of its own: it is notarized only through the DMG ticket, so every slice must be in it.
 for unstapled_helper in "$APP_PATH/Contents/Library/"*" Helper.app"; do
@@ -613,7 +625,6 @@ if [ -f "$APP_PATH/Contents/CodeResources" ]; then chmod 0644 "$APP_PATH/Content
 # The DMG that ships carries the stapled app. In one-round mode FINAL_DMG stays
 # at DMG_RELEASE, so the app and DMG staples below use the same final-DMG ticket.
 FINAL_DMG="$DMG_RELEASE"
-WROTE_ACCEPTED_STATE=false
 if [ "$STAPLE_APP_IN_DMG" = true ] && [ "$STAPLED_APP_FALLBACK" = true ]; then
   # Stage-2 fallback (above): the first DMG ships.
   FINAL_DMG="$FIRST_DMG"
@@ -634,15 +645,6 @@ elif [ "$STAPLE_APP_IN_DMG" = true ] && [ -n "$CONTINUE_STATE" ] && [ "${CMUX_ST
   fi
   exit 0
 elif [ "$STAPLE_APP_IN_DMG" = true ]; then
-  if [ -z "$CONTINUE_STATE" ] && [ -z "$STAPLED_DMG_HANDOFF_FILE" ]; then
-    # Record the accepted first submission: when the second one fails, a
-    # later run continues this one (the first DMG stays at $DMG_RELEASE) and
-    # builds and submits the stapled-app DMG again.
-    write_notary_state
-    # The recovery artifact needs the log beside the state, whatever fails next.
-    save_notary_output
-    WROTE_ACCEPTED_STATE=true
-  fi
   # Keep the second submission's evidence with the first one's (the legacy
   # resolve step reads Apple's verdict from this log).
   restaple_handoff() {
@@ -791,7 +793,7 @@ if [ "$STAPLE_APP_IN_DMG" = false ]; then
   # same check as verify-dmg-artifact.sh --app-ticket-online.
   assessment="$("$SPCTL_TOOL" -a -vv --type execute "$MOUNTED_APP" 2>&1)" || { printf '%s\n' "$assessment" >&2; exit 1; }
   printf '%s\n' "$assessment"
-  if ! grep -Fq 'source=Notarized Developer ID' <<<"$assessment"; then
+  if ! grep -Fq 'source=Notarized Developer ID' < <(printf '%s\n' "$assessment"); then
     echo "Gatekeeper accepted $MOUNTED_APP, but not as notarized (an app without its own ticket must be)" >&2
     exit 1
   fi
