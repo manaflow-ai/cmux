@@ -434,7 +434,7 @@ EXPECTED_GUARD_WORKFLOW_DIGEST = "7b9c67a121e79df4453f198adbf6db390b584171960536
 # The guard workflow remains pinned to its reviewed immutable bytes. The CLA
 # policy itself is validated structurally, then authorized by an exact-head
 # trusted review.
-EXPECTED_GUARD_SCRIPT_DIGEST = "67045d2ef8970886c7ae5ea29c1cb118fff57bd3d476bf4c15615d8ea8cb5b6f"
+EXPECTED_GUARD_SCRIPT_DIGEST = "fd909445bf50d25bb545690a5fc793646e04a228e6598f3806b2a9569295c11d"
 # Migration marker for the base v2 guard validator. That validator requires
 # the literal EXPECTED_WORKFLOW_DIGEST while it checks this candidate. The v3
 # validator does not use this inert marker for policy authorization.
