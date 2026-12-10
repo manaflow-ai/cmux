@@ -1070,7 +1070,7 @@ pub enum Command {
     #[command(hide = true)]
     Deleted,
     #[command(hide = true)]
-    RestartAgent { session: String },
+    RestartAgent { session: String, cwd: Option<std::path::PathBuf> },
     #[command(hide = true)]
     RouteDeath {
         session: Option<String>,
@@ -1533,7 +1533,7 @@ pub fn flatten(c: Command) -> Command {
             }
             SessionCmd::Undelete { session } => Command::Undelete { session },
             SessionCmd::Deleted => Command::Deleted,
-            SessionCmd::Restart { session } => Command::RestartAgent { session },
+            SessionCmd::Restart { session, cwd } => Command::RestartAgent { session, cwd },
             SessionCmd::Route { session, facts, show_facts } => {
                 Command::RouteDeath { session, facts, show_facts }
             }
