@@ -19,7 +19,8 @@
 #                  [record_args]) and ui-proof-recording.py puts each case's held, landing and resting frames into
 #                  before/ and after/ as captures of the record. The bench build of the nightly's commit is shot
 #                  beside NIGHTLY itself first: the record's "drag bench hooks inert" step fails if they differ.
-#   record_args=A  extra arguments for the script (letters, digits, `_,.=-` and spaces), e.g. "--cases b,d,e"
+#   record_args=A  extra arguments for the script, joined by `+` (a ci-step arg has no spaces), e.g.
+#                  record_args=--cases=b,d,e+--agent
 # The swapped Swift is the change's own commits (merge base..head) applied onto the nightly's commit, as the look's
 # daemon_from is, so after/ differs from before/ by the change alone. A plan the swap cannot carry (helpers, the FFI,
 # Info.plist...) exits 3 with the plan's reasons. Prints UPL-PLAN, UPL-BUILD and UPL-RECORD; report.tgz holds look/
@@ -49,7 +50,7 @@ if [[ -n "$rec_script" ]]; then
   [[ "$rec_script" =~ ^scripts/[A-Za-z0-9_./-]+\.py$ && "$rec_script" != *..* ]] \
     || { echo "record= takes a .py path under scripts/ at the head" >&2; exit 2; }
 fi
-[[ "$rec_args" =~ ^[A-Za-z0-9_,.=\ -]*$ ]] || { echo "record_args= takes letters, digits, _,.=- and spaces" >&2; exit 2; }
+[[ "$rec_args" =~ ^[A-Za-z0-9_,.=:+-]*$ ]] || { echo "record_args= takes letters, digits and _,.=:- words joined by +" >&2; exit 2; }
 tool="$root/scripts/cmux-next/swap-binary.sh" side="$root/scripts/cmux-next/side-instance.sh"
 hv="$root/scripts/cmux-next/hot-verify.py"
 work="$(mktemp -d "${TMPDIR:-/tmp}/ui-proof-look.XXXXXX")"
@@ -261,8 +262,8 @@ if [[ -n "$rec_script" && "$code" == 0 && -f "$record" ]]; then
   else
     echo "UPL bench hooks inert: not checked (the plan has layers the second copy would take)"
   fi
-  # shellcheck disable=SC2206 # record_args is checked above: words, no globs
-  extra=($rec_args)
+  extra=()
+  [[ -z "$rec_args" ]] || IFS=+ read -r -a extra < <(printf '%s\n' "$rec_args")
   for pass in before:upl-base after:upl-head; do
     stage="${pass%%:*}" name="${pass#*:}"
     mkdir -p "$out/rec/$stage"
