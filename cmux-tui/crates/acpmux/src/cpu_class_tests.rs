@@ -71,6 +71,18 @@ fn the_first_valid_source_names_the_class_else_the_default() {
     assert_eq!(launcher(None, bg), CpuClass::Background);
 }
 
+#[test]
+fn the_dynamic_default_has_a_flag_that_turns_it_back_to_normal() {
+    for flag in [Some("0"), Some("off"), Some(" false "), Some("OFF")] {
+        assert_eq!(flagged_default(DEFAULT, flag), CpuClass::Normal, "{flag:?}");
+    }
+    for flag in [None, Some("1"), Some("on"), Some("true"), Some(" ")] {
+        assert_eq!(flagged_default(DEFAULT, flag), DEFAULT, "{flag:?}");
+    }
+    assert_eq!(flagged_default(CpuClass::Normal, Some("off")), CpuClass::Normal);
+    assert_eq!(flagged_default(CpuClass::Background, Some("off")), CpuClass::Background);
+}
+
 /// The 2026-11-04 stall: `sr2 claude` waits on its `claude`, which does the work. A launcher
 /// that only waits must not read as a harness that does nothing.
 #[cfg(target_os = "macos")]
