@@ -102,6 +102,14 @@ final class FakeSimulatorHID: SimulatorHIDSending {
         var click = PhoneEdgeSnap()
         #expect(click.apply(.began, CGPoint(x: 0.4, y: 0.975)) == CGPoint(x: 0.4, y: 1))
         #expect(click.apply(.ended, CGPoint(x: 0.4, y: 0.975)) == CGPoint(x: 0.4, y: 1))
+        // The home indicator's strip is the band: 32 of 874 pt up still starts on the edge; a tab bar's
+        // buttons (50 pt up and higher) stay where they are tapped.
+        var mouse = PhoneEdgeSnap()
+        #expect(mouse.apply(.began, CGPoint(x: 0.4, y: 1 - 32.0 / 874)) == CGPoint(x: 0.4, y: 1))
+        _ = mouse.apply(.ended, CGPoint(x: 0.4, y: 0.5))
+        let tabBar = CGPoint(x: 0.4, y: 1 - 50.0 / 874)
+        #expect(mouse.apply(.began, tabBar) == tabBar)
+        _ = mouse.apply(.ended, tabBar)
         // Higher up, and the next finger after an edge one, a touch stays where it lands.
         #expect(click.apply(.began, CGPoint(x: 0.4, y: 0.5)) == CGPoint(x: 0.4, y: 0.5))
         #expect(click.apply(.ended, CGPoint(x: 0.4, y: 0.6)) == CGPoint(x: 0.4, y: 0.6))

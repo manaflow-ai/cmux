@@ -52,8 +52,10 @@ public struct PhoneScreenMapping: Sendable, Hashable {
 /// flick up from it, and a drag up from it is the swipe. Only for live simulators: a still frame's tap
 /// becomes a swipe past its slop if its start moved alone.
 public struct PhoneEdgeSnap: Sendable {
-    /// How far up from the edge the bottom band reaches, as a fraction of the screen's height.
-    public static let band = 0.03
+    /// How far up from the edge the bottom band reaches, as a fraction of the screen's height: the home
+    /// indicator's strip (34 of 874 pt on an iPhone 17 Pro), which holds no app controls. 3% (16 window points
+    /// at the default size) was too thin to hit with a mouse (2026-12-10 capture).
+    public static let band = 0.039
     private var lift = 0.0
 
     public init() {}
