@@ -1,5 +1,6 @@
 public import AppKit
 public import CmuxNextActions
+import Observation
 
 /// The key chords of extensions' commands (`shortcuts` in `apps-list`, `apps/shortcuts.rs`), as
 /// actions in the app's registry: each command with a chord is the action `app:<app id>#<op>`
@@ -25,6 +26,7 @@ public final class AppCommandShortcuts {
     private let registry: ActionRegistry
     private let run: @MainActor (_ app: String, _ op: String) -> Void
     private var registered: [ActionID: Entry] = [:]
+    private var observation: Task<Void, Never>?
 
     /// - Parameters:
     ///   - registry: The app's action registry.
@@ -32,6 +34,17 @@ public final class AppCommandShortcuts {
     public init(registry: ActionRegistry, run: @escaping @MainActor (_ app: String, _ op: String) -> Void) {
         self.registry = registry
         self.run = run
+    }
+
+    /// Keeps the extension actions equal to a live app-catalog projection.
+    public func follow(_ entries: @escaping @MainActor () -> [Entry]) {
+        observation?.cancel()
+        // task-owner: this shortcut projection owns its observation until replaced or deinitialized.
+        observation = Task { [weak self, entries] in
+            for await next in ObservationStream(entries) {
+                self?.apply(next)
+            }
+        }
     }
 
     /// The action id of an extension's command.
@@ -73,4 +86,6 @@ public final class AppCommandShortcuts {
         }
         registered = next
     }
+
+    nonisolated deinit { observation?.cancel() }
 }
