@@ -100,6 +100,9 @@ public struct ChiefConversationScreen: View {
     public var body: some View { screenBody.tracksFeatureUsage(.chat) }
 
     @ViewBuilder private var screenBody: some View {
+        #if DEBUG
+        let _ = ChiefBarTrace.mark("screen body root=\(root != nil)")
+        #endif
         ChiefConversationController(session: session, compose: compose, focusesComposer: focusesComposer, options: options, link: link,
                                     root: root, back: { if let root { root.openTeams() } else { dismiss() } }, openInfo: { showsInfo = true })
             // The conversation draws one store; a new backend (Try Again, a new link) makes a
@@ -781,6 +784,11 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
 
     public override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        #if DEBUG
+        if let navigation = navigationController, navigation.transitionCoordinator != nil {
+            ChiefBarTrace.watch(navigation, "willAppear root=\(root != nil)")
+        }
+        #endif
         isCovered = false
         restoreCarriedComposer()
         session.unsentTextSink = self
@@ -1067,6 +1075,9 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
 
     public override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        #if DEBUG
+        if let navigation = navigationController { ChiefBarTrace.watch(navigation, "willDisappear root=\(root != nil)") }
+        #endif
         isCovered = true
         if session.unsentTextSink === self { session.unsentTextSink = nil }
         // Unsent text goes with the session to the next screen (it reads it
