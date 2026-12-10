@@ -3981,6 +3981,9 @@ def _runs_on_is_linux(runs_on: str) -> bool:
 def test_macos_admission_gate_needs_every_fast_linux_only_job() -> None:
     jobs = _ci_jobs()
     entry = {"changes", "static-preflight"}
+    # ci-infra-overlay (#78543) only fetches the cmux-infra copy the entry jobs
+    # read; a job that starts right after it starts as early as they do.
+    overlay = {"ci-infra-overlay"}
     # The gate is derived, not hand-picked: every job that starts right after
     # the entry jobs and runs only on Linux. A job with any Mac runner is
     # already billed and slow, so waiting on it would save nothing. A job
@@ -3989,13 +3992,13 @@ def test_macos_admission_gate_needs_every_fast_linux_only_job() -> None:
     expected = entry | {
         key
         for key in jobs
-        if key not in entry | {"macos-admission-gate"}
-        and set(_job_needs(jobs, key)) <= entry
+        if key not in entry | overlay | {"macos-admission-gate"}
+        and set(_job_needs(jobs, key)) <= entry | overlay
         and _job_runs_only_on_linux(jobs[key])
         and jobs[key].get("continue-on-error") is not True
     }
     assert set(_job_needs(jobs, "macos-admission-gate")) == expected
-    assert {"guards", "web"} <= expected
+    assert {"guards", "web", "fast-guards"} <= expected
     assert not {"remote-daemon", "linux-preflight"} & expected
 
     def depends_on_macos(key: str) -> bool:
