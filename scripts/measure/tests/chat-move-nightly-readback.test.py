@@ -383,6 +383,21 @@ class Bridge(unittest.TestCase):
         self.assertEqual(cmv.moved_body({"status": "moved", "place": "cloud"}, 0, "local", "cloud")["from"], "local")
         self.assertEqual(cmv.moved_body({"error": {"message": "why"}}, 1, "local", "cloud")["why"], "why")
 
+    def test_codex_team_route_refusal_is_rig(self):
+        body = {"error": {"code": "team-unreachable", "message": "no team model route reaches this machine"}}
+        self.assertIn("team model route", cmv.rig_move_reason(body))
+
+    def test_generic_move_refusal_is_still_product(self):
+        self.assertEqual(cmv.rig_move_reason({"error": {"code": "move.failed", "message": "nope"}}), "")
+
+    def test_team_route_failure_marks_the_move_as_rig(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
+                cmv, "bridge_move",
+                return_value=(1, {"error": {"code": "team-unreachable", "message": "no team route"}}, "")):
+            step = cmv.move("cli", {}, "s1", "local", "cloud", Path(tmp), 1)
+        self.assertFalse(step["ok"])
+        self.assertEqual(step["rig"], "no team route")
+
     def test_the_agent_runs_the_same_move(self):
         cmv.BRIDGE.update(path="/A b/cmux-cloud-v2-bridge", env={"CMUX_CLOUD_V2_URL": "u", "ACPMUX_SOCKET": "/s"})
         line = cmv.bridge_command("s1", "cloud")
