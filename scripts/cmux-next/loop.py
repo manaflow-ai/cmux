@@ -75,6 +75,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -834,6 +835,8 @@ def build_env(p, state) -> dict:
     if state.get("daemons") == "local":
         env["CMUX_NEXT_TUI_BIN"] = str(cargo_out(p) / "cmux-tui")
         env["CMUX_NEXT_ACPMUX_BIN"] = str(cargo_out(p) / "acpmux")
+        if state.get("_cargo_job"):
+            env["CMUX_NEXT_TUI_BIN_READY"] = str(state["_cargo_job"].ready)
     env.setdefault("CMUX_RELOAD_NO_GLOBAL_CLI_LINKS", "1")
     # The slot's seat is already budgeted (RFD 0106: the -jobs cap above), so its build never queues behind the
     # host's CI builds on reload.sh's per-user xcodebuild lock. CI callers count RELOAD_CI_LOCK_SLOTS lock slots
@@ -1064,7 +1067,7 @@ def classify(rows: list[tuple[str, str]]) -> str:
     return "rebuild"
 
 
-def resolve_daemons(p, state) -> str:
+def resolve_daemons(p, state, overlap: bool = False) -> str:
     """cmux-tui and acpmux for the checked-out tree: the cmux-tui artifacts workflow's published build when
     the tree has one (the audit, hq docs/findings/2026-12-05-xcode-ci-cache-audit.md: 56 of 100 Debug
     compiles rebuilt acpmux from source, 12 min a job), else this slot's own incremental cargo build: a lane's
@@ -1088,8 +1091,64 @@ def resolve_daemons(p, state) -> str:
         state["daemons"] = "artifact"
     else:
         state["daemons"] = "local"
-        cargo_build(p, state)
+        if overlap and overlap_supported(p):
+            state["_cargo_job"] = CargoJob(p, state)
+        else:
+            cargo_build(p, state)
     return state["daemons"]
+
+
+class CargoJob:
+    """The daemons' cargo build running beside the app's xcodebuild instead of before it. A slot that tracks the
+    tip has no published cmux-tui for a fresh tip (the artifacts run lags it by 20 or more commits), so every tip move
+    with Rust in it built cmux-tui and acpmux here first, and only then the app: the daemons phase was 537-632 s ahead
+    of a 488-554 s build on aws-m4pro-8 (2026-12-10, 6 keep-warm refreshes), the biggest cost of a clean refresh.
+    The app build needs only the finished binary, in its Bundle cmux-tui phase near the end, and
+    bundle-cmux-tui.sh waits for CMUX_NEXT_TUI_BIN_READY (this job's marker: "ok" or the error) before it copies
+    CMUX_NEXT_TUI_BIN. LOOP_CARGO_OVERLAP=0 builds the daemons first, as before."""
+
+    def __init__(self, p, state):
+        self.ready = p["cache"] / "cargo-ready"
+        self.ready.unlink(missing_ok=True)
+        self.error: str | None = None
+        self.seconds: float | None = None
+        self.t = time.monotonic()
+        self.thread = threading.Thread(target=self._run, args=(p, state), daemon=True)
+        self.thread.start()
+
+    def _run(self, p, state) -> None:
+        try:
+            cargo_build(p, state)
+        except Exception as e:  # noqa: BLE001 - the app build's bundle phase and join() report it
+            self.error = str(e)[-2000:] or type(e).__name__
+        self.seconds = round(time.monotonic() - self.t, 2)
+        self.ready.write_text("ok\n" if self.error is None else f"error: {self.error}\n")
+
+    def join(self, timeout: float = 3700) -> float:
+        self.thread.join(timeout)
+        if self.thread.is_alive():
+            raise RuntimeError(f"cargo build of the daemons still running after {timeout:g} s")
+        if self.error:
+            raise RuntimeError(self.error)
+        return self.seconds or 0.0
+
+
+CARGO_OVERLAP = os.environ.get("LOOP_CARGO_OVERLAP", "1") != "0"
+
+
+def overlap_supported(p) -> bool:
+    """Whether the checked-out tree's Bundle cmux-tui phase waits for CMUX_NEXT_TUI_BIN_READY: an older tree's would
+    copy the previous binary while cargo still builds, so it gets the daemons-first order."""
+    try:
+        return "CMUX_NEXT_TUI_BIN_READY" in (p["checkout"] / "scripts/cmux-next/bundle-cmux-tui.sh").read_text()
+    except OSError:
+        return False
+
+
+def join_cargo(state, phases) -> None:
+    """Wait for an overlapped daemons build (see CargoJob) and record its own seconds as phases["cargo"]."""
+    if job := state.pop("_cargo_job", None):
+        phases["cargo"] = job.join()
 
 
 RUST_INPUT = ("cmux-tui/",)
@@ -1699,16 +1758,19 @@ def remote_setup(args) -> int:
         state["sha"] = git(p, "rev-parse", "HEAD")
         phases["checkout"] = round(time.monotonic() - t, 2)
         t = time.monotonic()
-        resolve_daemons(p, state)
+        need_build = state.get("built_sha") != state["sha"] or not Path(state.get("app") or "/nonexistent").is_dir()
+        resolve_daemons(p, state, overlap=CARGO_OVERLAP and need_build)
         phases["daemons"] = round(time.monotonic() - t, 2)
         t = time.monotonic()
-        if not (p["dd"] if args.build == "live" else p["dd_debug"]).exists():
-            phases["restore_base"] = restore_base(p, state)
-        need_build = state.get("built_sha") != state["sha"] or not Path(state.get("app") or "/nonexistent").is_dir()
-        if need_build:
-            state["app"] = app_build(p, state)
-            state["built_sha"] = state["sha"]
-            state["patched"] = []
+        try:
+            if not (p["dd"] if args.build == "live" else p["dd_debug"]).exists():
+                phases["restore_base"] = restore_base(p, state)
+            if need_build:
+                state["app"] = app_build(p, state)
+                state["built_sha"] = state["sha"]
+                state["patched"] = []
+        finally:
+            join_cargo(state, phases)
         phases["build"] = round(time.monotonic() - t, 2)
         snapshot_base(p, state)
         t = time.monotonic()
@@ -1919,10 +1981,13 @@ def remote_apply(args) -> int:
                     state["web_sha"] = sha
             if rung == "rebuild":
                 t = time.monotonic()
-                resolve_daemons(p, state)
+                resolve_daemons(p, state, overlap=CARGO_OVERLAP)
                 phases["daemons"] = round(time.monotonic() - t, 2)
                 t = time.monotonic()
-                app = app_build(p, state)
+                try:
+                    app = app_build(p, state)
+                finally:
+                    join_cargo(state, phases)
                 phases["build"] = round(time.monotonic() - t, 2)
                 out["cas"] = state.get("cas")
                 t = time.monotonic()
