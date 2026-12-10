@@ -94,6 +94,7 @@ await requireBrowserLane("chat-drive-browser.test.ts", async () => {
       running: false,
       extra: LAST_TURN,
       ready: "text=Last answer:",
+      readyNewest: true,
       attachments: { "sent-1": { mimeType: "image/png", data: SENT } },
     });
     // The first load can run Vite's dependency optimizer and reload mid-compile.
@@ -104,19 +105,9 @@ await requireBrowserLane("chat-drive-browser.test.ts", async () => {
     await pane?.close();
   });
 
-  /// The pane at its latest message, its thumbnails drawn, with a test-only `:hover` rule on them: the
-  /// pane's stylesheet has none of its own on these thumbnails.
-  async function open(): Promise<Page> {
-    const page = await pane!.open();
-    await page.locator(SENT_IMAGE).first().waitFor();
-    // A finished turn folds its work into "Worked for": open it, as a person does to see its calls.
-    await page
-      .getByRole("button", { name: /Worked for/ })
-      .last()
-      .click();
-    await page.locator(TOOL_SCREENSHOT).first().waitFor();
-    await page.addStyleTag({ content: `${SENT_IMAGE}:hover, .cv-tool-visual:hover { --drive-hovered: yes; }` });
-    return page;
+  /// A test-only style indicates whether the engine itself considers the target hovered.
+  async function markHover(page: Page, selector: string): Promise<void> {
+    await page.addStyleTag({ content: `${selector}:hover { --drive-hovered: yes; }` });
   }
 
   type Drive = Record<string, any>;
@@ -141,7 +132,14 @@ await requireBrowserLane("chat-drive-browser.test.ts", async () => {
     describe(name, () => {
       test("a real pointer on a tool screenshot: :hover, its card, the wheel's scroll, every tick counted", async () => {
         current = browsers.get(name);
-        const page = await open();
+        const page = await pane!.open();
+        // A finished turn folds its work into "Worked for".
+        await page
+          .getByRole("button", { name: /Worked for/ })
+          .last()
+          .click();
+        await page.locator(TOOL_SCREENSHOT).first().waitFor();
+        await markHover(page, ".cv-tool-visual");
         // Start away from the thumbnails, as a person's pointer does.
         await page.mouse.move(5, 5);
         // A thumbnail under something else is no point to hover: begin says so and installs nothing.
@@ -230,7 +228,7 @@ await requireBrowserLane("chat-drive-browser.test.ts", async () => {
 
       test("a person's real key mid-run stops the drive's typing", async () => {
         current = browsers.get(name);
-        const page = await open();
+        const page = await pane!.open();
         const text = "x".repeat(300);
         expect(await call(page, "begin", { type: { text, allow_draft: false }, seconds: 20 })).toMatchObject({
           ok: true,
@@ -259,7 +257,7 @@ await requireBrowserLane("chat-drive-browser.test.ts", async () => {
       for (const left of [false, true])
         test(`typing over a selected draft goes after it and replaces none of it${left ? ", the composer left" : ""}`, async () => {
           current = browsers.get(name);
-          const page = await open();
+          const page = await pane!.open();
           const draft = "keep this draft";
           await page.locator(COMPOSER_EDITOR).click();
           await page.keyboard.type(draft);
@@ -282,7 +280,9 @@ await requireBrowserLane("chat-drive-browser.test.ts", async () => {
 
       test("a real pointer on a sent image: :hover, no page card, and typing that drives the composer", async () => {
         current = browsers.get(name);
-        const page = await open();
+        const page = await pane!.open();
+        await page.locator(SENT_IMAGE).first().waitFor();
+        await markHover(page, SENT_IMAGE);
         await page.mouse.move(5, 5);
         const begun = await call(page, "begin", {
           target: { sent_image: 1 },
