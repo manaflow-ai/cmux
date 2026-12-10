@@ -595,6 +595,8 @@ def cmd_lease(args) -> int:
         out["edit"] = f"{here} push --host {host} --slot {slot} --lease {lease_id}"
         side = out.get("side") or f"warm-{slot}"
         seat = f"~/Projects/cmux-warm/slot-{slot}/scripts/cmux-next/side-instance.sh"
+        if out.get("side_root"):  # the slot's side root on its app's volume (side_root)
+            seat = f"CMUX_SIDE_ROOT={shlex.quote(str(out['side_root']))} {seat}"
         window = out.get("window") or f"cmux warm {slot}"
         scratch = 'dir=$(mktemp -d "${TMPDIR:-/tmp}/cmux-loop.XXXXXX")'
         shot_cmd = shlex.join([here, "shot", "--host", host, "--slot", slot])
@@ -937,8 +939,41 @@ def ensure_shim(p, state) -> None:
 
 
 def side(p, *args, check=True, timeout=600) -> subprocess.CompletedProcess:
+    env = None
+    root = side_root(p)
+    if root:
+        env = dict(os.environ, CMUX_SIDE_ROOT=str(root))
     return run([str(p["checkout"] / "scripts/cmux-next/side-instance.sh"), *args], check=check, timeout=timeout,
-               cwd=p["checkout"])
+               cwd=p["checkout"], env=env)
+
+
+def volume_of(path: Path) -> int | None:
+    """st_dev of PATH, or of its nearest existing parent."""
+    for q in (path, *path.parents):
+        try:
+            return q.stat().st_dev
+        except OSError:
+            continue
+    return None
+
+
+def side_root(p) -> Path | None:
+    """The side instance's root on the built app's own volume, when the default root is on another one: `make`
+    copies the app with an APFS clone (cp -c), which fails across volumes, so it fell back to a full copy of the
+    1.9 GB, 10k-file Debug app onto the Mac's system volume on every relaunch (an AWS slot's app lives on
+    /Volumes/ephemeral0, its default root on a 99% full system volume): the relaunch phase took 100-213 s a push,
+    7+ min under CI IO (2026-12-10). On one volume the clone is near instant and takes no space. None (the default
+    root, so the copy's bundle id and grants stay) when both are on one volume, or LOOP_SIDE_ROOT=default."""
+    if os.environ.get("LOOP_SIDE_ROOT") == "default" or os.environ.get("CMUX_SIDE_ROOT"):
+        return None
+    default = Path.home() / "Library/Application Support/cmux-side"
+    app_dir = p["cache"] / "app"
+    a, d = volume_of(app_dir), volume_of(default)
+    if a is None or d is None or a == d:
+        return None
+    root = p["cache"].resolve() / "side-root"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
 
 
 def health(p, slot: str) -> dict:
@@ -2412,6 +2447,8 @@ def _remote_lease(args) -> int:
     p = slot_paths(args.slot)
     state = load_state(p)
     out: dict = {"ok": False, "slot": args.slot, "side": side_name(args.slot), "window": window_title(args.slot)}
+    if root := side_root(p):
+        out["side_root"] = str(root)
     if not state.get("ready"):
         phase, detail = slot_phase({**state, "slot": args.slot})
         out["error"] = f"slot {args.slot} is setting up ({detail})" if phase == "setup" else f"slot-{args.slot} is not set up"
