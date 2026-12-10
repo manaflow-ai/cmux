@@ -24,6 +24,7 @@ import { ModelConnectionRow, ModelRow, type RowAction } from "./ModelConnectionR
 import { ModelProviderPicker } from "./ModelProviderPicker";
 import { MembersSection } from "./ModelsTeamSections";
 import { SettingsErrorRow } from "./SettingsErrorRow";
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
 import {
   isCloudSubscription,
   isLocalOnlyPlan,
@@ -49,6 +50,8 @@ export function CloudModelsCard({ focus, reveal }: { focus: string | null; revea
 
 function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; cloud: boolean; reveal?: boolean }) {
   const { models, modelsSettled } = useSettingsState();
+  // Included models (Particle) are left out while their release flag is off.
+  const particleOn = useReleaseFlag("particleInferenceRelease");
   const search = useSearch({ strict: false }) as SettingsSearch;
   const { open } = search;
   const fromSend = cloud && search.fromSend;
@@ -545,7 +548,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
       {!cloud && (
         <>
           {/* Included models sit directly under Your connections on Models, not under Cloud. */}
-          <IncludedModelsSection />
+          {particleOn && <IncludedModelsSection />}
           <section className="group" data-models-section="policy">
             <GroupHeader title={t("settingsWindow.models.catalog.policy")} />
             <div className="rows models-rows">
