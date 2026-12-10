@@ -2,6 +2,34 @@ import CmuxNextCompat
 public import CmuxNextHomeModel
 public import Foundation
 
+/// The nine built-in Chief faces offered by Home Settings.
+public nonisolated enum HomeChiefAvatarPreset: String, CaseIterable, Sendable {
+    case fox
+    case panda
+    case frog
+    case owl
+    case octopus
+    case tiger
+    case koala
+    case unicorn
+    case bee
+
+    /// The stable text avatar stored in the Chief's profile.
+    public var face: String {
+        switch self {
+        case .fox: "🦊"
+        case .panda: "🐼"
+        case .frog: "🐸"
+        case .owl: "🦉"
+        case .octopus: "🐙"
+        case .tiger: "🐯"
+        case .koala: "🐨"
+        case .unicorn: "🦄"
+        case .bee: "🐝"
+        }
+    }
+}
+
 /// Each of this Mac's Chiefs' own avatar, keyed by participant id, for the Home list and each
 /// Chief's header, and the one way the app changes a Chief's picture.
 ///
@@ -173,6 +201,17 @@ public nonisolated struct HomeChiefAvatars: Sendable {
         let files = files(chief)
         try await registry?.clearPicture(of: chief)
         await Task.detached { files.clearPicture() }.value
+    }
+
+    /// Gives Chief `chief` one of Home's built-in text faces, clearing any picture first.
+    /// - Throws: when the registry cannot be reached.
+    public func setPreset(_ preset: HomeChiefAvatarPreset, chief: String) async throws {
+        let files = files(chief)
+        try await registry?.clearPicture(of: chief)
+        await Task.detached {
+            files.clearPicture()
+            files.writeAvatar(preset.face)
+        }.value
     }
 }
 

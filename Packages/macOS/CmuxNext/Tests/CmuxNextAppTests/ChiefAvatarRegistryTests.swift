@@ -131,6 +131,21 @@ import UniformTypeIdentifiers
         #expect(await avatars.read(chiefs: ["agent_scout01"]) == ["agent_scout01": .text("SC")])
     }
 
+    @Test func builtInAvatarPresetsReplacePicturesWithText() async throws {
+        let home = try Self.folder(), cache = try Self.folder()
+        let registry = FakeRegistry()
+        try await registry.setPicture(ChiefAvatarPicture(mediaType: "image/png", data: Self.png()), of: "agent_scout01")
+        let avatars = HomeChiefAvatars(muxHome: home, registry: registry, cache: cache)
+
+        #expect(HomeChiefAvatarPreset.allCases.count == 9)
+        #expect(Set(HomeChiefAvatarPreset.allCases.map(\.face)).count == 9)
+        try await avatars.setPreset(.octopus, chief: "agent_scout01")
+
+        #expect(await registry.pictures["agent_scout01"] == nil)
+        #expect(Self.files(home, "agent_scout01").avatar() == "🐙")
+        #expect(await avatars.read(chiefs: ["agent_scout01"]) == ["agent_scout01": .text("🐙")])
+    }
+
     @Test func anUnreachableDaemonKeepsTheOldPictureAndMovesNothing() async throws {
         let home = try Self.folder(), cache = try Self.folder()
         let registry = FakeRegistry()

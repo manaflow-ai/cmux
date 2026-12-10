@@ -388,6 +388,17 @@ public final class HomeChiefSettingsView: NSView {
     /// The avatar's menu: a picture of your own, or the bundled one again (backgrounds plan phase 4).
     @objc func showPictureMenu() {
         let menu = NSMenu()
+        let presets = NSMenuItem(title: HomeEngineStrings.changePicture, action: nil, keyEquivalent: "")
+        let presetMenu = NSMenu()
+        for preset in HomeChiefAvatarPreset.allCases {
+            let item = NSMenuItem(title: preset.face, action: #selector(selectAvatarPreset(_:)), keyEquivalent: "")
+            item.representedObject = preset.rawValue
+            item.target = self
+            presetMenu.addItem(item)
+        }
+        presets.submenu = presetMenu
+        menu.addItem(presets)
+        menu.addItem(.separator())
         let choose = NSMenuItem(title: HomeEngineStrings.choosePicture, action: #selector(choosePicture), keyEquivalent: "")
         let reset = NSMenuItem(title: HomeEngineStrings.useDefaultPicture, action: #selector(useDefaultPicture), keyEquivalent: "")
         for item in [choose, reset] {
@@ -411,6 +422,17 @@ public final class HomeChiefSettingsView: NSView {
 
     @objc func useDefaultPicture() {
         usePicture(nil)
+    }
+
+    @objc func selectAvatarPreset(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let preset = HomeChiefAvatarPreset(rawValue: raw) else { return }
+        useAvatarPreset(preset)
+    }
+
+    @discardableResult
+    func useAvatarPreset(_ preset: HomeChiefAvatarPreset) -> Task<Void, Never> {
+        writePicture { try await $0.avatars.setPreset(preset, chief: $0.chief) }
     }
 
     /// A chosen or dropped picture opens in Move and Scale (``HomeChiefPictureCropPanel``), as
