@@ -14,3 +14,16 @@ public enum AuthSessionEndReason: String, Equatable, Sendable {
     /// Whether the session ended by itself, so the person is asked to sign in again.
     public var endedBySelf: Bool { self != .signedOut }
 }
+
+#if DEBUG || CMUX_BENCH_HOOKS
+extension AuthCoordinator {
+    /// Tagged DEV builds only (`debug.cloud.end_session`, the GUI proof of the "session expired"
+    /// and offline notices): ends a live session the way the runtime does when it ends by itself
+    /// (`.expired`, `.remote`: the same ``clearAuthState(reason:preservePendingCode:sessionTransitionAlreadyAnnounced:ending:)``),
+    /// or, with nil, keeps it as an offline launch keeps it, unverified.
+    public func debugEndSession(_ ending: AuthSessionEndReason?) {
+        guard let ending else { isSessionUnverified = currentUser != nil; return }
+        clearAuthState(reason: "debug.cloud.end_session", ending: ending)
+    }
+}
+#endif
