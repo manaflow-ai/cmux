@@ -176,30 +176,6 @@ final class AgentHarnessCenter {
         try await call(.list)["harnesses"]?.objectValue.map { Array($0.keys) } ?? []
     }
 
-    /// Whether a doctor `report` lets a Chief switch to the harness. The doctor speaks ACP to the
-    /// profile's own command; Codex's `codex app-server` speaks its own protocol, which acpmux runs
-    /// through its in-process bridge, so the doctor failed Codex every time ("unknown variant
-    /// `session/new`", reason `harness_protocol_mismatch`) and the card reverted every switch to
-    /// Codex. That one failure leaves the verdict to acpmux's own probe of the harness (the
-    /// catalog `profile`): no `probeError` and not `unavailable` passes.
-    nonisolated static func chiefCheckPassed(_ report: JSONValue, profile: JSONValue?) -> Bool {
-        if report["ok"]?.boolValue == true { return true }
-        let failed = (report["steps"]?.arrayValue ?? []).filter { $0["ok"]?.boolValue == false }
-        guard failed.count == 1, failed[0]["reason"]?.stringValue == "harness_protocol_mismatch",
-              let profile else { return false }
-        let set = { (key: String) in profile[key].map { $0 != .null && $0 != .bool(false) } ?? false }
-        return !set("probeError") && !set("unavailable")
-    }
-
-    /// The Chief card's doctor `report` with ``chiefCheckPassed(_:profile:)``'s verdict as its `ok`,
-    /// the field the card reads (webviews `parseDoctor`); the steps stay as the doctor wrote them.
-    nonisolated static func chiefDoctorReport(_ report: JSONValue, profile: JSONValue?) -> JSONValue {
-        guard report["ok"]?.boolValue != true, chiefCheckPassed(report, profile: profile),
-              var fields = report.objectValue else { return report }
-        fields["ok"] = .bool(true)
-        return .object(fields)
-    }
-
     /// `_acpmux/harness/health` (cx-ny85): the daemon's last check of every harness.
     func health() async throws -> [JSONValue] {
         try await call(.health)["harnesses"]?.arrayValue ?? []
