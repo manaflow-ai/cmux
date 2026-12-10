@@ -57,22 +57,30 @@ final class DisclosureChevronView: NSView {
 
     /// Points the chevron down (`open`) or right. `animated` turns it on the sidebar's motion gate, which sets the
     /// angle at once under Reduce Motion or with animations off; otherwise it takes the angle at once.
+    ///
+    /// The turn reaches the screen with the rest of its main-thread turn (the rows a fold shows), never ahead of it:
+    /// the angle is written with no transaction of its own (the glyph's `actions` keep that write from animating),
+    /// so it joins the turn's transaction, or opens it. Written inside its own `CATransaction` pair, it was sent to
+    /// the render server at once whenever nothing else had written a layer yet in that turn (a fold from the
+    /// keyboard, a script or another window, in a list no taller than its viewport), and the arrow then showed open
+    /// one frame before its rows. The spring's own pair (`MotionGate.set`) nests in the turn's the same way.
     func setOpen(_ open: Bool, animated: Bool) {
         let changed = open != isOpen
         isOpen = open
         let target = angle(open: open)
         guard animated else {
             glyph.removeAnimation(forKey: Self.rotation)
-            Motion.sidebar.transaction(nil) { setTurn(target) }
+            setTurn(target)
             return
         }
         guard changed else {
-            if glyph.animation(forKey: Self.rotation) == nil {
-                Motion.sidebar.transaction(nil) { setTurn(target) }
-            }
+            if glyph.animation(forKey: Self.rotation) == nil { setTurn(target) }
             return
         }
-        Motion.sidebar.set(glyph, Self.rotation, to: target, spring: open ? .appear : .disappear)
+        // Where the arrow shows now, read before the write below moves the model: the spring starts there.
+        let shown = Motion.sidebar.presentationValue(glyph, Self.rotation)
+        setTurn(target)
+        Motion.sidebar.set(glyph, Self.rotation, to: target, spring: open ? .appear : .disappear, from: shown)
     }
 
     static let rotation = "transform.rotation.z"

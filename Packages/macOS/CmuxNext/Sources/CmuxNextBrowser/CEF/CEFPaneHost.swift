@@ -179,7 +179,7 @@ final class CEFPaneHost {
         // this turn's frame is committed: building or joining a Chromium window holds the main
         // thread (`create_window`, `tab_add`), and the tab's toolbar and themed page area must be
         // on screen in the frame of the key that asked for it (PL-cef-tab: < 10 ms).
-        if tab.browserID == nil, !tab.awaitsWindowMove { return createAfterCommit(tab) }
+        if tab.browserID == nil, !tab.awaitsWindowMove { createAfterCommit(tab); runtime.spareWindow.loadAhead(for: tab, in: self); return } // its address loads from this turn, in the page it takes after the frame
         ensureCreated(tab)
         if tab.awaitsWindowMove {
             // Still in its opener's window: activating it there would show
@@ -229,7 +229,7 @@ final class CEFPaneHost {
         let waiting = deferredCreations.compactMap(\.tab)
         deferredCreations.removeAll()
         // A tab an agent's command made meanwhile (`CEFAgentRelay.createBrowser`) was shown by that creation.
-        for tab in waiting where !tab.isClosed && tabs.contains(where: { $0 === tab }) { ensureCreated(tab) }
+        for tab in waiting where !tab.isClosed && tabs.contains(where: { $0 === tab }) { ensureCreated(tab) }; if !waiting.isEmpty { runtime.spareWindow.closeAheadLeft(by: self) } // a page that loads ahead for a tab that closed meanwhile
     }
 
     /// Starts `tab`'s browser: a new Chromium window, or a tab of this host's live or coming one.

@@ -26,8 +26,10 @@ final class PaletteContentView: NSView {
     private let rail = PaletteRailView(frame: .zero)
     /// The list's insets above the first row and below the last (tests: the rows' gap to the panel).
     var listContentInsets: NSEdgeInsets { list.contentInsets }
-    /// How far the list runs up under the field: the field's height over the list (its scroller starts below it).
-    var listUnderField: CGFloat { list.scrollerInsets.top }
+    /// How far the list runs up under the field: the field's height over the list.
+    private(set) var listUnderField: CGFloat = 0
+    /// The list's scroller insets (tests: the thumb's track starts where the rows do).
+    var listScrollerInsets: NSEdgeInsets { list.scrollerInsets }
     /// Hosts the results and fades them out at the top or bottom while more
     /// are hidden there.
     private lazy var listHost = ScrollEdgeFadeView(scrollView: list)
@@ -53,7 +55,7 @@ final class PaletteContentView: NSView {
     private var appliedPage = -1
     private var appliedSize = CGSize.zero
     private var appliedTextSizes = PaletteLayout.textSizes
-    private var menuHeight: CGFloat = 0
+    private var menuHeight: CGFloat = 0; private var renderTracking: CancellableTracking.Held? // the armed tracking of render()
     private var actionsMenuFadingOut = false; private var actionsMenuGeneration = 0
 
     init(model: PaletteModel) {
@@ -145,11 +147,11 @@ final class PaletteContentView: NSView {
     // MARK: Rendering
 
     private func observe() {
-        withObservationTracking {
+        renderTracking = CancellableTracking.track {
             render()
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in self?.observe() }
-        }
+        }.registration.held
     }
 
     func render() {
@@ -312,7 +314,12 @@ final class PaletteContentView: NSView {
         listHost.frame = NSRect(x: listFrame.minX, y: 0, width: listFrame.width, height: listFrame.maxY)
         listHost.topClip = 0
         listHost.topCurve = PaletteFieldBlurView.rowFade
-        list.scrollerInsets = NSEdgeInsets(top: underField, left: 0, bottom: 0, right: 0)
+        listUnderField = underField
+        // No scroller inset of its own: AppKit already starts the thumb's track at the content inset (the field plus the
+        // list's inset), so a thumb at the top of the list sits level with the first header. An inset here counted the
+        // field twice and put the thumb a field's height lower (Lucas 2026-12-08: "it should be on the same line as the
+        // Recent").
+        list.scrollerInsets = NSEdgeInsets()
         fieldBlur.frame = NSRect(x: 0, y: 0, width: width, height: PaletteFieldBlurView.reach)
         rail.frame = NSRect(x: 0, y: listFrame.minY, width: PaletteLayout.railWidth(model.experiments), height: listFrame.height)
         previewPane.frame = NSRect(x: listFrame.maxX, y: listFrame.minY, width: PaletteLayout.previewWidth(model.experiments), height: listFrame.height)

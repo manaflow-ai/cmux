@@ -107,10 +107,11 @@ final class TabCell {
     static let backgroundWindowSelectionShare = PaneTabRowFieldRow.backgroundWindowFillShare
     /// Hover may start the title marquee (off while a drag or rename runs).
     var allowsMarquee = true { didSet { if !allowsMarquee { titleFade.stopMarquee(animated: false) } } }
-    /// A closing tab keeps the content it showed when the close began
-    /// (`TabCell+Motion`).
+    /// A closing tab keeps the content it showed when the close began (`TabCell+Motion`, `TabClosingForm`).
     var isClosing = false { didSet { if oldValue != isClosing { closingChanged() } } }
-    var closingVisibility: TabChromeVisibility?
+    var closingForm: TabClosingForm?
+    /// The last layout was the pass in which the marks give the title their room (`layoutParts(yielding:)`).
+    var marksYield = false
     /// The parts following a moving width (`TabCell+InnerPath`); nil at rest.
     var innerPath: InnerPath?
     /// The title's geometry of the last `layoutParts(onPath: true)` sample; nil when it hides there.
@@ -539,10 +540,12 @@ final class TabCell {
     func layoutParts(slotWidth: CGFloat, onPath: Bool, form: TabChromeVisibility? = nil, yielding: Bool = false) {
         let slot = CGRect(x: 0, y: 0, width: slotWidth, height: layer.bounds.height)
         let m = metrics
+        let yielding = closingForm?.marksYield ?? yielding
+        marksYield = yielding
         // The pill leaves the gap to the next tab at its trailing side (the
         // first pill starts on the border's line); content lays out in it.
         let bounds = m.pillFrame(slotWidth: slot.width, height: slot.height)
-        visibility = closingVisibility ?? form ?? TabChromeVisibility.resolve(
+        visibility = closingForm?.visibility ?? form ?? TabChromeVisibility.resolve(
             width: slot.width,
             isPinned: item.isPinned,
             isSelected: isSelected,
@@ -731,20 +734,13 @@ final class TabCell {
             } else {
                 titleFade.apply(geometry, frame: frame, animated: animatesCloseChange)
             }
-            // Leo 2026-11-23: "what? you guys still didnt merge stuff for fixing this..." (a 1-2 px sliver of a
-            // clipped title beside the icon). Marks that leave the title less than ~3 characters hide it: the icon
-            // alone, never a sliver. A title shorter than that (an "A") still shows.
-            //
-            // Leo 2026-11-27: "ok why dont your tabs have any names/letters showing up? that intentional?". A crowded
-            // agent tab's status, machine and presence marks took all of its title room, so the title hid. The marks
-            // give way first (`metrics.crowdedMarks`, by default onto the icon) when that leaves the title its minimum.
-            let minTitle = min(textWidth, m.titleFloor(fontSize: titleFont.pointSize))
-            if visibleWidth < minTitle {
-                if !yielding, m.crowdedMarks != .trailing, visibleEnd < titleEnd - 0.5, titleEnd - titleX >= minTitle {
-                    layoutParts(slotWidth: slotWidth, onPath: onPath, form: form, yielding: true)
-                    return
-                }
-                titleLayer.opacity = 0
+            // Marks that leave the title less than its floor give it their room or hide it; a closing tab keeps its
+            // title at every width, cut where the tab ends (`TabTitleRoom`).
+            switch TabTitleRoom.resolve(closing: closingForm, visibleWidth: visibleWidth, floor: min(textWidth, m.titleFloor(fontSize: titleFont.pointSize)),
+                                        canYield: !yielding && m.crowdedMarks != .trailing && visibleEnd < titleEnd - 0.5, yieldedRoom: titleEnd - titleX) {
+            case .shows: break
+            case .yields: return layoutParts(slotWidth: slotWidth, onPath: onPath, form: form, yielding: true)
+            case .hides: titleLayer.opacity = 0
             }
         } else {
             titleLayer.opacity = 0
