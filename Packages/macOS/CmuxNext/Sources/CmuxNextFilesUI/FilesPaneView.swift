@@ -35,7 +35,8 @@ public final class FilesPaneView: NSView {
     private let upButton = NSButton()
     private let pathControl = NSPathControl()
     private let layoutControl = NSSegmentedControl()
-    private let filterField = NSSearchField()
+    private let filterField = ThemedTextField()
+    private lazy var filterBox = ThemedFieldBox(field: filterField, height: Metrics.controlHeight, search: true)
     private let content = NSView()
     private let status = NSTextField(labelWithString: "")
     let zoomSlider = NSSlider(value: 96, minValue: 32, maxValue: 256, target: nil, action: nil)
@@ -136,7 +137,10 @@ public final class FilesPaneView: NSView {
         upButton.isEnabled = model.canGoUp
         if pathControl.url != model.folder { pathControl.url = model.folder }
         layoutControl.selectedSegment = FileViewMode.allCases.firstIndex(of: model.viewMode) ?? 1
-        if filterField.stringValue != model.filterText { filterField.stringValue = model.filterText }
+        if filterField.stringValue != model.filterText {
+            filterField.stringValue = model.filterText
+            filterBox.refreshClearButton()
+        }
         status.stringValue = statusText()
         zoomSlider.isHidden = model.viewMode != .icons
         if available?.folder != model.folder { loadAvailable(model.folder) }
@@ -217,15 +221,12 @@ public final class FilesPaneView: NSView {
         layoutControl.target = self
         layoutControl.action = #selector(layoutChanged)
         filterField.placeholderString = FilesStrings.filter
-        filterField.focusRingType = .none
-        filterField.target = self
-        filterField.action = #selector(filterChanged)
-        filterField.sendsSearchStringImmediately = true
-        filterField.widthAnchor.constraint(equalToConstant: 180).isActive = true
+        filterField.delegate = self
+        filterBox.widthAnchor.constraint(equalToConstant: 180).isActive = true
         toolbar.orientation = .horizontal
         toolbar.spacing = Metrics.space2
         toolbar.edgeInsets = NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
-        for view in [backButton, forwardButton, upButton, pathControl, layoutControl, filterField] as [NSView] { toolbar.addArrangedSubview(view) }
+        for view in [backButton, forwardButton, upButton, pathControl, layoutControl, filterBox] as [NSView] { toolbar.addArrangedSubview(view) }
         status.font = Typography.system(size: TypeScale.caption)
         status.textColor = .secondaryLabelColor
         status.alignment = .center
@@ -283,7 +284,7 @@ public final class FilesPaneView: NSView {
         (views[.icons] as? FileIconGridView)?.tileSize = clamped
     }
 
-    @objc private func filterChanged() { model.filterText = filterField.stringValue }
+    private func filterChanged() { model.filterText = filterField.stringValue }
 
     // MARK: Quick Look (responder chain)
 
@@ -307,5 +308,14 @@ public final class FilesPaneView: NSView {
         panel.dataSource = on ? quickLook : nil
         panel.delegate = on ? quickLook : nil
         if on { quickLook.onKey = { [weak self] event in self?.handleQuickLookKey(event) ?? false } }
+    }
+}
+
+/// The filter field: typing filters at once, Escape clears (NSSearchField's behavior).
+extension FilesPaneView: NSTextFieldDelegate {
+    public func controlTextDidChange(_ notification: Notification) { filterChanged() }
+
+    public func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        filterBox.clearsOnEscape(commandSelector)
     }
 }

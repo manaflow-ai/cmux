@@ -5,9 +5,10 @@ import Foundation
 import Testing
 
 /// Leo 2026-12-10: "one little bug with teh swift icons on the top right. the ellipsis is not themed. this seems like a
-/// common occurnece, so let's see where other oddieis occur". A bare `NSPopUpButton` (before) beside `ThemedPopUpButton`
-/// (after), as Batch Rename, First Run Import and Screenshots draw it now, in a dark, a light and a tinted custom
-/// theme. Written under `themed-controls-gallery/` as `<theme>-<before|after>.png` and `gallery.png` (themes top to
+/// common occurnece, so let's see where other oddieis occur". Then: "But why did 79033 have some things unthemed?".
+/// A bare `NSPopUpButton` and `NSSearchField` (before) beside `ThemedPopUpButton` and a search `ThemedFieldBox` (after),
+/// as Batch Rename, First Run Import, Screenshots, Files and the Find section draw them now, in a dark, a light and a
+/// tinted custom theme. Written under `themed-controls-gallery/` as `<theme>-<before|after>.png` and `gallery.png` (themes top to
 /// bottom, before left and after right), bundled to `themed-controls-gallery.tar` for `cmux-ci run --artifact`.
 @MainActor @Suite(.serialized, .closesItsWindows) struct AAThemedControlsGalleryTests {
     static let packageRoot = AANestedGroupsGalleryTests.packageRoot
@@ -18,7 +19,7 @@ import Testing
     static func render(theme: String, dark: Bool, before: Bool) throws -> CGImage {
         _ = NSApplication.shared
         let margin: CGFloat = 16
-        let size = NSSize(width: 260, height: 32 + margin * 2)
+        let size = NSSize(width: 260, height: 32 + 8 + 28 + margin * 2)
         let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: 100, y: 100), size: size), styleMask: [.borderless],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -39,6 +40,19 @@ import Testing
         popup.sizeToFit()
         popup.setFrameOrigin(NSPoint(x: margin, y: size.height - margin - popup.frame.height))
         root.addSubview(popup)
+        let searchFrame = NSRect(x: margin, y: margin, width: size.width - margin * 2, height: 28)
+        if before {
+            let search = NSSearchField(frame: searchFrame) // themed-control-allow: the gallery's before
+            search.stringValue = "notes"
+            root.addSubview(search)
+        } else {
+            let field = ThemedTextField()
+            field.stringValue = "notes"
+            let box = ThemedFieldBox(field: field, height: 28, search: true)
+            box.translatesAutoresizingMaskIntoConstraints = true
+            box.frame = searchFrame
+            root.addSubview(box)
+        }
         window.orderFrontRegardless()
         root.layoutSubtreeIfNeeded()
         for view in AANestedGroupsGalleryTests.all(root) { view.needsDisplay = true; view.needsLayout = true; view.displayIfNeeded() }

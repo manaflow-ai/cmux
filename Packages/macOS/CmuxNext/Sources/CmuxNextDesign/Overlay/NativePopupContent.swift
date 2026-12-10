@@ -4,7 +4,7 @@ import CmuxVisibleRows
 
 /// Native rows and editable controls. Domain mutations leave through the typed event callback.
 @MainActor
-final class NativePopupContent: NSView, NSTextFieldDelegate, NSSearchFieldDelegate {
+final class NativePopupContent: NSView, NSTextFieldDelegate {
     var emit: (NativePopupEventType, String?, String?) -> Void = { _, _, _ in }
     var openSubmenu: (NativePopupRow, NSView) -> Void = { _, _ in }
     var dismiss: () -> Void = {}
@@ -23,7 +23,9 @@ final class NativePopupContent: NSView, NSTextFieldDelegate, NSSearchFieldDelega
     var selected: String?
     var searchHasInput = false
     var selectionReason = "none"
-    var search: NSSearchField?
+    var search: ThemedTextField?
+    /// The search row's themed box around ``search``, frame-laid.
+    var searchBox: ThemedFieldBox?
     var title: ThemedLabel?
     /// Every row in display order, drawn or not, and each one's place (NativePopupContent+Window).
     var shownRows: [NativePopupRow] = []
@@ -81,7 +83,7 @@ final class NativePopupContent: NSView, NSTextFieldDelegate, NSSearchFieldDelega
         for field in fields.values { field.delegate = nil; _ = field.abortEditing() }
         subviews.forEach { $0.removeFromSuperview() }
         fields = [:]; editableControls = [:]; rowViews = []; targets = []
-        search = nil; title = nil
+        search = nil; searchBox = nil; title = nil
         railStrip = nil; railDivider = nil; lastCheckedRail = nil
         columnViews = []; searchAccessoryTab = nil; columnsLines = []; columnsBandFloor = 0
         shownRows = []; shownIndex = [:]; listRows = []; listIndex = [:]; shortcutRows = [:]; railRowIDs = []
@@ -141,6 +143,7 @@ final class NativePopupContent: NSView, NSTextFieldDelegate, NSSearchFieldDelega
             search.stringValue = field.value
             search.placeholderString = field.placeholder
             search.isEnabled = field.disabled != true
+            searchBox?.refreshClearButton()
         }
         if let selection, let focusedID, let editor = fields[focusedID]?.currentEditor() as? NSTextView {
             let count = (editor.string as NSString).length
@@ -193,6 +196,7 @@ final class NativePopupContent: NSView, NSTextFieldDelegate, NSSearchFieldDelega
         rowViews = []
         windowLayout = nil
         search = nil
+        searchBox = nil
         title = nil
         if let text = model.title, !text.isEmpty {
             let label = ThemedLabel(labelWithString: text)
@@ -203,18 +207,20 @@ final class NativePopupContent: NSView, NSTextFieldDelegate, NSSearchFieldDelega
             addSubview(label, positioned: .below, relativeTo: nil)
         }
         if let spec = model.search {
-            let field = NSSearchField()
-            field.focusRingType = .none
+            let field = ThemedTextField()
             field.stringValue = spec.value
             field.placeholderString = spec.placeholder
             field.isEnabled = spec.disabled != true
             field.font = Typography.body
             field.delegate = self
-            field.sendsSearchStringImmediately = true
             field.setAccessibilityLabel(spec.placeholder)
+            let box = ThemedFieldBox(field: field, height: 28, search: true)
+            box.translatesAutoresizingMaskIntoConstraints = true
+            box.frame = NSRect(x: 0, y: 0, width: 80, height: 28)
             fields[spec.id] = field
             search = field
-            if let title { addSubview(field, positioned: .above, relativeTo: title) } else { addSubview(field, positioned: .below, relativeTo: nil) }
+            searchBox = box
+            if let title { addSubview(box, positioned: .above, relativeTo: title) } else { addSubview(box, positioned: .below, relativeTo: nil) }
         }
         railStrip = nil
         railDivider = nil
@@ -277,12 +283,12 @@ final class NativePopupContent: NSView, NSTextFieldDelegate, NSSearchFieldDelega
 
     private func layoutRows() {
         if model?.hasColumns == true {
-            contentHeight = layoutColumns(title: title, search: search)
+            contentHeight = layoutColumns(title: title, search: searchBox)
             if frame.height != contentHeight { setFrameSize(NSSize(width: frame.width, height: contentHeight)) }
             return
         }
         if let placement = model?.railPlacement, model?.rail?.isEmpty == false {
-            contentHeight = layoutPlacedRail(placement, title: title, search: search)
+            contentHeight = layoutPlacedRail(placement, title: title, search: searchBox)
             if frame.height != contentHeight { setFrameSize(NSSize(width: frame.width, height: contentHeight)) }
             return
         }
@@ -293,7 +299,7 @@ final class NativePopupContent: NSView, NSTextFieldDelegate, NSSearchFieldDelega
         let bodyWidth = max(0, bounds.width - bodyX - inset)
         var y = inset
         if let title { title.frame = NSRect(x: bodyX + 7, y: y, width: max(0, bodyWidth - 14), height: 24); y += 24 }
-        if let search { search.frame = NSRect(x: bodyX + 4, y: y, width: max(0, bodyWidth - 8), height: 28) }
+        if let searchBox { searchBox.frame = NSRect(x: bodyX + 4, y: y, width: max(0, bodyWidth - 8), height: 28) }
         placeMountedRows()
         contentHeight = layout.height
         if frame.height != contentHeight { setFrameSize(NSSize(width: frame.width, height: contentHeight)) }

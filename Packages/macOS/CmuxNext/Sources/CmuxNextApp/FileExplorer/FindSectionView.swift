@@ -8,11 +8,12 @@ import CmuxNextFilesUI
 /// in the field searches; double-click or Return on a row opens its file in
 /// cmux; the right-click menu reveals or copies the path. Typing searches
 /// live once typing pauses (``FindSectionModel/type(_:)``).
-final class FindSectionView: NSView, RightSidebarRefreshing, NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate {
+final class FindSectionView: NSView, RightSidebarRefreshing, NSTableViewDataSource, NSTableViewDelegate, NSTextFieldDelegate {
     let model: FindSectionModel
     private let rootFolder: @MainActor () -> URL
     private let effects: any FileExplorerEffects
-    let field = NSSearchField() // text-focus-allow: no rounded control owns this sidebar field; its ring is the only focus cue (accessibility).
+    let field = ThemedTextField()
+    private lazy var fieldBox = ThemedFieldBox(field: field, height: Metrics.controlHeight, search: true)
     private let status = NSTextField(labelWithString: "")
     let table = FindResultsTableView()
     private let scroll = OverlayScrollView()
@@ -56,7 +57,6 @@ final class FindSectionView: NSView, RightSidebarRefreshing, NSTableViewDataSour
 
     private func build() {
         field.placeholderString = FileExplorerStrings.findPlaceholder
-        field.sendsWholeSearchString = true
         field.target = self
         field.action = #selector(submit)
         field.delegate = self
@@ -82,17 +82,17 @@ final class FindSectionView: NSView, RightSidebarRefreshing, NSTableViewDataSour
         scroll.documentView = table
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
-        for view in [field, status, scroll] as [NSView] {
+        for view in [fieldBox, status, scroll] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
         }
         NSLayoutConstraint.activate([
-            field.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.space3),
-            field.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.space3),
-            field.topAnchor.constraint(equalTo: topAnchor, constant: Metrics.space2),
-            status.leadingAnchor.constraint(equalTo: field.leadingAnchor),
-            status.trailingAnchor.constraint(equalTo: field.trailingAnchor),
-            status.topAnchor.constraint(equalTo: field.bottomAnchor, constant: Metrics.space2),
+            fieldBox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Metrics.space3),
+            fieldBox.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Metrics.space3),
+            fieldBox.topAnchor.constraint(equalTo: topAnchor, constant: Metrics.space2),
+            status.leadingAnchor.constraint(equalTo: fieldBox.leadingAnchor),
+            status.trailingAnchor.constraint(equalTo: fieldBox.trailingAnchor),
+            status.topAnchor.constraint(equalTo: fieldBox.bottomAnchor, constant: Metrics.space2),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
             scroll.topAnchor.constraint(equalTo: status.bottomAnchor, constant: Metrics.space2),
@@ -100,9 +100,8 @@ final class FindSectionView: NSView, RightSidebarRefreshing, NSTableViewDataSour
         ])
     }
 
-    func controlTextDidChange(_ notification: Notification) {
-        model.type(field.stringValue)
-    }
+    func controlTextDidChange(_ notification: Notification) { model.type(field.stringValue) }
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool { fieldBox.clearsOnEscape(commandSelector) }
 
     @objc private func submit() {
         let model = model, text = field.stringValue

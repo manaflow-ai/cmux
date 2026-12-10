@@ -200,7 +200,7 @@ extension NativePopupContent {
     /// reorders only when a mount or a rebuild changed it.
     func orderRows() {
         let rows = mounted.compactMap { id, mount in shownIndex[id].map { ($0, mount.view) } }.sorted { $0.0 < $1.0 }.map(\.1)
-        let desired = [title, search].compactMap(\.self) + rows
+        let desired = [title, searchBox].compactMap(\.self) + rows
         if subviews.count != desired.count || !zip(subviews, desired).allSatisfy({ $0 === $1 }) { subviews = desired }
     }
 }
