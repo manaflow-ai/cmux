@@ -604,7 +604,7 @@ struct CmuxRemoteSharingSetupTests {
     }
 
     /// Leo: "who's gonna walk over and click allow on a headless mac mini, or a remote macbook??? stop
-    /// having that shit." A Mac joined to the signed-in person's own account shares with no sheet.
+    /// having that stuff." A Mac joined to the signed-in person's own account shares with no sheet.
     @Test func aMacJoinedToTheSameAccountSharesWithNoSheet() async throws {
         try await withDefaults { defaults in
             let result = try await ownerRequestShares(join: try Self.join(Self.ownJoin), defaults: defaults)

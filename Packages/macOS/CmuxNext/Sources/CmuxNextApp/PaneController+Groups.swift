@@ -82,9 +82,9 @@ extension PaneController {
                 _ = try await c.ungroupTabGroup(group, transaction: t)
             }
         case .close:
+            let closeSizing = LayoutSizingCoordinator.closePolicy(daemon: daemon, layoutModel: workspace?.layoutModel)
             groupCommand(.close) { c, t, v2 in
-                if v2 { return try await c.state.closeTabGroup(id) }
-                _ = try await c.closeTabGroup(group, transaction: t)
+                if v2 { return try await c.state.closeTabGroup(id, closeSizing: closeSizing) } else { _ = try await c.closeTabGroup(group, closeSizing: closeSizing, transaction: t) }
             }
         case .moveToNewWindow:
             // The menu's Move Group to New Window: the action places the moved

@@ -501,10 +501,11 @@ public final class MacScreenPages {
 
     /// Tab `key` opened unselected with a scope waiting (`macScreen.open --autoconnect`
     /// into a background tab): its screen is made now and asks the hub, so it connects
-    /// without waiting to be shown. Any other tab waits to be shown, as before.
+    /// without waiting to be shown. Any other tab waits to be shown, as before. A confirmed tab's scope already moved
+    /// from ``pendingScopes`` to its own (``prepare(_:record:byPerson:)``), so that one counts too.
     public func connectInBackground(_ key: String) {
         guard let record = records[key], let device = record.deviceID, confirmed[key] == record,
-              pendingScopes[device] != nil || tabs[key] != nil else { return }
+              tabScopes[key] != nil || pendingScopes[device] != nil || tabs[key] != nil else { return }
         _ = makeView(for: key)
         tabs[key]?.pane?.start()
     }

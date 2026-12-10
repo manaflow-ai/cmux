@@ -181,7 +181,9 @@ pub(super) fn fetch(
                 redact_login(&origin)
             ));
         }
-        git(Some(clone), ["fetch", "--quiet", "--tags", "--prune", "origin"])
+        // `--force`: the clone is a cache, so a tag the repository moved (cmux's `nightly`) moves
+        // here too; without it git refuses the whole fetch ("would clobber existing tag").
+        git(Some(clone), ["fetch", "--quiet", "--tags", "--force", "--prune", "origin"])
             .map_err(|said| format!("git fetch {url} failed: {said}"))?;
         // The default branch may have moved or been renamed.
         let _ = git(Some(clone), ["remote", "set-head", "origin", "--auto"]);

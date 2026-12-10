@@ -7,11 +7,6 @@
 //! land.
 use super::*;
 
-/// The schemas `transfer_begin` gives a bundle (`hub/transfer_out.rs`): the durable one for
-/// cmux-harness, else v1.
-const TRANSFER_SCHEMA: &str = "acpmux.transfer.v1";
-const DURABLE_TRANSFER_SCHEMA: &str = "acpmux.transfer.v2";
-
 /// A client of the target's daemon: the ssh forward that carries it (none for this machine's
 /// own daemon, `--machine local`), and the daemon's `initialize` reply on it.
 pub(super) struct Opened {
@@ -33,33 +28,9 @@ pub(super) async fn open(target: &Target, remote: &RemoteDaemon) -> Result<Opene
     Ok(Opened { forward, dst, init })
 }
 
-/// The manifest `transfer_begin` would answer, as far as the chat's `_acpmux/info` tells it
-/// before the freeze: its id, harness and schema, and the epoch the move would carry (one past
-/// the chat's own; a source that does not report it sends none, and the target then does not
-/// judge the epoch).
-pub(super) fn manifest(id: &str, info: &Value) -> Value {
-    let harness = info.get("harness").and_then(Value::as_str).unwrap_or_default();
-    let schema = if harness == "cmux-harness" { DURABLE_TRANSFER_SCHEMA } else { TRANSFER_SCHEMA };
-    let mut manifest = json!({"schema": schema, "sessionId": id, "session": {"harness": harness}});
-    if let Some(epoch) = info.get("ownershipEpoch").and_then(Value::as_u64) {
-        manifest.set("epoch", json!(epoch + 1));
-    }
-    // The agent its harness runs, when the chat's info says: the target names its own harness
-    // for the same agent in a refusal, and checks `--as` against it.
-    if let Some(family) = info.get("family").and_then(Value::as_str).filter(|f| !f.is_empty()) {
-        manifest.set("harnessFamily", json!(family));
-    }
-    // The env names its first start had that it does not carry, and its preset: the target
-    // names those a start there would lack (RFD 0181 B7, `session_manifest::env_to_ask`).
-    let env = info.get("manifestEnv");
-    if let Some(names) = env.and_then(|e| e.get("names")).filter(|n| n.is_array()) {
-        manifest.set("env", names.clone());
-        if let Some(preset) = env.and_then(|e| e.get("preset")).and_then(Value::as_str) {
-            manifest.set("preset", json!(preset));
-        }
-    }
-    manifest
-}
+/// The manifest the target is asked about ([`crate::transfer_preflight::manifest`]): one builder for
+/// this CLI's dry run and the app's `cmux link agent move --preflight`.
+pub(super) use crate::transfer_preflight::manifest;
 
 /// What the target said of the chat.
 #[derive(Debug, PartialEq)]

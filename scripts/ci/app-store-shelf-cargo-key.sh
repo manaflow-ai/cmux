@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # The R2 keys of the App Store shelf check's cargo build, printed as GITHUB_OUTPUT lines. The seed
 # (.github/workflows/app-store-shelf-cargo-seed.yml, feat-cmux-next pushes) saves under them; the shelf jobs
-# (cmux-next-guards.yml app-store-shelf-pr, app-store-shelf.yml shelf) restore them before
-# scripts/ci/app-store-shelf-check.sh, so all three call this one script.
+# (cmux-next-guards.yml app-store-shelf-pr, app-store-shelf.yml shelf, nightly.yml check-nightly-app-store-shelf)
+# restore them before
+# scripts/ci/app-store-shelf-check.sh, so all of them call this one script.
 #
 # Why: every shelf run that reached its inputs compiled cmux-tui's `it` test binary cold, 635 crates, with no
 # cargo cache: 5 to 12 min of a 5 to 13 min job, about 50 of 257 shelf jobs an hour (2026-11-27).

@@ -41,6 +41,17 @@ impl CompactModel for Model {
     }
 }
 
+/// The compactor's slots for a test: never over budget. `Slots::new` reads
+/// the machine's own load, so on a busy test runner no warm session started
+/// and the warm assertions failed (rust workspaces at 77ceb142, cmux#77196).
+pub fn slots() -> Arc<optchat_chief::compactor::Slots> {
+    optchat_chief::compactor::Slots::with_budget(
+        optchat_chief::compactor::COMPACTOR_SESSIONS,
+        optchat_chief::compactor::WARM_SESSIONS,
+        Box::new(|| false),
+    )
+}
+
 pub fn open_chat(dir: &Path) -> Arc<OptChat> {
     let config = Config {
         reporter: Arc::new(|_| {}),
@@ -710,6 +721,14 @@ pub struct Agents {
     /// Each session's `.claude/settings.json` in its cwd when it started
     /// (None: no file), in `specs` order.
     pub session_settings: Vec<Option<String>>,
+    /// The daemon (socket) this port talks to now (`AgentPort::daemon`);
+    /// None: the port cannot say, as before daemons were told apart.
+    pub daemon: Option<String>,
+    /// The daemon each session was made on: `events` finds a session only on
+    /// its own daemon (acpmux: "no session matches"), `events_on` reads there.
+    pub session_daemons: BTreeMap<String, String>,
+    /// Daemons that no longer answer (`session_on` finds nothing there).
+    pub daemons_down: BTreeSet<String>,
 }
 
 /// An `_acpmux/harnesses` answer as a machine with `sr` and `claude` on
@@ -953,7 +972,11 @@ impl AgentPort for FakeAgents {
         let settings = std::fs::read_to_string(spec.cwd.join(".claude").join("settings.json")).ok();
         inner.session_settings.push(settings);
         inner.specs.push(spec.clone());
-        Ok(format!("s{}", inner.specs.len()))
+        let id = format!("s{}", inner.specs.len());
+        if let Some(daemon) = inner.daemon.clone() {
+            inner.session_daemons.insert(id.clone(), daemon);
+        }
+        Ok(id)
     }
 
     fn start_prompt(
@@ -1021,10 +1044,55 @@ impl AgentPort for FakeAgents {
         Ok(())
     }
 
+    fn daemon(&self) -> Option<String> {
+        self.inner.lock().unwrap().daemon.clone()
+    }
+
+    fn session_on(
+        &self,
+        daemon: &str,
+        id: &str,
+    ) -> Result<Option<cmux_chief::acp::SessionSummary>, String> {
+        {
+            let inner = self.inner.lock().unwrap();
+            if inner.daemons_down.contains(daemon)
+                || inner.session_daemons.get(id).map(String::as_str) != Some(daemon)
+            {
+                return Ok(None);
+            }
+        }
+        self.session(id)
+    }
+
+    fn events_on(
+        &self,
+        daemon: &str,
+        session: &str,
+        after: u64,
+    ) -> Result<Vec<AcpmuxEvent>, String> {
+        let inner = self.inner.lock().unwrap();
+        if inner.session_daemons.get(session).map(String::as_str) != Some(daemon) {
+            return Err(format!("events: no session matches {session}"));
+        }
+        Ok(inner
+            .events
+            .get(session)
+            .into_iter()
+            .flatten()
+            .filter(|e| e.seq > after)
+            .cloned()
+            .collect())
+    }
+
     fn events(&self, session: &str, after: u64) -> Result<Vec<AcpmuxEvent>, String> {
         let inner = self.inner.lock().unwrap();
         if let Some(e) = &inner.events_error {
             return Err(e.clone());
+        }
+        if let (Some(made), Some(here)) = (inner.session_daemons.get(session), &inner.daemon)
+            && made != here
+        {
+            return Err(format!("events: no session matches {session}"));
         }
         Ok(inner
             .events
@@ -1306,6 +1374,7 @@ pub fn settings(dir: &Path) -> Settings {
         engine_file: None,
         families: Default::default(),
         codex_preset: None,
+        other_preset: None,
         brains: Default::default(),
         settings_file: dir.join("settings.json"),
         trace_dir: Some(dir.join("traces")),

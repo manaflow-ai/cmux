@@ -156,14 +156,16 @@ public final class WebDevOverrideWatcher {
         // A background change waits out a page in sight (WebSwapGate's sight half, as a web update does).
         let holds = { (page: PageWebView) in background && deferred.inSight(page) }
         let shown = served.shown
-        let held = shown.compactMap { view in pages.first { $0.webKitView === view }.flatMap { holds($0) ? $0 : nil } }
-        let heldViews = Set(held.map { ObjectIdentifier($0.webKitView) })
+        let held = shown.compactMap { view in pages.first { $0.webKitViewIfLoaded === view }.flatMap { holds($0) ? $0 : nil } }
+        let heldViews = Set(held.compactMap { $0.webKitViewIfLoaded.map(ObjectIdentifier.init) })
         // Each served view swaps at its own safe point (``WebBundleGracefulReload``), in place with no
         // visible reload (``WebBundleServedViews/reload(_:to:)``), not all of them blank at once.
         watcher.gracefulReload.reload(shown.filter { !heldViews.contains(ObjectIdentifier($0)) },
                                       to: WebBundleOverlay.shared.activeTree, served: served)
         for page in held {
-            deferred.hold(page) { page in served.reload([page.webKitView], to: WebBundleOverlay.shared.activeTree) }
+            deferred.hold(page) { page in
+                if let wk = page.webKitViewIfLoaded { served.reload([wk], to: WebBundleOverlay.shared.activeTree) }
+            }
         }
         let webKit = shown.count - held.count
         // The counts of what follows: pages that move to WebKit, or Chromium pages that reload.

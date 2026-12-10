@@ -101,6 +101,7 @@ impl ConfigStore {
             ConfigStore { state, config_path, seed_path, state_dir, history, last_good, reader };
         store.catch_up();
         store.migrate_once();
+        store.restore_explicit_offs();
         store.note_good();
         store.write_cache();
         store
@@ -126,9 +127,7 @@ impl ConfigStore {
             return;
         }
         let mut ledger = Ledger::read(&dir);
-        let at = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs());
+        let at = now_secs();
         for migration in pending(&self.state.file_root, &ledger) {
             let moved = !migration.edits.is_empty();
             if moved {
@@ -153,6 +152,68 @@ impl ConfigStore {
             }
             ledger.record(migration.id, moved, at);
         }
+        let _ = ledger.write(&dir);
+    }
+
+    /// Gives back, once, a person's "off" for the phone settings T45 turned on by default, read from the
+    /// settings history ([`crate::migrations::explicit_off`]). The ledger records the run, with or without a
+    /// change, so a later change is never read as an old one.
+    fn restore_explicit_offs(&mut self) {
+        use crate::migrations::explicit_off::{ID, plan, ran_before_t45};
+        use crate::migrations::once::Ledger;
+
+        let Some(dir) = self.state_dir.clone() else { return };
+        if self.state.file_problem.is_some() || Ledger::read(&dir).has(ID) {
+            return;
+        }
+        // No file of the person's own (none yet, or a classic seed): nothing was turned off in it, so the run is
+        // recorded without the config lock. The lock file goes beside the settings file and creates its folder,
+        // and before the first save that folder does not exist: a new install must not get one from this run
+        // (idle_wakeups::cmux_next_daemon_idle_ignores_writes_below_a_missing_settings_folder, red from #75973).
+        if !self.config_path.is_file() {
+            let mut ledger = Ledger::read(&dir);
+            ledger.record(ID.to_string(), false, now_secs());
+            let _ = ledger.write(&dir);
+            return;
+        }
+        let Some(_lock) = lock_config(&self.config_path) else { return };
+        self.reload();
+        let mut ledger = Ledger::read(&dir);
+        if self.state.file_problem.is_some() || ledger.has(ID) {
+            return;
+        }
+        let history = self.history.as_ref().map(HistoryLog::read).unwrap_or_default();
+        let before_t45 =
+            ran_before_t45(&history, ledger.applied.values().map(|recorded| recorded.at));
+        // No file of the person's own (none yet, or a classic seed): nothing was turned off in it.
+        let edits = if self.config_path.is_file() {
+            plan(&self.state.file_root, &history, before_t45)
+        } else {
+            Vec::new()
+        };
+        let mut moved = false;
+        if !edits.is_empty() {
+            let meta = store::WriteMeta {
+                origin: store::Origin::App,
+                if_revision: Some(self.state.revision()),
+                ..Default::default()
+            };
+            match self.apply_locked(Op::Edit { edits, meta }, true).result {
+                Ok(_) => {
+                    moved = true;
+                    eprintln!("cmux settings migration: {ID}");
+                }
+                // A hand edit during the run or an I/O failure: run again on the next open.
+                Err(
+                    Refusal::RevisionConflict { .. }
+                    | Refusal::FileUnreadable { .. }
+                    | Refusal::Io { .. },
+                ) => return,
+                // A managed value: the policy decides, and the file keeps no copy.
+                Err(_) => {}
+            }
+        }
+        ledger.record(ID.to_string(), moved, now_secs());
         let _ = ledger.write(&dir);
     }
 
@@ -441,6 +502,13 @@ fn read_theme(config_dir: &Path, name: &str) -> ThemeRead {
         read: theme_file::source(config_dir, name, None),
         folder: Some(theme_file::folder(config_dir)),
     }
+}
+
+/// Unix seconds now (a migration ledger's `at`).
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 /// The settings file's text, or the seed's while the file does not exist.

@@ -148,17 +148,87 @@ class StubShape(unittest.TestCase):
         steps = turn["steps"]
         self.assertEqual(steps[0], {"shell": "cat cmux-folder-proof.txt"})
         self.assertIn("agent-browser open", steps[1]["shell"])
+        self.assertIn("chromium-browser --headless=new", steps[1]["shell"])  # the Cloud machine has no agent-browser
         self.assertTrue(steps[2]["text"].startswith("MARK title="))
         self.assertIn("folder={{result.0", steps[2]["text"])
         no_folder = proof_model_stub.script("https://example.com/", "MARK", None)["steps"]
         self.assertEqual(len(no_folder), 2)
         self.assertNotIn("folder=", no_folder[1]["text"])
 
+    def test_browser_step_reads_the_title_without_agent_browser(self):
+        # Run 48136781935 prod: the machine has Chromium but no agent-browser; the step still prints the page title.
+        import subprocess, tempfile
+        url = "https://example.com/?cmux_browser_proof=ab"
+        with tempfile.TemporaryDirectory() as bin_dir:
+            fake = Path(bin_dir, "chromium-browser")
+            fake.write_text("#!/bin/sh\nprintf '<html><head><title>Example Domain</title></head>\\n<body></body></html>\\n'\n")
+            fake.chmod(0o755)
+            env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": bin_dir}
+            done = subprocess.run(["/bin/sh", "-c", proof_model_stub.browser_shell(url)], env=env,
+                                  capture_output=True, text=True, timeout=30)
+            self.assertEqual((done.returncode, done.stdout), (0, "Example Domain\n"))
+            fake.write_text("#!/bin/sh\nexit 1\n")
+            done = subprocess.run(["/bin/sh", "-c", proof_model_stub.browser_shell(url)], env=env,
+                                  capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(done.returncode, 0)
+
     def test_install_command_points_the_agent_and_says_ready(self):
         for claude in (True, False):
             cmd = proof_model_stub.install_command(claude, "nonce123", {"version": 1, "steps": []})
             self.assertTrue(cmd.endswith('echo "stub-ready $port"'))
             self.assertIn("nonce123", cmd)
+
+    def test_claude_install_runs_the_machine_on_its_own_made_up_login(self):
+        # Runs 46915890340, 47139937262, 47364826152: with no sign-in of its own the machine's Claude took the team
+        # route, whose --settings outranks settings.json, so the stub logged nothing and the made-up login got a 401.
+        key = proof_model_stub.claude_login()
+        cmd = proof_model_stub.install_command(True, "nonce123", {"version": 1, "steps": []}, claude_key=key)
+        self.assertIn(f'proof-model-stub-point.py "$port" {key};', cmd)
+        program = proof_model_stub.CLAUDE_SETTINGS_PROGRAM
+        self.assertIn("c['env']['ANTHROPIC_API_KEY'] = sys.argv[2]", program)
+        self.assertIn(f"pathlib.Path({proof_model_stub.CLAUDE_CHOICE_DIR!r})", program)
+        codex = proof_model_stub.install_command(False, "nonce123", {"version": 1, "steps": []}, claude_key=key)
+        self.assertNotIn(key, codex)
+        with self.assertRaises(ValueError):
+            proof_model_stub.install_command(True, "n", {"version": 1, "steps": []}, claude_key="sk-ant-oat01-real")
+
+    def test_claude_settings_program_writes_key_and_choice(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as home:
+            program = proof_model_stub.CLAUDE_SETTINGS_PROGRAM.replace("/home/cmux", home)
+            subprocess.run([sys.executable, "-I", "-c", program, "4242", "sk-ant-oat01-proofstubabc"], check=True,
+                           capture_output=True)
+            env = json.loads(Path(home, ".claude/settings.json").read_text())["env"]
+            self.assertEqual(env, {"ANTHROPIC_BASE_URL": "http://127.0.0.1:4242",
+                                   "ANTHROPIC_API_KEY": "sk-ant-oat01-proofstubabc",
+                           "ANTHROPIC_AUTH_TOKEN": "sk-ant-oat01-proofstubabc"})
+            self.assertEqual(Path(home, ".config/cmux/agent-auth/claude").read_text(), "own\n")
+            # No key (a caller with no made-up login): only the base URL, and no choice is recorded.
+            Path(home, ".claude/settings.json").unlink()
+            Path(home, ".config/cmux/agent-auth/claude").unlink()
+            subprocess.run([sys.executable, "-I", "-c", program, "4243"], check=True, capture_output=True)
+            env = json.loads(Path(home, ".claude/settings.json").read_text())["env"]
+            self.assertEqual(env, {"ANTHROPIC_BASE_URL": "http://127.0.0.1:4243"})
+            self.assertFalse(Path(home, ".config/cmux/agent-auth/claude").exists())
+
+    def test_choice_dir_is_acpmux_and_the_journeys(self):
+        rs = (ROOT / "cmux-tui/crates/acpmux/src/codex_cloud_auth.rs").read_text(encoding="utf-8")
+        rel = re.search(r'pub\(crate\) const CHOICE_DIR: &str = "([^"]+)";', rs).group(1)
+        self.assertEqual(proof_model_stub.CLAUDE_CHOICE_DIR, "/home/cmux/" + rel)
+        journey = (ROOT / "scripts/cmux-next/cloud-journey.ts").read_text(encoding="utf-8")
+        self.assertIn(f'export const GUEST_AGENT_AUTH_DIR = "{proof_model_stub.CLAUDE_CHOICE_DIR}";', journey)
+
+    def test_ci_model_stub_marker_is_acpmux_and_install_writes_it(self):
+        # The app sends the team route itself for a team account, so the machine's daemon sets it and the delivered
+        # login aside only while this marker names the loopback stub (key_check.rs CI_MODEL_STUB_FILE).
+        rs = proof_model_stub.ACPMUX_KEY_CHECK_RS.read_text(encoding="utf-8")
+        self.assertIn(f'pub const CI_MODEL_STUB_FILE: &str = "{proof_model_stub.CI_MODEL_STUB_FILE}";', rs)
+        cmd = proof_model_stub.install_command(True, "nonce", {"version": 1, "steps": []})
+        self.assertIn(proof_model_stub.ci_marker_command("$port"), cmd)
+        self.assertLess(cmd.index(proof_model_stub.CI_MODEL_STUB_FILE), cmd.index("stub-ready"))
+        self.assertIn(f"{proof_model_stub.CLAUDE_CHOICE_DIR}/{proof_model_stub.CI_MODEL_STUB_FILE}",
+                      proof_model_stub.ci_marker_command("4243"))
 
     def test_check_stub_starts_and_answers(self):
         import tempfile

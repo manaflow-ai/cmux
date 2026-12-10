@@ -17,7 +17,7 @@ Start the live mode for the surface (details in the `cmux-live` skill):
 |---|---|
 | Web (`webviews/`, any Vite or React app) | `cmux live start --worktree <checkout>` (saved edits show at once) |
 | Rust (cmux-tui, acpmux) | `cmux live start --rust --build-host HOST`; a merged commit: `scripts/cmux-next/hot-apply.py apply SHA` |
-| Swift edits inside function bodies | `cmux live start --swift` (live code) |
+| Swift edits inside function bodies | nothing: a tagged DEV build (`reload.sh --tag T --launch`) is live from launch, every save shows in seconds with state kept; `cmux live start --swift` for an app built otherwise (live code) |
 | A copy of the person's NIGHTLY with your web or daemon change | `cmux app try .` |
 | Swift view changes no hot-swap takes (new views, layout, a new type) | the tiny shell build below, not the app build |
 
@@ -70,14 +70,15 @@ replies to show progress; the card already shows it.
 
 ## 4. At turn end: say how to try it
 
-End with `wrap_up` (its actions are plain strings). Put the exact command in the recap:
+End your answer with the exact command to try it (the chat does not draw a wrap-up's recap):
 `cmux app try <PR>` (a copy of the person's NIGHTLY with the change swapped in) or, for a web-only
 change, `cmux customize use pr:N` (undo: `cmux customize library off pr-N`; the `cmux-hot-loop`
-skill lists the branch, commit and working-copy forms). When you want their answer, ask:
+skill lists the branch, commit and working-copy forms). When you want their answer, ask with
+`wrap_up` (its actions are plain strings):
 
 ```json
 {
-  "recap": "The sidebar rows are 4 px tighter; the turn's card shows before and after. Try it: cmux app try 123.",
+  "recap": "Sidebar rows 4 px tighter.",
   "ask": "Keep the tighter sidebar?",
   "actions": ["Keep it", "Not now"]
 }

@@ -24,7 +24,7 @@ fi
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # A fleet step builds with its pool's pinned Xcode (scripts/ci/xcode-pins.txt), as
 # package-test-lane.sh does, never the host's xcode-select default. On 2026-11-21
-# aws-m4pro-2 and -4 defaulted to Xcode 26.3 (Swift 6.2.4), whose generated
+# two cloud Macs defaulted to Xcode 26.3 (Swift 6.2.4), whose generated
 # Bundle.module takes CmuxNext's MainActor default isolation, so every nonisolated
 # strings type failed to compile there (FileGridStrings first). The host default
 # stays as it is (CMUX_CI_SKIP_XCODE_SELECT); a caller's DEVELOPER_DIR wins.
@@ -142,7 +142,7 @@ if [ -n "${CMUX_SWIFT_TEST_SUITES:-}" ]; then
     echo "CMUX_SWIFT_TEST_SUITES must be comma-separated suite names, Suite or Target.Suite (got '$CMUX_SWIFT_TEST_SUITES')" >&2
     exit 2
   fi
-  IFS=, read -r -a only_suites <<< "$CMUX_SWIFT_TEST_SUITES"
+  IFS=, read -r -a only_suites < <(printf '%s\n' "$CMUX_SWIFT_TEST_SUITES")
   # Before the build (11-58 min on the fleet): refuse a name the package's test
   # sources never mention, a typo or another package's suite. The scan lets
   # through anything it is unsure of; the check after `swift test list` decides.

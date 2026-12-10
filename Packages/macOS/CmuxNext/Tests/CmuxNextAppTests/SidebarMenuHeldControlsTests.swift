@@ -4,7 +4,7 @@ import CmuxNextDesign
 import Testing
 
 /// Leo 2026-10-26: "If it's a toggle, if it's something like that, then you keep it on when you click the context
-/// menu, when you click the top, the drop-down, the popover, whatever the fucking. We say we keep it." A hover-revealed
+/// menu, when you click the top, the drop-down, the popover, whatever the . We say we keep it." A hover-revealed
 /// control stays shown and lit while the menu, popover or editor it opened is open, though the pointer leaves for it.
 /// Leo 2026-10-27: "why are you giving it the entire row when it's only this small little section? Just don't do that.
 /// Don't ever do that." Only that control lights: the row keeps its own fill. One test per row kind.

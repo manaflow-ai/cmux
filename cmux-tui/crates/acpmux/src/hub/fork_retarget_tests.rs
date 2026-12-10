@@ -57,7 +57,7 @@ fn hub() -> Arc<Hub> {
 }
 
 fn to(harness: &str) -> Retarget {
-    Retarget { harness: harness.into(), model: None, remote: false }
+    Retarget { harness: harness.into(), model: None, remote: false, person: false }
 }
 
 /// The text the agent answered in `session`'s turns.
@@ -178,7 +178,7 @@ async fn a_fork_onto_an_unknown_harness_is_refused() {
 }
 
 fn to_model(harness: &str, model: &str) -> Retarget {
-    Retarget { harness: harness.into(), model: Some(model.into()), remote: false }
+    Retarget { harness: harness.into(), model: Some(model.into()), remote: false, person: false }
 }
 
 /// `${model}` in the target's defaults' env makes the model a spawn parameter, as `session/new`

@@ -14,7 +14,7 @@ key another process posts (CGEventPost: a computer-use driver, a script) is not.
 
 Send and Retry (`session/prompt`) and uploads (`chat.upload`, `chat.upload.begin`) need no gesture.
 They did, and the person's own typed messages kept coming back "Not sent: it needs your own key
-press or click." (Leo, 2026-11-17: "oh god this is so f***ing shitty i can't believe this dialogue
+press or click." (Leo, 2026-11-17: "oh god this is so poor i can't believe this dialogue
 is still in the app + i can't belive that it still occurs ... go remove this"). A Send's gesture
 ticket, if the page reserved one, is redeemed when it can be and never refuses the prompt.
 A Send still spends the person's gesture, so the Enter never pays for the agent's next gated frame.

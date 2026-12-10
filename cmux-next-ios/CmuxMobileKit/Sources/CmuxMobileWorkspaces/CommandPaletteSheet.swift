@@ -51,6 +51,8 @@ struct CommandPaletteSheet: View {
                 }
             }
         }
+        // DEBUG only: the Style menu that tries the prototype palettes. Release keeps today's sheet.
+        .paletteStyleMenuBar()
         // Search is the sheet's purpose (HIG Search fields): the field takes focus once the
         // sheet is up. Set from onAppear alone it was sometimes dropped (rig run).
         .task { searching = true }
@@ -59,13 +61,7 @@ struct CommandPaletteSheet: View {
 
     /// The matching actions, then what the typed text opens, then tabs (every tab in Search
     /// Tabs; matches only once something is typed in the full palette). Return runs the first.
-    private var visibleRows: [PaletteCommand] {
-        let text = scope == .actions ? source.paletteText(query) : []
-        let matched = source.paletteActionRows.filter { $0.matches(query) }
-        let tabs = scope == .tabs || !query.trimmingCharacters(in: .whitespaces).isEmpty
-            ? source.paletteTabs(matching: query.trimmingCharacters(in: .whitespaces), limit: scope == .tabs ? 200 : 30) : []
-        return matched + text + tabs
-    }
+    private var visibleRows: [PaletteCommand] { source.paletteRows(query, scope: scope) }
 
     @ViewBuilder
     private func section(_ kind: PaletteCommand.Section, _ title: String, _ rows: [PaletteCommand]) -> some View {
@@ -90,10 +86,10 @@ private struct PaletteRow: View {
             HStack(spacing: 14) {
                 Image(systemName: command.systemImage)
                     .frame(width: 24)
-                    .foregroundStyle(command.isDestructive ? theme.colors.dangerText.color : theme.colors.label2.color)
+                    .foregroundStyle(command.isDestructive ? Color.red : theme.colors.label2.color)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(command.title)
-                        .foregroundStyle(command.isDestructive ? theme.colors.dangerText.color : theme.colors.label.color)
+                        .foregroundStyle(command.isDestructive ? Color.red : theme.colors.label.color)
                         .lineLimit(1)
                     if let subtitle = command.subtitle, !subtitle.isEmpty {
                         Text(subtitle).font(.footnote).foregroundStyle(theme.colors.label2.color).lineLimit(1)

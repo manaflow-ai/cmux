@@ -42,6 +42,7 @@
 //! so an idle session wakes nothing (tails written since their last sync
 //! wake it once more, for that sync).
 
+mod handoff;
 mod memory_budget;
 mod parked_trim;
 mod recovery;
@@ -487,7 +488,7 @@ impl LogState {
         if room == 0 {
             return;
         }
-        let rest = self.memory_window(window.next_offset, room);
+        let rest = self.memory_window(window.next_offset, room, true);
         if rest.start_offset != window.next_offset || rest.bytes.is_empty() {
             return;
         }
@@ -497,10 +498,16 @@ impl LogState {
     }
 
     /// Kept bytes at or after `after`, at most `budget`, from memory.
-    fn memory_window(&self, after: u64, budget: usize) -> OutputWindow {
+    ///
+    /// `full`: unflushed bytes may predate the tail, and the segment files
+    /// keep them once written, so they are served. Snapshot mode keeps only
+    /// the tail: its unflushed bytes before the tail leave memory at the next
+    /// pass, and serving them made the oldest byte of a read depend on the
+    /// writer's timing (FEEDBACK 9b).
+    fn memory_window(&self, after: u64, budget: usize, full: bool) -> OutputWindow {
         let end = self.next_offset();
-        // Full-mode unflushed bytes may predate the tail; they end at stream end.
-        let from_pending = !self.pending.is_empty()
+        let from_pending = full
+            && !self.pending.is_empty()
             && self.pending_start < self.tail_start
             && self.pending_start + self.pending.len() as u64 == end;
         let source_start = if from_pending { self.pending_start } else { self.tail_start };
@@ -606,6 +613,9 @@ pub(crate) struct OutputStore {
     resume: Mutex<HashMap<TerminalPublicId, (String, u64)>>,
     /// Full mode: stored segment ends by terminal and generation (read at start).
     segment_resume: Mutex<HashMap<(TerminalPublicId, String), u64>>,
+    /// The last output a stopped owner handed over, by terminal (read at
+    /// start, `handoff.rs`): a log that resumes at its end starts with it.
+    handed: Mutex<HashMap<TerminalPublicId, handoff::Handed>>,
     /// Incognito workspace terminals: memory only in every mode
     /// (design/spaces.md "Incognito"). Kept here since the flag row goes
     /// before terminal exits are recorded.
@@ -646,6 +656,7 @@ impl OutputStore {
             resident_trigger: std::sync::atomic::AtomicU64::new(u64::MAX),
             resume: Mutex::new(HashMap::new()),
             segment_resume: Mutex::new(HashMap::new()),
+            handed: Mutex::new(HashMap::new()),
             private: Mutex::new(HashSet::new()),
             public: Mutex::new(HashSet::new()),
             tail_sync_due: Mutex::new(None),
@@ -682,10 +693,18 @@ impl OutputStore {
                 .max()
         };
         let start = snapshot_end.into_iter().chain(segment_end).max().unwrap_or(0);
-        let log = Arc::new(TerminalLog {
-            terminal_id: terminal_id.clone(),
-            state: Mutex::new(LogState::new(generation.clone(), start)),
-        });
+        let mut state = LogState::new(generation.clone(), start);
+        // The bytes the previous owner recorded last: a client that read up
+        // to before `start` continues where it was (handoff.rs).
+        if let Some(handed) =
+            self.handed.lock().unwrap_or_else(PoisonError::into_inner).remove(terminal_id)
+            && let Some((handed_start, bytes)) = handoff::continuing(handed, generation, start)
+        {
+            state.tail_start = handed_start;
+            state.tail = bytes.into();
+        }
+        let log =
+            Arc::new(TerminalLog { terminal_id: terminal_id.clone(), state: Mutex::new(state) });
         logs.insert(terminal_id.clone(), log.clone());
         log
     }
@@ -924,10 +943,10 @@ impl OutputStore {
             {
                 continue;
             }
-            return Some(state.memory_window(after, budget));
+            return Some(state.memory_window(after, budget, self.full.enabled()));
         }
         let state = log.state.lock().unwrap_or_else(PoisonError::into_inner);
-        Some(state.memory_window(after, budget))
+        Some(state.memory_window(after, budget, self.full.enabled()))
     }
 
     /// Terminal replaced from the host snapshot (reconnect): untapped bytes
@@ -1135,6 +1154,39 @@ impl OutputStore {
             }
         }
         self.write_now(mux);
+        self.hand_over(mux);
+    }
+
+    /// After the last pass: each log's in-memory tail goes to the next owner
+    /// (`handoff.rs`), never a private terminal's, nothing in memory mode.
+    fn hand_over(&self, mux: &Mux) {
+        let Some(directory) = self.directory.as_deref() else { return };
+        if self.memory_only() {
+            return;
+        }
+        let logs: Vec<Arc<TerminalLog>> =
+            self.logs.lock().unwrap_or_else(PoisonError::into_inner).values().cloned().collect();
+        for log in logs {
+            if self.is_private(mux, &log.terminal_id) {
+                continue;
+            }
+            let (generation, start, bytes) = {
+                let state = log.state.lock().unwrap_or_else(PoisonError::into_inner);
+                if state.forgotten || state.tail.is_empty() {
+                    continue;
+                }
+                let bytes: Vec<u8> = state.tail.iter().copied().collect();
+                (state.generation.clone(), state.tail_start, bytes)
+            };
+            if let Err(error) =
+                handoff::write(directory, &log.terminal_id, &generation, start, &bytes)
+            {
+                eprintln!(
+                    "cmux-tui: terminal output store: hand over {}: {error:#}",
+                    log.terminal_id.as_str()
+                );
+            }
+        }
     }
 
     /// Store all output now (checkpoint, quit) for reboot respawn. Visits

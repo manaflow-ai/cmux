@@ -9,7 +9,7 @@ import Testing
 /// AXWindow of the app (`ax_window_unresolved`), and nothing under the cmux window led to it. The hosted page view now
 /// lends the page window's content as its accessibility children.
 @MainActor
-@Suite(.serialized, .closesItsWindows) struct CEFHostedPageAccessibilityTests {
+@Suite(.serialized, .closesItsWindows, .inTreePagesOff) struct CEFHostedPageAccessibilityTests {
     final class StandInPageWindow: NSWindow {
         @objc dynamic func isEmbeddedInParentView() -> Bool { true }
     }

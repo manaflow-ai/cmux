@@ -10,6 +10,7 @@
 #       effects=full|reduced (default full: the phones' motion and transparency, below).
 # Output: artifacts/ios-sim-linux/result.tgz with junit.xml, summary.txt and the run's log; exit 0 only when every
 # test that ran passed.
+# bash32-parse: skip (the build fleet's Linux simulator pool runs it (--os linux); mapfile)
 set -euo pipefail
 
 products="${CMUX_CI_PRODUCTS_DIR:-}"
@@ -77,8 +78,8 @@ if [[ -z "$run" ]]; then
   echo "ios-sim-linux-test: no .xctestrun in the build products" >&2
   exit 2
 fi
-# A Swift package's test targets are logic tests whose .xctestrun host is Xcode's xctest agent; agent-sim reads any
-# TestHostPath as app-hosted and refuses the target, so drop that host and agent-sim runs them under its own xctest.
+# A Swift package's test targets are logic tests whose .xctestrun host is Xcode's xctest agent; the Linux simulator runner reads any
+# TestHostPath as app-hosted and refuses the target, so drop that host and the runner runs them under its own xctest.
 logic="${run%.xctestrun}.logic.xctestrun"
 python3 -I "$(dirname "${BASH_SOURCE[0]}")/ios_sim_logic_xctestrun.py" "$run" "$logic" 2>&1 | tee -a "$log"
 run="$logic"

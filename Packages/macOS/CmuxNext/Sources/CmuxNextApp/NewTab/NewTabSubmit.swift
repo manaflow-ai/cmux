@@ -107,7 +107,7 @@ extension NewTabSubmit {
             services.registry.refuse(reason)
         case .terminal(let command):
             // From the chat dock, the main pane, the terminal opens in the strip beside it (Leo 2026-10-30: "not to
-            // fucking open it up in the main fucking pane"); a browser does through openBrowser's own route. Review
+            // open it up in the main pane"); a browser does through openBrowser's own route. Review
             // of #28544 at 39fa77d8: `!ls` typed on the native page as a prompt made its terminal in the dock.
             // Only a person's submission moves: a script's (CLI, MCP) aimed at the dock opens where it asked, as in
             // TabLifecycle (delta review of #28544 at 54e3d1bf).

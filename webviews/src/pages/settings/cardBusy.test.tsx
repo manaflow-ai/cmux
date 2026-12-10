@@ -24,9 +24,9 @@ const { mockGoBack } = await importWithDom(() => import("./mockChannels"));
 const { rowRenders } = await importWithDom(() => import("../../../test/support/commitRenders"));
 
 const restore = installDom();
-afterAll(() => {
+afterAll(async () => {
   setSystemTime();
-  restore();
+  await restore();
 });
 installVirtualSizes({ HTMLElement: globalThis.window.HTMLElement }, settingsCardSizes);
 installCardRects({ HTMLElement: globalThis.window.HTMLElement });

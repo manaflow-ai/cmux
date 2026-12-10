@@ -114,7 +114,7 @@ fn a_no_session_refusal_names_the_close_matches() {
     let plain =
         AppError::no_session_from("x", &daemon(RpcError::not_found("no session matches \"x\"")));
     assert_eq!(plain.message, AppError::no_session("x").message);
-    assert!(crate::cli::send_relay::no_such_session(&app.into()));
+    assert!(crate::send_relay::no_such_session(&app.into()));
 }
 
 /// A send to a Claude Code chat by its id prints how to reach it (`hub/no_session.rs`
@@ -199,4 +199,26 @@ fn an_untyped_error_prints_as_before() {
     crate::recovery::annotate(&mut e, None);
     assert!(e.data.is_none());
     assert_eq!(classify(&daemon(e)).text(), "acpmux: runtime: something odd");
+}
+
+/// Run as `cmux harness login …` in an app terminal, an error reads as cmux's, in plain words: no
+/// engine name and no empty `runtime` code word (first-run findings N6: "acpmux: runtime: Sign in to
+/// UniiChat exited 1"). A code a script acts on stays.
+#[test]
+fn the_cmux_front_door_names_cmux_and_no_code_word() {
+    let app = classify(&anyhow::anyhow!("Sign in to UniiChat stopped before it finished (exit 1)"));
+    assert_eq!(
+        app.text_as("cmux"),
+        "cmux: Sign in to UniiChat stopped before it finished (exit 1)"
+    );
+    assert_eq!(
+        app.text_as("cmux agent"),
+        "cmux agent: Sign in to UniiChat stopped before it finished (exit 1)"
+    );
+    assert_eq!(
+        app.text_as("acpmux"),
+        "acpmux: runtime: Sign in to UniiChat stopped before it finished (exit 1)"
+    );
+    let usage = AppError::new(Code::Usage, "bad", "no such flag --x".to_owned());
+    assert_eq!(usage.text_as("cmux agent"), "cmux agent: usage: no such flag --x");
 }

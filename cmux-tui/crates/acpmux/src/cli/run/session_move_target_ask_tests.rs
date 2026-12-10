@@ -1,5 +1,6 @@
 use super::*;
 use crate::rpc::RpcError;
+use crate::transfer_preflight::{DURABLE_TRANSFER_SCHEMA, TRANSFER_SCHEMA};
 
 fn daemon(code: i64, message: &str) -> anyhow::Error {
     anyhow::Error::from(crate::client::DaemonError(RpcError::new(code, message)))

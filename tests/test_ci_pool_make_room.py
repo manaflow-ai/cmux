@@ -95,7 +95,8 @@ class PoolMakeRoom(unittest.TestCase):
         room = text.index("- name: Make room on the pool host (aarch64 macOS on Linux)")
         step = text[room : text.index("\n      - name:", room + 1)]
         self.assertIn("scripts/ci/pool-make-room.sh", step)
-        self.assertIn("startsWith(runner.name, 'cmux-runner-pool-')", step)
+        # Every runner but a Blacksmith VM: GCP pool VMs and owned servers alike (#72088).
+        self.assertIn("!startsWith(runner.name, 'blacksmith')", step)
         self.assertIn("matrix.darwin_on_linux", step)
         self.assertIn("continue-on-error: true", step)
         self.assertLess(room, text.index("- name: Restore the cargo build from R2"))

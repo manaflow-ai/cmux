@@ -28,19 +28,17 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use cmux_rd_link::dlink::TurnName;
-use cmux_remote::provider::BoundCredential;
 use serde_json::{Value, json};
 use url::Url;
 use zeroize::Zeroizing;
 
 use super::contract::Vmk;
+use super::ticket_cache;
 
 /// The longest ticket accepted (cmux-remote's relay credential bound).
 const MAX_SECRET_BYTES: usize = 4096;
 /// One fetch's HTTP deadline (also bounded by the dial's own deadline).
 pub(super) const FETCH_TIMEOUT: Duration = Duration::from_secs(20);
-/// A cached ticket is reused until this long before it expires.
-const TICKET_MARGIN_SECS: u64 = 30;
 /// The team selector cmux-platform reads (`TeamSelect.ts` `TEAM_HEADER`).
 const TEAM_HEADER: &str = "x-cmux-team";
 
@@ -308,43 +306,7 @@ impl SourceError {
     pub(super) fn is_mesh_pending(&self) -> bool {
         self.retryable && self.detail.contains(SSH_MESH_PENDING)
     }
-
-    /// The platform's `retry-after` (whole seconds), kept in a 429's detail
-    /// as `(retry after N s)` after its code, so the route line's code stays
-    /// the same (`ssh_key_429_cloud_rate_limited`).
-    pub(super) fn retry_after(mut self, seconds: Option<u64>) -> Self {
-        if let Some(seconds) = seconds.filter(|_| self.detail.contains(ANSWERED_429)) {
-            self.detail.push_str(&format!(" {RETRY_AFTER_MARK}{seconds} s)"));
-        }
-        self
-    }
-
-    /// How long a 429 holds every later ask of the same budget: the
-    /// platform's `retry-after` when it named one, else
-    /// [`RATE_LIMIT_HOLD`], never more than [`MAX_RATE_LIMIT_HOLD`]. Not a 429: none.
-    pub(super) fn rate_limit_hold(&self) -> Option<Duration> {
-        if !self.detail.contains(ANSWERED_429) {
-            return None;
-        }
-        let named = self
-            .detail
-            .split_once(RETRY_AFTER_MARK)
-            .and_then(|(_, rest)| rest.split(' ').next()?.parse::<u64>().ok());
-        Some(named.map_or(RATE_LIMIT_HOLD, Duration::from_secs).min(MAX_RATE_LIMIT_HOLD))
-    }
 }
-
-/// A platform 429 in a [`SourceError`]'s detail ([`read_ssh_endpoint`]).
-const ANSWERED_429: &str = "cmux-platform answered 429 ";
-/// Where [`SourceError::retry_after`] keeps the platform's wait.
-const RETRY_AFTER_MARK: &str = "(retry after ";
-/// A 429 that names no wait holds asks this long: ssh-endpoint's own words
-/// are "retry in a minute" (cmux-platform `SshEndpointRoute.ts`
-/// `rate_limited`, whose budget `CLOUD_MUTATION_LIMIT` refills 30 a minute
-/// per person, key `cloud-ssh-endpoint:<user>`).
-pub(super) const RATE_LIMIT_HOLD: Duration = Duration::from_secs(60);
-/// The longest a named `retry-after` holds asks.
-const MAX_RATE_LIMIT_HOLD: Duration = Duration::from_secs(300);
 
 /// cmux-platform's fixed code for a carrier key refused until the mesh's
 /// access rules cover the VM (`SshEndpointRoute.ts` `mesh_pending`).
@@ -660,18 +622,17 @@ impl HttpSource {
         body: &Value,
         timeout: Duration,
     ) -> Result<(u16, Value), SourceError> {
-        let (status, body, _, _) = self.post_timed(path, body, timeout).await?;
+        let (status, body, _) = self.post_timed(path, body, timeout).await?;
         Ok((status, body))
     }
 
-    /// [`Self::post_within`], with the answer's `server-timing` header as [`ticket_split`] reads it,
-    /// and its `retry-after` in whole seconds.
+    /// [`Self::post_within`], with the answer's `server-timing` header as [`ticket_split`] reads it.
     async fn post_timed(
         &self,
         path: &str,
         body: &Value,
         timeout: Duration,
-    ) -> Result<(u16, Value, Option<String>, Option<u64>), SourceError> {
+    ) -> Result<(u16, Value, Option<String>), SourceError> {
         let credential = self.request_credential().await?;
         // The proxy answer, asked off this thread once; later requests read it cached.
         cmux_proxy::proxy::warm(&self.api).await;
@@ -695,12 +656,7 @@ impl HttpSource {
             .get("server-timing")
             .and_then(|value| value.to_str().ok())
             .and_then(ticket_split);
-        let retry_after = response
-            .headers()
-            .get("retry-after")
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.trim().parse::<u64>().ok());
-        Ok((status, response.json().await.unwrap_or(Value::Null), split, retry_after))
+        Ok((status, response.json().await.unwrap_or(Value::Null), split))
     }
 
     /// Who the current credential names, read afresh (a stdin token, else
@@ -758,7 +714,7 @@ impl CarrierSource for HttpSource {
             Some(key) => json!({ "noise_key": key_text(key), "bind_grant": true }),
             None => json!({}),
         };
-        let (status, body, split, _) = self
+        let (status, body, split) = self
             .post_timed(&format!("/v1/cloud/machines/{machine}/carrier"), &body, FETCH_TIMEOUT)
             .await?;
         let mut answer = read_reply(status, &body)?;
@@ -772,10 +728,9 @@ impl CarrierSource for HttpSource {
         public_key: &str,
     ) -> Result<SshEndpoint, SourceError> {
         let body = json!({ "publicKey": public_key, "purpose": "carrier" });
-        let (status, body, _, retry_after) = self
-            .post_timed(&format!("/v1/cloud/machines/{machine}/ssh-endpoint"), &body, FETCH_TIMEOUT)
-            .await?;
-        read_ssh_endpoint(status, &body, now_unix()).map_err(|error| error.retry_after(retry_after))
+        let (status, body) =
+            self.post(&format!("/v1/cloud/machines/{machine}/ssh-endpoint"), &body).await?;
+        read_ssh_endpoint(status, &body, now_unix())
     }
 
     async fn exec(
@@ -806,116 +761,6 @@ impl CarrierSource for HttpSource {
 
 pub(super) fn now_unix() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
-
-/// The relay credential for each control connect and allocation: one
-/// ticket reused until [`TICKET_MARGIN_SECS`] before it expires, then a
-/// fresh fetch. A ticket that names its grant (`bind_grant`, cmuxterm-hq#19075)
-/// travels with that grant, which the relay spends once per lane, for at most
-/// [`GRANT_LANES`] lanes: after that many allocations, or once it expires, the
-/// pair is fetched afresh with the device key, which mints a new grant. An
-/// unbound ticket is renewed by a ticket-only fetch, as before.
-pub(super) struct TicketCache {
-    source: Arc<dyn CarrierSource>,
-    machine: String,
-    key: [u8; 32],
-    held: Mutex<Option<Held>>,
-}
-
-/// The lanes the relay admits on one grant (cmux-platform
-/// workers/cmux-remote-relay/src/grant.rs `MAX_GRANT_LANES`).
-pub(super) const GRANT_LANES: u32 = 4;
-
-struct Held {
-    ticket: Zeroizing<String>,
-    grant: Option<Zeroizing<String>>,
-    expires_at: u64,
-    /// Allocations this pair was handed out for (counted only when bound).
-    uses: u32,
-}
-
-impl Held {
-    fn of(answer: CarrierAnswer) -> Self {
-        let grant = answer.grant.filter(|_| ticket_names_grant(&answer.ticket));
-        Self { ticket: answer.ticket, grant, expires_at: answer.expires_at, uses: 0 }
-    }
-}
-
-/// Whether a `v2.<claims>.<mac>` relay ticket's claims name a grant. The
-/// claims are not secret; the relay checks the MAC.
-pub(super) fn ticket_names_grant(ticket: &str) -> bool {
-    let mut parts = ticket.split('.');
-    let (Some("v2"), Some(claims), Some(_), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return false;
-    };
-    URL_SAFE_NO_PAD
-        .decode(claims)
-        .ok()
-        .and_then(|claims| serde_json::from_slice::<Value>(&claims).ok())
-        .is_some_and(|claims| claims.get("grant").is_some_and(Value::is_string))
-}
-
-impl TicketCache {
-    pub(super) fn new(
-        source: Arc<dyn CarrierSource>,
-        machine: String,
-        key: [u8; 32],
-        first: &CarrierAnswer,
-    ) -> Arc<Self> {
-        Arc::new(Self { source, machine, key, held: Mutex::new(Some(Held::of(first.clone()))) })
-    }
-
-    /// A ticket that is good for at least the margin at `now` (Unix seconds).
-    pub(super) fn usable(expires_at: u64, now: u64) -> bool {
-        now.saturating_add(TICKET_MARGIN_SECS) < expires_at
-    }
-
-    /// The ticket alone, for a control socket's authentication: it spends no
-    /// grant.
-    #[cfg(test)]
-    pub(super) async fn ticket(&self) -> Result<String, ()> {
-        self.take(false).await.map(|credential| credential.ticket.to_string())
-    }
-
-    /// The ticket and its grant, for one lane's allocation.
-    pub(super) async fn credential(&self) -> Result<BoundCredential, ()> {
-        self.take(true).await
-    }
-
-    async fn take(&self, allocation: bool) -> Result<BoundCredential, ()> {
-        {
-            let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(pair) = held.as_mut()
-                && Self::usable(pair.expires_at, now_unix())
-                && (pair.grant.is_none() || !allocation || pair.uses < GRANT_LANES)
-            {
-                if allocation && pair.grant.is_some() {
-                    pair.uses += 1;
-                }
-                return Ok(BoundCredential {
-                    ticket: pair.ticket.clone(),
-                    grant: pair.grant.clone(),
-                });
-            }
-        }
-        let bound = self
-            .held
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .is_some_and(|pair| pair.grant.is_some());
-        let key = bound.then_some(&self.key);
-        let answer = self.source.fetch(&self.machine, key).await.map_err(|_| ())?;
-        let mut pair = Held::of(answer);
-        if allocation && pair.grant.is_some() {
-            pair.uses = 1;
-        }
-        let credential = BoundCredential { ticket: pair.ticket.clone(), grant: pair.grant.clone() };
-        *self.held.lock().unwrap_or_else(PoisonError::into_inner) = Some(pair);
-        Ok(credential)
-    }
 }
 
 /// A carrier answer handed over ahead of the first connect: the `carrier` of
@@ -960,7 +805,8 @@ impl Prefetched {
         {
             return None;
         }
-        (answer.grant.is_some() && TicketCache::usable(answer.expires_at, now)).then_some(answer)
+        (answer.grant.is_some() && ticket_cache::TicketCache::usable(answer.expires_at, now))
+            .then_some(answer)
     }
 
     /// [`Self::take`] at the current time.
