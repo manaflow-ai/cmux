@@ -201,6 +201,7 @@ jobs:
   runner-preflight:
     permissions:
       issues: write # a failure opens or updates the nightly's failure incident (notify() in the script)
+      contents: read # the preflight read's contents API fallback (tests/test_ci_contents_api_reads_have_contents_scope.py)
     outputs:
       vm_host: ${{ steps.census.outputs.vm_host }}
       vm_route: ${{ steps.census.outputs.vm_route }}
@@ -287,96 +288,6 @@ jobs:
             /.github/macos-vm-pool.json
             /scripts/fuzz/macos-matrix/images.json
           sparse-checkout-cone-mode: false
-      - name: Every routing label has an online runner
-        id: census
-        if: github.repository == 'manaflow-ai/cmux'
-        env:
-          # Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md
-          NIGHTLY_VM_POOL: .github/macos-vm-pool.json
-          NIGHTLY_VM_IMAGES: scripts/fuzz/macos-matrix/images.json
-          GITHUB_TOKEN: ${{ github.token }}
-          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
-          CI_NIGHTLY_MINI: ${{ vars.CI_NIGHTLY_MINI }}
-          CI_NIGHTLY_MINI_BUILDER: ${{ vars.CI_NIGHTLY_MINI_BUILDER }}
-          CI_NIGHTLY_ONLY_RUNNER: ${{ vars.CI_NIGHTLY_ONLY_RUNNER }}
-          NIGHTLY_SCHEDULE: ${{ github.event.schedule }}
-        run: python3 scripts/ci/nightly_runner_preflight.py
-
-  decide:
-    needs: runner-preflight
-    environment:
-      name: ci-routing-agent
-      deployment: false
-    permissions:
-      actions: read
-      checks: read # Read authenticated controller receipts; no App or secret expansion.
-      contents: read
-    if: *nightly-decision
-    # Why: docs/ci/nightly-workflow-notes/2026-11-28-decide-comments.md
-    runs-on: *nightly-control-runner
-    timeout-minutes: 50
-    outputs:
-      should_build: ${{ steps.decide.outputs.should_build }}
-      head_sha: ${{ steps.decide.outputs.head_sha }}
-      short_sha: ${{ steps.decide.outputs.short_sha }}
-      published_sha: ${{ steps.decide.outputs.published_sha }}
-      should_publish: ${{ steps.decide.outputs.should_publish }}
-      one_job: ${{ steps.decide.outputs.one_job }}
-      notary_paused: ${{ steps.decide.outputs.notary_paused }}
-      import_paused: ${{ steps.decide.outputs.import_paused }}
-      notary_test: ${{ steps.decide.outputs.notary_test }}
-      notary_test_browser_data: ${{ steps.decide.outputs.notary_test_browser_data }}
-      no_publish: ${{ steps.decide.outputs.no_publish }}
-      continue_only: ${{ steps.decide.outputs.continue_only }}
-      republish_run: ${{ steps.decide.outputs.republish_run }}
-      republish_attempt: ${{ steps.decide.outputs.republish_attempt }}
-      import_variant: ${{ steps.decide.outputs.import_variant }}
-      swift_import_flags: ${{ steps.decide.outputs.swift_import_flags }}
-      empty_browser_sources: ${{ steps.decide.outputs.empty_browser_sources }}
-      password_readers_out: ${{ steps.decide.outputs.password_readers_out }}
-      notary_probe: ${{ steps.decide.outputs.notary_probe }}
-      sign_channel: ${{ steps.decide.outputs.sign_channel }}
-      profile_channel: ${{ steps.decide.outputs.profile_channel }}
-      variants: ${{ steps.decide.outputs.variants }}
-      compile_archs: ${{ steps.decide.outputs.compile_archs }}
-      feeds: ${{ steps.decide.outputs.feeds }}
-      legacy_variant: ${{ steps.decide.outputs.legacy_variant }}
-      fast_build: ${{ steps.decide.outputs.fast_build }}
-      build_only: ${{ steps.decide.outputs.build_only }}
-      force: ${{ steps.decide.outputs.force }}
-      cold_cache: ${{ steps.decide.outputs.cold_cache }}
-      channel: ${{ steps.decide.outputs.channel }}
-      channel_upper: ${{ steps.decide.outputs.channel_upper }}
-      track: ${{ steps.decide.outputs.track }}
-      environment: ${{ steps.decide.outputs.environment }}
-      bundle_id: ${{ steps.decide.outputs.bundle_id }}
-      app_name: ${{ steps.decide.outputs.app_name }}
-      url_scheme: ${{ steps.decide.outputs.url_scheme }}
-      dmg_prefix: ${{ steps.decide.outputs.dmg_prefix }}
-      release_tag: ${{ steps.decide.outputs.release_tag }}
-      release_name: ${{ steps.decide.outputs.release_name }}
-      feed_base: ${{ steps.decide.outputs.feed_base }}
-      entitlements: ${{ steps.decide.outputs.entitlements }}
-      icon_name: ${{ steps.decide.outputs.icon_name }}
-      # Why: docs/ci/nightly-workflow-notes/2026-12-03-decide-node-version.md
-      node_version: ${{ steps.node-pins.outputs.node_version }}
-      node_version_22: ${{ steps.node-pins.outputs.node_version_22 }}
-      app_input_digest: ${{ steps.app-input-digest.outputs.app_input_digest }}
-      app_input_digest_sha: ${{ steps.app-input-digest.outputs.app_input_digest_sha }}
-      would_reuse: ${{ steps.app-input-digest.outputs.would_reuse }}
-    steps:
-      - name: Record the job's deadline for rate-limit waits
-        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 50 * 60 ))" >> "$GITHUB_ENV"'
-      - *github-token-for-git
-      - name: Check out the revision under consideration
-        if: github.ref != 'refs/heads/nightly-next'
-        uses: *a-checkout
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-          fetch-depth: 1
-
-      # Why: docs/ci/nightly-workflow-notes/2026-11-26-decide-check-out-the-next-decision-helper.md
       - &ci-infra-scripts
         name: Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)
         # Leo, 2026-12-09: "man ok i want us to not need ot rely on this tho" (the pin bump). cmux-infra's
@@ -518,6 +429,97 @@ jobs:
           done < "$work/checkouts"
           [ "$n" -gt 0 ] || fail "no cmux checkout accepted the trusted CI script overlay"
           echo "cmux-infra ${sha:0:12} scripts/ci laid over $n checkout(s)"
+      - name: Every routing label has an online runner
+        id: census
+        if: github.repository == 'manaflow-ai/cmux'
+        env:
+          # Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md
+          NIGHTLY_VM_POOL: .github/macos-vm-pool.json
+          NIGHTLY_VM_IMAGES: scripts/fuzz/macos-matrix/images.json
+          GITHUB_TOKEN: ${{ github.token }}
+          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
+          CI_NIGHTLY_MINI: ${{ vars.CI_NIGHTLY_MINI }}
+          CI_NIGHTLY_MINI_BUILDER: ${{ vars.CI_NIGHTLY_MINI_BUILDER }}
+          CI_NIGHTLY_ONLY_RUNNER: ${{ vars.CI_NIGHTLY_ONLY_RUNNER }}
+          NIGHTLY_SCHEDULE: ${{ github.event.schedule }}
+        run: python3 scripts/ci/nightly_runner_preflight.py
+
+  decide:
+    needs: runner-preflight
+    environment:
+      name: ci-routing-agent
+      deployment: false
+    permissions:
+      actions: read
+      checks: read # Read authenticated controller receipts; no App or secret expansion.
+      contents: read
+    if: *nightly-decision
+    # Why: docs/ci/nightly-workflow-notes/2026-11-28-decide-comments.md
+    runs-on: *nightly-control-runner
+    timeout-minutes: 50
+    outputs:
+      should_build: ${{ steps.decide.outputs.should_build }}
+      head_sha: ${{ steps.decide.outputs.head_sha }}
+      short_sha: ${{ steps.decide.outputs.short_sha }}
+      published_sha: ${{ steps.decide.outputs.published_sha }}
+      should_publish: ${{ steps.decide.outputs.should_publish }}
+      one_job: ${{ steps.decide.outputs.one_job }}
+      notary_paused: ${{ steps.decide.outputs.notary_paused }}
+      import_paused: ${{ steps.decide.outputs.import_paused }}
+      notary_test: ${{ steps.decide.outputs.notary_test }}
+      notary_test_browser_data: ${{ steps.decide.outputs.notary_test_browser_data }}
+      no_publish: ${{ steps.decide.outputs.no_publish }}
+      continue_only: ${{ steps.decide.outputs.continue_only }}
+      republish_run: ${{ steps.decide.outputs.republish_run }}
+      republish_attempt: ${{ steps.decide.outputs.republish_attempt }}
+      import_variant: ${{ steps.decide.outputs.import_variant }}
+      swift_import_flags: ${{ steps.decide.outputs.swift_import_flags }}
+      empty_browser_sources: ${{ steps.decide.outputs.empty_browser_sources }}
+      password_readers_out: ${{ steps.decide.outputs.password_readers_out }}
+      notary_probe: ${{ steps.decide.outputs.notary_probe }}
+      sign_channel: ${{ steps.decide.outputs.sign_channel }}
+      profile_channel: ${{ steps.decide.outputs.profile_channel }}
+      variants: ${{ steps.decide.outputs.variants }}
+      compile_archs: ${{ steps.decide.outputs.compile_archs }}
+      feeds: ${{ steps.decide.outputs.feeds }}
+      legacy_variant: ${{ steps.decide.outputs.legacy_variant }}
+      fast_build: ${{ steps.decide.outputs.fast_build }}
+      build_only: ${{ steps.decide.outputs.build_only }}
+      force: ${{ steps.decide.outputs.force }}
+      cold_cache: ${{ steps.decide.outputs.cold_cache }}
+      channel: ${{ steps.decide.outputs.channel }}
+      channel_upper: ${{ steps.decide.outputs.channel_upper }}
+      track: ${{ steps.decide.outputs.track }}
+      environment: ${{ steps.decide.outputs.environment }}
+      bundle_id: ${{ steps.decide.outputs.bundle_id }}
+      app_name: ${{ steps.decide.outputs.app_name }}
+      url_scheme: ${{ steps.decide.outputs.url_scheme }}
+      dmg_prefix: ${{ steps.decide.outputs.dmg_prefix }}
+      release_tag: ${{ steps.decide.outputs.release_tag }}
+      release_name: ${{ steps.decide.outputs.release_name }}
+      feed_base: ${{ steps.decide.outputs.feed_base }}
+      entitlements: ${{ steps.decide.outputs.entitlements }}
+      icon_name: ${{ steps.decide.outputs.icon_name }}
+      # Why: docs/ci/nightly-workflow-notes/2026-12-03-decide-node-version.md
+      node_version: ${{ steps.node-pins.outputs.node_version }}
+      node_version_22: ${{ steps.node-pins.outputs.node_version_22 }}
+      app_input_digest: ${{ steps.app-input-digest.outputs.app_input_digest }}
+      app_input_digest_sha: ${{ steps.app-input-digest.outputs.app_input_digest_sha }}
+      would_reuse: ${{ steps.app-input-digest.outputs.would_reuse }}
+    steps:
+      - name: Record the job's deadline for rate-limit waits
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 50 * 60 ))" >> "$GITHUB_ENV"'
+      - *github-token-for-git
+      - name: Check out the revision under consideration
+        if: github.ref != 'refs/heads/nightly-next'
+        uses: *a-checkout
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+
+      # Why: docs/ci/nightly-workflow-notes/2026-11-26-decide-check-out-the-next-decision-helper.md
+      - *ci-infra-scripts
       - name: Check out the NEXT decision helper
         if: github.ref == 'refs/heads/nightly-next'
         uses: *a-checkout
@@ -1737,6 +1739,7 @@ jobs:
           WORKFLOW_SHA: ${{ github.sha }}
           FETCH_TOKEN: ${{ github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
+      - *ci-infra-scripts
 
       - &x10
         name: Select Xcode
@@ -5020,6 +5023,7 @@ jobs:
             .node-version
             .node-version-22
           sparse-checkout-cone-mode: false
+      - *ci-infra-scripts
       - name: Verify the image toolchains against this repo pins
         run: bash .publish-tooling/scripts/ci/nightly-steps/toolchain-verify.sh .publish-tooling
       - name: Check this macOS on this host
@@ -6232,6 +6236,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: scripts
+      - *ci-infra-scripts
       - *wait-through-github-api-rate-l-2
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-deltas-select-xcode.md
       - name: Select Xcode
@@ -6977,6 +6982,7 @@ jobs:
           FETCH_TOKEN: ${{ steps.warm-fetch-token.outputs.token || github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
       # Why: docs/ci/nightly-workflow-notes/2026-11-27-nightly-next-one-3.md
+      - *ci-infra-scripts
       - name: Leave the push slot to a newer nightly-next push
         id: one-leave
         if: github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || inputs.nightly_next_loop_retry != '')
@@ -7604,6 +7610,7 @@ jobs:
       - *clear-stale-git-locks-self-hos-2
       - *github-token-for-git
       - *checkout-publication-tooling-a
+      - *ci-infra-scripts
       - name: Checkout build ref (compile guest)
         if: *warm-checkout-if
         timeout-minutes: 15
@@ -7613,6 +7620,7 @@ jobs:
           WORKFLOW_SHA: ${{ github.sha }}
           FETCH_TOKEN: ${{ github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
+      - *ci-infra-scripts
       - name: Skip when nightly-next-one compiles this run itself
         env:
           GH_TOKEN: ${{ github.token }}
@@ -7806,6 +7814,7 @@ jobs:
           FETCH_TOKEN: ${{ github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
       # The claim like nightly-next-one: glaeda gives the hedge the whole mini before any build step.
+      - *ci-infra-scripts
       - *claim-publication-mac
       - *one-paths
       - *x10
@@ -8795,6 +8804,7 @@ jobs:
           sparse: |
             scripts
             .github/actions/pr-media-publish
+      - *ci-infra-scripts
       - name: Checkout the scripts and the media action at the workflow commit
         if: steps.mirror-1.outputs.served != 'true'
         uses: *a-checkout
