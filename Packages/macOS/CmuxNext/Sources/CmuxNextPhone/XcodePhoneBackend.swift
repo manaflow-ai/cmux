@@ -122,6 +122,11 @@ public struct XcodePhoneBackend: PhoneBackend {
             }
         case .softwareKeyboard:
             try await requireHID(input).toggleSoftwareKeyboard(on: id.raw)
+        case .button(.appSwitch):
+            // iOS has no App Switcher button: Home pressed twice opens it, on every model (Simulator's
+            // Device > App Switcher does the same).
+            let hid = try requireHID(input)
+            for _ in 0..<2 { try await hid.press(page: 0x0C, usage: 0x40, on: id.raw) }
         case .button(let button):
             let hid = try requireHID(input)
             guard let usage = Self.consumerUsage(button) else {
@@ -162,7 +167,8 @@ public struct XcodePhoneBackend: PhoneBackend {
     }
 
     /// iOS hardware buttons as HID consumer-page usages (the Xcode 27 DTUHID
-    /// usages; the legacy Indigo path maps them back). Nil for Android-only buttons.
+    /// usages; the legacy Indigo path maps them back). Nil for Android's Back, and for App Switch, which
+    /// is Home twice.
     static func consumerUsage(_ button: PhoneButton) -> UInt32? {
         switch button {
         case .home: 0x40

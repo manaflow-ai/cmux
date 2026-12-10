@@ -14,6 +14,7 @@ public final class PhoneTabView: NSView {
     let bootButton = NSButton()
     let homeButton = NSButton()
     let lockButton = NSButton()
+    let switcherButton = NSButton()
     let shotButton = NSButton()
     let recordButton = NSButton()
     let sendButton = NSButton()
@@ -99,8 +100,10 @@ public final class PhoneTabView: NSView {
         bootButton.isHidden = !caps.contains(.boot) || ready
         homeButton.isHidden = !caps.contains(.buttons)
         lockButton.isHidden = !caps.contains(.buttons)
+        switcherButton.isHidden = !caps.contains(.buttons)
         homeButton.isEnabled = ready
         lockButton.isEnabled = ready
+        switcherButton.isEnabled = ready
         shotButton.isEnabled = ready && caps.contains(.screenshot)
         let recording = service.recording != nil
         recordButton.title = recording ? PhoneStrings.stop : PhoneStrings.record

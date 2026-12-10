@@ -91,6 +91,20 @@ final class FakeSimulatorHID: SimulatorHIDSending {
         #expect(hid.sent == [.button(page: page, usage: usage)])
     }
 
+    /// A click in the home indicator's strip goes down on the screen's edge, so a drag up from it is iOS's
+    /// swipe up (unlock, home, the App Switcher when held).
+    @Test func aClickInTheBottomStripStartsOnTheEdge() {
+        #expect(PhoneScreenMapping.edgeSnapped(CGPoint(x: 0.4, y: 0.985)) == CGPoint(x: 0.4, y: 1))
+        #expect(PhoneScreenMapping.edgeSnapped(CGPoint(x: 0.4, y: 0.5)) == CGPoint(x: 0.4, y: 0.5))
+    }
+
+    /// The App Switcher (the recent apps' cards) is Home pressed twice, as Simulator's Device > App Switcher.
+    @Test func appSwitchIsHomeTwice() async throws {
+        let hid = FakeSimulatorHID()
+        try await XcodePhoneBackend(runner: FakePhoneRunner(), hid: hid).send(.button(.appSwitch), to: sim)
+        #expect(hid.sent == [.button(page: 0x0C, usage: 0x40), .button(page: 0x0C, usage: 0x40)])
+    }
+
     @Test func androidOnlyButtonsAreRefusedOnIOS() async {
         let backend = XcodePhoneBackend(runner: FakePhoneRunner(), hid: FakeSimulatorHID())
         await #expect(throws: PhoneError.unsupported(mode: .simulator, what: "the back button")) {

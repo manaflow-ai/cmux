@@ -31,6 +31,13 @@ public struct PhoneScreenMapping: Sendable, Hashable {
         point("normalized_view_point", viewPoint).map { CGPoint(x: $0[0], y: $0[1]) }
     }
 
+    /// A finger that goes down in the screen's bottom band (the home indicator's strip, where nothing else
+    /// takes a touch) goes down on its very edge, where iOS starts its swipe up (home, unlock, the App
+    /// Switcher when held); a pointer rarely lands on the last row by itself.
+    public static func edgeSnapped(_ point: CGPoint) -> CGPoint {
+        point.y >= 0.97 ? CGPoint(x: point.x, y: 1) : point
+    }
+
     /// `viewPoint` in phone points (what ``PhoneInput/tap(_:)`` takes); nil outside the screen.
     public func devicePoint(viewPoint: CGPoint) -> PhonePoint? {
         point("device_point", viewPoint).map { PhonePoint(x: $0[0], y: $0[1]) }

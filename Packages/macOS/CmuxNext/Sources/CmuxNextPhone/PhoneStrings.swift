@@ -10,6 +10,7 @@ struct PhoneStrings {
     static var booting: String { t("phone.booting", "Booting…") }
     static var home: String { t("phone.home", "Home") }
     static var lock: String { t("phone.lock", "Lock") }
+    static var appSwitcher: String { t("phone.appSwitcher", "App Switcher") }
     static var screenshot: String { t("phone.screenshot", "Screenshot") }
     static var record: String { t("phone.record", "Record") }
     static var stop: String { t("phone.stop", "Stop") }

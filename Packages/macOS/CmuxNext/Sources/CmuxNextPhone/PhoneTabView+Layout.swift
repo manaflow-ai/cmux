@@ -8,19 +8,20 @@ extension PhoneTabView {
         configure(bootButton, PhoneStrings.boot, "power", #selector(boot))
         configure(homeButton, PhoneStrings.home, "house", #selector(pressHome), iconOnly: true)
         configure(lockButton, PhoneStrings.lock, "lock", #selector(pressLock), iconOnly: true)
+        configure(switcherButton, PhoneStrings.appSwitcher, "square.stack", #selector(pressAppSwitcher), iconOnly: true)
         configure(shotButton, PhoneStrings.screenshot, "camera", #selector(screenshot))
         configure(recordButton, PhoneStrings.record, "record.circle", #selector(toggleRecording))
         configure(sendButton, PhoneStrings.sendToChief, "paperplane", #selector(sendToChief))
         notesField.placeholderString = PhoneStrings.notesPlaceholder
         notesField.isHidden = true
-        let bar = NSStackView(views: [picker, bootButton, homeButton, lockButton, shotButton, recordButton, notesField, sendButton])
+        let bar = NSStackView(views: [picker, bootButton, homeButton, switcherButton, lockButton, shotButton, recordButton, notesField, sendButton])
         bar.orientation = .horizontal
         bar.spacing = 8
         bar.edgeInsets = NSEdgeInsets(top: 8, left: 12, bottom: 8, right: 12)
         // A narrow pane drops the least needed buttons instead of drawing them over each other:
-        // Send first, then the notes, Record, Screenshot, then Home and Lock; the picker and Boot stay.
+        // Send first, then the notes, Record, Screenshot, Lock, App Switcher, Home; the picker and Boot stay.
         let drop: [(NSView, Float)] = [(sendButton, 100), (notesField, 150), (recordButton, 200),
-                                       (shotButton, 300), (lockButton, 400), (homeButton, 410)]
+                                       (shotButton, 300), (lockButton, 400), (switcherButton, 405), (homeButton, 410)]
         for (view, priority) in drop { bar.setVisibilityPriority(NSStackView.VisibilityPriority(rawValue: priority), for: view) }
         picker.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         screen.setAccessibilityLabel(PhoneStrings.screenLabel)
@@ -71,6 +72,7 @@ extension PhoneTabView {
 
     @objc private func pressHome() { press(.home) }
     @objc private func pressLock() { press(.lock) }
+    @objc private func pressAppSwitcher() { press(.appSwitch) }
 
     private func press(_ button: PhoneButton) {
         guard let id = deviceID else { return }
