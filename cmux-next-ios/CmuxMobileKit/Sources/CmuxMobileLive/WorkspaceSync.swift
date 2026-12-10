@@ -418,14 +418,21 @@ public final class WorkspaceSync {
         authorizationTimeout: Duration = LinkPairing.authorizationTimeout,
         replyTimeout: Duration = DaemonClient.defaultDeadline
     ) async -> Prepared {
-        let client = DaemonClient(channel: channel, orderedEvents: true)
+        // The list's channel is opened with `DeflatedMessage.channelArgs` (LiveCoordinator+Links).
+        let client = DaemonClient(channel: channel, orderedEvents: true, compressed: true)
         await client.start()
         let replies = Task.detached { () -> [Result<DaemonClient.ReceivedLine, any Error>] in
             let replies = await client.requestsOrdered([
                 ("set-client-info", [
                     "name": deviceName, "kind": "ios", "device_kind": "iphone", "device_name": deviceName, "device_id": deviceID,
                     // `page-tabs-v1`: the Mac's page tabs read as their page (a phone tab is a simulator tab).
-                    "capabilities": ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1"],
+                    // `list-workspaces-omit-empty-v1`: the list's rows come without their null, false, [] and
+                    // {} fields (about half a tab's bytes), each read here as the value it left out
+                    // (`DaemonTree`); `list-workspaces-slim-v1` also leaves out the fields the phone never
+                    // reads (every tab stays). A daemon that knows only the first sends that shape; an older
+                    // one drops both names and sends the whole shape.
+                    "capabilities": ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1",
+                                     Self.omitEmptyCapability, Self.slimRowsCapability],
                 ]),
                 ("identify", [:]),
                 ("subscribe", ["tree_events": "deltas"]),
@@ -1471,6 +1478,12 @@ public final class WorkspaceSync {
         }
         return object
     }
+
+    /// The client capability that asks for `list-workspaces` rows without their empty fields.
+    nonisolated static let omitEmptyCapability = "list-workspaces-omit-empty-v1"
+    /// The client capability that asks for slim `list-workspaces` rows: every workspace, screen, pane and
+    /// tab with only the fields `DaemonTree` and `WorkspaceProjection` read (cmux-tui `tree_json::slim_fields`).
+    nonisolated static let slimRowsCapability = "list-workspaces-slim-v1"
 
     /// The daemon's capability for `known` on `list-workspaces`.
     nonisolated static let knownCapability = "list-workspaces-known-v1"
