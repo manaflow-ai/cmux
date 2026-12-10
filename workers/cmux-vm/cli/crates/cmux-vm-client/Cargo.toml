@@ -14,9 +14,9 @@ doctest = false
 
 [features]
 default = ["default-tls", "system-proxy"]
-# reqwest's own TLS (rustls with aws-lc). Off when a host binary brings its own rustls
-# provider (the cmux CLI).
-default-tls = ["reqwest/default-tls"]
+# reqwest's own TLS (rustls with aws-lc-rs, X25519MLKEM768 first). Off when a host binary brings
+# its own rustls provider (the cmux CLI).
+default-tls = ["reqwest/default-tls", "dep:rustls"]
 # The macOS and Windows system proxy settings (SystemConfiguration on macOS). Off in the
 # cmux CLI, whose own HTTP clients do not link that framework; HTTP(S)_PROXY still applies.
 system-proxy = ["reqwest/system-proxy"]
@@ -27,6 +27,7 @@ futures.workspace = true
 progenitor-client.workspace = true
 regress.workspace = true
 reqwest.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum"], optional = true }
 serde.workspace = true
 serde_json.workspace = true
 

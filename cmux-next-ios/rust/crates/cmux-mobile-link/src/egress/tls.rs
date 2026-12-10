@@ -54,8 +54,9 @@ impl fmt::Debug for TlsTrust {
     }
 }
 
+/// aws-lc-rs: X25519MLKEM768 first (post-quantum), classical groups after it for servers without it.
 fn provider() -> Arc<CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    Arc::new(rustls::crypto::aws_lc_rs::default_provider())
 }
 
 /// The bundled web PKI (Mozilla's roots, compiled in).
@@ -123,4 +124,15 @@ pub fn client_config(trust: &TlsTrust) -> Result<Arc<ClientConfig>, String> {
         return SYSTEM.get_or_init(|| build(trust).map(Arc::new)).clone();
     }
     build(trust).map(Arc::new)
+}
+
+#[cfg(test)]
+mod tests {
+    /// The phone's TLS (signaling to the mobile Worker, the relay, the API, TURN over TLS) offers the
+    /// post-quantum X25519MLKEM768 first; the Worker negotiates it (measured 2026-12-06).
+    #[test]
+    fn every_client_config_offers_x25519mlkem768_first() {
+        let config = super::client_config(&super::TlsTrust::Bundled).unwrap();
+        assert_eq!(config.crypto_provider().kx_groups[0].name(), rustls::NamedGroup::X25519MLKEM768);
+    }
 }

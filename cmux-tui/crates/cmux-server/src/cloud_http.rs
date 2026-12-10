@@ -219,7 +219,7 @@ impl JsonPoster {
         network: watch::Receiver<u64>,
         gate: &'static Gate,
     ) -> Result<JsonPoster, String> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let epoch = *network.borrow();
         let transport = Transport::new(allow_http, epoch)?;
         let transport = Arc::new(Mutex::new(Some(transport)));

@@ -793,7 +793,7 @@ pub(crate) fn run(words: &[String], json_flag: bool) -> i32 {
         );
         return 2;
     }
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(r) => r,
         Err(e) => {

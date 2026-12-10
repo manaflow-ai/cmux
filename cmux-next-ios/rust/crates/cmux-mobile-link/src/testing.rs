@@ -34,6 +34,12 @@ pub struct FakeOptions {
     /// Remove `version` from wg-init and wg-resp, so each side takes the
     /// other for an older peer (protocol version 0).
     pub strip_wg_version: bool,
+    /// Remove `pqKey` from wg-init: the phone is an older one, which offers no ML-KEM key.
+    pub strip_pq_key: bool,
+    /// Remove `pqCiphertext` from wg-resp: the Mac is an older one, which ignores `pqKey`.
+    pub strip_pq_ciphertext: bool,
+    /// Change one byte of wg-resp's `pqCiphertext` in flight.
+    pub tamper_pq_ciphertext: bool,
     /// What `GET /v1/ice` returns besides Cloudflare STUN (a [`TestTurn`]).
     pub ice_servers: Vec<crate::api::IceServer>,
     /// Refuse every relay join with `503 relay_off` (the Worker's kill switch).
@@ -77,6 +83,8 @@ struct State {
     relay_frames: u64,
     /// `going_offline` words each device said, in order (PROTOCOL.md "Why a Mac is offline").
     offline_said: Vec<(String, String)>,
+    /// Every forwarded signal's payload, in order.
+    signals: Vec<Value>,
 }
 
 pub struct FakeSignaling {
@@ -161,6 +169,11 @@ impl FakeSignaling {
     pub fn send_to_device(&self, device: &str, frame: &serde_json::Value) -> bool {
         let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.devices.get(device).is_some_and(|d| d.out.send(Message::Text(frame.to_string().into())).is_ok())
+    }
+
+    /// Every forwarded signal's payload, in order (as the peer received it).
+    pub fn signals(&self) -> Vec<Value> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner).signals.clone()
     }
 
     /// The `going_offline` words `device` said, in order.
@@ -311,6 +324,32 @@ async fn serve(stream: tokio::net::TcpStream, state: Arc<Mutex<State>>, options:
                 {
                     payload.remove("version");
                 }
+                if options.strip_pq_key
+                    && value["payload"]["kind"] == "wg-init"
+                    && let Some(payload) = value["payload"].as_object_mut()
+                {
+                    payload.remove("pqKey");
+                }
+                if value["payload"]["kind"] == "wg-resp"
+                    && let Some(payload) = value["payload"].as_object_mut()
+                {
+                    if options.strip_pq_ciphertext {
+                        payload.remove("pqCiphertext");
+                    } else if options.tamper_pq_ciphertext
+                        && let Some(text) = payload.get("pqCiphertext").and_then(Value::as_str)
+                    {
+                        use base64::Engine as _;
+                        let mut bytes =
+                            base64::engine::general_purpose::STANDARD.decode(text).unwrap_or_default();
+                        if let Some(byte) = bytes.get_mut(100) {
+                            *byte ^= 1;
+                        }
+                        payload.insert(
+                            "pqCiphertext".into(),
+                            Value::String(base64::engine::general_purpose::STANDARD.encode(bytes)),
+                        );
+                    }
+                }
                 if options.strip_direct_endpoints
                     && matches!(value["payload"]["kind"].as_str(), Some("wg-init" | "wg-resp"))
                 {
@@ -318,6 +357,7 @@ async fn serve(stream: tokio::net::TcpStream, state: Arc<Mutex<State>>, options:
                     value["payload"]["endpoints"] = if relayed.is_array() { relayed } else { json!([]) };
                 }
                 let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+                state.signals.push(value["payload"].clone());
                 let existing = state.sessions.get(&session).cloned();
                 let admitted = match &existing {
                     Some((a, b)) => (a == &device && b == &to) || (b == &device && a == &to),
@@ -881,13 +921,14 @@ impl TestTurn {
                 (vec![certified.cert.der().clone()], key, Arc::new(roots))
             }
         };
-        let tls =
-            rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .with_safe_default_protocol_versions()
-                .expect("TLS versions")
-                .with_no_client_auth()
-                .with_single_cert(chain, key)
-                .expect("TLS server config");
+        let tls = rustls::ServerConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .expect("TLS versions")
+        .with_no_client_auth()
+        .with_single_cert(chain, key)
+        .expect("TLS server config");
         let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls));
         let streams = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let stream_delay = Arc::new(std::sync::atomic::AtomicU64::new(0));

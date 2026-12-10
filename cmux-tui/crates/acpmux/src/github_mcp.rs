@@ -224,7 +224,7 @@ pub struct Bridge {
 
 impl Bridge {
     pub fn new(url: String, mint: Mint, default_repo: Option<String>) -> Result<Self, String> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let http = crate::happy_dial::http_client()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(CONNECT_TIMEOUT)

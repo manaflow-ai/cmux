@@ -109,7 +109,8 @@ impl Issuer {
     }
 
     fn request(&self, method: &str, path: &str) -> ureq::Request {
-        let mut r = ureq::request(method, &format!("{}{path}", self.api_url))
+        let mut r = optchat_host::tls::agent()
+            .request(method, &format!("{}{path}", self.api_url))
             .set("authorization", &format!("Bearer {}", self.key))
             .set("accept", "application/json")
             .timeout(Duration::from_secs(30));

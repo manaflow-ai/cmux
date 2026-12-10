@@ -262,7 +262,7 @@ async fn from_platform(platform: &Platform) -> Option<Value> {
     let read = async {
         let bearer = platform.bearer.get().await?;
         // reqwest is built without a default TLS provider (as `mesh_http::HttpHub::new` does).
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let http = crate::happy_dial::http_client()
             .default_headers(cmux_build_space::headers().ok()?)
             .redirect(reqwest::redirect::Policy::none())

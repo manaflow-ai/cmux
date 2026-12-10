@@ -65,7 +65,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
 }
 
 fn relay_blocking(input: &[u8]) -> Value {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(runtime) => runtime.block_on(relay(input)),
         Err(error) => refusal("unavailable", &error.to_string()),

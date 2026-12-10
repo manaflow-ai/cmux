@@ -9,7 +9,7 @@ const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
 #[tokio::test]
 async fn a_dev_process_sends_its_build_space_on_every_client() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_build_space::init_process(Ok(Some(space("my-tag-2"))));
     let heads = Heads::start().await.unwrap();
 

@@ -399,7 +399,7 @@ pub(super) fn search_url(query: Option<&str>) -> String {
 /// startup installs none), so ring is installed first, as every other cmux-tui HTTPS client does
 /// (ignored when one is already installed).
 pub(super) fn search_client() -> Result<reqwest::Client, String> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::client_builder("cmux_tui::cli::ext::share")
         .timeout(SEARCH_TIMEOUT)
         .user_agent(concat!("cmux/", env!("CARGO_PKG_VERSION")))

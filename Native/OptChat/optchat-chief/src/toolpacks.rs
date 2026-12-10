@@ -937,7 +937,7 @@ pub fn card(pack: &Pack, user_code: &str, uri: &str) -> String {
 }
 
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
+    optchat_host::tls::agent_builder()
         .timeout(Duration::from_secs(20))
         .user_agent("cmux-chief")
         .build()

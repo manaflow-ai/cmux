@@ -146,7 +146,7 @@ async fn bounded(mut res: reqwest::Response, tail: Option<u64>) -> Result<Vec<u8
 /// The call against `api` with `token`. Redirects (a job's log goes to its store) are followed
 /// to at most 5, and reqwest drops the `Authorization` header when one leaves the API's host.
 async fn http(plan: &Plan, api: &str, token: &str) -> Result<Answer, RpcError> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let client = crate::happy_dial::http_client()
         .redirect(reqwest::redirect::Policy::limited(5))
         .timeout(rest::TIMEOUT)

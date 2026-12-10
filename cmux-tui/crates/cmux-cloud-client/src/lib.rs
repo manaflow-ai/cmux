@@ -221,7 +221,7 @@ fn fallback_key_bytes() -> [u8; 16] {
 /// Installs ring as the process's rustls provider, for tests.
 #[cfg(all(test, feature = "http"))]
 pub(crate) fn test_tls() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 }
 
 #[cfg(all(test, feature = "http"))]

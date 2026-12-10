@@ -782,7 +782,7 @@ impl std::error::Error for HttpStatusError {}
 /// reqwest is built without a rustls provider; install the workspace's ring one (as the mesh
 /// client does) so a client built before the mesh's never panics.
 fn http_client() -> Result<Client> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     Ok(crate::happy_dial::http_client()
         .default_headers(cmux_build_space::headers()?)
         .connect_timeout(CONNECT_TIMEOUT)

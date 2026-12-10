@@ -82,7 +82,7 @@ impl RemoteCloudBackend {
         let headers = cmux_build_space::headers_for(space.as_ref());
         // reqwest's rustls-no-provider build and tokio-tungstenite's rustls
         // need the workspace's ring provider installed once per process.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
             .thread_name("mux-cloud-io")

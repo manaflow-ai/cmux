@@ -64,7 +64,7 @@ pub async fn run(cfg: HandConfig) -> Result<()> {
     let _lock = single_instance()?;
     // One-run gateway routes whose token expired while the hand was down.
     super::gateway::sweep().await;
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let cfg = Arc::new(cfg);
     let agents = Agents::default();
     // Outbound frames survive a reconnect: events queue here while offline.

@@ -166,7 +166,7 @@ pub(super) fn run(
     target: &super::cloud_team_keys::Target,
     key: &str,
 ) -> Result<Value, ApiError> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let local = |code: &str, message: String| ApiError {
         status: None,
         tag: None,

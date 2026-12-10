@@ -37,6 +37,8 @@ security-framework.workspace = true
 nix = { workspace = true, features = ["user"] }
 
 [dev-dependencies]
+reqwest.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }
 wiremock.workspace = true
 
 [lints]

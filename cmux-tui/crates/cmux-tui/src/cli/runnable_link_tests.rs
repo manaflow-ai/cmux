@@ -396,7 +396,7 @@ fn expiry_reads_as_time_left() {
 /// the `team` query. tests/egress_seeded.json names this test for the `cmux_tui::cli::runnable_link` gate site.
 #[test]
 fn seeded_secrets_ride_only_in_authorization_and_the_team_query() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     let bearer = "SEEDrunnableLinkBearer-7c4e";
     let team = "SEEDrunnableLinkTeam-91ab";
