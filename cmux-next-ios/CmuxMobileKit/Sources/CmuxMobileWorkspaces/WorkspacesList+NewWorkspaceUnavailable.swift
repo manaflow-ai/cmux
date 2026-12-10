@@ -24,7 +24,7 @@ extension WorkspacesList {
         let block = NewWorkspaceBlock.resolve(mac: mac, phoneOffline: store.isOffline, live: store.tracksMacData,
                                               connection: connection, refusal: mac.flatMap { store.workspacesRefusalNow($0.id) })
         log.info("new workspace tapped with no Mac to take it: \(String(describing: block), privacy: .public)")
-        creator.onNewWorkspaceUnavailable?(NewWorkspaceBlock.text(block, macName: mac.map(displayName) ?? ""))
+        creator.onNewWorkspaceUnavailable?(NewWorkspaceFailure.text(block, macName: mac.map(displayName) ?? ""))
     }
 
     /// The Mac a tap would have made the workspace on: the filtered Mac, else the preferred one,
@@ -75,7 +75,11 @@ enum NewWorkspaceBlock: Equatable, Sendable {
         }
     }
 
-    /// The toast's words: what is wrong, then what happens next or what to do, in the Mac's name.
+}
+
+/// The words for a New Workspace tap that made nothing: the answer to what the person just did, never a
+/// state shown on its own. What is wrong, then what happens next or what to do, in the Mac's name.
+enum NewWorkspaceFailure {
     static func text(_ block: NewWorkspaceBlock, macName: String) -> String {
         switch block {
         case .phoneOffline:

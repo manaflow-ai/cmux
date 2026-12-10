@@ -33,13 +33,13 @@ import Testing
     @Test func eachReasonIsItsOwnLineInTheMacsName() {
         let blocks: [NewWorkspaceBlock] = [.phoneOffline, .noMac, .offline, .notConnected, .reconnecting,
                                            .notApproved, .waitingForMac, .loading]
-        let lines = blocks.map { NewWorkspaceBlock.text($0, macName: "Studio") }
+        let lines = blocks.map { NewWorkspaceFailure.text($0, macName: "Studio") }
         #expect(Set(lines).count == lines.count)
         for (block, line) in zip(blocks, lines) where block != .phoneOffline && block != .noMac {
             #expect(line.contains("Studio"), "\(block): \(line)")
         }
-        #expect(NewWorkspaceBlock.text(.reconnecting, macName: "Studio") == "Not connected to Studio. Reconnecting…")
-        #expect(NewWorkspaceBlock.text(.offline, macName: "Studio") == "Studio is offline. Open cmux on Studio to connect.")
+        #expect(NewWorkspaceFailure.text(.reconnecting, macName: "Studio") == "Not connected to Studio. Reconnecting…")
+        #expect(NewWorkspaceFailure.text(.offline, macName: "Studio") == "Studio is offline. Open cmux on Studio to connect.")
     }
 }
 #endif
