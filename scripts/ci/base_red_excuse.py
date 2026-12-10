@@ -57,7 +57,8 @@ for three days on a cloud lane VM, holding 27.6 GB.
 """
 from __future__ import annotations
 import os as _jd_os, sys as _jd_sys  # noqa: E402
-_jd_sys.path.append(_jd_os.path.join(_jd_os.path.dirname(_jd_os.path.abspath(__file__))))
+import sys  # noqa: E402
+sys.path.append(_jd_os.path.dirname(_jd_os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
 try:  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's deadline
     import job_deadline  # noqa: E402
 except ImportError:  # a sparse or one-file checkout without the sibling: the same check, inline

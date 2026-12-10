@@ -9,7 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from detect_ci_change_areas import classify_files
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+from detect_ci_change_areas import classify_files  # noqa: E402
 from needs_verdict import NO_VERDICT_PREFIX, exit_code, judge
 
 

@@ -17,7 +17,8 @@ import urllib.error
 import urllib.request
 import uuid
 
-import r2_cas
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
+import r2_cas  # noqa: E402
 
 
 GUARD = Path(__file__).with_name("nightly-next-guard.py")

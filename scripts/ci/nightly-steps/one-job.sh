@@ -22,6 +22,7 @@
 #   one-job.sh wipe      last: this job's temp files and copies, and its hold on the kept tree; the workspace
 #                        stays for the next warm build
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 case "${1:-}" in
   paths)
     # One thin variant per job: arm64, or x86_64 for the Intel NIGHTLY NEXT that follows it (Leo, 2026-12-10:
