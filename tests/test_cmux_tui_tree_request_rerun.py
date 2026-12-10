@@ -49,7 +49,7 @@ class DecideTest(unittest.TestCase):
 
     def test_cli(self) -> None:
         out = subprocess.run([sys.executable, str(SCRIPT), "--attempt", "2", "--conclusion", "FAILURE"],
-                             capture_output=True, text=True, check=True).stdout.strip()
+                             capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL).stdout.strip()
         self.assertEqual(out, "failed-jobs")
 
 
@@ -85,7 +85,7 @@ class CompileErrorTest(unittest.TestCase):
         # An older request workflow sets no RUN_ID: the decision is the attempt and conclusion alone.
         env = {k: v for k, v in os.environ.items() if k not in ("RUN_ID", "REPOSITORY")}
         out = subprocess.run([sys.executable, str(SCRIPT), "--attempt", "1", "--conclusion", "failure"],
-                             capture_output=True, text=True, check=True, env=env).stdout.strip()
+                             capture_output=True, text=True, check=True, env=env, stdin=subprocess.DEVNULL).stdout.strip()
         self.assertEqual(out, "failed-jobs")
 
     def test_cli_reads_the_run_from_the_environment(self):
@@ -100,7 +100,7 @@ class CompileErrorTest(unittest.TestCase):
             for attempt, conclusion, want in ((1, "failure", "compile-error"), (2, "cancelled", "compile-error"),
                                               (1, "success", "full"), (3, "failure", "cap")):
                 out = subprocess.run([sys.executable, str(SCRIPT), "--attempt", str(attempt), "--conclusion", conclusion],
-                                     capture_output=True, text=True, check=True, env=env).stdout.strip()
+                                     capture_output=True, text=True, check=True, env=env, stdin=subprocess.DEVNULL).stdout.strip()
                 self.assertEqual(out, want, (attempt, conclusion))
 
 
@@ -112,7 +112,7 @@ class CompileErrorTest(unittest.TestCase):
 # for the release. These are that attempt's job records (trimmed).
 NEVER_STARTED = [
     {"id": 148709945909, "name": "build-linux / select binary targets", "conclusion": "success",
-     "runner_name": "cherry-chi-1-el-89dbdfc1", "steps": [{}]},
+     "runner_name": "pool-host-1-el-89dbdfc1", "steps": [{}]},
     {"id": 148710352149, "name": "build-linux / build aarch64-unknown-linux-musl", "conclusion": "cancelled",
      "runner_name": "", "runner_id": 0, "steps": []},
     {"id": 148710352163, "name": "build-linux / build x86_64-unknown-linux-musl", "conclusion": "cancelled",
@@ -132,7 +132,7 @@ class NeverStartedTest(unittest.TestCase):
 
     def test_a_leg_that_ran_is_kept(self):
         # A leg a runner took and that failed or timed out keeps the failed-jobs re-run: the passed legs are not rebuilt.
-        ran = [{"name": LEG, "conclusion": c, "runner_name": "ovh-1-el-1d44f55f", "steps": [{}]}
+        ran = [{"name": LEG, "conclusion": c, "runner_name": "pool-host-2-el-1d44f55f", "steps": [{}]}
                for c in ("failure", "cancelled", "timed_out")]
         self.assertEqual(rerun.never_started_legs(ran), [])
         self.assertEqual(rerun.never_started_legs([{"name": LEG, "conclusion": "success", "runner_name": ""}]), [])
