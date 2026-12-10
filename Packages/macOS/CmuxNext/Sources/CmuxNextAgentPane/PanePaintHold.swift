@@ -75,6 +75,11 @@ public final class PanePaintHold {
     private let owner: String
     /// How many frames of the host's screen a hold lasts at most; nil: ``limit``.
     private let frames: Int?
+    /// The longest a hold with `frames` keeps the view before one that has drawn nothing (``drewNothing(_:)``), in
+    /// place of ``limit``, at which that view showed as an empty pane. Nil: ``limit``. Not read yet.
+    public var firstDrawLimit: Duration? = PanePaintHold.firstDrawDefault
+    /// Lies over the content while a hold is past ``limit``: a loading mark, and the pointer (``PaintHoldWaitCover``).
+    private var waitCover: PaintHoldWaitCover?
     /// Times the limit; a test sets its own before the first hold.
     public var clock: any Clock<Duration> = ContinuousClock() {
         didSet { deadline = DemandTimer(owner: owner, clock: clock) }
@@ -104,8 +109,10 @@ public final class PanePaintHold {
     private var journalled: (began: ContinuousClock.Instant, what: String)?
     #endif
 
-    /// The incoming view that drew out of sight is back in place.
+    /// The incoming view that drew out of sight is back in place, and nothing lies over the content (``waitCover``).
     private func showUnseen() {
+        waitCover?.removeFromSuperview()
+        waitCover = nil
         let back = unseen
         unseen = nil
         back?()
