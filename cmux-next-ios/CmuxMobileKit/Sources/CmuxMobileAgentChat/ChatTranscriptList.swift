@@ -1437,6 +1437,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             // closed chat's never comes.
             Task { @MainActor [weak self, weak store, weak surface] in
                 guard let self, let store, let surface, self.store === store else { return }
+                #if DEBUG
+                if Self.watchesAllChanges { self.watchForStaleFrames() }
+                #endif
                 self.observe()
                 // Held (the page is a card on the tab grid): no reload per token;
                 // the release or a held refresh reloads once with what arrived.
@@ -1542,6 +1545,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private var staleWatch: CADisplayLink?
     private var appliedRevision = 0
     private static let watchesStaleFrames = ProcessInfo.processInfo.environment["CMUX_MOBILE_PERF_DASHBOARD"] != nil
+    /// `CMUX_MOBILE_STALE_WATCH=all`: the watch also runs after every change of a page on screen, so a run
+    /// of a build that never rests its list off screen (the control) is counted by the same rule.
+    private static let watchesAllChanges = watchesStaleFrames && ProcessInfo.processInfo.environment["CMUX_MOBILE_STALE_WATCH"] == "all"
 
     private func watchForStaleFrames() {
         guard Self.watchesStaleFrames, staleWatch == nil else { return }
