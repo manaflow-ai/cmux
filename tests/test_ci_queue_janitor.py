@@ -3995,6 +3995,25 @@ class LostAssignmentSweepTests(unittest.TestCase):
             self.assertNotIn([str(stuck["id"]), "rerun-failed-jobs"], fake.posts())
             self.assertEqual(fake.snapshots[-1]["lost_reruns"], [])
 
+    def test_a_403_rerun_refusal_stays_pending_without_failing_the_sweep(self):
+        stuck, other, jobs = lost_world(age=85, event="push", branch="feature")
+        fake = FakeGitHub({stuck["id"]: dict(stuck), other["id"]: dict(other)}, jobs)
+        fake.prs["feature"] = []
+        fake.branches["feature"] = "aaa"
+        with tempfile.TemporaryDirectory() as temp:
+            code, _ = self.sweep(fake, temp)
+            self.assertEqual(code, 0)
+            fake.runs[stuck["id"]]["conclusion"] = "cancelled"
+            fake.refuse_rerun.add(stuck["id"])
+            fake.log.clear()
+
+            code, text = self.sweep(fake, temp)
+
+        self.assertEqual(code, 0)
+        self.assertEqual(fake.posts(), [[str(stuck["id"]), "rerun-failed-jobs"]])
+        self.assertEqual([entry["run_id"] for entry in fake.snapshots[-1]["lost_reruns"]], [stuck["id"]])
+        self.assertIn("refused", text)
+
     def test_a_newer_run_at_the_head_before_the_re_run_gets_none(self):
         stuck, other, jobs = lost_world(age=85, event="pull_request", branch="feature")
         newer = make_run(event="pull_request", branch="feature", sha="aaa", status="completed", age=20,
