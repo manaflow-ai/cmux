@@ -131,8 +131,8 @@ fn main() {
     // ACPMUX_SOURCE_DATE_EPOCH, when set, is read instead. A dev build keeps
     // SOURCE_DATE_EPOCH constant for cargo: the cc crate reruns every C build
     // script (zstd-sys, ring, aws-lc-sys) when it changes, which recompiled
-    // acpmux and every crate above zstd on each new commit (hetzner-2,
-    // 2026-12-09: 141 s for a commit that changed no source). This leaf crate
+    // acpmux and every crate above zstd on each new commit, though no source
+    // changed. This leaf crate
     // alone keeps the commit's date and time.
     println!("cargo:rerun-if-env-changed=ACPMUX_SOURCE_DATE_EPOCH");
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
