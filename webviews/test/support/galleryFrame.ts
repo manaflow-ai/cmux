@@ -179,6 +179,7 @@ export async function warmGalleryFrame(
         // connections while the optimizer bundles, and
         // a goto on that page then never commits: #26637's warm-up on a cold fleet worker waited out
         // its whole budget in one goto (85 s, 2026-10-28), where a new page loaded in about 1 s.
+        let importRetried = false;
         for (;;) {
           const sent = reloadsSent(server);
           let raced = false;
@@ -201,6 +202,16 @@ export async function warmGalleryFrame(
             raced = ready === "error" && outdatedOptimizeDep(message);
             // A reload since this load began (the optimizer's own signal), or Vite's 504 for a
             // stale optimized dependency: load again. Any other mount error fails below at once.
+            // A dynamic import that failed with no reload sent: on a loaded host the module's fetch can
+            // time out in a dev server still transforming it (agent-pane composer suites, load average 65
+            // to 90). The modules it did fetch are transformed now, so it loads again, once, inside the
+            // deadline; a module that is missing or broken fails the same way twice, below.
+            if (importFailed && !importRetried && reloadsSent(server) === sent && Date.now() < deadline) {
+              importRetried = true;
+              await page.close();
+              page = await open();
+              continue;
+            }
             if (reloadsSent(server) === sent && !raced) break;
           } catch (error) {
             if (Date.now() >= deadline || !(reloaded(error) || stalled(error)))

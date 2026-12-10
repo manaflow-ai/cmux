@@ -10,6 +10,7 @@ import { useLayoutEffect, type RefObject } from "react";
 import { experimentArm } from "../../../experiments/experiment";
 import { experimentSwitchOn, subscribeExperimentSwitches } from "../../../experiments/switches";
 import { dockBand } from "../dockBand.experiment";
+import { FIELD_GROWTH_EVENT, FIELD_GROWTH_LANDED_EVENT, type FieldGrowthEvent } from "../composer/fieldGrowthEvent";
 import { DOCK_NOTICE } from "../noticeSlotModel";
 // The asks stack has no surface of its own: a "Needs your input" line and a card. The rows stay in
 // sight across its band but for what it draws (besideStack.ts `bandMask`).
@@ -182,7 +183,38 @@ export function useBesideStack(
         paint();
       });
     };
-    const sizes = new ResizeObserver(paint);
+    // perf-hot: no mask in the growth's frames composer-field-growth. The card grows on the field's
+    // height every frame of a Shift-Return, and a mask written each frame restyled the scroller and
+    // repainted the masked transcript in every one of them (the top style invalidation of the growth's
+    // frames, about 170 paints a key at a 4x throttle: composer-shift-enter-load.test.ts
+    // SHIFT_ENTER_TRACE). The rows ride the card's top on `translate` meanwhile (listDockMotion.ts
+    // `riseFirst`), so the room the card takes holds no row: the mask is drawn again once, as the growth
+    // lands (its finish runs before that frame's style), or at once when it lands early.
+    let growing: Animation | undefined;
+    const grew = (event: Event) => {
+      const { detail } = event as FieldGrowthEvent;
+      if (detail.outside) return;
+      const animation = detail.animation;
+      growing = animation;
+      const landed = () => {
+        if (growing !== animation) return;
+        growing = undefined;
+        paint();
+      };
+      animation.finished.then(landed, landed);
+    };
+    const landedAtOnce = () => {
+      if (!growing) return;
+      growing = undefined;
+      paint();
+    };
+    dock.addEventListener(FIELD_GROWTH_EVENT, grew);
+    dock.addEventListener(FIELD_GROWTH_LANDED_EVENT, landedAtOnce);
+    const sizes = new ResizeObserver(() => {
+      if (growing?.playState === "running") return;
+      growing = undefined;
+      paint();
+    });
     // A new surface (a tray that opens) is sized from its first frame; a ghost tray removed frees
     // the room it held.
     const children = new MutationObserver(() => {
@@ -213,7 +245,13 @@ export function useBesideStack(
     dock.addEventListener("animationend", settled);
     dock.addEventListener("transitionend", settled);
     // The asks stack scrolls inside its own height in a short pane: its parts move with no size changing.
-    dock.addEventListener("scroll", nextFrame, true);
+    // The prompt field's own scroll moves no surface: a growth scrolls it in every frame (fieldGrowth.ts
+    // `holdBottom`), and each repainted the mask over the transcript.
+    const scrolled = (event: Event) => {
+      if (event.target instanceof Element && event.target.closest(".acpmux-composer-box")) return;
+      nextFrame();
+    };
+    dock.addEventListener("scroll", scrolled, true);
     // The person flips See-Through Dock in Settings: the mask follows at once.
     const unsubscribeSwitches = subscribeExperimentSwitches(nextFrame);
     // The stack's ancestors (the scroller writes its own mask variables, so it is never one here).
@@ -234,7 +272,9 @@ export function useBesideStack(
       if (frame) cancelAnimationFrame(frame);
       dock.removeEventListener("animationend", settled);
       dock.removeEventListener("transitionend", settled);
-      dock.removeEventListener("scroll", nextFrame, true);
+      dock.removeEventListener("scroll", scrolled, true);
+      dock.removeEventListener(FIELD_GROWTH_EVENT, grew);
+      dock.removeEventListener(FIELD_GROWTH_LANDED_EVENT, landedAtOnce);
       unsubscribeSwitches();
       dock.removeAttribute("data-see-through");
       document.removeEventListener("animationend", ancestorSettled);
