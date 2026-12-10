@@ -568,8 +568,11 @@ class WorkflowTests(unittest.TestCase):
         # One secret: the glaeda-route App key for a read-only (contents, actions) token, as decide mints on the same
         # runner, so the pick has its own API budget (run 45575194160's pick 403d on github.token's). Since #69728 a
         # CI pool token with budget left comes first (pick-spare-token) and the App key's read token is the fallback.
+        # Since #78727 the ci-stable overlay (anchor ci-infra-scripts) runs after the pick's checkout too, with
+        # CI_INFRA_READ_TOKEN, a read-only token for cmux-infra's CI scripts.
         self.assertEqual(set(re.findall(r"secrets\.\w+", text)),
-                         {"secrets.GLAEDA_ROUTE_APP_KEY", "secrets.CI_POOL_TOKEN_1", "secrets.CI_POOL_TOKEN_2"})
+                         {"secrets.GLAEDA_ROUTE_APP_KEY", "secrets.CI_POOL_TOKEN_1", "secrets.CI_POOL_TOKEN_2",
+                          "secrets.CI_INFRA_READ_TOKEN"})
         self.assertEqual(self.pick["environment"], {"name": "ci-routing-agent", "deployment": False})
         self.assertIn("github.ref == 'refs/heads/nightly-next'", self.pick["if"])
         self.assertEqual(self.pick.get("permissions"), {"actions": "read", "contents": "read"})
