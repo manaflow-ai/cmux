@@ -29,7 +29,9 @@
 //! started.
 //!
 //! The gate: `cargo test -p cmux-tui --test it -- remote_carrier_resume::survives --nocapture`
-//! (an 8 MiB download at 10 ms round trip, full lanes). The measurement matrix is ignored in the
+//! (an 8 MiB download at 10 ms round trip, full lanes). A mixed pair, one end with
+//! `link-probe-v1` or `tunnel-resume-v1` turned off as an older peer has neither, keeps the old
+//! rules: `remote_carrier_resume::a_mixed_pair` (70 ms, single lane). The measurement matrix is ignored in the
 //! normal run: `CMUX_CARRIER_RTTS_MS=5,70,250 CMUX_CARRIER_LANES=single,auto
 //! CMUX_CARRIER_DOWNLOAD_MB=50 cargo test --release -p cmux-tui --test it --
 //! remote_carrier_resume::matrix --ignored --nocapture`.
@@ -89,7 +91,12 @@ if log:
 one_way = float(os.environ.get('CARRIER_ONE_WAY_MS', '0')) / 1000.0
 rate = float(os.environ.get('CARRIER_RATE', '0'))
 cap = int(os.environ.get('CARRIER_QUEUE', str(4 << 20)))
-child = subprocess.Popen(['/bin/sh', '-c', remote], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
+# The host's own switches (`CARRIER_HOST_ENV`, space-separated NAME=VALUE): a mixed pair.
+env = dict(os.environ)
+for item in os.environ.get('CARRIER_HOST_ENV', '').split():
+    name, _, value = item.partition('=')
+    env[name] = value
+child = subprocess.Popen(['/bin/sh', '-c', remote], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0, env=env)
 counts = {'down': 0, 'up': 0}
 lock = threading.Lock()
 # Fixed-width counts rewritten in place, so a reader never sees a truncated file.
@@ -200,6 +207,54 @@ impl Mode {
     }
 }
 
+/// One end's switches: `link-probe-v1` and `tunnel-resume-v1`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Side {
+    probe: bool,
+    tunnel: bool,
+}
+
+impl Side {
+    fn env(self) -> [(&'static str, &'static str); 2] {
+        let on = |on: bool| if on { "1" } else { "0" };
+        [("CMUX_REMOTE_LINK_PROBE", on(self.probe)), ("CMUX_REMOTE_TUNNEL_RESUME", on(self.tunnel))]
+    }
+}
+
+/// The client's and the host's switches. Both ends the same is what `Mode` says; a mixed pair
+/// stands in for an older peer on one end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Ends {
+    client: Side,
+    host: Side,
+}
+
+impl Ends {
+    fn both(mode: Mode) -> Self {
+        let side = Side { probe: true, tunnel: mode == Mode::New };
+        Self { client: side, host: side }
+    }
+
+    /// What the pair negotiates: each capability only when both ends have it.
+    fn negotiated(self) -> Side {
+        Side {
+            probe: self.client.probe && self.host.probe,
+            tunnel: self.client.tunnel && self.host.tunnel,
+        }
+    }
+
+    fn name(self) -> String {
+        let bit = |on: bool| if on { 1 } else { 0 };
+        format!(
+            "probe=c{}/h{} tunnel=c{}/h{}",
+            bit(self.client.probe),
+            bit(self.host.probe),
+            bit(self.client.tunnel),
+            bit(self.host.tunnel)
+        )
+    }
+}
+
 struct Remote {
     dir: PathBuf,
     session: String,
@@ -209,7 +264,7 @@ struct Remote {
 }
 
 impl Remote {
-    fn start(name: &str, lanes: &str, link: Link, mode: Mode) -> Self {
+    fn start(name: &str, lanes: &str, link: Link, ends: Ends) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let key = format!(
             "{}-{}-{}",
@@ -271,7 +326,11 @@ impl Remote {
             .env_remove("ACPMUX_SOCKET")
             .env_remove("CMUX_AGENT_START_HOST")
             .env_remove("CMUX_VM_ID")
-            .env("CMUX_REMOTE_TUNNEL_RESUME", if mode == Mode::Old { "0" } else { "1" })
+            .envs(ends.client.env())
+            .env(
+                "CARRIER_HOST_ENV",
+                ends.host.env().map(|(name, value)| format!("{name}={value}")).join(" "),
+            )
             .env("CARRIER_PID_LOG", &pid_log)
             .env("CARRIER_ONE_WAY_MS", (link.rtt_ms as f64 / 2.0).to_string())
             .env("CARRIER_RATE", link.rate.to_string())
@@ -792,6 +851,8 @@ fn websocket_server() -> u16 {
 #[derive(Debug, Default)]
 struct Report {
     mode: String,
+    /// Each end's switches (`Ends::name`).
+    ends: String,
     lanes: String,
     rtt_ms: u64,
     download_bytes: usize,
@@ -835,13 +896,14 @@ struct Report {
 impl Report {
     fn line(&self) -> String {
         format!(
-            "mode={} lanes={} rtt={}ms bytes={} outcome={} tunnel={} received={} digest_ok={} \
+            "mode={} ({}) lanes={} rtt={}ms bytes={} outcome={} tunnel={} received={} digest_ok={} \
              {:.2}s {:.2}MiB/s wire_down/payload={:.3} echo_idle_p50={:.1}ms echo_p50={:.1}ms \
              echo_p95={:.1}ms (n={}) pause={:.0}ms killed={} break_keys_echoed={} \
              usable_after_return={:.0}ms websocket_ok={} ({}) chat_ok={} ticks={} \
              (at kill {}) silent_detect={:.0}ms silent_typed={:.0}ms (echoed {}) \
              silent_chat={:.0}ms (answered {}) silent_download={:.0}ms (ok {}){}",
             self.mode,
+            self.ends,
             self.lanes,
             self.rtt_ms,
             self.download_bytes,
@@ -1086,8 +1148,13 @@ fn send_keys(conn: &Conn, surface: u64, keys: &[u8]) {
 }
 
 fn run_scenario(lanes: &str, link: Link, download: usize, mode: Mode) -> Report {
+    run_pair(lanes, link, download, mode, Ends::both(mode))
+}
+
+fn run_pair(lanes: &str, link: Link, download: usize, mode: Mode, ends: Ends) -> Report {
     let mut report = Report {
         mode: mode.name().into(),
+        ends: ends.name(),
         lanes: lanes.into(),
         rtt_ms: link.rtt_ms,
         download_bytes: download,
@@ -1095,7 +1162,7 @@ fn run_scenario(lanes: &str, link: Link, download: usize, mode: Mode) -> Report 
     };
     let http = http_server();
     let websocket = websocket_server();
-    let remote = Remote::start(lanes, lanes, link, mode);
+    let remote = Remote::start(lanes, lanes, link, ends);
 
     let term = Conn::connect(&remote.socket);
     let surface = terminal(&term);
@@ -1494,6 +1561,47 @@ fn survives_a_carrier_kill() {
         report.line()
     );
     assert!(report.silent_download_ok, "{}", report.line());
+}
+
+/// A mixed pair: one end turns `link-probe-v1` or `tunnel-resume-v1` off, as an older peer has
+/// neither. The link works and the terminal, the forward and the chat survive a carrier kill by
+/// the old rules (a forward without tunnel resume rides mux-control lines); a silent carrier is
+/// found from a key at once, and with no probe a chat or a download waits for the heartbeat.
+#[test]
+fn a_mixed_pair_keeps_the_old_rules() {
+    let on = Side { probe: true, tunnel: true };
+    let pairs = [
+        Ends { client: on, host: Side { probe: false, ..on } },
+        Ends { client: Side { probe: false, ..on }, host: on },
+        Ends { client: on, host: Side { tunnel: false, ..on } },
+        Ends { client: Side { tunnel: false, ..on }, host: on },
+    ];
+    for ends in pairs {
+        let report = run_pair("single", link(70), 8 * 1024 * 1024, Mode::New, ends);
+        let line = report.line();
+        let negotiated = ends.negotiated();
+        assert_eq!(report.outcome, "ok", "{line}");
+        assert!(report.digest_ok, "{line}");
+        assert_eq!(report.tunnel, negotiated.tunnel, "the forward's path: {line}");
+        assert!(report.killed > 0, "no link relay was killed: {line}");
+        assert!(report.websocket_ok, "{line}");
+        assert!(report.chat_ok, "{line}");
+        assert_eq!(report.break_keys_echoed, 1, "keys typed in the break: {line}");
+        assert!(report.silent_detect_ms.is_finite(), "a silent carrier was never replaced: {line}");
+        // A key's own deadline runs with or without probes.
+        assert!(report.silent_typed_ms < 3000.0, "a typed silent carrier: {line}");
+        assert_eq!(report.silent_typed_echoed, 1, "{line}");
+        assert!(report.silent_chat_answered, "{line}");
+        assert!(report.silent_download_ok, "{line}");
+        if negotiated.probe {
+            assert!(report.silent_chat_ms < 3000.0, "{line}");
+            assert!(report.silent_download_ms < 3000.0, "{line}");
+        } else {
+            // No probe: the heartbeat finds it (4 s at the soonest), as before link probes.
+            assert!((3000.0..60_000.0).contains(&report.silent_chat_ms), "{line}");
+            assert!((3000.0..60_000.0).contains(&report.silent_download_ms), "{line}");
+        }
+    }
 }
 
 /// The measurement matrix (ignored in the normal run; see the file's doc).
