@@ -2,6 +2,7 @@
 """Live end-to-end gate: a Space on an SSH host, in three lanes (terminal, browser, chat), against a real host.
 
   scripts/cmux-next/remote-space-ssh-live.py --tag <tag> --host <ssh destination> --app PATH [--out DIR] [--port N]
+                                             [--lanes all|reconnect]
 
 GUI host only (a tagged DEBUG build; never the person's own Mac). `--host` is an ssh destination this account
 reaches with key-only ssh (BatchMode); the script never edits keys or ssh config. The app connects the host
@@ -28,6 +29,9 @@ reaches with key-only ssh (BatchMode); the script never edits keys or ssh config
             R3 after a person's connect, a carrier loss (its ssh ended by pid) reconnects by itself at once
             R4 Cmd-N right after a carrier loss makes exactly one workspace, on the host
             R5 Cmd-N in a Space that shows no workspace yet, while its host connects: one new workspace (the count)
+            R6 the same with no pause between entering the Space and Cmd-N: with no workspace listed at the press,
+            one workspace in all (Cmd-N takes the Space's first one, still on its way); with one listed, one more
+            `--lanes reconnect` runs only the setup (T1-T4) and R1-R6, for repeat runs of the reconnect checks.
 
 T5's time (link drop to link back, and to the link leaving connected) is kept for every carrier loss of the run
 (T5, R4, three more, R3) and summed up as min/median/max.
@@ -53,6 +57,7 @@ parser.add_argument("--app", required=True, help="the tagged DEBUG .app")
 parser.add_argument("--out", default=os.environ.get("NX_ARTIFACTS") or tempfile.mkdtemp(prefix="remote-space-"))
 parser.add_argument("--keep-host-files", action="store_true", help="leave the host's test folder (for a look after)")
 parser.add_argument("--port", type=int, default=0, help="dev server port (default: random 41000-48999)")
+parser.add_argument("--lanes", choices=("all", "reconnect"), default="all", help="reconnect: only the setup (T1-T4) and R1-R6")
 opts = parser.parse_args()
 os.makedirs(opts.out, exist_ok=True)
 SOCKET = f"/tmp/cmux-debug-{opts.tag}.sock"
@@ -90,7 +95,8 @@ LANES = {
                   "R2": "after remote.disconnect, newTab over the socket is refused and the host stays offline",
                   "R3": "after a person's connect, a carrier loss reconnects by itself at once",
                   "R4": "Cmd-N right after a carrier loss makes exactly one workspace, on the host",
-                  "R5": "Cmd-N in a Space that shows no workspace yet, while the host connects: one new workspace"},
+                  "R5": "Cmd-N in a Space that shows no workspace yet, while the host connects: one new workspace",
+                  "R6": "entering an empty Space and Cmd-N at once, while the host connects: one new workspace in all"},
 }
 NOT_CONNECTED = "the machine is not connected"
 results, steps = {}, open(os.path.join(opts.out, "steps.jsonl"), "a")
@@ -980,6 +986,42 @@ def empty_space():
     act("space.switch", {"space": S["space"]})
 
 
+@owns("R6")
+def empty_space_at_once():
+    """R5 with no pause: Cmd-N right after the switch returns, while the Space's own first workspace may still be on
+    its way (its create held by the link drop). With none listed at the press the person saw no workspace, so one
+    workspace in all is right; with one listed, Cmd-N makes exactly one more."""
+    session = (machine() or {}).get("session_id")
+    name = f"rs-proof-empty2 {opts.tag} {RUN}"
+    made = cli(["room", "create", "--name", name])
+    space = wait(lambda: find_space(name), "the second empty space", 20)
+    bound = cli(["room", space, "update", "--default-session", session]) if space else (None, "", "")
+    if not space:
+        record("reconnect", "R6", "UNVERIFIED", why="the bundled CLI made no Space", create=made)
+        return
+    probe_back(time.time(), 60)
+    before, remote_before = set(workspaces()), remote_workspace_ids()
+    box = {}
+
+    def enter_then_cmd_n():
+        switched = act("space.switch", {"space": space})
+        listed = sorted(set(workspaces()) - before)
+        return {"switch": switched, "listed_at_press": listed, "newTab": act("newTab", {"focus": True})}
+    sample, _ = drop_carrier("R6", after=lambda: box.update(job=in_background(enter_then_cmd_n)))
+    thread, reply = box["job"]
+    thread.join(60)
+    time.sleep(5)  # sleep-ok: an observation window after the link is back; the check counts what it made
+    on_host, here = new_workspaces(before, remote_before)
+    got = reply.get("reply") or {}
+    listed = set(got.get("listed_at_press") or [])
+    # None listed at the press: the person saw no workspace, so one in all. One listed: Cmd-N makes exactly one more.
+    check("reconnect", "R6", len(listed) <= 1 and len(set(on_host) - listed) == 1 and not here, count=len(on_host) + len(here),
+          made_after_press=sorted(set(on_host) - listed), new_on_host=on_host,
+          new_on_this_mac=here, listed_at_press=got.get("listed_at_press"), bound=bound[:1],
+          replies={k: v for k, v in got.items() if k != "listed_at_press"}, carrier=sample)
+    act("space.switch", {"space": S["space"]})
+
+
 def t5_summary():
     backs = [x["back"] for x in S.get("t5") or [] if x.get("back") is not None]
     leaves = [x["connected"] for x in S.get("t5") or [] if x.get("connected") is not None]
@@ -995,11 +1037,12 @@ def offline():
     act("remote.disconnect", target={"kind": "machine", "id": row.get("id")})
     gone = wait(lambda: not linked(), "offline", 30)
     note("remote.disconnect takes the host offline", ok=bool(gone), machine=machine())
-    rpc("browser.page.reload", {"tab": S["browser"]})
-    page = wait(lambda: (lambda s: s if s and "cmux proxy demo" not in s else None)(page_text(S["browser"])), "offline page", 20) \
-        or page_text(S["browser"])
-    check("browser", "B10", "DECOY-ON-THE-GUI-MAC" not in page and not gets(S["decoy_log"])
-          and any(n and n in page for n in (host_name, opts.host, row.get("name"))), page=page[:400], link=(machine() or {}).get("link"))
+    if S.get("browser"):  # the browser lane ran (not with --lanes reconnect)
+        rpc("browser.page.reload", {"tab": S["browser"]})
+        page = wait(lambda: (lambda s: s if s and "cmux proxy demo" not in s else None)(page_text(S["browser"])), "offline page", 20) \
+            or page_text(S["browser"])
+        check("browser", "B10", "DECOY-ON-THE-GUI-MAC" not in page and not gets(S["decoy_log"])
+              and any(n and n in page for n in (host_name, opts.host, row.get("name"))), page=page[:400], link=(machine() or {}).get("link"))
     local_before, all_before = local_terminals(), set(workspaces())
     refused = act("newTab", {"focus": True})
     time.sleep(3)  # sleep-ok: an observation window; the check after it asserts that nothing started
@@ -1033,7 +1076,7 @@ def offline():
     check("terminal", "T7", "not connected" in json.dumps(in_space).lower() and not started and local_terminals() == local_before,
           reply=in_space, new_local_workspaces=described(started), link=(machine() or {}).get("link"))
     stop(procs.get("decoy"))
-    hits = gets(S["decoy_log"])
+    hits = gets(S["decoy_log"]) if S.get("decoy_log") else []
     if hits:
         record("browser", "B10", "FAIL", decoy_gets=hits[:5])
     # R3: a person connects again (Connect, as remote.connect), then a carrier loss reconnects by itself.
@@ -1048,8 +1091,12 @@ def offline():
 
 
 try:
-    for step in (setup_and_terminal, browser_lane, chat_lane, outage, browser_after, chat_after, mixed_chat,
-                 chat_in_mac_workspace, carrier_repeats, empty_space, offline):
+    only_reconnect = opts.lanes == "reconnect"
+    if only_reconnect:
+        ssh(f"mkdir -p {REMOTE_DIR}")  # the probe file's folder (the browser lane makes it otherwise)
+    for step in ((setup_and_terminal, carrier_repeats, empty_space, empty_space_at_once, offline) if only_reconnect else
+                 (setup_and_terminal, browser_lane, chat_lane, outage, browser_after, chat_after, mixed_chat,
+                  chat_in_mac_workspace, carrier_repeats, empty_space, empty_space_at_once, offline)):
         step()
     t5_summary()
 finally:
@@ -1070,10 +1117,13 @@ finally:
         app.wait()
     teardown.end()
 
-for name, checks in LANES.items():
+RAN = LANES if opts.lanes == "all" else {  # the checks this run judges
+    "terminal": {cid: what for cid, what in LANES["terminal"].items() if cid in ("T1", "T2", "T3", "T4")},
+    "reconnect": LANES["reconnect"]}
+for name, checks in RAN.items():
     for cid in checks:
         verdict = results.get((name, cid), ("UNVERIFIED",))[0]
         safe_print(f"LANE {name:<8} {cid:<3} {verdict:<10} {checks[cid]}", flush=True)
-bad = [(n, c) for n in LANES for c in LANES[n] if results.get((n, c), ("UNVERIFIED",))[0] != "PASS"]
+bad = [(n, c) for n in RAN for c in RAN[n] if results.get((n, c), ("UNVERIFIED",))[0] != "PASS"]
 safe_print(f"RESULT {'FAIL' if bad else 'PASS'} ({len(bad)} not passed)", flush=True)
 sys.exit(1 if bad else 0)
