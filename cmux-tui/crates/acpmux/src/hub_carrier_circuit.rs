@@ -51,22 +51,41 @@ impl HubCarrier {
         // host left answers `slot-offline` at once, so following a moved host is one fast refusal
         // per relay passed (`hub_carrier_rehome.rs`). A failure past the circuit (the handshake)
         // is the far machine's answer and is the same on every relay.
-        // The nearest placed relay goes before them, never waiting on its measurement
-        // (`hub_carrier_placed.rs`); an answer with none placed leaves the order as it was.
+        // The nearest placed relay goes before them. A dial waits on its measurement only while
+        // none was ever taken (a daemon that just started reopens its kept circuits at once, and
+        // one opened the platform's way stayed there: `Nearest::for_dial`); an answer with none
+        // placed leaves the order as it was.
         let order = placed::dial_order(
-            self.nearest.now(&answer.placed),
+            self.nearest.for_dial(&answer.placed).await,
             self.homes.order(daemon, rehome::candidates(&answer)),
         );
         let mut last = String::from("the hub named no relay");
         let mut found = None;
+        let mut first: Option<(String, String)> = None;
         for relay in order {
             match self.circuit_on(daemon, &relay, &answer, early, &mut stages).await {
                 Ok(circuit) => {
                     self.homes.carried(daemon, &relay);
+                    // Which relay a circuit rides, when it is not the first in its order, and
+                    // why the first did not carry: the path a slow circuit took, in the log.
+                    if let Some((skipped, why)) = &first {
+                        stages.fell_back = true;
+                        tracing::info!(
+                            daemon,
+                            relay = %relay,
+                            first = %skipped,
+                            "hub carrier: a circuit rides a fallback relay; the first did not carry: {why}"
+                        );
+                    }
                     found = Some(circuit);
                     break;
                 }
-                Err(e) => last = e,
+                Err(e) => {
+                    if first.is_none() {
+                        first = Some((relay.clone(), e.clone()));
+                    }
+                    last = e;
+                }
             }
         }
         let (link, session) = found.ok_or(last)?;

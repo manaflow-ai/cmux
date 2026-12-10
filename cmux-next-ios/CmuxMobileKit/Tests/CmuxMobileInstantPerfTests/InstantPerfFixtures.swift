@@ -451,6 +451,10 @@ final class InstantPerfAcpmux: @unchecked Sendable {
                 // A streamed reply's chunks joined, one record a run (acpmux `hub/chunk_join.rs`):
                 // a chunk the record after it goes on with adds its text to that record, takes no
                 // slot of `limit`, and the record names the run's first seq (`msg._joinedFrom`).
+                // Linear in the page: a run keeps its texts newest first and is written out once,
+                // at the end. Prepending each chunk's text and rebuilding the run's line at every
+                // join was quadratic in the run and, timed with the read, doubled chat_older_page
+                // and chat_open_last_messages (#76315).
                 var lines: [(line: String, chunk: JoinableChunk?)] = []
                 var index = upper - 1
                 var bytes = 0
@@ -458,12 +462,15 @@ final class InstantPerfAcpmux: @unchecked Sendable {
                 while index >= lower {
                     let (line, size) = sent(index)
                     let chunk = JoinableChunk(line)
-                    if let chunk, let last = lines.last, var run = last.chunk, run.same == chunk.same,
-                       run.text.utf8.count + chunk.text.utf8.count <= 32 * 1024, bytes + chunk.text.utf8.count <= maxBytes {
-                        run.text = chunk.text + run.text
-                        run.from = index + 1
-                        bytes += chunk.text.utf8.count
-                        lines[lines.count - 1] = (run.line, run)
+                    // A Bool first: a copy of the run held through the join would copy its texts each time.
+                    let joins = chunk.map { chunk in
+                        lines.last?.chunk.map { run in
+                            run.same == chunk.same && run.textBytes + chunk.textBytes <= 32 * 1024 && bytes + chunk.textBytes <= maxBytes
+                        } ?? false
+                    } ?? false
+                    if joins, let chunk {
+                        lines[lines.count - 1].chunk?.prepend(chunk, from: index + 1)
+                        bytes += chunk.textBytes
                     } else {
                         if lines.count == limit || (!lines.isEmpty && bytes + size > maxBytes) { break }
                         bytes += size
@@ -473,7 +480,7 @@ final class InstantPerfAcpmux: @unchecked Sendable {
                     index -= 1
                 }
                 more = index >= lower
-                let json = #""hasMore":\#(more),"events":[\#(lines.reversed().map(\.line).joined(separator: ","))]"#
+                let json = #""hasMore":\#(more),"events":[\#(lines.reversed().map { $0.chunk?.joinedLine ?? $0.line }.joined(separator: ","))]"#
                 return (json, lines.isEmpty ? nil : oldest...(upper - 1))
             } else {
                 var index = upper - 1
@@ -497,12 +504,14 @@ final class InstantPerfAcpmux: @unchecked Sendable {
 /// A chunk record's line in parts (the fake's `joinChunks`): what a run's records share, and its text.
 private struct JoinableChunk {
     /// Up to `"dir"`: the record's own seq and time.
-    var head: String
+    var head: Substring
     /// From `"dir"` to the text, and what follows the text: the same for every chunk of a run.
     var same: String
-    var before: String
-    var after: String
-    var text: String
+    var before: Substring
+    var after: Substring
+    /// The run's texts, newest first (a page is read newest first); written out oldest first.
+    var texts: [Substring]
+    var textBytes: Int
     /// The seq of the run's first chunk, once another chunk joined.
     var from: Int?
 
@@ -510,25 +519,41 @@ private struct JoinableChunk {
         guard line.contains(#""kind":"agent_message_chunk""#) || line.contains(#""kind":"agent_thought_chunk""#),
               let dir = line.range(of: #""dir":"#),
               let marker = line.range(of: #""content":{"type":"text","text":""#, range: dir.upperBound..<line.endIndex) else { return nil }
-        // The text ends at its first quote that no backslash escapes.
+        // The text ends at its first quote that no backslash escapes (by bytes: both are ASCII).
+        let utf8 = line.utf8
         var end = marker.upperBound
         var escaped = false
-        while end < line.endIndex {
-            let character = line[end]
-            if escaped { escaped = false } else if character == "\\" { escaped = true } else if character == "\"" { break }
-            end = line.index(after: end)
+        while end < utf8.endIndex {
+            let byte = utf8[end]
+            if escaped { escaped = false } else if byte == UInt8(ascii: "\\") { escaped = true } else if byte == UInt8(ascii: "\"") { break }
+            end = utf8.index(after: end)
         }
-        guard end < line.endIndex else { return nil }
-        head = String(line[..<dir.lowerBound])
-        before = String(line[dir.lowerBound..<marker.upperBound])
-        after = String(line[end...])
-        same = before + after
-        text = String(line[marker.upperBound..<end])
+        guard end < utf8.endIndex else { return nil }
+        head = line[..<dir.lowerBound]
+        before = line[dir.lowerBound..<marker.upperBound]
+        after = line[end...]
+        same = String(before) + after
+        let text = line[marker.upperBound..<end]
+        texts = [text]
+        textBytes = text.utf8.count
     }
 
-    var line: String {
-        guard let from else { return head + before + text + after }
-        return head + before.replacingOccurrences(of: #""msg":{"#, with: #""msg":{"_joinedFrom":\#(from),"#) + text + after
+    /// `older`, the chunk just before this run in the log, joins it at seq `from`.
+    mutating func prepend(_ older: JoinableChunk, from: Int) {
+        texts.append(contentsOf: older.texts)
+        textBytes += older.textBytes
+        self.from = from
+    }
+
+    /// The run as one record, nil while no other chunk joined it (the line goes as it was).
+    var joinedLine: String? {
+        guard let from else { return nil }
+        var out = String(head)
+        out.reserveCapacity(head.utf8.count + before.utf8.count + textBytes + after.utf8.count + 24)
+        out += before.replacingOccurrences(of: #""msg":{"#, with: #""msg":{"_joinedFrom":\#(from),"#)
+        for text in texts.reversed() { out += text }
+        out += after
+        return out
     }
 }
 

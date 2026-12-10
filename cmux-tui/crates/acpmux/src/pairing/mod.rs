@@ -58,10 +58,12 @@
 
 use cmux_json::JsonSet as _;
 
+mod app_claims;
 mod read_only;
 mod store;
 mod ticket;
 
+pub use app_claims::{AppClaims, Stop as AppClaimStop};
 pub use read_only::{allows as read_only_allows, scrub as read_only_scrub};
 pub use store::{Device, Redeemed, Store, TicketRecord, TicketState};
 pub use ticket::{TICKET_PREFIX, Ticket};
@@ -257,14 +259,50 @@ pub struct Pairing {
     /// record name they were replaced under (`phone-<link id>`), oldest first, at most
     /// [`REPLACED_KEPT`] per name: what the phone sent under an old one is still that phone's
     /// ([`Pairing::current_phone`]). Removing the phone drops its name's. In memory only.
-    replaced: StdMutex<HashMap<String, std::collections::VecDeque<String>>>,
+    replaced: StdMutex<Replaced>,
+    /// The runs here that another of the owner's daemons sent for the phone it serves as its Mac
+    /// app, each ended when that daemon says the phone's Full access ended ([`AppClaims`]).
+    pub app_claims: AppClaims,
+}
+
+/// [`Pairing`]'s replaced phone credentials: each name's, oldest first, and each id's name, so a
+/// lookup of an id (`Pairing::replaced_phone`, on every device request) costs no scan.
+#[derive(Default)]
+struct Replaced {
+    by_name: HashMap<String, std::collections::VecDeque<String>>,
+    name_of: HashMap<String, String>,
+}
+
+impl Replaced {
+    /// Notes `old`, replaced under `name`, dropping that name's oldest past [`REPLACED_KEPT`].
+    fn push(&mut self, name: &str, old: String) {
+        let ids = self.by_name.entry(name.to_owned()).or_default();
+        while ids.len() >= REPLACED_KEPT {
+            if let Some(gone) = ids.pop_front() {
+                self.name_of.remove(&gone);
+            }
+        }
+        ids.push_back(old.clone());
+        self.name_of.insert(old, name.to_owned());
+    }
+
+    /// Drops every id replaced under `name` (the phone was removed).
+    fn forget(&mut self, name: &str) {
+        for gone in self.by_name.remove(name).unwrap_or_default() {
+            self.name_of.remove(&gone);
+        }
+    }
 }
 
 /// How many replaced credentials of one phone [`Pairing::current_phone`] still follows: a bound
 /// on memory only, past what a queued prompt or a running turn meets. The app reissues at each
 /// launch and each reconnect of its sync, and that reconnects at most every 30 s even while acpmux
-/// refuses it, so 256 is over two hours of such a loop.
-const REPLACED_KEPT: usize = 256;
+/// refuses it, so 4096 is over 34 hours of such a loop. Past it, work the phone sent under an
+/// older credential reads as no phone's and is refused as if its Full access had ended (#77642
+/// F6). Memory: an id is 15 bytes; with its `String` in the name's list and in the id index, a
+/// phone at the cap keeps under 1 MB, in memory only. A replaced id is looked up in the index,
+/// with no scan.
+const REPLACED_KEPT: usize = 4096;
 
 /// How many narrowings [`Pairing::unvouch`] keeps before it drops those over
 /// [`NARROWED_KEPT_MS`] older than the newest.
@@ -291,6 +329,7 @@ impl Default for Pairing {
             vouched: StdMutex::default(),
             narrowed: StdMutex::default(),
             replaced: StdMutex::default(),
+            app_claims: AppClaims::default(),
         }
     }
 }
@@ -310,12 +349,13 @@ impl Pairing {
 
     /// The id of the live phone record named `name`, if any: the one [`Self::issue_phone`] replaces.
     pub fn live_phone_id(&self, name: &str) -> Option<String> {
-        self.lock()
-            .store
-            .devices
-            .iter()
-            .find(|d| d.revoked_ms.is_none() && d.name == name && d.role == Role::Phone)
-            .map(|d| d.id.clone())
+        Self::live_phone_in(&self.lock(), name)
+    }
+
+    /// [`Self::live_phone_id`] in `inner`, locked by the caller.
+    fn live_phone_in(inner: &Inner, name: &str) -> Option<String> {
+        let live = |d: &&Device| d.revoked_ms.is_none() && d.name == name && d.role == Role::Phone;
+        inner.store.devices.iter().find(live).map(|d| d.id.clone())
     }
 
     fn vouched(&self) -> std::sync::MutexGuard<'_, HashMap<String, bool>> {
@@ -506,11 +546,7 @@ impl Pairing {
         let mut kept = self.replaced.lock().unwrap_or_else(|e| e.into_inner());
         let (device, replaced) = self.change(|s| s.issue_phone(name, &token, &id, now))?;
         if let Some(old) = replaced {
-            let ids = kept.entry(name.to_owned()).or_default();
-            ids.push_back(old.clone());
-            while ids.len() > REPLACED_KEPT {
-                ids.pop_front();
-            }
+            kept.push(name, old.clone());
             self.revoked_ids.lock().unwrap_or_else(|e| e.into_inner()).insert(old);
             self.revoked.send_modify(|n| *n += 1);
         }
@@ -552,15 +588,20 @@ impl Pairing {
     /// each, `replaced` first as [`Pairing::issue_phone`] and [`Pairing::revoke`] take them: a
     /// reissue or a removal is wholly before or wholly after it, never between its two reads.
     fn resolved_phone(&self, id: &str) -> Option<(String, bool)> {
+        self.resolved(id, |d| (d.id.clone(), d.grants_full_access()))
+    }
+
+    /// What `read` takes from the live phone record device `id` is now
+    /// ([`Pairing::current_phone`]), read under the locks that find it.
+    fn resolved<T>(&self, id: &str, read: impl Fn(&Device) -> T) -> Option<T> {
         let kept = self.replaced.lock().unwrap_or_else(|e| e.into_inner());
         let inner = self.lock();
         let live = |d: &&Device| d.role == Role::Phone && d.revoked_ms.is_none();
-        let found = |d: &Device| (d.id.clone(), d.grants_full_access());
         if let Some(d) = inner.store.devices.iter().filter(live).find(|d| d.id == id) {
-            return Some(found(d));
+            return Some(read(d));
         }
-        let name = kept.iter().find(|(_, ids)| ids.iter().any(|old| old == id)).map(|(n, _)| n)?;
-        inner.store.devices.iter().filter(live).find(|d| &d.name == name).map(found)
+        let name = kept.name_of.get(id)?;
+        inner.store.devices.iter().filter(live).find(|d| &d.name == name).map(read)
     }
 
     /// Whether `id` is a phone credential the Mac app replaced with a newer one
@@ -568,7 +609,7 @@ impl Pairing {
     /// closing ([`Pairing::ended`]) and run nothing more (`server/pairing.rs` `gate`), while what
     /// the phone sent under it before reads as its record now ([`Pairing::current_phone`]).
     pub fn replaced_phone(&self, id: &str) -> bool {
-        self.replaced.lock().unwrap_or_else(|e| e.into_inner()).values().flatten().any(|o| o == id)
+        self.replaced.lock().unwrap_or_else(|e| e.into_inner()).name_of.contains_key(id)
     }
 
     /// Whether `id` is itself a live phone record, and its Full-access setting: what a connection
@@ -579,6 +620,29 @@ impl Pairing {
         let inner = self.lock();
         let live = |d: &&Device| d.id == id && d.role == Role::Phone && d.revoked_ms.is_none();
         inner.store.devices.iter().find(live).map(Device::grants_full_access)
+    }
+
+    /// The record name of the live phone `id` is now ([`Pairing::current_phone`]): the Mac app
+    /// issues one phone every credential under one name, so a run kept to run later names its
+    /// phone by it, across reissues and restarts (`hub/phone_sender.rs`). None once removed.
+    /// Read under the locks that find it, so a removal in between never names a removed phone.
+    pub fn phone_name(&self, id: &str) -> Option<String> {
+        self.resolved(id, |d| d.name.clone())
+    }
+
+    /// The live phone record named `name` that a run kept since `since_ms` names now: none when
+    /// the person removed a phone of that name at or after `since_ms`, also once one is paired
+    /// again under it (a new phone). A reissue drops the record it replaces, so only a removal
+    /// leaves a revoked record.
+    pub fn phone_named(&self, name: &str, since_ms: u64) -> Option<String> {
+        let inner = self.lock();
+        let removed = |d: &Device| {
+            d.role == Role::Phone && d.name == name && d.revoked_ms.is_some_and(|at| at >= since_ms)
+        };
+        if inner.store.devices.iter().any(removed) {
+            return None;
+        }
+        Self::live_phone_in(&inner, name)
     }
 
     /// Whether device `id` is the owner's own paired phone now: a live `phone` record. Only the
@@ -629,7 +693,7 @@ impl Pairing {
             if let store::Revoked::Device(d, false) = &revoked
                 && d.role == Role::Phone
             {
-                kept.remove(&d.name);
+                kept.forget(&d.name);
             }
             revoked
         };
@@ -662,6 +726,49 @@ impl Pairing {
             })
             .collect();
         json!({"tickets": tickets, "devices": devices})
+    }
+
+    /// This daemon's own pairing origin: a random id kept in `pairing.json`, made at its first
+    /// read, so a phone's claim key ([`Self::app_phone_key`]) stays one across restarts. An older
+    /// acpmux drops it from the file; the next read makes a new one.
+    pub fn origin(&self) -> String {
+        let mut inner = self.lock();
+        if inner.store.origin.is_empty() {
+            inner.store.origin = random_secret().unwrap_or_else(|_| store::fallback_origin());
+            let saved = serde_json::to_vec_pretty(&inner.store).map_err(|e| e.to_string());
+            if let (Some(path), Ok(bytes)) = (inner.path.clone(), saved)
+                && let Err(e) = crate::config::write_atomic(&path, &bytes)
+            {
+                tracing::warn!("could not save pairing.json's origin ({e:#}); kept for this run");
+            }
+        }
+        inner.store.origin.clone()
+    }
+
+    /// The key that names the phone recorded as `name` here to the owner's other daemons
+    /// ([`AppClaims`]): the SHA-256 of this daemon's [`Self::origin`] and the name, so a peer
+    /// learns no name, and the same phone paired with another daemon has another key.
+    pub fn app_phone_key(&self, name: &str) -> String {
+        crate::sha256::sha256_hex(format!("{}\n{name}", self.origin()).as_bytes())
+    }
+
+    /// Resolves once the phone device `id` is now ([`Self::current_phone`]) no longer covers a
+    /// request as the app: its Full access went off or it was removed. Never on a new credential
+    /// the Mac app issued it, which is the same phone (`owner_phone_app::wait_on_turn`).
+    pub fn app_ended(
+        self: &Arc<Self>,
+        id: &str,
+    ) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let mut rx = self.revoked.subscribe();
+        let pairing = self.clone();
+        let id = id.to_owned();
+        async move {
+            while pairing.resolved_phone(&id).is_some_and(|(_, on)| on) {
+                if rx.changed().await.is_err() {
+                    return;
+                }
+            }
+        }
     }
 
     /// A device connection opened; the guard counts it until dropped.
