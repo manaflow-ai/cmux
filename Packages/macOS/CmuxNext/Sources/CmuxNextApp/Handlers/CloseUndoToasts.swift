@@ -71,7 +71,10 @@ final class CloseUndoToasts {
                 guard let pane else { return }
                 pane.apply(pane.snapshot()); if restored, let selected { pane.applySelection(selected) } }
             return HiddenTabClose.hide([surface], in: pane.daemon.store, panes: [show]).map { hide in
-                .init(lift: hide.lift, restore: hide.restore, close: { [weak pane] in hide.lift(); pane?.close([StripTabID(id)]) }) }
+                .init(lift: hide.lift, restore: hide.restore, close: { [weak pane] in
+                    hide.lift()
+                    pane?.close([StripTabID(id)], userClose: false)
+                }) }
         }
     }
 
