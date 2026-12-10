@@ -66,7 +66,7 @@ jobs:
       # and no ios-fast was posted, so it takes the route's own gate label.
       gate: true
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   route:
     name: pr router
