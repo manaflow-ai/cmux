@@ -16,7 +16,7 @@ import Testing
         let model = TabStripModel(
             tabs: [
                 TabItem(id: TabID("tab0"), title: "First"),
-                TabItem(id: TabID("tab1"), title: "Second", audio: .playing),
+                { var item = TabItem(id: TabID("tab1"), title: "Second"); item.audio = .playing; return item }(),
             ],
             selectedID: TabID("tab0")
         )
@@ -121,7 +121,7 @@ import Testing
                 "Reduce Motion removes close layers immediately on hover exit")
 
         let workspaces = [
-            SidebarWorkspace(id: WorkspaceID("ws-1"), title: "Workspace 1", unreadCount: 3),
+            SidebarWorkspace(id: WorkspaceID("ws-1"), title: "Workspace 1", unread: .count(3)),
         ]
         let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
         let model = SidebarModel(sections: [SidebarSection(kind: .machine(machine), nodes: workspaces.map { .workspace($0) })],
@@ -154,7 +154,7 @@ import Testing
         defer { Motion.reduceMotionOverride = nil }
 
         let workspaces = [
-            SidebarWorkspace(id: WorkspaceID("ws-unread"), title: "Unread Workspace", unreadCount: 2),
+            SidebarWorkspace(id: WorkspaceID("ws-unread"), title: "Unread Workspace", unread: .count(2)),
         ]
         let machine = SidebarMachine(id: .local, name: "This Mac", kind: .local)
         let model = SidebarModel(sections: [SidebarSection(kind: .machine(machine), nodes: workspaces.map { .workspace($0) })],
@@ -168,7 +168,7 @@ import Testing
         defer { window.close() }
         list.reload(animated: false)
         let row = try #require(list.rowViews[.workspace(workspaces[0].id)] as? WorkspaceRowView)
-        row.onMore = { _ in }
+        row.onMore = {}
         row.layoutSubtreeIfNeeded()
 
         let expectedIn = Motion.sidebar.duration(.hover)
