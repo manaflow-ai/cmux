@@ -257,6 +257,7 @@ function nativeConfirmationResponse(
   const confirm = new URL(currentAfterSignInPath(request), requestOrigin(request));
   confirm.searchParams.set(NATIVE_CONFIRM_QUERY_PARAM, nonce);
   const response = nativeReturnResponse(
+    request,
     `${confirm.pathname}${confirm.search}`,
     localized,
     switchAccountHref(request),
