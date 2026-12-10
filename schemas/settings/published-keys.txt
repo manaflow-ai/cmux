@@ -371,6 +371,7 @@ browser.hibernatePinnedTabs
 browser.hibernation
 browser.hibernationExclusions
 browser.hostsToOpenInEmbeddedBrowser
+browser.httpsFirst
 browser.import.cookieBanner
 browser.import.cookieSync
 browser.import.enabled
@@ -407,6 +408,7 @@ browser.passwords.allowExport
 browser.passwords.generate
 browser.passwords.offerToSave
 browser.remoteLocalhost
+browser.safeBrowsing
 browser.searchEngine
 browser.showAgentCursor
 browser.showBookmarksBar

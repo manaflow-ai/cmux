@@ -24,13 +24,34 @@ extension WebKitEngine {
     /// before it. Untrusted: the load is cancelled and the interstitial
     /// shows.
     func admitMainFrameLoad(_ url: URL, in tab: WebKitTab, decide: @escaping @MainActor (Bool) -> Void) {
-        guard url.scheme?.lowercased() == "https", let host = url.host(),
-              needsCertificateRecheck(host, profile: tab.profileID) else { return decide(true) }
+        let needsRecheck = url.scheme?.lowercased() == "https" && url.host().map { needsCertificateRecheck($0, profile: tab.profileID) } == true
+        let safeBrowsing = self.safeBrowsing
+        let checkSafeBrowsing = safeBrowsing?.covers(url, profile: tab.profileID) == true
+        guard needsRecheck || checkSafeBrowsing else { return decide(true) }
+        if checkSafeBrowsing, let immediate = safeBrowsing?.immediateVerdict(url, isMainFrame: true, profile: tab.profileID), case .unsafe(let threat) = immediate {
+            decide(false)
+            showSafeBrowsingInterstitial(url, threat: threat, in: tab)
+            return
+        }
         let profile = tab.profileID, tabID = tab.id
         let probe = certificateProbe
         let admission = (certificateAdmissions[tabID] ?? 0) + 1
         certificateAdmissions[tabID] = admission
         Task { [weak self, weak tab] in
+            if checkSafeBrowsing, let service = safeBrowsing, case .unsafe(let threat) = await service.verdict(url, isMainFrame: true, profile: profile) {
+                let newest = self?.certificateAdmissions[tabID] == admission
+                if newest { self?.certificateAdmissions[tabID] = nil }
+                decide(false)
+                if let self, let tab, !tab.isClosed, newest {
+                    self.showSafeBrowsingInterstitial(url, threat: threat, in: tab)
+                }
+                return
+            }
+            guard needsRecheck, let host = url.host() else {
+                if self?.certificateAdmissions[tabID] == admission { self?.certificateAdmissions[tabID] = nil }
+                decide(true)
+                return
+            }
             let result = await probe(url)
             let newest = self?.certificateAdmissions[tabID] == admission
             if newest { self?.certificateAdmissions[tabID] = nil }

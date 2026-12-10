@@ -45,20 +45,34 @@ public nonisolated struct PageInfoSite: Hashable, Sendable {
         self.kind = kind
     }
 
-    /// Classifies a tab. A load that failed on a certificate error shows the
-    /// failing URL with a broken connection.
+    /// Classifies a tab. A load that failed on Safe Browsing, HTTPS-First, or a
+    /// certificate error shows the failing URL with the matching connection state.
     public init(state: BrowserTabState) {
-        if let error = state.loadError, Self.isCertificateError(error) {
-            self.init(url: error.failingURL ?? state.url, kind: .web(.certificateError(code: error.code)))
-            return
+        if let error = state.loadError {
+            if error.safeBrowsingThreat != nil {
+                self.init(url: error.failingURL ?? state.url, kind: .web(.dangerous))
+                return
+            }
+            if error.isHTTPSFirstWarning {
+                self.init(url: error.failingURL ?? state.url, kind: .web(.insecure))
+                return
+            }
+            if Self.isCertificateError(error) {
+                self.init(url: error.failingURL ?? state.url, kind: .web(.certificateError(code: error.code)))
+                return
+            }
         }
         self.init(url: state.url, security: state.security)
     }
 
-    /// The security the omnibar shows: the tab's, or `.broken` while a
-    /// certificate error page is up.
+    /// The security the omnibar shows: `.dangerous` on a Safe Browsing warning,
+    /// `.insecure` on an HTTPS-First warning, `.broken` on a certificate error.
     public static func omnibarSecurity(for state: BrowserTabState) -> BrowserSecurityState {
-        if let error = state.loadError, isCertificateError(error) { return .broken }
+        if let error = state.loadError {
+            if error.safeBrowsingThreat != nil { return .dangerous }
+            if error.isHTTPSFirstWarning { return .insecure }
+            if isCertificateError(error) { return .broken }
+        }
         return state.security
     }
 
