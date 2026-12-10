@@ -138,6 +138,41 @@ PREVIEW = "preview: cmux app try {pr} | cmux customize use pr:{pr} | try-pr.sh {
 LOOK_FAILED = "UI look could not run"
 NO_LOOK = "Visual change, no look at this head"
 LOOK_WAIT = "Visual change, "
+# A look that could not run for the fleet's own reasons, not the change's: the display Mac's Screen Recording refused
+# (screencapture: "could not create image from window"), or the controller down (503, timeout, restarting). Its
+# record says the look did not run (run result "error") and the gate stays a LOOK_WAIT pending, never failure: the
+# next look answers, and the stale sweep still bounds a pending no look answers. cmux#78138 (2026-12-10): a display
+# Mac without Screen Recording posted a fail record and turned cmux/ui-proof red on a change it never looked at.
+# Only an error that starts with the fleet's own words matches (re.match after INFRA_WRAP's prefixes): a product
+# step's text that quotes them ("text 'controller returned HTTP 503' not found", "SettingsWindowController ... timed
+# out", "text 'Screen Recording denied' not found") is the change's failure and stays one. A search anywhere in the
+# text misread those three times in review. A refused capture's knock-on errors (a flow whose steps never ran, "1 of
+# 3 steps ran") follow the fault and do not make it the change's (INFRA_FOLLOWS).
+INFRA_LOOK = (
+    # screencapture (hot-verify's shot), the window screenshot helper, media/record-window.swift's preflight, and
+    # `cmux computer-use status`.
+    ("no screen capture", re.compile(r"(?:LookError: )?(?:screencapture\b[^:\n]{0,80}: could not create image from "
+                                     r"(?:window|display)\b|window screenshot exit \d+: (?:the )?window server gave no "
+                                     r"image\b|the window recording (?:did not start|wrote nothing): (?:[\w./-]{1,40}: )?"
+                                     r"(?:error: )?(?:message\(\")?no screen recording grant\b|"
+                                     r"computer-use: screen_capture\b[\"']?\s*"
+                                     r"[:=]?\s*[\"']?(?:denied|not[ _]granted)\b)", re.I)),
+    # cmux-ci's own outage words, and the controller's look_result when its 5xx/429/no-answer retries outlast the
+    # submit window (cmuxterm-hq hot_verify_look.go keep: "the step could not be queued within 30m0s: HTTP 503 ...").
+    # A bare "controller returned HTTP 503" has no fleet producer: it is the app's own RPC error and stays the change's.
+    ("controller down", re.compile(r"(?:cmux-ci: controller unavailable\b|cmux-ci: the controller is restarting\b|"
+                                   r"the step could not be queued within [0-9hms.]+: )", re.I)),
+)
+# The prefixes put before an error that is passed on: hot-verify's "flow: ", "flow NAME step N (STEP): ", "video: ",
+# "before (NIGHTLY's copy, not the change): ", a step's answer {"error": "..."} (cut at 200 characters, so read as a
+# prefix, not parsed), and hot-verify-ci's look_result reason "step ID STATE (exit N) after S s in the queue: ".
+INFRA_WRAP = re.compile(r'^(?:flow: |video: |flow [^:\n]{1,80}?(?: step \d+ \([^()\n]{0,80}\)| video| steps)?: |'
+                        r'\{"error": "|before \(NIGHTLY\'s copy, not the change\): |'
+                        r'step (?:[0-9a-f]{1,64}|none) (?:done|failed|cancelled|unsubmitted)(?: \(exit -?\d+\))?'
+                        r'(?: after \d+ s in the queue)?: )')
+INFRA_FOLLOWS = re.compile(r"^flow: flow [^:]{1,80}: (?:its steps never ran\b|\d+ of \d+ steps ran$)")
+INFRA_REASON = "infra: "
+LOOK_INFRA = f"{LOOK_WAIT}look could not run (infra: "
 POST_REFUSED = "record built, not posted"
 # A refused record post leaves cmux/ui-proof pending, never failure: the proof was built, and only GitHub refused the
 # comment. cmux#77777 (run 48198573697, 2026-12-09 01:09Z): the cmux-bot App's installation had spent its hour ("API
@@ -166,13 +201,10 @@ REJUDGE_MAX = 25
 # Each entry: outputs (globs), generator, check (the command that exits non-zero when the committed output differs
 # from a fresh run), ci (the file under scripts/ci or .github/workflows that runs that check on every base push).
 # tests/test_ci_ui_proof_verdict.py CheckedOutputsTest holds every entry to its check and its CI.
-CHECKED_OUTPUTS = (
-    {"outputs": ("Native/OptChat/optchat-chief/inspector/index.html",),
-     "generator": "scripts/cmux-next/build-optchat-inspector-web.sh",
-     "check": "scripts/cmux-next/build-optchat-inspector-web.sh --check",
-     # web-bundle-matrix.yml runs it on every feat-cmux-next push; build-web-bundles.sh in every nightly build.
-     "ci": "scripts/ci/web-bundle-matrix.sh"},
-)
+# tests/test_ui_proof_checked_outputs.py holds the rule with a patched-in entry. The Chief memory inspector page
+# (cmux#78596's case) left the list with cmux#78641: it is ignored build output (RFD 0048), so no pull request
+# changes it.
+CHECKED_OUTPUTS: tuple = ()
 REGENERATED = "Regenerated output a CI check holds to its generator, no look needed"
 
 
@@ -671,6 +703,8 @@ def verdict(need: str, body: str, records: dict[str, dict | None], added_ui: lis
     got = [r for s in suites_for(need) if (r := records.get(s))]
     passing = [r for r in got if r.get("verdict") == "pass"]
     if got and not passing:
+        if label := record_infra(got):
+            return look_infra(label, pr)
         failed = [x["name"] for x in got[0].get("runs", []) if x.get("result") in ("fail", "error")]
         return "failure", f"UI proof at this head failed: {', '.join(failed) or 'see the record'}"[:140]
     diffed = [r for r in passing if (r.get("visual") or {}).get("diffed")]
@@ -844,6 +878,22 @@ def load_check(out: Path) -> tuple[list[str], list[str]]:
     return failures, unverified
 
 
+def chief_only(receipt: dict) -> str | None:
+    """Why the look's shots are the Chief intro screen and not the change's (scripts/ci/ui_shot_check.py), or None.
+    Only a look that knew the `cmux ui goto` routes (its receipt has `route`) is held to it: an older hot-verify never
+    tried to open the screen. Leo, 2026-12-08: "you guys need to be able to directly go form one place to the other."
+    """
+    if not isinstance(receipt, dict) or "route" not in receipt:
+        return None
+    # Imported here: the gate, status and sweep jobs check out only this file and its helpers (pr-router.yml's
+    # sparse lists); `record` (hot-verify's publish job) has ui_shot_check, ui_routes and the routes table too.
+    import ui_shot_check  # noqa: PLC0415
+    try:
+        return ui_shot_check.problem(list((receipt.get("plan") or {}).get("changed") or []), receipt)
+    except ui_shot_check.ui_routes.RouteError:
+        return None
+
+
 def suite_of(plan: dict | None) -> str:
     """gui-flows when the look put Rust in (NEXT's daemon and GUI), web-flows for a web-only layer, else mac-flows. A
     look that built the head app for its Swift (plan "build") shot that app: mac-flows, though its hot-swap layers
@@ -882,23 +932,37 @@ def build_record(out: Path, *, repo: str, pr: int, head: str, suite: str | None 
             cap["verdict"] = "new"
         captures.append(cap)
     errors = list(receipt.get("errors") or [])
+    # Every error the look reported is a fleet fault: the look did not run, which is no verdict on the change.
+    labels = [infra_reason(str(e)) for e in errors if not INFRA_FOLLOWS.search(str(e))]
+    infra = labels[0] if labels and all(labels) else ""
     if not (out / "after" / "light.png").is_file():
         # Name the file and the layout the gate reads: a fail with no note sends the reader into the CI log.
         found = ", ".join(sorted(p.name for p in (out / "after").glob("*.png"))) or "none"
         errors.insert(0, f"missing after/light.png (after/ has: {found}); expected layout: before/{{light,dark}}.png, "
                          "after/{light,dark}.png, optional steps/*.png, video.mp4, receipt.json")
     broken, unverified = load_check(out)
+    stuck = chief_only(receipt)
+    if stuck:
+        broken.append(stuck)
     errors = broken + errors  # the load failure first: the note is cut at 300 characters
     looked = bool(shots) and not errors
-    runs = [{"name": "look", "result": "pass" if looked else "fail", "mode": ",".join(plan.get("layers") or []),
-             "seconds": (receipt.get("phases") or {}).get("total"),
+    infra = "" if looked or broken else infra
+    runs = [{"name": "look", "result": "pass" if looked else "error" if infra else "fail",
+             "mode": ",".join(plan.get("layers") or []), "seconds": (receipt.get("phases") or {}).get("total"),
+             **({"reason": INFRA_REASON + infra} if infra else {}),
              **({"note": "; ".join(errors)[:300]} if errors else
                 {"note": f"unverified, no text read off: {', '.join(unverified)}"[:300]} if unverified else {})}]
     for step in receipt.get("steps") or []:
         if isinstance(step, dict) and step.get("name"):
             ok = step.get("ok", not step.get("error"))
-            runs.append({"name": f"step {step['name']}", "result": "pass" if ok else "fail",
-                         **({"note": str(step.get("error"))[:200]} if step.get("error") else {})})
+            why = str(step.get("error") or step.get("answer") or "")
+            # A shot screencapture refused (its answer holds the LookError) did not run; any other failure is a fail.
+            # Only a shot step's answer is hot-verify's own: an rpc, action or cmux step's is the app's, whatever
+            # words it quotes, so the step's recorded kind decides (hot-verify run_steps writes it).
+            fault = "" if ok or step.get("kind") != "shot" else infra_reason(why)
+            runs.append({"name": f"step {step['name']}", "result": "pass" if ok else "error" if fault else "fail",
+                         **({"reason": INFRA_REASON + fault} if fault else {}),
+                         **({"note": why[:200]} if why and not ok else {})})
     video = (out / "video.mp4").is_file()
     now = time.time() if now is None else now
     timing = {"proof_at": dt.datetime.fromtimestamp(now, dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
@@ -930,7 +994,11 @@ def summary(record: dict) -> str:
                      for c in record["captures"])
     notes = "; ".join(str(r["note"]) for r in record["runs"] if r.get("note") and r.get("result") != "pass")
     unverified = next((str(r["note"]) for r in record["runs"] if str(r.get("note", "")).startswith("unverified")), "")
-    if record["verdict"] != "pass":
+    if label := record_infra([record]):
+        # The fleet could not look: say so first, so no reader takes it for the change's failure.
+        head = f"did not run ({INFRA_REASON}{label}, not the change): {notes}; rerun `{LOOK_CMD.format(pr=record['pr'])}`"
+        counts = f"{v['screens']} screens taken"
+    elif record["verdict"] != "pass":
         # A failing proof says why in its first line: the shots below are what was taken, not evidence the change works.
         head = f"fail: {notes or 'a run failed'}"
         counts = f"{v['screens']} screens taken, none to be read as the change"
@@ -1048,8 +1116,49 @@ def show_both(path: str) -> list[str]:
     return out
 
 
+def infra_reason(text: str | None) -> str:
+    """The short name of the fleet fault TEXT (a look error or a could-not-run reason) reports, "" when none."""
+    text, answered = (text or "").strip(), False
+    for _ in range(4):
+        wrap = INFRA_WRAP.match(text)
+        if not wrap:
+            break
+        answered = answered or wrap.group().startswith('{"error": "')
+        text = text[wrap.end():]
+    # An app RPC answer holds a shot's LookError when screencapture refused; no controller outage ever reaches one,
+    # so there the controller's or cmux-ci's words are the app's own.
+    return next((name for name, pattern in INFRA_LOOK if pattern.match(text)
+                 and not (answered and name != "no screen capture")), "")
+
+
+def answer_record(comments: list[dict], suite: str, sha: str, bots=(), can_write=None) -> dict | None:
+    """proof_record.find, except that a look the fleet could not run (record_infra) answers only when nothing else
+    at SHA does: a newer infra record must not hide the suite's earlier product failure, nor its pass."""
+    answers = [c for c in comments if not record_infra([proof_record.parse(c.get("body") or "") or {}])]
+    return (proof_record.find(answers, suite, sha, bots, can_write)
+            or proof_record.find(comments, suite, sha, bots, can_write))
+
+
+def record_infra(records: list[dict]) -> str:
+    """The fleet fault (infra_reason's name) behind RECORDS when every run they hold that did not pass is a look
+    that did not run for it (result "error", reason "infra: ..."); "" when any is the change's own failure."""
+    unpassed = [x for r in records for x in r.get("runs") or [] if x.get("result") != "pass"]
+    if unpassed and all(x.get("result") == "error" and str(x.get("reason") or "").startswith(INFRA_REASON)
+                        for x in unpassed):
+        return str(unpassed[0]["reason"])[len(INFRA_REASON):]
+    return ""
+
+
+def look_infra(label: str, pr: str | int = "N") -> tuple[str, str]:
+    """The (pending, description) of a look the fleet could not run (LABEL: infra_reason's name)."""
+    return "pending", f"{LOOK_INFRA}{label}, not the change); {LOOK_CMD.format(pr=pr)}"[:140]
+
+
 def look_failed(reason: str, pr: str | int = "N", again: bool = False) -> tuple[str, str]:
-    """The (state, description) of a look that could not run: failure, with its reason and the next step."""
+    """The (state, description) of a look that could not run: failure, with its reason and the next step; a fleet
+    fault (infra_reason) is pending instead, since it says nothing about the change."""
+    if label := infra_reason(reason):
+        return look_infra(label, pr)
     why = " ".join((reason or "no reason given").split())
     then = "one more look is queued" if again else LOOK_CMD.format(pr=pr)
     # A look that could not run is no verdict on the PR. With one more look started, that look answers: the status
@@ -1092,7 +1201,10 @@ def look_reason(env) -> str:
     if env.get("NO_RECEIPT") == "true":
         return "the look's pictures came without a receipt"
     if env.get("STAGE_OUTCOME") == "failure":
-        return "the look's pictures were not unpacked"
+        # Why the stage stopped, when it said (`hot-verify-ci.py`'s worker_stop: e.g. the fleet refused to build a
+        # head that does not compile, #78469 2026-12-09); the pictures were never made, so "not unpacked" misled.
+        stop = " ".join(env.get("STOP", "").split()).removeprefix("hot-verify-ci: ")
+        return stop[:400] if stop else "the look's pictures were not unpacked"
     return reason or "the look made no record"
 
 
@@ -1235,8 +1347,10 @@ def record_at(repo: str, pr: int, sha: str, token: str, bots: list[str]) -> str:
     comments = proof_record.pr_comments(repo, pr, token)
     when = {c.get("html_url", ""): c.get("created_at") or "" for c in comments}
     can_write = proof_record.writer_check(repo, [token])
-    found = [proof_record.find(comments, suite, sha, bots, can_write) for suite in proof_record.SUITES]
-    return max((when.get(r.get("_comment", ""), "") for r in found if r), default="")
+    found = [answer_record(comments, suite, sha, bots, can_write) for suite in proof_record.SUITES]
+    # A look the fleet could not run answers nothing: rerunning the gate over it reposts the infra pending and
+    # restarts the sweep's 6 h clock, so the bound would never end.
+    return max((when.get(r.get("_comment", ""), "") for r in found if r and not record_infra([r])), default="")
 
 
 def rerun_gate_rest(repo: str, sha: str, tokens: list[str], after: str = "") -> str:
@@ -1460,7 +1574,7 @@ def gate_now(repo: str, pr: str, sha: str, token: str, bots: list[str]) -> tuple
     body, title = pull.get("body") or "", pull.get("title") or ""
     comments = proof_record.pr_comments(repo, pr, token)
     can_write = proof_record.writer_check(repo, proof_record.read_tokens() or [token])
-    records = {s: proof_record.find(comments, s, sha, bots, can_write) for s in suites_for(need)}
+    records = {s: answer_record(comments, s, sha, bots, can_write) for s in suites_for(need)}
     ui = new_ui(added_files(), read=show)
     state, desc = verdict(need, body, records, ui, pr, title=title)
     if state == "pending" and desc.startswith(NO_LOOK) and files:
@@ -1469,7 +1583,9 @@ def gate_now(repo: str, pr: str, sha: str, token: str, bots: list[str]) -> tuple
             c_state, c_desc = verdict(need, body, carried, ui, pr, title=title)
             if c_state == "success":
                 return c_state, c_desc.replace("at this head", CARRIED.format(sha=older[:12]), 1)[:140]
-    if state == "pending" and desc.startswith(NO_LOOK):
+    # An infra record's pending, like no record's, must not undo the stale sweep's failure at this head: a body edit
+    # would restart the sweep's 6 h clock on every rerun.
+    if state == "pending" and (desc.startswith(NO_LOOK) or desc.startswith(LOOK_INFRA)):
         try:
             kept = kept_look_failure(current_status(repo, sha, token))
         except Exception:  # noqa: BLE001 - an unread status keeps the pending; the sweep still bounds it
@@ -1678,16 +1794,29 @@ def main(argv: list[str] | None = None) -> int:
         body = pr_body(os.environ.get("REPO", ""), args.pr, tokens)
         state, desc = look_failed_unless_declared(body, args.reason, args.pr, args.again)
         repo, sha = os.environ.get("REPO", ""), os.environ.get("SHA", "")
+        read = False
         for token in tokens:
             try:
                 current = current_status(repo, sha, token)
             except Exception:  # noqa: BLE001 - an unread status posts the failure: the bound stays
                 continue
+            read = True
             if settled_success(current):
                 print(f"{STATUS_CONTEXT}: already success at {sha[:12]} ({current.get('description')}); "
                       f"the look's failure ({desc}) is not posted")
                 return 0
+            # A fleet fault's pending must not undo a failure already posted at this head: the sweep's bound, or a
+            # product failure an earlier look's record posted. A look that did not run answers neither.
+            if desc.startswith(LOOK_INFRA) and current and current.get("state") == "failure":
+                print(f"{STATUS_CONTEXT}: keeps failure at {sha[:12]} ({current.get('description')}); "
+                      "the infra pending is not posted")
+                return 0
             break
+        if desc.startswith(LOOK_INFRA) and not read:
+            # Unlike a real look failure, the infra pending is never needed to bound anything: unread, the status
+            # at this head stays whatever the gate posted.
+            print(f"{STATUS_CONTEXT}: no status read at {sha[:12]}; the infra pending ({desc}) is not posted")
+            return 0
         ok = post_status(state, desc, os.environ.get("REPO", ""), os.environ.get("SHA", ""), tokens,
                          os.environ.get("RUN_URL", ""))
         print(f"{STATUS_CONTEXT}: {state}: {desc}" + ("" if ok else " (NOT posted)"))
@@ -1739,6 +1868,11 @@ def main(argv: list[str] | None = None) -> int:
                       file=sys.stderr)
                 return 5
             print(rerun_gate(args.repo, args.head), file=sys.stderr)
+        if label := record_infra([record]):
+            # No verdict on the change: the look did not run. The record says so and the gate stays pending.
+            print(f"ui proof: the look did not run ({INFRA_REASON}{label}), not the change; rerun "
+                  f"`{LOOK_CMD.format(pr=args.pr)}`", file=sys.stderr)
+            return 0
         return 0 if record["verdict"] == "pass" else 1
     if args.cmd == "post-record":
         repo, sha = os.environ.get("REPO", ""), os.environ.get("SHA", "")

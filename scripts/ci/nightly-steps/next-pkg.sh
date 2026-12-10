@@ -17,6 +17,7 @@
 # ASC_API_ISSUER_ID, ASC_API_KEY_P8_BASE64 (notary-auth.sh); AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, R2_ENDPOINT,
 # NIGHTLY_NEXT_R2_BUCKET, NIGHTLY_NEXT_R2_PREFIX (upload); CHANNEL_DMG_PREFIX, NIGHTLY_VARIANT (the stable name).
 # Tools can be replaced for tests: HDIUTIL, SECURITY, DITTO, BUILD_PKG, KEYCHAIN_TOOL, UPLOAD, GUARD.
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
