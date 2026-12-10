@@ -262,10 +262,18 @@ enum AgentHookNotificationClassifier {
 
     private static func failureClauses(_ lowercasedText: String) -> [String] {
         var clauses: [String] = []
-        var clauseStart = lowercasedText.startIndex
+        var currentClause = ""
         var index = lowercasedText.startIndex
         while index < lowercasedText.endIndex {
             let char = lowercasedText[index]
+            if (char == "(" || char == "["),
+               let (inner, afterClose) = matchingParentheticalAlternative(in: lowercasedText, openAt: index) {
+                currentClause.append(" ")
+                currentClause.append(contentsOf: inner)
+                currentClause.append(" ")
+                index = afterClose
+                continue
+            }
             let isDashSeparator: Bool = {
                 guard char == "-" else { return false }
                 let prevIsWordChar = index > lowercasedText.startIndex
@@ -276,17 +284,48 @@ enum AgentHookNotificationClassifier {
                 return !(prevIsWordChar && nextIsWordChar)
             }()
             if char.isNewline || ".,;:!?—–|()[]".contains(char) || isDashSeparator {
-                if clauseStart < index {
-                    clauses.append(String(lowercasedText[clauseStart..<index]))
+                if !currentClause.isEmpty {
+                    clauses.append(currentClause)
+                    currentClause = ""
                 }
-                clauseStart = lowercasedText.index(after: index)
+            } else {
+                currentClause.append(char)
             }
             index = lowercasedText.index(after: index)
         }
-        if clauseStart < lowercasedText.endIndex {
-            clauses.append(String(lowercasedText[clauseStart..<lowercasedText.endIndex]))
+        if !currentClause.isEmpty {
+            clauses.append(currentClause)
         }
         return clauses
+    }
+
+    /// Keeps parenthetical alternatives like "No errors (or failures) remain."
+    /// attached to the enclosing clause while still splitting separate
+    /// assertions like "No errors (build failed)."
+    private static func matchingParentheticalAlternative(
+        in lowercasedText: String,
+        openAt openIndex: String.Index
+    ) -> (Substring, String.Index)? {
+        let openChar = lowercasedText[openIndex]
+        let closeChar: Character = openChar == "(" ? ")" : "]"
+        let innerStart = lowercasedText.index(after: openIndex)
+        var cursor = innerStart
+        while cursor < lowercasedText.endIndex {
+            let char = lowercasedText[cursor]
+            if char == closeChar {
+                let inner = lowercasedText[innerStart..<cursor]
+                let innerTokens = notificationCueTokens(String(inner))
+                guard let first = innerTokens.first, first == "or" || first == "nor" else {
+                    return nil
+                }
+                return (inner, lowercasedText.index(after: cursor))
+            }
+            if char.isNewline || ".,;:!?—–|()[]".contains(char) {
+                return nil
+            }
+            cursor = lowercasedText.index(after: cursor)
+        }
+        return nil
     }
 
     private static func isClauseWordChar(_ char: Character) -> Bool {
@@ -365,6 +404,33 @@ enum AgentHookNotificationClassifier {
         }
 
         guard index + 1 < tokens.count else { return false }
+
+        // Coordinated failure nouns sharing one resolution ("All errors and
+        // failures have been resolved.", "The build error and lint error were
+        // fixed."), without letting a failed-verb clause ("Lint failed and the
+        // build error was fixed.") piggyback on a later fix.
+        if !tokens[index].contains("failed"),
+           index + 2 < tokens.count,
+           tokens[index + 1] == "and" || tokens[index + 1] == "or" {
+            let searchEnd = min(tokens.count, index + 5)
+            for nextIndex in (index + 2)..<searchEnd {
+                let candidate = tokens[nextIndex]
+                if resolutionClauseConjunctions.contains(candidate)
+                    || partialResolutionModifiers.contains(candidate)
+                    || resolutionNegators.contains(candidate)
+                    || isContractionNegator(tokens, at: nextIndex) {
+                    break
+                }
+                if isFailureToken(candidate) {
+                    if !candidate.contains("failed"),
+                       isFailureResolvedLater(tokens, at: nextIndex) {
+                        return true
+                    }
+                    break
+                }
+            }
+        }
+
         for pos in (index + 1)..<tokens.count {
             let token = tokens[pos]
             if resolutionClauseConjunctions.contains(token)
