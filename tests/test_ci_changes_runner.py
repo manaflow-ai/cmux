@@ -3,7 +3,7 @@
 
 The ``changes`` job only classifies a pull request and starts downstream jobs.
 Internal pull requests can use the trusted one-job JIT runner, while fork pull
-requests stay on hosted Ubuntu and non-PR events keep the owned pool route.
+requests stay on hosted Ubuntu and non-PR events keep the base light runner.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ EXPECTED_RUNNER = (
     "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository "
     "&& 'ubuntu-24.04' || "
     "github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository "
-    "&& 'cmux-need-secret' || 'cmux-linux' }}"
+    "&& 'cmux-need-secret' || 'cmux-fleet-linux-x64-light' }}"
 )
 
 
