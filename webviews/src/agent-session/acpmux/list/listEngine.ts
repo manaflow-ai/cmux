@@ -604,6 +604,7 @@ export class ListEngine {
 
   /// Takes the scroller. Returns its release.
   attach(scroller: HTMLElement): () => void {
+    process.stderr.write(`DEBUG_ATTACH ${scroller.className} rows=${scroller.querySelectorAll("[data-row-id]").length}\n`);
     this.detach?.();
     this.scroller = scroller;
     this.trace.watch();
