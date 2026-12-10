@@ -5,7 +5,8 @@ import Foundation
 import os
 
 @MainActor
-public enum ClassicAgentResume {
+public struct ClassicAgentResume {
+    public init() {}
     /// Resume only known local agents, in the shells created for their saved tabs.
     public static func restore(_ tabs: [ClassicSessionTab], to surfaces: [SurfaceID],
                                on daemon: DaemonService, connection: DaemonConnection) async {
