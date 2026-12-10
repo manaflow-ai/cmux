@@ -187,7 +187,7 @@ enum RoomHandlers {
     /// `newInstance` (New Window): the space starts an instance of its own, shown in a new window (`SpaceInstances`).
     /// Any other new space joins the instance of the active window, so that window lists it.
     static func create(invocation: ActionInvocation, _ context: AppActionContext, action: ActionID = "space.new",
-                       inNewWindow: Bool = false, incognito: Bool = false, newInstance: Bool = false,
+                       inNewWindow: Bool = false, incognito: Bool = false, newInstance: Bool = false, draft: Bool = false,
                        enter: (@MainActor @Sendable (ProfileID, WindowState) -> Void)? = nil) throws {
         let store = context.services.machines.local.store, windows = context.services.windows
         let active = context.activeWindow?.state
@@ -205,7 +205,7 @@ enum RoomHandlers {
         let id = ProfileID.generate()
         let services = context.services
         // Marked before the daemon mirrors it, so no normal window's space bar lists it for a frame.
-        if incognito { services.windows.incognitoSpaceMarks.mark(id) }
+        if incognito { services.windows.incognitoSpaceMarks.mark(id) }; if draft && !newInstance && !incognito { services.spacesAutoShow.holdDraft(id.rawValue) }
         if let instance { services.windows.spaceInstances.assign(id, to: instance) }
         if newInstance, let connection = services.machines.local.connection {
             let made = Task { // before the window enters it (cx-d8x5); the action answers once it is made, or with its error
@@ -219,7 +219,7 @@ enum RoomHandlers {
             return
         }
         services.registry.track(Task {
-            guard let connection = services.machines.local.connection else { return ActionWorkFailure(action.rawValue, DaemonError.notConnected) }
+            guard let connection = services.machines.local.connection else { if draft { services.spacesAutoShow.releaseDraft(id.rawValue) }; return ActionWorkFailure(action.rawValue, DaemonError.notConnected) }
             do {
                 _ = try await connection.createProfile(name: name, id: id, color: color.rawValue, icon: icon, browserProfileID: browser)
                 // The reply comes before the home store mirrors the room
@@ -232,12 +232,12 @@ enum RoomHandlers {
                 } else if let enter, let active, let state = services.windows.states[active.id] {
                     enter(id, state)
                 } else {
-                    try await startNewSpace(id, from: inNewWindow ? nil : active?.id, windows: services.windows,
+                    if draft { services.spacesAutoShow.releaseDraft(id.rawValue) }; try await startNewSpace(id, from: inNewWindow ? nil : active?.id, windows: services.windows,
                                             newTabPage: invocation.origin == .user) // a person's: a chat (David Beyer, 2026-11-20)
                 }
                 return nil
             } catch {
-                return ActionWorkFailure(action.rawValue, error)
+                if draft { services.spacesAutoShow.releaseDraft(id.rawValue) }; return ActionWorkFailure(action.rawValue, error)
             }
         })
     }

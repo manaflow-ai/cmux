@@ -19,6 +19,9 @@ public final class WindowRegistryStore {
     /// from the live tree: meanwhile sidebars show their saved rows
     /// (`SidebarSeed`).
     public var isLaunching = false
+    /// False while launch restore is reading saved window state (including `spaceInstances`); true once restore
+    /// finishes or gives up (unlike `isLaunching`, which stays true after give-up).
+    public var restoreSettled = true
     /// Each workspace's window kind, observed one workspace at a time: true while an incognito window lists it or it is
     /// discarded with a closed one, false while a normal window lists it, nil while no window does. A sidebar row reads
     /// its own workspace's entry, never `value`, so a workspace made, closed or moved elsewhere maps no other row again

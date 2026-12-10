@@ -28,6 +28,9 @@ extension SettingsSchema {
         "editor.": "another editor's settings, the built-in per-language values, a key it follows",
         // webviews' `resolveHarnessPlacement`: the Debug tunable `agent.harnessPlacement` fills it.
         "agentPane.display.harnessPlacement": "the Debug tunable agent.harnessPlacement",
+        // `SpacesAutoShow` enables `sidebar.showSpaces` once a window's instance has >1 space; an
+        // explicit `false` (Hide Spaces, Settings toggle) stays stored so it is not re-enabled.
+        "sidebar.showSpaces": "auto-enabled when a window's instance has more than one space",
     ]
 
     /// Whether `unsetIsNotDefaultKeys` names `key`.
