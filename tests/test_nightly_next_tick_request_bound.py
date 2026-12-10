@@ -34,10 +34,14 @@ FAKE_REQUEST = """#!/usr/bin/env bash
 # these fakes stand for a current script, so they carry its definition line.
 web_bundles_green() { return 0; }
 sha="$2"
+case "${5:-}" in
+    --exact-candidate) echo "exact admission $sha" ;;
+esac
 case "$(cat "$BEHAVIOR/$sha" 2>/dev/null)" in
   hang) sleep 60 ;;
   slow) sleep 1.2; echo "not promoting ${sha:0:12}: the nightly cannot resolve a published cmux-tui tree for it yet" ;;
   request) echo "requested nightly-next promotion of ${sha:0:12}" ;;
+  stale-ffi) echo "not promoting ${sha:0:12}: its app FFI pin lags its FFI sources" ;;
   golden-covered)
     echo "golden tree: ${PROMOTED_SHA:0:12} is already on nightly-next; not asking"
     echo "not promoting ${sha:0:12}: the nightly cannot resolve a published cmux-tui tree for it yet" ;;
@@ -84,6 +88,9 @@ class RequestWalkBoundTests(unittest.TestCase):
         script.parent.mkdir(parents=True)
         script.write_text(FAKE_REQUEST)
         script.chmod(0o755)
+        tree_key = self.repo / "scripts/ci/cmux_tui_tree_key.py"
+        tree_key.parent.mkdir(parents=True)
+        tree_key.write_text('print("a" * 40)\n')
         self.shas: list[str] = []
         for i in range(4):
             (self.repo / "n.txt").write_text(str(i))
@@ -107,6 +114,7 @@ class RequestWalkBoundTests(unittest.TestCase):
             GITHUB_REPOSITORY="example/repo",
             BEHAVIOR=str(self.behavior),
             STATUSES=str(self.statuses),
+            GITHUB_OUTPUT=str(self.tmp / "github-output"),
             GIT_TERMINAL_PROMPT="0",
         )
         full.update(env)
@@ -156,6 +164,15 @@ class RequestWalkBoundTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn(f"requested nightly-next promotion of {self.shas[1][:12]}", result.stdout)
+
+    def test_a_stale_ffi_pin_does_not_refuse_the_next_commit_with_the_same_tree_key(self) -> None:
+        self.promote_oldest()
+        self.behave("stale-ffi", "request")
+        result, _ = self.run_step(GITHUB_OUTPUT=str(self.tmp / "github-output"))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"not promoting {self.shas[0][:12]}: its app FFI pin lags", result.stdout)
+        self.assertIn(f"exact admission {self.shas[1]}", result.stdout)
+        self.assertIn(f"requested nightly-next promotion of {self.shas[1][:12]}", result.stdout)
 
     def test_this_candidate_can_still_cover_its_ancestors(self) -> None:
         self.promote_oldest()
