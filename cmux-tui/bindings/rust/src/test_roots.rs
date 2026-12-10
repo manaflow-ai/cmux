@@ -44,6 +44,12 @@ impl TempRoot {
     }
 }
 
+impl Drop for TempRoot {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::TempRoot;
@@ -57,11 +63,5 @@ mod tests {
         let longest =
             root.path().join("cmux-tui-hashed-4294967295").join(format!("{}.sock", "f".repeat(64)));
         assert!(longest.as_os_str().len() <= 107, "{longest:?} is too long");
-    }
-}
-
-impl Drop for TempRoot {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
