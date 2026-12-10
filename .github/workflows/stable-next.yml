@@ -114,7 +114,7 @@ jobs:
     with:
       name: stable-next
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # main's copy, every hour of the night: dispatch one publish run on nightly-next.
   tick:
