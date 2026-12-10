@@ -93,6 +93,7 @@ OWN_REPOSITORY = {
     "scripts/measure/warm-tree.sh": "fetches only into its own `git init --bare` repository under the measurement root",
     "scripts/measure/git-carry-ready.sh": "run_deepen deepens only its own throwaway borrow clone $d, never the caller's checkout",
     "scripts/measure/agent-loop.sh": "fetch_tree fetches into $tree right after its own `git init` there",
+    "scripts/measure/projection.sh": "lay_ci_overlay fetches ci-infra/stable only into its own `git init --bare` mktemp mirror",
     "scripts/measure/lane-start-qos-macos.sh":
         "fetch_arm fetches only into the `git init --bare` directory it just made under the measurement root",
     "scripts/measure/tab-switch.sh":
