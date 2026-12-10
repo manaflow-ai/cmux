@@ -107,7 +107,7 @@ out="$(CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS=0 run --check-only)" && fail "check-onl
 out="$(CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS=0 CMUX_NIGHTLY_APP_FFI_BUILD="$stub" run)" \
   || fail "a missing release did not build from source: $out"
 [[ "$(pinned)" == "$v2 "* ]] || fail "from-source pin is not the last FFI change: $(pinned)"
-[[ "$out" == *"compiles CCmuxAppFFI from that commit and links it"* ]] || fail "no from-source notice: $out"
+[[ "$out" == *"building CCmuxAppFFI from this checkout"* ]] || fail "no from-source notice: $out"
 # The from-source zip is in the host's checksum-keyed store, which the Release build seeds its own
 # -packageCachePath cache from (app-build-release.sh seed_build_root_package_cache; run 47487073551).
 ls "$cache.store/sha256/"*.zip >/dev/null 2>&1 || fail "the from-source zip is not in the artifact store"
