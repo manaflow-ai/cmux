@@ -23,14 +23,19 @@ run() { # rows name flags...
   local rows="$1" name="$2"; shift 2
   ( out="$("$bench" --daemon-sock "$work/$rows.sock" --policy after --limit "$limit" "$@" 2>"$work/$rows-$name.err" | tail -1)"
     echo "CELL $rows $name after ${out:-FAILED $(tail -2 "$work/$rows-$name.err" | tr '\n' ' ')}" ) &
+  # SERIAL=1: one run at a time. Runs side by side share the daemon, which holds few snapshots at
+  # once: a run whose snapshot another run pushed out starts over, and its later times mean nothing.
+  [ -n "${SERIAL:-}" ] && wait
 }
 for rows in ${SIZES:-1488 3550}; do
   serve "$rows" || exit 1
-  for link in "bad --relay-rtt 1500 --mbit 0.13 --chat-kbs 150" "bad3800 --relay-rtt 3800 --mbit 0.13 --chat-kbs 150" "relay --relay-rtt 300 --mbit 1.5"; do
+  links=("bad --relay-rtt 1500 --mbit 0.13 --chat-kbs 150" "bad3800 --relay-rtt 3800 --mbit 0.13 --chat-kbs 150" "relay --relay-rtt 300 --mbit 1.5")
+  [ -n "${ONLY_BAD:-}" ] && links=("bad --relay-rtt 1500 --mbit 0.13 --chat-kbs 150")
+  for link in "${links[@]}"; do
     set -- $link; name="$1"; shift
     run "$rows" "$name-today" --row turn-tls "$@"
-    for first in 10 25 50 100 300; do
-      run "$rows" "$name-live-$first" --row turn-tls "$@" --first-limit "$first"
+    for first in ${FIRSTS:-10 25 50 100 300}; do
+      [ -z "${NO_LIVE:-}" ] && run "$rows" "$name-live-$first" --row turn-tls "$@" --first-limit "$first"
       run "$rows" "$name-snap-$first" --row turn-tls "$@" --first-limit "$first" --first-snapshot 1
     done
     wait
