@@ -47,7 +47,7 @@ fn one_call_records_for_seconds_and_returns_a_file_that_reads_back() {
     let out = e.call(&ctx(), "record", &json!({"seconds": 0.4, "fps": 20}));
     let took = began.elapsed();
     assert!(!out.is_error, "{:?}", out.body);
-    assert!(took >= Duration::from_millis(400), "{took:?}");
+    assert!(took >= Duration::from_millis(600), "{took:?}");
     assert_eq!(out.body["ended"], "max_seconds");
     assert_eq!(out.body["recording"], false);
     assert_eq!(out.body["codec"], "h264");
@@ -320,4 +320,20 @@ fn bad_arguments_are_refused_and_hold_no_slot() {
     let action = e.call(&ctx(), "record", &json!({"action": "pause"}));
     assert_eq!(action.code.as_deref(), Some("invalid_arguments"));
     assert!(e.recorder.active().is_none());
+}
+
+/// The recorder asked the desktop for the full window list (every app asked
+/// about its windows: seconds on a real Mac) twice per frame, and recorded
+/// about 0.2 frames a second. It reads the on-screen list, one query, and
+/// never the full one. Counted, not timed: no wall-clock threshold.
+#[test]
+fn recording_never_reads_the_slow_full_window_list() {
+    let (d, e) = rig();
+    let out = e.call(&ctx(), "record", &json!({"seconds": 0.4, "fps": 20}));
+    assert!(!out.is_error, "{:?}", out.body);
+    assert!(out.body["frames"].as_u64().unwrap() >= 2, "{:?}", out.body);
+    assert_eq!(*d.full_window_lists.lock().unwrap(), 0);
+    // Two on-screen reads (before and after the capture) for every frame.
+    let reads = *d.window_lists.lock().unwrap();
+    assert!(reads >= 4, "{reads}");
 }
