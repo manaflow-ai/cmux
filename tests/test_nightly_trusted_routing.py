@@ -25,7 +25,7 @@ from workflow_jobs import environment_spec  # noqa: E402
 # #78289: most nightly.yml jobs read CI_INFRA_READ_TOKEN to fetch cmux-infra's scripts/ci at its ci-stable ref. It is a
 # read-only token for that one private repo, not a routing credential: the secret test below does not count it, so
 # the jobs that hold nothing else stay light jobs and controls.
-READ_ONLY_SECRETS = frozenset({'CI_INFRA_READ_TOKEN'})
+READ_ONLY_SECRETS = frozenset({'CI_INFRA_READ_TOKEN', 'CI_INFRA_DEPLOY_KEY'})
 
 
 def secret_names(job):
@@ -1285,7 +1285,7 @@ class DaemonBesideTheApp(unittest.TestCase):
 
 class PickerReRun(unittest.TestCase):
     """The owned-pool rescue and the nightly-next tick re-run pick-nightly-build-runner, and with it every job
-    that needs it, so a re-run picks its runner fresh (scripts/ci/owned_pool_rescue.py repick_job(), on main).
+    that needs it, so a re-run picks its runner fresh (repick_job() in cmux main's owned-pool rescue).
     That re-runs the Ghostty helper even after it succeeded, and an artifact name it already uploaded is
     refused unless the upload overwrites: without that, the rescue falls back to a re-run of failed jobs,
     which keeps attempt 1's stalled pick."""

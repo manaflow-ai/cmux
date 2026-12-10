@@ -61,7 +61,7 @@ jobs:
     with:
       name: ios-cmux-testflight
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # Marketing version and build number, decided where the App Store Connect key may be (read only: the
   # record's App Store versions and newest builds), before the archive, which holds no secret.

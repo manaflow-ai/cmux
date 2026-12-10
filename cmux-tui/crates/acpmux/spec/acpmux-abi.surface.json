@@ -19110,6 +19110,12 @@
         "nullable": true
       }
     },
+    "request:_acpmux/pick/next": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:_acpmux/pin": {
       "/pinned": {
         "ty": "boolean",
@@ -31633,10 +31639,22 @@
       "/_meta/acpmux/worktree": {
         "ty": "json"
       },
+      "/endsOwner": {
+        "ty": "json"
+      },
+      "/endsTerminal": {
+        "ty": "json"
+      },
       "/ifLive": {
         "ty": "json"
       },
       "/sessionId": {
+        "ty": "json"
+      },
+      "/stopsWork": {
+        "ty": "json"
+      },
+      "/waitWhileLive": {
         "ty": "json"
       }
     },
@@ -38477,6 +38495,12 @@
       }
     },
     "response:_acpmux/person_prove": {
+      "/data/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
+    "response:_acpmux/pick/next": {
       "/data/*untyped*": {
         "ty": "json",
         "nullable": true
