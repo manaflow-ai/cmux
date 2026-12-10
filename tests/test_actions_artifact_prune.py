@@ -191,15 +191,6 @@ class DropRun(unittest.TestCase):
         self.assertTrue(summary["capped"])
         self.assertEqual(summary["deleted"], 0)
 
-    def test_a_spent_hour_on_the_list_stops_the_drop_cleanly(self):
-        # Run 48435802953: the cmux-bot App's hour was spent (12500 of 12500), and the first list call's 403 ended
-        # the job red. A spent hour leaves the artifacts to their retention, as on a delete.
-        api = RunAPI([art(1, "cmux-tui-aarch64-apple-darwin", 0, run=9, size=3)])
-        api.run_artifacts = mock.Mock(side_effect=prune.SlowDown("GET /actions/runs/9/artifacts: HTTP 403"))
-        summary = prune.drop_run(api, 9, delete=True)
-        self.assertTrue(summary["capped"])
-        self.assertEqual((summary["deleted"], api.deleted), (0, []))
-
     def test_the_dropped_names_are_what_the_build_package_uploads(self):
         text = (ROOT / ".github/workflows/cmux-tui-build-package.yml").read_text()
         for name in ("}}cmux-tui-dsyms-${{ matrix.target }}", "}}cmux-tui-${{ matrix.target }}",

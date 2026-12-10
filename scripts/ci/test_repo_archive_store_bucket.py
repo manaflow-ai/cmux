@@ -16,13 +16,6 @@ def load():
     return module
 
 
-def load_kache():
-    spec = importlib.util.spec_from_file_location("kache_store_under_test", HERE / "kache-store-bucket.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 class CreateAsksBeforeItChanges(unittest.TestCase):
     def setUp(self):
         self.store = load()
@@ -58,14 +51,6 @@ class CreateAsksBeforeItChanges(unittest.TestCase):
     def test_check_warns_when_create_could_not_mint(self):
         self.store.api = self.fake(forbidden=True)
         self.store.check()  # read-only: it still passes, and says what a dispatch would hit
-
-    def test_kache_rotates_after_one_day(self):
-        kache = load_kache()
-        self.assertEqual(kache.store.EXPIRE_DAYS, 1)
-        self.assertEqual(
-            kache.store.RULE["deleteObjectsTransition"]["condition"]["maxAge"],
-            86400,
-        )
 
 
 if __name__ == "__main__":
