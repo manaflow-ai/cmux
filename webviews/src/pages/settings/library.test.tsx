@@ -78,20 +78,30 @@ test("Appearance lists the library top first, each entry with its switch", async
   expect(entry("night").textContent).toContain("a darker theme at night");
 });
 
-test("the library shows a read-only before/after miniature from the active layer's swatches", async () => {
+test("the library compares the current appearance with a saved palette", async () => {
   await open();
   const preview = card()!.querySelector<HTMLElement>("[data-library-preview]")!;
   expect(preview).not.toBeNull();
   expect(preview.textContent).toContain("Preview");
   expect(preview.textContent).toContain("night");
-  const before = preview.querySelector<HTMLElement>("[data-library-preview-before]")!;
-  const after = preview.querySelector<HTMLElement>("[data-library-preview-after]")!;
-  expect(before.textContent).toContain("Before");
-  expect(after.textContent).toContain("After");
-  expect(before.querySelector<HTMLElement>(".library-preview-strip")!.dataset.muted).toBe("");
-  expect(after.querySelector<HTMLElement>(".library-preview-strip")!.dataset.muted).toBeUndefined();
-  expect(before.querySelectorAll(".library-preview-swatch")).toHaveLength(3);
-  expect(after.querySelectorAll(".library-preview-swatch")).toHaveLength(3);
+  const current = preview.querySelector<HTMLElement>("[data-library-preview-current]")!;
+  const saved = preview.querySelector<HTMLElement>("[data-library-preview-saved]")!;
+  const colors = (region: HTMLElement) =>
+    [...region.querySelectorAll<HTMLElement>(".library-preview-swatch")].map((swatch) => swatch.style.backgroundColor);
+  expect(current.textContent).toContain("Current appearance");
+  expect(saved.textContent).toContain("Theme colors");
+  expect(colors(current)).toEqual(["var(--ds-color-surface)", "var(--ds-color-fg)", "var(--ds-color-accent)"]);
+  expect(colors(saved)).toEqual(["rgb(30, 27, 46)", "rgb(139, 92, 246)", "rgb(228, 224, 245)"]);
+  await click(toggle("night"));
+  await settle();
+  expect(card()!.querySelector("[data-library-preview]")?.textContent).toContain("night");
+});
+
+test("the library omits the palette comparison when no entry has colors", async () => {
+  const listing = mockLibrary();
+  await open({ library: relist(listing.entries.filter((entry) => entry.thumbnail.swatches.length === 0)) });
+  expect(names()).toContain("roomy");
+  expect(card()!.querySelector("[data-library-preview]")).toBeNull();
 });
 
 test("a conflict says which entry wins and on what, under the one that loses", async () => {

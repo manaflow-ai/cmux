@@ -4792,8 +4792,7 @@ button.menu-disclosure {
   color: var(--ds-color-attention);
 }
 
-/* The read-only before/after miniature above the library rows. Its colors come from the selected
-   entry's thumbnail; the before state is muted with a static tone, so it never starts a real preview. */
+/* The current and saved palettes above the library rows. */
 .library-preview {
   display: flex;
   flex-direction: column;
@@ -4841,19 +4840,9 @@ button.menu-disclosure {
   border-radius: var(--ds-radius-md);
 }
 
-.library-preview-strip[data-muted] {
-  filter: grayscale(0.7);
-  opacity: 0.55;
-}
-
-.library-preview-swatch,
-.library-preview-surface {
+.library-preview-swatch {
   flex: 1;
   min-width: 0;
-}
-
-.library-preview-surface {
-  background: var(--ds-color-surface);
 }
 
 /* A PR entry's lines (`cmux customize use pr:N`): what it cannot carry wraps as one muted sentence
