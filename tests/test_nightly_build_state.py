@@ -228,6 +228,10 @@ class DedicatedBuilder(unittest.TestCase):
         self.build()
         self.commit({'Packages/macOS/CmuxNext/Package.swift': '// changed\n'})
         self.build()
+        if state.flagged():
+            # nightly-next-one's per-runner tree is only the host build root's fallback: prepare-host logs the build.
+            self.assertFalse((self.kept_tree() / state.BUILD_LOG).exists())
+            return
         lines = [json.loads(line) for line in (self.kept_tree() / state.BUILD_LOG).read_text().splitlines()]
         self.assertEqual([line['mode'] for line in lines], ['clean', 'incremental'])
         self.assertIn('no earlier build', lines[0]['why'])
@@ -353,6 +357,17 @@ class FlaggedBuilder(DedicatedBuilder):
     # By runner name only; the flag keeps state on any name and never offers the host build root (below).
     test_only_the_dedicated_builder_keeps_derived_data = None
     test_prepare_offers_the_host_build_root_to_a_plain_nightly_only_slot = None
+
+    def test_its_fallback_tree_never_prints_a_release_build_line(self):
+        """Run 48480828372 printed "NEXT Release build: clean DerivedData (no earlier build on this builder)" for this
+        per-runner tree beside the host build root's incremental build: only prepare-host names the Release build."""
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.build()
+        self.assertNotIn('NEXT Release build:', out.getvalue())
+        self.assertIn('NEXT fallback DerivedData (used only when the host build root cannot be taken): clean', out.getvalue())
 
     def test_the_runner_name_alone_keeps_nothing(self):
         os.environ.pop(state.KEEP_STATE_FLAG)
