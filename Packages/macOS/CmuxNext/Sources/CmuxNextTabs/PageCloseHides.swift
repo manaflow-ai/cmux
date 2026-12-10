@@ -50,10 +50,9 @@ public final class PageCloseHides {
     /// Whether tab `id` is hidden while its page decides.
     public func contains(_ id: String) -> Bool { entries[id] != nil }
 
-    /// Hides tabs `ids` whose pages decide their close, each by `make` (nil: it stays), unless the pane they leave would
-    /// keep no tab (`keepsATab` false): that pane's own close waits for its page.
-    public func hide(_ ids: [String], keepsATab: Bool, by make: (String) -> Hide?) {
-        guard keepsATab else { return }
+    /// Hides tabs `ids` whose pages decide their close, each by `make` (nil: it stays).
+    /// The caller also shows the pane leaving when its last tab hides.
+    public func hide(_ ids: [String], by make: (String) -> Hide?) {
         for id in ids where entries[id] == nil { if let hide = make(id) { add(id, hide) } }
     }
 

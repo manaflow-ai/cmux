@@ -13,7 +13,7 @@ import Testing
 /// (`BrowserUserClosing`) takes the tab out of its strip in the close's own turn and shows its neighbour; the page
 /// decides in the background (`PageCloseHides`). Its own close (no handler, or Leave) closes the tab then; a page that
 /// asks brings its tab back at its place, selected, with the same page (User 2026-11-12: never a new page); a page
-/// silent past the limit closes without asking. A pane whose last tab is a deciding page still waits for it. The page
+/// silent past the limit closes without asking. A pane whose last tab is a deciding page leaves immediately too. The page
 /// that decides is the injected `pageDecidesClose`; its own close is the `.close` request BrowserPageRequests gets (as
 /// `CEFTab.browserDidClose` sends it), its question the `.activate` `CEFTab.beforeUnloadAsked` sends. Through the app
 /// against a same-tree daemon.
@@ -154,8 +154,12 @@ struct BrowserTabCloseWaitsForPageTests {
         }
     }
 
-    /// A pane whose last tab is a deciding page stays on screen with it; the page's close then closes the pane.
-    @Test func aPaneWhoseLastTabIsADecidingPageStaysUntilThePageCloses() async throws {
+    enum FinalPageDecision: CaseIterable { case close, ask, silent }
+
+    /// A final deciding tab hides its pane immediately; a question restores the same page and focus, and either
+    /// the page's close or its silence deadline completes the pending pane close.
+    @Test(arguments: FinalPageDecision.allCases)
+    func aPaneWhoseLastTabIsADecidingPageLeavesAtOnce(decision: FinalPageDecision) async throws {
         try await PinnedPageTests.withApp { services, connection in
             let store = services.daemon.store
             let window = try #require(services.windows.active)
@@ -180,20 +184,35 @@ struct BrowserTabCloseWaitsForPageTests {
             let undo = try #require(services.closedTabs?.undoToasts)
             var deciding: Set<String> = [id]
             undo.pageDecidesClose = { _, tab in deciding.contains(tab.rawValue) }
+            undo.pageHides.limit = decision == .silent ? .milliseconds(300) : .seconds(5)
+            PaneHandlers.focus(controller.layoutPaneID, in: try #require(controller.workspace))
 
             #expect(services.registry.perform("closeTab", invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: id), origin: .user)))
-            #expect(!layout.isClosing(controller.layoutPaneID), "the pane left before its page decided")
-            #expect(controller.orderedIDs.map(\.rawValue) == [id], "the deciding tab left its strip: \(controller.orderedIDs)")
+            #expect(layout.isClosing(controller.layoutPaneID), "the final tab's pane waited for its page")
+            #expect(controller.orderedIDs.isEmpty, "the deciding tab stayed in its strip: \(controller.orderedIDs)")
+            #expect(store.liveTreeLists(tab: id) == true, "hiding the pane closed the page before its decision")
 
-            deciding.remove(id)
-            services.cache.pageRequests.browserTab(page, didRequest: .close)
+            if decision == .ask {
+                services.cache.pageRequests.browserTab(page, didRequest: .activate)
+                #expect(!layout.isClosing(controller.layoutPaneID), "the asking page's pane stayed hidden")
+                #expect(controller.orderedIDs.map(\.rawValue) == [id])
+                #expect(controller.stripModel.selectedID?.rawValue == id)
+                #expect(controller.isFocusedInWorkspace, "the asking page did not regain focus")
+                #expect(services.cache.browsers[id]?.tab === page, "restoring the pane reloaded its page")
+                #expect(services.registry.perform("closeTab", invocation: ActionInvocation(target: ActionTargetRef(kind: .tab, id: id), origin: .user)))
+                #expect(layout.isClosing(controller.layoutPaneID) && controller.orderedIDs.isEmpty)
+            }
+            if decision != .silent {
+                deciding.remove(id)
+                services.cache.pageRequests.browserTab(page, didRequest: .close)
+            }
             try await PinnedPageTests.until({ screenPanes().count == 1 }, within: .seconds(10),
                                             report: { "the page's close left \(screenPanes().count) panes" })
             #expect(store.liveTreeLists(tab: id) == false)
         }
     }
 
-    /// Both tabs of a split pane are deciding pages, closed in one gesture: they stay until their pages close (their
+    /// Both tabs of a split pane are deciding pages, closed in one gesture: they hide while their pages close (their
     /// `.close` requests), and the gesture is still ONE Reopen Closed step (Lawrence 2026-10-23).
     @Test func closingAPanesDecidingPagesIsOneReopenStep() async throws {
         try await PinnedPageTests.withApp { services, connection in
