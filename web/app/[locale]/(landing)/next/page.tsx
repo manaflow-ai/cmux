@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { getTranslations } from "next-intl/server";
-import { CMUX_NEXT_DOWNLOAD_PATH } from "@/app/lib/nightly-downloads";
 import { PRO_CHECKOUT_URL } from "@/app/lib/billing";
 import {
   classicEditionHref,
@@ -186,8 +185,8 @@ function HeroSubtitle({ subtitle, className }: { subtitle: string; className: st
         <img
           src="/next/live/ghostty-icon.png"
           alt=""
-          width={24}
-          height={24}
+          width={18}
+          height={18}
           className="next-chip-ghostty-img"
           draggable={false}
         />
@@ -284,7 +283,7 @@ export default function NextLandingPage() {
 
   const downloads = (location: string) => (
     <div className="flex flex-wrap items-center gap-3">
-      <DownloadButton location={location} macHref={CMUX_NEXT_DOWNLOAD_PATH} />
+      <DownloadButton location={location} edition="next" />
       <GitHubButton location="next" />
     </div>
   );
@@ -387,7 +386,7 @@ export default function NextLandingPage() {
 
         {/* Bottom CTA, as on the home page. */}
         <div id="download" className="mt-12 flex flex-wrap items-center justify-center gap-3">
-          <DownloadButton location="next-bottom" macHref={CMUX_NEXT_DOWNLOAD_PATH} />
+          <DownloadButton location="next-bottom" edition="next" />
           <GitHubButton />
         </div>
         <div className="mt-3 flex justify-center">

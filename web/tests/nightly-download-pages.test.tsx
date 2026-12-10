@@ -55,12 +55,14 @@ function render(page: () => React.ReactElement, locale: Locale): string {
   return renderToStaticMarkup(page());
 }
 
-describe("nightly download pages", () => {
-  test("/next downloads the update feed's newest cmux NEXT NIGHTLY build", () => {
+describe("nightly and NEXT landing pages", () => {
+  test("the NEXT homepage links Download to the latest GitHub release", () => {
     const html = render(NextNightlyPage, "en");
-    // The route resolves the live feed's newest DMG, so a fresh download is
-    // never the build before the one the app offers as an update.
-    expect(html).toContain('href="/api/download/next"');
+    const downloads = [...html.matchAll(/<a href="([^"]+)"[^>]* aria-label="Download for Mac"/g)];
+    expect(downloads.map((match) => match[1])).toEqual([
+      "https://github.com/manaflow-ai/cmux/releases/latest",
+      "https://github.com/manaflow-ai/cmux/releases/latest",
+    ]);
     expect(html).not.toContain("releases/download/nightly-next/");
     // The page never shows the NIGHTLY icon.
     expect(html).not.toContain('src="/next/icon-96.webp"');
@@ -97,7 +99,7 @@ describe("nightly download pages", () => {
       const page = messagesByLocale[locale].next;
       expect(page).toBeDefined();
       const html = render(NextNightlyPage, locale);
-      expect(html).toContain('href="/api/download/next"');
+      expect(html).toContain('href="https://github.com/manaflow-ai/cmux/releases/latest"');
       expect(html).toContain("https://github.com/manaflow-ai/cmux/issues");
       if (locale !== "en") {
         expect(html).toContain(`>${page.landing.faqTitle}<`);

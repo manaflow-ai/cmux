@@ -15,21 +15,18 @@ export function NextCallout({ className }: { className?: string }) {
   const locale = useLocale();
   return (
     <p className={`text-[13px] text-muted ${className ?? ""}`}>
-      {nextEditionLaunched
-        ? t.rich("tryV2Callout", {
-            link: (chunks) => (
-              <a href={crossEditionHref(locale, "/")} className={linkClass}>
-                {chunks}
-              </a>
-            ),
-          })
-        : t.rich("nextCallout", {
-            link: (chunks) => (
-              <Link href="/next" className={linkClass}>
-                {chunks}
-              </Link>
-            ),
-          })}
+      {t.rich("nextCallout", {
+        link: (chunks) =>
+          nextEditionLaunched ? (
+            <a href={crossEditionHref(locale, "/")} className={linkClass}>
+              {chunks}
+            </a>
+          ) : (
+            <Link href="/next" className={linkClass}>
+              {chunks}
+            </Link>
+          ),
+      })}
     </p>
   );
 }

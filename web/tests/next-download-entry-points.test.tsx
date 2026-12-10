@@ -87,19 +87,31 @@ describe("cmux NEXT entry points on cmux.com", () => {
     expect(html).toContain("cmux NEXT");
   });
 
-  test("the classic home page hero links cmux v2 at the site root", () => {
+  test("the edition menus link to their own release and only Classic offers iOS and Browser Nightly", () => {
+    const nextItems = menuItems(render(<DownloadButton edition="next" />));
+    const classicItems = menuItems(render(<DownloadButton edition="classic" />));
+    expect(nextItems[0]).toContain('href="https://github.com/manaflow-ai/cmux/releases/latest"');
+    expect(classicItems[0]).toContain('href="https://github.com/manaflow-ai/cmux/releases/tag/v0.65.2"');
+    for (const href of ["/ios", "/browser"]) {
+      expect(nextItems.some((item) => item.includes(`href="${href}"`))).toBe(false);
+      expect(classicItems.some((item) => item.includes(`href="${href}"`))).toBe(true);
+    }
+  });
+
+  test("the classic home page hero uses the original cmux NEXT invitation and links to the site root", () => {
     const html = render(<NextCallout />);
     expect(html).toContain('href="/"');
-    expect(html).toContain(">cmux v2</a>");
+    expect(html).toContain(">New: try ");
+    expect(html).toContain(">cmux NEXT</a>, the next generation of cmux.");
   });
 
   test("the hero line and menu entry are translated in every locale", () => {
     for (const locale of locales) {
-      const callout = messagesByLocale[locale].home.tryV2Callout;
+      const callout = messagesByLocale[locale].home.nextCallout;
       expect(callout).toBeString();
-      expect(callout).toContain("<link>cmux v2</link>");
+      expect(callout).toContain("<link>cmux NEXT</link>");
       if (locale !== "en") {
-        expect(callout).not.toBe(enMessages.home.tryV2Callout);
+        expect(callout).not.toBe(enMessages.home.nextCallout);
       }
       const html = render(<NextCallout />, locale);
       expect(html).toContain(locale === "en" ? 'href="/"' : `href="/${locale}"`);
