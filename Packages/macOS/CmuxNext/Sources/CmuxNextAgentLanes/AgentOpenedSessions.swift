@@ -43,12 +43,12 @@ public final class AgentOpenedSessions {
     /// Where the tabs come from: `tabs` lists every live tab (it must read only the stores' tab lists) and `opened`
     /// returns the machine-qualified session one tab shows. Set again, it starts over at the next ask.
     public func follow(tabs: @escaping @MainActor @Sendable () -> [TabModel],
-                       opened: @escaping @MainActor @Sendable (TabModel) -> Opened) {
+                       opened openedSession: @escaping @MainActor @Sendable (TabModel) -> Opened) {
         stop()
         holders = [:]
         opened.compact { _ in false }
         self.tabs = tabs
-        self.openedSession = opened
+        self.openedSession = openedSession
     }
 
     /// Whether a live tab shows `session` on `machine`; observes that machine-qualified cell only.

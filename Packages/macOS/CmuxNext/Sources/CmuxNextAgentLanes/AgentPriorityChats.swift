@@ -27,16 +27,19 @@ public final class AgentPriorityChats {
         public var peer: @MainActor (String) -> String?
         /// This Mac's tag: its name while `sidebar.showLocalMachine` is on, else nil.
         public var local: @MainActor () -> String?
+        /// This Mac's stable machine identity, used to keep duplicate session ids separate.
+        public var localID: @MainActor () -> String?
 
         public init(remote: @escaping @MainActor () -> [SidebarPriorityMachine], peer: @escaping @MainActor (String) -> String?,
-                    local: @escaping @MainActor () -> String?) {
+                    local: @escaping @MainActor () -> String?, localID: @escaping @MainActor () -> String? = { nil }) {
             self.remote = remote
             self.peer = peer
             self.local = local
+            self.localID = localID
         }
 
         /// No other machine, every peer by its own name, this Mac untagged.
-        public static var none: Self { Self(remote: { [] }, peer: { _ in nil }, local: { nil }) }
+        public static var none: Self { Self(remote: { [] }, peer: { _ in nil }, local: { nil }, localID: { nil }) }
     }
 
     public let marks: AgentPriorityMarks
@@ -76,6 +79,8 @@ public final class AgentPriorityChats {
     public struct Snapshot {
         public let lanes: [AgentActivityLane]
         let tags: [String: String]
+        /// The stable machine that supplied each retained lane; absent for compatibility fixtures without ids.
+        let origins: [String: String]
         public let failingChecks: Set<String>
         let machines: [SidebarPriorityMachine]
     }
@@ -85,19 +90,23 @@ public final class AgentPriorityChats {
     public func snapshot() -> Snapshot {
         var seen = Set<String>()
         var tags: [String: String] = [:]
+        var origins: [String: String] = [:]
         let localTag = machines.local()
+        let localID = machines.localID()
         var lanes = stores.flatMap { $0.lanes.values.sorted { $0.id < $1.id } }.filter { seen.insert($0.id).inserted }
         for lane in lanes {
             tags[lane.id] = lane.peer.map { machines.peer($0) ?? $0 } ?? localTag
+            if let localID { origins[lane.id] = localID }
         }
         let remote = machines.remote()
         for machine in remote {
             for lane in machine.lanes() where seen.insert(lane.id).inserted {
                 lanes.append(lane)
                 tags[lane.id] = machine.name ?? localTag
+                if let machineID = machine.machineID { origins[lane.id] = machineID }
             }
         }
-        return Snapshot(lanes: lanes, tags: tags, failingChecks: failingChecks, machines: remote)
+        return Snapshot(lanes: lanes, tags: tags, origins: origins, failingChecks: failingChecks, machines: remote)
     }
 
     /// Every chat the view ranks.
@@ -123,6 +132,14 @@ public final class AgentPriorityChats {
     public func remoteTab(showing id: String) -> String? {
         machines.remote().lazy.compactMap { $0.tab(showing: id) }.first
     }
+
+    /// The id of a tab on the named remote machine that shows `id`.
+    public func remoteTab(showing id: String, onMachine machineID: String) -> String? {
+        machines.remote().first { $0.machineID == machineID }?.tab(showing: id)
+    }
+
+    /// The stable machine that supplied the retained row for `id`.
+    public func sourceMachine(for id: String) -> String? { snapshot().origins[id] }
 
     /// The chats with a pull request whose checks fail (Red CI). Only this Mac's and the Chief
     /// home's: the session tree reads pull requests from a lane's folder and opened URLs, which
