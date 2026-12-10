@@ -147,13 +147,23 @@ nonisolated struct SidebarGroupDragPlan: Sendable, Equatable {
     /// The lifted card's height: the whole block when it has at most `maxRows` rows under its header, else cut at
     /// the bottom of the `maxRows`-th row under the header.
     ///
+    /// The reducer's rule reads the header, the `maxRows` rows under it and whether one more row follows, so the rows
+    /// after that one are not sent: the call is the same for a group of 5 and for one of 1,000 (it sent a pair of
+    /// numbers a member, made into JSON in the lift's turn).
+    ///
     /// - Parameters:
     ///   - rows: The lifted rows' y ranges, top to bottom (the header first); empty rows do not count.
     ///   - top: The card's top.
     ///   - full: The card's uncut height.
-    static func cardHeight(rows: [ClosedRange<CGFloat>], top: CGFloat, full: CGFloat, maxRows: Int = 3) -> CGFloat {
-        let request = Wire.CardHeight(rows: rows.map { [Double($0.lowerBound), Double($0.upperBound)] }, top: Double(top),
-                                      full: Double(full), max_rows: max(0, maxRows))
+    static func cardHeight(rows: some Sequence<ClosedRange<CGFloat>>, top: CGFloat, full: CGFloat, maxRows: Int = 3) -> CGFloat {
+        let limit = max(0, maxRows)
+        var sent: [[Double]] = [], shown = 0
+        for row in rows {
+            sent.append([Double(row.lowerBound), Double(row.upperBound)])
+            if row.upperBound > row.lowerBound { shown += 1 }
+            if shown > limit + 1 { break } // one row past the cut: the block is taller than its card
+        }
+        let request = Wire.CardHeight(rows: sent, top: Double(top), full: Double(full), max_rows: limit)
         return call(request, as: Wire.HeightReply.self).map { CGFloat($0.height) } ?? full
     }
 
@@ -203,7 +213,8 @@ nonisolated struct SidebarGroupDragPlan: Sendable, Equatable {
 
     /// The `sidebar_group_drag` op's JSON (cmux-layout-reducer `sidebar_group_drag.rs`).
     private enum Wire {
-        /// A row's kind as block grouping reads it; any other row opens its own block.
+        /// A row's kind as block grouping reads it; any other row opens its own block. A block of a band's items is
+        /// named, since it is no node of its band: the node under it is the one it stands before (`next_index`).
         static func kind(_ key: SidebarRowKey) -> String {
             switch key {
             case .section: "section"
@@ -213,6 +224,7 @@ nonisolated struct SidebarGroupDragPlan: Sendable, Equatable {
             case .item: "item"
             case .doneFold: "done_fold"
             case .showMore: "show_more"
+            case .block: "block"
             default: "other"
             }
         }

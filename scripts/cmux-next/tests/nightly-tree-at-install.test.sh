@@ -465,8 +465,12 @@ reset_cdn; publish_tree_as "$base_key" "$own"; gate_fallback "$base" "$base_key"
 check '[[ $status == 1 ]] && grep -q "installed the client of" "$TMP/out"' "a fallback tree published by another commit refuses"
 reset_cdn; gate_fallback "$base" "$base_key"
 check '[[ $status == 1 && $took -lt 20 ]] && grep -q "is not published" "$TMP/out"' "an unpublished fallback tree refuses"
+# #75168: an installed tree equal to the build's own passes on that verified tree, with no marker wait;
+# a marker alone no longer stands in for it.
+reset_cdn; publish_tree_as "$key" "$own"; gate_fallback "$own" "$key"
+check '[[ $status == 0 && $took -lt 20 ]]' "INSTALLED_KEY equal to the build's tree passes on its verified tree, with no marker wait"
 reset_cdn; marker "$app" "$key" "$own"; gate_fallback "$own" "$key"
-check '[[ $status == 0 ]]' "INSTALLED_KEY equal to the build's tree keeps the marker gate"
+check '[[ $status == 1 ]] && grep -q "is not published" "$TMP/out"' "INSTALLED_KEY equal to the build's tree refuses when that tree is not published"
 
 # The resolver's pending step.
 pending() { # [VAR=value...] -> status, output file
@@ -474,22 +478,28 @@ pending() { # [VAR=value...] -> status, output file
   (cd "$TMP/src" && env "${env_common[@]}" CMUX_TUI_TREE_FALLBACK_AT_RESOLVE=1 "$@" TIP_SHA="$app" GITHUB_OUTPUT="$TMP/gh-output" GITHUB_STEP_SUMMARY="$TMP/summary" \
     bash scripts/ci/nightly-steps/resolve-tree-pending.sh >/dev/null 2>&1) || status=$?
 }
+# NIGHTLY_TREE_MATCH (#74821, default on): with the tip's tree unpublished the resolver builds the newest
+# commit whose own tree is published, so the app and its binaries match; nothing is left pending.
+reset_cdn; publish_tree_as "$base_key" "$base"; pending
+check '[[ $status == 0 ]] && grep -qx "tree_pending=false" "$TMP/gh-output" && grep -q "NIGHTLY_TREE_MATCH" "$TMP/summary"' \
+  "NIGHTLY_TREE_MATCH builds the newest commit whose own tree is published"
+# The older-tree fallback below is NIGHTLY_TREE_MATCH=off's.
 # By default the fallback search runs beside the compile, not in the build's gate.
-reset_cdn; publish_tree_as "$base_key" "$base"; pending CMUX_TUI_TREE_FALLBACK_AT_RESOLVE=
+reset_cdn; publish_tree_as "$base_key" "$base"; pending NIGHTLY_TREE_MATCH=off CMUX_TUI_TREE_FALLBACK_AT_RESOLVE=
 check '[[ $status == 0 ]] && grep -qx "tree_pending=true" "$TMP/gh-output" && grep -qx "fallback=" "$TMP/gh-output" && grep -q "searched beside the compile" "$TMP/summary"' \
   "the resolver leaves the fallback search to the build job"
 reset_cdn; pending
 check '[[ $status == 0 ]] && grep -qx "tree_pending=true" "$TMP/gh-output" && grep -qx "candidates=$own $app" "$TMP/gh-output" && grep -qx "key=$key" "$TMP/gh-output"' \
   "an unpublished tip is built with its same-key candidates, oldest first"
 check 'grep -qx "fallback=" "$TMP/gh-output"' "with no published tree in the history there is no fallback"
-reset_cdn; publish_tree_as "$base_key" "$base"; pending
+reset_cdn; publish_tree_as "$base_key" "$base"; pending NIGHTLY_TREE_MATCH=off
 check '[[ $status == 0 ]] && grep -qx "tree_pending=true" "$TMP/gh-output" && grep -qx "fallback=$base $base_key" "$TMP/gh-output" && grep -q "fallback client" "$TMP/summary"' \
   "an unpublished tip names the newest published tree as its fallback"
 # The newest published tree past the first look's window (base is 3 commits back; run 45097887921's was 87).
-reset_cdn; publish_tree_as "$base_key" "$base"; pending CMUX_TUI_TREE_SEARCH_COMMITS=2
+reset_cdn; publish_tree_as "$base_key" "$base"; pending NIGHTLY_TREE_MATCH=off CMUX_TUI_TREE_SEARCH_COMMITS=2
 check '[[ $status == 0 ]] && grep -qx "fallback=$base $base_key" "$TMP/gh-output"' \
   "a published tree past the first look's window is still the fallback"
-reset_cdn; publish_tree_as "$base_key" "$base"; pending CMUX_TUI_TREE_SEARCH_COMMITS=2 CMUX_TUI_TREE_FALLBACK_SEARCH_COMMITS=2
+reset_cdn; publish_tree_as "$base_key" "$base"; pending NIGHTLY_TREE_MATCH=off CMUX_TUI_TREE_SEARCH_COMMITS=2 CMUX_TUI_TREE_FALLBACK_SEARCH_COMMITS=2
 check '[[ $status == 0 ]] && grep -qx "fallback=" "$TMP/gh-output"' "past the wider look's window there is no fallback"
 # The capability reader is not in this copy until here: could not tell keeps the fallback (above).
 # With it, base's client lacks language-packs-v1, which the tip's app lists: run 44975559258
@@ -498,7 +508,7 @@ cp "$ROOT/scripts/ci/nightly_fallback_covers.py" "$TMP/src/scripts/ci/"
 # check-daemon-capabilities-fresh.py loads gen-daemon-capabilities.py since #57018 (base run 46008833629).
 cp "$ROOT/scripts/cmux-next/check-app-capability-references.py" "$ROOT/scripts/cmux-next/check-daemon-capabilities-fresh.py" \
   "$ROOT/scripts/cmux-next/gen-daemon-capabilities.py" "$ROOT/scripts/cmux-next/daemon_capability_needs.py" "$TMP/src/scripts/cmux-next/"
-pending
+pending NIGHTLY_TREE_MATCH=off
 check '[[ $status == 0 ]] && grep -qx "tree_pending=true" "$TMP/gh-output" && grep -qx "fallback=" "$TMP/gh-output" && grep -q "lacks .language-packs-v1." "$TMP/summary"' \
   "a fallback whose client lacks a capability the tip's app lists is dropped at resolve time"
 reset_cdn; publish_tree "$own"; publish_manifest "$own"; pending
@@ -583,7 +593,8 @@ cat > "$B/scripts/cmux-next/await-tree-client.sh" <<'STUB'
 #!/usr/bin/env bash
 echo "await wait=${CMUX_TUI_TREE_CLIENT_WAIT_SECONDS:-default} unreadable=${CMUX_TUI_TREE_CLIENT_UNREADABLE_CHECKS:-unset} rebuild_ends=${CMUX_TUI_TREE_CLIENT_REBUILD_ENDS:-unset} $*" >> "$STUB_LOG"
 w="${CMUX_TUI_TREE_CLIENT_WAIT_SECONDS:-default}"
-[[ -z "${STUB_DISCOVERY_SLEEP:-}" ]] || sleep "$STUB_DISCOVERY_SLEEP"
+# The real sleep: the virtual clock's `sleep` returns at once, so the probe would never stall.
+[[ -z "${STUB_DISCOVERY_SLEEP:-}" ]] || command -p sleep "$STUB_DISCOVERY_SLEEP"
 if [[ "$w" == 0 ]]; then [[ -n "${STUB_EXACT:-}" ]] && { echo "$STUB_EXACT"; exit 0; }; exit 1; fi
 found="${STUB_EXACT:-${STUB_WAIT_EXACT:-}}"
 [[ -z "$found" && $(grep -c '^await ' "$STUB_LOG") -ge 2 ]] && found="${STUB_LATE_EXACT:-}"
@@ -633,13 +644,13 @@ check '[[ $status == 2 ]]' "a fallback wait that is not whole seconds is refused
 # own commit's artifacts run was building the tree. The two-unreadable bound is only for a wait that has a
 # fallback tree to bundle.
 bundle TREE_FALLBACK="" STUB_WAIT_EXACT="$app"
-check '[[ $status == 0 ]] && grep -qx "commit=$app" "$TMP/bundle-out" && grep -qx "tree=exact" "$TMP/bundle-out" && grep -Eq "^await wait=(1800|179[0-9]) unreadable=0 rebuild_ends=1 " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
-  "with no fallback tree the bundle waits for the build commit's tree within the step's budget and checks"
+check '[[ $status == 0 ]] && grep -qx "commit=$app" "$TMP/bundle-out" && grep -qx "tree=exact" "$TMP/bundle-out" && grep -Eq "^await wait=(1800|179[0-9]|5400|539[0-9]) unreadable=0 rebuild_ends=1 " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
+  "with no fallback tree the bundle waits for the build commit's tree within the step budget and checks"
 # NIGHTLY 46157002388 (2026-11-28) held the signing Mac past 50 min in this step: the no-fallback wait
-# used await-tree-client.sh's own bound. With no tree in the step's 1800 s budget, none to fall back to
+# used await-tree-client.sh's own bound. With no tree in the live-producer budget (5400 s), none to fall back to
 # and no publisher it could request, it fails.
 bundle TREE_FALLBACK=""
-check '[[ $status == 1 ]] && grep -Eq "^await wait=(1800|179[0-9]) unreadable=0 " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
+check '[[ $status == 1 ]] && grep -Eq "^await wait=(1800|179[0-9]|5400|539[0-9]) unreadable=0 " "$TMP/bundle-log" && ! grep -q "await wait=default" "$TMP/bundle-log"' \
   "with no fallback tree and no tree in the budget the step fails instead of waiting on"
 bundle CMUX_TUI_TREE_BUNDLE_WAIT_BUDGET_SECONDS=0 STUB_LATE_EXACT="$app" STUB_INSTALL_FAIL="$base"
 check '[[ $status == 1 ]] && [[ $(grep -c "^await wait=0 " "$TMP/bundle-log") == 2 ]] && ! grep -q "^await wait=[1-9]" "$TMP/bundle-log"' \
