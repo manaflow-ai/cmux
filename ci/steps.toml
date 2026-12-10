@@ -3881,6 +3881,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/src/history_ops/*",
   "cmux-tui/crates/cmux-tui-core/src/holder_runtime/*",
   "cmux-tui/crates/cmux-tui-core/src/holder_runtime/service/*",
+  "cmux-tui/crates/cmux-tui-core/src/journal_checkpoint/*",
   "cmux-tui/crates/cmux-tui-core/src/journal_ingress/*",
   "cmux-tui/crates/cmux-tui-core/src/language_packs/*",
   "cmux-tui/crates/cmux-tui-core/src/live_auto/*",
@@ -3990,6 +3991,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/tests/support/*",
   "cmux-tui/persisted-formats/*",
   "cmux-tui/persisted-formats/agent-host-record/*",
+  "cmux-tui/persisted-formats/journal-checkpoint-boundary-row/*",
   "cmux-tui/persisted-formats/terminal-host-record/*",
   "cmux-tui/spec/sdk-schema.json",
 ]
@@ -4307,6 +4309,10 @@ if [ "$plan" = REUSED_ALL ]; then
 fi
 [ -n "$plan" ] || plan="$all_members"
 read -r -a members <<<"$plan"
+# cmux-next-base-linux.yml saves this build for the next base run when this step built here (even one cut at the
+# leg's deadline: every finished crate keeps its fingerprint). The bucket's other save comes from another runner
+# family, so its environment key never matched a base leg: every base run built 626 crates cold at one rustc.
+[ -z "${CMUX_TUI_TEST_TARGET_MARK:-}" ] || : > "$CMUX_TUI_TEST_TARGET_MARK"
 channel="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)"
 rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt
 # The build env cmux-tui-artifacts.yml's feat-cmux-next push job tests with, so its saved target is fresh here: no
@@ -5047,7 +5053,7 @@ inputs = [
   "cmux-tui/vendor/smoltcp/**",
   "cmux-tui/vendor/terminput-crossterm/**",
 ]
-# Agent tools beside the app (review.sh, try.sh, the hand-off host) and the mobile Worker build nothing in the iPhone app
+# Agent tools beside the app (review.sh, the hand-off host) and the mobile Worker build nothing in the iPhone app
 # (#53223, scripts/cmux-next/build_select.py reads the kit workflow's filter); the scripts the kit or the app build
 # reads stay in. The fixtures the kit's own tests read (cmux-next-ios/verify/agent-cli-hybrid/) stay in too (#54725).
 ignore = ["cmux-next-ios/verify/**", "**/*.md", "!cmux-next-ios/verify/agent-cli-hybrid/**",
@@ -5192,7 +5198,7 @@ inputs = [
   "cmux-tui/vendor/smoltcp/**",
   "cmux-tui/vendor/terminput-crossterm/**",
 ]
-# Agent tools beside the app (review.sh, try.sh, the hand-off host) and the mobile Worker build nothing in the iPhone app
+# Agent tools beside the app (review.sh, the hand-off host) and the mobile Worker build nothing in the iPhone app
 # (#53223, scripts/cmux-next/build_select.py reads the kit workflow's filter); the scripts the kit or the app build
 # reads stay in. The fixtures the kit's own tests read (cmux-next-ios/verify/agent-cli-hybrid/) stay in too (#54725).
 ignore = ["cmux-next-ios/verify/**", "**/*.md", "!cmux-next-ios/verify/agent-cli-hybrid/**",
