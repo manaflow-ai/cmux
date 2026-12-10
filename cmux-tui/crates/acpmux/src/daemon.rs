@@ -134,16 +134,16 @@ pub(crate) mod runtime_stall;
 mod socket_rebind;
 mod stop_causes;
 mod stop_watchdog;
+pub(crate) mod supervision;
 #[cfg(unix)]
 pub(crate) mod term_backstop;
-pub(crate) use stop_watchdog::shutdown_time_left;
-pub(crate) mod supervision;
 #[cfg(unix)]
 pub(crate) use crate::term_sender;
 #[cfg(unix)]
 use stop_causes::next_signal;
 use stop_causes::{AbortOnDrop, store_asks_to_stop};
 pub use stop_causes::{EXIT_REPAIR, exit_status};
+pub(crate) use stop_watchdog::shutdown_time_left;
 pub(crate) mod owner_relaunch;
 #[cfg(target_os = "linux")]
 mod restart_backoff;
@@ -455,7 +455,7 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     }
     crate::config::refuse_lost_home(&home())?;
     // `machine-auth` reads the env its agents start with from this record, never from /proc.
-    if let Err(e) = crate::cli::machine_auth::record_daemon_env(&home()) {
+    if let Err(e) = crate::machine_auth::record_daemon_env(&home()) {
         tracing::warn!("could not record the daemon's agent env: {e}");
     }
     // Bind before durable startup work, so clients can connect independently of journal replay.
