@@ -1,7 +1,13 @@
 """check-concurrency.sh's pipe-write rule: no `fileHandleForWriting.write(` on the caller's thread.
 A pipe write can wait however few the bytes (a child that never reads; a fresh pipe when the
 kernel's pipe memory is used up): ProcessRunner's stdin write held the NIGHTLY main thread in
-write(2) for 391 s (2026-11-09). CmuxNextCompat's PipeFeed writes on a queue of its own."""
+write(2) for 391 s (2026-11-09). CmuxNextCompat's PipeFeed writes on a queue of its own.
+
+And its standard-error rule: no `FileHandle.standardError.write(` (or `standardOutput`) in main-actor
+code. The app's output is a file or a pipe behind every launcher that keeps its log, and a write to it
+waits like any other: NotificationCenterService.note's line held the main thread 205 ms in write(2)
+under the stressed sidebar-scroll benchmark. CmuxNextCompat's OutputLines writes the lines on a queue
+of its own, in order."""
 import os
 import subprocess
 import tempfile
@@ -96,6 +102,59 @@ func save(_ handle: FileHandle, _ data: Data) throws {
 }
 """
 
+# NotificationCenterService.note's shape before the fix: a line per notification, written where it arrived.
+STDERR_ON_MAIN = """import Foundation
+
+final class Notes {
+    var log: [String] = []
+    func note(_ line: String) {
+        FileHandle.standardError.write(Data("notification note: \\(line)\\n".utf8))
+        log.append(line)
+    }
+}
+"""
+STDOUT_ON_MAIN = STDERR_ON_MAIN.replace("standardError", "standardOutput")
+STDERR_QUEUED = """import CmuxNextCompat
+
+final class Notes {
+    var log: [String] = []
+    var output: OutputLines?
+    func note(_ line: String) {
+        output?.write("notification note: \\(line)")
+        log.append(line)
+    }
+}
+"""
+# A command line tool's shape (CmuxNextSettingsExport): its own process, no main actor.
+STDERR_IN_A_TOOL = """import Foundation
+
+func fail(_ message: String) {
+    FileHandle.standardError.write(Data("\\(message)\\n".utf8))
+}
+"""
+STDERR_MAIN_ACTOR_IN_CORE = """import Foundation
+
+@MainActor
+func refuse(_ site: String) {
+    FileHandle.standardError.write(Data("refused at \\(site)\\n".utf8))
+}
+"""
+STDERR_OFF_MAIN_IN_UI = """import Foundation
+
+nonisolated func sayRefused(_ what: String) {
+    FileHandle.standardError.write(Data("refused \\(what)\\n".utf8))
+}
+"""
+# NSApplication+TerminateFromRunLoop's shape: a line only a test process writes.
+STDERR_ALLOWED = """import Foundation
+
+func refuse(_ site: String) {
+    // concurrency-allow: a test process only (no app runs)
+    FileHandle.standardError.write(Data("NSApp.terminate refused at \\(site)\\n".utf8))
+}
+"""
+STDERR_RULE = "standard error or output write on the main actor (use OutputLines)"
+
 
 def run(files):
     with tempfile.TemporaryDirectory() as temporary:
@@ -150,6 +209,39 @@ class PipeWriteRule(unittest.TestCase):
 
     def test_a_file_write_with_no_pipe_in_the_file_is_green(self):
         result = run({"FixtureCore/Save.swift": FILE_WRITE})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
+class StandardErrorWriteRule(unittest.TestCase):
+    def test_a_standard_error_write_in_main_actor_code_is_red(self):
+        result = run({"FixtureUI/Notes.swift": STDERR_ON_MAIN})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"FixtureUI/Notes.swift:6: {STDERR_RULE}", result.stdout)
+
+    def test_a_standard_output_write_is_red_too(self):
+        result = run({"FixtureUI/Notes.swift": STDOUT_ON_MAIN})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"FixtureUI/Notes.swift:6: {STDERR_RULE}", result.stdout)
+
+    def test_a_main_actor_scope_in_core_code_is_red(self):
+        result = run({"FixtureCore/Refuse.swift": STDERR_MAIN_ACTOR_IN_CORE})
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f"FixtureCore/Refuse.swift:5: {STDERR_RULE}", result.stdout)
+
+    def test_output_lines_is_green(self):
+        result = run({"FixtureUI/Notes.swift": STDERR_QUEUED})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_tools_own_standard_error_is_green(self):
+        result = run({"FixtureCore/Fail.swift": STDERR_IN_A_TOOL})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_code_off_the_main_actor_in_a_ui_target_is_green(self):
+        result = run({"FixtureUI/Refused.swift": STDERR_OFF_MAIN_IN_UI})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_reviewed_escape_is_green(self):
+        result = run({"FixtureUI/Refuse.swift": STDERR_ALLOWED})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 

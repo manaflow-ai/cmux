@@ -121,18 +121,6 @@ reason = "one DevTools Runtime.getHeapUsage reply, two numbers ({usedSize, total
 bound = "unmeasured"
 
 [[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/CloudMachineChanges.swift"
-site = "let decoder = JSONDecoder()"
-reason = "one machine's record (a fixed-shape object of ids, names and timestamps)."
-bound = "unmeasured"
-
-[[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/CloudMachineChanges.swift"
-site = "guard let value = payload[\"record\"], let data = try? JSONEncoder().encode(value),"
-reason = "the same single record, re-encoded once to decode it as a CloudMachine."
-bound = "unmeasured"
-
-[[exemption]]
 file = "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/CloudCLICall.swift"
 site = "(try? JSONSerialization.data(withJSONObject: [\"ok\": false, \"error\": [\"kind\": kind, \"message\": message]])) ?? Data()"
 reason = "a two-key failure object with a kind and one message."
@@ -148,102 +136,6 @@ bound = "unmeasured"
 file = "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/CloudCLICall.swift"
 site = "let tail = turnEnv.flatMap { try? JSONSerialization.data(withJSONObject: [\"env\": $0]) }"
 reason = "the owner's Claude connection env, a few variables."
-bound = "unmeasured"
-
-[[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Gateway/PersonalGateway.swift"
-site = "guard let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],"
-reason = "one `--supervised` state line of the app's own gateway child ({\"event\",\"reason\"})."
-bound = "unmeasured"
-
-[[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace/CloudPlaceFlows.swift"
-site = "if let data = defaults.data(forKey: key), let kept = try? JSONDecoder().decode([String: String].self, from: data) { modes = kept }"
-reason = "read once at launch; one session id and one short word per chat the person picked a mode for."
-bound = "unmeasured"
-
-[[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace/CloudPlaceFlows.swift"
-site = "if let data = defaults.data(forKey: key + \".priority\"), let kept = try? JSONDecoder().decode([String: UInt64].self, from: data) { priorities = kept }"
-reason = "read once at launch; one session id and a timestamp per chat with Keep Running on."
-bound = "unmeasured"
-
-[[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace/CloudPlaceFlows.swift"
-site = "if let data = defaults.data(forKey: key + \".lastMachine\"), let kept = try? JSONDecoder().decode([String: String].self, from: data) { lastMachines = kept }"
-reason = "read once at launch; one session id and machine id per chat brought back from Cloud."
-bound = "unmeasured"
-
-[[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace/CloudPlaceFlows.swift"
-site = "if let data = try? JSONEncoder().encode(modes) { defaults.set(data, forKey: modesKey) }"
-reason = "on the person's pick; one session id and one short word per chat the person picked a mode for."
-bound = "unmeasured"
-
-[[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace/CloudPlaceFlows.swift"
-site = "if let data = try? JSONEncoder().encode(priorities) { defaults.set(data, forKey: modesKey + \".priority\") }"
-reason = "on the person's toggle; one session id and a timestamp per chat with Keep Running on."
-bound = "unmeasured"
-
-[[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace/CloudPlaceFlows.swift"
-site = "if let data = try? JSONEncoder().encode(lastMachines) { defaults.set(data, forKey: modesKey + \".lastMachine\") }"
-reason = "on a committed move; one session id and machine id per chat brought back from Cloud."
-bound = "unmeasured"
-
-[[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace/CloudPlaceFlows.swift"
-site = "if let flow = flows[session], let object = try? JSONSerialization.jsonObject(with: flow) { request[\"flow\"] = object }"
-reason = "one chat's move reducer state, a fixed-shape object of a few hundred bytes."
-bound = "unmeasured"
-
-[[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace/CloudPlaceFlows.swift"
-site = "guard let body = try? JSONSerialization.data(withJSONObject: request), let reply = core(\"cloud_move_place_reduce\", body),"
-reason = "the same one chat's flow plus one event."
-bound = "unmeasured"
-
-[[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace/CloudPlaceFlows.swift"
-site = "let answer = try? JSONSerialization.jsonObject(with: reply) as? [String: Any] else { return .go }"
-reason = "the reducer's answer, that chat's next flow and one word."
-bound = "unmeasured"
-
-[[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace/CloudPlaceFlows.swift"
-site = "let kept = try? JSONSerialization.data(withJSONObject: flow) else {"
-reason = "one chat's move reducer state, a fixed-shape object of a few hundred bytes."
-bound = "unmeasured"
-
-[[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace/CloudPlaceFlows.swift"
-site = "if let viewRequest = try? JSONSerialization.data(withJSONObject: [\"flow\": flow, \"nowMs\": nowMs] as [String: Any]),"
-reason = "one chat's move reducer state, a fixed-shape object of a few hundred bytes and a clock reading."
-bound = "unmeasured"
-
-[[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace/CloudPlaceFlows.swift"
-site = "parsedViews[session] = try? JSONSerialization.jsonObject(with: view) as? [String: Any]"
-reason = "one chat's view, a fixed-shape object of a few hundred bytes, parsed once per step, not per read."
-bound = "unmeasured"
-
-[[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace/CloudPlaceFlows.swift"
-site = "return try? JSONSerialization.data(withJSONObject: place, options: [.sortedKeys])"
-reason = "this one chat's header place; the order is read: AgentPaneHeaderState compares placeData bytes."
-bound = "unmeasured"
-
-[[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace/CloudPlaceFlows.swift"
-site = "guard JSONSerialization.isValidJSONObject(facts), let request = try? JSONSerialization.data(withJSONObject: facts),"
-reason = "the chat's at, move and start facts, three small objects, once per header read."
-bound = "unmeasured"
-
-[[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace/CloudPlaceFlows.swift"
-site = "return try? JSONSerialization.jsonObject(with: reply)"
-reason = "Rust's one ComputerStatus for this chat (a status line and a few popover rows)."
 bound = "unmeasured"
 
 [[exemption]]
@@ -305,18 +197,6 @@ bound = "unmeasured"
 file = "Packages/macOS/CmuxNext/Sources/CmuxNextHostedChief/ChiefComputerControlClient.swift"
 site = "guard let root = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], root[\"ok\"] as? Bool == true,"
 reason = "the status route's fixed-shape object (a few flags and the control lease), no list or blob."
-bound = "unmeasured"
-
-[[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextImportCards/MoveToAutoCloudImport.swift"
-site = "reason: stderr.split(separator: \"\\n\").last.map(String.init) ?? \"exit \\(result.status)\")"
-reason = "splits a failed run's short stderr for its last line"
-bound = "unmeasured"
-
-[[exemption]]
-file = "Packages/macOS/CmuxNext/Sources/CmuxNextImportCards/MoveToAutoCloudImport.swift"
-site = "let preview = try JSONDecoder().decode(Preview.self, from: planned.output)"
-reason = "the planner's one preview reply, a few small fields"
 bound = "unmeasured"
 
 [[exemption]]

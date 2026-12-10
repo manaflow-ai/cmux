@@ -121,6 +121,8 @@ final class FFIMacLink: TimedMacLink, @unchecked Sendable {
         }
     }
 
+    var hasInputLane: Bool { true }
+
     var connectedPath: LinkPathKind? { handle.path().kind }
 
     var peerScope: String { handle.peerScope() }
@@ -134,6 +136,7 @@ final class FFIMacLink: TimedMacLink, @unchecked Sendable {
     }
 
     var linkReading: LinkReading? { LinkReading(handle.report()) }
+    func takeLinkProof() -> LinkProofSample? { LinkProofSample(handle.takeProof()) }
 
     func ping() async throws -> UInt32 {
         do { return try await handle.ping() } catch let error as CmuxMobileError { throw error.linkError }
@@ -333,7 +336,34 @@ extension LinkReading {
             localCandidate: report.localCandidate?.name, remoteCandidate: report.remoteCandidate?.name,
             rttMillis: report.rttMillis, rttP50Millis: report.rttP50Millis,
             echoMillis: report.echoMillis, echoP50Millis: report.echoP50Millis, echoSamples: report.echoSamples,
-            sendBytesPerSecond: report.sendBytesPerSecond, receiveBytesPerSecond: report.receiveBytesPerSecond)
+            sendBytesPerSecond: report.sendBytesPerSecond, receiveBytesPerSecond: report.receiveBytesPerSecond,
+            proof: LinkProofReading(report.proof))
+    }
+}
+
+extension LinkProofSample {
+    init(_ window: LinkProofWindow) {
+        self.init(
+            busyRoundTripMillis: window.busyRttMillis, busyGivenUp: window.busyGivenUp,
+            afterPathChangeMillis: window.movedMillis, afterPathChangeGivenUp: window.movedGivenUp,
+            probes: window.probes, probesLate: window.probesLate, probesOnInputLane: window.probesLane,
+            heldMillis: window.heldMillis, heldBytes: window.heldBytes,
+            peakSendBytes: window.peakSendBytes, peakReceiveBytes: window.peakReceiveBytes,
+            repairTurnOns: window.repairTurnOns, repairRebuilt: window.repairRebuilt,
+            closed: window.closed, closedBusy: window.closedBusy, closedAfterProbe: window.closedAfterProbe)
+    }
+}
+
+extension LinkProofReading {
+    init(_ proof: LinkProof) {
+        self.init(
+            inputRoundTrip: Timing(millis: proof.ackMillis, p50Millis: proof.ackP50Millis, samples: proof.ackSamples),
+            busyRoundTrip: Timing(millis: proof.busyRttMillis, p50Millis: proof.busyRttP50Millis, samples: proof.busyRttSamples),
+            afterPathChange: Timing(millis: proof.movedMillis, p50Millis: proof.movedP50Millis, samples: proof.movedSamples),
+            probes: proof.probes, probesLate: proof.probesLate, probesOnInputLane: proof.probesLane,
+            probesFailed: proof.probesFailed, heldUploadBytesPerSecond: proof.uploadBusyBytesPerSecond,
+            peakSendBytesPerSecond: proof.peakSendBytesPerSecond, peakReceiveBytesPerSecond: proof.peakReceiveBytesPerSecond,
+            repairTurnOns: proof.repairTurnOns, repairRebuilt: proof.repairRebuilt)
     }
 }
 

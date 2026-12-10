@@ -277,7 +277,7 @@ def per_ref_saves() -> list[str]:
                 if str(inputs.get("path", "")).startswith(".same-tree/"):
                     continue
                 # The iOS verify park marker (cmux-next-ios-verify-auto.yml, #65950/#67026) is an empty file whose key
-                # names the parked pull request head; cmux-next-ios-verify-requeue.yml lists the keys and never restores
+                # names the parked pull request head; cmux-next-ios-verify-auto.yml#requeue lists the keys and never restores
                 # the contents, so a per-pull-request copy holds no bytes in the 10 GB store.
                 if str(inputs.get("path", "")) == "${{ runner.temp }}/ios-verify-parked":
                     continue
@@ -340,8 +340,8 @@ class NoPerRefCacheSaves(unittest.TestCase):
 # A UTC day bucket (`steps.rust-day.outputs.day`, from `date -u +%Y%m%d`) moves the key too, at most once a day:
 # cmux-tui/Cargo.lock changed 24 times in the 24 h to 2026-11-28 02:30Z, and each change saved another 1.75 GB
 # headless-debug entry into the 10 GB GitHub cache, evicting pull requests' web-bundle entries within ~25 min.
-# The two iOS ones get theirs in #55162; cloud-journey-prod runs main's copy on its schedule and needs a main twin PR. Drop the entries once they land.
-LOCK_KEY_PENDING = {"first-user-journey-ios.yml", "ios-reliability-matrix.yml", "cloud-journey-prod.yml"}
+# The two iOS ones get theirs in #55162. Drop the entries once they land.
+LOCK_KEY_PENDING = {"first-user-journey-ios.yml", "ios-reliability-matrix.yml"}
 
 
 def rust_cache_keys_without_lockfile() -> list[str]:

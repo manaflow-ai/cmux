@@ -1,13 +1,26 @@
-//! The menu bar menu has no Message the Chief and no Start Agent… row (Lawrence, 2026-12-03: "get rid
-//! of message the chief from menubar", "get rid of start agent as well"). Both actions stay: the
-//! command palette runs them, Message the Chief from Any App keeps its system-wide key, and Start
-//! Agent… keeps ⌃⌘↩.
+//! The menu bar menu has no Start Agent… row (Lawrence, 2026-12-03: "get rid of start agent as
+//! well"). The action stays: the command palette runs it, and it keeps ⌃⌘↩. Message the Chief left
+//! with the Chief pet (2026-12-07): no catalog action has that id.
 use cmux_action_catalog::status_menus::{MENU_BAR_ACTION_IDS, Strings, menu_bar_items};
 use cmux_action_catalog::{CMD, CTRL, Decision, find};
 use serde_json::{Value, json};
 
 const MESSAGE_CHIEF: &str = "home.messageChiefPet";
 const START_AGENT: &str = "palette.quickAgentChat";
+const REMOVED_CLUTTER: &[&str] = &[
+    "openTeamPicker",
+    "sendFeedback",
+    "help.documentation",
+    "help.troubleshooting",
+    "help.discord",
+    "help.followOnX",
+    "help.github",
+    "updates.whatsNew",
+    "about",
+    "help.revealLogs",
+    "help.copyLogs",
+    "palette.auth.signOut",
+];
 
 fn row_ids(rows: &[Value], out: &mut Vec<String>) {
     for row in rows {
@@ -41,18 +54,20 @@ fn the_menu_bar_menu_has_no_message_the_chief_or_start_agent_row() {
     for state in states {
         let mut ids = Vec::new();
         row_ids(&menu_bar_items(&state, &Strings::new(""), &|_| true), &mut ids);
-        for gone in [MESSAGE_CHIEF, START_AGENT] {
+        for gone in [MESSAGE_CHIEF, START_AGENT].into_iter().chain(REMOVED_CLUTTER.iter().copied())
+        {
             assert!(!ids.iter().any(|id| id == gone), "the menu bar menu shows {gone} for {state}");
         }
     }
-    for gone in [MESSAGE_CHIEF, START_AGENT] {
+    for gone in [MESSAGE_CHIEF, START_AGENT].into_iter().chain(REMOVED_CLUTTER.iter().copied()) {
         assert!(!MENU_BAR_ACTION_IDS.contains(&gone), "MENU_BAR_ACTION_IDS still lists {gone}");
     }
 }
 
 #[test]
-fn both_actions_stay_in_the_palette_and_start_agent_keeps_its_key() {
-    for id in [MESSAGE_CHIEF, START_AGENT] {
+fn start_agent_stays_in_the_palette_with_its_key_and_message_the_chief_is_gone() {
+    assert!(find(MESSAGE_CHIEF).is_none(), "{MESSAGE_CHIEF} left with the Chief pet");
+    for id in [START_AGENT].into_iter().chain(REMOVED_CLUTTER.iter().copied()) {
         let action = find(id).expect(id);
         assert_eq!(action.surface_plan.palette, Decision::Offered, "{id}");
     }

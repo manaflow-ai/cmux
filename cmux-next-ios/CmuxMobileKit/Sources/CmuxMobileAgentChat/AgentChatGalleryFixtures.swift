@@ -269,7 +269,7 @@ enum AgentChatGalleryFixtures {
     Sources I used:
 
     - Apple's [NWPathMonitor](https://developer.apple.com/documentation/network/nwpathmonitor) documentation
-    - The ICE spec, RFC 8445: https://www.rfc-editor.org/rfc/rfc8445
+    - The ICE spec, RFC 8445: https://example.com/rfc/rfc8445
     - Our own notes in [`verify/relay-rtt.md`](cmux-next-ios/verify/relay-rtt.md)
     - The dialer itself: `cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/LinkDialer.swift:42`
 
@@ -456,7 +456,7 @@ enum AgentChatGalleryFixtures {
                   events: turn("t1", "What's the best practice for backoff jitter?", [
                       call(ACPToolCall(id: "w1", title: "Searching the web: tokio backoff jitter best practice", kind: .fetch, status: .completed,
                                        rawInput: .object(["query": .string("tokio backoff jitter best practice")]))),
-                      call(ACPToolCall(id: "w2", title: "https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/", kind: .fetch, status: .completed,
+                      call(ACPToolCall(id: "w2", title: "https://example.com/blogs/architecture/exponential-backoff-and-jitter/", kind: .fetch, status: .completed,
                                        content: [.content(.text("Exponential Backoff And Jitter… \"Full Jitter\" uses sleep = random_between(0, min(cap, base * 2 ** attempt)).")) ])),
                       say("Use full jitter: sleep a random time between 0 and the capped exponential delay.", "t1-m"),
                   ]), open: [.groups, .tools]),
@@ -528,6 +528,15 @@ enum AgentChatGalleryFixtures {
                                        rawInput: .object(["command": .string("bun run dev")]))),
                       say("The dev server is up on port 5173.", "t1-m"),
                   ]), open: [.tools]),
+            // `DisclosureContent`: a row with nothing under it draws no chevron and takes no tap.
+            .init(id: "tool-nothing-to-open", group: g, title: "A call that returned nothing (no chevron, no tap) over one that opens",
+                  events: turn("t1", "Is the old dialer still used?", [
+                      call(ACPToolCall(id: "s0", title: "Search LegacyDialer", kind: .search, status: .completed, content: [],
+                                       rawInput: .object(["pattern": .string("LegacyDialer")]))),
+                      say("Nothing matches `LegacyDialer`.", "t1-m"),
+                      call(read("r1", "cmux-next-ios/rust/cmux-mobile-link/src/dial.rs")),
+                      say("The only dialer is `dial()`.", "t1-m2"),
+                  ]), open: [.worked]),
             .init(id: "tool-group", group: g, title: "Grouped calls (reads, search, run), collapsed",
                   events: turn("t1", "Explore the link code.", [
                       call(read("r1", "cmux-next-ios/rust/cmux-mobile-link/src/lib.rs")), call(read("r2", "cmux-next-ios/rust/cmux-mobile-link/src/dial.rs")),
@@ -867,10 +876,12 @@ enum AgentChatGalleryFixtures {
             .init(id: "composer-attachments", group: g, title: "Composer with an image and a file attached",
                   events: finished, draft: "Why does it crash here?", attachments: [image, file]),
             .init(id: "composer-slash", group: g, title: "Slash commands list", events: finished, draft: "/", focus: true),
-            .init(id: "composer-mention", group: g, title: "@ file mention list", events: finished + turn("t2", "Read the dialer files.", at: 2, [
+            // A session that read files, with the field focused: "@" and what follows stay plain text
+            // (no file list over the composer), `AgentChatAtSignPlainTextUITests`.
+            .init(id: "composer-at-text", group: g, title: "@ typed as plain text in a session that read files", events: finished + turn("t2", "Read the dialer files.", at: 2, [
                 call(read("m1", MockScript.dialerPath)), call(read("m2", MockScript.kindPath)), call(read("m3", "cmux-next-ios/rust/cmux-mobile-link/src/dial.rs")),
                 say("Read them.", "t2-m"),
-            ]), draft: "@", focus: true),
+            ]), focus: true),
             .init(id: "composer-plan-mode", group: g, title: "Model pill in Plan mode, high effort", events: finished + [
                 .update(.currentMode("plan")),
                 .update(.configOptions([ACPConfigOption(id: "effort", name: "Effort", category: "thought_level", currentValue: "high", options: [

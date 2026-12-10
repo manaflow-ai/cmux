@@ -82,6 +82,9 @@ DEFAULT_EVERY_MERGES = 100
 # A batch run's run-name starts with this; a probe's with PROBE (the workflow's run-name).
 BATCH = "batch"
 PROBE = "probe"
+LINUX_BATCH_SUITE = "pr-pipeline-linux"
+# Distinguish Linux probes run before the pool mirror honored the requested checkout SHA.
+LINUX_PROBE_VERSION = "checkout-v2"
 # Runs read back to find the last batch run where a job ran, a page at a time (GitHub's largest page).
 RUNS_PAGE = 100
 # The judge reads back this many batch runs (about a day at one every ~55 min), paging past the probes between them,
@@ -228,15 +231,17 @@ def hand_off(repo: str, number: int, author: str, api=None) -> str:
 # (--api-wait-seconds). Batch run 44878722147's judge died on it (2026-11-21).
 API_WAIT_BUDGET = {"seconds": 0.0}
 # A judge whose reads are rate limited past JUDGE_DEFER["seconds"] gives back its runner instead of sleeping on it: it
-# leaves DEFER_MARK in RUNNER_TEMP and exits DEFER_EXIT; the workflow's DEFER_STEP then fails, and the next tick reruns
-# that judge job alone (rerun_deferred_judges) once the limit has reset. Before this the judge slept up to 3,900 s on a
+# leaves DEFER_MARK in RUNNER_TEMP and exits DEFER_EXIT; the workflow marks that expected deferral while keeping the
+# job green, and the next tick reruns that judge job alone (rerun_deferred_judges) once the limit has reset. Before this the judge slept up to 3,900 s on a
 # cmux-linux runner: probe run 46538462440 (11-30 23:42Z) held one 14 min to sleep 832 s and judged in seconds after.
 # POST_MERGE_JUDGE_DEFER_SECONDS=0 sleeps the whole budget again.
 JUDGE_DEFER = {"seconds": 0.0}
 DEFER_DEFAULT_SECONDS = 180.0
 DEFER_EXIT = 75
 DEFER_MARK = "post-merge-judge-deferred"
-DEFER_STEP = "Rerun this judge after the GitHub rate limit resets"
+DEFER_STEP = "Mark this judge for rerun after the GitHub rate limit resets"
+LEGACY_DEFER_STEP = "Rerun this judge after the GitHub rate limit resets"
+FAIL_STEP = "Fail a non-deferred judge"
 # The tick reruns a deferred judge at most this many attempts of its run, and only in runs at most this old.
 DEFER_MAX_ATTEMPTS = 4
 DEFER_LOOKBACK_HOURS = 6
@@ -294,13 +299,16 @@ def read_tokens() -> list[str]:
     return _distinct(env("GH_READ_TOKEN", ""), env("GH_TOKEN", ""), env("GH_FALLBACK_TOKEN", ""))
 
 
-def write_tokens() -> list[str]:
-    """Tokens a write may use, in order: GH_TOKEN, then GH_FALLBACK_TOKEN. A rate-limited write never ran, so
+def write_tokens(path: str = "") -> list[str]:
+    """A workflow dispatch can specify an Actions-only DISPATCH_TOKEN. Other writes use GH_TOKEN, then GH_FALLBACK_TOKEN.
+    A rate-limited write never ran, so
     trying it on another budget is safe. main's cmux-next-post-merge-dispatch.yml ticks on the cmux bot App's
     token with the job token as the fallback: from 2026-11-27 23:55Z every tick for over 2 h ended "tick
     skipped: ... API rate limit exceeded for installation ID 175618676" (the bot App, which every post-merge
     read had moved onto) with the job token, on its own budget, never tried, and no batch ran."""
     env = os.environ.get
+    if path.endswith("/dispatches") and (dispatch := env("DISPATCH_TOKEN", "")):
+        return [dispatch]
     return _distinct(env("GH_TOKEN", ""), env("GH_FALLBACK_TOKEN", ""))
 
 
@@ -314,7 +322,7 @@ def gh_api(path: str, *, method: str = "GET", fields: dict | None = None, run=su
         argv += ["--input", "-"]
         data = json.dumps(fields)
     if tokens is None:
-        tokens = read_tokens() if method == "GET" else write_tokens()
+        tokens = read_tokens() if method == "GET" else write_tokens(path)
     if reset_at is None:
         def reset_at() -> float | None:
             return _core_reset(tokens)
@@ -889,6 +897,62 @@ def every_merges(value: str | None) -> int:
     return max(count, 0)
 
 
+# Land, then batch (cmuxterm-hq RFD 0217 part 7, RFD 0200 tier 3): a pull request lands on its fast, selected tier,
+# and the landed tip runs the batch table at most LAND_BATCH_MERGES landings or LAND_BATCH_MINUTES after the newest
+# batch run STARTED, not after it finished: batch runs overlap, up to LAND_BATCH_INFLIGHT at once, so a batch's own
+# length no longer sets the cadence. A red is then bisected over at most 8 commits, three probes. vars.NEXT_POST_MERGE_LAND_BATCH: "shadow" (the default) prints what
+# this rule would do beside the 100-merge/240-min rule that still decides, as a `land-batch` notice
+# (land_batch_row) the measurement reads back; "on" lets it decide; "off" prints nothing.
+LAND_BATCH_ENV = "NEXT_POST_MERGE_LAND_BATCH"
+LAND_BATCH_MERGES = 8
+LAND_BATCH_MINUTES = 10
+LAND_BATCH_INFLIGHT = 3
+LAND_BATCH_MODES = ("off", "shadow", "on")
+
+
+def land_batch_mode(value: str | None = None) -> str:
+    """NEXT_POST_MERGE_LAND_BATCH: off, shadow or on; unset or unreadable is shadow."""
+    raw = (os.environ.get(LAND_BATCH_ENV, "") if value is None else value).strip().lower()
+    return raw if raw in LAND_BATCH_MODES else "shadow"
+
+
+def land_batch_decision(tip: str, runs: list[dict], now: datetime, judged=lambda run_id: True, ahead=lambda base: None,
+                        self_run_id: int = 0, merges: int = LAND_BATCH_MERGES, minutes: int = LAND_BATCH_MINUTES,
+                        inflight: int = LAND_BATCH_INFLIGHT) -> tuple[str, str]:
+    """(action, reason) under the land-then-batch rule: dispatch once the tip is `merges` commits past the newest batch
+    run's commit, or `minutes` after that run started with the tip moved, whether or not that run has finished, while
+    fewer than `inflight` batch runs are live. A tested tip, and a tip batch with no verdict, read as in tick_decision."""
+    batches = [r for r in runs if is_batch(r)]
+    if not batches:
+        return "dispatch", "no batch run yet"
+    live = [r for r in batches if r.get("status") != "completed" and r.get("id") != self_run_id]
+    newest = batches[0]
+    if newest.get("head_sha") == tip:
+        on_tip = [r for r in batches if r.get("head_sha") == tip]
+        if (newest.get("status") == "completed" and newest.get("id") != self_run_id and len(on_tip) < MAX_TIP_BATCHES
+                and not judged(newest["id"])):
+            return "dispatch", f"batch run {newest.get('id')} on tip {tip[:11]} gave no verdict"
+        return "skip", f"tip {tip[:11]} is tested or being tested (run {newest.get('id')})"
+    if len(live) >= inflight:
+        return "skip", f"{len(live)} batch runs live (at most {inflight})"
+    count = ahead(newest.get("head_sha"))
+    if count is not None and count >= merges:
+        return "dispatch", f"tip {tip[:11]} is {count} landings past batch run {newest.get('id')} (every {merges})"
+    age = (now - parse_time(newest["created_at"])).total_seconds() / 60
+    if age >= minutes:
+        return "dispatch", f"batch run {newest.get('id')} started {age:.0f} min ago (every {minutes} min); tip {tip[:11]} moved"
+    piled = f"{count} of {merges} landings" if count is not None else "landings unknown"
+    return "skip", f"batch run {newest.get('id')} started {age:.0f} min ago, {piled}"
+
+
+def land_batch_row(mode: str, tip: str, action: str, reason: str, decided: str, now: datetime) -> str:
+    """One `land-batch` notice: what the land-then-batch rule says at this tick and what decided. Its JSON is what
+    the before/after measurement reads from the tick runs' annotations, so its keys stay stable."""
+    row = {"v": 1, "mode": mode, "at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "tip": tip, "would": action,
+           "reason": reason, "decided": decided}
+    return f"::notice title=land-batch {mode}::{json.dumps(row, sort_keys=True)}"
+
+
 def ahead_by(repo: str, base: str, tip: str, api=None) -> int | None:
     """Commits tip has that base has not (one compare call, one commit listed); None when GitHub cannot say."""
     api = api or gh_api  # looked up per call, so a test's patch of gh_api reaches it
@@ -941,10 +1005,15 @@ def hourly_kick(args: argparse.Namespace, tip: str, now: datetime, api=None) -> 
 
 
 def deferred_judge(jobs: list[dict]) -> dict | None:
-    """The run's judge job when it ended deferred (its DEFER_STEP failed), else None."""
+    """The run's judge job when it ended deferred, including old red deferrals."""
     for j in jobs:
-        if j.get("name") == "judge" and j.get("conclusion") == "failure" and any(
-                st.get("name") == DEFER_STEP and st.get("conclusion") == "failure" for st in j.get("steps") or []):
+        if j.get("name") != "judge":
+            continue
+        steps = j.get("steps") or []
+        marked = any(st.get("name") == DEFER_STEP and st.get("conclusion") == "success" for st in steps)
+        legacy = j.get("conclusion") == "failure" and any(
+            st.get("name") in (LEGACY_DEFER_STEP, DEFER_STEP) and st.get("conclusion") == "failure" for st in steps)
+        if (j.get("conclusion") == "success" and marked) or legacy:
             return j
     return None
 
@@ -996,6 +1065,7 @@ def tick(args: argparse.Namespace) -> int:
     # tick (#49173) would run the same checks a second time.
     tip = gh_api(f"repos/{args.repo}/commits/{args.branch}")["sha"]
     hourly_kick(args, tip, datetime.now(timezone.utc))
+    revert_land_pass(args, datetime.now(timezone.utc))
     runs = list_runs(args.repo, args.branch)
     def judged(run_id: int) -> bool:
         return any(j.get("name") == "judge" and j.get("conclusion") == "success" for j in run_jobs(args.repo, run_id))
@@ -1032,10 +1102,23 @@ def tick(args: argparse.Namespace) -> int:
                     raise
     runs = superseded(runs, stalled)
     runs = rerun_deferred_judges(args, runs, now, jobs_of, self_run_id)
+    counts: dict[str, int | None] = {}
+
+    def ahead(base: str) -> int | None:  # one compare call per base, shared by both rules
+        if base not in counts:
+            counts[base] = ahead_by(args.repo, base, tip)
+        return counts[base]
+
     action, reason = tick_decision(
         tip, runs, now, window_minutes(args.window_minutes), judged,
-        every_merges(getattr(args, "every_merges", None)), lambda base: ahead_by(args.repo, base, tip), self_run_id,
+        every_merges(getattr(args, "every_merges", None)), ahead, self_run_id,
     )
+    mode = land_batch_mode(getattr(args, "land_batch", None))
+    if mode != "off":
+        would, why = land_batch_decision(tip, runs, now, judged, ahead, self_run_id)
+        if mode == "on":
+            action, reason = would, f"land-batch: {why}"
+        print(land_batch_row(mode, tip, would, why, action, now))
     print(f"{action}: {reason}")
     if action == "dispatch" and not args.dry_run:
         gh_api(
@@ -1166,19 +1249,23 @@ REUSE_LOOKUP_WAIT = 60.0
 def reusable_run(args: argparse.Namespace, suites: dict[str, Suite]) -> tuple[str, str]:
     """The earlier run of this same probe (same title: suite, job, commit) whose verdict this run reads instead of
     running the suite again, and why; ("", "") when it runs the suite. The dispatch's own reuse input wins (a judge
-    that already had the verdict but could not read its origin run sends it). A confirm run never reuses: its whole
-    point is another render. A hot swap out probe never does either: its tree is not the commit's. Gallery-health
-    commit 72157adeb82 rendered twice (runs 45955682014 and 45961171063, 11-27, 7 runner-hours each) for one verdict."""
+    that already had the verdict but could not read its origin run sends it), after validating the verdict for Linux.
+    Confirm runs need another verdict, and hot swap out probes test a modified tree, so neither reuses.
+    Gallery-health commit 72157adeb82 rendered twice (runs 45955682014 and 45961171063, 11-27, 7 runner-hours each)
+    for one verdict."""
     if getattr(args, "confirm", "") or getattr(args, "pieces", ""):
         return "", ""
-    if str(getattr(args, "reuse", "") or "").isdigit():
-        return str(args.reuse), "the dispatch named it"
+    reuse = str(getattr(args, "reuse", "") or "")
+    if reuse.isdigit() and args.suite != LINUX_BATCH_SUITE:
+        return reuse, "the dispatch named it"
     probe = Probe(args.suite, getattr(args, "job", "") or "", args.only or "", args.probe_sha, args.good or "", "", "",
                   states=getattr(args, "states", "") or "")
     budget = API_WAIT_BUDGET["seconds"]
     API_WAIT_BUDGET["seconds"] = min(budget, REUSE_LOOKUP_WAIT)
     try:
         runs = list_runs(args.repo, args.branch)
+        if reuse.isdigit():
+            runs = sorted(runs, key=lambda run: str(run["id"]) != reuse)
 
         def jobs_of(rid: int) -> tuple[dict[str, tuple[str, str]], bool]:
             return suite_verdicts(run_jobs(args.repo, rid), suites), True
@@ -1285,6 +1372,8 @@ class Probe:
         extra |= {"step": self.step} if self.step else {}
         extra |= {"reuse": self.reuse} if self.reuse else {}
         extra |= {"states": self.states, "states_key": self.states_key} if self.states else {}
+        if self.suite == LINUX_BATCH_SUITE:
+            extra["checkout_version"] = LINUX_PROBE_VERSION
         return extra | {
             "mode": PROBE,
             "suite": self.suite,
@@ -1416,7 +1505,7 @@ def gallop_target(suite: str, name: str, only: str, first_red: str, probes: list
             if lo == last_red:
                 return back(first_red, hi) or at, hi, "tooling"
             n, at = lo, back(first_red, lo)
-        prefix = f"{PROBE} {suite} {only or 'all'} at {at}"
+        prefix = probe_prefix(suite, only) + at
         verdict = ""
         for p in probes:
             title = p.get("display_title") or ""
@@ -1521,7 +1610,8 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
             if kind == "probe":
                 galloping[leg_key] = name  # only while its gallop probes: a leg that found its green holds no other
                 key = (suite, only, at, first["head_sha"])
-                if key not in seen and not any(p.get("status") != "completed" and (p.get("display_title") or "").startswith(f"{PROBE} {suite} {only or 'all'} at ")
+                prefix = probe_prefix(suite, only)
+                if key not in seen and not any(p.get("status") != "completed" and (p.get("display_title") or "").startswith(prefix)
                                                for p in probes):
                     seen.add(key)
                     gallops.append((name, suite, at, first["head_sha"], n))
@@ -1531,11 +1621,11 @@ def stuck_reds(sha: str, verdicts: dict[str, tuple[str, str]], runs: list[dict],
         key = (suite, only, good, first["head_sha"])
         if key in seen:
             continue
-        prefix = f"{PROBE} {suite} {only or 'all'} at "
+        prefix = probe_prefix(suite, only)
         mine = [p for p in probes if (p.get("display_title") or "").startswith(prefix)
                 and (p.get("created_at") or "") > (first.get("created_at") or "")]
         # A lone probe that fell back to the whole suite (cmd_judge) goes on as `all`: a running one is this job's chain too.
-        running = mine + ([p for p in probes if (p.get("display_title") or "").startswith(f"{PROBE} {suite} all at ")
+        running = mine + ([p for p in probes if (p.get("display_title") or "").startswith(probe_prefix(suite, ""))
                            and (p.get("created_at") or "") > (first.get("created_at") or "")] if only.startswith(LONE_PREFIX) else [])
         if any(p.get("status") != "completed" for p in running):
             skip[name] = "a probe of it is still running"
@@ -1888,9 +1978,14 @@ SERVER_ERROR = re.compile(r"HTTP 5\d\d|Server Error", re.I)
 DISPATCH_WAITS = (15, 45)
 
 
+def probe_prefix(suite: str, only: str) -> str:
+    version = f"{LINUX_PROBE_VERSION} " if suite == LINUX_BATCH_SUITE else ""
+    return f"{PROBE} {version}{suite} {only or 'all'} at "
+
+
 def probe_title(probe: Probe) -> str:
     """The probe run's title (the workflow's run-name for a probe dispatch)."""
-    return (f"{PROBE} {probe.suite} {probe.only or 'all'} at {probe.sha}" + (f" confirm {probe.confirm}" if probe.confirm else "")
+    return (probe_prefix(probe.suite, probe.only) + probe.sha + (f" confirm {probe.confirm}" if probe.confirm else "")
             + (f" states {probe.states_key}" if probe.states else ""))
 
 
@@ -2011,7 +2106,7 @@ def dispatch_probe(repo: str, branch: str, probe: Probe, api=None, sleep=time.sl
     """Dispatch one probe; False when it is not dispatched because the tip's tooling cannot run at its commit
     (probe_tooling_gap). A 5xx may still have started the run, so before each retry this looks for a probe
     run of the same title (the workflow's run-name) on the branch, and stops if one is there."""
-    # DISPATCH_TOKEN: the revert job's GITHUB_TOKEN (actions: write), whose GH_TOKEN may be the App's, which has none.
+    # The workflow gives probe dispatches an Actions token apart from its read and revert PR tokens.
     api = api or gh_api  # looked up per call, so a test's patch of gh_api reaches it
     token = os.environ.get("DISPATCH_TOKEN") or os.environ.get("GH_TOKEN", "")
     title = probe_title(probe)
@@ -2149,10 +2244,11 @@ def job_probes_per_day() -> int:
 
 def job_probes_today(runs: list[dict], suite: str, only: str, now: datetime) -> int:
     """Probe runs of suite job only (all its confirm and states runs too) created in the 24 h before now."""
-    prefix = f"{PROBE} {suite} {only or 'all'} at "
+    # The old probes still consumed today's budget even though their verdicts are no longer read.
+    prefixes = (probe_prefix(suite, only), f"{PROBE} {suite} {only or 'all'} at ")
     count = 0
     for r in runs:
-        if not (r.get("display_title") or "").startswith(prefix):
+        if not (r.get("display_title") or "").startswith(prefixes):
             continue
         try:
             if (now - parse_time(r.get("created_at") or "")).total_seconds() < 86400:
@@ -2556,6 +2652,106 @@ def takes_back_line(pr: str, job: str, branch: str, piece: str = "") -> list[str
     return [f"Takes back #{pr}: the post-merge batch bisected `{job}` red on {branch} to it and confirmed it; this undoes {what} so the base is green again."]
 
 
+LOG_STAMP = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ")
+EXCERPT_LINES = 20
+
+
+def failing_excerpt(log: str | None, lines: int = EXCERPT_LINES) -> str:
+    """The lines of a job log that say why it failed: up to `lines` lines ending at its first `##[error]` line (the
+    error the step printed, before the runner's "exit code" line), else its last `lines` lines. Timestamps are cut
+    and each line is kept to 200 characters. "" for an empty or unreadable log."""
+    rows = [LOG_STAMP.sub("", r)[:200] for r in (log or "").splitlines() if r.strip()]
+    if not rows:
+        return ""
+    first = next((i for i, r in enumerate(rows) if "##[error]" in r), None)
+    end = first + 1 if first is not None else len(rows)
+    return "\n".join(rows[max(0, end - lines):end])
+
+
+def quote_failing_check(repo: str, origin: str, job: str, api=None, log_of=None) -> list[str]:
+    """RFD 0281 (cmuxterm-hq): the revert quotes the failing check, so its reader sees the red without opening the run.
+    The origin batch run's job of that name, its log's failing_excerpt, as one fenced block; [] when any read fails."""
+    log_of = log_of or job_log
+    try:
+        jobs = run_jobs(repo, int(origin), api=api)
+    except (RuntimeError, ValueError, TypeError):
+        return []
+    found = next((j for j in jobs if j.get("name") == job and j.get("conclusion") == "failure"), None)
+    excerpt = failing_excerpt(log_of(repo, found["id"])) if found and found.get("id") else ""
+    if not excerpt:
+        return []
+    fence = "~~~~" if "```" in excerpt else "```"
+    return [f"The failing check, `{job}` on the batch run:\n\n{fence}\n{excerpt}\n{fence}"]
+
+
+# RFD 0281 (cmuxterm-hq) "Land, then batch": a confirmed culprit is reverted within minutes, with no person. Batch
+# reverts sat open for days: ready-to-land was stripped from idle reverts, a teammate's hold never ended, and nobody
+# told the culprit's lane (the audit is in the RFD). vars.POST_MERGE_REVERT_LAND: "shadow" (the default)
+# has each tick print, per open batch revert, what the revert path would do (revert_followups) as a `revert-land`
+# notice the precision measurement reads back; "on" does it (labels); "off" prints nothing. A teammate's hold ends at
+# RFD 0013's 30-minute bound (decided: the base-red watch reverts by itself after 30 minutes).
+REVERT_LAND_ENV = "POST_MERGE_REVERT_LAND"
+REVERT_TITLE_MARK = "(post-merge batch:"
+TEAMMATE_HOLD_MINUTES = 30
+REVERTED_RE = re.compile(r"^Reverts #(\d+)", re.M)
+
+
+def revert_land_mode(value: str | None = None) -> str:
+    raw = (os.environ.get(REVERT_LAND_ENV, "") if value is None else value).strip().lower()
+    return raw if raw in LAND_BATCH_MODES else "shadow"
+
+
+def revert_followups(prs: list[dict], now: datetime) -> list[dict]:
+    """Per open batch revert (a pulls list item whose title carries REVERT_TITLE_MARK, opened by a bot), what the revert
+    path does next: `label` (ready-to-land and nightly-blocker) when it lacks ready-to-land and either holds for no
+    teammate or a teammate's hold is TEAMMATE_HOLD_MINUTES old; `ping` the culprit's lane (the culprit PR number from
+    the body's `Reverts #N` line) once, on its first tick. Rows only; the caller labels when the mode is on."""
+    rows = []
+    for pr in prs:
+        login = ((pr.get("user") or {}).get("login") or "")
+        if REVERT_TITLE_MARK not in (pr.get("title") or "") or not login.endswith("[bot]"):
+            continue
+        labels = {(lab or {}).get("name") for lab in pr.get("labels") or []}
+        body = pr.get("body") or ""
+        age = (now - parse_time(pr["created_at"])).total_seconds() / 60 if pr.get("created_at") else 0.0
+        held = body.startswith("HOLD:")
+        acts = []
+        if LAND_LABEL not in labels and (not held or age >= TEAMMATE_HOLD_MINUTES):
+            acts.append("label")
+        culprit = REVERTED_RE.search(body)
+        if culprit and age < 15:
+            acts.append("ping")
+        if acts:
+            rows.append({"pr": pr.get("number"), "culprit": int(culprit.group(1)) if culprit else None,
+                         "age_min": round(age), "held": held, "acts": acts})
+    return rows
+
+
+def revert_land_row(mode: str, row: dict, now: datetime) -> str:
+    return (f"::notice title=revert-land {mode}::"
+            + json.dumps({"v": 1, "mode": mode, "at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), **row}, sort_keys=True))
+
+
+def revert_land_pass(args: argparse.Namespace, now: datetime, api=None) -> list[dict]:
+    """One read of the open batch reverts; prints a revert-land row per followup and, when the mode is on, labels.
+    Any API error is a warning: it never stops the tick."""
+    api = api or gh_api
+    mode = revert_land_mode(getattr(args, "revert_land", None))
+    if mode == "off":
+        return []
+    try:
+        prs = api(f"repos/{args.repo}/pulls?state=open&base={args.branch}&per_page=100") or []
+        rows = revert_followups(prs if isinstance(prs, list) else [], now)
+    except Exception as err:  # noqa: BLE001 - a side pass: nothing here may stop the batch tick
+        print(f"::warning::revert-land pass skipped: {str(err)[-200:]}")
+        return []
+    for row in rows:
+        print(revert_land_row(mode, row, now))
+        if mode == "on" and "label" in row["acts"] and not args.dry_run:
+            print(hand_off(args.repo, row["pr"], ""))
+    return rows
+
+
 def revert_title(subject: str, job: str, branch: str) -> str:
     return f'Revert "{subject}" (post-merge batch: {job} red on {branch})'
 
@@ -2794,6 +2990,7 @@ def cmd_revert(args: argparse.Namespace) -> int:
         + [
             f"Reverts {who} (`{culprit}`): the post-merge batch run {origin} found `{args.job}` red on {args.branch}; "
             f"it was green at `{args.good}`, and the bisect over the commits between (only that job) names {who} as the first red one ({this}).",
+            *quote_failing_check(args.repo, args.origin, args.job),
             *takes_back_line(pr, args.job, args.branch),
             f"{land} If the red is not this change's (a flake that repeated, an outside service), close this and say so.",
             "Opened by cmux-next-post-merge.yml (scripts/ci/post_merge_batch.py revert); it never merges a revert itself.",
@@ -2853,6 +3050,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--every-merges", default=os.environ.get("NEXT_POST_MERGE_EVERY_MERGES"),
                    help=f"dispatch once the tip is this many commits past the last batch (default {DEFAULT_EVERY_MERGES}; 0: the window alone)")
     p.add_argument("--self-run-id", type=int, default=0, help="the batch run whose judge job ticks (its own run)")
+    p.add_argument("--land-batch", default=os.environ.get(LAND_BATCH_ENV),
+                   help="land-then-batch cadence: off, shadow (default: print what it would do) or on (it decides)")
+    p.add_argument("--revert-land", default=os.environ.get(REVERT_LAND_ENV),
+                   help="open batch reverts: off, shadow (default: print what the revert path would do) or on (label them)")
     p.add_argument("--stall-minutes", default=os.environ.get("NEXT_POST_MERGE_STALL_MINUTES"),
                    help=f"cancel and replace a live batch this old whose judge has not started (default {DEFAULT_STALL_MINUTES}; 0: off)")
     p.set_defaults(func=cmd_tick)
@@ -2907,9 +3108,13 @@ def defer_seconds(value: str | None) -> float:
 
 
 def defer_judge(err: RateLimitDeferred) -> int:
-    """Leave the deferral mark for the workflow's DEFER_STEP and give the runner back."""
+    """Leave the deferral mark for the workflow and give the runner back."""
     until = time.strftime("%H:%MZ", time.gmtime(err.reset)) if err.reset else "the reset"
     Path(os.environ.get("RUNNER_TEMP") or ".", DEFER_MARK).write_text(f"{err.reset or ''}\n")
+    github_env = os.environ.get("GITHUB_ENV")
+    if github_env:
+        with open(github_env, "a", encoding="utf-8") as env:
+            env.write("POST_MERGE_JUDGE_DEFERRED=1\n")
     print(f"::warning title=Judge deferred::{err}; not holding the runner until {until}: the next tick reruns this judge")
     return DEFER_EXIT
 

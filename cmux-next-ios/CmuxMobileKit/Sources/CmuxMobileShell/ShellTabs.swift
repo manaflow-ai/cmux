@@ -23,7 +23,7 @@ import SwiftUI
 import OSLog
 import UIKit
 
-/// Home, Workspaces, Feed, Settings; the Feed only while ``FeedGate`` allows it
+/// Chief, Workspaces, Feed, Settings; the Feed only while ``FeedGate`` allows it
 /// (``ShellModel/feedEnabled``, a DEV build's `features.feed` switch). The selected tab is
 /// `label` (neutral accent), never blue. The bar stays fully visible while
 /// content scrolls: it never minimizes to the selected tab's pill. Whether it
@@ -40,13 +40,16 @@ struct ShellTabs: View {
     var body: some View {
         @Bindable var shell = shell
         TabView(selection: $shell.tab) {
-            Tab("Home", systemImage: "house", value: RootTab.home) {
-                HomeScreen(shell: shell)
-                    .modifier(TabBarVisibility(shell: shell, tab: .home))
+            // The main Chief's conversation (``ChiefScreen``). Its glyph is the Mac's Chief mark
+            // (the Chief panel's `bubble.left.fill`; a tab bar draws the fill variant itself), not
+            // Home's house: the tab is a conversation now, no longer a Home list.
+            Tab("Chief", systemImage: ChiefScreen.tabSymbol, value: RootTab.chief) {
+                ChiefScreen(shell: shell)
+                    .modifier(TabBarVisibility(shell: shell, tab: .chief))
                     .modifier(TabBarProbeHost())
             }
             Tab("Workspaces", systemImage: "square.stack.3d.up", value: RootTab.workspaces) {
-                // New Task floats over the list: WorkspacesScreen places it for its layout.
+                // New Workspace floats over the list (`WorkspaceComposeButton`).
                 WorkspacesScreen(shell: shell)
                     .modifier(TabBarVisibility(shell: shell, tab: .workspaces))
                     .modifier(TabBarProbeHost())
@@ -55,8 +58,6 @@ struct ShellTabs: View {
             if shell.feedEnabled {
                 Tab("Feed", systemImage: "bubble.left.and.text.bubble.right", value: RootTab.feed) {
                     FeedTabContent(shell: shell)
-                        .newTaskButton(creator: shell.creator, store: shell.store, atRoot: shell.feedPath.isEmpty,
-                                       started: { shell.startedTask($0) })
                         .modifier(TabBarVisibility(shell: shell, tab: .feed))
                         .modifier(TabBarProbeHost())
                 }
