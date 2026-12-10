@@ -172,15 +172,16 @@ public final class RemoteSpaceCoordinator {
     }
 
     /// A refused new workspace (its computer not live) as tracked work. For `space`'s own host on its way
-    /// (``hostOnItsWay(_:)``) and `waits`, it waits for the host (``Host/arrivalDeadline``, observation driven) and runs
-    /// `again` in its place; else, or when the host does not come, it fails in the state's words: `onItsWay(name)` while
-    /// the host connects, `offline` otherwise. `space` nil: the run named another machine, which it never waits for.
+    /// (``hostOnItsWay(_:)``) and `waits`, it waits for the host (``Host/arrivalDeadline``, observation driven), runs
+    /// `again` in its place and answers the first failure of the work `again` started; else, or when the host does
+    /// not come, it fails in the state's words: `onItsWay(name)` while the host connects, `offline` otherwise. `space`
+    /// nil: the run named another machine, which it never waits for.
     public func refusal(_ space: ProfileID?, waits: Bool, onItsWay: @escaping @MainActor (String) -> String, offline: String,
-                        again: @escaping @MainActor () -> Void) -> ActionWork {
+                        again: @escaping @MainActor () -> [ActionWork]) -> ActionWork {
         let deadline = space.flatMap { waits ? arrivalDeadline(of: $0) : nil }
         if let space, deadline != nil { retriesOwnReady[space, default: 0] += 1 }
         return Task { [weak self] in
-            if let space, let deadline, await self?.arrives(space, within: deadline) == true { again(); return nil }
+            if let space, let deadline, await self?.arrives(space, within: deadline) == true { for work in again() { if let failure = await work.value { return failure } }; return nil }
             if let space, deadline != nil { self?.releaseReady(space) } // the host did not come: its later ready makes the first one again
             return ActionWorkFailure(space.flatMap { self?.hostOnItsWay($0) }.map(onItsWay) ?? offline)
         }

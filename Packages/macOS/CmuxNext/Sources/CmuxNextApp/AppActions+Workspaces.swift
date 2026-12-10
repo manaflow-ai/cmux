@@ -174,7 +174,7 @@ extension AppActions {
         if decision.refusal != nil { // the app's own words for Rust's refusal
             if let spaceRefusal { return services.registry.refuse(spaceRefusal) } // a Cloud Space's reason, shown to a person too (S26: with its fix, Sign In when signed out)
             if services.remoteSpaces.startCloudWorkspace(spawn, space: space, window: pick) { return }
-            services.registry.trackOrRefuse(services.remoteSpaces.coordinator.refusal(remoteSpace && invocation["machine"] == nil ? space : nil, waits: !waited, onItsWay: RemoteStrings.notConnected, offline: WorkspaceVerbStrings.machineNotConnected) { newWorkspace(services, invocation, waited: true) }) // the Space's host on its way: run again once it is up, in this run's scope
+            services.registry.trackOrRefuse(services.remoteSpaces.coordinator.refusal(remoteSpace && invocation["machine"] == nil ? space : nil, waits: !waited, onItsWay: RemoteStrings.notConnected, offline: WorkspaceVerbStrings.machineNotConnected) { services.registry.capturingWork { newWorkspace(services, invocation, waited: true) } }) // the Space's host on its way: run again once it is up, in this run's scope
             return
         }
         // A person's Cmd-N onto the New Tab page in the window they type in: every key from this
@@ -192,7 +192,7 @@ extension AppActions {
         let quiet = decision.quiet ? ActionRunScope(origin: ActionRunScope.current?.origin ?? invocation.origin, allowsViewChange: false) : nil
         // In this turn: the row, and for Cmd-N's page the workspace itself, show before any daemon reply.
         let start = { BenchSpans.measure("cmdN.start") { windows.startWorkspace(spawn, on: daemon, into: target) } }
-        let create = services.remoteSpaces.coordinator.firstWorkspaces.create(of: first, window: target, on: daemon, quiet.map { ActionRunScope.carrying($0, start) } ?? start())
+        let create = services.remoteSpaces.coordinator.firstWorkspaces.create(of: first, window: pick, on: daemon, quiet.map { ActionRunScope.carrying($0, start) } ?? start())
         let run = { services.registry.trackOrReport(Task {
             var pageMade = false
             var made: String?
