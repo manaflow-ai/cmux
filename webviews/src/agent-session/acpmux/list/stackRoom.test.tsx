@@ -153,7 +153,7 @@ const { JUMP_LATEST } = await import("../transcriptSelectors");
 const { releaseReaderScroll } = await import("../summary/heldWhileScrolling");
 const { FIELD_GROWTH_EVENT, markGrowthPending } = await import("../composer/fieldGrowthEvent");
 const { foldMotion, foldMs } = await import("../conversation/fold");
-const { HELD_RISE_QUIET_MS } = await import("./listDockMotion");
+const { HELD_RISE_QUIET_MS, watchDockMotion } = await import("./listDockMotion");
 
 afterAll(async () => {
   dom.window.location.hash = "";
@@ -177,9 +177,6 @@ const liveLine = () => row("live", "thinking", { text: "Thinking", below: true }
 /// The view is still past the wait after which held blank room goes.
 // fixed-wait: the quiet window itself (HELD_ROOM_QUIET_MS) is the input under test.
 const quiet = () => act(async () => new Promise((resolve) => setTimeout(resolve, HELD_ROOM_QUIET_MS + 150)));
-/// The growth event takes the room in its task after the observer frame, so tests that inspect the
-/// placed room cross that task.
-const growthRoomTaken = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
 const REST = restRoom();
 /// How far `gap` is from `want`. A list writes its offset in whole px, so a gap named from the rest gap
 /// is under a px off it (the rows' heights do not sum to a whole px).
@@ -369,6 +366,100 @@ function fieldGrows(field: HTMLElement, to: number) {
 /// The field's motion ended.
 const fieldRests = (field: HTMLElement) =>
   void ((field as unknown as { getAnimations: () => Animation[] }).getAnimations = () => []);
+
+describe("growth that needs the room rendered", () => {
+  function watch(follows = true) {
+    const stack = makeStack({ card: 88 });
+    const view = doc.createElement("div");
+    view.className = "acpmux-scroll";
+    const spacer = doc.createElement("div");
+    spacer.className = "acpmux-spacer";
+    spacer.style.height = follows ? "600px" : "2000px";
+    const thread = doc.createElement("div");
+    thread.className = "acpmux-thread";
+    spacer.append(thread);
+    view.append(spacer);
+    doc.body.append(view);
+    if (!follows) view.scrollTop = 400;
+    const measured: number[] = [];
+    const motion = watchDockMotion(stack.dock, view, (left) => measured.push(left), {
+      follows: () => follows,
+      moveBy: () => 0,
+    });
+    return {
+      stack,
+      motion,
+      measured,
+      stop() {
+        motion.stop();
+        view.remove();
+        stack.dock.remove();
+      },
+    };
+  }
+  // Cross the task boundary the observer yields to, without waiting for an arbitrary duration.
+  const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  for (const follows of [true, false]) {
+    test(`${follows ? "a short followed chat" : "a scrolled-up chat"} renders after the growth observer yields`, async () => {
+      const chat = watch(follows);
+      try {
+        fieldGrows(chat.stack.field, 62);
+        await Promise.resolve();
+        chat.motion.resized();
+        expect(chat.measured).toEqual([]);
+        await nextTask();
+        expect(chat.measured).toEqual([22]);
+      } finally {
+        chat.stop();
+      }
+    });
+  }
+
+  test("retargets in the observer and before the task take only the latest height", async () => {
+    const chat = watch();
+    try {
+      fieldGrows(chat.stack.field, 62);
+      fieldGrows(chat.stack.field, 84);
+      await Promise.resolve();
+      fieldGrows(chat.stack.field, 106);
+      expect(chat.measured).toEqual([]);
+      await nextTask();
+      expect(chat.measured).toEqual([66]);
+    } finally {
+      chat.stop();
+    }
+  });
+
+  test("settling takes pending room once before another list measure", async () => {
+    const chat = watch();
+    try {
+      fieldGrows(chat.stack.field, 62);
+      await Promise.resolve();
+      chat.motion.settle();
+      expect(chat.measured).toEqual([22]);
+      await nextTask();
+      expect(chat.measured).toEqual([22]);
+    } finally {
+      chat.stop();
+    }
+  });
+
+  for (const beforeMicrotask of [true, false]) {
+    test(`leaving the chat cancels growth ${beforeMicrotask ? "before its microtask" : "before its task"}`, async () => {
+      const chat = watch();
+      try {
+        fieldGrows(chat.stack.field, 62);
+        if (!beforeMicrotask) await Promise.resolve();
+        chat.motion.stop();
+        await nextTask();
+        expect(chat.measured).toEqual([]);
+      } finally {
+        chat.stop();
+      }
+    });
+  }
+});
 
 for (const list of ["shipped", "anchored"] as const) {
   async function mount(name: string, parts: Parts, first: Props) {
@@ -1005,28 +1096,20 @@ for (const list of ["shipped", "anchored"] as const) {
         const before = chat.tops();
         // The edit: the field's motion starts from the height it showed (40 px), and says where it lands.
         await act(async () => fieldGrows(chat.stack.field, 62));
-        await growthRoomTaken();
-        const placed = chat.tops();
-        // The rows are placed over the stack as it is once the field lands, and start where they were drawn.
-        expect(new Set(moved(before, placed).map((line) => line.split(" ")[1]))).toEqual(new Set(["-22px"]));
+        // Either list, a view that follows and overflows: the key's frame renders nothing (chat-render-pipeline.md
+        // stage 7). The rows ride the field's curve up by its growth on `translate`, held there.
+        expect(moved(before, chat.tops())).toEqual([]);
         expect(plays.list).toEqual([
-          { from: "0 22px", to: "0 0px", duration: 60, easing: "ease-out", composite: "add", startTime: 1234 },
+          { from: "0 0px", to: "0 -22px", duration: 60, easing: "ease-out", composite: "add", startTime: 1234 },
         ]);
-        // A frame of the motion: the field draws taller, and nothing is placed again.
+        // A frame of the motion: the field draws taller, and nothing is placed.
         await chat.stack.set({ card: 100 });
-        expect(moved(placed, chat.tops())).toEqual([]);
-        // It lands: the last row rests the rest gap over the taller composer.
+        expect(moved(before, chat.tops())).toEqual([]);
+        // It lands: the room takes the end height once, where the rise drew the rows.
         fieldRests(chat.stack.field);
         await chat.stack.set({ card: 110 });
-        expect(moved(placed, chat.tops())).toEqual([]);
+        expect(new Set(moved(before, chat.tops()).map((line) => line.split(" ")[1]))).toEqual(new Set(["-22px"]));
         expect(chat.gap()).toBeCloseTo(rest, 0);
-        // A line deleted: the same, down.
-        await act(async () => fieldGrows(chat.stack.field, 40));
-        await growthRoomTaken();
-        expect(new Set(moved(placed, chat.tops()).map((line) => line.split(" ")[1]))).toEqual(new Set(["22px"]));
-        expect(plays.list.slice(1)).toEqual([
-          { from: "0 -22px", to: "0 0px", duration: 60, easing: "ease-out", composite: "add", startTime: 1234 },
-        ]);
       } finally {
         plays.stop();
         await chat.unmount();
@@ -1052,11 +1135,11 @@ for (const list of ["shipped", "anchored"] as const) {
           chat.stack.draw(88);
           fieldGrows(field, 62);
         });
-        await growthRoomTaken();
         // Taken at the text's height, the rows led the field by the line for a frame.
         expect(early).toEqual([]);
-        expect(new Set(moved(before, chat.tops()).map((line) => line.split(" ")[1]))).toEqual(new Set(["-22px"]));
-        expect(plays.list.map((play) => [play.from, play.to])).toEqual([["0 22px", "0 0px"]]);
+        // The rows ride the field up on `translate`; the room waits for it to land.
+        expect(moved(before, chat.tops())).toEqual([]);
+        expect(plays.list.map((play) => [play.from, play.to])).toEqual([["0 0px", "0 -22px"]]);
       } finally {
         markGrowthPending(field, false);
         plays.stop();
@@ -1127,7 +1210,10 @@ for (const list of ["shipped", "anchored"] as const) {
     // The shipped list holds the rise on its follow chase (VirtualTranscript `freezeGrowthRise`), a
     // mechanism of its own: test/agent-pane-composer-dock-motion.test.ts reads both in a browser.
     if (list === "anchored") {
-      // The hold: paused, and at the time it showed at the wheel (a pause alone takes a frame later).
+      // The hold: the rise whose room waits for the field (listDockMotion.ts `deferred`) is paused as
+      // drawn, at the time it showed at the wheel (a pause alone takes a frame later). Its room is not
+      // taken in the wheel's frame, which would render the transcript there: it goes in under the held
+      // rows once the field lands (`takeRoom`, `held.over`).
       const HELD = ["pause", "at 30"];
       test("the reader's wheel up holds the rows' rise with the field, and back at the latest row it plays on", async () => {
         const chat = await mount("rise-held", { card: 88 }, { rows: history });

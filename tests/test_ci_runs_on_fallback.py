@@ -59,7 +59,7 @@ PICKER_CONTEXTS = ("needs", "inputs", "steps", "matrix", "env", "jobs", "strateg
 LARGE_MAC_LAST_RESORT: dict[str, str] = {}
 # Jobs that must run on one machine, and why. Each needs a declared outcome when that machine is away
 # (nightly_terminal_labels in .github/single-host-fallbacks.json); one no job needs any more fails the test.
-# None today: the macOS VM matrix left cmux-lawrence-2 for a pool of VM hosts with a fallback per major (2026-12-04,
+# None today: the macOS VM matrix left lead-mac-2 for a pool of VM hosts with a fallback per major (2026-12-04,
 # docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md; Leo: "A host problem why dont we move them to more
 # macs too?").
 ONE_MACHINE_BY_DESIGN: dict[str, str] = {}
@@ -67,7 +67,7 @@ ONE_MACHINE_BY_DESIGN: dict[str, str] = {}
 # One machine: a per-runner glaeda label, or a mini or perf host's name.
 SINGLE_HOST = re.compile(
     r"\b(?:glaeda-runner-[a-z0-9][a-z0-9-]*|cmux\d+s?(?:-perf)?|cmuxs-mac-mini-\d+|cmux-austin-mini-\d+"
-    r"|cmux-lawrence)\b",
+    r"|lead-mac)\b",
     re.IGNORECASE,
 )
 # A repository variable naming one trusted runner (vars.CI_NIGHTLY_TRUSTED_RUNNER and the like).
@@ -436,8 +436,20 @@ def ungated_role_labels(expression: str, gated: bool = False) -> list[str]:
 
 
 def rescued_paths() -> set[str]:
-    """The workflows ci-owned-pool-rescue.yml watches: a queue on an owned label there is re-dispatched."""
-    return set(str(load(RESCUE)["env"]["SOURCE_WORKFLOW_PATHS"]).split())
+    """The workflows ci-owned-pool-rescue.yml watches: a queue on an owned label there is re-dispatched.
+
+    The rescue runs from main's copy (a scheduled workflow runs from the default branch); feat-cmux-next carries none
+    since ci-v2 R4, so this reads main's. Skips when main is not fetched here."""
+    if RESCUE.is_file():
+        text = RESCUE.read_text(encoding="utf-8")
+    else:
+        import subprocess
+        shown = subprocess.run(["git", "-C", str(ROOT), "show", f"origin/main:.github/workflows/{RESCUE.name}"],
+                               capture_output=True, text=True, check=False)
+        if shown.returncode != 0:
+            raise unittest.SkipTest(f"main's {RESCUE.name} is not readable here (origin/main not fetched)")
+        text = shown.stdout
+    return set(str(yaml.safe_load(text)["env"]["SOURCE_WORKFLOW_PATHS"]).split())
 
 
 def role_label_problems(path: str, text: str, rescued: set[str]) -> list[str]:
@@ -1077,14 +1089,14 @@ class RunsOnFallbackTests(unittest.TestCase):
                                                          "'pull_request' && github.event.pull_request.number) }}"}))
         self.assertIsNotNone(evicting("x.yml", {"group": "${{ github.ref == 'refs/heads/main' && 'main' }}"}))
         # A scalar `labels` is one label, and an empty or single-host alternative is no fallback.
-        self.assertIn("glaeda-runner-cmux15", runs_on_text({"runs-on": {"group": "mac",
-                                                                        "labels": "glaeda-runner-cmux15"}}))
+        self.assertIn("glaeda-runner-cmux75", runs_on_text({"runs-on": {"group": "mac",
+                                                                        "labels": "glaeda-runner-cmux75"}}))
         self.assertIsNone(POOL_FALLBACK.search(" || ''"))
         self.assertIsNone(POOL_FALLBACK.search(" || vars.CI_SEED_TRUSTED_RUNNER"))
         self.assertIsNotNone(POOL_FALLBACK.search(" || 'blacksmith-6vcpu-macos-26'"))
         self.assertIsNotNone(POOL_FALLBACK.search(" || vars.MACOS_RUNNER_26 || 'x'"))
-        self.assertTrue(SINGLE_HOST.search("glaeda-runner-cmux15"))
-        self.assertTrue(SINGLE_HOST.search("runs-on: cmux22"))
+        self.assertTrue(SINGLE_HOST.search("glaeda-runner-cmux75"))
+        self.assertTrue(SINGLE_HOST.search("runs-on: cmux82"))
         self.assertFalse(SINGLE_HOST.search("glaeda-side-std-xcode-26.6"))
         self.assertFalse(SINGLE_HOST.search("blacksmith-6vcpu-macos-26"))
         # The large-Mac rule: a literal last resort fails; a picker's answer, or a 6 vCPU last resort, passes.
