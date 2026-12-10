@@ -2,9 +2,20 @@
 //! durable before starts; only this race's children are closed. Loser worktrees remain
 //! recoverable through the existing retention system. No repository path is force-deleted.
 use super::*;
+use cmux_deadline::Deadline;
 use std::collections::BTreeMap;
+use std::time::Duration;
+use tokio::time::Instant;
 
 pub use crate::race_records::{Candidate, Race, Target};
+
+const CANDIDATE_BOUND: Duration = Duration::from_secs(90 * 60);
+const REVIEWER_BOUND: Duration = Duration::from_secs(60 * 60);
+
+fn race_deadline(started_at: u64, bound: Duration) -> Deadline<Instant> {
+    let elapsed = Duration::from_millis(now_ms().saturating_sub(started_at));
+    Deadline::after(bound.saturating_sub(elapsed))
+}
 
 // Preserve mutation order when wall time repeats or moves backward.
 fn next_race_update(previous: u64, now: u64) -> u64 {
@@ -274,6 +285,7 @@ impl Hub {
             return Ok(());
         }
         if race.state == "running" {
+            let deadline = race_deadline(race.created_at, CANDIDATE_BOUND);
             let launches = race.candidates.iter().enumerate().filter(|(_, c)| c.state == "pending")
                 .map(|(index, c)| { let race = &race; async move {
                     let result = if recover {
@@ -359,10 +371,25 @@ impl Hub {
                 {
                     break;
                 }
+                if deadline.expired() {
+                    self.race_update(parent, id, |r| {
+                        for candidate in &mut r.candidates {
+                            if matches!(candidate.state.as_str(), "pending" | "running") {
+                                candidate.state = "failed".into();
+                                candidate.error = Some("Candidate did not finish in time.".into());
+                            }
+                        }
+                        fail_race(
+                            r,
+                            "Candidates did not finish in time; chats and worktrees retained",
+                        );
+                    })?;
+                    return Ok(());
+                }
                 // Events are wakeups, never the source of truth. Lag rescans durable outcomes.
                 let children: Vec<&str> =
                     race.candidates.iter().filter_map(|c| c.session_id.as_deref()).collect();
-                wait_transition(&mut events, &parent.id, &children).await?;
+                wait_transition(&mut events, &parent.id, &children, deadline.end()).await?;
             }
             let race = self.race_get(parent, id)?;
             if !race.active() {
@@ -406,6 +433,9 @@ impl Hub {
         if !race.active() {
             return Ok(());
         }
+        // While waiting for a verdict, the last revision is the saved reviewer setup.
+        // The wait below uses a monotonic clock even if wall time changes mid-review.
+        let deadline = race_deadline(race.updated_at, REVIEWER_BOUND);
         let reviewer = match race.reviewer_session_id.as_deref() {
             Some(id) => self.race_owned_child(parent, Some(id))?,
             None => {
@@ -451,7 +481,14 @@ impl Hub {
                 self.finish_review_cleanup(parent, id).await?;
                 return Ok(());
             }
-            wait_transition(&mut events, &parent.id, &[reviewer.id.as_str()]).await?;
+            if deadline.expired() {
+                self.race_update(parent, id, |r| {
+                    fail_race(r, "Review did not finish in time; chats and worktrees retained");
+                })?;
+                return Ok(());
+            }
+            wait_transition(&mut events, &parent.id, &[reviewer.id.as_str()], deadline.end())
+                .await?;
         }
     }
 
@@ -909,9 +946,17 @@ async fn wait_transition(
     events: &mut broadcast::Receiver<HubEvent>,
     parent: &str,
     children: &[&str],
+    deadline: Instant,
 ) -> Result<(), RpcError> {
+    let timeout = tokio::time::sleep_until(deadline);
+    tokio::pin!(timeout);
     loop {
-        match events.recv().await {
+        let event = tokio::select! {
+            biased;
+            () = &mut timeout => return Ok(()),
+            event = events.recv() => event,
+        };
+        match event {
             Ok(e)
                 if e.record.dir == "mux"
                     && ((e.session_id == parent

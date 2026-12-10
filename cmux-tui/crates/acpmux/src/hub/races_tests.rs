@@ -340,6 +340,47 @@ fn memory_hub() -> Arc<Hub> {
     Hub::new(config, Box::new(crate::store::MemoryStore::default()))
 }
 
+#[tokio::test(start_paused = true)]
+async fn silent_race_phases_expire_without_closing_their_children() {
+    for (state, bound, reason) in [
+        ("running", CANDIDATE_BOUND, "Candidates did not finish"),
+        ("reviewing", REVIEWER_BOUND, "Review did not finish"),
+    ] {
+        let hub = memory_hub();
+        let parent = hub.insert_test_session(test_meta("parent", "idle", None));
+        let child = child_with_log(&hub, "one");
+        let reviewer = child_with_log(&hub, "review");
+        let mut initial = race();
+        initial.state = state.into();
+        initial.created_at = now_ms();
+        initial.updated_at = initial.created_at;
+        initial.reviewer_session_id = Some(reviewer.id.clone());
+        initial.reviewer_turn_id = Some("review-turn".into());
+        if state == "running" {
+            initial.candidates[0].state = "running".into();
+        }
+        let id = initial.id.clone();
+        parent.meta.lock().unwrap().races = Arc::new(vec![initial]);
+        hub.save_meta(&parent);
+
+        let began = Instant::now();
+        hub.run_race(&parent, &id, true).await.unwrap();
+        assert!(began.elapsed() >= bound.saturating_sub(Duration::from_secs(1)));
+        let failed = hub.race_get(&parent, &id).unwrap();
+        assert_eq!(failed.state, "failed");
+        assert!(failed.reason.as_deref().is_some_and(|actual| actual.starts_with(reason)));
+        assert_eq!(failed.candidates[0].session_id.as_deref(), Some(child.id.as_str()));
+        assert_eq!(
+            failed.candidates[0].state,
+            if state == "running" { "failed" } else { "completed" }
+        );
+        assert!(!failed.cleanup_pending);
+        assert_eq!(child.meta().status, SessionStatus::Idle);
+        assert_eq!(reviewer.meta().status, SessionStatus::Idle);
+        assert_eq!(hub.store.load("parent").unwrap().unwrap().races.as_ref(), &[failed]);
+    }
+}
+
 /// Review of #34437 (F1): a guarded move's bundle may carry a race with the source daemon's
 /// worktree authorization, still running with completed candidates. Neither the import nor a
 /// restart here resumes it, and no race keeps that authority or a local origin.
