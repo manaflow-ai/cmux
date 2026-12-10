@@ -2625,7 +2625,10 @@ jobs:
           # actions/checkout is depth 1 here, so a bare `git log -1 -- cmux-tui` would answer
           # HEAD. The resolver deepens as needed and may bundle the newest *published*
           # client when the latest cmux-tui commit has no artifacts yet (it warns when it does).
-          cmux_tui_commit="$(./scripts/ci/resolve-cmux-tui-client-commit.sh --max-fallback 5)"
+          # A bounded ancestry walk can miss the last published client during a
+          # long publisher outage. latest/ is advanced only after its payload,
+          # so the nightly can keep moving with that last-known-good build.
+          cmux_tui_commit="$(./scripts/ci/resolve-cmux-tui-client-commit.sh --max-fallback 5 --fallback-latest)"
           [[ "$cmux_tui_commit" =~ ^[0-9a-f]{40}$ ]]
           echo "commit=$cmux_tui_commit" >> "$GITHUB_OUTPUT"
 
