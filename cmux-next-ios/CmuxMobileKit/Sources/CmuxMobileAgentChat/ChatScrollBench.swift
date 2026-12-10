@@ -154,6 +154,10 @@ final class ChatScrollBench: NSObject {
         var spinnerTop = 0, spinnerBottom = 0
         var heightJumps = 0
         var heightJumpTotal = 0.0, heightJumpWorst = 0.0
+        /// The indicator cmux draws, between two frames with no finger on it: how far its place moved
+        /// beyond what the scroll offset explains (a page landing, the chat's length counted again),
+        /// as points on its track. Worst, frames over 8 pt, and total.
+        var knobStepWorst = 0.0, knobSteps = 0, knobStepTotal = 0.0
         var heightPaged = 0, heightStream = 0
         var edgeWaitFrames = 0
         var edgeWaitMs = 0.0, edgeWaitLongestMs = 0.0
@@ -570,6 +574,7 @@ final class ChatScrollBench: NSObject {
                             "primaryChanges": primaryChanges]))
         }
         let offset = scrollView.contentOffset.y
+        noteKnobStep(list, offset: offset)
         let bandTop = port.headerBottom() - scrollView.frame.minY
         let bandBottom = port.stackTop() - scrollView.frame.minY
         let rows = visibleRows(scrollView, list)
@@ -923,6 +928,28 @@ final class ChatScrollBench: NSObject {
     private var goesToTop = false
     private var lastOldest: String?
 
+    /// The indicator's place and the offset it was read at, in the last frame with no finger on it.
+    private var knobBefore: (place: Double, offset: Double)?
+
+    /// An indicator cmux draws that moved between two frames by more than the list's own scroll
+    /// (`ListPlaceGeometry.place` is `(row * before + scrolled) / range`: it changes by
+    /// `offset / range` when only the list scrolls). A step is a place that was counted again: the
+    /// whole chat's length changed, or turns went from "on the Mac" to held at another measure.
+    private func noteKnobStep(_ list: ChatTranscriptList, offset: CGFloat) {
+        guard let knob = list.knob, knob.isOn, !knob.isDragged, let geometry = list.placeGeometry(), geometry.range > 0 else {
+            knobBefore = nil
+            return
+        }
+        let place = Double(geometry.place)
+        defer { knobBefore = (place, Double(offset)) }
+        guard let before = knobBefore else { return }
+        let expected = (Double(offset) - before.offset) / Double(geometry.range)
+        let step = abs(place - before.place - expected) * Double(geometry.travel)
+        stats.knobStepTotal += step
+        stats.knobStepWorst = max(stats.knobStepWorst, step)
+        if step > 8 { stats.knobSteps += 1 }
+    }
+
     /// How the rows as drawn moved since the last frame (a row on screen in both): counted in the step's
     /// `moveFrames`, and a move against the one before it is a turn back. Whether they moved.
     @discardableResult
@@ -981,6 +1008,7 @@ final class ChatScrollBench: NSObject {
 
     private func startStep(now: CFTimeInterval) {
         stats = Stats()
+        knobBefore = nil
         stats.cpuStart = Self.cpuSeconds(CLOCK_PROCESS_CPUTIME_ID)
         stats.mainCpuStart = Self.cpuSeconds(CLOCK_THREAD_CPUTIME_ID)
         stepStart = now
@@ -1012,7 +1040,7 @@ final class ChatScrollBench: NSObject {
 
     /// The scroll indicator in use (`ChatIndicatorMode`, as the list was built for it).
     private static func indicatorName(_ list: ChatTranscriptList) -> String {
-        list.knob?.isOn == true ? "app" : list.length != nil ? "length" : "pages"
+        list.knob?.isOn == true ? (list.usesIndex ? "index" : "app") : list.length != nil ? "length" : "pages"
     }
 
     private func beginDrag(_ scrollView: ChatTranscriptCollectionView, _ list: ChatTranscriptList) {
@@ -1230,6 +1258,9 @@ final class ChatScrollBench: NSObject {
         }
         if case .zigzag = step.drive { line["reversals"] = stats.reversals }
         if let knob = stats.knob { line["knob"] = knob }
+        if stats.knobStepTotal > 0 {
+            line["knobStep"] = ["worstPt": num(stats.knobStepWorst, 1), "over8": stats.knobSteps, "totalPt": num(stats.knobStepTotal, 1)] as [String: Any]
+        }
         if stats.followFrames > 0 {
             let follow: [String: Any] = ["frames": stats.followFrames, "offPinFrames": stats.pinFrames, "offPinWorstPt": num(stats.pinWorst, 1),
                                          "moveWorstPt": num(stats.followWorst, 1), "snaps": stats.followSnaps, "jitters": stats.followJitters]

@@ -230,7 +230,9 @@ public actor StressCodexMac {
             // `CMUX_MOBILE_STRESS_PAGE_DELAY_MS=N`: an older page takes that long to come, as it does
             // from a Mac on a slow link (the transcript's top spinner, `ChatEdgeSpinners`).
             if Self.pageDelay > 0 { try? await Task.sleep(for: .milliseconds(Self.pageDelay)) }
-            let page = self.page(sessionID, params)
+            // `promptIndex` (acpmux `Hub::prompt_index`): the chat's prompts, each cut to its id and
+            // the start of its text, newest page first and oldest first within it.
+            let page = params["promptIndex"] == .bool(true) ? self.promptIndexPage(sessionID, params) : self.page(sessionID, params)
             reply(id, .object(["events": .array(page.events), "hasMore": .bool(page.hasMore)]))
         case "session/prompt":
             guard sessions[sessionID] != nil else { return fail(id, "no session \(sessionID)") }
@@ -296,6 +298,38 @@ public actor StressCodexMac {
         }
         if newest { picked.reverse() }
         return (picked.map { session.records[$0] }, more)
+    }
+
+    /// The prompts before `beforeSeq` (`user_message` records), at most `limit` and about `maxBytes`
+    /// of them, as acpmux's prompt index answers (`hub/prompt_index.rs`: id, turn, the start of the text).
+    private func promptIndexPage(_ sessionID: String, _ params: JSONValue) -> (events: [JSONValue], hasMore: Bool) {
+        guard let session = sessions[sessionID] else { return ([], false) }
+        let before = params["beforeSeq"]?.numberValue.map { $0 >= Double(Int.max) ? Int.max : Int($0) } ?? .max
+        let limit = max(1, params["limit"]?.numberValue.map { Int($0) } ?? 5000)
+        let maxBytes = min(params["maxBytes"]?.numberValue.map { Int($0) } ?? Self.defaultPageBytes, Self.maxPageBytes)
+        var picked: [JSONValue] = []
+        var bytes = 0
+        var more = false
+        var index = min(before - 1, session.records.count) - 1
+        while index >= 0 {
+            defer { index -= 1 }
+            let record = session.records[index]
+            guard record["kind"]?.stringValue == "user_message", case .object(var fields) = record,
+                  let msg = record["msg"] else { continue }
+            var cut: [String: JSONValue] = [:]
+            for key in ["promptId", "steer", "turnId"] { if let value = msg[key] { cut[key] = value } }
+            if let text = msg["text"]?.stringValue { cut["text"] = .string(String(text.prefix(240))) }
+            fields["msg"] = .object(cut)
+            let entry = JSONValue.object(fields)
+            let size = 120 + (cut["text"]?.stringValue?.utf8.count ?? 0)
+            if picked.count == limit || (!picked.isEmpty && bytes + size > maxBytes) {
+                more = true
+                break
+            }
+            bytes += size
+            picked.append(entry)
+        }
+        return (picked.reversed(), more)
     }
 
     /// A chat opened: it runs turns by itself (the newest few do), and one waiting on an

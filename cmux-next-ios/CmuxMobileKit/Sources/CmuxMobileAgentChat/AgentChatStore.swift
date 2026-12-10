@@ -1460,8 +1460,9 @@ public final class AgentChatStore {
         #endif
     }
 
-    /// The reader reached the oldest turn shown: the source reads the page before it.
-    public func loadEarlier() {
+    /// The reader reached the oldest turn shown: the source reads the page before it. `reach` is
+    /// how many pages the read may take from the Mac at once (a far seek, `ChatIndicatorMode.index`).
+    public func loadEarlier(reach: Int = 1) {
         guard hasEarlierHistory, !isLoadingEarlier, !isSeeking else { return }
         isLoadingEarlier = true
         // Turns this phone spilled are newer than anything the Mac has not sent yet: they come
@@ -1475,7 +1476,7 @@ public final class AgentChatStore {
             }
             return
         }
-        source.loadEarlierHistory()
+        if reach > 1 { source.loadEarlierHistory(reach: reach) } else { source.loadEarlierHistory() }
     }
 
     /// `loadEarlier` for a page on disk, returning once it is shown (tests).
@@ -2001,6 +2002,12 @@ public final class AgentChatStore {
     public var earlierOnMac: Bool { sourceHasEarlier }
     /// Every turn this phone has read and holds: in memory, and on disk either side of the window.
     public var turnsSeen: Int { turns.count + turnsOnDisk + newerOnDisk }
+    /// The seq of the prompt that opened the oldest turn this phone holds (in memory, or on disk
+    /// before the window), once its record named it: the turns the Mac's prompt index lists
+    /// before that seq are the turns the Mac still has (`AgentPromptIndex.turns(before:)`).
+    public var oldestHeldPromptSeq: Int? {
+        (spilledTurns.first?.id ?? turns.first?.id).flatMap { promptSeqs[$0] }
+    }
     /// A seek is moving turns between the two spills (`seek(toHeld:)`).
     public private(set) var isSeeking = false
 

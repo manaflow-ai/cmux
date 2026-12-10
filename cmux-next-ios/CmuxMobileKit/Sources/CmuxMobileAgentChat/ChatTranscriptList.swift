@@ -769,6 +769,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     let placeMeasure: ChatListLength?
     /// The scroll indicator the app draws (`ChatIndicatorMode.app`); nil in the other modes.
     let knob: ListScrollKnob?
+    /// The indicator also knows the chat's exact length (`ChatIndicatorMode.index`).
+    let usesIndex: Bool
     /// The turns before the rows in the list, in them and after them, as the last reload counted
     /// them (`keepRoom`).
     var placeTurns = (older: 0, held: 0, newer: 0)
@@ -863,8 +865,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         let indicator: ChatIndicatorMode = source == nil && ChatListEngine.isSteady ? .chosen : .pages
         let length = indicator == .length && !UIAccessibility.isVoiceOverRunning ? ChatListLength() : nil
         self.length = length
-        placeMeasure = length ?? (indicator == .app ? ChatListLength() : nil)
-        knob = indicator == .app ? ListScrollKnob() : nil
+        placeMeasure = length ?? (indicator.drawsKnob ? ChatListLength() : nil)
+        knob = indicator.drawsKnob ? ListScrollKnob() : nil
+        usesIndex = indicator == .index
         pace = source == nil ? ChatStreamPace() : nil
         let source = source ?? .chat(store)
         self.source = source
@@ -2011,6 +2014,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                                   anchorShift, layout.contentHeight, UIView.inheritedAnimationDuration))
         #endif
         loaded = true
+        readPromptIndex()
         if seekLands, !ids.isEmpty, !store.isSeeking {
             seekLands = false
             landPlace()

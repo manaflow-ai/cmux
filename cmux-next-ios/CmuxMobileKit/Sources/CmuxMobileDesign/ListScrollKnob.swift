@@ -23,6 +23,11 @@ public final class ListScrollKnob: NSObject {
     private weak var list: UICollectionView?
     private let view = UIView()
     private let bar = UIView()
+    /// The label beside the indicator while a finger holds it: made when a list gives `caption` and
+    /// a finger first needs it, so a list with no label (the Workspaces list) adds nothing to itself.
+    private var captionView: UIView?
+    private var captionTitle: UILabel?
+    private var captionDetail: UILabel?
     private var press: UILongPressGestureRecognizer?
     /// The strip of the list that takes a finger for the indicator while it shows (the list hit
     /// tests it first, in its own `hitTest`).
@@ -32,6 +37,10 @@ public final class ListScrollKnob: NSObject {
     /// owner).
     public var geometry: (() -> ListPlaceGeometry?)?
     public var seek: ((CGFloat) -> Void)?
+    /// What the place under a finger holding the indicator is (a title and a detail line), shown
+    /// beside it while the finger holds it: the chat names the turn. Nil result, or no closure:
+    /// no label. A list that sets none (the Workspaces list) draws none.
+    public var caption: ((CGFloat) -> (title: String, detail: String)?)?
     /// A finger took the indicator, and let it go.
     public var grabbed: (() -> Void)?
     public var released: (() -> Void)?
@@ -93,6 +102,7 @@ public final class ListScrollKnob: NSObject {
         if !on {
             drag = nil
             hide(animated: false)
+            hideCaption()
         }
     }
 
@@ -206,6 +216,67 @@ public final class ListScrollKnob: NSObject {
         }
     }
 
+    // MARK: The label beside it
+
+    /// The label for the place under the finger, beside the indicator and level with it, kept
+    /// inside the list. It floats over the rows (no layout, no row moves for it).
+    private func showCaption(at place: CGFloat) {
+        guard let list, let text = caption?(place) else { return hideCaption() }
+        let (view, title, detail) = captionParts(in: list)
+        title.text = text.title
+        detail.text = text.detail
+        let maxWidth = max(120, min(280, list.bounds.width - 72))
+        let inner = CGSize(width: maxWidth - 24, height: .greatestFiniteMagnitude)
+        let titleSize = title.sizeThatFits(inner)
+        let detailSize = text.detail.isEmpty ? .zero : detail.sizeThatFits(inner)
+        let width = min(maxWidth, max(titleSize.width, detailSize.width) + 24)
+        let height = titleSize.height + (detailSize.height > 0 ? detailSize.height + 2 : 0) + 16
+        title.frame = CGRect(x: 12, y: 8, width: width - 24, height: titleSize.height)
+        detail.frame = CGRect(x: 12, y: 8 + titleSize.height + 2, width: width - 24, height: detailSize.height)
+        let edges = trackEdges(list)
+        let top = list.bounds.minY + edges.top
+        let level = self.view.frame.minY + bar.frame.midY - height / 2
+        let y = min(max(level, top), max(top, list.bounds.maxY - height - 8))
+        let x = self.view.frame.minX + bar.frame.minX - 10 - width
+        UIView.performWithoutAnimation { view.frame = CGRect(x: x, y: y, width: width, height: height) }
+        if view.isHidden {
+            view.isHidden = false
+            move(0.1) { view.alpha = 1 }
+        }
+    }
+
+    private func hideCaption() {
+        guard let captionView, !captionView.isHidden else { return }
+        move(0.12) { captionView.alpha = 0 } completion: { [weak self] _ in
+            guard let self, drag == nil else { return }
+            captionView.isHidden = true
+        }
+    }
+
+    private func captionParts(in list: UICollectionView) -> (UIView, UILabel, UILabel) {
+        if let captionView, let captionTitle, let captionDetail { return (captionView, captionTitle, captionDetail) }
+        let view = UIView(), title = UILabel(), detail = UILabel()
+        view.isHidden = true
+        view.alpha = 0
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        view.layer.zPosition = 1001
+        view.layer.cornerRadius = 10
+        view.layer.cornerCurve = .continuous
+        view.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.17, alpha: 0.96) : UIColor(white: 0.96, alpha: 0.96) }
+        title.font = UIFontMetrics(forTextStyle: .caption1).scaledFont(for: .systemFont(ofSize: 12, weight: .semibold))
+        title.adjustsFontForContentSizeCategory = true
+        title.textColor = .label
+        detail.font = .preferredFont(forTextStyle: .caption2)
+        detail.adjustsFontForContentSizeCategory = true
+        detail.textColor = .secondaryLabel
+        view.addSubview(title)
+        view.addSubview(detail)
+        list.addSubview(view)
+        (captionView, captionTitle, captionDetail) = (view, title, detail)
+        return (view, title, detail)
+    }
+
     // MARK: A finger on it
 
     @objc private func pressed(_ press: UILongPressGestureRecognizer) {
@@ -227,15 +298,19 @@ public final class ListScrollKnob: NSObject {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             grabbed?()
             move(0.15) { self.place() }
+            showCaption(at: geometry.place)
         case .changed:
             guard let grab = drag?.grab else { return }
             let top = min(max(y - grab, ListPlaceGeometry.pad), ListPlaceGeometry.pad + geometry.travel)
             drag = (grab, top)
-            seek?(geometry.place(barTop: top))
+            let at = geometry.place(barTop: top)
+            seek?(at)
             place()
+            showCaption(at: at)
         case .ended, .cancelled, .failed:
             guard drag != nil else { return }
             drag = nil
+            hideCaption()
             released?()
             move(0.15) { self.place() }
             fadeLater()
@@ -256,14 +331,18 @@ extension ListScrollKnob {
         drag = (0, top)
         stay()
         grabbed?()
-        seek?(geometry.place(barTop: top))
+        let at = geometry.place(barTop: top)
+        seek?(at)
         place()
+        // The label a finger on it would show (a list that gives none shows none), so the bench pays for it.
+        showCaption(at: at)
     }
 
     /// That finger lifts.
     public func releaseForBench() {
         guard drag != nil else { return }
         drag = nil
+        hideCaption()
         released?()
         place()
         fadeLater()

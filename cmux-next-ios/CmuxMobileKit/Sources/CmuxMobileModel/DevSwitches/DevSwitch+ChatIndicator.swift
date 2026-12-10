@@ -17,5 +17,6 @@ extension DevSwitch {
         "app": "Drawn by cmux: the place in the whole chat (steady list)",
         "length": "The system's, on a list as long as the whole chat (steady list)",
         "pages": "The system's: the place in the turns held",
+        "index": "Drawn by cmux, and the chat's exact length from the Mac's prompt index (trial)",
     ])
 }
