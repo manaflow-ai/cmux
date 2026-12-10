@@ -2488,6 +2488,9 @@ class PipelineTest(unittest.TestCase):
                     self.assertEqual(job["runs-on"], PIPELINE_WEB_BROWSER_RUNS_ON if name == "web-browser"
                                      else PIPELINE_LINUX_RUNS_ON)
                 steps = [s for s in ci_steps.load().steps.values() if s.job == name and s.name not in elsewhere]
+                # A named step's first line exits 0 unless `ci/run step` named it, so a routed job spends no budget on it.
+                steps = [s for s in steps if not (s.klass == "named" and s.run.strip().splitlines()[0].startswith(
+                    f'[ "${{CI_STEP_NAMED:-}}" = {s.name} ] || '))]
                 shared = [s for s in steps if not s.alone]
                 need = (ci_steps.SETUP_TIMEOUT + ci_steps.TOOL_TIMEOUT
                         + -(-len(shared) // 2) * max((s.timeout for s in shared), default=0)
@@ -3005,49 +3008,53 @@ class MacJobTest(unittest.TestCase):
                          "cmux-next-fast-tier-receipt-${{ github.run_id }}-attempt-${{ github.run_attempt }}")
 
     def test_each_step_asks_the_router_first(self) -> None:
-        steps = [s for s in ci_steps.load().steps.values() if s.job == "mac"]
+        table = ci_steps.load()
+        mac_steps = [step for step in table.steps.values() if step.job == "mac"]
+        steps = [step for step in mac_steps if step.klass == "pr"]
+        named = [step for step in mac_steps if step.klass == "named"]
+        self.assertLessEqual({"chat-renderer-placement", "lifecycle-accounts-walk"}, {step.name for step in named})
         # The accounts walk (#70592) checks the published NIGHTLY, not the change: it runs only by name (`ci/run step`
         # sets CI_STEP_NAMED), so a routed mac job (a pipeline change, an unknown diff) skips it on its first line.
-        named_only = {"lifecycle-accounts-walk"}
+        first = table.steps["lifecycle-accounts-walk"].run.strip().splitlines()[0]
+        self.assertTrue(first.startswith('[ "${CI_STEP_NAMED:-}" = lifecycle-accounts-walk ] || '), first)
+        self.assertTrue(first.endswith("exit 0; }"), first)
         # head-compile.sh's verdict tests on macOS awk (the compile-check-fleet job reads verdicts on a Mac): routed by
         # their own named files alone, no glob and no Swift tier, so the router has nothing to narrow.
+        named_only = {"chat-renderer-placement", "lifecycle-accounts-walk"}
         own_files = {"head-compile-verdicts-macos"}
-        # The CmuxNext CI target graph's --check needs swift package dump-package: routed by the manifest, the graph,
-        # the test sources and its script, and it asks for no Swift tier (no build, only the dump).
         own_inputs = {"ci-target-graph"}
         # The stable Assets.car check (#72876) runs actool on a Mac: routed by its script, its test and the asset
         # catalogs (globs), and it asks for no Swift tier (no build).
         own_catalog = {"ios-stable-assets-car"}
-        self.assertEqual(sorted(s.name for s in steps),
-                         ["ci-target-graph", "head-compile-verdicts-macos", "ios-stable-assets-car",
-                          "lifecycle-accounts-walk", "mac-fast-tier"])
-        for step in [s for s in steps if s.name in named_only]:
+        self.assertEqual(sorted(step.name for step in steps),
+                         ["ci-target-graph", "head-compile-verdicts-macos", "ios-stable-assets-car", "mac-fast-tier"])
+        for step in [step for step in named if step.name in named_only]:
             with self.subTest(step=step.name):
                 first = step.run.strip().splitlines()[0]
                 self.assertTrue(first.startswith(f'[ "${{CI_STEP_NAMED:-}}" = {step.name} ] || '), first)
                 self.assertTrue(first.endswith("exit 0; }"), first)
-        for step in [s for s in steps if s.name in own_files]:
+        for step in [step for step in steps if step.name in own_files]:
             with self.subTest(step=step.name):
                 self.assertTrue(step.inputs and step.blocks)
                 for path in step.inputs:
                     self.assertTrue((ROOT / path).is_file(), path)
                 self.assertNotIn("mac_tiers.py", step.run)
-        for step in [s for s in steps if s.name in own_inputs]:
+        for step in [step for step in steps if step.name in own_inputs]:
             with self.subTest(step=step.name):
                 self.assertTrue(step.inputs and step.blocks and step.land_gate)
                 for path in step.inputs:
                     if "*" not in path:
                         self.assertTrue((ROOT / path).is_file(), path)
                 self.assertNotIn("mac_tiers.py", step.run)
-        for step in [s for s in steps if s.name in own_catalog]:
+        for step in [step for step in steps if step.name in own_catalog]:
             with self.subTest(step=step.name):
                 self.assertTrue(step.inputs and step.blocks)
                 for path in step.inputs:
                     if "*" not in path:
                         self.assertTrue((ROOT / path).is_file(), path)
                 self.assertNotIn("mac_tiers.py", step.run)
-        steps = [s for s in steps if s.name not in named_only | own_files | own_inputs | own_catalog]
-        canary = ci_steps.load().steps["swift-canary"]
+        steps = [step for step in steps if step.name not in own_files | own_inputs | own_catalog]
+        canary = table.steps["swift-canary"]
         for step in steps + [canary]:
             with self.subTest(step=step.name):
                 tier = {"mac-fast-tier": "fast_tier", "swift-canary": "swift_canary"}[step.name]
@@ -3055,7 +3062,10 @@ class MacJobTest(unittest.TestCase):
                 self.assertTrue(first.startswith(f"python3 -I scripts/ci/mac_tiers.py has {tier} "), first)
                 self.assertTrue(first.endswith("|| exit 0"), first)
                 self.assertTrue(step.inputs and step.blocks)
-        self.assertTrue(ci_steps.load().steps["mac-fast-tier"].alone)
+        for step in named:
+            with self.subTest(named_step=step.name):
+                self.assertFalse(step.run.strip().splitlines()[0].startswith("python3 -I scripts/ci/mac_tiers.py has "))
+        self.assertTrue(table.steps["mac-fast-tier"].alone)
 
     def test_the_canary_compiles_on_the_build_fleet_not_a_mac(self) -> None:
         # Leo, 2026-11-25: "stop waiting on ci to get these things in" (the Mac queue was 175 deep).
