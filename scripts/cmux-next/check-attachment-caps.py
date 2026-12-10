@@ -28,7 +28,9 @@ RETAINED_BOUNDS = {
         "maximumGIFBytes": "Custom avatar GIF budget; not a chat attachment.",
     },
     "Packages/macOS/CmuxNext/Sources/CmuxNextFeedback/SendFeedbackView+Attachments.swift": {
-        "maxAttachmentCount": "Send Feedback report to cmux.com's feedback route, whose maxAttachmentCount it mirrors; not a chat attachment.",
+        "maxAttachmentCount": ("Send Feedback's 10-image limit (FeedbackSettings.maxAttachmentCount): cmux.com's feedback "
+                               "route refuses an 11th, so the sheet stops adding before the send fails; a feedback "
+                               "report, not a chat attachment."),
     },
     "cmux-tui/crates/cmux-browser-import/src/upload.rs": {
         "MAX_UPLOAD_BYTES": "Daemon memory bound for one browser-import read of a protected folder; not an attachment.",
