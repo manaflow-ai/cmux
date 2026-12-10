@@ -1,0 +1,259 @@
+{
+  "settings": {
+    "appearance": {
+      "statusIndicator": {
+        "animation": "animated"
+      }
+    },
+    "ui": {
+      "animationSpeed": "normal",
+      "animations": {
+        "newWorkspace": true
+      }
+    }
+  },
+  "frameInterval": 0.25,
+  "steps": [
+    {
+      "title": "Create the workspace whose terminal will report working",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "status-replay-working"
+      ],
+      "wait": 2.5,
+      "shot": false
+    },
+    {
+      "title": "Type a working-status report into the capture terminal",
+      "cmux": [
+        "workspace",
+        "current",
+        "screen",
+        "current",
+        "pane",
+        "current",
+        "tab",
+        "current",
+        "terminal",
+        "current",
+        "write",
+        "--text",
+        "printf '\\033]7501;state=working:app=fixture:title=SW5kZXhlcg==\\033\\\\'; sleep 75"
+      ],
+      "wait": 0.25,
+      "shot": false
+    },
+    {
+      "title": "Submit the report and leave the process running",
+      "cmux": [
+        "workspace",
+        "current",
+        "screen",
+        "current",
+        "pane",
+        "current",
+        "tab",
+        "current",
+        "terminal",
+        "current",
+        "keys",
+        "enter"
+      ],
+      "wait": 1.25,
+      "shot": false
+    },
+    {
+      "title": "Show the working mark on an unfocused workspace",
+      "cmux": [
+        "workspace",
+        "new",
+        "--name",
+        "status-replay-idle"
+      ],
+      "wait": 1.25,
+      "shot": false
+    },
+    {
+      "title": "Confirm Normal speed and Reduce Motion off",
+      "rpc": {
+        "method": "debug.motion",
+        "params": {}
+      },
+      "record": "file",
+      "wait": 0.25,
+      "shot": false
+    },
+    {
+      "title": "Animated: apply the status setting",
+      "cmux": [
+        "settings",
+        "set",
+        "appearance.statusIndicator.animation",
+        "animated"
+      ],
+      "wait": 0.75,
+      "shot": false
+    },
+    {
+      "title": "Animated: read the effective status setting",
+      "rpc": {
+        "method": "settings.get",
+        "params": {
+          "key": "appearance.statusIndicator.animation"
+        }
+      },
+      "record": "file",
+      "wait": 0.25,
+      "shot": false
+    },
+    {
+      "title": "Animated: sidebar status glyph sample 1",
+      "rpc": {
+        "method": "debug.sidebar_rows",
+        "params": {}
+      },
+      "record": "file",
+      "wait": 0.21,
+      "shot": false
+    },
+    {
+      "title": "Animated: sidebar status glyph sample 2",
+      "rpc": {
+        "method": "debug.sidebar_rows",
+        "params": {}
+      },
+      "record": "file",
+      "wait": 0.33,
+      "shot": false
+    },
+    {
+      "title": "Animated: sidebar status glyph sample 3",
+      "rpc": {
+        "method": "debug.sidebar_rows",
+        "params": {}
+      },
+      "record": "file",
+      "wait": 0.51,
+      "shot": false
+    },
+    {
+      "title": "Static: apply the status setting",
+      "cmux": [
+        "settings",
+        "set",
+        "appearance.statusIndicator.animation",
+        "static"
+      ],
+      "wait": 0.75,
+      "shot": false
+    },
+    {
+      "title": "Static: read the effective status setting",
+      "rpc": {
+        "method": "settings.get",
+        "params": {
+          "key": "appearance.statusIndicator.animation"
+        }
+      },
+      "record": "file",
+      "wait": 0.25,
+      "shot": false
+    },
+    {
+      "title": "Static: sidebar status glyph sample 1",
+      "rpc": {
+        "method": "debug.sidebar_rows",
+        "params": {}
+      },
+      "record": "file",
+      "wait": 0.21,
+      "shot": false
+    },
+    {
+      "title": "Static: sidebar status glyph sample 2",
+      "rpc": {
+        "method": "debug.sidebar_rows",
+        "params": {}
+      },
+      "record": "file",
+      "wait": 0.33,
+      "shot": false
+    },
+    {
+      "title": "Static: sidebar status glyph sample 3",
+      "rpc": {
+        "method": "debug.sidebar_rows",
+        "params": {}
+      },
+      "record": "file",
+      "wait": 0.51,
+      "shot": false
+    },
+    {
+      "title": "Animated again: apply the status setting",
+      "cmux": [
+        "settings",
+        "set",
+        "appearance.statusIndicator.animation",
+        "animated"
+      ],
+      "wait": 0.75,
+      "shot": false
+    },
+    {
+      "title": "Animated again: read the effective status setting",
+      "rpc": {
+        "method": "settings.get",
+        "params": {
+          "key": "appearance.statusIndicator.animation"
+        }
+      },
+      "record": "file",
+      "wait": 0.25,
+      "shot": false
+    },
+    {
+      "title": "Animated again: sidebar status glyph sample 1",
+      "rpc": {
+        "method": "debug.sidebar_rows",
+        "params": {}
+      },
+      "record": "file",
+      "wait": 0.21,
+      "shot": false
+    },
+    {
+      "title": "Animated again: sidebar status glyph sample 2",
+      "rpc": {
+        "method": "debug.sidebar_rows",
+        "params": {}
+      },
+      "record": "file",
+      "wait": 0.33,
+      "shot": false
+    },
+    {
+      "title": "Animated again: sidebar status glyph sample 3",
+      "rpc": {
+        "method": "debug.sidebar_rows",
+        "params": {}
+      },
+      "record": "file",
+      "wait": 0.51,
+      "shot": false
+    },
+    {
+      "title": "Confirm Normal speed and Reduce Motion off after all three arms",
+      "rpc": {
+        "method": "debug.motion",
+        "params": {}
+      },
+      "record": "file",
+      "wait": 0.25,
+      "shot": false
+    }
+  ],
+  "agent": false
+}
