@@ -110,6 +110,21 @@ struct CmdNAfterTakenCreateTests {
         #expect(NewWorkspacePlacements.rule(for: window, in: windows).current == "n-open")
     }
 
+    /// The pure rule: a chain of taken creates is read to its end, and a loop ends.
+    @Test func aChainOfTakenCreatesIsReadToItsEnd() {
+        let rules: [String: NewWorkspaceDefaultSlot] = [
+            "t2": NewWorkspaceDefaultSlot(placement: .top, current: "t1"),
+            "t1": NewWorkspaceDefaultSlot(placement: .top, current: "m", currentMachine: "mac"),
+            "loop": NewWorkspaceDefaultSlot(placement: .top, current: "loop"),
+        ]
+        let read = NewWorkspaceDefaultSlot(placement: .afterCurrent, current: "t2").current(through: { rules[$0] })
+        #expect(read.current == "m")
+        #expect(read.currentMachine == "mac")
+        #expect(read.placement == .afterCurrent, "the press's own setting stays")
+        #expect(NewWorkspaceDefaultSlot(placement: .top, current: "loop").current(through: { rules[$0] }).current == "loop")
+        #expect(NewWorkspaceDefaultSlot(placement: .top, current: "m").current(through: { rules[$0] }).current == "m")
+    }
+
     static func group(of id: String, in sections: [CmuxNextSidebar.SidebarSection]) -> String? {
         for section in sections {
             for node in section.nodes {
