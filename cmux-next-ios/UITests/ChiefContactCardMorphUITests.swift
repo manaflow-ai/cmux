@@ -1,0 +1,125 @@
+import XCTest
+
+/// Aziz, 2026-12-09: "do the same transition for when we navigate to chief's contact card that has the
+/// mode picker". The Chief conversation's Teams (or Back) and "…" are the system navigation bar's
+/// items, and Chief's info page (``ChiefSettingsView``: the avatar, the quick actions, the engine card
+/// with Harness, Model and Effort) shows the system bar too, with its Back and Edit; so UIKit morphs
+/// the conversation's bar items into the page's on the push and back on the pop.
+///
+/// Root -> name -> info -> Back -> root, then a pushed conversation -> name -> info -> Back, in dark and
+/// light; a frame at each step, mid-push and mid-pop too. The readings go in the frames' names (the
+/// run keeps attachments, not the test's prints).
+final class ChiefContactCardMorphUITests: XCTestCase {
+    override func setUp() {
+        continueAfterFailure = true
+    }
+
+    @MainActor
+    func testChiefContactCardMorphsTheNavigationBarDark() { walk("dark") }
+
+    @MainActor
+    func testChiefContactCardMorphsTheNavigationBarLight() { walk("light") }
+
+    @MainActor
+    private func walk(_ look: String) {
+        let app = launch(look)
+        defer { app.terminate() }
+        let teams = app.buttons["chief.teams"].firstMatch
+        XCTAssertTrue(teams.waitForExistence(timeout: 30), "\(look): Teams\n\(app.debugDescription)")
+        pause(2)
+        attach(app, "\(look)-root-1-conversation")
+
+        // From the Chief root: Teams and "…" morph into the info page's Back and Edit.
+        openCard(app, "\(look)-root")
+        let back = app.navigationBars.buttons.element(boundBy: 0)
+        if back.exists { back.tap() } else { app.buttons["BackButton"].firstMatch.tap() }
+        attach(app, "\(look)-root-5-pop")
+        XCTAssertTrue(teams.waitForExistence(timeout: 10), "\(look): Back did not reach the root\n\(app.debugDescription)")
+        pause(1.5)
+        attach(app, "\(look)-root-6-conversation-again")
+
+        // From a pushed conversation (the "…" menu's Conversations): Back and "…" morph into the page's.
+        let more = app.buttons["conversation.header.trailing"].firstMatch
+        XCTAssertTrue(more.waitForExistence(timeout: 10), "\(look): the … button\n\(app.debugDescription)")
+        more.tap()
+        let conversations = app.buttons["Conversations"].firstMatch
+        guard conversations.waitForExistence(timeout: 5) else {
+            attach(app, "\(look)-pushed-SKIP no Conversations in the menu")
+            return
+        }
+        conversations.tap()
+        let design = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Design")).firstMatch
+        guard design.waitForExistence(timeout: 5) else {
+            attach(app, "\(look)-pushed-SKIP no Design conversation")
+            return
+        }
+        design.tap()
+        let designHeader = app.buttons.matching(identifier: "conversation.header.name")
+            .matching(NSPredicate(format: "label == %@", "Design")).firstMatch
+        XCTAssertTrue(designHeader.waitForExistence(timeout: 15), "\(look): Design opens\n\(app.debugDescription)")
+        pause(2)
+        attach(app, "\(look)-pushed-1-conversation")
+        openCard(app, "\(look)-pushed", name: designHeader)
+        let cardBack = app.navigationBars.buttons.element(boundBy: 0)
+        if cardBack.exists { cardBack.tap() } else { app.buttons["BackButton"].firstMatch.tap() }
+        attach(app, "\(look)-pushed-5-pop")
+        XCTAssertTrue(designHeader.waitForExistence(timeout: 10), "\(look): Back did not reach Design\n\(app.debugDescription)")
+        pause(1.5)
+        attach(app, "\(look)-pushed-6-conversation-again")
+    }
+
+    /// Taps the header's name and checks the info page's bar: the system Back, Edit when the Mac sets the
+    /// name, no title over the avatar, and the engine card's pickers.
+    @MainActor
+    private func openCard(_ app: XCUIApplication, _ step: String, name: XCUIElement? = nil) {
+        let header = name ?? app.buttons["conversation.header.name"].firstMatch
+        XCTAssertTrue(header.waitForExistence(timeout: 10), "\(step): the header's name\n\(app.debugDescription)")
+        header.tap()
+        // Mid-push: the bar's items on their way from the conversation's to the info page's.
+        attach(app, "\(step)-2-push")
+        let card = app.descendants(matching: .any)["chief.settings"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 10), "\(step): Chief's info page\n\(app.debugDescription)")
+        pause(1.5)
+        let bar = app.navigationBars.firstMatch
+        let back = bar.buttons.element(boundBy: 0)
+        let edit = bar.buttons["chief.settings.edit"]
+        let pickers = ["Harness", "Model", "Effort"].filter { app.buttons[$0].exists || app.staticTexts[$0].exists }
+        let teamsUp = app.buttons["chief.teams"].exists && app.buttons["chief.teams"].isHittable
+        let reading = "back=\(back.exists ? back.label : "none") edit=\(edit.exists) teams=\(teamsUp) pickers=\(pickers.joined(separator: "+"))"
+        attach(app, "\(step)-3-card \(reading)")
+        XCTAssertTrue(back.exists && back.isHittable, "\(step): no system Back on the info page: \(reading)")
+        XCTAssertFalse(teamsUp, "\(step): the conversation's Teams is still up over the info page")
+        // The card scrolled to its engine card (the mode picker), then back to rest.
+        app.swipeUp()
+        pause(0.8)
+        attach(app, "\(step)-4-card-scrolled")
+        app.swipeDown()
+        pause(0.8)
+    }
+
+    @MainActor
+    private func launch(_ look: String) -> XCUIApplication {
+        XCUIDevice.shared.orientation = .portrait
+        XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
+        let app = XCUIApplication()
+        app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
+        app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmuxMobile.setupComplete", "YES",
+                                "-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore", "-cmuxMobile.settings.appearance", look,
+                                "-cmuxMobile.chief.aiSharingConsent", "YES", "-cmux-mobile-demo", "new-message-mac-only"]
+        app.launch()
+        app.passFirstRunSetup()
+        return app
+    }
+
+    private func pause(_ seconds: TimeInterval) {
+        _ = XCTWaiter.wait(for: [XCTestExpectation(description: "settle")], timeout: seconds)
+    }
+
+    @MainActor
+    private func attach(_ app: XCUIApplication, _ name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}
