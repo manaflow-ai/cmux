@@ -104,7 +104,7 @@ jobs:
           {
             echo "### cmux NEXT Stable update e2e"
             echo '```'
-            grep -E '^\[(PASS|FAIL|PENDING)\]|^feed ' "$RUNNER_TEMP/update-e2e.log" 2>/dev/null || echo "the harness wrote no results"
+            grep -E '^\[(PASS|FAIL|PENDING|UNVERIFIED)\]|^feed ' "$RUNNER_TEMP/update-e2e.log" 2>/dev/null || echo "the harness wrote no results"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
