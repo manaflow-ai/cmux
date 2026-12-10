@@ -74,15 +74,16 @@ public final class PanePaintHold {
 
     private let owner: String
     /// How many frames of the host's screen a hold lasts at most; nil: ``limit``.
-    private let frames: Int?
+    let frames: Int?
     /// The longest a hold with `frames` keeps the view before one that has drawn nothing (``drewNothing(_:)``), in
     /// place of ``limit``, at which that view showed as an empty pane. Nil: ``limit``.
     public var firstDrawLimit: Duration? = PanePaintHold.firstDrawDefault
-    /// Lies over the content while a hold is past ``limit``: a loading mark, and the pointer (``PaintHoldWaitCover``).
-    private var waitCover: PaintHoldWaitCover?
+    /// Lies over the content while a hold is past ``limit`` (a close's swap: from its turn, ``covers(_:)``): a loading mark,
+    /// and the pointer (``PaintHoldWaitCover``).
+    var waitCover: PaintHoldWaitCover?
     /// A close made the swap of the hold under way (`endsAtLimit` of
-    /// ``begin(outgoing:incoming:in:keepingPlaceIn:endsAtLimit:release:ended:)``). Noted only: a close's swap waits for
-    /// the next workspace's first draw as a switch does (a close onto a chat not drawn since launch showed bare ground).
+    /// ``begin(outgoing:incoming:in:keepingPlaceIn:endsAtLimit:release:ended:)``): it waits for the next workspace's
+    /// first draw as a switch does, under the cover from its own turn (``covers(_:)``).
     private var endsAtLimit = false
     /// The kept view that is going for good (``keptLeaves(_:)``). Noted only: its teardown waits for the hold's end.
     private weak var leaving: NSView?
@@ -165,8 +166,8 @@ public final class PanePaintHold {
     /// `release` takes `outgoing` away when the hold ends.
     /// `ended` runs when it ends, with or without an outgoing view left to release.
     /// `container`: `outgoing` keeps its place in it until the swap (``placeKept()``), whatever frame `host` takes.
-    /// `endsAtLimit`: a close made this swap (a workspace it replaces is being closed). Noted only: the hold waits for
-    /// `incoming`'s first draw as a switch's does.
+    /// `endsAtLimit`: a close made this swap (a workspace it replaces is being closed). The hold waits for `incoming`'s
+    /// first draw as a switch's does, and when it has drawn nothing the cover lies from this turn (``covers(_:)``).
     public func begin(outgoing: NSView, incoming: NSView, in host: NSView, keepingPlaceIn container: NSView? = nil,
                       endsAtLimit: Bool = false, release: @escaping (NSView) -> Void, ended: (() -> Void)? = nil) {
         guard let gated = incoming as? PaneFirstPaintGated else { return }
@@ -194,6 +195,7 @@ public final class PanePaintHold {
         ChatOpenTrace.shared.mark(.holdBegin, view: incoming)
         journalBegin(incoming, gated)
         #endif
+        if endsAtLimit { covers(incoming) }
         gated.whenFirstPainted { [weak self] in self?.end(token) }
         // A later hold replaces this deadline; the token keeps it to its own hold. A hand-off to the next swap starts the
         // next one's own limit: a run of swaps faster than the limit keeps one view on screen and never shows the views it
@@ -222,9 +224,7 @@ public final class PanePaintHold {
     /// under a cover that shows a loading mark and takes the pointer (``PaintHoldWaitCover``), its unpainted pages
     /// drawing out of sight from here on (``drawUnpaintedUnseen(in:)``). Any other shows as it is, as before.
     private func limitPassed(_ token: UInt64) {
-        guard holding, self.token == token, frames != nil, let incoming, let host = incoming.superview,
-              let bound = firstDrawLimit, bound > Self.limit, Self.drewNothing(incoming) else { return end(token) }
-        waitCover = PaintHoldWaitCover.lay(over: incoming, in: host)
+        guard holding, self.token == token, let incoming, let bound = firstDrawLimit, covers(incoming) else { return end(token) }
         drawUnpaintedUnseen(in: incoming)
         deadline.schedule(after: bound - Self.limit) { @MainActor [weak self] in self?.end(token) }
     }
