@@ -11,8 +11,6 @@
 # The step's notes, moved from nightly.yml:
 # Chromium on demand ships no engine in the app (bundle-size-DESIGN.md 6).
 set -euo pipefail
-# The Linux checks job skips this macOS-only test of the release strip.
-/bin/bash tests/test_strip_release_bundle_atom_info.sh
 release="final-dmg/${CHANNEL_DMG_PREFIX}-${NIGHTLY_VARIANT}.dmg"
 mnt="$RUNNER_TEMP/bundle-size-mnt"
 mkdir -p "$mnt"
@@ -22,6 +20,28 @@ app="$(find "$mnt" -maxdepth 1 -name '*.app' -print -quit)"
 budget=scripts/cmux-next/bundle-size-budget.json
 # The tool from this workflow's commit: an older build commit's copy has no `summary`.
 tool="$(dirname "$0")/../../cmux-next/bundle-size.py"
+
+# NOW reads this receipt for the exact published DMG. Emit it before the strip test, network reads
+# and optional comparisons, including when another nightly push is waiting for this worker.
+if python3 -I "$tool" breakdown "$app" --dmg "$release" --json "$RUNNER_TEMP/bundle-size-breakdown.json" \
+    > "$RUNNER_TEMP/bundle-size-breakdown.md"; then
+  python3 -I -c '
+import json, sys
+b = json.load(open(sys.argv[1]))
+keep = {k: b.get(k) for k in ("schema", "version", "app_bytes", "dmg_bytes", "symbols_bytes", "debug_files_bytes",
+                              "unwind_bytes", "duplicate_extra_bytes")}
+keep["categories"] = {c["key"]: c["bytes"] for c in b["categories"]}
+print("::notice title=Bundle size breakdown::" + json.dumps(keep, separators=(",", ":")).replace("%", "%25"))
+' "$RUNNER_TEMP/bundle-size-breakdown.json" || true
+else
+  echo "::warning title=Bundle size receipt unavailable::Could not measure the installed app in the final DMG"
+fi
+if [ "${NEWER_PUSH_WAITING:-}" = 1 ]; then
+  exit 0
+fi
+
+# The Linux checks job skips this macOS-only test of the release strip.
+/bin/bash tests/test_strip_release_bundle_atom_info.sh
 # The DMG the feed serves now is the previous nightly (this one is not published yet): its size
 # is the change's baseline. Public download, headers only; none (a fork, no network) skips it.
 # The Macs get 403 on anonymous release downloads: with the job's token (GH_DOWNLOAD_TOKEN from the step)
@@ -42,20 +62,6 @@ if python3 -c 'import json,sys; sys.exit(0 if json.load(open(sys.argv[1]))["over
   echo "::warning title=Bundle size over budget::$headline"
 else
   echo "::notice title=Bundle size::$headline"
-fi
-# What the installed app is made of (CMUX-570). The annotation is one line of JSON that cmuxterm-hq's NOW
-# reads from the check run, so the breakdown needs no artifact; a failure here never hides the summary.
-python3 -I "$tool" breakdown "$app" --dmg "$release" --json "$RUNNER_TEMP/bundle-size-breakdown.json" \
-  > "$RUNNER_TEMP/bundle-size-breakdown.md" || true
-if [ -s "$RUNNER_TEMP/bundle-size-breakdown.json" ]; then
-  python3 -I -c '
-import json, sys
-b = json.load(open(sys.argv[1]))
-keep = {k: b.get(k) for k in ("schema", "version", "app_bytes", "dmg_bytes", "symbols_bytes", "debug_files_bytes",
-                              "unwind_bytes", "duplicate_extra_bytes")}
-keep["categories"] = {c["key"]: c["bytes"] for c in b["categories"]}
-print("::notice title=Bundle size breakdown::" + json.dumps(keep, separators=(",", ":")).replace("%", "%25"))
-' "$RUNNER_TEMP/bundle-size-breakdown.json" || true
 fi
 # The 20 biggest growers and shrinkers against the previous nightly, per file and per component, so growth
 # cannot creep back while the app is cut. The previous nightly is the DMG the feed serves now (the same

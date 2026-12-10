@@ -7377,7 +7377,7 @@ jobs:
           SHADOW_FRESH_MANIFEST: ${{ steps.golden-shadow-capture.outputs.manifest }}
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/shadow-compare-golden.sh"
       - name: Bundle size budget
-        if: ${{ !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING }}
+        if: ${{ !env.LEFT_SLOT }}
         continue-on-error: true
         timeout-minutes: 5
         run: |

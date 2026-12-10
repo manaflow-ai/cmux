@@ -474,19 +474,50 @@ class NightlyNextOneJobTests(unittest.TestCase):
 
     def test_a_newer_push_takes_the_mac_after_the_feed(self) -> None:
         # Leo, 2026-11-25: "Just keep the train going like 24/7, constantly." Once the feed is written and
-        # nightly-next moved on, the size report and the deltas (6-7 min of the signing Mac) skip.
+        # nightly-next moved on, the deltas skip and the size step runs in receipt-only mode.
         steps = self.job["steps"]
         names = [s.get("name") for s in steps]
         hand = names.index("Hand the Mac to a newer nightly-next push after the feed")
         self.assertIs(steps[hand].get("continue-on-error"), True)
         self.assertIn("feed_written == 'true'", one_line(steps[hand].get("if")))
         self.assertIn("newer-push-waiting.sh", steps[hand]["run"])
-        for name in ("Bundle size budget", "Hand the deltas job its inputs"):
-            self.assertGreater(names.index(name), hand, name)
-            self.assertIn("!env.NEWER_PUSH_WAITING", one_line(steps[names.index(name)].get("if")), name)
+        deltas = names.index("Hand the deltas job its inputs")
+        self.assertGreater(deltas, hand)
+        self.assertIn("!env.NEWER_PUSH_WAITING", one_line(steps[deltas].get("if")))
+        budget = names.index("Bundle size budget")
+        self.assertGreater(budget, hand)
+        self.assertEqual(one_line(steps[budget].get("if")), "${{ !env.LEFT_SLOT }}")
         # What later jobs and Sentry need still runs.
         for name in ("Upload nightly variant artifacts", "Upload tested DMG digests"):
             self.assertNotIn("NEWER_PUSH_WAITING", one_line(steps[names.index(name)].get("if")), name)
+
+    def test_size_receipt_runs_before_optional_work(self) -> None:
+        script = ROOT / "scripts/ci/nightly-steps/verify-final-dmg-bundle-size-budget.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "final-dmg").mkdir()
+            (root / "final-dmg/test-arm64.dmg").write_bytes(b"dmg")
+            hdiutil = root / "hdiutil"
+            hdiutil.write_text(
+                '#!/bin/bash\n'
+                'if [ "$1" = attach ]; then\n'
+                '  mkdir -p "$5/cmux NIGHTLY.app/Contents"\n'
+                '  printf app > "$5/cmux NIGHTLY.app/Contents/payload"\n'
+                'fi\n'
+            )
+            hdiutil.chmod(0o755)
+            env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", RUNNER_TEMP=tmp,
+                       CHANNEL_DMG_PREFIX="test", NIGHTLY_VARIANT="arm64", NEWER_PUSH_WAITING="1")
+            run = subprocess.run(["bash", str(script)], cwd=root, env=env, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            receipt = next(line.removeprefix("::notice title=Bundle size breakdown::")
+                           for line in run.stdout.splitlines()
+                           if line.startswith("::notice title=Bundle size breakdown::"))
+            data = json.loads(receipt)
+            self.assertEqual(data["schema"], "cmux-bundle-breakdown/v1")
+            self.assertEqual(data["app_bytes"], 3)
+            self.assertEqual(data["dmg_bytes"], 3)
+            self.assertFalse((root / "bundle-size-summary.json").exists())
 
     def test_newer_push_waiting_reads_the_moved_ref(self) -> None:
         script = ROOT / "scripts/ci/nightly-steps/newer-push-waiting.sh"
