@@ -101,6 +101,54 @@ pub fn already(from: Place, to: Place) -> Value {
     json!({"status": "already", "from": from.as_str(), "to": to.as_str()})
 }
 
+/// How long [`move_now`] waits for `cmux move` to land the chat (its own deadline is 20 minutes).
+const MOVE_LIMIT: std::time::Duration = std::time::Duration::from_secs(21 * 60);
+
+/// `cmux move`'s words for moving `session` to `to`: Local is `here`. `None` for Auto, which
+/// left with Cloud v1 (#76577).
+pub fn move_words(session: &str, to: Place) -> Option<[String; 5]> {
+    let to = match to {
+        Place::Local => "here",
+        Place::Cloud => "cloud",
+        Place::Auto => return None,
+    };
+    Some(["move".into(), session.into(), "--to".into(), to.into(), "--json".into()])
+}
+
+/// Moves `session` to `to` with `cmux move` (the app's Move to Cloud and Bring Back Local), and
+/// answers once the app shows the chat there: `{status: "moved", to, move}` or
+/// `{status: "failed", to, error}`, never `moving`. Since #76577 `_acpmux/chat_move` is gone;
+/// `acpmux session place`, `move_chat` and `cmux chat move` all run this one move. Leo,
+/// 2026-12-08: "time cmux chat move … --on cloud --wait … status moving to cloud … 1.535 total …
+/// idk why you guys didnt just run this".
+pub async fn move_now(session: &str, to: Place) -> Value {
+    let failed = |error: String| json!({"status": "failed", "to": to.as_str(), "error": error});
+    let Some(words) = move_words(session, to) else {
+        return failed("AutoCloud is gone with Cloud v1; move to local or cloud".to_owned());
+    };
+    let mut command = tokio::process::Command::new(crate::login_env::cmux_cli());
+    command.args(&words).kill_on_drop(true).stdin(std::process::Stdio::null());
+    let output = match tokio::time::timeout(MOVE_LIMIT, command.output()).await {
+        Err(_) => return failed(format!("`cmux {}` took over 21 minutes", words.join(" "))),
+        Ok(Err(e)) => return failed(format!("could not run cmux: {e}")),
+        Ok(Ok(output)) => output,
+    };
+    let said = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_owned();
+    let answer: Option<Value> = serde_json::from_slice(&output.stdout).ok();
+    if output.status.success() {
+        return json!({"status": "moved", "to": to.as_str(), "move": answer});
+    }
+    let error = answer
+        .as_ref()
+        .and_then(|v| v["error"]["message"].as_str().or(v["message"].as_str()))
+        .map(str::to_owned)
+        .unwrap_or_else(|| {
+            let err = said(&output.stderr);
+            if err.is_empty() { said(&output.stdout) } else { err }
+        });
+    failed(error)
+}
+
 #[cfg(all(test, acpmux_tests_rest))]
 #[path = "chat_place_tests.rs"]
 mod tests;
