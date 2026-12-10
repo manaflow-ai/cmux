@@ -3,7 +3,7 @@
 
     python3 -m unittest scripts/cmux-next/tests/test_loop_clean_push.py
 
-2026-12-10: `loop push lane/composer-growth-frames-v2 --rebuild` on aws-m4pro-7 read
+2026-12-10: `loop push BRANCH --rebuild` on a fleet slot read
 {"mode": "clean", "ok": false, "needs_clean": ["Packages/macOS/CmuxNext/Package.swift"]}: remote apply read
 args.allow_clean, which no subcommand set, so a moved Package.swift wedged the slot. Leo (2026-12-06): "stop needing
 this ceremony all the time".
