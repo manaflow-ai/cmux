@@ -168,7 +168,12 @@ await requireBrowserLane("agent-pane-wheel-pass-through.test.ts", async () => {
           page.evaluate(() => {
             const box = document.querySelector<HTMLElement>(".acpmux-md-field")!;
             const rect = document.querySelector(".acpmux-composer-box")!.getBoundingClientRect();
-            return { top: box.scrollTop, end: box.scrollHeight - box.clientHeight, y: rect.y, height: rect.height };
+            return {
+              top: box.scrollTop,
+              end: box.scrollHeight - box.clientHeight,
+              y: rect.y,
+              height: rect.height,
+            };
           });
         const typed = await field();
         expect(typed.end).toBeGreaterThan(100);
@@ -188,7 +193,10 @@ await requireBrowserLane("agent-pane-wheel-pass-through.test.ts", async () => {
         expect(await wheelOver(page, ".acpmux-scroll", -1200)).toBeLessThan(-400);
         const history = await page.evaluate(() => {
           const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
-          return { top: scroller.scrollTop, below: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop };
+          return {
+            top: scroller.scrollTop,
+            below: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+          };
         });
         expect(history.top).toBeGreaterThan(400);
         expect(history.below).toBeGreaterThan(400);

@@ -130,32 +130,35 @@ await requireBrowserLane("composer-paste-caret-follows.test.ts", async () => {
       const state = window as ProbeWindow;
       const frames: Frame[] = [];
       state.__frames = frames;
-      state.__stopFrames = window.cmuxFrameSnapshots<Frame | undefined>(() => {
-        const field = document.querySelector(prompt);
-        if (!field) return undefined;
-        const node = [...field.querySelectorAll<HTMLElement>("[data-inline-attachment]")]
-          .map((element) => element.getBoundingClientRect())
-          .find((rect) => rect.width > 0);
-        const line = field.querySelector(".acpmux-md-caret-line");
-        const bar = document.querySelector<HTMLElement>(".acpmux-md-caret");
-        let caret: number | undefined;
-        if (line) {
-          if (bar && !bar.hidden) caret = bar.getBoundingClientRect().left;
-        } else {
-          const selection = document.getSelection();
-          const rects = selection?.rangeCount ? selection.getRangeAt(0).getClientRects() : undefined;
-          const rect = rects?.[rects.length - 1];
-          if (rect) caret = rect.left;
-        }
-        return {
-          chip: node && { left: node.left, right: node.right },
-          caret,
-          drawn: !!line,
-        };
-      }, (frame) => {
-        if (frame) frames.push(frame);
-        return true;
-      });
+      state.__stopFrames = window.cmuxFrameSnapshots<Frame | undefined>(
+        () => {
+          const field = document.querySelector(prompt);
+          if (!field) return undefined;
+          const node = [...field.querySelectorAll<HTMLElement>("[data-inline-attachment]")]
+            .map((element) => element.getBoundingClientRect())
+            .find((rect) => rect.width > 0);
+          const line = field.querySelector(".acpmux-md-caret-line");
+          const bar = document.querySelector<HTMLElement>(".acpmux-md-caret");
+          let caret: number | undefined;
+          if (line) {
+            if (bar && !bar.hidden) caret = bar.getBoundingClientRect().left;
+          } else {
+            const selection = document.getSelection();
+            const rects = selection?.rangeCount ? selection.getRangeAt(0).getClientRects() : undefined;
+            const rect = rects?.[rects.length - 1];
+            if (rect) caret = rect.left;
+          }
+          return {
+            chip: node && { left: node.left, right: node.right },
+            caret,
+            drawn: !!line,
+          };
+        },
+        (frame) => {
+          if (frame) frames.push(frame);
+          return true;
+        },
+      );
       const data = new DataTransfer();
       data.items.add(state.__shot!);
       const paste = new ClipboardEvent("paste", {
