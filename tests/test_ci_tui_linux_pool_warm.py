@@ -41,9 +41,13 @@ class LinuxPoolWarmTest(unittest.TestCase):
         record = named("Record the warm target")
         release = named("Release the pool warm target")
         namespace = named("Locate the persistent Linux target")["env"]["MACHINE_CHANNEL_WARM_POOL_NAMESPACE"]
+        self.assertEqual(build["env"]["MACHINE_CHANNEL_WARM_POOL_NAMESPACE"], namespace)
         for step in (build, record, release):
-            self.assertEqual(step["env"]["MACHINE_CHANNEL_WARM_POOL_NAMESPACE"], namespace)
             self.assertIn("steps.pool-warm-linux.outputs.disk", step["env"]["POOL_DISK"])
+        for step in (record, release):
+            self.assertIn("steps.pool-warm-linux.outputs.disk != ''", step["env"]["LINUX_POOL_NAMESPACE"])
+            self.assertNotIn("MACHINE_CHANNEL_WARM_POOL_NAMESPACE", step["env"])
+            self.assertIn('export MACHINE_CHANNEL_WARM_POOL_NAMESPACE="$LINUX_POOL_NAMESPACE"', step["run"])
         for mode in ("thin", "fat"):
             for pool in ("", "/persistent/slot/target"):
                 expected = pool or ("/home/runner/machine-channel-warm" if mode == "thin" else "/home/runner/cmux-tui-fat-warm")
@@ -56,7 +60,8 @@ class LinuxPoolWarmTest(unittest.TestCase):
                         result = subprocess.check_output(
                             ["bash", "-eu", "-c", selection + '\nprintf "%s" "$disk"'],
                             env={**os.environ, "LTO": mode, "POOL_DISK": pool,
-                                 "DARWIN_ON_LINUX": "false", "LINUX_TOOLCHAIN": "test-stamp"},
+                                 "DARWIN_ON_LINUX": "false", "LINUX_TOOLCHAIN": "test-stamp",
+                                 "LINUX_POOL_NAMESPACE": mode if pool else ""},
                             text=True,
                         )
                         self.assertEqual(result, expected)
@@ -116,9 +121,9 @@ class LinuxPoolWarmTest(unittest.TestCase):
         self.assertIn("steps.r2-cargo-strip.outcome == 'success'", named("Save the cargo build to R2")["if"])
         self.assertIn("steps.r2-cargo-strip.outputs.target-path", named("Save the cargo build to R2")["with"]["path"])
 
-    def test_dependency_snapshot_preserves_the_complete_persistent_target(self):
-        for pool in ("", "/persistent/slot/target"):
-            with self.subTest(pool=pool):
+    def test_dependency_snapshot_preserves_the_linux_target_and_keeps_darwin_strip(self):
+        for darwin_on_linux in ("false", "true"):
+            with self.subTest(darwin_on_linux=darwin_on_linux):
                 with tempfile.TemporaryDirectory() as folder:
                     repo = Path(folder)
                     target = repo / "persistent" / "target"
@@ -147,16 +152,18 @@ class LinuxPoolWarmTest(unittest.TestCase):
                         ["bash", "-euo", "pipefail", "-c", named("Strip the workspace's own output before the R2 save")["run"]],
                         cwd=repo,
                         env={**os.environ, "PATH": str(command.parent) + os.pathsep + os.environ["PATH"],
-                             "POOL_DISK": pool, "RUNNER_TEMP": str(temp),
+                             "DARWIN_ON_LINUX": darwin_on_linux, "RUNNER_TEMP": str(temp),
                              "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(repo / "summary"),
                              "REGISTRY": str(registry)},
                         check=True, capture_output=True, text=True,
                     )
-                    snapshot = Path(output.read_text().strip().split("=", 1)[1])
+                    snapshot = repo / output.read_text().strip().split("=", 1)[1]
                     relative = profile.relative_to(target)
-                    self.assertTrue((profile / "deps/libworkspace-123.rlib").is_file())
-                    self.assertTrue((profile / ".fingerprint/workspace-123/lib.json").is_file())
-                    self.assertTrue((profile / "incremental/session/object.o").is_file())
+                    preserved = darwin_on_linux == "false"
+                    self.assertEqual(snapshot.is_symlink(), not preserved)
+                    self.assertEqual((profile / "deps/libworkspace-123.rlib").is_file(), preserved)
+                    self.assertEqual((profile / ".fingerprint/workspace-123/lib.json").is_file(), preserved)
+                    self.assertEqual((profile / "incremental/session/object.o").is_file(), preserved)
                     self.assertFalse((snapshot / relative / "deps/libworkspace-123.rlib").exists())
                     self.assertFalse((snapshot / relative / "incremental").exists())
                     dependency = Path("deps/libdependency-123.rlib")

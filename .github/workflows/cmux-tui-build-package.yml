@@ -1649,15 +1649,19 @@ jobs:
           DARWIN_TOOLCHAIN: ${{ steps.darwin-cross.outputs.key }}-${{ hashFiles('scripts/ci/macos-cross.sh', 'scripts/ci/macos-stubs/**') }}
           POOL_DISK: ${{ steps.pool-warm-darwin.outputs.disk || steps.pool-warm-linux.outputs.disk }}
           LINUX_TOOLCHAIN: ${{ steps.pool-warm-linux.outputs.toolchain }}
-          MACHINE_CHANNEL_WARM_POOL_NAMESPACE: ${{ inputs.lto == 'thin' && 'thin' || 'fat' }}
+          LINUX_POOL_NAMESPACE: ${{ steps.pool-warm-linux.outputs.disk != '' && (inputs.lto == 'thin' && 'thin' || 'fat') || '' }}
         shell: bash
         run: |
           set -euo pipefail
-          disk=${POOL_DISK:-/home/runner/cmux-tui-fat-warm}
+          disk=/home/runner/cmux-tui-fat-warm
           [[ "$LTO" != thin || "$DARWIN_ON_LINUX" == true ]] || disk=/home/runner/machine-channel-warm
           disk=${POOL_DISK:-$disk}
-          [[ "$DARWIN_ON_LINUX" == true ]] || export MACHINE_CHANNEL_WARM_TOOLCHAIN="$LINUX_TOOLCHAIN"
-          [[ "$DARWIN_ON_LINUX" != true ]] || export MACHINE_CHANNEL_WARM_TOOLCHAIN="$DARWIN_TOOLCHAIN"
+          if [[ "$DARWIN_ON_LINUX" == true ]]; then
+            export MACHINE_CHANNEL_WARM_TOOLCHAIN="$DARWIN_TOOLCHAIN"
+          elif [[ -n "$LINUX_POOL_NAMESPACE" ]]; then
+            export MACHINE_CHANNEL_WARM_TOOLCHAIN="$LINUX_TOOLCHAIN"
+            export MACHINE_CHANNEL_WARM_POOL_NAMESPACE="$LINUX_POOL_NAMESPACE"
+          fi
           scripts/ci/machine-channel-warm-target.sh record "$disk" "$WARM_TARGET" \
             || echo "warning: warm target record failed" >&2
 
@@ -1811,11 +1815,12 @@ jobs:
         continue-on-error: true
         env:
           REGISTRY: ${{ steps.r2-cargo-key.outputs.registry }}
+          DARWIN_ON_LINUX: ${{ matrix.darwin_on_linux }}
         shell: bash
         run: |
           set -euo pipefail
           cache_target=cmux-tui/target
-          if [[ -L "$cache_target" ]]; then
+          if [[ "$DARWIN_ON_LINUX" != true && -L "$cache_target" ]]; then
             # Stripping only unlinks workspace outputs. A hardlinked snapshot keeps
             # the complete persistent tree and publishes the dependency cache too.
             cache_target="$(mktemp -d "$RUNNER_TEMP/cmux-tui-r2-target.XXXXXX")"
@@ -1925,9 +1930,11 @@ jobs:
         env:
           WARM_TARGET: ${{ matrix.build_target }}
           POOL_DISK: ${{ steps.pool-warm-darwin.outputs.disk || steps.pool-warm-linux.outputs.disk }}
-          MACHINE_CHANNEL_WARM_POOL_NAMESPACE: ${{ inputs.lto == 'thin' && 'thin' || 'fat' }}
+          LINUX_POOL_NAMESPACE: ${{ steps.pool-warm-linux.outputs.disk != '' && (inputs.lto == 'thin' && 'thin' || 'fat') || '' }}
         shell: bash
-        run: scripts/ci/machine-channel-warm-target.sh release "$POOL_DISK" "$WARM_TARGET"
+        run: |
+          [[ -z "$LINUX_POOL_NAMESPACE" ]] || export MACHINE_CHANNEL_WARM_POOL_NAMESPACE="$LINUX_POOL_NAMESPACE"
+          scripts/ci/machine-channel-warm-target.sh release "$POOL_DISK" "$WARM_TARGET"
 
   # The Windows daemon is built on Linux (scripts/ci/windows-gnu-cross-build.sh): the
   # same reviewed MinGW-Builds runtime (package-notices.json windows_gnu, sha256-checked),
