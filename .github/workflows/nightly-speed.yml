@@ -33,7 +33,7 @@ jobs:
     with:
       name: nightly-speed
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   speed:
     if: github.repository == 'manaflow-ai/cmux'
