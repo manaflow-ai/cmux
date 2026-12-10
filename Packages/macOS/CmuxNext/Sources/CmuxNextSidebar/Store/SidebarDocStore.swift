@@ -98,7 +98,7 @@ public final class SidebarDocStore {
     /// Posted when a change was refused (by the mirror or the daemon), with its `key` in userInfo:
     /// a list holding that drop's look lets it go.
     nonisolated public static let refusedNotification = Notification.Name("cmux.sidebar.docRefused")
-    /// Posted when a change changed nothing (a no-op move echoes no batch), with its `key`: a list holding its look lets it go.
+    /// Posted when a change `key` settled: a no-op reply, or its batch's echo (`applyReceived`); a list holding that drop's look, its rows unchanged, lets it go.
     nonisolated public static let settledNotification = Notification.Name("cmux.sidebar.docSettled")
     /// The idempotency key of the last change sent (a list matches a drop's notifications by it).
     public private(set) var lastIntentKey: String?
@@ -261,8 +261,8 @@ public final class SidebarDocStore {
         // The launch snapshot's document is not the chain a batch extends: batches wait for the first load.
         guard case .live = storedDocPhase else { return }
         // The mirror drops the pending intent with the batch's key in every case: so do its record writes.
-        let key = SidebarDocWire.Batch.key(of: data)
-        if let key { answeredKeys[key] = nil }
+        let key = SidebarDocWire.Batch.key(of: data); if let key { answeredKeys[key] = nil }
+        defer { if let key { NotificationCenter.default.post(name: Self.settledNotification, object: self, userInfo: ["key": key]) } } // after the batch is applied
         let settled = !pendingRecords.isEmpty && key.map { pendingRecords.remove($0) } == true
         // The reducer judges the revision chain: a skipped one refetches. While a Chief change waits, the mirror also
         // names the intents the batch settled or dropped.
