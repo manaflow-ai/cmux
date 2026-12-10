@@ -62,3 +62,24 @@ public final class SidebarCarriedDrop {
         }
     }
 }
+
+/// What an app drag brings to a sidebar: the machine of its tabs or workspaces, and for a workspace drag the
+/// workspaces it carries. The app's drop target for a sidebar holds one for the drag and hands it to the sidebar at
+/// every move (`SidebarView.tabDragUpdate`), so the drop table is asked once a drag.
+@MainActor
+public struct SidebarDragSource {
+    /// Machine of the dragged tabs or workspaces; drops stay on it.
+    public var machine: MachineID = .local
+    /// The workspaces a workspace drag carries: the sidebar offers them no place its document's drop table refuses,
+    /// as its own drag does. Nil for a tab drag and for a carried group.
+    public private(set) var carried: SidebarCarriedDrop?
+
+    public init() {}
+
+    /// A workspace drag over the sidebar: its rows' machine and the ids of the workspaces it carries, kept from the
+    /// first move that names any. None for a carried group, which moves by its own rule.
+    public mutating func carry(_ workspaces: [String], from machine: MachineID) {
+        self.machine = machine
+        if carried == nil, !workspaces.isEmpty { carried = SidebarCarriedDrop(workspaces: workspaces.map { WorkspaceID($0) }) }
+    }
+}
