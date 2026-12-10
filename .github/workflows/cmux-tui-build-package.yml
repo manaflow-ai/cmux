@@ -676,6 +676,13 @@ jobs:
           key: ${{ steps.pane-compiler-cache.outputs.key }}
           restore-keys: ${{ steps.pane-compiler-cache.outputs.prefix }}
 
+      # The pane builds cmux-github-refs as Wasm during dependency installation.
+      - name: Set up pinned Rust and build targets
+        if: steps.stored.outputs.hit != 'true'
+        uses: ./.github/actions/setup-cmux-tui-rust
+        with:
+          targets: wasm32-unknown-unknown ${{ matrix.target }}
+
       - name: Build the production pane into the daemon package
         if: steps.stored.outputs.hit != 'true'
         shell: bash
@@ -703,10 +710,6 @@ jobs:
           path: ${{ steps.pane-compiler-cache.outputs.dir }}
           key: ${{ steps.pane-compiler-cache.outputs.key }}
 
-      - name: Set up pinned Rust
-        if: steps.stored.outputs.hit != 'true'
-        uses: ./.github/actions/setup-cmux-tui-rust
-
       # The Go libtailscale's go.mod asks for (go >= 1.27.1), as cmux-tui.yml's macOS job pins it.
       # Not daemon/remote/go.mod: that is cmuxd-remote's exact Go (1.26.x), and setup-go
       # sets GOTOOLCHAIN=local, so cmux-tailnet's build.rs then refused it.
@@ -716,11 +719,6 @@ jobs:
         with:
           go-version-file: cmux-tui/crates/cmux-tailnet/go-version
           cache: false
-
-      - name: Install Rust target
-        if: steps.stored.outputs.hit != 'true'
-        shell: bash
-        run: rustup target add ${{ matrix.target }}
 
       - name: Test the cargo groups runner
         if: ${{ (runner.os == 'Linux') && steps.stored.outputs.hit != 'true' }}
