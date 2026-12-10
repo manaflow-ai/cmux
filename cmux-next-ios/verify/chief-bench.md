@@ -187,5 +187,13 @@ before anything moves, not a hitch in something moving, so it has its own target
 100 ms for the others) and `held to 5` leaves it out: the phase's lateness is its `main late` without
 the one longest turn. Every other phase is held to `main late` as it is. Both columns are printed.
 
+`main late` is a rate over the phase's frames (`cpuSeconds`, first frame to last), and the phase's
+`seconds` is its wall time, which also holds the commands that begin and end it (5.0 s against 3.7 s
+in an open). Until 2026-12-10 the script took the response turn out of `rate × seconds`, which left
+time that was never late: an open whose only late frame was its response turn read 27.5 ms/s after
+that turn. The result now carries the total (`cpuLate60Ms`) and its span, and the turn is taken out
+of the total. For older results one late frame (`cpuOver60Frames`) is the turn itself, and with more
+the old figure stands as an upper bound.
+
 The test fails only on what no host changes. Frame times are compared by the script, same host, before
 and after.

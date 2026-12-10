@@ -34,6 +34,11 @@ public struct ChiefBenchPhase: Codable, Sendable {
     /// work would cause at 60 Hz (16.7 ms) and at 120 Hz (8.3 ms), whatever the host renders.
     public var cpuLate60MsPerSecond = 0.0
     public var cpuLate120MsPerSecond = 0.0
+    /// The 60 Hz figure in all (ms), and the time it is a rate over (s): from the phase's first
+    /// frame to its last, which is shorter than `seconds` (the phase's wall time, with the
+    /// commands that begin and end it). Taking one turn out of a rate needs both.
+    public var cpuLate60Ms = 0.0
+    public var cpuSeconds = 0.0
     /// Main-thread time per second (ms/s) spent drawing SwiftUI content in software: a view
     /// SwiftUI could not hand to the render server as layers (text cross-fading inside an
     /// animation, a masked or blended group) is drawn again in the app for each of its frames.
@@ -211,7 +216,10 @@ final class ChiefBenchRecorder {
         let duration = max(0.001, stats.durationSeconds)
         phase.cpuOver60Frames = cpu.filter { $0 > 1000.0 / 60 }.count
         phase.cpuOver120Frames = cpu.filter { $0 > 1000.0 / 120 }.count
-        phase.cpuLate60MsPerSecond = Self.round(cpu.reduce(0) { $0 + max(0, $1 - 1000.0 / 60) } / duration)
+        let late60 = cpu.reduce(0) { $0 + max(0, $1 - 1000.0 / 60) }
+        phase.cpuLate60MsPerSecond = Self.round(late60 / duration)
+        phase.cpuLate60Ms = Self.round(late60)
+        phase.cpuSeconds = Self.round(duration, 3)
         phase.cpuLate120MsPerSecond = Self.round(cpu.reduce(0) { $0 + max(0, $1 - 1000.0 / 120) } / duration)
         phase.softwareDrawMsPerSecond = Self.round(ChiefBenchStackSampler.milliseconds(in: stacks, under: "CGDrawingLayer") / duration)
         let updates = open.updateMs.sorted()
@@ -305,6 +313,12 @@ final class ChiefBenchRecorder {
         guard let controller = ChiefDemoHook.shared.controller else {
             open.previous = [:]
             open.coast = [nil, nil]
+            // Before the conversation's screen exists (an open's first turns): the frame's
+            // time still belongs to the phase, and the trace says when it was spent.
+            if open.traced {
+                trace.append("{\"t\":\(String(format: "%.4f", tick.timestamp - open.started)),\"dt\":\(String(format: "%.2f", interval * 1000)),"
+                    + "\"cpu\":\(String(format: "%.2f", (open.cpu.last ?? 0) * 1000)),\"screen\":false}")
+            }
             return
         }
         observe(controller)

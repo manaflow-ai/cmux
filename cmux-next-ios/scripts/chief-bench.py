@@ -158,10 +158,21 @@ def late(phase: str, m: dict) -> float:
     value = m.get("cpuLate60MsPerSecond", 0)
     if phase not in RESPONSE:
         return value
+    turn = max(0.0, m.get("cpuMaxMs", 0) - FRAME_MS)
+    # The rate is over the frames' own span (`cpuSeconds`), not the phase's wall time (`seconds`,
+    # which also holds the commands that begin and end the phase: 5.0 s against 3.7 s in an
+    # open). Taking the turn out of `value * seconds` left time that was never late: an open
+    # whose one late frame was its response turn read 27.5 ms/s "after its response turn".
+    if m.get("cpuSeconds", 0) > 0 and "cpuLate60Ms" in m:
+        return max(0.0, m["cpuLate60Ms"] - turn) / m["cpuSeconds"]
+    # Results from before both were written: one late frame is the response turn itself.
+    # With more, the wall time gives an upper bound.
+    if "cpuOver60Frames" in m and m["cpuOver60Frames"] <= 1:
+        return 0.0
     seconds = m.get("seconds", 0)
     if seconds <= 0:
         return value
-    return max(0.0, value * seconds - max(0.0, m.get("cpuMaxMs", 0) - FRAME_MS)) / seconds
+    return max(0.0, value * seconds - turn) / seconds
 
 
 def check(pooled: dict) -> list[str]:
