@@ -156,7 +156,7 @@ count again: workspaces, busy terminals, agents and pages. The burst stays `--ev
 
 ## Tests
 
-`cargo test -p cmux-tui -- cli::app::perf` runs the unit tests in `perf/tests.rs` and
+`cargo test -p cmux-tui-lib --lib cli::app::perf` runs the unit tests in `perf/tests.rs` and
 `perf_doctor_tests.rs` (through `cmux-ci test`). They cover percentiles, p50 beside p95, warmup and
 low-n, the probe's rounds and summary, `--probe`, `--probe-samples` and `--gpu` parsing and their
 report sections and lines, the `ioreg` parser and GPU section, the doctor report read as numbers
