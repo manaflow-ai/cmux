@@ -36,16 +36,19 @@ actor ListPageSizer {
     /// `page_bytes` when the daemon takes it, and every reply is timed for the next.
     nonisolated static func sizing(
         _ sizer: ListPageSizer?,
-        _ request: @escaping @Sendable ([String: Any]) async throws -> Data
+        _ request: @escaping @Sendable (Data) async throws -> Data
     ) -> @Sendable (Data) async throws -> Data {
         { json in
-            var asked: [String: Any] = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
-            guard let sizer else { return try await request(asked) }
-            if asked["after"] != nil, asked["since"] == nil, let bytes = await sizer.pageBytes() {
+            guard let sizer else { return try await request(json) }
+            var sent = json
+            if let bytes = await sizer.pageBytes(),
+               var asked = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any],
+               asked["after"] != nil, asked["since"] == nil {
                 asked["page_bytes"] = bytes
+                sent = (try? JSONSerialization.data(withJSONObject: asked)) ?? json
             }
             let started = ContinuousClock.now
-            let reply = try await request(asked)
+            let reply = try await request(sent)
             await sizer.note(textBytes: reply.count, took: ContinuousClock.now - started)
             return reply
         }

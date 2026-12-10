@@ -12,8 +12,8 @@ import Testing
         let asked = Asked()
         let sizer = ListPageSizer()
         let reply = Data(repeating: 0x20, count: 64 * 1024)
-        let request = ListPageSizer.sizing(sizer) { params in
-            asked.params.append(params)
+        let request = ListPageSizer.sizing(sizer) { json in
+            asked.params.append((try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:])
             return reply
         }
         _ = try await request(JSONSerialization.data(withJSONObject: ["limit": 100_000, "after": 10]))
@@ -27,8 +27,8 @@ import Testing
 
     @Test func aDaemonWithoutTheCapabilityIsAskedAsBefore() async throws {
         let asked = Asked()
-        let request = ListPageSizer.sizing(nil) { params in
-            asked.params.append(params)
+        let request = ListPageSizer.sizing(nil) { json in
+            asked.params.append((try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:])
             return Data("{}".utf8)
         }
         _ = try await request(JSONSerialization.data(withJSONObject: ["limit": 100_000, "after": 10]))

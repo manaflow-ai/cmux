@@ -1200,8 +1200,9 @@ public final class WorkspaceSync {
         let saved: @Sendable (WholeListResume?) async -> Void = resumeSaver(for: client)
         let firstRows: (@Sendable (Data) async -> Void)? = firstRowsHandler(for: client)
         let sizer: ListPageSizer? = daemonCapabilities?.contains(Self.pageBytesCapability) == true ? ListPageSizer() : nil
-        let page: @Sendable (Data) async throws -> Data = ListPageSizer.sizing(sizer) { asked in
-            try await client.requestReceiving("list-workspaces", params: asked).data
+        let page: @Sendable (Data) async throws -> Data = ListPageSizer.sizing(sizer) { json in
+            let asked: [String: Any] = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
+            return try await client.requestReceiving("list-workspaces", params: asked).data
         }
         return try await Self.wholeList(params: params, pages: true, snapshots: snapshots, first: first, resume: resume,
                                         macID: macID, saved: saved, firstRows: firstRows, request: page)
@@ -1366,8 +1367,9 @@ public final class WorkspaceSync {
                     let resume: WholeListResume? = freshResume
                     let saved: @Sendable (WholeListResume?) async -> Void = resumeSaver(for: client)
                     let sizer: ListPageSizer? = daemonCapabilities?.contains(Self.pageBytesCapability) == true ? ListPageSizer() : nil
-                    let page: @Sendable (Data) async throws -> Data = ListPageSizer.sizing(sizer) { asked in
-                        try await client.requestReceiving("list-workspaces", params: asked).data
+                    let page: @Sendable (Data) async throws -> Data = ListPageSizer.sizing(sizer) { json in
+                        let asked: [String: Any] = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
+                        return try await client.requestReceiving("list-workspaces", params: asked).data
                     }
                     // Pages cut from one snapshot when the Mac says it makes them (`snapshotList`).
                     let snapshots: Bool = daemonCapabilities?.contains(Self.snapshotCapability) == true
