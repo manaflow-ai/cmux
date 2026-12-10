@@ -178,15 +178,10 @@ extension MacInstallIdentity {
 
 extension CloudAuth {
     /// The backend team `cmux auth token` mints for (``CloudAccessToken/team(requested:activeStackTeam:managedStackTeam:stackProjectID:)``):
-    /// the asked team, else the active one; a managed device only its managed team.
-    public func accessTokenTeam(requested: String?) throws -> String? {
-        try CloudAccessToken.team(requested: requested, activeStackTeam: activeTeam.id, managedStackTeam: managedTeamID,
-                                  stackProjectID: configuration.stackProjectID)
-    }
-
-    /// Resolves a composer or Settings team row, which can name a Stack membership or the install's backend team.
-    public func accessTokenTeam(pickerTeam: String?) throws -> String? {
-        try accessTokenTeam(requested: CloudAccessToken.team(requested: nil, activeStackTeam: pickerTeam, managedStackTeam: nil, stackProjectID: configuration.stackProjectID))
+    /// the asked team, else a picker row's (a Stack membership or the backend team), else the active one; a managed device only its managed team.
+    public func accessTokenTeam(requested: String?, pickerTeam: String? = nil) throws -> String? {
+        try CloudAccessToken.team(requested: requested ?? pickerTeam.flatMap { try CloudAccessToken.team(requested: nil, activeStackTeam: $0, managedStackTeam: nil, stackProjectID: configuration.stackProjectID) },
+                                  activeStackTeam: activeTeam.id, managedStackTeam: managedTeamID, stackProjectID: configuration.stackProjectID)
     }
 
     /// The bearer the platform's machine routes take (join-token mint, credentials list, revoke, rotate,
