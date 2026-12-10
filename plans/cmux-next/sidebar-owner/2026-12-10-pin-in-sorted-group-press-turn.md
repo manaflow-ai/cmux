@@ -1,0 +1,1 @@
+- 2026-12-10 (lane/group-edges): Sidebar-Look: a person's Pin or Unpin of a member of a group sorted by name or by recent now draws its mark and its rows in the press's turn, as a manual group's already did (`SidebarDocProjection.pinningInGroup`); the same mark and place as before, only sooner.

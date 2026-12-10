@@ -3,10 +3,15 @@ import Foundation
 extension SidebarDocProjection {
     /// This projection with `item`, a workspace member of a group, pinned (`pinned`) or unpinned inside its group, as
     /// the reducer places it (pinning-DESIGN.md): a pin goes to the end of the group's pinned members, an unpin right
-    /// under them, first among the unpinned ones. Both are the same slot, the count of the other pinned members. Nil
-    /// where that rule alone does not say the place: a member that is no group's, already in the asked state, or
-    /// archived (a pin brings it back first); a sorted group; a group with url, tab or app members or groups inside it
-    /// (they share the members' order). The projection the mirror makes later then shows the change.
+    /// under them, first among the unpinned ones. Both are the same slot, the count of the other pinned members. A sorted
+    /// group takes that document order too: its sort applies when its rows are listed. Nil where that rule alone does
+    /// not say the place: a member that is no group's, already in the asked state, or archived (a pin brings it back
+    /// first); a group with url, tab or app members or groups inside it (they share the members' order). The projection
+    /// the mirror makes later then shows the change.
+    ///
+    /// The rule is the reducer's (`pinned_side` and `unpin` in cmux-layout-reducer `sidebar_doc`). It is read here
+    /// because the app links a pinned build of the reducer's library: a reducer call answering a group's members can
+    /// replace it once a library that has one is pinned.
     ///
     /// A person's Pin or Unpin of a group member shows this in the press's turn (`SidebarDocStore.setPinned`), with no
     /// projection made: the mirror's own projection, made off the main actor, confirms it and draws the same rows.
@@ -33,7 +38,7 @@ extension SidebarDocProjection {
 
     /// Moves `item` to the slot after `group`'s other pinned members. False where the rule does not decide the place.
     private func repin(_ group: inout Group, item: String, pinned: Bool) -> Bool {
-        guard groupSorts[group.id] == nil, group.listed.isEmpty, !hasGroups(inside: group.id),
+        guard group.listed.isEmpty, !hasGroups(inside: group.id),
               group.memberItems.count == group.members.count,
               let from = group.memberItems.firstIndex(of: item) else { return false }
         let ref = group.members[from]
