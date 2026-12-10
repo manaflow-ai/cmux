@@ -147,7 +147,12 @@ public final class PhoneTabView: NSView {
     }
 
     public func select(_ id: PhoneDeviceID) {
-        if id != deviceID { stopLive() }
+        if id != deviceID {
+            stopLive()
+            // The old phone's last frame never stands in for the new one: the outline shows until it draws.
+            screen.endVideo()
+            screen.show(image: nil)
+        }
         deviceID = id
         syncControls()
         reloadFrame()
@@ -168,6 +173,10 @@ extension PhoneTabView {
                 return
             }
             self.stillFrameTouch(phase, point)
+        }
+        screen.onIdleClick = { [weak self] in
+            guard let self, !self.bootButton.isHidden, self.bootButton.isEnabled else { return }
+            self.bootButton.performClick(nil)
         }
         screen.onSwipe = { [weak self] from, to in self?.wheelSwipe(from: from, to: to) }
         screen.onPaste = { [weak self] text in self?.paste(text) }

@@ -30,6 +30,8 @@ public final class PhoneScreenView: NSView, NSMenuItemValidation {
     var onSwipe: (@MainActor (CGPoint, CGPoint) -> Void)?
     /// Command-V or Edit > Paste while the screen has focus: the Mac's clipboard text.
     var onPaste: (@MainActor (String) -> Void)?
+    /// A click on the empty phone outline (nothing shown yet): the tab boots a shut down phone.
+    var onIdleClick: (@MainActor () -> Void)?
     /// Whether the phone shown now takes a paste (ready, and its backend has a clipboard).
     var canPaste: @MainActor () -> Bool = { false }
     /// Where a trackpad scroll's touch is now (0...1), while one is down, and where it began.
@@ -176,6 +178,11 @@ public final class PhoneScreenView: NSView, NSMenuItemValidation {
     override public func mouseDown(with event: NSEvent) {
         // A click during a two-finger scroll: the scroll's finger lifts first, so the click is its own touch.
         endScroll()
+        if contentSize == .zero {
+            let local = convert(event.locationInWindow, from: nil)
+            if Self.placeholderRect(in: bounds).contains(local) { onIdleClick?() }
+            return
+        }
         window?.makeFirstResponder(self)
         touch(.began, event)
     }

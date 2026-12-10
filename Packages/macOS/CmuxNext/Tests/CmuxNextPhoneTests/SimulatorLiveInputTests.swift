@@ -177,6 +177,24 @@ final class FakeSimulatorHID: SimulatorHIDSending {
         #expect(carry.add(CGPoint(x: 0, y: 40.0 / 600)) != nil)
     }
 
+    /// A shut down phone is its empty outline: a click on it boots the phone (the tab's Boot), never a touch.
+    @MainActor @Test func aClickOnTheEmptyOutlineBootsNotTouches() throws {
+        let view = PhoneScreenView(frame: NSRect(x: 0, y: 0, width: 300, height: 600))
+        var idle = 0
+        var touches = 0
+        view.onIdleClick = { idle += 1 }
+        view.onTouch = { _, _ in touches += 1 }
+        func click(_ x: CGFloat, _ y: CGFloat) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: x, y: y), modifierFlags: [],
+                                            timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0,
+                                            clickCount: 1, pressure: 1))
+        }
+        view.mouseDown(with: try click(150, 300))
+        view.mouseDown(with: try click(2, 2)) // beside the outline: nothing
+        #expect(idle == 1)
+        #expect(touches == 0)
+    }
+
     /// A modifier still held when the screen loses focus is released on the phone, never left stuck.
     @MainActor @Test func aHeldShiftIsReleasedWhenTheScreenLosesFocus() throws {
         let view = PhoneScreenView(frame: NSRect(x: 0, y: 0, width: 300, height: 600))
