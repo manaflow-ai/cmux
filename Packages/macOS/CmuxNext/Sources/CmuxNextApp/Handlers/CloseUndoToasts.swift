@@ -65,12 +65,14 @@ final class CloseUndoToasts {
     /// Takes `ids` of `pane`, whose pages decide their close, out of its strip in this turn (`PageCloseHides`).
     /// An emptied pane uses the same reversible close as a terminal's pending close (`TabCloseGuard`).
     func hidePages(_ ids: [StripTabID], in pane: PaneController) {
-        pageHides.hide(ids.map(\.rawValue)) { [weak pane] id in
+        pageHides.hide(ids.map(\.rawValue)) { [weak self, weak pane] id in
             guard let pane, let surface = pane.tab(StripTabID(id))?.surface else { return nil }
             return HiddenTabClose.hide([surface], in: pane.daemon.store, panes: [pane.hiddenClosePresentation()], lifted: [{
                 pane.workspace?.layoutModel.handOffPaneClose(pane.layoutPaneID)
             }]).map { hide in
-                .init(lift: hide.lift, restore: hide.restore, close: { hide.lift(); pane.close([StripTabID(id)], userClose: false) }) }
+                .init(lift: hide.lift, restore: hide.restore, joinClose: { [weak self] in
+                    self?.pageDecidedCloses.absorb([(pane, [StripTabID(id)])]).isEmpty == true
+                }, close: { hide.lift(); pane.close([StripTabID(id)], userClose: false) }) }
         }
     }
 
@@ -137,9 +139,6 @@ final class CloseUndoToasts {
         // A tab still being created is cancelled now and leaves the gesture: no question, read or daemon close for it (CancelledCreation).
         let pending = Set(parts.flatMap { part in part.ids.filter { part.pane.daemon.store.creations.isPending(tab: $0.rawValue) } })
         let resolved: [(pane: PaneController, ids: [StripTabID])] = parts.map { part in part.pane.close(part.ids.filter(pending.contains)); return (part.pane, part.ids.map { part.pane.tab($0).map { StripTabID($0.id) } ?? $0 }) } // a stand-in the store replaced: its tab's id, so that tab's page decides its close (#31837)
-        // A tab already closing left the store's visible records with its close intent, so a
-        // second close of it (before the daemon answered the first) finds nothing to close.
-        // A page's own close of its tab, after a close of several tabs waited for it, joins that close.
         let undoToasts = parts.first?.pane.services.closedTabs?.undoToasts
         // A close of a tab whose page was deciding (the page's own close after it decided, a close
         // button): that decision is over; the close below starts a new one if the page decides again.

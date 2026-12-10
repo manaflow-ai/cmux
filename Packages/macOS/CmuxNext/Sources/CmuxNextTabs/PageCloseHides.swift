@@ -27,17 +27,22 @@ public final class PageCloseHides {
         public var lift: @MainActor () -> Void
         /// The tab comes back at its place, selected as it was.
         public var restore: @MainActor () -> Void
+        /// Joins the tab to a pending grouped close using the pane that hid it.
+        public var joinClose: @MainActor () -> Bool
         /// The page stayed silent past the limit: close the tab without asking (its close lifts the hide).
         public var close: @MainActor () -> Void
 
-        public init(lift: @escaping @MainActor () -> Void, restore: @escaping @MainActor () -> Void, close: @escaping @MainActor () -> Void) {
+        public init(lift: @escaping @MainActor () -> Void, restore: @escaping @MainActor () -> Void,
+                    joinClose: @escaping @MainActor () -> Bool = { false }, close: @escaping @MainActor () -> Void) {
             self.lift = lift
             self.restore = restore
+            self.joinClose = joinClose
             self.close = close
         }
     }
 
-    private var entries: [String: (hide: Hide, timer: DemandTimer)] = [:]
+    // A nil timer means the page closed and its gesture owns the remaining hide.
+    private var entries: [String: (hide: Hide, timer: DemandTimer?)] = [:]
     private let clock: any Clock<Duration>
     /// The longest a hidden page may stay silent before its tab closes without asking.
     public var limit: Duration = .seconds(5)
@@ -56,10 +61,15 @@ public final class PageCloseHides {
         for id in ids where entries[id] == nil { if let hide = make(id) { add(id, hide) } }
     }
 
-    /// The page asked to close its tab (`close`) or to come forward for its question: a hidden tab's hide lifts as its
-    /// close takes it out in this turn, or the tab comes back.
-    public func pageRequested(_ id: String, close: Bool) {
-        if close { lift([id]) } else { restore(id) }
+    /// A grouped close keeps its tab hidden until it sends the group. Otherwise lift for the normal close route.
+    public func pageClosed(_ id: String) -> Bool {
+        guard let entry = entries[id] else { return false }
+        guard let timer = entry.timer else { return true }
+        timer.cancel()
+        entries[id]?.timer = nil
+        if entry.hide.joinClose() { return true }
+        lift([id])
+        return false
     }
 
     /// Tab `id` was hidden by `hide` while its page decides.
@@ -78,14 +88,14 @@ public final class PageCloseHides {
     /// The page asks its question: its tab comes back. False when it was not hidden.
     @discardableResult
     public func restore(_ id: String) -> Bool {
-        guard let hide = take(id) else { return false }
+        guard entries[id]?.timer != nil, let hide = take(id) else { return false }
         hide.restore()
         return true
     }
 
     private func take(_ id: String) -> Hide? {
         guard let entry = entries.removeValue(forKey: id) else { return nil }
-        entry.timer.cancel()
+        entry.timer?.cancel()
         return entry.hide
     }
 

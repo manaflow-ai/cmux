@@ -224,9 +224,11 @@ struct BrowserTabCloseWaitsForPageTests {
             try await PinnedPageTests.until({ screenPanes().count == 2 && screenPanes().allSatisfy { !$0.tabs.isEmpty } && window.workspaceContent?.panes.count == 2 },
                                             within: .seconds(30), report: { "\(screenPanes().count) panes" })
             let right = try #require(screenPanes().first { $0 !== first })
+            let urls = ["https://example.com/closing-pane-a", "https://example.com/closing-pane-b"]
+            let expectedURLs = Set(urls)
             var ids: [String] = []
-            for name in ["a", "b"] {
-                let page = try await connection.newFrontendBrowserTab(url: "https://example.com/\(name)", engine: .webkit, in: right.handle, activate: true)
+            for url in urls {
+                let page = try await connection.newFrontendBrowserTab(url: url, engine: .webkit, in: right.handle, activate: true)
                 try await PinnedPageTests.until({ store.tab(surface: page.surface) != nil })
                 ids.append(try #require(store.tab(surface: page.surface)).id)
             }
@@ -253,12 +255,19 @@ struct BrowserTabCloseWaitsForPageTests {
             #expect(controller.orderedIDs.isEmpty, "deciding tabs stayed in their strip: \(controller.orderedIDs)")
             // The pages close, one after the other, as Chromium reports them.
             deciding = []
-            for page in pages { services.cache.pageRequests.browserTab(page, didRequest: .close) }
+            services.cache.pageRequests.browserTab(pages[0], didRequest: .close)
+            #expect(undo.pageDecidedCloses.isWaiting && undo.pageHides.contains(ids[0]), "the first page left the group before the second answered")
+            services.cache.pageRequests.browserTab(pages[1], didRequest: .close)
             try await PinnedPageTests.until({ ids.allSatisfy { store.liveTreeLists(tab: $0) == false } }, within: .seconds(10),
                                             report: { "open: \(ids.filter { store.liveTreeLists(tab: $0) != false })" })
-            let fresh = { store.closedItems.filter { !seen.contains($0.id) } }
-            try await PinnedPageTests.until({ fresh().flatMap(\.tabs).count >= 2 }, report: { "closed: \(fresh().map { ($0.id, $0.tabs.count) })" })
-            #expect(fresh().count == 1, "one gesture stored \(fresh().count) Reopen Closed steps: \(fresh().map(\.tabs.count))")
+            // The setup terminal's history record can arrive independently of the browser close.
+            let fresh = { store.closedItems.filter { !seen.contains($0.id) }.map(\.tabs) }
+            let matching = { fresh().filter { !expectedURLs.isDisjoint(with: $0.compactMap(\.url)) } }
+            try await PinnedPageTests.until({ expectedURLs.isSubset(of: matching().flatMap { $0.compactMap(\.url) }) },
+                                            report: { "closed: \(fresh().map { $0.map(\.url) })" })
+            let groups = matching()
+            try #require(groups.count == 1, "one gesture stored multiple Reopen Closed steps: \(groups.map { $0.map(\.url) })")
+            #expect(groups[0].count == 2 && Set(groups[0].compactMap(\.url)) == expectedURLs)
         }
     }
 }
