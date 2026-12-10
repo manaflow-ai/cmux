@@ -242,6 +242,8 @@ public final class WorkspaceSync {
         var topology: Bool
         /// The changed rows, while one update is all the frame holds (`WorkspaceProjection.ChangedRows`).
         var changedRows: WorkspaceProjection.ChangedRows?
+        /// A progressive read's rows the list does not show yet (`WorkspaceProjection.Update.hidden`).
+        var hidden: Set<String> = []
     }
     @ObservationIgnored private var pendingPublication: PendingPublication?
     /// The changed rows of the publication `onRows` is being called with, when the projection
@@ -716,9 +718,8 @@ public final class WorkspaceSync {
                 Self.listLog.notice("workspaces list: progressive read over keeps_rows=\(keepsRows, privacy: .public) broken=\(self.progressiveBroken, privacy: .public) \(summary, privacy: .public)")
             }
             var kept: DaemonTree?
-            if keepsRows {
-                let update = try? await projection.endProgressive()
-                kept = update?.tree ?? progressiveTree
+            if keepsRows, let ended = try? await projection.endProgressive(), ended.whole {
+                kept = ended.update?.tree ?? progressiveTree
             }
             progressiveTree = nil
             let next: DaemonTree
@@ -1209,12 +1210,13 @@ public final class WorkspaceSync {
             pending.topology = pending.topology || update.topology
             // Two updates' rows: the newer tree has them all, read there.
             pending.changedRows = nil
+            pending.hidden = update.hidden
             pendingPublication = pending
             return
         }
         pendingPublication = PendingPublication(tree: update.tree, changedWorkspaceIDs: update.changedWorkspaceIDs,
                                                 agentChanged: agentChanged, topology: update.topology,
-                                                changedRows: update.changedRows)
+                                                changedRows: update.changedRows, hidden: update.hidden)
         let serial = connectionSerial
         pendingSerial = serial
         nextFrame { [weak self] in
@@ -1234,7 +1236,10 @@ public final class WorkspaceSync {
             // other readers (open tabs, terminals) wait for the whole list.
             if progressiveLive {
                 progressiveTree = pending.tree
-                onFirstRows?(pending.tree)
+                // The rows before the first one that has not come: the Mac's first rows, in its order.
+                var shown = pending.tree
+                if !pending.hidden.isEmpty { shown.workspaces.removeAll { pending.hidden.contains($0.id) } }
+                onFirstRows?(shown)
                 if !queued.isEmpty || pendingChanged { drain() }
             }
             return
@@ -1413,7 +1418,7 @@ public final class WorkspaceSync {
             progressiveLive = false
             await updateTask?.value
             let projection = projection
-            let first = try? await projection.beginProgressive(snapshot: joined, macID: macID, previous: previous, agents: agents,
+            let first = try? await projection.beginProgressive(snapshot: joined, macID: macID, total: step.total ?? 0, previous: previous, agents: agents,
                                                                activity: activity, arrangement: arrangement)
             guard self.client === client, initializing, let tree = first else { return }
             dropPendingPublication()

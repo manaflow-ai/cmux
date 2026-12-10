@@ -90,6 +90,12 @@ actor PagingMatrixMac: LinkChannel {
     /// The read now: pages answered, the rows they held, and whether the batch went.
     private var pagesThisRead = 0
     private var delivered: Set<Int> = []
+    /// The rows of the pages whose replies went out, the rows an add or a move placed, the rows a
+    /// move or a close touched, and the rows of the page being cut.
+    private var arrived: Set<Int> = []
+    private var placed: Set<Int> = []
+    private var touched: Set<Int> = []
+    private var cutPage: [Int] = []
     private var fired = false
     private var batchPage = -1
     /// The phone's read is over: the last page (live), or the catch-up (snapshots) was answered.
@@ -141,10 +147,15 @@ actor PagingMatrixMac: LinkChannel {
         order.map { PagingMatrix.Row(key: Self.key($0), name: names[$0] ?? "", needsYou: blocked.contains($0)) }
     }
 
-    /// The Mac's list now, the keys of the rows the pages so far held, and whether the read is over.
-    func truth() -> (rows: [PagingMatrix.Row], delivered: Set<String>, over: Bool) {
-        (rows(), Set(delivered.map(Self.key)), readOver)
+    /// The Mac's list now, the keys of the rows the phone can hold (a page that went out held them,
+    /// or an event placed them), how many snapshot rows an event moved or closed before their page
+    /// went out (the phone cannot tell where their old places are until then), and whether the read is over.
+    func truth() -> (rows: [PagingMatrix.Row], known: Set<String>, ghosts: Int, over: Bool) {
+        let ghosts = snapshot?.order.filter { !arrived.contains($0) && touched.contains($0) }.count ?? 0
+        return (rows(), Set(arrived.union(placed).map(Self.key)), ghosts, readOver)
     }
+
+    private func went(_ page: [Int]) { arrived.formUnion(page) }
 
     /// The pages a whole read of the list starts with.
     func pageCount() -> Int { (order.count + perPage - 1) / perPage }
@@ -242,6 +253,8 @@ actor PagingMatrixMac: LinkChannel {
         order.remove(at: from)
         let to = min(index, order.count)
         order.insert(id, at: to)
+        placed.insert(id)
+        touched.insert(id)
         note(.changed(id))
         note(.order)
         workspaceRevision += 1
@@ -251,6 +264,7 @@ actor PagingMatrixMac: LinkChannel {
     private func close(_ id: Int) {
         guard let at = order.firstIndex(of: id) else { return }
         order.remove(at: at)
+        touched.insert(id)
         names[id] = nil
         groupOf[id] = nil
         blocked.remove(id)
@@ -266,6 +280,7 @@ actor PagingMatrixMac: LinkChannel {
         nextID += 1
         names[id] = name
         order.insert(id, at: 0)
+        placed.insert(id)
         note(.changed(id))
         note(.order)
         workspaceRevision += 1
@@ -294,6 +309,9 @@ actor PagingMatrixMac: LinkChannel {
         if after == 0 {
             pagesThisRead = 0
             delivered = []
+            arrived = []
+            placed = []
+            touched = []
         } else {
             pagesThisRead += 1
             // The batch lands between page k and page k+1 of the read: before this page is cut.
@@ -330,6 +348,7 @@ actor PagingMatrixMac: LinkChannel {
         let end = min(rows.count, after + min(limit, perPage))
         let page = Array(rows[min(after, end)..<end])
         delivered.formUnion(page)
+        cutPage = page
         data["workspaces"] = page.map { cut?[$0] ?? row($0) }
         data["total"] = rows.count
         if end < rows.count {
@@ -380,6 +399,7 @@ actor PagingMatrixMac: LinkChannel {
             requests.append(command)
             var reply: [String: Any] = ["id": id, "ok": true, "data": [String: Any]()]
             var delay = 0.0
+            var pageRows: [Int] = []
             switch command {
             case "identify":
                 var capabilities = [WorkspaceSync.knownCapability, WorkspaceSync.pagesCapability]
@@ -387,7 +407,9 @@ actor PagingMatrixMac: LinkChannel {
                 reply["data"] = ["app": "cmux-tui", "version": "paging-matrix", "protocol": 1, "capabilities": capabilities]
             case "list-workspaces":
                 if batchPage < 0 { batchPage = point.page(of: pageCount()) }
+                cutPage = []
                 let (data, last) = listWorkspaces(request)
+                pageRows = cutPage
                 reply["data"] = data
                 if request["limit"] != nil, request["since"] == nil {
                     delay = max(pageDelay, holdUntil?.timeIntervalSinceNow ?? 0)
@@ -411,9 +433,11 @@ actor PagingMatrixMac: LinkChannel {
                 // Each page a little after it is asked, as a long list over a link arrives.
                 Task { [weak self] in
                     try? await Task.sleep(for: .seconds(delay))
+                    await self?.went(pageRows)
                     await self?.push(bytes: bytes)
                 }
             } else {
+                went(pageRows)
                 push(bytes: bytes)
             }
         }
@@ -474,12 +498,20 @@ public final class PagingMatrixRun {
         public var closed = 0
         /// Rows shown with a title the Mac no longer had.
         public var stale = 0
+        /// Places where the row shown is not the Mac's row at that place: the rows shown must be
+        /// the Mac's first rows, in its order.
+        public var prefixErrors = 0
+        /// How many more of the Mac's first rows the phone could have shown, and how many snapshot
+        /// rows an event moved or closed before their page (each can hold the rows after it back
+        /// until that page comes).
+        public var short = 0
+        public var ghosts = 0
         public var duplicates = 0
         /// Rows of the pages read that the Mac still had and the list did not show.
         public var missing = 0
         /// Rows off the longest run in the Mac's order.
         public var orderErrors = 0
-        public var clean: Bool { closed + stale + duplicates + missing + orderErrors == 0 }
+        public var clean: Bool { closed + stale + duplicates + missing + orderErrors + prefixErrors == 0 }
     }
     /// Nil when the read ended before it could be looked at.
     public private(set) var mid: Mid?
@@ -498,7 +530,7 @@ public final class PagingMatrixRun {
             self.store.replaceWorkspaces(macID: self.macID, with: tree.workspaces)
         }
         sync.onFirstRows = { [weak self] part in
-            guard let self, !part.workspaces.isEmpty else { return }
+            guard let self, !part.workspaces.isEmpty || self.sync.progressiveLive else { return }
             self.note(part.workspaces)
             self.store.replaceWorkspaces(macID: self.macID, with: part.workspaces)
         }
@@ -531,7 +563,7 @@ public final class PagingMatrixRun {
                 await self.sync.waitForUpdates()
                 let truth = await self.mac.truth()
                 guard !truth.over else { return }
-                self.mid = self.look(truth.rows, delivered: truth.delivered)
+                self.mid = self.look(truth.rows, known: truth.known, ghosts: truth.ghosts)
                 return
             }
         }
@@ -557,7 +589,7 @@ public final class PagingMatrixRun {
         return false
     }
 
-    private func look(_ rows: [PagingMatrix.Row], delivered: Set<String>) -> Mid {
+    private func look(_ rows: [PagingMatrix.Row], known: Set<String>, ghosts: Int) -> Mid {
         var mid = Mid(live: sync.progressiveLive)
         let shown = store.workspaces.filter { $0.macID == macID }
         mid.shown = shown.count
@@ -571,7 +603,15 @@ public final class PagingMatrixRun {
             }
             if workspace.title != row.name { mid.stale += 1 }
         }
-        mid.missing = delivered.filter { byKey[$0] != nil && !seen.contains($0) }.count
+        // The rows the phone can show: the Mac's first rows, up to the first it cannot hold yet.
+        let could = rows.firstIndex { !known.contains($0.key) } ?? rows.count
+        mid.ghosts = ghosts
+        mid.short = max(0, could - shown.count)
+        mid.missing = ghosts == 0 ? mid.short : 0
+        let listed = shown.sorted { ($0.sidebarIndex ?? Int.max) < ($1.sidebarIndex ?? Int.max) }
+        for (index, workspace) in listed.enumerated() where index >= rows.count || rows[index].key != workspace.id {
+            mid.prefixErrors += 1
+        }
         // The Mac-order rows, as the list sorts them: by their place.
         let rank = Dictionary(rows.enumerated().map { ($1.key, $0) }, uniquingKeysWith: { first, _ in first })
         let ordered = shown.sorted { ($0.sidebarIndex ?? Int.max) < ($1.sidebarIndex ?? Int.max) }.compactMap { rank[$0.id] }

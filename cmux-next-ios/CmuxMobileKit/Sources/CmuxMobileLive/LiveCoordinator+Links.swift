@@ -107,7 +107,7 @@ extension LiveCoordinator {
         // The line is still setting up when its setup's own pages come (`WorkspaceSync.firstList`).
         session.workspaces.onFirstRows = { [weak self, weak session] part in
             guard let self, let session, self.sessions[session.macID] === session, session.workspaces.daemon != nil,
-                  !part.workspaces.isEmpty else { return }
+                  !part.workspaces.isEmpty || session.workspaces.progressiveLive else { return }
             let macID = session.macID
             let held = self.store.workspaces.reduce(0) { $1.macID == macID ? $0 + 1 : $0 }
             if session.showsFirstRows {

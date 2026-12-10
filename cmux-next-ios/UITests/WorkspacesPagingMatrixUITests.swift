@@ -70,7 +70,7 @@ final class WorkspacesPagingMatrixUITests: XCTestCase {
                 let mid = result["mid"] as? [String: Any]
                 XCTAssertNotNil(mid, "\(path) \(name): the list was not looked at between the batch and the next page")
                 XCTAssertEqual(mid?["live"] as? Bool, true, "\(path) \(name): the rows were not live while the pages were read")
-                for key in ["closed", "stale", "duplicates", "missing", "orderErrors"] {
+                for key in ["closed", "stale", "duplicates", "missing", "orderErrors", "prefixErrors"] {
                     XCTAssertEqual(mid?[key] as? Int, 0, "\(path) \(name): mid-read \(key)")
                 }
             }
