@@ -199,7 +199,7 @@ jobs:
     # The cmux VM API's own environments (cmux-vm.yml smokes with the same keys). Paused reads on staging run as the
     # agent test account's Stack session instead: the files routes need vm:files, which the staging smoke key was not
     # issued (run 45856090047 skipped the leg for it). cmux-next-vm-image-dev holds that account as CMUX_DOGFOOD_STACK_*
-    # (auto-journey.yml); cmux-next-cloud-journey has no CMUX_STAGING_STACK_* pair for
+    # (forum-two-owner-run.yml); cmux-next-cloud-journey has no CMUX_STAGING_STACK_* pair for
     # feat-cmux-next (run 45862366022 read both empty), so it is not used here.
     environment: ${{ inputs.paused_reads && inputs.target == 'staging' && 'cmux-next-vm-image-dev' || format('cmux-vm-{0}', inputs.target) }}
     steps:

@@ -309,7 +309,7 @@ def _is_ghostty_init(words: list[str]) -> bool:
             return True
     if not words or _command_name(words[0]) != "git":
         return False
-    # `git -C DIR submodule update ...` (auto-journey.yml inits a worktree's submodules this way):
+    # `git -C DIR submodule update ...` (a job that inits a worktree's submodules this way):
     # git's global options come before the subcommand.
     index = 1
     while index < len(words) and words[index] in GIT_GLOBAL_OPTIONS_WITH_VALUES:
