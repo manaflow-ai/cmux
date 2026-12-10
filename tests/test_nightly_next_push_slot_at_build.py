@@ -345,7 +345,7 @@ else:
     names = [s.get("name") for s in one_steps]
     if leave_step.get("name") != LEAVE_ONE_STEP:
         failures.append(f"nightly-next-one's leave step is named {LEAVE_ONE_STEP!r} (main's tick reads it by name)")
-    if "Claim the whole Mac for signing" not in names[:leave_at] or leave_at > names.index(
+    if "Claim the signing slot" not in names[:leave_at] or leave_at > names.index(
             "Point the signing steps at the build products"):
         failures.append("the leave step runs right after the whole-Mac claim, before any build step")
     leave_if = str(leave_step.get("if", ""))

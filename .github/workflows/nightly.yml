@@ -585,8 +585,8 @@ jobs:
       dry_run: ${{ steps.decide.outputs.dry_run }}
       scan_failed: ${{ steps.decide.outputs.scan_failed }}
     steps:
-      - &hold-the-whole-mac
-        name: Hold the whole Mac before any credential
+      - &hold-the-signing-slot
+        name: Hold the signing slot before any credential
         id: claim-gate
         shell: bash
         run: |
@@ -595,7 +595,7 @@ jobs:
           if [ "${RUNNER_OS:-}" = macOS ] && [ -d /Users/Shared/cmux-build-fleet ]; then owned=1; fi
           if [ -n "$owned" ]; then
             if [ "${GLAEDA_JOB_CLAIM:-}" != exclusive ] && [ "${GLAEDA_JOB_CLAIM:-}" != reserved ]; then
-              echo "::error title=Signing runner::This owned Mac did not give the job the whole mini, so this job fails; nightly signing runs only on a trusted signing runner, never on Blacksmith."
+              echo "::error title=Signing runner::This owned Mac did not give the job its signing slot, so this job fails; nightly signing runs only on a trusted signing runner, never on Blacksmith."
               exit 1
             fi
             echo "claim=owned" >> "$GITHUB_OUTPUT"
@@ -668,7 +668,7 @@ jobs:
             else core.notice(`${decision.action}: ${decision.reason}`);
 
       - &claim-root-checkout-mac
-        name: Claim the whole Mac for the release App key
+        name: Claim the signing slot for the release App key
         run: bash scripts/ci/signing-runner-claim.sh
 
       - name: Mint release App token
@@ -755,7 +755,7 @@ jobs:
       group: nightly-next-promote-ack-${{ github.run_id }}
       cancel-in-progress: false
     steps:
-      - *hold-the-whole-mac
+      - *hold-the-signing-slot
       - *clean-owned-workdir
       - *github-token-for-git
       - *legacy-route-shared-4
@@ -3339,7 +3339,7 @@ jobs:
       CHANNEL_APP_PATH: build-universal/Build/Products/Release/${{ needs.decide.outputs.app_name }}.app
     steps:
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-2.md
-      - *hold-the-whole-mac
+      - *hold-the-signing-slot
 
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
@@ -3379,7 +3379,7 @@ jobs:
             .github/workflows
       - *ci-infra-scripts
 
-      - name: Claim the whole Mac for signing
+      - name: Claim the signing slot
         run: bash .nightly-signing-control/scripts/ci/signing-runner-claim.sh
 
       - name: Install the current signing keychain controls
@@ -4286,14 +4286,14 @@ jobs:
       CHANNEL_RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
     steps:
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-recover-nightly-next-notarization-2.md
-      - *hold-the-whole-mac
+      - *hold-the-signing-slot
 
       - *github-token-for-git
       - *checkout-default
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-28-recover-nightly-next-notarization-comments.md
       - *ci-infra-scripts
-      - name: Claim the whole Mac for signing
+      - name: Claim the signing slot
         run: ./scripts/ci/signing-runner-claim.sh
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-recover-nightly-next-notarization-1.md
@@ -5192,7 +5192,7 @@ jobs:
       CHANNEL_FEED_BASE: ${{ needs.decide.outputs.feed_base }}
       PUBLISH_TOOLING: &pub-tooling ${{ github.workspace }}/.publish-tooling/scripts
     steps:
-      - *hold-the-whole-mac
+      - *hold-the-signing-slot
       - *clean-owned-workdir
 
       - name: Select the build to publish
@@ -5257,7 +5257,7 @@ jobs:
       - *ci-infra-scripts
 
       - &claim-publication-mac
-        name: Claim the whole Mac for signing
+        name: Claim the signing slot
         run: bash .publish-tooling/scripts/ci/signing-runner-claim.sh
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-publish-nightly-checkout-publish-ref-2.md
@@ -6745,7 +6745,7 @@ jobs:
       NIGHTLY_BUILD: ${{ needs.published-build.outputs.daemon_build }}
       CHANNEL_DMG_PREFIX: ${{ needs.published-build.outputs.dmg_prefix }}
     steps:
-      - *hold-the-whole-mac
+      - *hold-the-signing-slot
       - *forget-kept-sparse-mode
       - *github-token-for-git
       - *legacy-route-shared-3
@@ -6876,7 +6876,7 @@ jobs:
       PUBLISH_TOOLING: *pub-tooling
       NIGHTLY_COMPONENT_GATES: ${{ vars.NIGHTLY_COMPONENT_GATES }}
     steps:
-      - *hold-the-whole-mac
+      - *hold-the-signing-slot
       - *clear-stale-git-locks-self-hos-2
       # GitHub-hosted only: this job runs for the nightly-next track, where an owned Mac takes the warm checkout below.
       - name: Checkout build ref
@@ -6887,7 +6887,7 @@ jobs:
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           submodules: recursive
       # Claim before the CI-infra bootstrap steps can reach any secret-backed action.
-      - name: Claim the whole Mac for signing
+      - name: Claim the signing slot
         run: bash scripts/ci/signing-runner-claim.sh
       - *ci-infra-scripts
       - *bring-mirror-checkout-action
@@ -7458,7 +7458,7 @@ jobs:
       - *x49
       - *x41
       - *x50
-      # The .pkg here, from the local DMG: no second whole-Mac hold. Why: docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md
+      # The .pkg here, from the local DMG: no second signing-slot hold. Why: docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md
       - name: Refuse stray processes before the notary key
         id: one-pkg-fence
         if: "!cancelled() && steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING && vars.NIGHTLY_NEXT_PKG != 'off' && vars.NIGHTLY_NEXT_PKG_IN_ONE != 'off'"
@@ -7769,7 +7769,7 @@ jobs:
       compile: ${{ (steps.chief-build.outcome == 'failure' || steps.mobile-host-build.outcome == 'failure' || steps.app-release-build.outcome == 'failure') && 'fail' || steps.app-release-build.outcome == 'success' && 'pass' || 'not built' }}
     env: *one-env
     steps:
-      - *hold-the-whole-mac
+      - *hold-the-signing-slot
       - *clear-stale-git-locks-self-hos-2
       - *x8
       - *ci-infra-scripts
@@ -7784,7 +7784,7 @@ jobs:
           WORKFLOW_SHA: ${{ github.sha }}
           FETCH_TOKEN: ${{ github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
-      # The claim like nightly-next-one: glaeda gives the hedge the whole mini before any build step.
+      # The claim like nightly-next-one: glaeda gives the hedge its signing slot before any build step.
       - *ci-infra-scripts
       - *claim-publication-mac
       - *one-paths
@@ -7904,7 +7904,7 @@ jobs:
       SPARKLE_MINIMUM_SYSTEM_VERSION: ${{ needs.nightly-next-one.outputs.deltas_min_system }}
       PUBLISH_TOOLING: ${{ github.workspace }}/.nightly-next-deltas/.publish-tooling/scripts
     steps:
-      - *hold-the-whole-mac
+      - *hold-the-signing-slot
       - *github-token-for-git
       - name: Checkout the build ref's scripts
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -8139,11 +8139,11 @@ jobs:
       BUILD: ${{ needs.nightly-next-one.outputs.build }}
       COMMIT: ${{ needs.nightly-next-one.outputs.build_sha }}
     steps:
-      - *hold-the-whole-mac
+      - *hold-the-signing-slot
       - *github-token-for-git
       - *checkout-default
       - *ci-infra-scripts
-      - name: Claim the whole Mac for signing
+      - name: Claim the signing slot
         run: ./scripts/ci/signing-runner-claim.sh
       - *legacy-route-shared-5
       - *select-xcode
