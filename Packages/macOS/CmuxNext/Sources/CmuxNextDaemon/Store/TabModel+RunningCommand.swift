@@ -14,7 +14,9 @@ extension TabModel {
     /// is the command that runs (the daemon's `park_eligibility::command_is_agent`). An agent reports only from inside
     /// the command it runs in, so a command that started after its newest report is a later one: an agent that exits
     /// without its end hook leaves its idle row, and a vim started after it is not that agent. Both times are the same
-    /// daemon's clock. With no command running, or a report time of 0 (unknown), the row decides.
+    /// daemon's clock. With no command running, or a report time of 0 (unknown), the row decides. No margin, like the
+    /// daemon: a hook the daemon reads before the C mark counts the agent as a command until its next report (its
+    /// workspace stays awake), which is the side that never ends a vim.
     public var runsLiveAgent: Bool {
         if agentSession != nil { return true }
         guard let agent, agent.state != .done else { return false }

@@ -87,6 +87,12 @@ struct InteractiveCommandCountsAsRunningTests {
         let stalePark = DaemonParkableTerminals(store: store, connection: { nil })
         let staleFreeing = try #require(LocalTerminalFreeing(stalePark).terminals(in: [workspace.id]).first)
         #expect(staleFreeing.agent == nil, "freeing took the stale agent row for the vim: \(String(describing: staleFreeing.agent))")
+        // A quiet command after the stale row (`sleep 600`) is not the agent either.
+        tab.applyState(nil, progress: nil, commandSinceMs: 4_000)
+        #expect(!tab.runsLiveAgent && tab.runningCommandSinceMs == 4_000, "a quiet command after a stale agent row read as the agent")
+        // A report at the command's own start time is the agent's (the daemon's `>=`).
+        tab.applyState(nil, progress: nil, inUseSinceMs: 2_500)
+        #expect(tab.runsLiveAgent, "an agent that reported at its command's start was not the command")
         tab.applyState(nil, progress: nil, inUseSinceMs: 2_000)
 
         // claude, /exit, then vim: the ended agent is not the program any more, so the vim counts everywhere, and
