@@ -1191,7 +1191,7 @@ pub(super) fn open_for_test(
         stream,
         "127.0.0.1".into(),
         port,
-        target,
+        ForwardTarget::Loopback(target),
         DEFAULT_CLIENT_WINDOW,
         writer.clone(),
     );
