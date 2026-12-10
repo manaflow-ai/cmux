@@ -238,8 +238,8 @@ jobs:
           ref: ${{ github.sha }}
           path: .gh-budget-tooling
           sparse-checkout: |
-            /scripts/ci/gh_budget_wait.sh
-            /scripts/ci/gh_budget_wait.cjs
+            scripts/ci/gh_budget_wait.sh
+            scripts/ci/gh_budget_wait.cjs
           sparse-checkout-cone-mode: false
       - name: Wait through GitHub API rate limits and 5xx in this job
         working-directory: ${{ github.workspace }}
@@ -409,8 +409,8 @@ jobs:
           ref: ${{ github.sha }}
           path: .gh-budget-tooling
           sparse-checkout: |
-            /scripts/ci/gh_budget_wait.sh
-            /scripts/ci/gh_budget_wait.cjs
+            scripts/ci/gh_budget_wait.sh
+            scripts/ci/gh_budget_wait.cjs
           sparse-checkout-cone-mode: false
       - name: Wait through GitHub API rate limits and 5xx in this job
         if: needs.decide-main.outputs.should_build == ''

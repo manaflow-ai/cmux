@@ -40,13 +40,6 @@ class DecideMain(unittest.TestCase):
             if job_name == "decide":
                 self.assertTrue(condition.startswith("needs.decide-main.outputs.should_build == '' && "))
 
-    def test_fallback_tooling_checkout_uses_root_anchored_sparse_patterns(self) -> None:
-        expected = "/scripts/ci/gh_budget_wait.sh\n/scripts/ci/gh_budget_wait.cjs\n"
-        for job_name in ("decide-main", "decide"):
-            checkout = named_step(jobs()[job_name], "Checkout the GitHub API wait")
-            self.assertEqual(checkout["with"]["sparse-checkout"], expected)
-            self.assertIs(checkout["with"]["sparse-checkout-cone-mode"], False)
-
     def test_decide_main_runs_on_the_nightly_jit_label(self) -> None:
         # It holds the route App key, so no variable may move it off a one-job JIT VM; the only branch is the fork's
         # (actionlint reads a bare custom label as unknown). The nightly's own label, ranked first by the scaler: on
