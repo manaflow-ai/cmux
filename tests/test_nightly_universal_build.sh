@@ -322,7 +322,7 @@ if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai
   # only on our own Mac minis). Match the whole expression (#75070 folded the one-mini arm,
   # vars.CI_NIGHTLY_MINI, set nowhere, out of it; #77113 sends rc/* to CI_NIGHTLY_ONLY_RUNNER).
   job == "helper" && index($0, helper_runner) { saw_helper_runner=1 }
-  job == "helper" && /build-ghostty-cli-helper\.sh --universal/ { saw_build=1 }
+  job == "helper" && (/helper-build\.sh/ || /build-ghostty-cli-helper\.sh --universal/ || /scripts\/build-ghostty-cli-helper\.sh/) { saw_build=1 }
   # cmux-infra helper-build.sh checks one arch per lipo -verify_arch call: accept that loop too.
   job == "helper" && /lipo .* -verify_arch (arm64 x86_64|"\$arch")/ { saw_arch_assert=1 }
   job == "helper" && /name: cmux-nightly-ghostty-cli-helper/ { saw_helper_artifact=1 }
@@ -505,20 +505,23 @@ fi
 if ! awk '
   /^      - name: Assemble legacy nightly names/ { in_legacy=1; next }
   in_legacy && /^      - name:/ { in_legacy=0 }
-  in_legacy && /-f "\$\{CHANNEL_DMG_PREFIX\}-arm64\.dmg"/ { saw_arm64_dmg=1 }
-  in_legacy && /-f appcast-arm64\.xml/ { saw_arm64_feed=1 }
-  # The legacy DMG keeps its last universal build (#76360): never an Intel or arm64 copy over it.
-  in_legacy && /cp .*\$\{CHANNEL_DMG_PREFIX\}\.dmg"/ { saw_legacy_copy=1 }
-  END { exit !(saw_arm64_dmg && saw_arm64_feed && !saw_legacy_copy) }
+  in_legacy && /read -ra variants <<< "\$\{NIGHTLY_PUBLISH_VARIANTS:-arm64\}"/ { saw_variants=1 }
+  in_legacy && /-f "\$\{CHANNEL_DMG_PREFIX\}-\$\{variant\}\.dmg"/ { saw_variant_dmg=1 }
+  in_legacy && /for feed in \$NIGHTLY_FEEDS/ { saw_feeds=1 }
+  in_legacy && /if \[\[ " \$\{variants\[\*\]\} " == \*" universal "\* \]\]/ { saw_universal_guard=1 }
+  in_legacy && /cp -f "\$\{CHANNEL_DMG_PREFIX\}-universal\.dmg" "\$\{CHANNEL_DMG_PREFIX\}\.dmg"/ { saw_legacy_copy=1 }
+  END { exit !(saw_variants && saw_variant_dmg && saw_feeds && saw_universal_guard && saw_legacy_copy) }
 ' "$WORKFLOW_FILE"; then
-  echo "FAIL: the legacy-names step must check the arm64 DMG and feed and leave the legacy universal DMG alone"
+  echo "FAIL: the legacy-names step must check selected DMGs and feeds and copy the universal legacy alias only when selected"
   exit 1
 fi
 
-# NIGHTLY and nightly-next ship arm64 only (Leo, 2026-11-25; tests/test_nightly_next_arm64_only.py),
-# and since #76360 RC does too.
-if ! grep -Fq "const variants = ['arm64'];" "$WORKFLOW_FILE" || ! grep -Fq "const feeds = ['appcast-arm64.xml'];" "$WORKFLOW_FILE"; then
-  echo "FAIL: every nightly.yml track builds and publishes arm64 only"
+# nightly-next adds an optional Intel leg, while main remains arm64-only and RC retains
+# its universal plus thin variants. The focused track test checks the exact matrices.
+if ! grep -Fq "const variants = fastBuild" "$WORKFLOW_FILE" \
+  || ! grep -Fq "const optionalVariants" "$WORKFLOW_FILE" \
+  || ! grep -Fq "track === 'nightly-next'" "$WORKFLOW_FILE"; then
+  echo "FAIL: nightly.yml must choose track-aware variants and expose optional nightly-next Intel"
   exit 1
 fi
 
@@ -585,8 +588,8 @@ fi
 for expected in \
   "id: notarize-nightly" \
   "CMUX_NOTARY_WAIT_TIMEOUT: \${{ needs.decide.outputs.notary_test == 'true' && '160m' || needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && '20m' || '40m' }}" \
-  "CMUX_NOTARY_PENDING_ON_TIMEOUT: \${{ needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && 'true' || 'false' }}" \
-  "notary_pending: \${{ steps.notarize-nightly.outputs.submission_pending }}" \
+  "CMUX_NOTARY_PENDING_ON_TIMEOUT: \${{ needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.no_publish != 'true' && !contains(needs.decide.outputs.optional_variants, matrix.variant) && 'true' || 'false' }}" \
+  "notary_pending: \${{ !contains(needs.decide.outputs.optional_variants, matrix.variant) && steps.notarize-nightly.outputs.submission_pending || '' }}" \
   "- name: Prepare pending notarization recovery artifact" \
   "- name: Upload pending notarization recovery artifact"; do
   if ! grep -Fq -- "$expected" "$WORKFLOW_FILE"; then
@@ -629,8 +632,12 @@ fi
 # tree and builds the app at that commit (pin-cmux-tui.sh
 # resolve-newest-published; tests/test_nightly_cmux_tui_resolve.py).
 if ! grep -Fq 'resolved="$(scripts/cmux-next/pin-cmux-tui.sh resolve-exact)"' "$RELEASE_WORKFLOW_FILE" \
-    || ! grep -Fq 'cmux_tui_commit="$CMUX_TUI_CLIENT_COMMIT"' "$RELEASE_WORKFLOW_FILE"; then
+    && ! grep -Fq 'run: scripts/cmux-next/release-resolve-cmux-tui-client.sh' "$RELEASE_WORKFLOW_FILE"; then
   echo "FAIL: release.yml must install its own commit's cmux-tui tree (resolve-exact)"
+  exit 1
+fi
+if ! grep -Fq 'resolve-exact' "$ROOT_DIR/scripts/cmux-next/release-resolve-cmux-tui-client.sh"; then
+  echo "FAIL: the release cmux-tui resolver must use resolve-exact"
   exit 1
 fi
 if grep -Fq 'scripts/cmux-next/cmux-tui.pin' "$RELEASE_WORKFLOW_FILE"; then
@@ -934,15 +941,15 @@ if ! awk '
   in_publish && /^      - name:/ { in_publish=0 }
   in_publish && /if: needs\.decide\.outputs\.should_publish == '\''true'\''/ { saw_publish_if=1 }
   in_publish && /publish-release-assets\.py/ { saw_publisher=1 }
-  # Every track publishes the arm64 variant, its alias and the feeds decide lists (#76360;
-  # tests/test_nightly_next_arm64_only.py).
+  # Publication consumes the selected variants and feeds, with arm64 as the fallback.
+  in_publish && /if \[ -n "\$\{NIGHTLY_PUBLISH_VARIANTS:-\}" \]/ { saw_selected_variants=1 }
   in_publish && /variants=\(arm64\)/ { saw_all_variants=1 }
   in_publish && /--immutable .*CHANNEL_DMG_PREFIX.*-\$\{variant\}-\$\{NIGHTLY_BUILD\}\.dmg/ { saw_immutable_variants=1 }
-  in_publish && /aliases=\("\$\{CHANNEL_DMG_PREFIX\}-arm64\.dmg"\)/ { saw_four_aliases=1 }
+  in_publish && /for variant in "\$\{variants\[@\]\}"/ { saw_aliases=1 }
   in_publish && /for feed in \$NIGHTLY_FEEDS/ { saw_feeds=1 }
-  END { exit !(saw_publish_if && saw_publisher && saw_all_variants && saw_immutable_variants && saw_four_aliases && saw_feeds) }
+  END { exit !(saw_publish_if && saw_publisher && saw_selected_variants && saw_all_variants && saw_immutable_variants && saw_aliases && saw_feeds) }
 ' "$WORKFLOW_FILE"; then
-  echo "FAIL: nightly publication must publish the arm64 variant and its alias before the feeds"
+  echo "FAIL: nightly publication must publish the selected variants, aliases, and feeds"
   exit 1
 fi
 
