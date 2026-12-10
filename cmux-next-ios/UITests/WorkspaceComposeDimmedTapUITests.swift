@@ -8,7 +8,8 @@ import XCTest
 /// rows turn to their last-known, dimmed rows while every Mac's link connects again, so no Mac can
 /// take a new workspace and the + is dimmed over the rows; "Updating…" shows in the top toast after
 /// its 10 s bound. With a workspace row under the +, a tap on the + must:
-/// - not open that row's workspace (the base did: the disabled button let the tap through);
+/// - not open that row's workspace (the base did on iOS 26.5: the disabled button let the tap
+///   through to the row; on iOS 27.2 the disabled button swallowed it with no word);
 /// - say why in the app's toast ("Not connected to Mac Studio. Reconnecting…").
 /// Then, with the list answered and the link up, the + opens its panel as before. Light and dark;
 /// each step attaches a frame (`compose-dimmed-<step>-<look>`).
@@ -53,16 +54,19 @@ final class WorkspaceComposeDimmedTapUITests: XCTestCase {
         let center = CGPoint(x: plus.frame.midX, y: plus.frame.midY)
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: center.x, dy: center.y)).tap()
 
+        // The toast lives about 4 s: its frame and words are taken the moment it shows.
         let reason = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", "Reconnecting…")).firstMatch
         let saidWhy = reason.waitForExistence(timeout: 5)
+        attach(app, "compose-dimmed-2-after-tap-\(look)")
+        let words = (try? reason.snapshot().label) ?? "-"
+        attachNote("compose-dimmed-toast-\(look)", words)
         let wsID = rowID.replacingOccurrences(of: "workspace.row.", with: "")
         let page = app.descendants(matching: .any)["workspace.\(wsID)"].firstMatch
         let opened = page.waitForExistence(timeout: 2)
-        attach(app, "compose-dimmed-2-after-tap-\(look)")
+        if opened { attach(app, "compose-dimmed-2b-row-opened-\(look)") }
         XCTAssertFalse(opened, "\(look): the tap on + went through to the row under it (\(rowID)) and opened its workspace")
         XCTAssertTrue(saidWhy, "\(look): a tap on the dimmed + says why\n\(app.debugDescription)")
-        if saidWhy { attachNote("compose-dimmed-toast-\(look)", reason.label) }
         XCTAssertTrue(plus.exists && plus.isHittable, "\(look): the list is still on screen with its +")
         if opened { return }
 
