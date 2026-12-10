@@ -110,7 +110,7 @@ impl WorkspaceDeltaRing {
     /// not counting the digests the ring held before.
     #[cfg(test)]
     pub(crate) fn record_bytes(&self) -> usize {
-        (self.changed_at.capacity() + self.removed.capacity()) * std::mem::size_of::<(u64, u64)>()
+        (self.changed_at.capacity() + self.removed.capacity()) * size_of::<(u64, u64)>()
     }
 
     /// Records a read of the tree: `entries` are each workspace's id and the digest of its
