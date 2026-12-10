@@ -16,6 +16,30 @@ extension SidebarModel {
         return found
     }
 
+    /// Opens the collapsed groups that hold workspace `id` (``collapsedGroups(holding:)``): outermost first, so each
+    /// opens into a list that already shows it, and each through the window's own fold path (the intent a click on
+    /// its arrow sends). This app's user asked for it, so the change may animate. False when none was folded.
+    @discardableResult
+    func openCollapsedGroups(holding id: WorkspaceID) -> Bool {
+        let groups = collapsedGroups(holding: id)
+        guard !groups.isEmpty else { return false }
+        noteUserIntent()
+        for group in groups.reversed() { send(.toggleCollapse(.group(group))) }
+        return true
+    }
+
+    /// A person's new workspace on `machine`, placed from workspace `current` (the one their window shows), joins
+    /// that workspace's group under every `workspaces.newPlacement`: first in it, right after `current`, or last.
+    /// A folded group draws no member, the shown one neither (user, 2026-12-08), so while one holds `current` the new
+    /// row would not show and the press would read as dead: those groups open first, as for a group's own +
+    /// (user, 2026-12-09). Nothing when the sidebar does not list `current`, when it runs on another machine (a
+    /// group holds one machine's workspaces, so the new one does not join it) or when it is archived (a new
+    /// workspace keeps the place it had from there).
+    public func openGroups(forNewWorkspaceOn machine: MachineID, from current: WorkspaceID) {
+        guard let row = workspace(current), row.machineID == machine, !row.isArchived else { return }
+        openCollapsedGroups(holding: current)
+    }
+
     /// The lists (a section's loose rows, or one group's members) that list workspace `id`: the ids its "Done (N)",
     /// "Archived (N)" and "Show N more" rows fold under (``SidebarDoneFoldID``).
     func revealLists(of id: WorkspaceID) -> [SidebarDoneFoldID] {

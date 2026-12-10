@@ -482,14 +482,16 @@ fn trust_refusal_reasons_are_the_daemons() {
 /// AGENT-TRUST-GATE: the page sends `sessionId` on `acp.trust.get` and
 /// `acp.trust.set` when a chat is selected (direct.ts `trustGet`,
 /// `trustSet`; acpmux routes a remote session's answer to its peer), and the
-/// shared trustTarget helper selects a peer before a session exists. The
+/// shared trustTarget helper selects a peer before a session exists. An
+/// answer (`trustSet`, `trustTarget(true)`) for a chat on another machine
+/// names that machine too, so its folder is checked where the chat runs. The
 /// hosts allow both (`knownParams`) when the session is the pane's
 /// (`optionallySessionScoped`, sessions.json).
 #[test]
 fn trust_session_id_is_sent_and_scoped() {
     let dir = pane();
     let direct = read_direct(&dir);
-    let start = direct.find("private trustTarget()").expect("trustTarget in direct.ts");
+    let start = direct.find("private trustTarget(").expect("trustTarget in direct.ts");
     let target = &direct[start..];
     let target = &target[..target.find("\n  }").unwrap()];
     assert!(
@@ -498,14 +500,15 @@ fn trust_session_id_is_sent_and_scoped() {
     );
     assert!(target.contains("const peer = this.trustPeer"), "new chat uses its trust peer");
     assert!(target.contains("return peer ? { peer } : {}"), "local new chat has no selector");
-    for (function, method) in [("trustGet(", "acp.trust.get"), ("trustSet(", "acp.trust.set")] {
+    assert!(target.contains("if (write && peer)"), "an answer for a remote chat names its machine");
+    for (function, method, call) in [
+        ("trustGet(", "acp.trust.get", "...this.trustTarget()"),
+        ("trustSet(", "acp.trust.set", "...this.trustTarget(true)"),
+    ] {
         let start = direct.find(function).unwrap_or_else(|| panic!("{function} in direct.ts"));
         let body = &direct[start..];
         let body = &body[..body.find("\n  }").unwrap()];
-        assert!(
-            body.contains("...this.trustTarget()"),
-            "{method}: the page uses the shared trust target"
-        );
+        assert!(body.contains(call), "{method}: the page uses the shared trust target ({call})");
         assert!(
             policy().known_params[method].params.contains("sessionId"),
             "{method}: the hosts allow sessionId"
