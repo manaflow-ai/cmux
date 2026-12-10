@@ -28,6 +28,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: "${{ ((!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && ((github.event_name == 'pull_request_target') && !(github.event_name == 'pull_request_target' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && github.event.label.name != 'freeze-ok'))) || (github.event_name != 'pull_request_target') }}"
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: merge-freeze

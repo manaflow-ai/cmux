@@ -28,6 +28,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: "${{ (!inputs.full_text_only) }}"
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: test-feed-reply-providers
