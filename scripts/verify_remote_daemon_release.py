@@ -55,6 +55,9 @@ def asset_path(directory, name):
     return path
 
 
+FEED_RELEASE_URL = r"https://files-next\.cmux\.com/nightly-next/cmuxd-remote/([0-9]+)"
+
+
 def suffixed_channel(release_tag):
     """The version channel of a release whose daemon assets carry a build suffix.
 
@@ -71,9 +74,12 @@ def verify_assets(manifest_path, directory):
     require(isinstance(manifest["appVersion"], str) and manifest["appVersion"], "missing app version")
     require(isinstance(manifest["releaseTag"], str) and manifest["releaseTag"], "missing release tag")
     release_url = manifest["releaseURL"]
-    require(isinstance(release_url, str) and re.fullmatch(
+    # The GitHub release, or our own feed host's per-build directory (RFD 0265, GitHub Zero; the build is checked
+    # against the asset suffix below). Every entry is pinned by sha256 either way.
+    feed_build = re.fullmatch(FEED_RELEASE_URL, release_url) if isinstance(release_url, str) else None
+    require(isinstance(release_url, str) and (feed_build or re.fullmatch(
         r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/releases/download/"
-        + re.escape(quote(manifest["releaseTag"], safe="")), release_url),
+        + re.escape(quote(manifest["releaseTag"], safe="")), release_url)),
         "unexpected daemon release URL")
     entries = manifest["entries"]
     require(len(entries) == len(TARGETS)
@@ -85,6 +91,8 @@ def verify_assets(manifest_path, directory):
         version_parts = manifest["appVersion"].rsplit(f"-{channel}.", 1)
         require(len(version_parts) == 2 and version_parts[1].isdigit(), f"invalid {channel} daemon version")
         suffix = "-" + version_parts[1]
+    require(not feed_build or suffix == "-" + feed_build.group(1),
+            "the feed host release URL names another build than the assets")
     require(manifest_path.name == f"cmuxd-remote-manifest{suffix}.json", "unexpected manifest filename")
     require(manifest["checksumsAssetName"] == f"cmuxd-remote-checksums{suffix}.txt",
             "unexpected checksums filename")

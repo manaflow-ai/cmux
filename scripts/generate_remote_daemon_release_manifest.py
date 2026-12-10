@@ -3,6 +3,7 @@
 
 import json
 import os
+import re
 import sys
 import urllib.parse
 from pathlib import Path
@@ -23,10 +24,16 @@ def main() -> None:
     # CMUXD_REMOTE_RELEASE_BASE_URL (e.g. https://files-next.cmux.com/nightly-next) names our own feed host as
     # the download base, so a build published there needs no GitHub release (RFD 0265, GitHub Zero). Every
     # entry stays pinned by sha256 in this signed manifest, so the host is not trusted for content. Unset: the
-    # GitHub release, as before.
+    # GitHub release, as before. A `{build}` in it becomes the build suffix of the asset names (the feed host keeps
+    # each build's set under cmuxd-remote/<build>/), so one static setting serves every build.
     base_override = os.environ.get("CMUXD_REMOTE_RELEASE_BASE_URL", "").strip().rstrip("/")
     if base_override and not base_override.startswith("https://"):
         raise SystemExit("CMUXD_REMOTE_RELEASE_BASE_URL must be an https:// URL")
+    if "{build}" in base_override:
+        m = re.fullmatch(r"cmuxd-remote-checksums-([0-9]+)\.txt", checksums_asset_name)
+        if not m:
+            raise SystemExit(f"CMUXD_REMOTE_RELEASE_BASE_URL has {{build}} but {checksums_asset_name} has no build suffix")
+        base_override = base_override.replace("{build}", m.group(1))
     release_url = base_override or f"https://github.com/{repo}/releases/download/{quoted_tag}"
     checksums_url = (
         f"{release_url}/{urllib.parse.quote(checksums_asset_name, safe='')}"
