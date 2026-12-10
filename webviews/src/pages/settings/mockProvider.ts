@@ -15,6 +15,7 @@ import { mockConnectionsState, runMockConnections } from "./mockConnections";
 import { mockModels, runMockModels } from "./mockModels";
 import { mockAllotments, runMockAllotment } from "./mockAllotments";
 import { mockBilling } from "./mockBilling";
+import { mockUsage } from "./mockUsage";
 import { createMockPair } from "../../protocol/adapters/mock";
 import { updatable } from "./harnesses";
 import { MockTeams } from "./mockTeams";
@@ -79,6 +80,7 @@ import {
   type AllotmentSet,
   type AllotmentView,
   type BillingSummary,
+  type UsageSummary,
   type AgentSkillsRun,
   type AgentSkillsState,
   type AgentHooksRun,
@@ -1003,6 +1005,10 @@ export class MockSettingsProvider {
         if (!this.billing) throw new ProtocolError("cmux.settings.unavailable", "this host has no Billing part");
         return this.billing;
       },
+      "cmux.settings.usage.summary": () => {
+        if (!this.usage) throw new ProtocolError("cmux.usage.failed", "usage read failed");
+        return this.usage;
+      },
       "cmux.settings.cloud.inference.get": () => {
         if (!this.inference)
           throw new ProtocolError("cmux.settings.unavailable", "this host has no Included models part");
@@ -1408,6 +1414,7 @@ export class MockSettingsProvider {
       "cmux.settings.models.state",
       "cmux.settings.models.run",
       "cmux.settings.billing.summary",
+      "cmux.settings.usage.summary",
       "cmux.settings.cloud.inference.get",
       "cmux.settings.cloud.inference.set",
       "cmux.settings.cloud.allotment.get",
@@ -1530,6 +1537,8 @@ export class MockSettingsProvider {
   /** Settings > Accounts > Billing as `cmux billing usage --json` answers it (mockBilling.ts); null is a
    * host without the part (the switch off, signed out, or a failed read). */
   billing: BillingSummary | null = structuredClone(mockBilling.midUsage);
+  /** Settings > Usage as `_acpmux/accounts/usage` answers it (mockUsage.ts); null: the read fails. */
+  usage: UsageSummary | null = mockUsage().twoAccounts;
   /** Settings > Models > Included models; null: this host has no such part (the section is hidden). */
   inference: InferenceTiers | null = null;
   inferenceRefuses = false;

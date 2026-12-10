@@ -144,6 +144,7 @@ export const PHASE1_CARDS: Readonly<
   models: { lead: ["models"], trail: [], actions: [] },
   mcpServers: { lead: ["mcpServers"], trail: [], actions: [] },
   accounts: { lead: ["accounts", "billing"], trail: [], actions: [] },
+  usage: { lead: ["usage"], trail: [], actions: [] },
   notifications: { lead: [], trail: [], actions: [] },
   keyboard: { lead: [], trail: [], actions: ["keyboard"] },
   mobile: { lead: [], trail: ["mobile"], actions: [] },

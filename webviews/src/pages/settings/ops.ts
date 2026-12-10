@@ -814,6 +814,46 @@ export interface BillingSummary {
   account_usage?: AccountUsage | null;
 }
 
+/** One plan-limit window of `_acpmux/accounts/usage` (acpmux server/accounts/summary.rs), labeled there. */
+export interface UsageWindow {
+  id: string;
+  /** "5-hour", "Weekly", "Weekly · Opus", ... */
+  label: string;
+  /** The footer's short form: "5h", "wk". */
+  short: string;
+  kind: "session" | "weekly" | "monthly" | "other";
+  /** 0 to 100. */
+  usedPercent: number;
+  /** Unix seconds. */
+  resetsAt?: number;
+  windowMins?: number;
+}
+
+/** One Claude or Codex account's limits; `note` is the daemon's display text when there are no windows. */
+export interface UsageAccount {
+  id: string;
+  family: string;
+  provider: string;
+  name: string;
+  email: string | null;
+  plan: string | null;
+  default: boolean;
+  state: "ok" | "noData" | "skipped" | "error";
+  note?: string;
+  windows: UsageWindow[];
+  peak?: UsageWindow;
+  credits?: unknown;
+}
+
+/** Answer of `cmux.settings.usage.summary`: Settings > Usage, acpmux's `_acpmux/accounts/usage` passed
+ * through by the app. `unavailable`: an older daemon without the method, or none running (the empty state). */
+export interface UsageSummary {
+  /** Unix seconds. */
+  checkedAt?: number;
+  accounts: UsageAccount[];
+  unavailable?: boolean;
+}
+
 /** Mirrors cloud-ts/packages/protocol/src/ext/pricing.ts (`AccountUsage`, `UsageBar`, `CreditBalance`, `CreditPack`). */
 export type AccountCreditKind = "inference" | "machine_minutes";
 export interface AccountCreditWallet {
@@ -2986,6 +3026,8 @@ export type SettingsOps = {
   /** Settings > Accounts > Billing: the plan and this period's meters,
    * `cmux billing usage --json` passed through. Refused while the switch is off or signed out. */
   "cmux.settings.billing.summary": [Record<string, never>, BillingSummary];
+  /** Settings > Usage: every Claude and Codex account's plan limits, `_acpmux/accounts/usage` passed through. */
+  "cmux.settings.usage.summary": [Record<string, never>, UsageSummary];
   "cmux.settings.cloud.allotment.get": [Record<string, never>, AllotmentView];
   /** Settings > Team > Compute, an admin's click: scale down, hold, scale up, or Auto
    * (`cloud.allotment.set`); answers the resulting view. */

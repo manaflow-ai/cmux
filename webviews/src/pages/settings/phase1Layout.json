@@ -5,7 +5,7 @@
     {
       "id": "personal",
       "label": "Personal",
-      "categories": ["general", "accounts", "privacy", "devices", "mobile"]
+      "categories": ["general", "accounts", "usage", "privacy", "devices", "mobile"]
     },
     {
       "id": "look",

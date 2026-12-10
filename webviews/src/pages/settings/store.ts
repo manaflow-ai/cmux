@@ -66,6 +66,7 @@ import {
   type AllotmentSet,
   type AllotmentView,
   type BillingSummary,
+  type UsageSummary,
   type AccountsState,
   type AgentsRun,
   type AgentsState,
@@ -1395,6 +1396,11 @@ export class SettingsStore {
    * has no Billing part, the switch is off or the read failed. */
   async billingSummary(): Promise<Reply<BillingSummary>> {
     return this.request("cmux.settings.billing.summary", {});
+  }
+
+  /** Settings > Usage: each Claude and Codex account's plan limits (`_acpmux/accounts/usage`). */
+  async usageSummary(): Promise<Reply<UsageSummary>> {
+    return this.request("cmux.settings.usage.summary", {});
   }
 
   /** Settings > Models > Included models: the backend's inference status; the refusal where the host has none. */
