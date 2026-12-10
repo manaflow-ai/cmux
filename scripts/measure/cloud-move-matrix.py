@@ -32,6 +32,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -367,7 +368,60 @@ class Scenario:
             # What the chat shows when its turn never ended (run 48251194150: no request reached the stub after a
             # Bring Back): its own transcript, kept beside the send's answer.
             self.cli(["chat", "read", self.session, "--json"], 60, "read-after-failed-send")
+            # Where the sent message waits (runs 48298783972, 48315826475: receipt sent:true, no session/prompt in
+            # the acpmux log, the chat log without it): the daemon's delivery state for this chat, and how acpmux
+            # answers for the session (the pump hands a message over only to a session `_acpmux/info` names).
+            self.cli(["agent", "inbox", f"acp:{self.session}", "--limit", "5", "--json"], 60, "inbox-after-failed-send")
+            self.cli(["acp", "--json", "session", "info", self.session], 60, "acp-info-after-failed-send")
+            if on == "here":
+                self.hang_evidence(label or "send-here")
         return {"ok": ok, "reply": reply}
+
+    def hang_evidence(self, label: str) -> None:
+        """A reply here that never came after a Bring Back (runs 48251194150, 48298783972: 10 of 10 Claude laps, no
+        request at the stub and no user item in the chat log). What the run kept said nothing about the harness, so
+        keep it: the agent processes on this Mac with their working folder, the Claude project folders and Codex
+        sessions that hold this chat's files under both homes (the step's and the account's), and the daemon's status."""
+        lines: list[str] = []
+        try:
+            ps = subprocess.run(["ps", "-axo", "pid=,ppid=,etime=,stat=,command="], capture_output=True, text=True, timeout=20).stdout
+            lines.append("## agent processes (program name only: an argument may carry a secret)")
+            for ln in ps.splitlines():
+                cols = ln.split(None, 4)
+                if len(cols) < 5:
+                    continue
+                prog = os.path.basename(cols[4].split()[0])
+                if re.search(r"claude|codex|acpmux", prog):
+                    resumes = " --resume" if " --resume " in f" {cols[4]} " or " resume " in f" {cols[4]} " else ""
+                    lines.append(f"{' '.join(cols[:4])} {prog}{resumes}{' (this chat)' if self.session in cols[4] else ''}")
+        except (OSError, subprocess.SubprocessError) as e:
+            lines.append(f"ps: {e}")
+        homes = {os.path.expanduser("~")}
+        try:
+            import pwd
+            homes.add(pwd.getpwuid(os.getuid()).pw_dir)
+        except (ImportError, KeyError):
+            pass
+        for home in sorted(homes):
+            projects = Path(home) / ".claude" / "projects"
+            lines.append(f"## {projects}")
+            if projects.is_dir():
+                for d in sorted(projects.iterdir()):
+                    for f in sorted(d.glob(f"{self.session}*")):
+                        st = f.stat()
+                        lines.append(f"{d.name}/{f.name} {st.st_size} B mtime {int(st.st_mtime)}")
+                    if d.name.endswith(self.folder.name):
+                        lines.append(f"{d.name}/ ({len(list(d.glob('*.jsonl')))} transcripts)")
+            sessions = Path(home) / ".codex" / "sessions"
+            if sessions.is_dir():
+                hits = sorted(sessions.rglob("*.jsonl"), key=lambda f: f.stat().st_mtime)[-5:]
+                lines += [f"## {sessions} (newest 5)"] + [f"{f.relative_to(sessions)} {f.stat().st_size} B" for f in hits]
+        try:
+            lines.append(f"## realpath of the folder: {os.path.realpath(self.folder)}")
+        except OSError:
+            pass
+        (self.out / f"hang-{re.sub(r'[^A-Za-z0-9]+', '-', label).strip('-')}.txt").write_text("\n".join(lines) + "\n")
+        self.cli(["acp", "--json", "daemon", "status"], 30, "daemon-after-failed-send")
 
     def send_nowait(self, prompt: str) -> None:
         self.cli(["chat", "send", self.session, "--json", prompt], 120, "send-nowait")
@@ -439,7 +493,9 @@ def laps(s, n: int) -> None:
     move (upload_folder, apply_folder). No turn runs in Cloud: the stub answers on this Mac only.
     A failed lap is counted and the next one runs (the table's n and failed, Leo's rows), while the chat is still
     here to move: a refused move leaves it here, and a reply that never ended is interrupted by the next move."""
-    stuck = False
+    # One reply before any move: tells a send that never works on this rig from one a Bring Back breaks (runs
+    # 48298783972, 48315826475: every reply after a Bring Back hung 90 s). Not a lap row: the tables count moves.
+    stuck = not s.send("here", label="first reply here before any move", wait_s=LAP_SEND_S)["ok"]
     for k in range(1, n + 1):
         went = s.move(s.machine, *(["--interrupt"] if stuck else []), label=f"move to cloud #{k}")
         if not went["ok"]:
@@ -778,7 +834,7 @@ def main() -> int:
     if unknown:
         print(f"unknown scenario {unknown}; --list names them", file=sys.stderr)
         return 3
-    work = Path(args.work or f"/tmp/cloud-move-matrix-{time.strftime('%Y%m%dT%H%M%S')}")
+    work = Path(args.work or tempfile.mkdtemp(prefix=f"cloud-move-matrix-{time.strftime('%Y%m%dT%H%M%S')}-"))
     out = Path(args.out) if args.out else work / "out"
     out.mkdir(parents=True, exist_ok=True)
     if not args.app:

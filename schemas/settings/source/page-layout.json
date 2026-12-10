@@ -615,7 +615,8 @@
           "groups": [
             {"group": "settings.group.internalDeveloperMode", "note": "Debug commands in the Command Palette (DEV and NIGHTLY)."},
             {"group": "settings.group.macScreen", "note": "Mac Screen's relay test, out of the retired Development page (Leo 2026-12-08: \"agree development/developer\"); the web page draws it, with the device hub, in an Internal card shown only while Internal Developer Mode is on (phase1Layout.json visibleWhen)."},
-            {"group": "settings.group.deviceHub"}
+            {"group": "settings.group.deviceHub"},
+            {"group": "settings.group.pointAtElement", "note": "Point at Element… in right-click menus, off by default (Leo 2026-12-10)."}
           ],
           "lead": ["developerTokens"],
           "aliases": ["development"]
