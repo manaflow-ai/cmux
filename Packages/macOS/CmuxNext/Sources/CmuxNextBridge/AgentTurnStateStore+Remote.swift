@@ -10,8 +10,11 @@ import Foundation
 ///
 /// Records are keyed by host and session (session ids are each daemon's own) and hold names and the chat's turn state
 /// (its summary's `indicator`, cmux#66240): the page's wire hands on every change the chat's machine pushes, so a Cloud
-/// chat's sidebar row and tab spin exactly while its turn runs, with no poll. The state holds only while a page wire is
-/// attached (``wireKey``): the last wire to detach (``detachedKey``) clears it, so a lost link never leaves a spinner.
+/// chat's sidebar row and tab spin exactly while its turn runs, with no poll. A running turn holds only while a page wire
+/// is attached (``wireKey``): the last wire to detach (``detachedKey``) clears it, so a lost link never leaves a spinner.
+/// A state at rest (an unseen finish, a wait on the person, a failure) stays: a hidden chat that goes idle gives back its
+/// page (HiddenChatPages) seconds after it finishes, and that detach wiped the dot of a Cloud chat nobody had looked at
+/// (cmux#74413). Showing the chat again attaches a wire, whose summary says it was seen.
 ///
 /// Another machine's summary is untrusted input. Only the name fields are read (``remoteFields``; never its icon,
 /// whose inline image bytes this Mac would decode), each capped before parsing, and every name kept is plain text
@@ -32,6 +35,10 @@ extension AgentTurnStateStore {
     public static let wireKey = "cmuxWire"
     /// A note that the wire of ``wireKey`` detached (`RemoteAcpmuxWire.detachedKey`): it carries no names.
     public static let detachedKey = "cmuxDetached"
+    /// Whether a remote chat's `state` goes when its last page wire detaches: a running turn, which no wire can end any
+    /// more, never spins on. A finish the person has not seen, a wait on them and a failure stay until they look.
+    nonisolated static func endsWithItsWire(_ state: AgentTurnState) -> Bool { state == .working }
+
     /// The `indicator` values a remote summary's turn state is read from (``AgentTurnState/of(summary:)``); any other is none.
     nonisolated static let remoteIndicators: Set<String> = ["input", "working", "failed", "lost", "done"]
 
@@ -135,10 +142,11 @@ extension AgentTurnStateStore {
         let key = Self.remoteKey(host: host, session: session)
         let wire = untrusted[Self.wireKey] as? String
         if untrusted[Self.detachedKey] as? Bool == true {
-            // A detach writes no names and makes no record; only the machine that noted the chat clears its state.
+            // A detach writes no names and makes no record; only the machine that noted the chat clears its state, and
+            // only a running turn's: an unseen finish keeps its dot until the person shows the chat (cmux#74413).
             guard let wire, remoteHostMachines[host] == machine, let record = remoteSessions[key] else { return }
             record.remoteWires.remove(wire)
-            if record.remoteWires.isEmpty, record.state != nil { record.state = nil }
+            if record.remoteWires.isEmpty, record.state.map(Self.endsWithItsWire) == true { record.state = nil }
             return
         }
         switch remoteHostMachines[host] {
