@@ -258,6 +258,22 @@ def document(source: str | Path) -> dict[str, Any]:
     return inheriting(loaded)
 
 
+# RFD 0284 step 2: each workflow's ci-infra-overlay job (a bare call of ci-infra-overlay.yml, the one holder of
+# CI_INFRA_READ_TOKEN) and the steps that lay its upload over a checkout. tests/test_ci_infra_overlay_steps.py guards
+# both; a guard of a job's own shape or secrets reads the workflow without them.
+CI_INFRA_OVERLAY_JOB = "ci-infra-overlay"
+CI_INFRA_LAY_STEP = "Lay ci-stable scripts/ci (RFD 0284)"
+
+
+def without_ci_infra_overlay(source: Any) -> Any:
+    """A step list without its lay steps, or a workflow (path, text or document) without its ci-infra-overlay job."""
+    if isinstance(source, list):
+        return [s for s in source if not (isinstance(s, Mapping) and s.get("name") == CI_INFRA_LAY_STEP)]
+    loaded = dict(source) if isinstance(source, Mapping) else document(source)
+    loaded["jobs"] = {k: j for k, j in (loaded.get("jobs") or {}).items() if k != CI_INFRA_OVERLAY_JOB}
+    return loaded
+
+
 def jobs(source: str | Path | Mapping[str, Any]) -> dict[str, dict[str, Any]]:
     """Each job's name and body, from a path, a workflow's text or a loaded document. Fails on a
     workflow without a jobs mapping or a job that is not a mapping, so a malformed file cannot
