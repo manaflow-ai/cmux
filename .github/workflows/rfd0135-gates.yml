@@ -10,6 +10,7 @@ name: RFD 0135 gates (nightly)
 #
 # A gate that is NO is a number, not a red job: the jobs fail only when a gate could not run. The verdicts are the
 # summary job's step summary and the rfd0135-gates artifact.
+# The schedule runs main's copy of this file (cmux#54576); cmux#78926 brings the PR-path route there.
 
 on:
   schedule:
