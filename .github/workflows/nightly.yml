@@ -288,6 +288,37 @@ jobs:
             /.github/macos-vm-pool.json
             /scripts/fuzz/macos-matrix/images.json
           sparse-checkout-cone-mode: false
+      - name: Verify cmux-infra credentials before NIGHTLY jobs
+        if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || inputs.nightly_next_loop_retry != '')
+        timeout-minutes: 2
+        env:
+          CI_INFRA_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
+        run: |
+          set -euo pipefail
+          [ -n "${CI_INFRA_TOKEN:-}" ] || {
+            echo "::error title=Missing NIGHTLY cmux-infra credential::CI_INFRA_READ_TOKEN is unavailable; refusing to claim a Mac runner"
+            exit 1
+          }
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CI_INFRA_TOKEN" | base64 | tr -d '\n')"
+          ref=refs/heads/ci-stable
+          [ -z "${CI_INFRA_PIN:-}" ] || ref="$CI_INFRA_PIN"
+          sha=""
+          for try in 1 2 3; do
+            if sha=$(git -c "http.extraheader=$auth" -c http.lowSpeedLimit=1 -c http.lowSpeedTime=20 \
+              ls-remote https://github.com/manaflow-ai/cmux-infra.git "$ref" 2>ci-infra-ls-remote.err | awk 'NR == 1 { print $1 }'); then
+              [ -s ci-infra-ls-remote.err ] || break
+            fi
+            cat ci-infra-ls-remote.err >&2 || true
+            sha=""
+            [ "$try" = 3 ] || sleep 5
+          done
+          rm -f ci-infra-ls-remote.err
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || {
+            echo "::error title=Unusable NIGHTLY cmux-infra credential::CI_INFRA_READ_TOKEN cannot read $ref; refusing to claim a Mac runner"
+            exit 1
+          }
+          echo "cmux-infra credential preflight passed for $ref at ${sha:0:12}"
       - &ci-infra-scripts
         name: Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)
         # Leo, 2026-12-09: "man ok i want us to not need ot rely on this tho" (the pin bump). cmux-infra's
