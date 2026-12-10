@@ -1456,7 +1456,6 @@ reload_live_patch_path() {
   python3 "$SCRIPT_DIR/live-code/live-mode.py" reload-patch --tag "$TAG" --tree "$repo" && exit 0
   return 1
 }
-reload_live_patch_path || true
 # The build below is the routed path: its own xcodebuild and cargo calls run as typed (the fast-path shim on PATH
 # passes every call through while this is set).
 export CMUX_FAST_PATH_DEPTH=1
@@ -1581,6 +1580,9 @@ if [[ -n "$TAG" ]]; then
     cleanup_stale_tag_state "$TAG_SLUG" || true
   fi
 fi
+
+# After the tag is validated: a tag reload.sh refuses never reaches the patch path.
+reload_live_patch_path || true
 
 # feat-cmux-next: the cmux scheme builds cmux-next.app, whose "Bundle cmux-tui"
 # phase (scripts/cmux-next/bundle-cmux-tui.sh) bundles the hosted cmux-tui
