@@ -27,6 +27,7 @@ pub(crate) mod creation_log;
 pub mod daemon_ready;
 pub mod folders;
 pub mod host;
+mod lane_buffer;
 pub mod link_board;
 pub mod link_deflate;
 pub mod link_socket;
