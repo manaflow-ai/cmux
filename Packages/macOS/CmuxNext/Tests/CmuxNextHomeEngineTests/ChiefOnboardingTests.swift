@@ -1,5 +1,7 @@
 import AppKit
+import CmuxNextDaemon
 @testable import CmuxNextHome
+@testable import CmuxNextHomeEngine
 import CmuxNextHomeModel
 import CmuxNextSettings
 import CmuxNextTestSupport
@@ -320,6 +322,42 @@ import Testing
             HomeChiefOnboardingStrings.meetReply,
             HomeChiefOnboardingStrings.harnessReply(harness: "Claude", model: "Opus 5.5", autoRoute: true),
         ])
+    }
+
+    /// The model popup has no Default item (Lucas 2026-12-08): while no model is chosen it checks the model
+    /// the harness's default runs and names it, and the answer names it as it is ("Opus (1M context)" too).
+    @Test func theModelPopupShowsTheModelTheDefaultRuns() {
+        var snapshot = HomeChiefSnapshot(harness: "claude", model: nil, effort: nil, avatar: nil, turns: [])
+        snapshot.models = [
+            ChiefEngineReport.Model(id: "default", name: "Default (recommended)", resolvedModel: "claude-opus-5-5"),
+            ChiefEngineReport.Model(id: "claude-opus-5-5", name: "Claude Opus 5.5", family: "Opus", provider: "anthropic",
+                                    shortName: "Opus 5.5", efforts: ["low", "medium", "high"], defaultEffort: "medium"),
+            ChiefEngineReport.Model(id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", family: "Sonnet", provider: "anthropic",
+                                    shortName: "Sonnet 5.5", efforts: ["low", "medium", "high"], defaultEffort: "medium"),
+        ]
+        snapshot.efforts = ["low", "medium", "high"]
+        snapshot.effective = ChiefEngineReport.Engine(harness: "claude", model: nil, effort: "medium")
+        let engine = HomeChiefOnboardingChief.engine(snapshot)
+        guard HomeChiefEngineTitles(snapshot).standingModel != nil else {
+            // A pinned FFI from before the standing rows: Default heads the list, as before.
+            #expect(engine.models.first?.value == nil && engine.model == nil)
+            return
+        }
+        #expect(!engine.models.contains { $0.value == nil }, "no Default item")
+        #expect(engine.model == "claude-opus-5-5" && !engine.modelChosen)
+        #expect(engine.modelTitle == "Opus 5.5")
+        #expect(engine.effort == "medium")
+        #expect(HomeChiefOnboardingCard.shortModel(engine) == "Opus 5.5")
+        snapshot.model = "claude-sonnet-5-5"
+        let chosen = HomeChiefOnboardingChief.engine(snapshot)
+        #expect(chosen.model == "claude-sonnet-5-5" && chosen.modelChosen && chosen.modelTitle == "Sonnet 5.5")
+    }
+
+    /// A chosen model's title keeps its parentheses: only a "Default (…)" item is cut.
+    @Test func aChosenModelKeepsItsNameInTheAnswer() {
+        let engine = HomeChiefOnboardingEngine(harnesses: HomeChiefOnboardingEngine.offered, harness: "claude", models: [],
+                                               model: "opus[1m]", modelTitle: "Opus (1M context)", efforts: [], effort: nil)
+        #expect(HomeChiefOnboardingCard.shortModel(engine) == "Opus (1M context)")
     }
 
     /// The harness step offers the lab's four cards; Particle-1 is free and shows its notice while picked.

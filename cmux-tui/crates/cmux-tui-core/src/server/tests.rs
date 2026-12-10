@@ -544,6 +544,7 @@ mod agent_app_control;
 mod agent_hook_at_rest_receipt;
 mod agent_presence_replay;
 mod agent_reply_append;
+#[cfg(unix)]
 mod app_terminal_attach;
 mod attach_closed_surface;
 mod classic_import_transport;

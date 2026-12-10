@@ -13,7 +13,7 @@ extension CloudService {
     var includedInference: CloudIncludedInference {
         let auth = auth
         let api = CloudAccountAPI(baseURL: CloudAccountAPI.baseURL(apiOrigin: configuration.ownerAPIBaseURL()), buildSpace: configuration.buildSpace,
-                                  bearer: { try await auth.tokens().access }, team: { try await auth.accessTokenTeam(requested: nil) })
+                                  bearer: { try await auth.tokens().access }, team: { try await auth.accessTokenTeam(requested: nil) }, machineIO: auth.machineIO)
         return CloudIncludedInference { method, path, body in try await api.send(method, path, body: body) }
     }
 }
