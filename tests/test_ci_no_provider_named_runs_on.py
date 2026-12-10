@@ -34,64 +34,60 @@ KEPT = {
 # them into our traits/union"): they serve a job through the pool mappings (.github/runners.json pools,
 # .github/runner-vocabulary.json carriers, the RUNNER_POOLS variable), never through a label the workflow names itself.
 # A blacksmith-*, nscloud-* or namespace-profile-* label in a runs-on, matrix runner or runner-label value is refused
-# like a gcp one. VENDOR_BASELINE holds each file's count when this guard landed; it only shrinks, and a file not listed
-# may add none. What is left is held by main's other rules, not by habit: a fork pull request branch and a job holding a
-# secret take a literal label no variable can move (tests/test_ci_fork_runner_routing.py), a nightly publisher ends in a
-# literal (tests/test_ci_publisher_mac_jobs_move.py), and no literal cmux-need-* label reaches Blacksmith or Namespace
-# (they register only their own labels). Move a job to its cmux-need-* / size label or a RUNNER_POOLS need read, then
-# lower its count. The re-run spill rung
+# like a gcp one. Files that named one before this guard are in VENDOR_KEPT, which only shrinks: move a file's job to
+# its cmux-need-* / size label or a RUNNER_POOLS class and drop it from the list. The re-run spill rung
 # `github.run_attempt == 1 && 'cmux-need-*' || '<shape>'` passes: scripts/ci/owned_linux_spill.py writes it from the
 # vocabulary's smallest fitting shape and its own detector holds it.
 VENDOR_NAMED = re.compile(r"(?<![A-Za-z0-9_.-])(?:blacksmith|nscloud|namespace-profile)-[A-Za-z0-9_.-]+", re.I)
 SPILL_RUNG = re.compile(r"run_attempt\s*==\s*1\s*&&\s*'cmux-need-[a-z0-9-]+'\s*\|\|\s*'nscloud-[A-Za-z0-9_.-]+'")
-VENDOR_BASELINE: dict[str, int] = {
-    ".github/workflows/auth-refresh-tests.yml": 1,
-    ".github/workflows/auto-resume-nightly-notarization.yml": 5,
-    ".github/workflows/billing.yml": 1,
-    ".github/workflows/build-ghosttykit.yml": 3,
-    ".github/workflows/ci-cloud-overflow-probe.yml": 14,
-    ".github/workflows/ci-macos.yml": 10,
-    ".github/workflows/ci.yml": 3,
-    ".github/workflows/cloud-command-deadlines.yml": 3,
-    ".github/workflows/cloud-machine-tests.yml": 1,
-    ".github/workflows/cloud-mvp-nightly-readback.yml": 1,
-    ".github/workflows/cloud-task-local-tests.yml": 1,
-    ".github/workflows/cmux-next-cua-helper-dev-sign.yml": 1,
+VENDOR_KEPT: tuple[str, ...] = (
+    ".github/workflows/auth-refresh-tests.yml",
+    ".github/workflows/auto-resume-nightly-notarization.yml",
+    ".github/workflows/billing.yml",
+    ".github/workflows/build-ghosttykit.yml",
+    ".github/workflows/ci-cloud-overflow-probe.yml",
+    ".github/workflows/ci-macos.yml",
+    ".github/workflows/ci.yml",
+    ".github/workflows/cloud-command-deadlines.yml",
+    ".github/workflows/cloud-machine-tests.yml",
+    ".github/workflows/cloud-mvp-nightly-readback.yml",
+    ".github/workflows/cloud-task-local-tests.yml",
+    ".github/workflows/cmux-next-cua-helper-dev-sign.yml",
+    ".github/workflows/cmux-next-dev-daily.yml",
     # The Testbox broker runs begin-testbox, a Blacksmith product: it needs a real Blacksmith VM, not a pool that may
     # resolve elsewhere (#78644). Its runs-on and RUNNER_LABEL record name that one shape.
-    ".github/workflows/cmux-tui-testbox-warmup.yml": 2,
-    ".github/workflows/cmux-next-dev-daily.yml": 3,
-    ".github/workflows/coderouter-release.yml": 4,
-    ".github/workflows/command-palette-search-benchmarks.yml": 3,
-    ".github/workflows/fast-checks.yml": 3,
-    ".github/workflows/ios-app-store.yml": 2,
-    ".github/workflows/ios-appstore-upload.yml": 1,
-    ".github/workflows/ios-e2e.yml": 3,
-    ".github/workflows/ios-screenshots.yml": 2,
-    ".github/workflows/ios-streamed-validate.yml": 1,
-    ".github/workflows/iroh-release-gate.yml": 1,
-    ".github/workflows/iroh-v2.yml": 2,
-    ".github/workflows/language-boundaries.yml": 1,
-    ".github/workflows/nightly-next-canary.yml": 1,
-    ".github/workflows/nightly-next-feed-watch.yml": 1,
-    ".github/workflows/nightly-next-launch-smoke.yml": 1,
-    ".github/workflows/nightly-next-tick.yml": 2,
-    ".github/workflows/nightly-next-update-e2e.yml": 1,
-    ".github/workflows/nightly.yml": 14,
-    ".github/workflows/perf-activation.yml": 3,
-    ".github/workflows/plain-paste-worker.yml": 1,
-    ".github/workflows/rcodesign-parity-proof.yml": 2,
-    ".github/workflows/relay-tls.yml": 2,
-    ".github/workflows/release.yml": 1,
-    ".github/workflows/remote-daemon.yml": 1,
-    ".github/workflows/repair-v0-64-25-helper-rpaths.yml": 1,
-    ".github/workflows/resume-nightly-notarization.yml": 2,
-    ".github/workflows/seed-swiftpm-manifests.yml": 2,
-    ".github/workflows/stable-next-update-e2e.yml": 1,
-    ".github/workflows/terminal-hang-diagnostics.yml": 2,
-    ".github/workflows/test-e2e.yml": 4,
-    ".github/workflows/test-ios.yml": 1,
-}
+    ".github/workflows/cmux-tui-testbox-warmup.yml",
+    ".github/workflows/coderouter-release.yml",
+    ".github/workflows/command-palette-search-benchmarks.yml",
+    ".github/workflows/fast-checks.yml",
+    ".github/workflows/ios-app-store.yml",
+    ".github/workflows/ios-appstore-upload.yml",
+    ".github/workflows/ios-e2e.yml",
+    ".github/workflows/ios-screenshots.yml",
+    ".github/workflows/ios-streamed-validate.yml",
+    ".github/workflows/iroh-release-gate.yml",
+    ".github/workflows/iroh-v2.yml",
+    ".github/workflows/language-boundaries.yml",
+    ".github/workflows/nightly-next-canary.yml",
+    ".github/workflows/nightly-next-feed-watch.yml",
+    ".github/workflows/nightly-next-launch-smoke.yml",
+    ".github/workflows/nightly-next-tick.yml",
+    ".github/workflows/nightly-next-update-e2e.yml",
+    ".github/workflows/nightly.yml",
+    ".github/workflows/perf-activation.yml",
+    ".github/workflows/plain-paste-worker.yml",
+    ".github/workflows/rcodesign-parity-proof.yml",
+    ".github/workflows/relay-tls.yml",
+    ".github/workflows/release.yml",
+    ".github/workflows/remote-daemon.yml",
+    ".github/workflows/repair-v0-64-25-helper-rpaths.yml",
+    ".github/workflows/resume-nightly-notarization.yml",
+    ".github/workflows/seed-swiftpm-manifests.yml",
+    ".github/workflows/stable-next-update-e2e.yml",
+    ".github/workflows/terminal-hang-diagnostics.yml",
+    ".github/workflows/test-e2e.yml",
+    ".github/workflows/test-ios.yml",
+)
 
 
 def vendor_named(text: str) -> list[tuple[int, str]]:
@@ -178,21 +174,17 @@ class NoProviderNamedRunsOn(unittest.TestCase):
 
 
     def test_no_new_workflow_names_blacksmith_or_namespace(self):
-        grown = {}
-        for path in workflow_files():
-            name = str(path.relative_to(ROOT))
-            count = len(vendor_named(path.read_text(encoding="utf-8")))
-            if count > VENDOR_BASELINE.get(name, 0):
-                grown[name] = (VENDOR_BASELINE.get(name, 0), count)
-        self.assertEqual(grown, {}, "Blacksmith and Namespace are providers behind the pool mapping, not labels a "
+        found = [f"{path.relative_to(ROOT)}:{n}: {label}" for path in workflow_files()
+                 if str(path.relative_to(ROOT)) not in VENDOR_KEPT
+                 for n, label in vendor_named(path.read_text(encoding="utf-8"))]
+        self.assertEqual(found, [], "Blacksmith and Namespace are providers behind the pool mapping, not labels a "
                                     "workflow names: ask for the cmux-need-* or size label, or read a RUNNER_POOLS "
-                                    "need, and add the vendor shape to .github/runners.json's cmux-need-* pool")
+                                    "class, and add the vendor shape to .github/runners.json / runner-vocabulary.json")
 
-    def test_the_vendor_baseline_has_no_slack(self):
-        slack = {name: (count, len(vendor_named((ROOT / name).read_text(encoding="utf-8"))) if (ROOT / name).is_file() else 0)
-                 for name, count in VENDOR_BASELINE.items()}
-        slack = {name: pair for name, pair in slack.items() if pair[1] < pair[0]}
-        self.assertEqual(slack, {}, "lower these VENDOR_BASELINE counts to the new count (it only shrinks)")
+    def test_every_vendor_kept_file_still_needs_its_exception(self):
+        stale = [name for name in VENDOR_KEPT
+                 if not (ROOT / name).is_file() or not vendor_named((ROOT / name).read_text(encoding="utf-8"))]
+        self.assertEqual(stale, [], "remove these from VENDOR_KEPT: they no longer name a vendor label")
 
     def test_vendor_labels_are_refused_outside_a_spill_rung(self):
         for text in (
