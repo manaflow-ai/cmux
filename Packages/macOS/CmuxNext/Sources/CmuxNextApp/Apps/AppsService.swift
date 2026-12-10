@@ -38,6 +38,7 @@ final class AppsService {
     /// The route of the show running now, for the page it makes (``makeView(for:in:)``).
     private var pendingRoute: String?
     private var machineCatalog: MachineCatalogPublisher?
+    private var commandShortcuts: AppCommandShortcuts?
     init(services: AppServices) {
         self.services = services
         transport = DaemonAppsTransport(daemon: services.daemon, feeds: [.agentChats(), .systemCalendar(SystemCalendarChanges()), .media { [weak services] in services?.cache.pageRequests.sidebarSources.nowPlaying }], inventoryRoutes: { [weak machines = services.machines] in
@@ -60,20 +61,16 @@ final class AppsService {
         client.start()
         client.followKeyBindings(in: services.registry) // the apps' catalog shortcuts, the binding table's app layer
         // Extension command chords are registry actions and follow the live app catalog.
-        let shortcuts = AppCommandShortcuts(registry: services.registry) { [weak services] app, op in
+        commandShortcuts = AppCommandShortcuts(registry: services.registry) { [weak services] app, op in
             guard let services, let entry = AppCommandPalette.entries(services.apps).first(where: { $0.app.id == app && $0.command.op == op }) else { return }
             services.registry.track(AppCommandPalette.run(entry, services: services, origin: .user))
         }
-        Task { [weak self] in
-            for await entries in ObservationStream({ [weak self] () -> [AppCommandShortcuts.Entry] in
-                self.map { apps in
-                    AppCommandPalette.entries(apps).map {
-                        AppCommandShortcuts.Entry(app: $0.app.id, appName: $0.app.manifest.name.resolved(), command: $0.command)
-                    }
-                } ?? []
-            }) {
-                shortcuts.apply(entries)
-            }
+        commandShortcuts?.follow { [weak self] in
+            self.map { apps in
+                AppCommandPalette.entries(apps).map {
+                    AppCommandShortcuts.Entry(app: $0.app.id, appName: $0.app.manifest.name.resolved(), command: $0.command)
+                }
+            } ?? []
         }
         // task-owner: one off-main load of the bundled package directories and the scope table at launch
         Task { [client] in client.useBundledDirectories(await AppPlatformResources.bundledDirectories()) }
