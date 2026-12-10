@@ -138,7 +138,7 @@ jobs:
     with:
       name: cmux-next-web-bundle-publish
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # The build runs third-party npm code (bun install, Vite), so it holds no
   # secret: it packs the archive and the manifest as a workflow artifact. The
