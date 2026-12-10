@@ -1145,10 +1145,10 @@ python3() {
             return {}
 
         with mock.patch.object(u, "api", api), contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(u.post_record("o/r", 7, "rec", ["pool", "bot"]), (True, ""))
+            self.assertEqual(u.post_record("o/r", 7, "rec", ["pool", "bot"]), (True, "", None))
             self.assertEqual(calls, [("repos/o/r/issues/7/comments", "pool", "POST"),
                                      ("repos/o/r/issues/7/comments", "bot", "POST")])
-            ok, why = u.post_record("o/r", 7, "rec", ["pool"])
+            ok, why, _ = u.post_record("o/r", 7, "rec", ["pool"])
             self.assertFalse(ok)
             self.assertIn("Resource not accessible by integration", why)
 
@@ -1160,7 +1160,7 @@ python3() {
             env = {"REPO": "o/r", "SHA": HEAD, "POST_TOKENS": "pool", "TOKENS": "gh"}
             out = io.StringIO()
             with mock.patch.dict(os.environ, env), \
-                    mock.patch.object(u, "post_record", return_value=(False, "HTTPError: addComment refused")), \
+                    mock.patch.object(u, "post_record", return_value=(False, "HTTPError: addComment refused", None)), \
                     mock.patch.object(u, "current_status", return_value=None), \
                     mock.patch.object(u, "post_status", lambda *a: posts.append(a) or True), \
                     contextlib.redirect_stdout(out):
