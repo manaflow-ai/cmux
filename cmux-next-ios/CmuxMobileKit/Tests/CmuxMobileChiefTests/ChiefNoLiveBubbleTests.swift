@@ -62,6 +62,29 @@ import UIKit
         try await waitUntil("the dots again") { session.store.typingParticipantIDs == [Self.chief] }
     }
 
+    /// The dots held for a run are not Chief's own typing signal: the conversations list reads
+    /// "typing or a run is live", and with the held dots read as typing a run's end reached it
+    /// only when the dots had faded, 0.7 s late (the store keeps dots it is told to drop for a
+    /// moment, so a message right behind them replaces them in one update).
+    @Test func aRunThatEndsStopsWorkingAtOnceWhileItsDotsFade() async throws {
+        let (session, _) = try await session()
+        defer { session.store.stop() }
+        session.acceptLive(ChiefLive(key: Self.run, step: "talk:0", text: "The build"))
+        try await waitUntil("the store's change reached the session") { session.store.typingParticipantIDs == [Self.chief] }
+        for _ in 0..<20 { await Task.yield() }
+        #expect(!session.isTyping, "held dots are not Chief's typing signal")
+        #expect(session.isWorking)
+
+        session.acceptLive(nil)
+        #expect(session.store.typingParticipantIDs == [Self.chief], "the dots fade a moment later")
+        #expect(!session.isWorking, "the run is over for the list at once")
+        for _ in 0..<20 { await Task.yield() }
+        #expect(!session.isTyping)
+        #expect(!session.isWorking)
+        try await waitUntil("the dots left") { session.store.typingParticipantIDs.isEmpty }
+        #expect(!session.isTyping)
+    }
+
     @Test func theScreenAddsNothingOverTheTranscriptForARun() async throws {
         let (session, _) = try await session()
         defer { session.store.stop() }

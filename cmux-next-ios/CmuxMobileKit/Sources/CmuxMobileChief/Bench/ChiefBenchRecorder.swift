@@ -34,6 +34,11 @@ public struct ChiefBenchPhase: Codable, Sendable {
     /// work would cause at 60 Hz (16.7 ms) and at 120 Hz (8.3 ms), whatever the host renders.
     public var cpuLate60MsPerSecond = 0.0
     public var cpuLate120MsPerSecond = 0.0
+    /// The 60 Hz figure in all (ms), and the time it is a rate over (s): from the phase's first
+    /// frame to its last, which is shorter than `seconds` (the phase's wall time, with the
+    /// commands that begin and end it). Taking one turn out of a rate needs both.
+    public var cpuLate60Ms = 0.0
+    public var cpuSeconds = 0.0
     /// Main-thread time per second (ms/s) spent drawing SwiftUI content in software: a view
     /// SwiftUI could not hand to the render server as layers (text cross-fading inside an
     /// animation, a masked or blended group) is drawn again in the app for each of its frames.
@@ -76,11 +81,14 @@ public struct ChiefBenchPhase: Codable, Sendable {
     /// Frames that showed the loading row: the reader reached the end of what is loaded.
     public var edgeFrames = 0
     /// After the transcript first came to the top of what is loaded with no finger down (a
-    /// status-bar tap's scroll ending there): frames since, the largest movement of a row in
-    /// one of them, and the sum. The page above lands in those frames and may move nothing.
+    /// status-bar tap's scroll ending there), held against the rows on screen in that frame:
+    /// frames since, the furthest one of those rows was from its place in any of them, and
+    /// the frames in which none of them was on screen at all (the transcript jumped away: a
+    /// frame that shares no row with the one before shows no movement between the two). The
+    /// page above lands in those frames and may move nothing.
     public var topRestFrames = 0
     public var topRestShiftMax = 0.0
-    public var topRestShiftSum = 0.0
+    public var topRestLostFrames = 0
     /// How long each older or newer page took to land (ms).
     public var pageLandMs: [Double] = []
     /// The distance from the bottom rest when the phase ended.
@@ -195,13 +203,15 @@ final class ChiefBenchRecorder {
         var knob: [String: (top: CGFloat, length: CGFloat)] = [:]
         /// Nothing but a scroll changed the indicator in the frame being judged.
         var knobQuiet = false
-        /// A frame showed the transcript at the top of what is loaded, no finger down.
-        var reachedTop = false
+        /// The rows on screen (and their tops) in the first frame that showed the transcript
+        /// at the top of what is loaded, no finger down.
+        var topRest: [String: CGFloat]?
     }
 
     var isRecording: Bool { open != nil }
 
-    func begin(_ name: String, still: Bool, traced: Bool) {
+    /// `sampling`: the main thread's call stacks are sampled too (`stacks` after `end`).
+    func begin(_ name: String, still: Bool, traced: Bool, sampling: Bool = true) {
         if open != nil { _ = end() }
         var phase = ChiefBenchPhase(name: name, still: still)
         phase.memoryStartMB = Self.footprintMB()
@@ -216,6 +226,7 @@ final class ChiefBenchRecorder {
         }
         token = FrameClock.shared.subscribe { [weak self] in self?.tick($0) }
         stacks = ""
+        guard sampling else { return }
         if sampler == nil { sampler = ChiefBenchStackSampler() }
         sampler?.start()
     }
@@ -254,7 +265,10 @@ final class ChiefBenchRecorder {
         let duration = max(0.001, stats.durationSeconds)
         phase.cpuOver60Frames = cpu.filter { $0 > 1000.0 / 60 }.count
         phase.cpuOver120Frames = cpu.filter { $0 > 1000.0 / 120 }.count
-        phase.cpuLate60MsPerSecond = Self.round(cpu.reduce(0) { $0 + max(0, $1 - 1000.0 / 60) } / duration)
+        let late60 = cpu.reduce(0) { $0 + max(0, $1 - 1000.0 / 60) }
+        phase.cpuLate60MsPerSecond = Self.round(late60 / duration)
+        phase.cpuLate60Ms = Self.round(late60)
+        phase.cpuSeconds = Self.round(duration, 3)
         phase.cpuLate120MsPerSecond = Self.round(cpu.reduce(0) { $0 + max(0, $1 - 1000.0 / 120) } / duration)
         phase.softwareDrawMsPerSecond = Self.round(ChiefBenchStackSampler.milliseconds(in: stacks, under: "CGDrawingLayer") / duration)
         let updates = open.updateMs.sorted()
@@ -275,7 +289,6 @@ final class ChiefBenchRecorder {
         phase.stillShiftSum = Self.round(phase.stillShiftSum)
         phase.rigidShiftMax = Self.round(phase.rigidShiftMax)
         phase.topRestShiftMax = Self.round(phase.topRestShiftMax)
-        phase.topRestShiftSum = Self.round(phase.topRestShiftSum)
         phase.flightJumpMax = Self.round(phase.flightJumpMax)
         phase.readerShiftMax = Self.round(phase.readerShiftMax)
         phase.followJumpMax = Self.round(phase.followJumpMax)
@@ -404,6 +417,12 @@ final class ChiefBenchRecorder {
         guard let controller = ChiefDemoHook.shared.controller else {
             open.previous = [:]
             open.coast = [nil, nil]
+            // Before the conversation's screen exists (an open's first turns): the frame's
+            // time still belongs to the phase, and the trace says when it was spent.
+            if open.traced {
+                trace.append("{\"t\":\(String(format: "%.4f", tick.timestamp - open.started)),\"dt\":\(String(format: "%.2f", interval * 1000)),"
+                    + "\"cpu\":\(String(format: "%.2f", (open.cpu.last ?? 0) * 1000)),\"screen\":false}")
+            }
             return
         }
         observe(controller)
@@ -451,11 +470,6 @@ final class ChiefBenchRecorder {
                 open.phase.stillShiftSum += largest
                 if largest > 0.5 { open.phase.stillShiftFrames += 1 }
             }
-            if open.reachedTop, !touched, !scripted, !frame.isPinnedToBottom {
-                open.phase.topRestFrames += 1
-                open.phase.topRestShiftMax = max(open.phase.topRestShiftMax, largest)
-                open.phase.topRestShiftSum += largest
-            }
             if !frame.isPinnedToBottom || open.phase.still {
                 let rigid = Double(high - low)
                 open.phase.rigidShiftMax = max(open.phase.rigidShiftMax, rigid)
@@ -476,10 +490,23 @@ final class ChiefBenchRecorder {
         }
         open.coast = [open.coast[1], step]
         judgeKnob(controller, frame: frame, common: common, into: &open)
-        // From the next frame on: the frame that arrives at the top still moved to get there.
-        if !open.reachedTop, !touched, !scripted, !frame.isPinnedToBottom, frame.hasPositioned, !frame.rows.isEmpty,
-           frame.topGap <= 0.5, frame.gapToBottom > 4 {
-            open.reachedTop = true
+        if let rest = open.topRest {
+            if !touched, !scripted {
+                open.phase.topRestFrames += 1
+                var furthest: CGFloat?
+                for (id, top) in rest {
+                    guard let now = tops[id] else { continue }
+                    furthest = max(furthest ?? 0, abs(now - top))
+                }
+                if let furthest {
+                    open.phase.topRestShiftMax = max(open.phase.topRestShiftMax, Double(furthest))
+                } else {
+                    open.phase.topRestLostFrames += 1
+                }
+            }
+        } else if !touched, !scripted, !frame.isPinnedToBottom, frame.hasPositioned, !tops.isEmpty,
+                  frame.topGap <= 0.5, frame.gapToBottom > 4 {
+            open.topRest = tops
         }
         open.previous = tops
         open.previousOffset = frame.offsetY

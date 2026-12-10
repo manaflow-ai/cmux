@@ -68,6 +68,20 @@ Cloud Chief do not replace it, it posts no alerts, and it keeps its own history 
 the real Chief's). Open the app again the usual way and the real Chief is back. Leave `fresh=1` out
 on a phone you use: it removes every kept Chief history at launch. A DEBUG build only.
 
+**What the phone did.** A simulator has a Mac's processor and a 60 Hz display, so it cannot say
+whether a phone dropped a frame. Under pressure on a device the bench's recorder runs in ten-second
+stretches and appends each as one JSON line (the phase as in a bench result, the time, whether the app
+was active, the device) to `Library/Caches/chief-pressure.jsonl` in the app's container
+(`ChiefBenchPressureLog`). `log=2` also keeps the main thread's call stacks of the newest stretch that
+ran late (`chief-pressure-stacks.txt`, as `chief-bench.py --stacks` reads them; the sampler costs a
+little, so it is off by default), `log=0` writes nothing, and a simulator writes nothing unless
+`log=1` is given. Nothing is drawn and nothing leaves the phone. Copy it out with:
+
+```sh
+xcrun devicectl device copy from --device UDID --domain-type appDataContainer \
+  --domain-identifier BUNDLE_ID --source Library/Caches/chief-pressure.jsonl --destination OUT
+```
+
 Chief's conversation is the Chief tab's root. The bench waits on Workspaces (the UI test launches with
 `-cmux-mobile-tab workspaces`, so the app has not built the conversation yet), `open` shows the Chief
 tab and `close` goes back to Workspaces. Before the tab became the conversation, `open` pushed it over
@@ -105,7 +119,7 @@ the first tap's pages left the reader. The tap goes to the top of what is loaded
 above is asked for once the scroll is there and lands with every row where it was. Phases `top-tap`,
 `top-tap-again` (pages land at once, inside the last frames of the system's scroll animation) and
 `top-tap-waiting`, `top-tap-waiting-again` (pages 700 ms away: the spinner waits on screen). Judged by
-`topRestShiftMax`.
+`topRestShiftMax` and `topRestLostFrames`.
 
 ## What is measured
 
@@ -131,10 +145,14 @@ Per phase:
   - `rigidShiftMax`: rows moving against each other in one frame.
   - `flightJumpMax`: a step in a coasting scroll that neither neighbouring frame explains (a page landing
     off its place).
-  - `topRestShiftMax`, `topRestShiftSum`, `topRestFrames`: movement between two frames after the
-    transcript first came to the top of what is loaded with no finger down (a status-bar tap's scroll
-    ending there). The page above lands in those frames and may move nothing; a scroll animation with
-    frames left to run after the page landed showed here.
+  - `topRestShiftMax`, `topRestLostFrames`, `topRestFrames`: after the transcript first came to the top
+    of what is loaded with no finger down (a status-bar tap's scroll ending there), every later frame is
+    held against the rows that were on screen in that one: the furthest any of them was from its place,
+    and the frames in which none of them was on screen. The page above lands in those frames and may
+    move nothing. Before the fix (2026-12-10) the system's scroll animation still had frames to run: it
+    wrote its own offset after each landing, the screen showed the top of the new page, and that asked
+    for the next one, a page every other frame. Such a frame shares no row with the one before it, so
+    frame-to-frame movement (`stillShiftMax`) reads 0 there; the lost frames are what catch it.
   - `followJumps`: updates that moved a following reader's rows without an animation.
     `screenLandings` are counted apart: arrivals taller than the screen, which land with the newest
     message at rest and no motion by design (`ConversationArrivalMotion`).
@@ -173,7 +191,7 @@ exported (2026-12-06), so the bench carries its own sampler.
 | What | Target | Held by |
 |---|---|---|
 | A row under a reader who is not scrolling | moves at most 0.5 pt | the test fails |
-| A row after a status-bar tap's scroll came to the top of what is loaded | moves at most 0.5 pt, the page above landing included | the test fails |
+| The rows on screen when a status-bar tap's scroll came to the top of what is loaded | stay on screen, at most 0.5 pt from their place, the page above landing included | the test fails |
 | Messages in the window, and in the kept-history cache's memory | at most the cap, in every phase (`windowCap` + `windowSlack`, `keptCap` in the result's `limits`) | the test fails |
 | Main thread past the frame budget at 60 Hz | at most 5 ms/s (`held to 5` in the table) | `chief-bench.py --check` |
 | Open | at most 400 ms to rows in place | `chief-bench.py --check` |
@@ -186,6 +204,14 @@ screen is built, the newest rows are measured, UIKit brings its keyboard up. Tha
 before anything moves, not a hitch in something moving, so it has its own target (the open's 400 ms,
 100 ms for the others) and `held to 5` leaves it out: the phase's lateness is its `main late` without
 the one longest turn. Every other phase is held to `main late` as it is. Both columns are printed.
+
+`main late` is a rate over the phase's frames (`cpuSeconds`, first frame to last), and the phase's
+`seconds` is its wall time, which also holds the commands that begin and end it (5.0 s against 3.7 s
+in an open). Until 2026-12-10 the script took the response turn out of `rate × seconds`, which left
+time that was never late: an open whose only late frame was its response turn read 27.5 ms/s after
+that turn. The result now carries the total (`cpuLate60Ms`) and its span, and the turn is taken out
+of the total. For older results one late frame (`cpuOver60Frames`) is the turn itself, and with more
+the old figure stands as an upper bound.
 
 The test fails only on what no host changes. Frame times are compared by the script, same host, before
 and after.

@@ -52,7 +52,7 @@ WORST = {
     "stillShiftMax", "stillShiftSum", "stillShiftFrames", "rigidShiftMax", "rigidShiftFrames", "readerShiftMax",
     "readerShifts", "followJumps", "screenLandings", "followJumpMax", "flightJumpMax", "flightJumpFrames", "messagesMax", "rowsMax",
     "layoutsMax", "keptMax", "memoryPeakMB", "edgeFrames", "updateMaxMs", "cpuMaxMs", "maxMs",
-    "behindAtEnd", "offscreenShiftMax", "topRestShiftMax", "topRestShiftSum",
+    "behindAtEnd", "offscreenShiftMax", "topRestShiftMax", "topRestLostFrames",
 }
 
 
@@ -158,10 +158,21 @@ def late(phase: str, m: dict) -> float:
     value = m.get("cpuLate60MsPerSecond", 0)
     if phase not in RESPONSE:
         return value
+    turn = max(0.0, m.get("cpuMaxMs", 0) - FRAME_MS)
+    # The rate is over the frames' own span (`cpuSeconds`), not the phase's wall time (`seconds`,
+    # which also holds the commands that begin and end the phase: 5.0 s against 3.7 s in an
+    # open). Taking the turn out of `value * seconds` left time that was never late: an open
+    # whose one late frame was its response turn read 27.5 ms/s "after its response turn".
+    if m.get("cpuSeconds", 0) > 0 and "cpuLate60Ms" in m:
+        return max(0.0, m["cpuLate60Ms"] - turn) / m["cpuSeconds"]
+    # Results from before both were written: one late frame is the response turn itself.
+    # With more, the wall time gives an upper bound.
+    if "cpuOver60Frames" in m and m["cpuOver60Frames"] <= 1:
+        return 0.0
     seconds = m.get("seconds", 0)
     if seconds <= 0:
         return value
-    return max(0.0, value * seconds - max(0.0, m.get("cpuMaxMs", 0) - FRAME_MS)) / seconds
+    return max(0.0, value * seconds - turn) / seconds
 
 
 def check(pooled: dict) -> list[str]:
@@ -177,6 +188,8 @@ def check(pooled: dict) -> list[str]:
                     misses.append(f"{where}: {metric} {m[metric]:.2f} pt (target {SHIFT_BAR})")
         if phase in TOP and m.get("topRestShiftMax", 0) > SHIFT_BAR:
             misses.append(f"{where}: a row moved {m['topRestShiftMax']:.2f} pt after a scroll came to the top of what was loaded (target {SHIFT_BAR})")
+        if phase in TOP and m.get("topRestLostFrames", 0) > 0:
+            misses.append(f"{where}: the transcript jumped away from the top of what was loaded in {int(m['topRestLostFrames'])} frames after a scroll came there")
         if m.get("followJumps", 0) > 0:
             misses.append(f"{where}: {int(m['followJumps'])} updates moved a following reader without animation (worst {m.get('followJumpMax', 0):.1f} pt)")
         if m.get("messagesMax", 0) > cap:
@@ -212,6 +225,7 @@ COLUMNS = [
     ("rigidShiftMax", "rigid pt", 2),
     ("flightJumpMax", "flight jump pt", 2),
     ("topRestShiftMax", "after top pt", 2),
+    ("topRestLostFrames", "after top lost frames", 0),
     ("followJumps", "follow jumps", 0),
     ("screenLandings", "screen landings", 0),
     ("behindAtEnd", "behind at end", 0),

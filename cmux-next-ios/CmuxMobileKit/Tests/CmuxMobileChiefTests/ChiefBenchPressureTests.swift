@@ -44,6 +44,21 @@ import Testing
         #expect(try #require(ChiefBenchConfig("burst=5")).hasPressure)
     }
 
+    /// What the device did under pressure is written to a file (`ChiefBenchPressureLog`): on
+    /// by default on a phone, off in a simulator (where the bench's runner records), and
+    /// `log=` says otherwise.
+    @Test func theDeviceLogIsOffInASimulatorUnlessAsked() throws {
+        #if targetEnvironment(simulator)
+        #expect(try #require(ChiefBenchConfig("pressure=1")).pressureLog == 0)
+        #else
+        #expect(try #require(ChiefBenchConfig("pressure=1")).pressureLog == 1)
+        #endif
+        #expect(try #require(ChiefBenchConfig("pressure=1,log=1")).pressureLog == 1)
+        #expect(try #require(ChiefBenchConfig("pressure=1,log=2")).pressureLog == 2)
+        #expect(try #require(ChiefBenchConfig("log=0,pressure=1")).pressureLog == 0)
+        #expect(try #require(ChiefBenchConfig("pressure=1,log=9")).pressureLog == 2)
+    }
+
     @Test func aLinkDoesNotReplaceTheChiefUnderPressure() throws {
         let pressed = ChiefSession(backend: ChiefBenchBackend(config: try #require(ChiefBenchConfig("history=40,pressure=1"))))
         defer { pressed.store.stop(); pressed.backend.close() }

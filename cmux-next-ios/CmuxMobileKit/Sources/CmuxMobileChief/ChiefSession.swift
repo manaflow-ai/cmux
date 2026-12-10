@@ -285,6 +285,7 @@ public final class ChiefSession {
         answeredLiveStep = nil
         // The old store goes with its typing dots.
         holdsLiveTyping = false
+        liveTypingLingers = false
         self.backend = backend
         // A recording Chief names on a line of its own plays as a video bubble, read from this Mac (ChiefLocalVideo).
         if let daemon = backend as? ChiefDaemonBackend, let files = fileSource as? LinkFileArtifactSource {
@@ -514,9 +515,13 @@ public final class ChiefSession {
             // Also after Chief's message replaced the dots while the run goes on.
             guard !holdsLiveTyping || !store.typingParticipantIDs.contains(chief) else { return }
             holdsLiveTyping = true
+            liveTypingLingers = false
             store.holdTyping(chief, true)
         } else if holdsLiveTyping {
             holdsLiveTyping = false
+            // The store keeps dots it is told to drop for a moment more, so that a message
+            // right behind them replaces them in one update.
+            liveTypingLingers = store.typingParticipantIDs.contains(chief)
             store.holdTyping(chief, false)
         }
     }
@@ -536,6 +541,11 @@ public final class ChiefSession {
 
     /// The transcript's typing dots are held for the live run (``showLiveRunAsTyping()``).
     private var holdsLiveTyping = false
+    /// Dots this session held are still on screen after it let them go (the store's moment
+    /// of grace). Neither they nor the held ones are Chief's own typing signal: ``isTyping``
+    /// leaves both out, and ``hasLiveRun`` says a run is live. Read as typing, the run's end
+    /// reached the conversations list (``isWorking``) only when the dots had faded, 0.7 s late.
+    private var liveTypingLingers = false
 
     /// The live step's reply is already in the transcript.
     private var liveReplyArrived: Bool {
@@ -918,7 +928,10 @@ public final class ChiefSession {
             keepSeenSoon()
         }
         publishListSoon()
-        let typing = store.typingParticipantIDs.contains(identity.chiefID)
+        let showsTyping = store.typingParticipantIDs.contains(identity.chiefID)
+        if !showsTyping { liveTypingLingers = false }
+        // Chief's own typing signal, not the dots held for a live run (`liveTypingLingers`).
+        let typing = showsTyping && !holdsLiveTyping && !liveTypingLingers
         if isTyping != typing { isTyping = typing }
         let connected = store.connection == .connected
         if isConnected != connected { isConnected = connected }
