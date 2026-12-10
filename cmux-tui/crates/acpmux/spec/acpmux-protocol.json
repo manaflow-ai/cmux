@@ -11497,7 +11497,8 @@
           "$ref": "#/types/RequestMeta"
         },
         "ifLive": true,
-        "sessionId": true
+        "sessionId": true,
+        "waitWhileLive": true
       },
       "type": "object"
     },
