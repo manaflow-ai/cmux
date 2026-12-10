@@ -182,6 +182,16 @@ class StartChat(unittest.TestCase):
         self.assertLess(install, sh.index('"$side" launch "$name"'))
         self.assertEqual(sh.count('${harness:+--harness "$harness"}'), 2)
 
+    def test_signed_in_wrapper_imports_the_cloud_fixture_before_launch(self):
+        sh = (HERE.parent / "chat-move-nightly-readback.sh").read_text()
+        imported = sh.index('codex-stub-home.py cloud-login "$app"')
+        preflight = sh.index('if [[ -z "$local_only" ]] && ! prepare_cloud_codex; then')
+        launch = sh.index('"$side" launch "$name"')
+        self.assertLess(sh.rindex('eval "$("$side" cli-env "$name")"'), imported)
+        self.assertLess(imported, preflight)
+        self.assertLess(preflight, launch)
+        self.assertIn("archive_report\n  exit 3", sh[preflight:launch])
+
     def test_the_chat_new_answer_names_the_chat(self):
         sid, calls = self.start([CHAT_NEW])
         self.assertEqual(sid, "01a225f2-f95f-7605-9cf9-45762bbfaf8d")
@@ -212,7 +222,7 @@ class StartChat(unittest.TestCase):
 class StartPlace(unittest.TestCase):
     """Run 46523868758: with cloud.autoCloud on the new chat starts on AutoCloud; the start read moved it to local."""
 
-    def run_main(self, reads, start=None):
+    def run_main(self, reads, start=None, seed=(0, {"reply": "ready"}, "ready")):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -229,8 +239,14 @@ class StartPlace(unittest.TestCase):
             moves.append((frm, to))
             return {"ok": False, "why": "stop here"}
 
+        def fake_call(cli, env, words, **kwargs):
+            if words[:2] == ["chat", "wait"]:
+                self.assertEqual(words, ["chat", "wait", "s1", "--timeout", "120s", "--json"])
+                return seed
+            return 0, {}, "cmux 1.0"
+
         argv = ["x", "--app", str(app), "--folder", str(root), "--out", str(out)]
-        with mock.patch.object(cmv, "call", lambda *a, **k: (0, {}, "cmux 1.0")), \
+        with mock.patch.object(cmv, "call", fake_call), \
                 mock.patch.object(cmv, "start_chat", start or (lambda *a: "s1")), \
                 mock.patch.object(cmv, "bridge_of", lambda *a: ("/b", {"CMUX_CLOUD_V2_URL": "u", "ACPMUX_SOCKET": "/s"})), \
                 mock.patch.object(cmv, "read_place", lambda *a: next(answers)), \
@@ -250,8 +266,16 @@ class StartPlace(unittest.TestCase):
 
     def test_a_chat_that_starts_local_reads_already(self):
         _, receipt, moves = self.run_main([("already", {"status": "already", "from": "local", "to": "local"})])
+        self.assertTrue(receipt["seed_turn"]["ok"])
         self.assertEqual(receipt["start_place"], "local")
         self.assertEqual(moves, [("local", "cloud")])
+
+    def test_a_seed_turn_that_does_not_finish_stops_before_moving(self):
+        code, receipt, moves = self.run_main([], seed=(3, {}, "the turn is still running"))
+        self.assertEqual(code, 1)
+        self.assertFalse(receipt["seed_turn"]["ok"])
+        self.assertEqual(receipt["seed_turn"]["exit"], 3)
+        self.assertEqual(moves, [])
 
     def test_a_chat_started_on_clouds_own_harness_is_the_rigs(self):
         # Run 48209129703: a runner user with no Claude Code or Codex; the copy's default harness was cloud-v2.
