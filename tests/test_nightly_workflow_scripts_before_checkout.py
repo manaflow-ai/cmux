@@ -1,8 +1,10 @@
-"""No nightly job runs a repo script before its first checkout.
+"""No workflow runs a repo script before the job has the repo.
 
-Owned Macs start a job with an empty workdir (`*clean-owned-workdir`, the glaeda hook's workspace reset), so a
-step that runs scripts/ci/... or .publish-tooling/... before any checkout exits 127. Job 148891249476
-(2026-12-10, nightly-next-one) failed that way and took every always() step after it down with it.
+Owned Macs and reused runners start a job with an empty workdir (`*clean-owned-workdir`, the runner hook's
+workspace reset), so a step that runs scripts/ci/... or .publish-tooling/... before any checkout exits 127.
+Job 148891249476 (2026-12-10, nightly-next-one) failed that way and took every always() step after it down.
+A job has the repo after a checkout step (an action or a step named for it, such as the fleet-mirror
+checkout) or after a step that fetches the scripts itself; a step that tests for the file first is fine.
 Why: docs/ci/nightly-workflow-notes/2026-12-10-publish-nightly-tooling-before-select.md
 """
 from __future__ import annotations
@@ -14,28 +16,38 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
-WORKFLOWS = [ROOT / ".github/workflows/nightly.yml"]
-SCRIPT = re.compile(r"(?:\./)?(?:scripts/ci/[\w./-]+|\.publish-tooling/[\w./-]+|\$\{?PUBLISH_TOOLING\}?/[\w./-]+)")
-GUARD = re.compile(r"\[ -[fe] ")
+WORKFLOWS = sorted((ROOT / ".github/workflows").glob("*.y*ml"))
+_PATH = r'"?(?:\$\{?GITHUB_WORKSPACE\}?/)?(?:\./)?((?:scripts/ci|\.publish-tooling/scripts/ci|\$\{?PUBLISH_TOOLING\}?/scripts/ci)/[\w./-]+)'
+INVOKE = re.compile(
+    r"(?:^|[;&|(!{]|\bthen|\bdo|\belse|\$\()\s*(?:\w+=\S+\s+)*(?:timeout\s+\S+\s+)?"
+    r"(?:bash|sh|python3?|node|source|\.|exec)\s+(?:-\S+\s+)*" + _PATH
+    + r"|(?:^|[;&|(]|\bthen|\bdo)\s*(?:\w+=\S+\s+)*\./(scripts/ci/[\w./-]+)",
+    re.M,
+)
+FETCHES_SCRIPTS = re.compile(r"mkdir -p \"?(?:\./)?scripts/ci|-o \"?(?:\./)?scripts/ci/")
 
 
-def is_checkout(step: dict) -> bool:
+def gives_the_repo(step: dict) -> bool:
     uses = str(step.get("uses") or "")
-    if "actions/checkout" in uses or "mirror-checkout" in uses:
+    name = str(step.get("name") or "")
+    if "checkout" in uses or "mirror" in uses or re.search(r"checkout|mirror", name, re.I):
         return True
-    return bool(step.get("uses")) and bool(re.search(r"checkout|mirror", str(step.get("name") or ""), re.I))
+    return bool(FETCHES_SCRIPTS.search(str(step.get("run") or "")))
 
 
 def scripts_before_checkout(workflow: dict) -> list[str]:
     found = []
     for name, job in (workflow.get("jobs") or {}).items():
-        for i, step in enumerate(job.get("steps") or []):
-            if is_checkout(step):
+        for i, step in enumerate((job or {}).get("steps") or []):
+            if gives_the_repo(step):
                 break
-            run = str(step.get("run") or "")
-            refs = SCRIPT.findall(run)
-            if refs and not GUARD.search(run):
-                found.append(f"{name}: step {i} {step.get('name')!r} runs {refs[0]} before any checkout")
+            run = "\n".join(l for l in str(step.get("run") or "").splitlines() if not l.lstrip().startswith("#"))
+            for m in INVOKE.finditer(run):
+                script = m.group(1) or m.group(2)
+                if re.search(r"\[\[? -[fex] [^]]*" + re.escape(script.rsplit("/", 1)[-1]), run):
+                    continue
+                found.append(f"{name}: step {i} {step.get('name')!r} runs {script} before any checkout")
+                break
     return found
 
 
@@ -45,14 +57,19 @@ class ScriptsBeforeCheckout(unittest.TestCase):
                                        {"uses": "actions/checkout@v6"}]}}}
         self.assertEqual(len(scripts_before_checkout(wf)), 1)
 
-    def test_a_guarded_step_passes(self) -> None:
-        wf = {"jobs": {"a": {"steps": [{"run": 'if [ -f scripts/ci/c.sh ]; then bash scripts/ci/c.sh; fi'}]}}}
+    def test_a_mention_is_not_a_run(self) -> None:
+        wf = {"jobs": {"a": {"steps": [{"run": "# scripts/ci/needs_verdict.py rule, copied\necho scripts/ci/x.py"}]}}}
         self.assertEqual(scripts_before_checkout(wf), [])
 
-    def test_nightly_workflows(self) -> None:
+    def test_a_guarded_step_passes(self) -> None:
+        wf = {"jobs": {"a": {"steps": [{"run": "if [ -f scripts/ci/c.sh ]; then bash scripts/ci/c.sh; fi"}]}}}
+        self.assertEqual(scripts_before_checkout(wf), [])
+
+    def test_every_workflow(self) -> None:
+        self.assertTrue(WORKFLOWS)
         for path in WORKFLOWS:
             with self.subTest(path=path.name):
-                self.assertEqual(scripts_before_checkout(yaml.safe_load(path.read_text())), [])
+                self.assertEqual(scripts_before_checkout(yaml.safe_load(path.read_text()) or {}), [])
 
 
 if __name__ == "__main__":
