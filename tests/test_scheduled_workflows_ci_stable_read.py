@@ -24,7 +24,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 OVERLAY_CALL = re.compile(r"^\s+uses:\s*\./\.github/workflows/ci-infra-overlay\.yml\s*$", re.M)
 LAY = "Lay ci-stable scripts/ci (RFD 0284)"
-SCHEDULE = re.compile(r"^(?:on|\"on\"|'on'|true):\s*\n(?:(?:[ \t]+.*|[ \t]*#.*|)\n)*?[ \t]+schedule:", re.M)
+ON_KEY = re.compile(r"^(?:on|\"on\"|'on'|true):\s*$")
+SCHEDULE_KEY = re.compile(r"^[ \t]+schedule:")
 JOBS = re.compile(r"^jobs:\s*$", re.M)
 
 NOT_YET = ("main twin pass 2 (RFD 0284 step 2): scheduled on main and reads scripts/ci, not yet wired; "
@@ -39,23 +40,33 @@ EXCLUDED: dict[str, str] = {
 PENDING = """
 billing-nightly ci-cla-quota-rerun ci-cloud-overflow-probe ci-hosted-backlog-rescue ci-hosted-light-rescue
 ci-main-full-suite ci-queue-janitor-watchdog ci-repo-variables ci-stale-run-janitor ci-token-budget-sampler
-cloud-chat-proof-nightly-dispatch cloud-claude-matrix cloud-journey-prod cloud-vm-env-audit cloud-vm-image-full-bake
-cloud-vm-image-reachability cloud-vm-image-roll-tick-dispatch cloud-vm-smoke-sweep cmux-next-chromium-currency
-cmux-next-chromium-staleness cmux-next-crash-notice cmux-next-dev-daily-dispatch cmux-next-ios-kit
+cloud-chat-proof-nightly-dispatch cloud-journey-prod cloud-vm-image-full-bake
+cloud-vm-image-roll-tick-dispatch cmux-next-chromium-currency
+cmux-next-chromium-staleness cmux-next-dev-daily-dispatch cmux-next-ios-kit
 cmux-next-ios-verify-auto cmux-next-pair-e2e-reconnect-nightly cmux-next-perf-cron-dispatch
 cmux-next-post-merge-dispatch cmux-next-resource-budget-dispatch cmux-next-tip-swift-suite-dispatch
-cmux-tui-release-delivery cu-driver-eval-dispatch debug-labs-keys-dispatch executor-journey-nightly-dispatch
+cu-driver-eval-dispatch debug-labs-keys-dispatch executor-journey-nightly-dispatch
 first-user-journey-ios first-user-journey-web-dispatch indexnow ios-appstore-upload ios-reliability-matrix
-iroh-v2-production-drift key-glass-probe machine-join-e2e main-regression-bisect merge-freeze nightly-next-canary
+iroh-v2-production-drift machine-join-e2e main-regression-bisect merge-freeze nightly-next-canary
 nightly-next-health nightly-next-rollback-drill nightly-next-tick pr-labels pr-media-privacy screen-stream-eval-dispatch
-stable-next storage-maintenance vercel-auth-health
+stable-next storage-maintenance 
 """
 for _n in PENDING.split():
     EXCLUDED.setdefault(_n + ".yml", NOT_YET)
 
 
 def scheduled(text: str) -> bool:
-    return bool(SCHEDULE.search(text))
+    # Line scan, not one regex: a nested lazy pattern backtracked without bound on a workflow with no schedule
+    # (the fast-guards job hit its 10 min cap on it).
+    in_on = False
+    for line in text.splitlines():
+        if ON_KEY.match(line):
+            in_on = True
+        elif in_on and line.strip() and not line[0].isspace() and not line.startswith("#"):
+            in_on = False
+        elif in_on and SCHEDULE_KEY.match(line):
+            return True
+    return False
 
 
 def reads_scripts_ci(text: str) -> bool:
