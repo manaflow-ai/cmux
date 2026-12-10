@@ -401,19 +401,27 @@ class StalledFetchStillLaysTheTree(unittest.TestCase):
 
     def lay(self, stall_at):
         tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
         (tmp / "bin").mkdir()
         real = shutil.which("git")
         (tmp / "bin/git").write_text(
             "#!/bin/bash\n"
-            f'if [[ " $* " == *" fetch "* ]]; then n=$(( $(cat {tmp}/n 2>/dev/null || echo 0) + 1 )); echo $n > {tmp}/n\n'
-            f'  [ "$n" = {stall_at} ] && exec sleep 60; fi\nexec {real} "$@"\n')
+            'if [[ " $* " == *" fetch "* ]]; then\n'
+            '  n=$(( $(cat "$FETCH_TEST_DIR/n" 2>/dev/null || echo 0) + 1 ))\n'
+            '  echo "$n" > "$FETCH_TEST_DIR/n"\n'
+            f'  if [ "$n" = {stall_at} ]; then\n'
+            '    if [[ " $* " == *" --depth=1 "* ]]; then : > "$2/.git/shallow.lock"; fi\n'
+            '    exec sleep 60\n'
+            '  fi\n'
+            'fi\n'
+            f'exec "{real}" "$@"\n')
         (tmp / "bin/git").chmod(0o755)
         start = time.monotonic()
-        r, ws, _, sha = Overlay.run_overlay(self, {"CI_INFRA_TOKEN": "t", "CI_INFRA_FETCH_CAP_S": "4",
-                                                   "PATH": f"{tmp / 'bin'}:{os.environ['PATH']}"})
+        r, ws, _, _ = Overlay.run_overlay(self, {"FETCH_TEST_DIR": str(tmp), "CI_INFRA_FETCH_CAP_S": "12"},
+                                          path_prefix=f"{tmp / 'bin'}:")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertLess(time.monotonic() - start, 40, r.stderr)
-        self.assertIn("stalled past its 4 s bound", r.stderr)
+        self.assertIn("stalled past its 12 s bound", r.stderr)
         self.assertEqual((ws / "scripts/ci/a.sh").read_text(), "new\n")
 
     def test_stalled_tree_fetch_is_retried(self):

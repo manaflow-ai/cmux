@@ -371,6 +371,18 @@ class FlaggedBuilder(DedicatedBuilder):
         self.RUNNER = 'cmux15-glaeda-1'
         self.assertEqual(self.build()[:2], ('mode=incremental', True))
 
+    def test_the_host_build_roots_derived_data_is_never_adopted_or_removed(self):
+        # The one-Mac builder, 2026-12-10 (runs 48480828348, 48480828356): the slot's prepare took one-job/host/DerivedData for
+        # another identity's, adopted it, and the host build root then built from empty every run.
+        host = state.one_job_host_root(self.home) / 'DerivedData' / 'Build'
+        host.mkdir(parents=True)
+        (host / 'object.o').write_text('the host root keeps this')
+        self.build()
+        self.commit({'Sources/a.swift': 'let a = 3\n'})
+        self.build()
+        self.assertEqual((host / 'object.o').read_text(), 'the host root keeps this')
+        self.assertNotIn('adopted', self.outputs.read_text())
+
     def test_a_live_holder_sends_a_second_job_to_a_cold_build(self):
         # Refused (this lease records no bound), the second job builds cold in its own workspace, never red, and
         # leaves the holder's lease alone (cmux-infra#3394).
@@ -576,11 +588,27 @@ class HostBuildRoot(unittest.TestCase):
         self.build('1')
         (self.host / 'CompilationCache/blob').write_text('cas')
         self.env['CMUX_NIGHTLY_DISK_USED_PERCENT'] = '97'
+        self.env['CMUX_NIGHTLY_DISK_FREE_GIB'] = '30'
         self.commit({'Sources/a.swift': 'let a = 3\n'})
         out = self.build('2')
-        self.assertIn('NEXT host build root pruned: the data volume is 97% used (over 90%)', out)
+        self.assertIn('NEXT host build root pruned: the data volume is 97% used (over 90%) with 30 GiB free', out)
         self.assertIn('kept=no', out)
         self.assertFalse((self.host / 'CompilationCache/blob').exists())
+
+    def test_a_full_share_with_room_left_keeps_the_cas_and_derived_data(self):
+        """A big shared volume over 90% with room for builds left builds incrementally: the prune would free only
+        what the next build writes back, and cost a clean build."""
+        self.build('1')
+        (self.host / 'CompilationCache/blob').write_text('cas')
+        self.env['CMUX_NIGHTLY_DISK_USED_PERCENT'] = '95'
+        self.env['CMUX_NIGHTLY_DISK_FREE_GIB'] = '47'
+        self.commit({'Sources/a.swift': 'let a = 3\n'})
+        out = self.build('2')
+        self.assertIn('NEXT host build root kept: the data volume is 95% used but 47 GiB is free', out)
+        self.assertNotIn('NEXT host build root pruned', out)
+        self.assertIn('NEXT Release build: incremental', out)
+        self.assertIn('kept=yes', out)
+        self.assertTrue((self.host / 'CompilationCache/blob').exists())
 
     def test_two_failed_builds_in_a_row_still_build_on_it(self):
         self.build('1', succeed=False, status=65)
