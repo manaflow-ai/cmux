@@ -34,8 +34,7 @@ they are done and the report says so (`extended`, `elapsed_s`).
 
 Each element reports `count`, `failed`, p50, p95 and max against 16.67 ms (input to the next frame
 at 60 Hz). A p95 from fewer than 20 samples is the top sample or next to it, so one outlier decides
-it: the row says `low_n`. (A live run took 6 samples per action; one sidebar toggle of 31.71 ms
-among 2.35 to 2.84 ms made a false `BROKE`.)
+it. The row says `low_n` and leaves the verdict open.
 
 `--gpu` (section `host`) samples the host's GPU busy percent once a second through the window
 (macOS `ioreg`, IOAccelerator "Device Utilization %", the busiest device) and reports its
@@ -138,9 +137,9 @@ terminals (no model runs), so the capture's agent chat tabs and `agent_sessions`
 chats. The timings, commands, burst and churn come from the built-in profile. A count the profile
 sets higher stays.
 
-The built-in `baseline` is the capture in `perf/captures/baseline-2026-11-21.json`: 213
-workspaces, 217 panes, 40 streaming chats, 16 pages and no busy terminals. `unreasonable` is
-that capture times 4 (852 workspaces, 160 fake agents, 64 pages, 32 busy loops), with a
+The built-in `baseline` uses a synthetic fixture in `perf/captures/baseline.json` with 200
+workspaces, 32 fake agents, 12 pages and no busy terminals. `unreasonable` multiplies the fixture
+by 4 and adds 32 busy loops, with a
 10,000-event burst every 5 s and churn every 120 ms. `--scale N` (1 to 100) multiplies every
 count again: workspaces, busy terminals, agents and pages. The burst stays `--events` lines at once.
 
@@ -161,5 +160,5 @@ count again: workspaces, busy terminals, agents and pages. The burst stays `--ev
 low-n, the probe's rounds and summary, `--probe`, `--probe-samples` and `--gpu` parsing and their
 report sections and lines, the `ioreg` parser and GPU section, the doctor report read as numbers
 (raw, envelope and log line), verdicts (no `FIXED` or `BROKE` at low n), argument parsing, the
-built-in shapes, the captured session read as captured, scaling, burst splitting, the sim's build
+built-in shapes, capture parsing, scaling, burst splitting, the sim's build
 and run timers, the PTY cap and the `ab` refusal of a partial plan.
