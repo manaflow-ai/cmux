@@ -652,20 +652,7 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         for (const text of await page.locator(TRANSCRIPT_ROW).allInnerTexts())
           rowsBefore.set(text, (rowsBefore.get(text) ?? 0) + 1);
         for (const [index, [step, play]] of flows(turn)[flow].entries()) {
-          const trace = !seeded && ["compaction ends", "turn ends", "background starts", "reply"].includes(step);
-          const listen = (message: { text(): string }) => {
-            if (message.text().startsWith("motion-trace"))
-              console.log(`PROBE ${engine} ${flow} ${step} ${message.text()}`);
-          };
-          if (trace) {
-            page.on("console", listen);
-            await page.evaluate(() => ((window as unknown as { cmuxMotionTrace?: boolean }).cmuxMotionTrace = true));
-          }
           report.push(await measure(page, step, () => play(pane!, page), seeded && index === 1));
-          if (trace) {
-            await page.evaluate(() => ((window as unknown as { cmuxMotionTrace?: boolean }).cmuxMotionTrace = false));
-            page.off("console", listen);
-          }
           if (SHOWS[step]) expect(await page.locator(".acpmux-scroll").innerText()).toMatch(SHOWS[step]!);
         }
         // The flow drew what it plays (a fixture that renders nothing would pass with 0px): rows it did
