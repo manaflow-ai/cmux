@@ -1,0 +1,192 @@
+{
+  "schema": 1,
+  "runtime": [
+    {
+      "id": "git-network",
+      "path": "tests/test_git_fetch_retry.py",
+      "tests": [
+        "Run.test_failures_retry_with_backoff_then_give_up_with_the_last_status",
+        "Run.test_a_retry_that_succeeds_returns_zero",
+        "Run.test_a_failed_try_leaves_no_partial_pack_or_lock"
+      ]
+    },
+    {
+      "id": "artifact-transport",
+      "path": "tests/test_fetch_run_artifact.py",
+      "tests": [
+        "FetchRunArtifact.test_a_stalled_range_resumes_where_it_stopped_with_a_fresh_url",
+        "FetchRunArtifact.test_a_digest_mismatch_fails_and_leaves_nothing_for_download_artifact_to_trip_on",
+        "FetchRunArtifact.test_a_range_that_never_finishes_fails_instead_of_hanging"
+      ]
+    },
+    {
+      "id": "dev-cache",
+      "path": "tests/test_cmux_next_dev_cas_seed.py",
+      "tests": [
+        "SeedTests.test_pack_and_extract_round_trip_replaces_the_old_cache",
+        "SeedTests.test_bytes_that_do_not_match_the_record_are_never_installed",
+        "SeedTests.test_without_the_store_nothing_is_fetched_or_published",
+        "SeedTests.test_a_reader_takes_only_trusted_matching_records"
+      ]
+    },
+    {
+      "id": "dev-product",
+      "path": "tests/test_dev_release_product_reuse.py",
+      "tests": [
+        "Lookup.test_a_digest_mismatch_is_a_miss",
+        "Lookup.test_an_unreachable_store_is_a_miss",
+        "Lookup.test_a_trusted_record_with_a_matching_digest_is_a_hit"
+      ]
+    },
+    {
+      "id": "dev-worker",
+      "path": "tests/test_dev_build_stop.py",
+      "tests": [
+        "DevBuildStopTests.test_stop_quits_the_app_then_ends_the_tree_and_kills_the_stubborn",
+        "DevBuildStopTests.test_stop_refuses_the_daily_and_bad_tags"
+      ]
+    },
+    {
+      "id": "notary-handoff",
+      "path": "tests/test_nightly_next_notary_handoff.py",
+      "tests": [
+        "NightlyNextNotaryHandoffTests.test_timed_out_wait_is_handed_off",
+        "NightlyNextNotaryHandoffTests.test_failed_submit_is_not_handed_off",
+        "NightlyNextNotaryHandoffTests.test_state_from_another_signing_channel_is_not_handed_off"
+      ]
+    },
+    {
+      "id": "unsigned-resume",
+      "path": "tests/test_nightly_unsigned_resume.py",
+      "tests": [
+        "ArtifactDigestTests.test_same_length_replacement_is_refused",
+        "ResumeTests.test_failed_signing_reuses_successful_compile_and_original_identity",
+        "ResumeTests.test_each_producer_must_succeed_in_the_exact_attempt"
+      ]
+    },
+    {
+      "id": "rollback",
+      "path": "tests/test_nightly_next_feed_rollback.py",
+      "tests": [
+        "PlanTests.test_default_pulls_the_newest_build_and_keeps_the_rest_byte_for_byte",
+        "PlanTests.test_refuses_to_empty_the_feed",
+        "CommandTests.test_no_change_writes_no_file"
+      ]
+    },
+    {
+      "id": "worker-kill",
+      "path": "scripts/nightly-sim/test_worker_loss.py",
+      "tests": [
+        "WorkerLoss.test_completed_work_joins",
+        "WorkerLoss.test_killed_group_has_no_success_receipt",
+        "WorkerLoss.test_nonzero_child_is_not_success"
+      ]
+    }
+  ],
+  "coverage": [
+    {
+      "id": "empty-workspace",
+      "workflow": "nightly.yml / nightly-next-one / Adopt the Nightly build source reservation",
+      "evidence": "#79566; #79529",
+      "level": "graph",
+      "checks": "claim-exit-127.json",
+      "gap": "Exact adoption before checkout: pending #79566/#79529; claim exit 127 is a different failure."
+    },
+    {
+      "id": "missing-dependencies",
+      "workflow": "cmux-next.yml / DEV compile cache and reusable Release product",
+      "evidence": "DEV cache/reuse tests",
+      "level": "runtime",
+      "checks": "dev-cache, dev-product",
+      "gap": "Cache miss/corruption falls back; missing native dependencies still need fixtures."
+    },
+    {
+      "id": "stale-source-mirror",
+      "workflow": "nightly.yml / Checkout build ref (warm nightly-next builder)",
+      "evidence": "run 45744507889",
+      "level": "existing",
+      "checks": "tests/test_ci_nightly_warm_checkout_mirror.sh",
+      "gap": "Existing local mirror test; add stale/repair-pending/total-miss combinations to this gate."
+    },
+    {
+      "id": "cross-volume",
+      "workflow": "nightly.yml / Build the web bundles (cmux-next)",
+      "evidence": "#79571",
+      "level": "pending",
+      "checks": "#79571",
+      "gap": "Stub EXDEV proof in open PR; require real separate-volume fixture before marking runtime covered."
+    },
+    {
+      "id": "missing-rust-target",
+      "workflow": "nightly.yml / Build the web bundles (cmux-next)",
+      "evidence": "#79571",
+      "level": "pending",
+      "checks": "#79571",
+      "gap": "Test target absent, target install fails, private pinned toolchain succeeds and fails."
+    },
+    {
+      "id": "network-interruption",
+      "workflow": "nightly.yml / warm checkout and artifact downloads",
+      "evidence": "runs 40466772597, 41478567483",
+      "level": "runtime",
+      "checks": "git-network, artifact-transport",
+      "gap": "Bounded retry, partial cleanup, stalled-range resume; extend to feed writes."
+    },
+    {
+      "id": "artifact-corruption",
+      "workflow": "NIGHTLY artifact download; DEV CAS/Release reuse; unsigned resume",
+      "evidence": "run 41478567483; unsigned resume digest guard",
+      "level": "runtime",
+      "checks": "artifact-transport, dev-cache, dev-product, unsigned-resume",
+      "gap": "Digest mismatch, same-length substitution, preserve good cache."
+    },
+    {
+      "id": "queue-starvation",
+      "workflow": "cmux-tui-artifacts.yml / build; nightly.yml / signer routing",
+      "evidence": "#79422",
+      "level": "graph",
+      "checks": "signer-missing.json",
+      "gap": "Watchdog + attempt-2 reroute tests pending #79422 and companion main PR."
+    },
+    {
+      "id": "worker-termination",
+      "workflow": "nightly.yml / background build and joins; scripts/dev-build.py",
+      "evidence": "worker dies before status receipt",
+      "level": "runtime",
+      "checks": "worker-kill, dev-worker",
+      "gap": "Real isolated process group kill; DEV process ownership fixture."
+    },
+    {
+      "id": "interrupted-signing-notary",
+      "workflow": "nightly.yml / notarization and handoff",
+      "evidence": "#79331; cmux-infra#4285",
+      "level": "runtime",
+      "checks": "notary-handoff, unsigned-resume",
+      "gap": "Timeout handoff and reject failed/other-channel state; default-keychain and nested staple need separate proof."
+    },
+    {
+      "id": "duplicate-superseded",
+      "workflow": "nightly.yml / concurrency and publish lease",
+      "evidence": "nightly-sim scenarios",
+      "level": "graph",
+      "checks": "duplicate-sha.json, newest-wins.json, two-signers.json, racing-publish.json",
+      "gap": "Graph only; add actual lease failure and worker crash test."
+    },
+    {
+      "id": "success-without-feed",
+      "workflow": "nightly.yml / upload and readback",
+      "evidence": "2026-12-10 04:03–04:50Z",
+      "level": "graph",
+      "checks": "silent-success.json, today-2026-12-10-no-publish.json",
+      "gap": "Graph model checks no-publish; verify real readback and unrelated warning masking."
+    },
+    {
+      "id": "rollback-resume",
+      "workflow": "nightly-next-rollback.yml; nightly.yml / restore signed or unsigned input",
+      "evidence": "unsigned-resume; rollback tests",
+      "level": "runtime",
+      "checks": "rollback, unsigned-resume, notary-handoff",
+      "gap": "Local rollback planning and exact-attempt resume; atomic feed write/readback interruption remains open."
+    }
+  ]
+}
