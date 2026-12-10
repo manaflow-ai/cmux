@@ -98,6 +98,8 @@ pub struct MuxEventReceiver {
 struct MuxEventMailbox {
     state: Mutex<MuxEventMailboxState>,
     changed: Condvar,
+    /// Signalled, while an [`EventFence`] waits, when its consumer takes the next event or runs dry.
+    handled: Condvar,
 }
 
 #[derive(Default)]
@@ -108,6 +110,41 @@ struct MuxEventMailboxState {
     coalesced: BTreeMap<u128, (CoalescedEventKey, MuxEvent)>,
     closed: bool,
     overflowed: bool,
+    /// The sequence of the event the consumer took last and may still be handling: taking the
+    /// next one, or finding none, says it is done with it.
+    in_flight: Option<u128>,
+    /// [`EventFence`] waits in progress: only then does a take signal `handled`.
+    fence_waiters: usize,
+}
+
+/// The events of one subscription that were emitted before a point, for a reply that must reach
+/// its connection after them (server/message_writer.rs, `send_reply`). Holds no strong reference.
+#[derive(Clone)]
+pub(crate) struct EventFence {
+    mailbox: Weak<MuxEventMailbox>,
+}
+
+impl EventFence {
+    /// Waits until the consumer has taken and handled every event this subscription accepted
+    /// before the call: none of them is still queued, none is still in its hands. False at
+    /// `deadline` (the consumer is slow or blocked); true at once for a closed subscription.
+    pub(crate) fn wait_for_emitted(&self, deadline: Instant) -> bool {
+        let Some(mailbox) = self.mailbox.upgrade() else { return true };
+        let mut state = mailbox.state.lock().recover_poison();
+        let fence = state.next_sequence;
+        state.fence_waiters += 1;
+        let reached = loop {
+            if state.closed || !state.holds_before(fence) {
+                break true;
+            }
+            let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
+                break false;
+            };
+            state = mailbox.handled.wait_timeout(state, remaining).recover_poison().0;
+        };
+        state.fence_waiters -= 1;
+        reached
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -468,6 +505,16 @@ impl MuxEventMailbox {
     fn close(&self) {
         self.state.lock().recover_poison().closed = true;
         self.changed.notify_all();
+        self.handled.notify_all();
+    }
+
+    /// Takes the next event for the consumer, and tells a waiting [`EventFence`] what it took.
+    fn take(&self, state: &mut MuxEventMailboxState) -> Option<MuxEvent> {
+        let event = state.pop();
+        if state.fence_waiters > 0 {
+            self.handled.notify_all();
+        }
+        event
     }
 }
 
@@ -505,6 +552,15 @@ impl MuxEventMailboxState {
         self.coalesced.last_key_value().is_none_or(|(newest, _)| newest < sequence)
     }
 
+    /// Whether an event accepted before sequence `fence` is still queued or in the consumer's hands.
+    fn holds_before(&self, fence: u128) -> bool {
+        let queued = [
+            self.events.front().map(|(sequence, _)| *sequence),
+            self.coalesced.first_key_value().map(|(sequence, _)| *sequence),
+        ];
+        queued.into_iter().flatten().chain(self.in_flight).any(|sequence| sequence < fence)
+    }
+
     fn reserve_pending_slot(&mut self) -> bool {
         if self.events.len() + self.coalesced.len() < MAX_PENDING_EVENTS {
             true
@@ -518,7 +574,8 @@ impl MuxEventMailboxState {
     fn pop(&mut self) -> Option<MuxEvent> {
         let event_sequence = self.events.front().map(|(sequence, _)| *sequence);
         let coalesced_sequence = self.coalesced.first_key_value().map(|(sequence, _)| *sequence);
-        let next_sequence = [event_sequence, coalesced_sequence].into_iter().flatten().min()?;
+        self.in_flight = [event_sequence, coalesced_sequence].into_iter().flatten().min();
+        let next_sequence = self.in_flight?;
         if event_sequence == Some(next_sequence) {
             self.events.pop_front().map(|(_, event)| event)
         } else {
@@ -532,6 +589,11 @@ impl MuxEventMailboxState {
 impl MuxEventReceiver {
     pub fn close(&self) {
         self.mailbox.close();
+    }
+
+    /// A fence over the events this receiver accepted before each wait ([`EventFence`]).
+    pub(crate) fn fence(&self) -> EventFence {
+        EventFence { mailbox: Arc::downgrade(&self.mailbox) }
     }
 
     /// Wake this receiver alone with a `TreeChanged` token. Owner-internal
@@ -557,7 +619,7 @@ impl MuxEventReceiver {
     pub fn recv(&self) -> Result<MuxEvent, RecvError> {
         let mut state = self.mailbox.state.lock().recover_poison();
         loop {
-            if let Some(event) = state.pop() {
+            if let Some(event) = self.mailbox.take(&mut state) {
                 return Ok(event);
             }
             if state.closed {
@@ -596,7 +658,7 @@ impl MuxEventReceiver {
     ) -> Result<MuxEvent, RecvTimeoutError> {
         let mut state = self.mailbox.state.lock().recover_poison();
         loop {
-            if let Some(event) = state.pop() {
+            if let Some(event) = self.mailbox.take(&mut state) {
                 return Ok(event);
             }
             if state.closed {
@@ -619,7 +681,7 @@ impl MuxEventReceiver {
 
     pub fn try_recv(&self) -> Result<MuxEvent, TryRecvError> {
         let mut state = self.mailbox.state.lock().recover_poison();
-        if let Some(event) = state.pop() {
+        if let Some(event) = self.mailbox.take(&mut state) {
             Ok(event)
         } else if state.closed {
             Err(TryRecvError::Disconnected)
@@ -637,7 +699,7 @@ impl MuxEventReceiver {
         let mut remaining = timeout;
         let mut state = self.mailbox.state.lock().recover_poison();
         loop {
-            if let Some(event) = state.pop() {
+            if let Some(event) = self.mailbox.take(&mut state) {
                 return Ok(event);
             }
             if state.closed {
@@ -647,7 +709,7 @@ impl MuxEventReceiver {
                 self.mailbox.changed.wait_timeout(state, remaining).recover_poison();
             state = next;
             if waited.timed_out() {
-                if let Some(event) = state.pop() {
+                if let Some(event) = self.mailbox.take(&mut state) {
                     return Ok(event);
                 }
                 if state.closed {

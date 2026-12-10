@@ -12,6 +12,7 @@ use super::conversation_tabs_wire;
 use super::tree_reply_text::TreeReply;
 use crate::AttachFrame;
 use crate::SurfaceId;
+use crate::event_bus::EventFence;
 use crate::mux::ResourceWaitWake;
 use crate::panic_free::RecoverPoison;
 use crate::stream_interrupt::InterruptSet;
@@ -28,6 +29,10 @@ use std::time::Duration;
 use std::time::Instant;
 
 pub(super) mod long_connection;
+
+/// The longest a reply waits for its connection's event streams to take the events emitted
+/// before it ([`MessageWriter::send_reply`]). Past it the reply goes as before, ahead of them.
+pub(super) const REPLY_EVENT_FENCE_WAIT: Duration = Duration::from_millis(250);
 
 #[cfg(test)]
 mod overflow_tests {
@@ -131,6 +136,15 @@ pub(super) trait MessageSink: Send + Sync {
         ))
     }
     fn send_control(&self, text: Arc<BudgetedText>) -> std::io::Result<()>;
+    /// [`Self::send_control`] of a reply that must reach the socket after every item already
+    /// queued on `streams`. A sink with no stream queues sends it as control.
+    fn send_control_after(
+        &self,
+        text: Arc<BudgetedText>,
+        _streams: &[OutboundStream],
+    ) -> std::io::Result<()> {
+        self.send_control(text)
+    }
     /// [`Self::send_control`] for a sender that may wait until `deadline`
     /// for room in a control queue that is full. A sink with no such queue
     /// sends at once.
@@ -206,6 +220,9 @@ pub(super) struct MessageWriter {
     /// pages, so a whole-tree `list-workspaces` reply past the frame cap is answered `too_large`
     /// instead (cmd_workspaces::cap_whole_list_reply).
     pub(super) whole_list_capped: Arc<AtomicBool>,
+    /// The connection's event streams (`subscribe`, server/cmd_subscribe.rs) with the fence over
+    /// their events: a reply goes after the events emitted before it ([`Self::send_reply`]).
+    pub(super) event_fences: Arc<Mutex<Vec<(EventFence, OutboundStream)>>>,
 }
 
 impl MessageWriter {
@@ -261,7 +278,40 @@ impl MessageWriter {
             row_shape: Arc::default(),
             list_snapshots: Arc::default(),
             whole_list_capped: Arc::default(),
+            event_fences: Arc::default(),
         }
+    }
+
+    /// Orders this connection's replies after the events `stream` carries from the subscription
+    /// that `fence` watches, while the stream is open.
+    pub(super) fn order_replies_after(&self, fence: EventFence, stream: &OutboundStream) {
+        let mut fences = self.event_fences.lock().recover_poison();
+        fences.retain(|(_, stream)| stream.is_open());
+        fences.push((fence, stream.clone()));
+    }
+
+    /// Waits (at most [`REPLY_EVENT_FENCE_WAIT`]) until each open event stream of this connection
+    /// has queued every event emitted before now, and names those streams: a reply queued behind
+    /// their items reaches the client after the events of its own command (Cmd-W option 4). A
+    /// client that counts the events before a reply as applied with it (the Mac app's event
+    /// barrier) then never reads a reply before its command's events.
+    fn fenced_streams(&self) -> Vec<OutboundStream> {
+        let fences: Vec<_> = {
+            let mut fences = self.event_fences.lock().recover_poison();
+            fences.retain(|(_, stream)| stream.is_open());
+            fences.clone()
+        };
+        if fences.is_empty() {
+            return Vec::new();
+        }
+        let deadline = Instant::now() + REPLY_EVENT_FENCE_WAIT;
+        fences
+            .into_iter()
+            .map(|(fence, stream)| {
+                fence.wait_for_emitted(deadline);
+                stream
+            })
+            .collect()
     }
 
     /// A stream outlives its request, so a terminal's connection becomes a long one first
@@ -516,6 +566,30 @@ impl MessageWriter {
         self.send_rendered_control(None, true, |render| render.serialize_control(&value))
     }
 
+    /// [`Self::send_control`] of a command's reply: after the events its connection's streams
+    /// carry that were emitted before it ([`Self::fenced_streams`]).
+    pub(super) fn send_reply<T: Serialize + ?Sized>(&self, value: &T) -> std::io::Result<()> {
+        let streams = self.fenced_streams();
+        self.send_ordered_rendered_control(&streams, false, |render| {
+            render.serialize_control(value)
+        })
+    }
+
+    /// [`Self::send_control_value`] of a v2 reply, ordered as [`Self::send_reply`].
+    pub(super) fn send_reply_value(&self, mut value: Value) -> std::io::Result<()> {
+        let streams = self.fenced_streams();
+        if streams.is_empty() {
+            return self.send_control_value(value);
+        }
+        let projection = self.tab_projection();
+        if !projection.is_canonical() {
+            projection.project(&mut value);
+        }
+        self.send_ordered_rendered_control(&streams, true, |render| {
+            render.serialize_control(&value)
+        })
+    }
+
     /// A `list-workspaces` reply written from its build's shared tree text:
     /// the bytes [`Self::send_control`] sends of its `Response`, through the
     /// same projections for this connection's capabilities.
@@ -529,7 +603,8 @@ impl MessageWriter {
         // hold and that the projection reads: such a reply takes the text path, which changes
         // nothing more in a tree that is projected.
         let tabs_projected = !id.is_some_and(|id| id.is_array() || id.is_object());
-        self.send_rendered_control(None, tabs_projected, |render| {
+        let streams = self.fenced_streams();
+        self.send_ordered_rendered_control(&streams, tabs_projected, |render| {
             render.write_control(tree.text.reply_bytes(), |out| {
                 tree.text.write_reply(out, id, tree.lines_written_before_read)
             })
@@ -545,6 +620,34 @@ impl MessageWriter {
         tabs_projected: bool,
         render: impl FnOnce(&RenderService) -> std::io::Result<Arc<BudgetedText>>,
     ) -> std::io::Result<()> {
+        self.send_projected_control(tabs_projected, render, |sink, text| match deadline {
+            Some(deadline) => sink.send_control_backpressured(text, deadline),
+            None => sink.send_control(text),
+        })
+    }
+
+    /// [`Self::send_rendered_control`] of a reply queued after the items of `streams`.
+    fn send_ordered_rendered_control(
+        &self,
+        streams: &[OutboundStream],
+        tabs_projected: bool,
+        render: impl FnOnce(&RenderService) -> std::io::Result<Arc<BudgetedText>>,
+    ) -> std::io::Result<()> {
+        self.send_projected_control(tabs_projected, render, |sink, text| {
+            if streams.is_empty() {
+                sink.send_control(text)
+            } else {
+                sink.send_control_after(text, streams)
+            }
+        })
+    }
+
+    fn send_projected_control(
+        &self,
+        tabs_projected: bool,
+        render: impl FnOnce(&RenderService) -> std::io::Result<Arc<BudgetedText>>,
+        send: impl FnOnce(&dyn MessageSink, Arc<BudgetedText>) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
         if !self.is_open() {
             return Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "connection closed"));
         }
@@ -552,10 +655,7 @@ impl MessageWriter {
             let text = if tabs_projected { text } else { self.project_conversation_tabs(text)? };
             let text = self.project_api_revision(text)?;
             let text = self.mark_reply(text);
-            match deadline {
-                Some(deadline) => self.sink.send_control_backpressured(text, deadline),
-                None => self.sink.send_control(text),
-            }
+            send(self.sink.as_ref(), text)
         });
         if result.is_err() {
             self.close();
