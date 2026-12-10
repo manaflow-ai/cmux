@@ -4,6 +4,8 @@ import CmuxNextBrowser
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
+import CmuxNextImportCards
+import CmuxNextImportSuggestions
 @testable import CmuxNextOnboarding
 import CmuxNextSettings
 import CmuxNextTestSupport
@@ -248,6 +250,30 @@ struct FirstLaunchOnboardingTests {
         #expect(ImmersiveOnboardingQRCode.validatedURL("   ") == "https://testflight.apple.com/join/FFa4a52f")
         #expect(ImmersiveOnboardingQRCode.validatedURL("http://insecure.example.com") == "https://testflight.apple.com/join/FFa4a52f")
         #expect(ImmersiveOnboardingQRCode.validatedURL("javascript:alert(1)") == "https://testflight.apple.com/join/FFa4a52f")
+    }
+
+    @Test func classicImportDialogUsesNativeNeutralSheetAndImportStageSkipsClassicProbe() async throws {
+        let preview = ClassicImportPreview(
+            counts: ClassicImportReply.Preview(workspaces: 3, browserTabs: 1),
+            bundleID: "com.cmuxterm.app",
+            savedAt: 1,
+            classicRunning: false
+        )
+        let spec = preview.dialogSpec(atLaunch: true)
+        #expect(spec.usesNeutralSheetStyle)
+        #expect(!spec.usesTransientMaterial)
+        #expect(!spec.leadsWithIcon)
+        #expect(spec.cancelButton?.title == ClassicImportPreviewStrings.notNow)
+        #expect(spec.defaultButton?.id == ClassicImportPreview.importButton)
+
+        try await withTempDefaults("no-inline-classic") { defaults in
+            let adapter = FakeImmersiveAdapter()
+            adapter.classicAvailability = .available
+            let host = ImmersiveOnboardingHostImpl(adapter: adapter, opticalRegistry: OpticalScalerRegistry(), defaults: defaults)
+            let state = ImmersiveOnboardingState(model: OnboardingModel(services: MockOnboardingServices(), step: .importData), host: host)
+            state.goTo(stage: .importData)
+            #expect(state.classicImport.phase == .idle)
+        }
     }
 
     @Test func recoverFeaturedWindowCallsAdapterEnsureOnboardingWindowWhenMissing() async throws {

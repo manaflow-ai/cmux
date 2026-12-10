@@ -496,7 +496,6 @@ public final class ImmersiveOnboardingState {
         model.makeItYours.start()
         model.computerUse.start()
         if model.importer.phase == .idle { model.importer.detect() }
-        probeClassicImportIfNeeded()
         lastKnownAccessibility = model.computerUse.permissions.accessibility
         lastKnownScreenRecording = model.computerUse.permissions.screenRecording
         hasPrimedPermissionWatcher = false
@@ -806,7 +805,6 @@ public final class ImmersiveOnboardingState {
         } else if target == .importData {
             host?.setPersonalizeBackgroundComposerHidden(false)
             if model.importer.phase == .idle { model.importer.detect() }
-            probeClassicImportIfNeeded()
         } else if target == .personalize {
             stagePrepTask = Task { [weak self] in
                 guard let self else { return }

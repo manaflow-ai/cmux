@@ -165,7 +165,7 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
             importer: importerPayload,
             importerCanStart: importerModel.canStart,
             importerFlowProgress: importerModel.explainerProgress,
-            classicImport: .init(state.classicImport),
+            classicImport: nil,
             workStyle: state.model.makeItYours.choices.workStyle.rawValue,
             chromeStyle: state.model.makeItYours.choices.chromeStyle.rawValue,
             chromeStyles: ChromeStyle.allCases.map { style in
@@ -368,7 +368,6 @@ final class ImmersiveOnboardingPageProvider: PageProvider {
         case "importPasswordsCSV":
             state.sound.play(.interact)
             state.model.importer.importPasswordsFromCSV()
-        case "importClassic": state.startClassicImport()
         case "setWorkStyle":
             if let raw = params["value"]?.stringValue, let style = WorkStyle(rawValue: raw) {
                 state.model.makeItYours.setWorkStyle(style)

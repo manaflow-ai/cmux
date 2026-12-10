@@ -1,7 +1,7 @@
 // The immersive tests' state: an Import stage with nothing found, for each test to change.
-import type { ImmersiveClassicImportPayload, ImmersivePayload } from "./ImmersiveOnboarding";
+import type { ImmersivePayload } from "./ImmersiveOnboarding";
 
-export function basePayload(classicImport?: ImmersiveClassicImportPayload | null): ImmersivePayload {
+export function basePayload(): ImmersivePayload {
   return {
     immersive: true,
     surface: "overlay",
@@ -39,7 +39,6 @@ export function basePayload(classicImport?: ImmersiveClassicImportPayload | null
       offersPasswordCSV: false,
     },
     importerCanStart: false,
-    classicImport,
     workStyle: "gui",
     chromeStyle: "flat",
     chromeStyles: [
