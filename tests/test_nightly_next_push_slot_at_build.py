@@ -71,8 +71,8 @@ for name, ctx in (("a push run", context()), ("the loop's retry", context("workf
     group = substitute(top, ctx)
     if group != "nightly-build-nightly-next-run-43608103300":
         failures.append(f"with the one job on, {name} must be run-scoped at the workflow level, got {group!r}")
-# The one job off (the split jobs build): the workflow-level push group serializes them, as before.
-for name, ctx in (("a push run", context(one_job="")), ("the loop's retry", context("workflow_dispatch", "", **RETRY))):
+# An explicit one job opt-out (the split jobs build): the workflow-level push group serializes them, as before.
+for name, ctx in (("a push run", context(one_job="off")), ("the loop's retry", context("workflow_dispatch", "off", **RETRY))):
     group = substitute(top, ctx)
     if group != "nightly-build-nightly-next-push":
         failures.append(f"with the one job off, {name} must keep the workflow-level push group, got {group!r}")
@@ -140,7 +140,8 @@ choices = {var: sorted({""} | set(re.findall(rf"process\.env\.{env_name} === '([
            for var, env_name in one_job_vars.items()}
 for values in itertools.product(*choices.values()):
     vars_ctx = {f"vars.{var}": value for var, value in zip(choices, values)}
-    decide_env = {one_job_vars[var]: value for var, value in zip(choices, values)}
+    decide_env = {one_job_vars[var]: (value or "on") if var == "NIGHTLY_NEXT_ONE_JOB" else value
+                  for var, value in zip(choices, values)}
     for name, event, extra in (("a push run", "push", {}), ("the loop's retry", "workflow_dispatch", RETRY)):
         env = {**decide_env, "LOOP_RETRY": extra.get("inputs.nightly_next_loop_retry", "")}
         try:

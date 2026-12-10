@@ -802,7 +802,7 @@ class NightlyTrustedRouting(unittest.TestCase):
         self.assertIn(
             "github.ref == 'refs/heads/nightly-next' && ((github.event_name == 'push' || "
             "github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry != '') && "
-            "(vars.NIGHTLY_NEXT_ONE_JOB != 'on' || vars.NIGHTLY_NEXT_SUBMISSIONS_PAUSED == '1' || "
+            "((vars.NIGHTLY_NEXT_ONE_JOB || 'on') != 'on' || vars.NIGHTLY_NEXT_SUBMISSIONS_PAUSED == '1' || "
             "vars.NIGHTLY_NEXT_NOTARY_PAUSED == '1') && 'push' || "
             "format('run-{0}', github.run_id))",
             group,
