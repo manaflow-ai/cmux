@@ -1,6 +1,6 @@
 public import CmuxNextAgentPane
 public import CmuxNextPages
-import CmuxNextSettings
+public import CmuxNextSettings
 public import Foundation
 
 /// Settings > Usage: every Claude and Codex account's plan limits (5-hour, weekly, ...), as acpmux's

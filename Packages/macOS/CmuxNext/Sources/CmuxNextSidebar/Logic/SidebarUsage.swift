@@ -1,4 +1,4 @@
-import Foundation
+public import Foundation
 
 /// The footer's plan usage readout data (Leo 2026-12-10: "the bottom left i wanted the usage as an option"): every
 /// signed-in Claude and Codex account as acpmux's `_acpmux/accounts/usage` answers it. Labels, order, each account's

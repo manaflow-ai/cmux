@@ -1,4 +1,4 @@
-import AppKit
+public import AppKit
 
 /// What the footer's usage readout asks the app for (`AppServices+SidebarUsageHost`): acpmux's
 /// `_acpmux/accounts/usage` reply, and Settings > Usage on a click.
