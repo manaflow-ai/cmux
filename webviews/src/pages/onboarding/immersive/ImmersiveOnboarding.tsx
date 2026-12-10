@@ -175,7 +175,6 @@ export interface ImmersivePayload {
   nudgeToken: number;
   nudgeMessage?: string | null;
   isMuted: boolean;
-  showDevBar: boolean;
   safeInsets: { top: number; bottom: number; left: number; right: number };
   showcaseRect: { x: number; y: number; width: number; height: number };
   splashWindowRect?: { x: number; y: number; width: number; height: number };
@@ -214,6 +213,7 @@ export interface ImmersivePayload {
     pricingWall: boolean;
     mobileQR: boolean;
     cloud: boolean;
+    mobileQRURL?: string;
   };
   activeStages?: Array<{ stageIndex: number; label: string }>;
   mobileQRDataURI?: string | null;
@@ -525,7 +525,6 @@ function ImmersiveOnboardingPage({
 }) {
   const [state, setState] = useState<ImmersivePayload>(initial);
   const [finaleLaunching, setFinaleLaunching] = useState(false);
-  const [scrubHidesTopChrome, setScrubHidesTopChrome] = useState(false);
   const [splashIdle, setSplashIdle] = useState(false);
   const [agentsInlineSignIn, setAgentsInlineSignIn] = useState(false);
   const [ctaHop, setCtaHop] = useState(false);
@@ -539,7 +538,6 @@ function ImmersiveOnboardingPage({
     if (state.stageIndex !== 6) setFinaleLaunching(false);
     if (state.stageIndex !== 2) setAgentsInlineSignIn(false);
     if (state.stageIndex !== 0) {
-      setScrubHidesTopChrome(false);
       setSplashIdle(false);
     }
   }, [state.stageIndex]);
@@ -550,8 +548,7 @@ function ImmersiveOnboardingPage({
     !state.handoffWait &&
     state.stageIndex === 0 &&
     splashIdle &&
-    !state.isExpandingFromSplash &&
-    !scrubHidesTopChrome;
+    !state.isExpandingFromSplash;
 
   const overlayActivityKey = [state.stageIndex, state.splashReplayNonce, state.handoffWait ?? ""].join("|");
 
@@ -643,13 +640,9 @@ function ImmersiveOnboardingPage({
       data-cta-hop={ctaHop}
       data-idle-shake={overlayIdleShake && !ctaHop}
       onPointerDown={(e) => {
-        if (state.stageIndex === 5 || state.isExpandingFromSplash || finaleLaunching || scrubHidesTopChrome) return;
+        if (state.stageIndex === 5 || state.isExpandingFromSplash || finaleLaunching) return;
         const target = e.target as HTMLElement | null;
-        if (
-          target?.closest(
-            "button, input, select, textarea, a, .imm-glass-card, .imm-top-chrome, .imm-bb-scrubber, .imm-bb-scrubber-pill, .imm-step-dots",
-          )
-        ) {
+        if (target?.closest("button, input, select, textarea, a, .imm-glass-card, .imm-top-chrome, .imm-step-dots")) {
           return;
         }
         triggerOverlayCtaHop();
@@ -657,7 +650,7 @@ function ImmersiveOnboardingPage({
     >
       <div
         className="imm-top-chrome"
-        data-fading={state.isExpandingFromSplash || finaleLaunching || scrubHidesTopChrome}
+        data-fading={state.isExpandingFromSplash || finaleLaunching}
         style={{
           top: state.safeInsets.top,
           left: state.safeInsets.left,
@@ -674,7 +667,6 @@ function ImmersiveOnboardingPage({
           send={send}
           strings={strings}
           dots={<StepDots state={state} send={send} />}
-          onScrubTopChromeHiddenChange={setScrubHidesTopChrome}
           onSplashIdleChange={setSplashIdle}
         />
       )}
@@ -704,7 +696,7 @@ function ImmersiveOnboardingPage({
         send={send}
         strings={strings}
         className="imm-lang-btn-overlay"
-        fading={state.isExpandingFromSplash || finaleLaunching || scrubHidesTopChrome}
+        fading={state.isExpandingFromSplash || finaleLaunching}
         style={{
           right: state.safeInsets.right + 24,
           bottom: Math.max(18, state.safeInsets.bottom * 0.42),
@@ -749,7 +741,6 @@ function LeftChrome({ state, send, strings }: { state: ImmersivePayload; send: S
           <span>{backLabel}</span>
         </Button>
       )}
-      <DevBarSlot state={state} send={send} />
     </div>
   );
 }
@@ -886,107 +877,6 @@ function LanguageButton({
         <path d="M4.5 6.5L8 10L11.5 6.5" />
       </svg>
     </Button>
-  );
-}
-
-function DevBarSlot({ state, send }: { state: ImmersivePayload; send: SendFn }) {
-  if (!state.showDevBar) {
-    return (
-      <Button bare type="button" className="imm-skip-btn" onClick={() => send("toggleDevBar")}>
-        Dev
-      </Button>
-    );
-  }
-  const activeStages = resolveActiveStages(state);
-  return (
-    <div className="imm-dev-bar">
-      <span className="imm-dev-label">DEV · HMR</span>
-      {activeStages.map((step, idx) =>
-        step.stageIndex === 1 ? (
-          [1, 2, 3, 4].map((b, i) => (
-            <Button
-              bare
-              key={`beat-${b}`}
-              type="button"
-              className="imm-dev-chip"
-              data-active={state.stageIndex === 1 && state.beat === b}
-              onClick={() => send("setBeat", { beat: b })}
-            >
-              {`${idx + 1}${String.fromCharCode(97 + i)}`}
-            </Button>
-          ))
-        ) : (
-          <Button
-            bare
-            key={step.stageIndex}
-            type="button"
-            className="imm-dev-chip"
-            data-active={state.stageIndex === step.stageIndex}
-            onClick={() => send("goTo", { stageIndex: step.stageIndex })}
-          >
-            {`${idx + 1} ${step.label}`}
-          </Button>
-        ),
-      )}
-
-      <span className="imm-dev-sep" />
-
-      <Button bare type="button" className="imm-dev-action" onClick={() => send("refreshFeatureFlags")}>
-        Flags
-      </Button>
-      <Button bare type="button" className="imm-dev-action" onClick={() => send("replay")}>
-        Replay
-      </Button>
-      <Tooltip /* tooltip-allow: says what Reset clears */ label="Clean up all demo workspaces and reset to Splash">
-        <Button bare type="button" className="imm-dev-action" data-tone="warn" onClick={() => send("resetDemo")}>
-          Reset
-        </Button>
-      </Tooltip>
-      {state.stageIndex === 3 && (
-        <Button bare type="button" className="imm-dev-action" onClick={() => send("simGrant")}>
-          Sim Grant
-        </Button>
-      )}
-      {state.stageIndex === 1 && (
-        <Button
-          bare
-          type="button"
-          className="imm-dev-chip"
-          data-active={state.tourAutoAdvance}
-          onClick={() => send("toggleAuto")}
-        >
-          {state.tourAutoAdvance ? "Auto On" : "Auto Off"}
-        </Button>
-      )}
-
-      <select
-        className="imm-dev-select"
-        aria-label="Test sound cue"
-        value=""
-        onChange={(e) => {
-          if (e.target.value) send("playCue", { cue: e.target.value });
-        }}
-      >
-        <option value="">SFX</option>
-        {state.cues.map((c) => (
-          <option key={c.id} value={c.id}>
-            {c.label}
-          </option>
-        ))}
-      </select>
-
-      <Tooltip label="Hide Dev bar (Cmd+Opt+D)">
-        <Button
-          bare
-          type="button"
-          className="imm-dev-close"
-          aria-label="Hide Dev bar"
-          onClick={() => send("toggleDevBar")}
-        >
-          ×
-        </Button>
-      </Tooltip>
-    </div>
   );
 }
 
@@ -1262,12 +1152,6 @@ function TourBottomHUD({
               </span>
             )}
           </Button>
-
-          {isGated && (
-            <Button bare type="button" className="imm-quiet-skip" onClick={() => send("advance", { force: true })}>
-              {tr(strings, "onboarding.imm.button.skipStep", "Skip step")}
-            </Button>
-          )}
         </div>
       )}
 
@@ -1528,7 +1412,7 @@ function PermissionsStage({ state, send, strings }: { state: ImmersivePayload; s
 }
 
 function MobileQRStage({ state, send, strings }: { state: ImmersivePayload; send: SendFn; strings: Strings }) {
-  const qrUrl = state.mobileQRURL || "https://cmux.com/ios";
+  const qrUrl = state.mobileQRURL || state.featureFlags?.mobileQRURL || "https://testflight.apple.com/join/FFa4a52f";
   return (
     <div className="imm-card-stage">
       <div className="imm-glass-card">

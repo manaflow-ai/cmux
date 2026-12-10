@@ -422,6 +422,7 @@ final class WindowController: NSWindowController, NSWindowDelegate {
     /// An incognito window closes its workspaces: it asks first while one
     /// of its terminals runs a program (`IncognitoCloseConfirmation`).
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard services.onboarding.immersiveController?.isLockingWindow(sender) != true else { return false }
         guard !closeConfirmed, services.windows.isIncognito(window: state.id) else { return !fadeOutThenClose(sender) }
         IncognitoCloseConfirmation.confirm(windows: [state.id], sheetOn: sender, services) { [weak self, weak sender] ok in
             guard ok, let self, let sender else { return }
@@ -500,7 +501,9 @@ final class ShellWindow: NSWindow, FocusRouting, OverlayPlaneHosting, BrowserWin
 
     /// Zoom without AppKit's blocking animation (``WindowZoom``): every entrypoint comes here.
     private let zoomState = WindowZoom()
-    override func zoom(_ sender: Any?) { if !zoomState.zoom(self) { super.zoom(sender) } }
+    private var isOnboardingLocked: Bool { (windowController as? WindowController)?.services.onboarding.immersiveController?.isLockingWindow(self) == true }
+    override func zoom(_ sender: Any?) { if !isOnboardingLocked, !zoomState.zoom(self) { super.zoom(sender) } }
+    override func performZoom(_ sender: Any?) { if !isOnboardingLocked { super.performZoom(sender) } }; override func performMiniaturize(_ sender: Any?) { if !isOnboardingLocked { super.performMiniaturize(sender) } }; override func miniaturize(_ sender: Any?) { if !isOnboardingLocked { super.miniaturize(sender) } }; override func performClose(_ sender: Any?) { if !isOnboardingLocked { super.performClose(sender) } }; override func toggleFullScreen(_ sender: Any?) { if !isOnboardingLocked { super.toggleFullScreen(sender) } }
     override var isZoomed: Bool { zoomState.isZoomingIn ?? super.isZoomed }
     func windowZoomFinished(_ generation: Int) { zoomState.end(generation) }
 

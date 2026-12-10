@@ -45,15 +45,12 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
     var jumpWatchTask: Task<Void, Never>? { didSet { oldValue?.cancel() } } // a reassign (two overlapping runs) ends the last one
     var shortcutTask: Task<Void, Never>? { didSet { oldValue?.cancel() } } // a reassign (two overlapping runs) ends the last one
     var urlWatchTask: Task<Void, Never>? { didSet { oldValue?.cancel() } } // a reassign (two overlapping runs) ends the last one
-    var scrubTask: Task<Void, Never>?
     var tourSettingsTask: Task<Void, Never>?
     var restoreSettingsTask: Task<Void, Never>?
     var apiConfirmTask: Task<String?, Never>?
     var docsConfirmTask: Task<String?, Never>?
     var beat1PrewarmTask: Task<Void, Never>?
     var pendingWarmupWorkspaces: (apiID: String?, docsID: String?)?
-    var scrubBeat1Prepared = false
-    var scrubDesiredPhase: Int = -1
     var personalizeComposerHidden = false
 
     public init(adapter: any ImmersiveOnboardingAppAdapter, opticalRegistry: OpticalScalerRegistry, defaults: UserDefaults = .standard) {
@@ -63,6 +60,16 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
 
     public func realAppWindow() -> NSWindow? {
         adapter.realAppWindow()
+    }
+
+    public func recoverFeaturedWindow() async -> NSWindow? {
+        if let existing = adapter.realAppWindow() { return existing }
+        if let recovered = await adapter.ensureOnboardingWindow() { return recovered }
+        for _ in 0..<40 {
+            if let win = adapter.realAppWindow() { return win }
+            await OnboardingClock.pause(milliseconds: 50, reason: "recover-window")
+        }
+        return adapter.realAppWindow()
     }
 
     public var ownsDedicatedOnboardingWindow: Bool {
@@ -153,10 +160,6 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         shortcutTask = nil
         urlWatchTask?.cancel()
         urlWatchTask = nil
-        scrubTask?.cancel()
-        scrubTask = nil
-        scrubBeat1Prepared = false
-        scrubDesiredPhase = -1
     }
 
     func isTrackedDemoWorkspace(_ id: String?) -> Bool {
