@@ -145,7 +145,7 @@ describe("nightly download pages", () => {
       "PR #418 · rate-limit",
       "zsh",
       "cmux welcome",
-      "Opus 5.5",
+      "GPT-6.3 Astra",
     ]) {
       expect(html).toContain(`>${text}<`);
     }
