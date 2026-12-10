@@ -236,6 +236,7 @@ on:
       - "scripts/ci/toolchain-r2.sh"
       - "scripts/ci/warnings_policy.py"
       - "schemas/settings/source/agent-pane-display.json"
+      - "scripts/ci/**"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -457,6 +458,7 @@ on:
       - "scripts/ci/toolchain-r2.sh"
       - "scripts/ci/warnings_policy.py"
       - "schemas/settings/source/agent-pane-display.json"
+      - "scripts/ci/**"
   workflow_dispatch:
 
 concurrency:
@@ -538,6 +540,7 @@ jobs:
           echo "changed=$changed" >> "$GITHUB_OUTPUT"
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -719,6 +722,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "matrix.language == 'typescript'"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -874,6 +878,14 @@ jobs:
           npm ci --no-audit --no-fund
           npm test
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "matrix.language == 'rust'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Test and package Rust SDKs
         if: matrix.language == 'rust'
         working-directory: cmux-tui
@@ -995,6 +1007,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "matrix.language == 'typescript'"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1133,6 +1146,14 @@ jobs:
           npm ci --no-audit --no-fund
           npm test
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "matrix.language == 'rust'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Test Rust resource consumers
         if: matrix.language == 'rust'
         run: |
@@ -1233,6 +1254,14 @@ jobs:
       - name: Give this runner instance its own CARGO_HOME
         uses: ./.github/actions/runner-cargo-home
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "runner.os != 'Windows'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # This MSRV job installs Rust directly instead of using setup-cmux-tui-rust,
       # so preload the same lockfile-keyed sources before rust-cache can build.
       - name: Read Cargo sources from the hash cache
@@ -1262,6 +1291,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/feat-cmux-next' }}
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1321,6 +1351,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.tree.outputs.hit != 'true'"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1365,6 +1396,7 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.tree.outputs.hit != 'true'"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1499,6 +1531,14 @@ jobs:
           mode: restore
           name: cmux-tui-headless-debug
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.tree.outputs.hit != 'true' && (steps.headless-cache.outputs.cache-hit != 'true')"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Build exact headless cmux-tui
         if: ${{ steps.tree.outputs.hit != 'true' && (steps.headless-cache.outputs.cache-hit != 'true') }}
         working-directory: cmux-tui
@@ -1559,6 +1599,14 @@ jobs:
             --bin "$GITHUB_WORKSPACE/cmux-tui/target/debug/cmux-tui" --counts 1,50 \
             --out "$RUNNER_TEMP/idle-scale-gate.json"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.tree.outputs.hit != 'true' && (needs.contract.outputs.sdk_inputs == 'true')"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # cmux::raw::ByteAttachment, the typed state calls, Home (ensure_home,
       # conversation tabs, typed conversation results), and tab groups, closed
       # history, ephemeral workspaces and typed bookmarks, and the daemon
@@ -1605,6 +1653,7 @@ jobs:
           ref: ${{ inputs.sha || '' }}
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
