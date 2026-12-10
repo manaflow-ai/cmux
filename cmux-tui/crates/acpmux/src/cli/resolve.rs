@@ -79,8 +79,20 @@ pub(crate) async fn control_route(
 /// The one session of `resolve`'s cards a control command acts on: the one live card, else (none
 /// live) the one closed card; several are refused (`hub/key_route.rs`).
 fn one_match<'a>(query: &str, matches: &'a [Value]) -> Result<&'a Value, AppError> {
-    let live: Vec<&Value> = matches.iter().filter(|s| s["status"] != "closed").collect();
-    let choices: Vec<&Value> = if live.is_empty() { matches.iter().collect() } else { live };
+    // `HOST/NAME` names that host's copy. A chat that moved leaves its id on each machine it
+    // passed through, and `resolve` answers with every copy; taking "the one live card" then chose
+    // the running copy on another machine, so `session stop --purge SOURCE/NAME` deleted the
+    // chat on the machine it runs on (2026-12-10).
+    let named = query
+        .split_once('/')
+        .map(|(host, _)| host)
+        .filter(|h| matches.iter().any(|s| s["host"].as_str() == Some(*h)));
+    let matches: Vec<&Value> = match named {
+        Some(host) => matches.iter().filter(|s| s["host"].as_str() == Some(host)).collect(),
+        None => matches.iter().collect(),
+    };
+    let live: Vec<&Value> = matches.iter().copied().filter(|s| s["status"] != "closed").collect();
+    let choices: Vec<&Value> = if live.is_empty() { matches } else { live };
     match choices.as_slice() {
         [] => Err(AppError::no_session(query)),
         [session] => Ok(session),
