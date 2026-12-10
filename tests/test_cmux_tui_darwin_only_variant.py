@@ -159,3 +159,8 @@ def test_the_manifest_verifier_leaves_out_linux_only_for_a_darwin_only_variant()
         raise AssertionError("a full tree may not leave out Linux, and a variant may not leave out Apple Silicon")
     for line in re.findall(r"^ *\$\{CMUX_TUI_DARWIN_ONLY---machine-target aarch64-unknown-linux-musl\} \\\n( *)(.*)$", WORKFLOW, re.M):
         assert line[1].startswith("${CMUX_TUI_DARWIN_ONLY+--darwin-only}"), "every verify with the Linux targets left out says so"
+
+
+def test_publish_tree_checks_the_variant_key_not_the_full_key() -> None:
+    assert "cmux_tui_tree_key.py --version" in WORKFLOW and "--variant darwin-only} HEAD)\" == \"$KEY\"" in WORKFLOW
+    assert 'pin-cmux-tui.sh key --version "$version")" == "$KEY"' not in WORKFLOW
