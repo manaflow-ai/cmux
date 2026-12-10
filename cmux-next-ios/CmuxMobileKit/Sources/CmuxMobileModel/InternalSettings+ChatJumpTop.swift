@@ -12,6 +12,8 @@ extension InternalSettings {
     public static let chatJumpTops: [(value: String, title: String)] = [
         ("pages", "Through each older page"),
         ("swap", "One motion onto the first page"),
+        ("fade", "Rows left dissolve, first page settles in"),
+        ("cut", "Cut, first page settles in"),
     ]
 
     /// The stored choice, where the section is offered and the value is one it offers.

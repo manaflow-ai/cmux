@@ -1453,7 +1453,13 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                 paceTopIntent()
                 return
             }
-            let cover = animated && !reducesMotion() && view.window != nil ? makeTopCover() : nil
+            let route = ChatJumpTop.route
+            // `swap` has no motion under Reduce Motion; the others dissolve, and `cut` has no picture of the rows left.
+            let still = reducesMotion()
+            // The first turn is in the list a short way off: it is the ordinary scroll, with no picture of the rows to take.
+            let shortWay = !list.pagesToTop && scrollView.contentOffset.y - (list.topRest - pinnedTop) <= scrollView.bounds.height * 1.5
+            let covers = animated && view.window != nil && !shortWay && (route == .swap ? !still : (route != .cut || still))
+            let cover = covers ? makeTopCover() : nil
             // The chat's first page is elsewhere on this phone (on disk, or read ahead from the
             // Mac and kept): the list becomes it, already laid out, and the reader is put on it
             // in one motion (no scroll through rows that are not there).
@@ -1582,7 +1588,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     // travels one screen down into place, the two edge to edge. Nothing between the two ends is
     // read, built or laid out, and the distance on screen is one screen however long the chat is
     // (as Telegram's far jumps: the list's content is replaced and the old and new rows move
-    // together over a bounded offset).
+    // together over a bounded offset). `fade` and `cut` (`ChatJumpTop.Route`) are shorter ways of the
+    // same: the rows left dissolve (or are cut) as the page settles in from a third (or a fifth) of a
+    // screen above, `topMotion`.
 
     /// How long the motion lasts.
     static let topSwapDuration: CFTimeInterval = 0.4
@@ -1592,6 +1600,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     /// The rows the reader left, as they were drawn when the jump was asked.
     private var topCover: UIView?
+    /// The picture of the rows left is travelling or dissolving on its own.
+    private var topCoverLeaving = false
     /// The wait for a first page the Mac has not sent yet: what covers the rows held, and its timeout.
     private var topWait: (blank: UIView, timeout: Task<Void, Never>)?
     /// How long a jump waits for the first page before it settles on the oldest row held.
@@ -1607,53 +1617,88 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         guard let host = scrollView.superview, let cover = scrollView.snapshotView(afterScreenUpdates: false) else { return nil }
         cover.frame = scrollView.frame
         cover.isUserInteractionEnabled = false
+        // The picture has no background of its own (the rows are drawn on the list's): without one, the page
+        // arriving shows through it and the two sets of rows overlap (seen in the frame sheets, 2026-12-10).
+        cover.backgroundColor = scrollView.backgroundColor ?? .cmuxMobileBackground
         host.insertSubview(cover, aboveSubview: scrollView)
         topCover = cover
         // The first page lands within a frame or two (it is on this phone); a picture that is
         // still standing after a second covers rows the reader could be reading.
         Task { @MainActor [weak self, weak cover] in
             try? await Task.sleep(for: .seconds(1))
-            guard let self, let cover, self.topCover === cover, cover.layer.animation(forKey: Self.topSwapKey) == nil else { return }
+            guard let self, let cover, self.topCover === cover, cover.layer.animation(forKey: Self.topSwapKey) == nil,
+                  !self.topCoverLeaving else { return }
             self.runTopSwap(cover: cover, listArrives: false)
         }
         return cover
     }
 
-    /// The picture of the rows left travels one screen down and off; with `listArrives`, the
-    /// list (already on its first page, at its top) travels in above it from one screen up.
+    /// What the route's motion is: how far above (in screens) the first page starts and how long it
+    /// takes to settle, and what the picture of the rows left does (travel down with it, or dissolve).
+    /// The page arrives however short it is (a first page is a few turns): nothing here needs rows
+    /// to pass. Reduce Motion: no travel, the picture dissolves.
+    private struct TopMotion {
+        var arrive: CGFloat
+        var duration: CFTimeInterval
+        var coverTravels: Bool
+        var coverFade: CFTimeInterval
+    }
+
+    private static func topMotion(_ route: ChatJumpTop.Route, still: Bool) -> TopMotion {
+        if still { return TopMotion(arrive: 0, duration: 0, coverTravels: false, coverFade: 0.2) }
+        switch route {
+        case .fade: return TopMotion(arrive: 0.35, duration: 0.32, coverTravels: false, coverFade: 0.2)
+        case .cut: return TopMotion(arrive: 0.2, duration: 0.22, coverTravels: false, coverFade: 0)
+        default: return TopMotion(arrive: 1, duration: topSwapDuration, coverTravels: true, coverFade: 0)
+        }
+    }
+
+    /// The picture of the rows left leaves (down and off, or dissolving), and with `listArrives` the
+    /// list, already on its first page at its top, arrives from above it.
     private func runTopSwap(cover: UIView?, listArrives: Bool) {
-        guard let cover, cover.superview != nil else { return }
+        let route = ChatJumpTop.route
+        guard cover != nil || listArrives else { return }
+        let motion = Self.topMotion(route, still: reducesMotion())
         let travel = scrollView.bounds.height
+        if let cover, !motion.coverTravels {
+            dissolveCover(cover, over: motion.coverFade)
+        }
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self, weak cover] in
+            guard motion.coverTravels else { return }
             cover?.removeFromSuperview()
             if let self, self.topCover === cover { self.topCover = nil }
+            self?.topCoverLeaving = false
         }
-        if listArrives {
+        if listArrives, motion.arrive > 0 {
             let arrive = CABasicAnimation(keyPath: "sublayerTransform")
-            arrive.fromValue = CATransform3DMakeTranslation(0, -travel, 0)
+            arrive.fromValue = CATransform3DMakeTranslation(0, -travel * motion.arrive, 0)
             arrive.toValue = CATransform3DIdentity
-            arrive.duration = Self.topSwapDuration
+            arrive.duration = motion.duration
             arrive.timingFunction = Self.topSwapTiming
             scrollView.layer.add(arrive, forKey: Self.topSwapKey)
         }
-        let leave = CABasicAnimation(keyPath: "transform.translation.y")
-        leave.fromValue = 0
-        leave.toValue = travel
-        leave.duration = Self.topSwapDuration
-        leave.timingFunction = Self.topSwapTiming
-        leave.fillMode = .forwards
-        leave.isRemovedOnCompletion = false
-        cover.layer.add(leave, forKey: Self.topSwapKey)
+        if let cover, motion.coverTravels {
+            topCoverLeaving = true
+            let leave = CABasicAnimation(keyPath: "transform.translation.y")
+            leave.fromValue = 0
+            leave.toValue = travel
+            leave.duration = motion.duration
+            leave.timingFunction = Self.topSwapTiming
+            leave.fillMode = .forwards
+            leave.isRemovedOnCompletion = false
+            cover.layer.add(leave, forKey: Self.topSwapKey)
+        }
         CATransaction.commit()
         #if DEBUG
-        noteMotion("top", detail: String(format: "swap travel=%.0f list=%d", travel, listArrives ? 1 : 0))
+        noteMotion("top", detail: String(format: "%@ travel=%.0f list=%d", route.rawValue, travel, listArrives ? 1 : 0))
         #endif
     }
 
     /// The reader's touch (or another jump) ends the motion where it is: the rows under the
     /// finger stay where they are drawn, and the picture of the rows left goes.
     private func endTopSwap() {
+        topCoverLeaving = false
         if let moving = scrollView.layer.presentation(), scrollView.layer.animation(forKey: Self.topSwapKey) != nil {
             let short = -moving.sublayerTransform.m42
             scrollView.layer.removeAnimation(forKey: Self.topSwapKey)
@@ -1669,6 +1714,18 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         topCover = nil
     }
 
+    /// The picture of the rows left dissolves where it is.
+    private func dissolveCover(_ cover: UIView, over duration: CFTimeInterval) {
+        topCoverLeaving = true
+        UIView.animate(withDuration: duration, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+            cover.alpha = 0
+        } completion: { [weak self, weak cover] _ in
+            cover?.removeFromSuperview()
+            if let self, self.topCover === cover { self.topCover = nil }
+            self?.topCoverLeaving = false
+        }
+    }
+
     /// The chat's first turn is in the list: a short way goes as a scroll, a long one as the
     /// same one-screen motion.
     private func topInMemory(cover: UIView?, animated: Bool) {
@@ -1677,7 +1734,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // The top of the rows held: with room kept above them for turns not held
         // (`ChatListLength`), the jump still goes to the oldest row there is, not into the room.
         let top = list.topRest - pinnedTop
-        if let cover, scrollView.contentOffset.y - top > scrollView.bounds.height * 1.5 {
+        if cover != nil || ChatJumpTop.route == .cut, scrollView.contentOffset.y - top > scrollView.bounds.height * 1.5 {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             UIView.performWithoutAnimation { scrollView.contentOffset = CGPoint(x: 0, y: top) }
@@ -2000,7 +2057,9 @@ extension ChatTranscriptController {
             animateJumps: { [weak self] in self?.reducesMotion = { false } },
             statusBarTap: { [weak self] in self?.benchStatusBarTap() ?? "gone" },
             goesToTop: { [weak self] in self?.topIntent ?? false },
-            topBusy: { [weak self] in self.map { $0.topCover != nil || $0.topWait != nil } ?? false })
+            topBusy: { [weak self] in
+                self.map { $0.topCover != nil || $0.topWait != nil || $0.scrollView.layer.animation(forKey: Self.topSwapKey) != nil } ?? false
+            })
     }
 
     /// A tap on the status bar, through UIKit's own handler for one (`-[UIScrollView _scrollToTopIfPossible:]`,

@@ -9,5 +9,7 @@ extension DevSwitch {
     public static let chatJumpTop = DevSwitch("chat.jumpTop", title: "Chat Jump to Top", default: "pages", [
         "pages": "Through each older page",
         "swap": "One motion onto the first page, kept ready",
+        "fade": "The rows left dissolve as the first page settles in",
+        "cut": "Cut onto the first page, settling in",
     ])
 }
