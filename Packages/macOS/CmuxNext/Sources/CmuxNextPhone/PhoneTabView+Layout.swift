@@ -38,7 +38,7 @@ extension PhoneTabView {
         connectScreen()
         status.textColor = .secondaryLabelColor
         status.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-        status.lineBreakMode = .byTruncatingMiddle
+        status.lineBreakMode = .byTruncatingTail // a sentence, not a path: "Recording the…", never "Recor…e log."
         status.alignment = .center
         for view in [screen, pill, dock, status, bootButton] as [NSView] {
             view.translatesAutoresizingMaskIntoConstraints = false
