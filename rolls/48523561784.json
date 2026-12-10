@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48523561784",
+  "recorded_at": "2026-12-10T10:31:00Z",
+  "reason": "cmux-tui d87b5e170237 changes the image's cmux-tui (pinned ed76b906876c)",
+  "dry_run": false,
+  "cmux_tui": "d87b5e1702375477ba90d37da085926deb717b4a",
+  "fixes": [
+    {
+      "sha": "7ee6cf37809f006a18ddf113c4b2e8e0356ab136",
+      "mergedAt": "2026-12-10T01:23:47-08:00",
+      "subject": "feat(cli): add cmux welcome with cmux NEXT default shortcuts (#76764)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T10:31:00Z",
+    "snapshot_id": "sh-a3ea43e3167a44e7a6ee3ab21a5f45d4",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48523561784): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "4b3307ca560b2e1cfeeae230ebfa2d6f0b4409ed",
+    "image": "cloud-native-auto-d87b5e17-48523561784-1",
+    "revision": "ci-48523561784-1",
+    "at": "2026-12-10T10:31:00Z"
+  },
+  "rolled_back": false
+}
