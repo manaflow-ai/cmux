@@ -456,10 +456,10 @@ private final class LiveResizeWindow: NSWindow {
     }
 }
 
-/// Window frame sync (fork API 32, hq#11877): in a page sync (S5: a drag, a key resize, a pane spring) every resize of a
-/// hosted page's view hands the fork the window's Core Animation fence for this turn, one fence per window per turn,
-/// and the main thread never waits for it. Outside a page sync, or with the page in its own window, no fence is asked.
-/// The fence here is a port of the test's own (its receive right kept, so its send rights can be counted).
+/// Window frame sync (fork API 32, hq#11877), off by default since 2026-11-28 (``ResizeNeverWaitsTests``), on here
+/// (`joinsFences: true`): in a page sync (S5: a drag, a key resize, a pane spring) every resize of a hosted page's view
+/// hands the fork the window's fence for the turn, one per window per turn (the next turn's drawing waits for it on the
+/// main thread); none outside one or alone in its window. The test's own port (receive right kept) counts send rights.
 @MainActor
 @Suite(.closesItsWindows) struct CEFResizeFenceWiringTests {
     final class FenceFork {
@@ -515,7 +515,7 @@ private final class LiveResizeWindow: NSWindow {
         let hosting = CEFLayerHosting(isEnabled: { enabled }, schedule: { $0() },
                                       makePage: { CEFHostedPageView(frame: $0, makeLayerHost: { _ in CALayer() }) },
                                       refreshIntervals: { [1.0 / 60] },
-                                      resizeFences: CEFResizeFences(clock: clock, makePort: { _ in ports.make() }))
+                                      resizeFences: CEFResizeFences(clock: clock, makePort: { _ in ports.make() }), joinsFences: true)
         hosting.view = view
         hosting.pageWindowCreated(browser: 3, fork: fork.fork)
         return (hosting, view, window)
@@ -613,7 +613,7 @@ private final class LiveResizeWindow: NSWindow {
         let fenceless = CEFLayerHosting(schedule: { $0() },
                                         makePage: { CEFHostedPageView(frame: $0, makeLayerHost: { _ in CALayer() }) },
                                         refreshIntervals: { [1.0 / 60] },
-                                        resizeFences: CEFResizeFences(clock: clock, makePort: { _ in nil }))
+                                        resizeFences: CEFResizeFences(clock: clock, makePort: { _ in nil }), joinsFences: true)
         fenceless.view = view
         fenceless.pageWindowCreated(browser: 4, fork: CEFLayerHosting.Fork(setLayerHosting: { _, enabled in enabled ? 8 : 0 }))
         #expect(fenceless.page != nil)

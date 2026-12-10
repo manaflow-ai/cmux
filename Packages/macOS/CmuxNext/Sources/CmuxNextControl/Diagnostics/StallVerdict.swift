@@ -103,6 +103,10 @@ public struct HostLoad: Sendable, Equatable {
     /// More runnable threads than cores over the last minute.
     public var isOverloaded: Bool { one > Double(max(cores, 1)) }
 
+    /// At most half as many runnable threads as cores over the last minute: far from overloaded (the starvation
+    /// probe then checks less often, ``MainThreadWatchdog/nextProbeDelay(interval:host:)``).
+    public var isCalm: Bool { one <= Double(max(cores, 1)) / 2 }
+
     /// The load now; nil when `getloadavg` fails. One sysctl, no allocation (safe on the main
     /// thread at a stall's end).
     public static func current() -> HostLoad? {

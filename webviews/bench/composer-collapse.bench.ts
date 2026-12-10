@@ -1,7 +1,7 @@
 // l10n-allow-file: bench fixture drafts, not shipped UI.
 // How long the composer takes to fall back to its one-line height from a tall draft. Leo, 2026-11-22:
-// "IT'S LIKE SOME BULLSHIT I THINK WHEN IT'S SUPER / MULTI / LINE / AND THEN / THE FUCSKING COLLAPSING OF
-// THE FUCKING COMPOSER / IT TAKES TOO FUCKING LONG OR WHATEVER!?"
+// "It's like some nonsense I think when it's super / MULTI / LINE / AND THEN / the fucsking collapsing of
+// THE COMPOSER / it takes too long or whatever!?"
 //   bun bench/composer-collapse.bench.ts [rounds=3]
 // CPU=N (default 1) slows the page's CPU N times (CDP Emulation.setCPUThrottlingRate). LINES=5,50,300,2000
 // picks the draft sizes; LABEL names the run (the before/after of one harness).

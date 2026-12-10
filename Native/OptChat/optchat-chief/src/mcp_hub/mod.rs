@@ -535,7 +535,10 @@ impl McpHub {
         }
         match action {
             "add" | "connect" => self.add(args, caller),
-            "list" | "servers" => Ok(self.list()),
+            "list" | "servers" => {
+                self.list_unlisted();
+                Ok(self.list())
+            }
             "remove" => self.remove(
                 arg(args, "server")
                     .or(arg(args, "name"))
@@ -547,7 +550,10 @@ impl McpHub {
                     .ok_or("mcp signin: name the `server`")?;
                 self.reconnect_or_sign_in(name)
             }
-            "search" => Ok(self.search(arg(args, "query").unwrap_or(""), arg(args, "server"))),
+            "search" => {
+                self.list_unlisted();
+                Ok(self.search(arg(args, "query").unwrap_or(""), arg(args, "server")))
+            }
             "describe" => self.describe(
                 arg(args, "server").ok_or("mcp describe: name the `server`")?,
                 arg(args, "tool"),
@@ -767,6 +773,34 @@ impl McpHub {
         }
     }
 
+    /// Connects, side by side, each server that was never listed: a record
+    /// another program wrote into the shared store by hand (an installer such
+    /// as chief-mesh's writes no tool list) or an `add` that never finished.
+    /// `list` and `search` then show its real tools, or why it has none,
+    /// instead of a cached "0 tool(s)" that no one ever refreshes. A server
+    /// that failed or needs a sign-in is not tried again here.
+    fn list_unlisted(&self) {
+        let names: Vec<String> = self
+            .state()
+            .servers
+            .iter()
+            .filter(|s| {
+                s.tools.is_empty() && matches!(s.state.as_str(), "" | "added" | "connecting")
+            })
+            .map(|s| s.name.clone())
+            .collect();
+        std::thread::scope(|scope| {
+            for name in &names {
+                let hub = self.clone();
+                scope.spawn(move || {
+                    if let Err(e) = hub.connect(name) {
+                        let _ = hub.connect_error(name, e);
+                    }
+                });
+            }
+        });
+    }
+
     fn set_state(&self, name: &str, text: &str) {
         if let Some(s) = self.state().server_mut(name) {
             s.state = text.to_owned();
@@ -792,8 +826,15 @@ impl McpHub {
             can.push("resources");
         }
         let names: Vec<&str> = s.tools.iter().filter_map(|t| t["name"].as_str()).collect();
+        // A server that connects and lists no tools is broken far more often than
+        // it is a prompts-only server: say so, never a quiet "0 tool(s)".
+        let empty = if s.tools.is_empty() && s.state == "connected" {
+            " WARNING: it answered tools/list with no tools; check the server (its log is in the MCP folder)"
+        } else {
+            ""
+        };
         let mut out = format!(
-            "{} ({}{}, {}): {} tool(s){}{}",
+            "{} ({}{}, {}): {} tool(s){}{}{empty}",
             s.name,
             s.transport
                 .as_ref()
@@ -1098,7 +1139,16 @@ impl McpHub {
             }
             other => other,
         })?;
-        let tools = client.list_all("tools/list", "tools").unwrap_or_default();
+        // A server that says it has tools and then fails to list them is not
+        // "connected with 0 tools": that hid a broken server behind a count.
+        let tools = match client.list_all("tools/list", "tools") {
+            Ok(tools) => tools,
+            Err(e) if client.has(&["tools"]) => {
+                client.close();
+                return Err(ConnectError::Other(format!("its tools/list failed: {e}")));
+            }
+            Err(_) => Vec::new(),
+        };
         let prompts = if client.has(&["prompts"]) {
             client
                 .list_all("prompts/list", "prompts")

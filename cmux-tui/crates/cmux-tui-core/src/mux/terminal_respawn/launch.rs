@@ -24,6 +24,7 @@
 use std::path::Path;
 
 use super::*;
+use crate::workspace_registry::program_resume_store::ProgramResumeRecord;
 use crate::workspace_registry::relaunch_store::{RelaunchKind, StoredRelaunch};
 use crate::workspace_registry::terminal_respawn_store::TerminalReplay;
 
@@ -109,6 +110,7 @@ impl Mux {
         &self,
         plan: &RespawnPlan,
         record: Option<&StoredRelaunch>,
+        program: Option<&ProgramResumeRecord>,
         previous: Option<TerminalReplay>,
         geometry: Option<((u16, u16), (u16, u16))>,
     ) -> RespawnLaunch {
@@ -152,7 +154,7 @@ impl Mux {
         self.hand_shell_state_to_respawn(&plan.public_id, !plan.kept.is_empty());
         // What it ran: an agent's resume command, else the command line,
         // else a freed shell's last command.
-        let ran = self.respawn_ran(&plan.terminal_id, record).or_else(|| {
+        let ran = self.respawn_ran(&plan.terminal_id, record, program).or_else(|| {
             let last = plan.kept.iter().find_map(|kept| kept.last_command.as_ref())?;
             Some(prefill::RanText::Last {
                 command: last.command.clone(),

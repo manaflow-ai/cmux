@@ -1,3 +1,4 @@
+import CmuxNextCompat
 public import Foundation
 
 /// Fetches, verifies and caches signed release notes (R114 changelog).
@@ -63,12 +64,169 @@ nonisolated public struct ReleaseNotesStore: Sendable {
         return feed.items
     }
 
-    /// The verified kill-switch document (`notes/flags.json`, KillSwitchDocument), fresh or cached;
-    /// nil when neither verifies, which turns nothing off.
+    /// The verified kill-switch document (`notes/flags.envelope.json`, falling back to legacy
+    /// `notes/flags.json` + `.sig` only on HTTP 404/410 until the one-way envelope ratchet arms),
+    /// fresh or cached; nil when neither verifies, which turns nothing off.
     @concurrent
     public func flags() async -> KillSwitchDocument? {
-        guard let data = await verified("flags.json") else { return nil }
-        return KillSwitchDocument(data: data)
+        guard let armed = flagsEnvelopeRatchetArmed() else { return nil }
+        let existing = cachedFlags(armed: armed)
+        let seqFloor = existing ?? cachedFlags(armed: armed, now: Date(timeIntervalSince1970: 0))
+        let envelopeError: (any Error)?
+        do {
+            let envelope = try await fetcher.fetch(notesBase.appending(path: "flags.envelope.json"))
+            if let (doc, _) = verifiedFlagsEnvelope(envelope),
+               Self.isMonotonicSeq(candidate: doc, existing: seqFloor),
+               armFlagsEnvelopeRatchet() {
+                do {
+                    try FileManager.checked.createDirectory(at: cache, withIntermediateDirectories: true)
+                    try envelope.blockingWrite(to: cache.appending(path: "flags.envelope.json"), options: .atomic)
+                } catch {
+                    return existing
+                }
+                return doc
+            }
+            return existing
+        } catch {
+            envelopeError = error
+        }
+        if armed { return existing }
+        guard let envelopeError, Self.isNotFoundError(envelopeError) else { return existing }
+        async let fetchedData = try? fetcher.fetch(notesBase.appending(path: "flags.json"))
+        async let fetchedSignature = try? fetcher.fetch(notesBase.appending(path: "flags.json.sig"))
+        if let data = await fetchedData, let sig = await fetchedSignature,
+           data.count <= WebUpdatePointer.maximumEnvelopeBytes,
+           let text = String(data: sig, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           ContentSignature.verify(data, signature: text, publicKey: publicKey),
+           let doc = KillSwitchDocument(data: data),
+           Self.isMonotonicSeq(candidate: doc, existing: seqFloor) {
+            try? FileManager.checked.createDirectory(at: cache, withIntermediateDirectories: true)
+            // Write the signature before the payload so a crash between writes never pairs new data with an old signature.
+            try? sig.blockingWrite(to: cache.appending(path: "flags.json.sig"), options: .atomic)
+            try? data.blockingWrite(to: cache.appending(path: "flags.json"), options: .atomic)
+            return doc
+        }
+        return existing
+    }
+
+    private static func isNotFoundError(_ error: any Error) -> Bool {
+        if let urlError = error as? URLError, urlError.code == .fileDoesNotExist {
+            return true
+        }
+        if let parseError = error as? AppcastParseError {
+            return parseError.message == "feed returned HTTP 404" || parseError.message == "feed returned HTTP 410"
+        }
+        return false
+    }
+
+    private static let flagsEnvelopePurpose = "cmux-feature-flags"
+    private static let flagsUpgradeRatchetScope = "feature-flags"
+    private static let flagsUpgradeRatchetFile = "flags-envelope-ratchet.json"
+    private static let maxRatchetBytes = 64 * 1024
+
+    private static func isMonotonicSeq(candidate: KillSwitchDocument, existing: KillSwitchDocument?) -> Bool {
+        guard let prev = existing?.seq else { return true }
+        guard let next = candidate.seq else { return false }
+        return next >= prev
+    }
+
+    /// Reads all armed scopes from the one-way envelope upgrade ratchet; returns `nil` (fail closed)
+    /// on symlink, non-regular file, oversized file, or corrupt JSON.
+    private func readFlagsEnvelopeRatchetScopes() -> Set<String>? {
+        let url = cache.appending(path: Self.flagsUpgradeRatchetFile)
+        let path = url.path(percentEncoded: false)
+        let attrs: [FileAttributeKey: Any]
+        do {
+            attrs = try FileManager.checked.attributesOfItem(atPath: path)
+        } catch {
+            let nsError = error as NSError
+            if (nsError.domain == NSCocoaErrorDomain && nsError.code == NSFileReadNoSuchFileError)
+                || (nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(ENOENT)) { return [] }
+            return nil
+        }
+        guard attrs[.type] as? FileAttributeType == .typeRegular,
+              let size = attrs[.size] as? Int, size <= Self.maxRatchetBytes else { return nil }
+        guard let data = try? Data(blockingContentsOf: url) else { return nil }
+        nonisolated struct RatchetFile: Decodable {
+            let schema: Int
+            let armed: [String]
+        }
+        guard let parsed = try? JSONDecoder().decode(RatchetFile.self, from: data), parsed.schema == 1 else { return nil }
+        return Set(parsed.armed)
+    }
+
+    private func flagsEnvelopeRatchetArmed() -> Bool? {
+        readFlagsEnvelopeRatchetScopes()?.contains(Self.flagsUpgradeRatchetScope)
+    }
+
+    private func armFlagsEnvelopeRatchet() -> Bool {
+        guard var scopes = readFlagsEnvelopeRatchetScopes() else { return false }
+        if scopes.contains(Self.flagsUpgradeRatchetScope) { return true }
+        scopes.insert(Self.flagsUpgradeRatchetScope)
+        let url = cache.appending(path: Self.flagsUpgradeRatchetFile)
+        nonisolated struct RatchetOut: Encodable {
+            let schema: Int
+            let armed: [String]
+        }
+        guard let payload = try? JSONEncoder().encode(RatchetOut(schema: 1, armed: scopes.sorted())),
+              payload.count <= Self.maxRatchetBytes else { return false }
+        do {
+            try FileManager.checked.createDirectory(at: cache, withIntermediateDirectories: true)
+            try payload.blockingWrite(to: url, options: .atomic)
+            try? FileManager.checked.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path(percentEncoded: false))
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func verifiedFlagsEnvelope(_ data: Data, now: Date = Date()) -> (KillSwitchDocument, Data)? {
+        guard data.count <= WebUpdatePointer.maximumEnvelopeBytes,
+              let keyRaw = WebUpdatePointer.canonicalBase64Decode(publicKey), keyRaw.count == 32,
+              let envelope = try? JSONDecoder().decode(WebUpdatePointer.Envelope.self, from: data),
+              envelope.schema == 1,
+              envelope.signatures.count <= 32,
+              let payload = WebUpdatePointer.canonicalBase64Decode(envelope.payload)
+        else { return nil }
+        var seenKeyIDs = Set<String>()
+        for sig in envelope.signatures {
+            guard seenKeyIDs.insert(sig.keyID).inserted else { return nil }
+        }
+        let expectedID = WebUpdateKeys.id(of: keyRaw)
+        let signed = envelope.signatures.contains { sig in
+            sig.alg == nil && sig.keyID == expectedID && ContentSignature.verify(payload, signature: sig.sig, publicKey: publicKey)
+        }
+        guard signed, let payloadText = String(data: payload, encoding: .utf8) else { return nil }
+        if WebUpdateKeys.libraryChecksPartners {
+            guard let envelopeText = String(data: data, encoding: .utf8),
+                  let keysData = try? JSONSerialization.data(withJSONObject: ["keys": [["id": expectedID, "ed25519": publicKey]]]),
+                  let keysText = String(data: keysData, encoding: .utf8)
+            else { return nil }
+            let pqRatchet = cache.appending(path: "pq-ratchet.json").path(percentEncoded: false)
+            let opened = UpdaterRust.call(WebUpdateKeys.openOp, ["envelope": envelopeText, "keys": keysText, "ratchet": pqRatchet]) as? [String: Any]
+            guard opened?["ok"] as? Bool == true,
+                  let rustPayload = opened?["payload"] as? String,
+                  rustPayload == payloadText else { return nil }
+        }
+        nonisolated struct EnvelopeHeader: Decodable {
+            let schema: Int
+            let purpose: String
+        }
+        guard let header = try? JSONDecoder().decode(EnvelopeHeader.self, from: payload),
+              header.schema == 1, header.purpose == Self.flagsEnvelopePurpose,
+              let doc = KillSwitchDocument(data: payload, now: now)
+        else { return nil }
+        return (doc, payload)
+    }
+
+    private func cachedFlags(armed: Bool, now: Date = Date()) -> KillSwitchDocument? {
+        let envURL = cache.appending(path: "flags.envelope.json")
+        if let envData = try? Data(blockingContentsOf: envURL) {
+            return verifiedFlagsEnvelope(envData, now: now)?.0
+        }
+        if armed { return nil }
+        guard let data = cached("flags.json") else { return nil }
+        return KillSwitchDocument(data: data, now: now)
     }
 
     /// The file and its signature, fetched together from the network (cached
@@ -84,8 +242,9 @@ nonisolated public struct ReleaseNotesStore: Sendable {
            let text = String(data: sig, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
            ContentSignature.verify(data, signature: text, publicKey: publicKey) {
             try? FileManager.default.createDirectory(at: cache, withIntermediateDirectories: true)
-            try? data.write(to: cache.appending(path: name), options: .atomic)
+            // Write the signature before the payload so a crash between writes never pairs new data with an old signature.
             try? sig.write(to: cache.appending(path: name + ".sig"), options: .atomic)
+            try? data.write(to: cache.appending(path: name), options: .atomic)
             return data
         }
         return cacheFirst ? nil : cached(name)

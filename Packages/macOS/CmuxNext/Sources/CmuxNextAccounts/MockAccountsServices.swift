@@ -85,7 +85,7 @@ public final class MockAccountsServices: AccountsServices, AccountsTeamBackend {
     public var cmuxSignInState = CmuxAccountState.signedOut
     public var cmuxAccount: CmuxAccountState {
         var account = cmuxSignInState
-        if isSignedInToCmux { account.signedIn = true; account.label = "d…@e…" }
+        if isSignedInToCmux { account.signedIn = true; account.label = "dev@example.com" }
         return account
     }
 

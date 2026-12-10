@@ -255,7 +255,6 @@ ALLOWED: dict[str, dict[str, str]] = {
     P + "CmuxNextDesign/CardSurfaceView.swift": {"elevated-fill": "Reduce Transparency's sidebar card"},
     # Not a floating surface: content and in-pane chrome that sits on its own page.
     P + "CmuxNextTerminal/TerminalCopyModeBadge.swift": {"elevated-fill": "an in-pane badge over terminal text that must stay readable"},
-    P + "CmuxNextTerminal/TerminalSizedForChip.swift": {"elevated-fill": "an in-pane chip over terminal text that must stay readable"},
     P + "CmuxNextTerminal/TerminalStatusBanner.swift": {"elevated-fill": "an in-pane banner over terminal text that must stay readable"},
     P + "CmuxNextLayout/Views/DropOverlay/DropOverlayOutlineRenderer.swift": {
         "elevated-fill": "the drop target's label chip over the moving pane outline",

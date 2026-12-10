@@ -5,6 +5,7 @@ import { useT, type StringKey } from "../i18n";
 import { askTagText } from "../question/askTag";
 import { ArrowRight } from "./icons";
 import { focusRoute } from "../../../ui/focusRoute";
+import { Button } from "../../../ui/Button";
 import { inlineText } from "../question/inlineText";
 import { CardDismiss } from "../question/CardDismiss";
 import { copyTextResult } from "./clipboard";
@@ -46,8 +47,6 @@ import "./NextStepCard.css";
 /// answer may wait in the queue behind a running turn, where no row settles it until the turn ends
 /// (Leo, 2026-11-17, on a card that kept its buttons after "Plugged in": "after i click the
 /// behaviour is very weird"). A send that fails brings the buttons back with "not sent".
-/// The agent's own wrap-up call (wrapUp.ts) adds its recap, muted at the top of the same box
-/// (reference claude/web/october-recap-card); with no question the box holds the recap alone.
 /// It is drawn as the question card (QuestionCard.tsx, Lucas 2026-11-24: one look for every ask): the
 /// "Needs your input" line (with close where it can be dismissed), the question as the title, the
 /// answers as numbered rows where a click (or its number key) sends, the arrow on the row ⌘↩ sends,
@@ -133,13 +132,21 @@ export const NextStepCard = memo(function NextStepCard({
     line?: string;
     note?: string;
   }>();
-  // A recap alone has no answer to send, so it leaves ⌘↩ to the composer.
   const shown = answer ?? givenAnswer(state);
   const settled = shown !== undefined || superseded;
   const pending = !settled && onAnswer !== undefined && ask.options.length > 0;
+  const [otherFocused, setOtherFocused] = useState(false);
+  // The typed answer stays while it is on its way, so a failed send gives it back to retry. The
+  // pinned copy leaves while its answer goes (PendingAsks.tsx), so a failure hands its words back
+  // through the shared state (`typed`) when it returns.
+  const [draft, setDraft] = useState(() => (state.failed ? (state.typed ?? "") : ""));
+  const hasDraft = draft.length > 0;
+  const hasTyped = draft.trim().length > 0;
+  const otherSelected = otherFocused || hasDraft;
+  const firePrimary = useRef<() => void>(() => undefined);
   useEffect(() => {
     if (!pending || !registerKey) return;
-    return registerKey(() => primary.current?.click());
+    return registerKey(() => firePrimary.current());
   }, [pending, registerKey]);
   // The ask's tag (a tagged ask's, or a wrap-up question's own leading word, wrapUp.ts) as a quiet
   // chip before the question, the hat's chip (hatQuestions.css), never as raw "[trust]" text.
@@ -172,10 +179,6 @@ export const NextStepCard = memo(function NextStepCard({
   }, [pending]);
   // Whether the question or its tail runs past its cap: only then is there a Show more to offer.
   const [whole, setWhole] = useState(false);
-  // The typed answer stays while it is on its way, so a failed send gives it back to retry. The
-  // pinned copy leaves while its answer goes (PendingAsks.tsx), so a failure hands its words back
-  // through the shared state (`typed`) when it returns.
-  const [draft, setDraft] = useState(() => (state.failed ? (state.typed ?? "") : ""));
   const [clipped, setClipped] = useState(false);
   const textRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -189,15 +192,13 @@ export const NextStepCard = memo(function NextStepCard({
     observer.observe(element);
     return () => observer.disconnect();
   }, [ask.question, ask.detail, whole, settled]);
-  const recap = ask.recap ? <p className="acpmux-next-step__recap">{inlineText(ask.recap)}</p> : null;
-  // A wrap-up with nothing to decide (wrapUp.ts): the recap alone, in the same box.
-  if (!ask.question) return recap ? <div className="acpmux-next-step acpmux-next-step--recap">{recap}</div> : null;
+  // A wrap-up with nothing to decide (wrapUp.ts) draws nothing: its recap is the agent's answer.
+  if (!ask.question) return null;
   if (settled) {
     // An answer the card made up (Yes, Not now) reads in the pane's words.
     const made = ask.options.find((option) => option.key && option.label === shown)?.key;
     return (
       <div className="acpmux-question-answered acpmux-next-step acpmux-next-step--answered">
-        {recap}
         <span className="acpmux-hidden-label">{t("question.answered")}</span>
         <div className="acpmux-question-answered-item">
           <span className="acpmux-question-answered-prompt">
@@ -222,6 +223,10 @@ export const NextStepCard = memo(function NextStepCard({
       () => update({ sent: label }),
       () => update({ failed: true, typed: typed ? text : undefined }),
     );
+  };
+  firePrimary.current = () => {
+    if (hasTyped) send(draft, true);
+    else primary.current?.click();
   };
   const customize = (action: CustomizeRun) => {
     if (run.phase === "running") return;
@@ -271,7 +276,6 @@ export const NextStepCard = memo(function NextStepCard({
         </span>
         {onDismiss && <CardDismiss label={t("message.dismiss")} onDismiss={onDismiss} />}
       </div>
-      {recap}
       <div ref={textRef} className="acpmux-next-step__text" data-whole={whole || undefined}>
         <p className="acpmux-next-step__question">
           {chip}
@@ -321,23 +325,26 @@ export const NextStepCard = memo(function NextStepCard({
       )}
       {onAnswer ? (
         <div className="acpmux-next-step__answers">
-          {shownOptions.map((option, index) => (
-            <button
-              key={option.label}
-              ref={index === 0 ? primary : undefined}
-              type="button"
-              className={index === 0 ? "acpmux-next-step__answer is-primary" : "acpmux-next-step__answer"}
-              aria-keyshortcuts={answerKeys(index, index === 0 && registerKey !== undefined)}
-              disabled={sending !== undefined || run.phase === "running"}
-              onClick={() => click(option)}
-            >
-              <span className="acpmux-question-number" aria-hidden="true">
-                {index + 1}
-              </span>
-              <span className="acpmux-next-step__label">{option.key ? t(option.key) : inlineText(option.label)}</span>
-              <ArrowRight size={12} className="acpmux-next-step__arrow" />
-            </button>
-          ))}
+          {shownOptions.map((option, index) => {
+            const rowPrimary = index === 0 && !otherSelected;
+            return (
+              <button
+                key={option.label}
+                ref={index === 0 ? primary : undefined}
+                type="button"
+                className={rowPrimary ? "acpmux-next-step__answer is-primary" : "acpmux-next-step__answer"}
+                aria-keyshortcuts={answerKeys(index, rowPrimary && registerKey !== undefined)}
+                disabled={sending !== undefined || run.phase === "running"}
+                onClick={() => click(option)}
+              >
+                <span className="acpmux-question-number" aria-hidden="true">
+                  {index + 1}
+                </span>
+                <span className="acpmux-next-step__label">{option.key ? t(option.key) : inlineText(option.label)}</span>
+                <ArrowRight size={12} className="acpmux-next-step__arrow" />
+              </button>
+            );
+          })}
         </div>
       ) : (
         <ul
@@ -373,27 +380,48 @@ export const NextStepCard = memo(function NextStepCard({
         </div>
       )}
       {onAnswer && ask.options.length > 0 && (
-        <label className="acpmux-question-footer acpmux-next-step__other">
-          <span className="acpmux-question-number" data-edit="" aria-hidden="true">
-            <Icon name="action.edit" size={12} />
-          </span>
-          <input
-            ref={field}
-            type="text"
-            aria-label={t("question.other")}
-            placeholder={t("question.otherPlaceholder")}
-            value={draft}
-            disabled={sending !== undefined}
-            onChange={(event) => setDraft(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              // Plain Return sends; a chord with Shift, Option, Control or ⌘ stays the field's.
-              if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
-              if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
-              event.preventDefault();
-              send(draft, true);
-            }}
-          />
-        </label>
+        <div
+          className="acpmux-question-footer acpmux-next-step__other"
+          data-selected={otherSelected || undefined}
+          data-typed={hasTyped || undefined}
+        >
+          <label className="acpmux-next-step__other-field">
+            <span className="acpmux-question-number" data-edit="" aria-hidden="true">
+              <Icon name="action.edit" size={12} />
+            </span>
+            <input
+              ref={field}
+              type="text"
+              aria-label={t("question.other")}
+              aria-keyshortcuts={otherSelected && hasTyped ? "Enter Meta+Enter" : undefined}
+              placeholder={t("question.otherPlaceholder")}
+              value={draft}
+              disabled={sending !== undefined}
+              onFocus={() => setOtherFocused(true)}
+              onBlur={() => setOtherFocused(false)}
+              onChange={(event) => setDraft(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                // Plain Return or ⌘↩ sends; Shift, Option and Control stay the field's.
+                if (event.key !== "Enter" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if (event.shiftKey || event.altKey || event.ctrlKey) return;
+                event.preventDefault();
+                if (event.repeat) return;
+                send(draft, true);
+              }}
+            />
+          </label>
+          <Button
+            bare
+            type="button"
+            className="acpmux-next-step__send"
+            tabIndex={-1}
+            aria-label={t("composer.send")}
+            disabled={!hasTyped || sending !== undefined}
+            onClick={() => send(draft, true)}
+          >
+            <ArrowRight size={12} className="acpmux-next-step__arrow" />
+          </Button>
+        </div>
       )}
       {/* retry-prompt-ok: the person's pick did not send; sending it again is their paid model request. */}
       {failed && <output className="acpmux-next-step__detail">{t("prompt.notSentAgain")}</output>}

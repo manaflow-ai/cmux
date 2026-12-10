@@ -6,7 +6,7 @@
 // that starts or wakes a chat first needs that grant itself, so the send binds nothing early and
 // gets its ticket as it goes, as before: a new chat's start (New Tab, a picked project), a harness
 // switch (deferred behind a running turn, starting, or waiting for Trust; its remote session/new),
-// a Cloud start or wake, a sandbox run.
+// a Cloud start or wake, a sandbox run, a conversation taken back from the terminal that holds it.
 
 /// Where a send held for its files goes, read at its Enter or click.
 export type HeldSendRoute = {
@@ -22,6 +22,9 @@ export type HeldSendRoute = {
   cloudWake: boolean;
   /// The send runs on a sandbox, or is refused there.
   sandbox: boolean;
+  /// A terminal holds the chat's conversation (`heldByTerminal`): the send asks the app for it first
+  /// (direct.ts `takeOver`), which needs the gesture unbound.
+  takesBack?: boolean;
 };
 
 /// Whether the held send binds its gesture now: only when it goes straight to the chat open now.
@@ -32,6 +35,7 @@ export function bindsHeldSendNow(route: HeldSendRoute): boolean {
     !route.startsChat &&
     !route.cloudStart &&
     !route.cloudWake &&
-    !route.sandbox
+    !route.sandbox &&
+    !route.takesBack
   );
 }

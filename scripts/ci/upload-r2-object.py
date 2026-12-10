@@ -419,6 +419,25 @@ def _download(args: argparse.Namespace) -> int:
         signal.signal(signal.SIGALRM, previous)
 
 
+def _size_deadline(started: float, deadline: float, expected: str | None) -> None:
+    """Stretch this attempt's alarm to what the object's size needs at the slowest
+    rate that is not a trickle. A flat 300 s was sized for a 30 MB binary; the
+    305 MB nightly-next DMG read back at about 1 MB/s ran past it on
+    all four attempts and the build never reached the feed (run 47636171499,
+    2026-12-06). A trickle (4-35 KB/s) still trips it."""
+    if expected is None or not expected.isdigit():
+        return
+    floor_rate = float(os.environ.get("CMUX_R2_DOWNLOAD_MIN_BYTES_PER_SECOND", str(256 * 1024)))
+    if floor_rate <= 0:
+        return
+    needed = int(expected) / floor_rate
+    if needed <= deadline:
+        return
+    remaining = started + needed - time.monotonic()
+    if remaining > 0:
+        signal.setitimer(signal.ITIMER_REAL, remaining)
+
+
 def _download_attempts(args: argparse.Namespace, attempts: int, retry_delay: float, partial: str,
                        deadline: float) -> int:
     for attempt in range(1, attempts + 1):
@@ -426,11 +445,13 @@ def _download_attempts(args: argparse.Namespace, attempts: int, retry_delay: flo
             "%Y%m%dT%H%M%SZ"
         )
         try:
+            started = time.monotonic()
             signal.setitimer(signal.ITIMER_REAL, deadline)
             try:
                 get = _build_signed_request(args, b"", amz_date, method="GET")
                 with _open_signed_request(get, timeout=60) as response, open(partial, "wb") as out:
                     expected = response.headers.get("Content-Length")
+                    _size_deadline(started, deadline, expected)
                     size = 0
                     while chunk := response.read1(1 << 16):
                         out.write(chunk)

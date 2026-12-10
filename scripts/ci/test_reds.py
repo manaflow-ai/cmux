@@ -256,6 +256,11 @@ RUN_ENDED = re.compile(r"^[✔✘━] Test run with \d+ tests?")
 RUN_COUNT = re.compile(r"^[✔✘━] Test run with (\d{1,9}) tests?")
 # A unittest run (verbose `name (module.Class...) ... ok` lines, or a FAIL/ERROR block) ends with `Ran N tests`.
 UNITTEST_LINE = re.compile(r"^(?:FAIL|ERROR): \w+ \([\w.]+\)|^\w+ \([\w.]+\)(?: \.\.\.|$)")
+# A Python assertion's message (`AssertionError: 'x' unexpectedly found in '<a whole file>'`) quotes what the test
+# compared, so the crash words in it are that text's, never the process dying (cmux#76419, run 47811592468: a
+# test_ci_pr_runner_pool assertion printed .github/workflows/ci-macos.yml, whose comment quotes SwiftPM's "Exited with
+# unexpected signal code N", and land-judge refused a normal exit 1 as "the test process crashed (no signal named)").
+ASSERTION_MESSAGE = re.compile(r"^\s*(?:\w+\.)*AssertionError: ")
 UNITTEST_PENDING = re.compile(r"^\w+ \([\w.]+\) \.\.\. (?!\s*(?:ok|FAIL|ERROR|skipped\b.*|expected failure|unexpected success)\s*$)")
 UNITTEST_VERDICT = re.compile(r"(?: \.\.\. |^\s+)?(?:ok|FAIL|ERROR|skipped\b.*|expected failure|unexpected success)\s*$")
 XC_SUITE_STARTED = re.compile(r"^\s*Test Suite '.+' started at ")
@@ -1253,7 +1258,7 @@ def parse_log(log: str | None, bun: bool = True) -> Result:
             signals.append(str(signal_exit))
         killed = SHELL_SIGNAL.search(text) and not passing and not unit_passed
         runtime = HELPER_KILLED.search(text) or killed or (
-            (CRASH.search(text) or (not quoted and (CRASH_AT_START.search(text) or SIGNALED.search(text))))
+            ((CRASH.search(text) and not ASSERTION_MESSAGE.match(text)) or (not quoted and (CRASH_AT_START.search(text) or SIGNALED.search(text))))
             and not TEST_LINE.search(text) and not HEADING.match(text)
             and not console and not WORKERD_UNCAUGHT.match(text))
         if runtime:
@@ -1627,8 +1632,9 @@ def cargo_signatures(lines: list[str]) -> dict[str, list[str]]:
     every run; run 43865211609's attempts), so an exact message would never match the same assertion failing again,
     while the site names the assertion as Swift's issue line does. The thread's name and id are dropped for the same
     reason. A test whose output names no panic (a process exit, a harness timeout) has none, so no quarantine can
-    excuse it."""
-    found: dict[str, list[str]] = {}
+    excuse it. Each test's sites are an ordered set (a dict): a test's output is the PR's, and a list's membership test
+    over a test that prints a panic site per line was quadratic in its log (PrLogReadersScale)."""
+    found: dict[str, dict[str, None]] = {}
     name = None
     for text in lines:
         if match := CARGO_OUTPUT.match(text):
@@ -1636,10 +1642,8 @@ def cargo_signatures(lines: list[str]) -> dict[str, list[str]]:
         elif text == "failures:" or text.startswith("test result: "):
             name = None
         elif name is not None and (match := CARGO_PANIC.match(text)):
-            site = f"panicked at {match.group(1)}"
-            if site not in found.setdefault(name, []):
-                found[name].append(site)
-    return found
+            found.setdefault(name, {})[f"panicked at {match.group(1)}"] = None
+    return {name: list(sites) for name, sites in found.items()}
 
 TAP_STATE_URL = "https://raw.githubusercontent.com/manaflow-ai/cmux/ci-test-health/tap-tests.json"
 TAP_MIN_OBSERVATIONS = 8
@@ -1648,6 +1652,11 @@ TAP_MIN_FLIP_RATE = 0.2
 # differ only in their numbers or stand apart (hq tools/fleet-reconcilers/tap_flakes.py TIMING_MIN_RATE, hq#14483).
 TAP_TIMING_MIN_FLIP_RATE = 0.06
 TAP_MAX_AGE = timedelta(hours=48)
+# A test that failed, then passed on a rerun of the same commit, on this many commits within the producer's 7-day window
+# is quarantined on that rerun evidence even before it has TAP_MIN_OBSERVATIONS base samples (most reruns are on PR
+# heads, which the base ledger never sees). The producer caps the count it publishes at TAP_MAX_RERUN_FLIPS.
+TAP_MIN_RERUN_FLIPS = 2
+TAP_MAX_RERUN_FLIPS = 32
 # Keep the consumer bound to the producer's public snapshot limits. A bounded
 # list prevents malformed state from turning into an unbounded comparison,
 # while the byte cap keeps one diagnostic cheap to inspect.
@@ -1750,17 +1759,20 @@ def flaky_failures(head_log: str | None, job: str, workflow: str, state: dict | 
         if any(type(value) is not int or value < 0 for value in counts):
             continue
         count, passes, failures, flips = counts
-        if (count < TAP_MIN_OBSERVATIONS or passes + failures != count or not passes or failures < 2
-                or not 2 <= flips < count):
-            continue
         # Recompute instead of trusting a rounded, corrupt or hand-edited score in the JSON.
-        rate = flips / (count - 1)
+        base_flake = (count >= TAP_MIN_OBSERVATIONS and passes + failures == count and passes and failures >= 2
+                      and 2 <= flips < count and flips / (count - 1) >= TAP_TIMING_MIN_FLIP_RATE)
+        reruns = row.get("rerun_flips")
+        rerun_flake = (type(reruns) is int and TAP_MIN_RERUN_FLIPS <= reruns <= TAP_MAX_RERUN_FLIPS
+                       and passes + failures == count)
+        if not base_flake and not rerun_flake:
+            continue
         quarantine = row.get("quarantine")
         historical_signatures = row.get("failure_signatures")
         quarantine_signatures = _tap_quarantine_signatures(
             quarantine.get("signatures") if isinstance(quarantine, dict) else None)
         # Under TAP_MIN_FLIP_RATE only the producer's timing-flake rows carry a quarantine; the floor stays its own.
-        if (rate < TAP_TIMING_MIN_FLIP_RATE or not isinstance(historical_signatures, list)
+        if (not isinstance(historical_signatures, list) or not historical_signatures
                 or not all(isinstance(value, str) and value for value in historical_signatures)
                 or quarantine_signatures is None or not _tap_signature_matches(signature, quarantine_signatures)):
             continue
@@ -1770,7 +1782,9 @@ def flaky_failures(head_log: str | None, job: str, workflow: str, state: dict | 
         if until is None or not now < until <= now + timedelta(days=7) or not isinstance(issue, str) or not re.fullmatch(
                 r"https://github\.com/manaflow-ai/cmux/issues/[1-9]\d*", issue):
             continue
-        known[name] = f"base flake {flips}/{count - 1} flips, quarantine {issue} until {quarantine['until']}"
+        evidence = (f"base flake {flips}/{count - 1} flips" if base_flake
+                    else f"rerun flake on {reruns} commits (failed, then passed on a rerun)")
+        known[name] = f"{evidence}, quarantine {issue} until {quarantine['until']}"
     return known
 
 

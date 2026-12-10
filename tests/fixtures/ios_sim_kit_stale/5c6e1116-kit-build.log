@@ -1,0 +1,106 @@
+2026-11-29 21:39:37.123 xcodebuild[63207:19116144] [MT] IDERunDestination: Supported platforms for the buildables in the current scheme is empty.
+
+[debug]: Compiling plugin to executable at /w/.build/ios-sim-dd/dd-test/Build/Products/PluginExecutables/DeviceGlyphGeneratorPlugin
+[debug]: Using compiler /Applications/Xcode_27.2.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc
+[debug]: Plugin compilation output directory '/w/.build/ios-sim-dd/dd-test/Build/Products/PluginExecutables'
+[debug]: Computed hash of plugin compilation inputs: ff48222aee7fbdd008c85720190f4550b258fb35314f55fad8cbd0daff99f84b
+
+/w/Packages/Shared/CmuxDeviceHub/Plugins/DeviceGlyphGeneratorPlugin/Plugin.swift:6:36: warning: 'directory' is deprecated: renamed to 'directoryURL' [#DeprecatedDeclaration]
+ 4 | struct DeviceGlyphGeneratorPlugin: BuildToolPlugin {
+ 5 |     func createBuildCommands(context: PluginContext, target: Target) async throws -> [Command] {
+ 6 |         let root = context.package.directory
+   |                                    |- warning: 'directory' is deprecated: renamed to 'directoryURL' [#DeprecatedDeclaration]
+   |                                    `- note: use 'directoryURL' instead
+ 7 |         let repo = root.appending("../../../")
+ 8 |         let script = repo.appending("scripts/cmux-next/gen-device-glyph-swift.py")
+
+/w/Packages/Shared/CmuxDeviceHub/Plugins/DeviceGlyphGeneratorPlugin/Plugin.swift:7:25: warning: 'appending' is deprecated: Use `URL` type instead of `Path`. [#DeprecatedDeclaration]
+ 5 |     func createBuildCommands(context: PluginContext, target: Target) async throws -> [Command] {
+ 6 |         let root = context.package.directory
+ 7 |         let repo = root.appending("../../../")
+   |                         `- warning: 'appending' is deprecated: Use `URL` type instead of `Path`. [#DeprecatedDeclaration]
+ 8 |         let script = repo.appending("scripts/cmux-next/gen-device-glyph-swift.py")
+ 9 |         let input = repo.appending("webviews/src/ui/deviceGlyphKinds.json")
+
+/w/Packages/Shared/CmuxDeviceHub/Plugins/DeviceGlyphGeneratorPlugin/Plugin.swift:8:27: warning: 'appending' is deprecated: Use `URL` type instead of `Path`. [#DeprecatedDeclaration]
+ 6 |         let root = context.package.directory
+ 7 |         let repo = root.appending("../../../")
+ 8 |         let script = repo.appending("scripts/cmux-next/gen-device-glyph-swift.py")
+   |                           `- warning: 'appending' is deprecated: Use `URL` type instead of `Path`. [#DeprecatedDeclaration]
+ 9 |         let input = repo.appending("webviews/src/ui/deviceGlyphKinds.json")
+10 |         let output = context.pluginWorkDirectory.appending("DeviceGlyphKind.swift")
+
+/w/Packages/Shared/CmuxDeviceHub/Plugins/DeviceGlyphGeneratorPlugin/Plugin.swift:9:26: warning: 'appending' is deprecated: Use `URL` type instead of `Path`. [#DeprecatedDeclaration]
+ 7 |         let repo = root.appending("../../../")
+ 8 |         let script = repo.appending("scripts/cmux-next/gen-device-glyph-swift.py")
+ 9 |         let input = repo.appending("webviews/src/ui/deviceGlyphKinds.json")
+   |                          `- warning: 'appending' is deprecated: Use `URL` type instead of `Path`. [#DeprecatedDeclaration]
+10 |         let output = context.pluginWorkDirectory.appending("DeviceGlyphKind.swift")
+11 |         return [.buildCommand(
+
+/w/Packages/Shared/CmuxDeviceHub/Plugins/DeviceGlyphGeneratorPlugin/Plugin.swift:10:30: warning: 'pluginWorkDirectory' is deprecated: renamed to 'pluginWorkDirectoryURL' [#DeprecatedDeclaration]
+ 8 |         let script = repo.appending("scripts/cmux-next/gen-device-glyph-swift.py")
+ 9 |         let input = repo.appending("webviews/src/ui/deviceGlyphKinds.json")
+10 |         let output = context.pluginWorkDirectory.appending("DeviceGlyphKind.swift")
+   |                              |- warning: 'pluginWorkDirectory' is deprecated: renamed to 'pluginWorkDirectoryURL' [#DeprecatedDeclaration]
+   |                              `- note: use 'pluginWorkDirectoryURL' instead
+11 |         return [.buildCommand(
+12 |             displayName: "Generate device-kind glyph table",
+
+/w/Packages/Shared/CmuxDeviceHub/Plugins/DeviceGlyphGeneratorPlugin/Plugin.swift:10:50: warning: 'appending' is deprecated: Use `URL` type instead of `Path`. [#DeprecatedDeclaration]
+ 8 |         let script = repo.appending("scripts/cmux-next/gen-device-glyph-swift.py")
+ 9 |         let input = repo.appending("webviews/src/ui/deviceGlyphKinds.json")
+10 |         let output = context.pluginWorkDirectory.appending("DeviceGlyphKind.swift")
+   |                                                  `- warning: 'appending' is deprecated: Use `URL` type instead of `Path`. [#DeprecatedDeclaration]
+11 |         return [.buildCommand(
+12 |             displayName: "Generate device-kind glyph table",
+
+/w/Packages/Shared/CmuxDeviceHub/Plugins/DeviceGlyphGeneratorPlugin/Plugin.swift:11:18: warning: 'buildCommand(displayName:executable:arguments:environment:inputFiles:outputFiles:)' is deprecated: Use `URL` type instead of `Path`. [#DeprecatedDeclaration]
+ 9 |         let input = repo.appending("webviews/src/ui/deviceGlyphKinds.json")
+10 |         let output = context.pluginWorkDirectory.appending("DeviceGlyphKind.swift")
+11 |         return [.buildCommand(
+   |                  `- warning: 'buildCommand(displayName:executable:arguments:environment:inputFiles:outputFiles:)' is deprecated: Use `URL` type instead of `Path`. [#DeprecatedDeclaration]
+12 |             displayName: "Generate device-kind glyph table",
+13 |             executable: Path("/usr/bin/python3"),
+
+/w/Packages/Shared/CmuxDeviceHub/Plugins/DeviceGlyphGeneratorPlugin/Plugin.swift:13:25: warning: 'init(_:)' is deprecated: Use `URL` type instead of `Path`. [#DeprecatedDeclaration]
+11 |         return [.buildCommand(
+12 |             displayName: "Generate device-kind glyph table",
+13 |             executable: Path("/usr/bin/python3"),
+   |                         `- warning: 'init(_:)' is deprecated: Use `URL` type instead of `Path`. [#DeprecatedDeclaration]
+14 |             arguments: [script, input, output],
+15 |             inputFiles: [script, input],
+
+[#DeprecatedDeclaration]: <https://docs.swift.org/compiler/documentation/diagnostics/deprecated-declaration>
+error: the following command failed with exit code 1 but produced no further output
+SwiftCompile normal arm64 (in target 'CmuxMobileLinkFFI' from project 'CmuxMobileKit')
+<unknown>:0: error: file '/w/.build/ios-sim-dd/dd-test/Build/Products/Debug-iphonesimulator/CmuxMobileLinkFFIFFI.framework/Headers/CmuxMobileLinkFFIFFI.h' has been modified since the module file '/w/.build/ios-sim-dd/dd-test/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules/CmuxMobileLinkFFIFFI-3Z1CZKQUNUMJZKC0TC0B0KM22.pcm' was built
+<unknown>:0: note: size changed from expected 306641 to 307670
+<unknown>:0: note: precompiled file '/w/.build/ios-sim-dd/dd-test/Build/Intermediates.noindex/SwiftExplicitPrecompiledModules/CmuxMobileLinkFFIFFI-3Z1CZKQUNUMJZKC0TC0B0KM22.pcm' needs to be rebuilt
+<unknown>:0: note: earlier input file validation was disabled for this kind of precompiled file
+/w/cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift:29738:9: error: cannot find 'uniffi_cmux_mobile_link_ffi_checksum_func_harness_tuck' in scope
+29736 |         return InitializationResult.apiChecksumMismatch
+29737 |     }
+29738 |     if (uniffi_cmux_mobile_link_ffi_checksum_func_harness_tuck() != 50034) {
+      |         `- error: cannot find 'uniffi_cmux_mobile_link_ffi_checksum_func_harness_tuck' in scope
+29739 |         return InitializationResult.apiChecksumMismatch
+29740 |     }
+
+/w/cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift:29741:9: error: cannot find 'uniffi_cmux_mobile_link_ffi_checksum_func_tuck_harness' in scope
+29739 |         return InitializationResult.apiChecksumMismatch
+29740 |     }
+29741 |     if (uniffi_cmux_mobile_link_ffi_checksum_func_tuck_harness() != 65008) {
+      |         `- error: cannot find 'uniffi_cmux_mobile_link_ffi_checksum_func_tuck_harness' in scope
+29742 |         return InitializationResult.apiChecksumMismatch
+29743 |     }
+Failed frontend command:
+/Applications/Xcode_27.2.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift-frontend -frontend -emit-module -experimental-skip-non-inlinab ...
+note: Removed stale file '/w/.build/ios-sim-dd/dd-test/Build/Intermediates.noindex/CmuxMobileKit.build/Debug-iphonesimulator/CmuxMobileTerminal-t.build/Objects-normal/arm64/TerminalKeyboardHeight.o'
+
+note: Removed stale file '/w/.build/ios-sim-dd/dd-test/Build/Intermediates.noindex/CmuxMobileKit.build/Debug-iphonesimulator/CmuxMobileTerminal-t.build/Objects-normal/arm64/TerminalKeyboardHeight.stringsdata'
+
+note: Removed stale file '/w/.build/ios-sim-dd/dd-test/Build/Intermediates.noindex/CmuxMobileKit.build/Debug-iphonesimulator/CmuxMobileTerminal-t.build/Objects-normal/arm64/TerminalKeyboardHeight.swiftconstvalues'
+The following build commands failed:
+	SwiftCompile normal arm64 (in target 'CmuxMobileLinkFFI' from project 'CmuxMobileKit')
+(1 failure)
+** TEST BUILD FAILED **

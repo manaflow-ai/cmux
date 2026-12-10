@@ -17,6 +17,11 @@ final class SidebarRegionDrag {
     var removesOnDrop = false
     /// The app's release monitor while this drag is the region's (`followPointerEnd`).
     var pointerEnd: Any?
+    /// The trackpad tick each time the band's order under the card changes (`DragReorderHaptics`): the sections'
+    /// ids and item ids, so a tile, row or section moving one place is one tap; leaving the band for the list changes depth.
+    var haptics = DragReorderHaptics<[[String]]>(pattern: { previous, next in
+        previous.joined().count == next.joined().count ? .alignment : .levelChange
+    })
 
     init(subject: SidebarRegionDragSubject, lift: DragLiftView, grab: CGPoint, followsBothAxes: Bool, hidden: [NSView]) {
         self.subject = subject
@@ -67,7 +72,9 @@ extension SidebarRegionView {
 
     func beginDrag(_ subject: SidebarRegionDragSubject, at point: NSPoint) {
         guard reorder == nil, let content, let frame = frame(of: subject) else { return }
-        let card = snapshot(frame)
+        // The glass card is the only shape: the item under the pointer is pictured with no pointer fill.
+        let pressed = subject.itemID.flatMap { itemViews[$0] }
+        let card = pressed.map { item in item.atRest { snapshot(frame) } } ?? snapshot(frame)
         let hidden = views(of: subject)
         for view in hidden { view.alphaValue = 0 }
         let host = liftHost ?? self
@@ -76,6 +83,12 @@ extension SidebarRegionView {
         reorder = SidebarRegionDrag(subject: subject, lift: lift, grab: CGPoint(x: point.x - frame.minX, y: point.y - frame.minY),
                                     followsBothAxes: both, hidden: hidden)
         reorderSections = content.sections
+        if case .item = subject { reorder?.haptics.update(Self.hapticSlot(content.sections)) }
+    }
+
+    /// The order a region drag's tick reads: each section's id, then its item ids, in place.
+    static func hapticSlot(_ sections: [LayoutSection]?) -> [[String]]? {
+        sections.map { $0.map { [$0.id.rawValue] + $0.items.map(\.id.rawValue) } }
     }
 
     func updateDrag(to point: NSPoint) {
@@ -101,7 +114,11 @@ extension SidebarRegionView {
                     section.items.removeAll { $0.id == drag.subject.itemID }
                     return section
                 }
-                if reorderSections != without { reorderSections = without; relayout(animated: true) }
+                if reorderSections != without {
+                    reorderSections = without
+                    drag.haptics.update(Self.hapticSlot(without))
+                    relayout(animated: true)
+                }
                 return
             }
         }
@@ -111,6 +128,7 @@ extension SidebarRegionView {
         let probe = CGPoint(x: drag.followsBothAxes ? card.midX : point.x, y: card.midY)
         guard let moved = SidebarRegionReorder.move(drag.subject, at: probe, display: layoutResult, sections: sections) else { return }
         reorderSections = moved
+        if case .item = drag.subject { drag.haptics.update(Self.hapticSlot(moved)) }
         relayout(animated: true)
     }
 
@@ -172,14 +190,10 @@ extension SidebarRegionView {
         endDocPress()
     }
 
-    /// Whether `subject` may be dragged, from its item's data (`LayoutItem.isMovable(in:)`): Home and a pinned
-    /// workspace never are. A section is.
+    /// Whether `subject` may be dragged, from its item's data (`LayoutItem.isMovable`): Home never is. A section is.
     func isMovable(_ subject: SidebarRegionDragSubject) -> Bool {
         guard case let .item(id) = subject else { return true }
-        for section in content?.sections ?? [] {
-            if let item = section.items.first(where: { $0.id == id }) { return item.isMovable(in: section.id) }
-        }
-        return true
+        return content?.sections.lazy.flatMap(\.items).first { $0.id == id }?.isMovable ?? true
     }
 
     /// Whether one of the region's items holds a press whose release has not come.
@@ -226,8 +240,8 @@ extension SidebarRegionView {
 
     private func frame(of subject: SidebarRegionDragSubject) -> CGRect? {
         switch subject {
-        // Within the band: a row's frame runs past its edge by the row trim (`rowEdgeGap`), its pill does not.
-        case let .item(id): layoutResult.rows.first { SidebarRegionReorder.item(of: $0)?.0 == id }?.frame.clippedX(to: bounds)
+        // An item's card is its fill (`SidebarRegionRow.fillFrame`), as a workspace row's is; within the band's edges.
+        case let .item(id): layoutResult.rows.first { SidebarRegionReorder.item(of: $0)?.0 == id }?.fillFrame.clippedX(to: bounds)
         case let .section(id): SidebarRegionReorder.frame(of: id, in: layoutResult)?.clippedX(to: bounds)
         }
     }

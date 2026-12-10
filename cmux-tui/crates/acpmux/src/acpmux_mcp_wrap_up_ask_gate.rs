@@ -28,7 +28,7 @@ pub(crate) const SWITCH_ENV: &str = "ACPMUX_WRAP_UP_ASK_GATE";
 /// What the agent reads when its ask is refused.
 pub(crate) const REFUSAL: &str = "ask refused: decide it yourself, it is reversible. The person \
 is asked only what is irreversible, spends money, goes outward or needs their hands. Pick one, \
-put the reason in the recap, do it, and call wrap_up again without ask; if it really is one of \
+put the reason in your answer and do it; if it really is one of \
 those, say so in the ask (for example [irreversible], [money], [outward] or [physical]).";
 
 /// The settings-file switch (`cmux-next.json`): `true` turns the gate on where [`SWITCH_ENV`]

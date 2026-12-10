@@ -13,14 +13,19 @@ extension PageHostPool {
     }
 
     var shouldBuild: Bool {
-        isLikely && spare == nil && !building && target != nil && claimedHosts.count < policy.maximumHosts && canUseSpare
-            && !projectionIsOpen()
+        isLikely && spare == nil && ahead == nil && !building && target != nil && claimedHosts.count < policy.maximumHosts
+            && canUseSpare && !projectionIsOpen()
     }
 
+    /// A want (a claim that found no spare, ``noteLikely()``, a window to follow, the level back at normal): arms
+    /// the idle deadline when a spare may be made. Memory pressure is the app's events' to answer
+    /// (``MemoryPressureEvents/allowsWarming()``: under pressure it reads the level again, and a normal reading
+    /// ends every hold at once, this pool's through its subscription).
     func scheduleBuild() {
         guard canUseSpare else { return dropSpare() }
         guard shouldBuild else { return }
         watchMemoryPressure()
+        guard memoryPressure.allowsWarming() else { return }
         activityMark = activity()
         timer.schedule(after: policy.idleInput) { @MainActor [weak self] in
             self?.idleDeadline()
@@ -28,11 +33,17 @@ extension PageHostPool {
     }
 
     private func idleDeadline() {
-        guard shouldBuild else { return }
+        guard shouldBuild, memoryPressure.allowsWarming() else { return }
         guard !isTrackingMenu(), activity() == activityMark else {
             scheduleBuild()
             return
         }
+        startBuild()
+    }
+
+    /// Builds the spare from here on, in turns of its own: at this pool's rest, or at the rest of the page made
+    /// ahead of its open (``buildAhead()``).
+    func startBuild() {
         building = true
         Task { @MainActor [weak self] in await self?.build() }
     }
@@ -61,8 +72,9 @@ extension PageHostPool {
         let host = measure("pool.makeSpare.create") { PageWebView(recipe: recipe) }
         host.countsTouches = false
         await Self.nextTurn()
+        // A warning that came while the host was made: its drop found no spare yet, so this one is not parked.
         guard latestClaimOptions == buildOptions, isLikely, canUseSpare(for: buildOptions), spare == nil,
-              !projectionIsOpen(), let content = target?.contentView else {
+              !projectionIsOpen(), !memoryPressure.isPressured, let content = target?.contentView else {
             host.close()
             return
         }
@@ -104,10 +116,11 @@ extension PageHostPool {
         return value
     }
 
-    private func watchMemoryPressure() {
+    /// A warning or critical level drops the parked spare; the level back at normal asks for it again.
+    func watchMemoryPressure() {
         guard pressureObservation == nil else { return }
         pressureObservation = memoryPressure.observe { [weak self] level in
-            if level != .normal { self?.dropSpare() }
+            if level != .normal { self?.dropSpare() } else { self?.scheduleBuild() }
         }
     }
 }

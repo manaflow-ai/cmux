@@ -305,7 +305,7 @@ impl Mux {
         );
         let started = Instant::now();
         let captured = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.create_journal_checkpoint(CHECKPOINT_ORIGIN, &key)
+            self.create_journal_boundary(CHECKPOINT_ORIGIN, &key)
         }))
         .unwrap_or_else(|_| Err(anyhow::anyhow!("checkpoint capture panicked")));
         match captured {
@@ -364,7 +364,7 @@ impl Mux {
         let deadline = Instant::now() + SHUTDOWN_CAPTURE_BUDGET;
         loop {
             let captured = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                self.create_journal_checkpoint(SHUTDOWN_CHECKPOINT_ORIGIN, &key)
+                self.create_journal_boundary(SHUTDOWN_CHECKPOINT_ORIGIN, &key)
             }))
             .unwrap_or_else(|_| Err(anyhow::anyhow!("checkpoint capture panicked")));
             let error = match captured {

@@ -10,18 +10,16 @@ use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
 use super::catalog::{self, Catalog, Package, Sources};
 use super::egress::Fetcher;
 use super::grants::{Gestures, Grant};
-use super::host::HostProcess;
 use super::mirror::{self, Effect, Mirror, Op, Origin, Record, SetOp};
 use super::storage::Storage;
-use super::timer::{TimerId, Timers};
-use crate::backoff::Backoff;
+use super::timer::Timers;
 use crate::panic_free::RecoverPoison;
 use cmux_json::JsonSet as _;
 
@@ -98,6 +96,8 @@ pub trait OpRouter: Send + Sync {
     /// `{"live": bool}` for a stream with a push channel). Called once, on the
     /// first app subscription.
     fn start_events(&self, publish: StreamPublish);
+    /// An app subscribed to `terminal.input`: arm the person-typing signal (server/activity/input_signal.rs).
+    fn input_demand(&self, _publish: crate::server::activity::input_signal::Publish) {}
     /// For a stream fed by a push channel outside this machine (`github.changed`, the Cloud's
     /// webhooks): whether that channel is live now. A new subscriber hears `{"live": bool}` first,
     /// so a watch knows whether to keep its slow re-read. `None` for every other stream.
@@ -136,6 +136,20 @@ pub trait OpRouter: Send + Sync {
     fn setting_set(&self, key: &str, value: Value) -> Result<(), ApiError> {
         let _ = (key, value);
         Err(ApiError::new("apps.setting.unavailable", "no settings owner"))
+    }
+    /// Opens stream op `op` (`terminal.attach`) for `app` (`streams.rs`): Ok is the open's ABI ok
+    /// body (`{value}`), Err the ABI error body; items go to `sink` once it starts.
+    fn open_stream(
+        &self,
+        app: &str,
+        op: &str,
+        params: Value,
+        sink: super::streams::AppStreamSink,
+    ) -> Result<Value, Value> {
+        let _ = (app, params, sink);
+        Err(
+            json!({ "code": "operation.unsupported", "message": format!("{op} cannot stream here"), "retryable": false }),
+        )
     }
 }
 
@@ -207,40 +221,7 @@ pub(super) enum HostState {
     Waiting,
 }
 
-pub(super) struct Host {
-    pub generation: u64,
-    pub process: Option<Arc<HostProcess>>,
-    pub state: HostState,
-    pub grant: Grant,
-    pub subs: HashMap<u64, String>,
-    pub runs: HashMap<u64, Responder>,
-    /// The gesture token of each run that has one, revoked at its `done`.
-    pub run_gestures: HashMap<u64, String>,
-    /// Unsent runs for the replacement, separate from the outgoing process's responders.
-    pub queued_runs: Vec<super::runs::PendingRun>,
-    pub next_cb: u64,
-    pub idle: Option<TimerId>,
-    pub backoff: Backoff,
-    pub crashes: u32,
-    /// When the current process answered `ready`; a crash after a long
-    /// healthy run starts the backoff over.
-    pub ready_at: Option<Instant>,
-    /// App calls being worked on (at most the VM's 64; the supervisor checks
-    /// again because the VM is untrusted).
-    pub inflight: usize,
-    /// A local app's folder fingerprint when this process loaded it: a
-    /// mount without an error keeps those files as the last good version
-    /// (`rollback.rs`). `None` for other apps.
-    pub print: Option<u64>,
-    /// Kept up by the manifest's `activation` (`activation.rs`): stopped
-    /// when the app may no longer run in the background.
-    pub background: bool,
-    /// The last `state` the host sent (`cmux.state`), in memory only. A
-    /// restart of this record (a local reload, a grant change) hands it to
-    /// the next host's `init`; a crash drops it, and it goes with the record
-    /// when the app stops, is removed or idles out.
-    pub kept_state: Option<Value>,
-}
+pub(super) use super::hosts::Host;
 
 #[derive(Debug, Clone)]
 pub(super) struct LogLine {
@@ -339,6 +320,8 @@ pub(super) enum Out {
     Broadcast(Value),
     Respond(Responder, Result<Value, ApiError>),
     StartEvents,
+    /// An app subscribed to `terminal.input`: `Supervisor::arm_input_demand`, outside the lock.
+    InputDemand,
     /// Tell a new subscriber of a pushed stream whether its push channel is live
     /// (`OpRouter::stream_live`); the router is asked outside the lock.
     StreamLiveness {
@@ -939,6 +922,7 @@ impl Supervisor {
                         }
                     }));
                 }
+                Out::InputDemand => self.arm_input_demand(),
                 Out::StreamLiveness { key, sub, stream } => {
                     if let Some(live) = self.router.stream_live(&stream) {
                         self.send_liveness(&key, sub, &stream, live);

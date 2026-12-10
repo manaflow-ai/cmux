@@ -1,7 +1,7 @@
 public import CmuxNextDesignTokens
 
 /// How much of its color a group header's glass takes (`sidebar.groupGlass`). Leo 2026-11-05: "We can afford to put
-/// glass here, so why the f*** do we not have glass for this? ... still keeping the colors, it's just, like, but just
+/// glass here, so why do we not have glass for this? ... still keeping the colors, it's just, like, but just
 /// make it glassier", "Why is it just one solid opaque block? Why does it not have any sort of rim at all?" The glass
 /// itself is the shared `group` surface role (`SurfaceRole.group`: its veil over the sidebar's glass, `GlassRimView`'s
 /// rim, the opaque Reduce Transparency fallback); this choice sets only how strongly the group's color, raised in chroma

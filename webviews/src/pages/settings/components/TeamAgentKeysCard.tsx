@@ -13,27 +13,12 @@ import type { TeamAgentKeyRow, TeamAgentKeysState } from "../ops";
 
 export function TeamAgentKeysCard() {
   const keys = useSettingsSelector((state) => state.accounts?.agentKeys);
-  const store = useStore();
   // Signed out of cmux: hide Team agent keys (matching ActiveTeam and TeamsGroup).
   if (!keys || keys.signIn) return null;
   const hasAgents = keys.agents.length > 0;
   return (
     <section className="group" data-card="team-agent-keys" aria-busy={keys.busy}>
-      <div className="accounts-sec-head">
-        <h3 className="group-title">{keys.title}</h3>
-        {hasAgents && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="accounts-sec-action"
-            disabled={keys.busy}
-            onClick={() => void store.runAccounts({ action: "agentKeyRefresh" })}
-          >
-            {keys.refresh}
-          </Button>
-        )}
-      </div>
+      <h3 className="group-title">{keys.title}</h3>
       {hasAgents && keys.detail && <p className="accounts-sec-desc">{keys.detail}</p>}
       <div className="rows">
         {!hasAgents && (

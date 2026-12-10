@@ -17,7 +17,7 @@ name: cmux-next iOS gesture conflicts
 # with the log tail and `cmux-ci log JOB`), so no GitHub runner waits on the simulator queue. A failed gesture
 # cell is still red on the pull request that adds it, on that check. The waiting job held a gateway runner for
 # 112 min per run: 31 runs and 3,468 runner-min in 6 h to 11:34Z on 11-28 (~13.9k/day, the second job in NOW's
-# ci_minutes), nearly all of it the runner waiting for a simulator. Same cut as cmux-next-ios-try-ahead.yml
+# ci_minutes), nearly all of it the runner waiting for a simulator. Same cut as the since-removed cmux-next-ios-try-ahead.yml
 # (#63497), nightly-pr-build.yml and cmux-next-split-table.yml. Leo, 2026-11-27: "de facto, im asking for 99%
 # fewer minutes of ci time, period." CI_IOS_GESTURES_DETACH=0 or a client and controller without --detach wait
 # here as before; a dispatch on a branch name resolves to its commit first (the check needs a commit SHA) and
@@ -74,7 +74,7 @@ jobs:
     # ci_minutes). full-ci on a pull request still runs it at that head. CI_IOS_GESTURES_PER_PR=1 brings back the
     # run at ready-to-land (and, with CI_HEAVY_AT_LAND=0, at every push).
     if: >-
-      ${{ github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != '' && (github.event_name != 'pull_request'
+      ${{ github.event_name != 'pull_request' && github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != '' && (github.event_name != 'pull_request'
       || (github.event.pull_request.draft != true && github.event.pull_request.head.repo.full_name == github.repository))
       && (github.event_name != 'pull_request' || (github.event.action == 'labeled' && (github.event.label.name == 'full-ci' || (github.event.label.name == 'ready-to-land' && vars.CI_IOS_GESTURES_PER_PR == '1'))) || ((vars.CI_HEAVY_AT_LAND || '1') == '0' && vars.CI_IOS_GESTURES_PER_PR == '1' && github.event.action != 'labeled'))
       && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}

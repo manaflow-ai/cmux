@@ -178,11 +178,13 @@ page's view in a page sync (`CEFLayerHosting.pageViewResized`, from `CEFHostView
 Animation fence for that turn (`CEFResizeFence`: one `-[CAContext createFencePort]` per window per turn). The fork sends
 a send right of it to the page's GPU process, which sets it on the commit of the page's first frame at the new size
 (Chromium's surface synchronization, with the render server as the display compositor that waits). The render server
-then shows the pane's commit and the page's frame together. The main thread never waits: the app drops its own right
-when every page's `done` came, or at its own deadline (the GPU's deadline, one refresh of the fastest display and at
-least 8 ms, plus one refresh). A page that misses the GPU's deadline shows its last frame for that step, as before, and
-the window's commit is late by at most that deadline. `CMUX_CEF_RESIZE_FENCE=0` keeps it off and
-`CMUX_CEF_RESIZE_FENCE_MS` sets the GPU's deadline, for A/B runs on one engine; `debug.cef` `tracker` counts `fences`,
+then shows the pane's commit and the page's frame together. The app drops its own right when every page's `done` came,
+or at its own deadline (the GPU's deadline, one refresh of the fastest display and at least 8 ms, plus one refresh). A
+page that misses the GPU's deadline shows its last frame for that step, as before, and the window's commit is late by
+at most that deadline. Since 2026-11-28 it is off by default and `CMUX_CEF_RESIZE_FENCE=1` turns it on, a measured arm:
+the next step's drawing waits on the main thread for the held commit (`CABackingStoreSynchronize`), so a stalled page
+held every step of a drag for the whole deadline, against the user's rule that no resize waits for anything
+(`ResizeNeverWaitsTests`). `CMUX_CEF_RESIZE_FENCE_MS` sets the GPU's deadline; `debug.cef` `tracker` counts `fences`,
 `fence_joined`, `fence_presented`, `fence_missed` and `fences_expired`. Below fork version 34 nothing changes. Before/after
 numbers: hq#11877 and the cmux PR that wired it.
 

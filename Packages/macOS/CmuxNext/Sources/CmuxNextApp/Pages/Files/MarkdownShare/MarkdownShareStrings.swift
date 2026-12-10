@@ -1,7 +1,6 @@
-import CmuxNextFiles
 import Foundation
 
-/// The Markdown omnibar's Share menu and repo chip strings (table `FilePages`).
+/// The Markdown omnibar's Share menu strings (table `FilePages`).
 nonisolated enum MarkdownShareStrings {
     static var copyPath: String {
         String(localized: "markdownShare.copyPath", defaultValue: "Copy Path", table: "FilePages", bundle: .module.inAppLanguage)
@@ -34,21 +33,5 @@ nonisolated enum MarkdownShareStrings {
 
     static var liveShareLater: String {
         String(localized: "markdownShare.liveShareLater", defaultValue: "Live Share with Presence (Coming Later)", table: "FilePages", bundle: .module.inAppLanguage)
-    }
-
-    /// The repo chip's help for a file in `state`.
-    static func state(_ state: MarkdownGitLocation.State) -> String {
-        switch state {
-        case .pushed:
-            String(localized: "markdownShare.state.pushed", defaultValue: "Pushed: GitHub shows this version.", table: "FilePages", bundle: .module.inAppLanguage)
-        case .unpushed:
-            String(localized: "markdownShare.state.unpushed", defaultValue: "Committed, not pushed.", table: "FilePages", bundle: .module.inAppLanguage)
-        case .modified:
-            String(localized: "markdownShare.state.modified", defaultValue: "Uncommitted changes.", table: "FilePages", bundle: .module.inAppLanguage)
-        case .untracked:
-            String(localized: "markdownShare.state.untracked", defaultValue: "Not tracked by git.", table: "FilePages", bundle: .module.inAppLanguage)
-        case .ignored:
-            String(localized: "markdownShare.state.ignored", defaultValue: "Ignored by git.", table: "FilePages", bundle: .module.inAppLanguage)
-        }
     }
 }

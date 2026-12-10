@@ -249,7 +249,12 @@ class SwiftPackagesLinuxExecutionTests(unittest.TestCase):
         plan, mac = jobs["fallback-plan"], jobs["mac-fallback"]
         self.assertEqual(plan["needs"], JOB)
         self.assertIn("needs.fallback-plan.outputs.needed == '1'", mac["if"])
-        self.assertIn("macos_15", mac["runs-on"])
+        # #70818 (linux-pickers-gone): our runs wait on cmux-linux and hand each row to the build fleet as a Mac
+        # step; no repository variable moves the job back to a Mac runner.
+        self.assertTrue(mac["runs-on"].rstrip().endswith("|| 'cmux-linux' }}"), mac["runs-on"])
+        # #78319: no overflow switch either; the job's work is the tailnet-only controller, which an overflow VM
+        # cannot reach (run 48241880444).
+        self.assertNotIn("CI_OVERFLOW_LINUX", mac["runs-on"])
         handoff = next(s for s in jobs[JOB]["steps"] if s.get("id") == "handoff")
         self.assertIn("env.MAC_FALLBACK == '1'", handoff["if"])
         self.assertIn("::warning title=linux-fallback::", handoff["run"])

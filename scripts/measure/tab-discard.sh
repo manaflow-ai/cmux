@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Fleet entry for the hidden tab discard bench (process-sharing row 4): builds a tagged cmux-next app at this
 # checkout, then runs scripts/cmux-next/bench_tab_discard.py at 1, 10 and 20 hidden Chromium tabs plus an audio, a
-# form and a pinned tab, under the default `browser.hibernation` (unset) and forced critical memory pressure:
+# form and a pinned tab, under forced critical memory pressure, with `browser.hibernation` unset (the default, which
+# discards nothing on its own) or, with --expect-discard, opted in (`moderate`):
 # renderer processes and footprint per hidden tab before and after, idle wakeups, which tabs were discarded, and
 # the time a discarded tab takes to come back at its URL when shown.
 # Runs alone on the worker because it launches an app:

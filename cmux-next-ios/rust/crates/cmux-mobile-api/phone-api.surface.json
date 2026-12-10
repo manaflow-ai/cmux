@@ -6033,6 +6033,10 @@
         "ty": "uint64",
         "required": true
       },
+      "/transaction": {
+        "ty": "string",
+        "nullable": true
+      },
       "/workspace": {
         "ty": "uint64",
         "required": true
@@ -24463,12 +24467,6 @@
       }
     },
     "request:link/tabs": {
-      "/*untyped*": {
-        "ty": "json",
-        "nullable": true
-      }
-    },
-    "request:link/try-pr": {
       "/*untyped*": {
         "ty": "json",
         "nullable": true

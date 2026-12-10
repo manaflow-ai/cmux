@@ -8,7 +8,7 @@ import CmuxNextNotifications
 /// stays above Chromium page windows and moves with the window). It takes
 /// key status for the keyboard while the app is active and closes when it
 /// loses it, like the old app's popover.
-final class NotificationsPanel: ActiveAppKeyPanel {
+final class NotificationsPanel: ActiveAppKeyPanel, FullScreenFollowingChild {
     var onKey: ((NSEvent) -> Bool)?
     var onResignKey: (() -> Void)?
 
@@ -58,7 +58,7 @@ final class NotificationsPanelView: NSView {
 
     private let background = NSView()
     /// The glass under the content; the panel's clear window is all it covers.
-    private let glass = Glass.makeOverlayPanel(cornerRadius: Metrics.panelCornerRadius, interactive: false, tone: .neutralGlass(.transient))
+    private let glass = Glass.makeOverlayPanel(cornerRadius: Metrics.buttonContainer(padding: Metrics.panelInset).outerRadius, interactive: false, tone: .neutralGlass(.transient))
     private let body = NSView()
     private let markAllRead = NSButton()
     private let clearAll = NSButton()
@@ -192,7 +192,7 @@ final class NotificationsPanelView: NSView {
 
     private func applyColors() {
         performWithTheme {
-            glass.cornerRadius = Metrics.panelCornerRadius
+            glass.cornerRadius = Metrics.buttonContainer(padding: Metrics.panelInset).outerRadius
             for (label, tone) in tinted { label.textColor = tone.color }
             emptyIcon.contentTintColor = Palette.textSecondary
             for button in [markAllRead, clearAll] { button.contentTintColor = Palette.textSecondary }

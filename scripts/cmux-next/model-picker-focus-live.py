@@ -103,7 +103,9 @@ def focus():
 for state_dir in (os.path.expanduser(f"~/Library/Application Support/cmux-next/tags/{TAG}"),
                   os.path.expanduser(f"~/Library/Application Support/cmux/tags/{TAG}")):
     if os.path.isdir(state_dir) and not os.path.islink(state_dir):
-        os.rename(state_dir, state_dir + ".old-" + str(int(time.time())))
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cmux-next"))  # noqa: E402
+        import aside_state  # noqa: E402
+        aside_state.move_aside(state_dir)  # keeps the newest 2 `.old-*` copies
 if os.path.exists(SOCKET):
     os.unlink(SOCKET)
 os.makedirs(HOME_ACP, exist_ok=True)

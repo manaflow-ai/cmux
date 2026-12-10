@@ -59,10 +59,10 @@ common=(--class exclusive --measurement --label measure --script "$script" --ref
 # "still queued"). A paused Mac frees up when its runner job ends; a reservation does not, so only pauses queue.
 for mac in "$host_mac" "$viewer_mac"; do
   table=$(cmux-ci workers --name "$mac" --table 2>&1); rc=$?
-  line=$(awk -v m="$mac" '$1 == m' <<<"$table" | head -1)
+  line=$(awk -v m="$mac" '$1 == m' < <(printf '%s\n' "$table") | head -1)
   why=""
   # A slow controller is not a missing Mac: say so, so the caller retries instead of picking another Mac.
-  (( rc == 0 )) || { echo "launch: could not read the worker list for $mac (cmux-ci workers exit $rc): $(tail -1 <<<"$table"); retry, raise CMUX_CI_READ_TIMEOUT, or pass --queue-anyway" >&2; exit 7; }
+  (( rc == 0 )) || { echo "launch: could not read the worker list for $mac (cmux-ci workers exit $rc): $(tail -1 < <(printf '%s\n' "$table")); retry, raise CMUX_CI_READ_TIMEOUT, or pass --queue-anyway" >&2; exit 7; }
   # The reservation is read from the worker JSON: the --table form prints no RESERVED line on every route (a lane VM's
   # cmux-ci printed none for cmux17 while its lease held it), so a grep of the table passed a reserved Mac.
   # A worker's reservation outlives its lease by a heartbeat or more: a lease released and re-granted to you still
@@ -96,7 +96,7 @@ elif held:
   [[ -n "$queue_anyway" ]] && continue
   [[ -n "$line" ]] || why="not in the worker list"
   [[ -z "$why" && "$line" != *" state=online "* && ! ( -n "$own" && "$line" == *" state=reserved "* ) ]] && why="offline (${line%%  healthy=*})"
-  [[ -z "$why" && "$line" != *" paused=- "* ]] && why="claims paused: $(grep -oE 'paused=[^ ]+' <<<"$line")"
+  [[ -z "$why" && "$line" != *" paused=- "* ]] && why="claims paused: $(grep -oE 'paused=[^ ]+' < <(printf '%s\n' "$line"))"
   [[ -z "$why" ]] || { echo "launch: $mac is $why; pick another Mac or pass --queue-anyway" >&2; exit 6; }
 done
 

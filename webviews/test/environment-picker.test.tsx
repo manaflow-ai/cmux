@@ -262,6 +262,14 @@ test("a peer's transport reads the same from the relayed reply and the daemon's 
   expect(peerKindsFromStatus(relayedStatus)).toEqual(kinds);
   expect(peerKindsFromStatus(status)).toEqual(kinds);
   expect(peerKindsFromStatus({ peers: [{ name: "bare" }] })).toEqual({ bare: "cloud" });
+  expect(
+    peerKindsFromStatus({
+      peers: [
+        { name: "macbook-pro-189", where: "device", via: "hub", connected: true },
+        { name: "cloud-chats-11", where: "cloud", via: "hub", connected: true },
+      ],
+    }),
+  ).toEqual({ "macbook-pro-189": "ssh", "cloud-chats-11": "cloud" });
 });
 
 test("a peer's connected flag reads the same from the relayed reply and the daemon's own", async () => {
@@ -437,7 +445,7 @@ test("Machines…: every machine, This Mac first, numbered ⌥⌘1–9, defaulti
   ]);
 });
 
-// Leo, 2026-10-30, on a chat seeded onto a Cloud machine: "the ui is so ass in general for this tho".
+// Leo, 2026-10-30, on a chat seeded onto a Cloud machine: "the ui is so bad in general for this tho".
 // The host's `machineName` named the Cloud machine (`kind-aqua-sandpiper`), the page titled This Mac
 // with it, and this Mac (cosmic-gray) was listed nowhere. This Mac is always this Mac's own name.
 test("a Cloud machine is never This Mac's row, and This Mac keeps this Mac's name", async () => {
@@ -822,7 +830,7 @@ test("⌥⌘1 on the environment already chosen stays the app's", async () => {
 });
 
 // A new chat makes a worktree from its folder menu. The bar above the composer holds the folder and
-// the machine only (Leo 2026-10-31, on a New Worktree control there: "who the f*** put worktree on there").
+// the machine only (Leo 2026-10-31, on a New Worktree control there: "who put worktree on there").
 const inFolder = {
   summary: {
     sessionId: "",
@@ -1439,11 +1447,11 @@ test("Labs: with Sandboxed picked the control names it, no machine is checked, a
 
 // Leo, 2026-10-31, on the picker's menu (Search environments, an Auto row, This Mac, Cloud and VMs
 // and New environment headers, Cloud's long second line, New Cloud Machine…, Open Cloud…, Create
-// environment): "bro this text is so fucking stupid why the fuck IS THERE SO MUCH BULLSHIT JUST A
-// LITTLE CLOUD ICON OR FUCKING THE SELECTION YOU KNOW WHATEVER WORKS JUST NOT THE FUCKING EXISTING
+// environment): "bro this text is so stupid why is there so much nonsense just a
+// little cloud icon or the selection you know whatever works just not the existing
 // GAHHH". Then: "we ideally also can just hide the machines too and it's just a cloud button without
 // as much of the whole subttitling on whatever... it's just a cloud button". Then, 2026-11-03, on
-// Codex desktop's strip: "imo claude has kinda shit ass ways to deal with remote stuff. chatgpt's is
+// Codex desktop's strip: "imo claude has kinda bad ways to deal with remote stuff. chatgpt's is
 // better." / "yeah chatgpt codex has nicer ways to deal with stuff" / "and you can also just start
 // with nothing". A new chat's strip is three single-purpose chips: Project | Where (This Mac, Cloud,
 // Other devices; one line each, no headers) | Machine, only while the pick is another machine. The
@@ -1531,9 +1539,9 @@ test("three pickers: Other devices counts and opens the person's machines and Cl
   expect(machineButton()).toBeUndefined();
   await openPicker();
   const devices = popoverRows("where").find((row) => row.querySelector('[data-action="otherDevices"]'))!;
-  // gpu-box and the ready Cloud machine can take a chat: the machine list lives in Where (the user,
-  // 2026-11-24: "folder, (local, cloud or autocloud or machine), environment").
-  expect(devices.querySelector(".acpmux-env-count")?.textContent).toBe("2");
+  // gpu-box is the person's one ready device: Cloud machines are counted only when there are none of those
+  // (Austin, 2026-12-07: "these are not my other devices these are all the cloud machines").
+  expect(devices.querySelector(".acpmux-env-count")?.textContent).toBe("1");
   expect(devices.querySelector(".acpmux-env-more-chevron")).not.toBeNull();
   await act(async () => devices.click());
   // Opening picks nothing: the list is the person's own machines, Cloud ones included, ready first,
@@ -1543,9 +1551,19 @@ test("three pickers: Other devices counts and opens the person's machines and Cl
   expect(doc().querySelector(".acpmux-env-popover.acpmux-env-devices .acpmux-env-heading")?.textContent).toBe(
     t("composer.otherDevices"),
   );
-  // Own machines inline; Cloud machines (build-cloud) sit behind the one Agent machines row that opens to the side (#56975).
-  expect(popoverLabels("where")).toEqual(["gpu-box", t("composer.agentMachines"), t("composer.addMachine")]);
-  expect(doc().querySelectorAll(".acpmux-env-popover.acpmux-env-devices [data-section]")).toHaveLength(0);
+  // The person's own machines first, then Cloud machines (build-cloud) under their own heading; the long-down one
+  // under Unavailable (Austin, 2026-12-07: "potentially we want another category for this").
+  expect(popoverLabels("where")).toEqual([
+    "gpu-box",
+    "build-cloud",
+    t("composer.envUnavailableGroup", { n: 1 }),
+    t("composer.addMachine"),
+  ]);
+  expect(
+    [...doc().querySelectorAll(".acpmux-env-popover.acpmux-env-devices [data-section]")].map((row) =>
+      row.getAttribute("data-section"),
+    ),
+  ).toEqual([t("composer.yourDevices"), t("composer.cloudMachines")]);
   await act(async () =>
     popoverRows("where")
       .find((row) => row.textContent?.startsWith("gpu-box"))!
@@ -1618,7 +1636,8 @@ test("Leo's menu: the Where list never searches; Machines… searches only from 
   await press(popover().querySelector("input")!, { key: "Escape" });
   await openMachines();
   expect(popover().classList.contains("acpmux-env-searchless")).toBe(false);
-  expect(popover().querySelector("input")!.getAttribute("placeholder")).toBe(t("composer.environmentSearch"));
+  // Machines, not environments (Austin, 2026-12-07); a list holding saved environments still says environments.
+  expect(popover().querySelector("input")!.getAttribute("placeholder")).toBe(t("composer.machineSearch"));
   await type("box-3");
   expect(labels()).toEqual(["box-3"]);
 });

@@ -3,13 +3,14 @@
 // thing be jumped already to the proper place?"). jsdom lays nothing out, so the list gets a small
 // fixed viewport and rows of a fixed height here. The scroller is the list, or the ScrollArea viewport
 // inside it when the list is windowed (#46242: the theme list scrolls through the virtualizer).
+import { act } from "react";
 import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { installDom } from "./testDom";
 import type { Rendered } from "./testing";
 
 const restore = installDom();
 afterAll(() => restore());
-const { changeValue, click, renderCard, renderPage, rowElement } = await import("./testing");
+const { changeValue, click, renderCard, renderPage, rowElement, settle } = await import("./testing");
 const { ThemeStudio } = await import("./components/ThemeStudio");
 
 const ROW = 20;
@@ -127,4 +128,26 @@ test("the font picker opens on the font in use", async () => {
   expect(current.querySelector("[data-font-option]")?.getAttribute("data-font-option")).toBe("SF Mono");
   expect(scrollerOf(list).scrollTop).toBeGreaterThan(0);
   expect(inView(list, current)).toBe(true);
+});
+
+test("theme and font combobox triggers open immediately on mouse pointerdown", async () => {
+  page = await renderCard(<ThemeStudio />);
+  const themeTrigger = page.container.querySelector<HTMLElement>('[data-theme-row="single"] [data-theme-picker]')!;
+  const Pointer = window.PointerEvent ?? window.MouseEvent;
+  await act(async () => {
+    themeTrigger.dispatchEvent(new Pointer("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }));
+  });
+  await settle();
+  expect(document.querySelector(".theme-popover .ui-combobox-list")).not.toBeNull();
+  page.unmount();
+
+  page = await renderPage({ path: "/settings/terminal" });
+  const fontTrigger = rowElement(page.container, "terminal.fontFamily").querySelector<HTMLElement>(
+    "[data-font-picker]",
+  )!;
+  await act(async () => {
+    fontTrigger.dispatchEvent(new Pointer("pointerdown", { bubbles: true, button: 0, pointerType: "mouse" }));
+  });
+  await settle();
+  expect(document.querySelector(".font-picker-panel .ui-combobox-list")).not.toBeNull();
 });

@@ -198,22 +198,78 @@ struct TerminalComputerUsePreviewTests {
         #expect(card.isHidden, "no chip")
     }
 
-    @Test func cursorUsesKiteGradientGlidesAndRipplesOnClick() {
+    /// Parity with the agent chat's card (2026-12-03): a done card in a terminal stayed on screen for
+    /// good. Now it stays its linger, goes by itself, stays gone for more done lines and comes back
+    /// when the session runs again.
+    @Test func aDoneCardGoesByItselfAfterItsLingerAndComesBackWhenItRunsAgain() async throws {
+        #expect(TerminalComputerUsePreview.doneLinger == .seconds(3), "the agent chat's COMPUTER_USE_PREVIEW_DONE_LINGER_MS")
+        let card = TerminalComputerUsePreview()
+        card.lingerDuration = .milliseconds(20)
+        card.show(Self.card())
+        for _ in 0..<200 where card.isHidden { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!card.isHidden)
+        card.show(Self.card(done: true))
+        #expect(!card.isHidden, "the done card stays for its linger")
+        for _ in 0..<200 where !card.isHidden { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(card.isHidden, "gone by itself")
+        card.show(Self.card(done: true))
+        #expect(card.isHidden, "another done line keeps it gone")
+        card.show(Self.card())
+        #expect(!card.isHidden && card.alphaValue == 1, "the session runs again: back")
+        // Running again before the linger ends keeps it shown.
+        card.lingerDuration = .seconds(60)
+        card.show(Self.card(done: true))
+        card.show(Self.card())
+        #expect(!card.isHidden)
+    }
+
+    /// A drag no longer jumps about: each new frame lays the pane out, and the layout put the card
+    /// back where the drag started until the release. The card's place follows the pointer during
+    /// the drag, a frame with the daemon's old place keeps it, and the App hears the move once.
+    @Test func aFrameDuringADragKeepsTheCardUnderThePointer() async throws {
+        let host = TerminalHostView()
+        host.frame = CGRect(x: 0, y: 0, width: 1000, height: 700)
+        let card = TerminalComputerUsePreview()
+        host.computerUsePreview = card
+        var moves: [TerminalComputerUsePreview.Move] = []
+        card.onMove = { _, move in moves.append(move) }
+        var shown = Self.card()
+        shown.place = .init()
+        card.show(shown)
+        for _ in 0..<200 where card.isHidden { try await Task.sleep(for: .milliseconds(10)) }
+        host.layoutSubtreeIfNeeded()
+        card.move(.init(x: 0.25, y: 0.5), send: false)
+        let dragged = card.origin(for: card.frame.size)
+        // A new frame (the daemon has not heard of the move yet) and the layout it asks for.
+        card.show(shown)
+        host.needsLayout = true
+        host.layoutSubtreeIfNeeded()
+        #expect(card.frame.origin == dragged, "the card stays under the pointer")
+        #expect(moves.isEmpty, "the App hears the move on release, not on every drag event")
+    }
+
+    /// The tip is drawn in the scaled cursor's points, so it comes back within rounding.
+    static func near(_ point: CGPoint?, _ expected: CGPoint) -> Bool {
+        guard let point else { return false }
+        return abs(point.x - expected.x) < 0.001 && abs(point.y - expected.y) < 0.001
+    }
+
+    @Test func cursorIsTheSharedAgentCursorAndGlidesAndRipplesOnClick() {
         let card = TerminalComputerUsePreview()
         #expect(card.movable, "dragging and controls are on by default")
         card.frame = CGRect(x: 0, y: 0, width: 200, height: 100)
         card.show(Self.card())
-        #expect(!card.cursor.isHidden)
-        #expect(card.cursor.colors?.count == 3, "three-stop cmux NEXT Computer Use kite gradient")
-        #expect(card.cursor.position == CGPoint(x: 100, y: 75))
+        #expect(!card.agentCursor.root.isHidden)
+        #expect(card.agentCursor.root.superlayer != nil, "the shared agent cursor draws in the card")
+        #expect(Self.near(card.cursorTip, CGPoint(x: 100, y: 75)))
         var moved = Self.card()
         moved.pointer = CGPoint(x: 0.75, y: 0.5)
         moved.clicks = 3
         card.show(moved)
-        #expect(card.cursor.position == CGPoint(x: 150, y: 50))
+        #expect(Self.near(card.cursorTip, CGPoint(x: 150, y: 50)))
         if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            #expect(card.cursor.animation(forKey: "glide") != nil)
-            #expect(card.ripple.animation(forKey: "click") != nil)
+            #expect(card.agentCursor.body.animation(forKey: "glide") != nil)
+            #expect(card.agentCursor.root.sublayers?.contains { $0.animation(forKey: "ripple") != nil } == true)
         }
     }
 }

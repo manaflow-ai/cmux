@@ -1,20 +1,20 @@
 // The live preview card of computer use (B6, as the Codex app draws it): at the chat's top right, the
 // app the agent drives as its own window and nothing around it (the frame's rounded corners are
 // its own, with a soft shadow that follows them). The app's name is for screen readers only (the
-// card's label). The column keeps the card's room, so it covers no message (computerUsePreview.ts).
+// card's label). It floats over the chat and never moves or narrows it (computerUsePreview.ts).
 // When the session ends, the window dims under the app's icon with a green check on the icon's
-// corner; the host hides a done card by itself after a while (ComputerUseLivePreview.autoHideDelay).
+// corner; the page hides a done card by itself after a moment (computerUsePreview.ts
+// COMPUTER_USE_PREVIEW_DONE_LINGER_MS), with the card's exit.
 // A click enlarges the card over the chat's top right (as the Codex app enlarges its preview) and a
 // second click shrinks it back; the close button (always shown, on the window's top left corner)
-// hides the card for that session. A new session's card starts small. The host owns the card; a close hides it here at
+// hides the card for that run (the session's next run shows it again). A new session's card starts small. The host owns the card; a close hides it here at
 // once, before the host's next push. It eases in, and when it goes it plays a short exit first
 // (cardMotion.ts); a new frame shows once it has decoded, so the stream never blanks.
 // The person drags it anywhere inside the pane (a press that moves less than
 // COMPUTER_USE_PREVIEW_DRAG_SLOP is still the click that enlarges it); it stays inside the pane at any
 // size, and the daemon remembers where it was for the session (computerUsePreview.ts). The button on the
 // window's top right corner makes it fill the pane and back (Leo, 2026-10-29: "And why can't I full
-// screen this picture?"). Closed, it is dismissed for the session with nothing left in its place. Moved
-// or larger, the column takes back the room it kept for the card. Small, its width is a share of the
+// screen this picture?"). Closed, it is dismissed for that run (the next run shows it) with nothing left in its place. Small, its width is a share of the
 // pane's (computerUsePreview.ts computerUsePreviewWidth); enlarged, a larger share of the pane. Moving and
 // full size are behind `useComputerUsePreviewControls`: off, the card is the top right card a click
 // enlarges and the close button hides.

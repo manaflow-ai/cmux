@@ -3,6 +3,7 @@
 import datetime as dt
 from pathlib import Path
 import sys
+from threading import Barrier
 import unittest
 
 import yaml
@@ -116,6 +117,28 @@ class Prune(unittest.TestCase):
         bucket = FakeBucket([archive("spm-old", 400)], {f"{NS}/latest/spm-": "../../etc"})
         with self.assertRaises(RuntimeError):
             prune.prune(bucket, NOW, delete=True)
+        self.assertEqual(bucket.deleted, [])
+
+    def test_pointer_reads_overlap_and_a_failed_recheck_stops_deletes(self):
+        bucket = FakeBucket(
+            [archive("spm-orphan", 40)],
+            {f"{NS}/latest/spm-": "spm-new", f"{NS}/latest/zig-": "zig-new"},
+        )
+        both_reading = Barrier(2, timeout=3)
+        original = bucket.read
+        counts = {key: 0 for key in bucket.pointers}
+
+        def read(key):
+            counts[key] += 1
+            both_reading.wait()
+            if key.endswith("zig-") and counts[key] == 2:
+                raise OSError("pointer read failed")
+            return original(key)
+
+        bucket.read = read
+        with self.assertRaisesRegex(OSError, "pointer read failed"):
+            prune.prune(bucket, NOW, delete=True)
+        self.assertEqual(list(counts.values()), [2, 2])
         self.assertEqual(bucket.deleted, [])
 
     def test_one_run_is_bounded(self):

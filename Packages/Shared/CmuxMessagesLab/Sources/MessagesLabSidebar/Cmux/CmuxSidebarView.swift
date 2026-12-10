@@ -424,17 +424,26 @@ private final class SidebarLink: @preconcurrency SidebarDataSource, @preconcurre
 /// A context-menu item that runs a closure (the host's `menuItems`; MessagesLab's
 /// `SidebarMenuItem` is not public).
 public final class CmuxSidebarMenuItem: NSMenuItem {
-    private let handler: () -> Void
+    private var handler: (() -> Void)?
 
-    public init(title: String, image: NSImage? = nil, handler: @escaping () -> Void) {
+    /// Convenience, so the item keeps NSMenuItem's designated initializers: AppKit's copy of the item (or of its
+    /// menu) sends -init to this class, and with an own designated init that traps (manaflow-ai/cmux#72444).
+    public convenience init(title: String, image: NSImage? = nil, handler: @escaping () -> Void) {
+        self.init(title: title, action: #selector(CmuxSidebarMenuItem.run), keyEquivalent: "")
         self.handler = handler
-        super.init(title: title, action: #selector(run), keyEquivalent: "")
         target = self
         self.image = image
     }
 
-    @available(*, unavailable)
-    required init(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    /// A copy runs the same handler, targeting itself.
+    public override func copy(with zone: NSZone? = nil) -> Any {
+        let copy = super.copy(with: zone)
+        if let item = copy as? CmuxSidebarMenuItem {
+            item.handler = handler
+            if target === self { item.target = item }
+        }
+        return copy
+    }
 
-    @objc private func run() { handler() }
+    @objc private func run() { handler?() }
 }

@@ -111,7 +111,7 @@ fn a_js_server_runs_under_the_app_host_budget() {
     let server = json!({ "kind": "js", "instances": "user", "hosts": ["local"] });
     write_server_app_3p(&root.0, "jsrv", server, true);
     let f = fixture_with(&[], Duration::from_secs(60), root);
-    f.install("acme/jsrv");
+    f.install_from_card("acme/jsrv");
     f.supervisor.logs(CLIENT, "acme/jsrv", true);
     // Approved at install: an op runs as its export in the app host.
     assert_eq!(

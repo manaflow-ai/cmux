@@ -129,6 +129,42 @@ pub(crate) async fn hold_for_calm(
     }
 }
 
+/// End `hold` (a wait the watch started on its own) once the owner app is gone (`gone` turns or
+/// is true), as if it ended calm. With the app gone no pane holds a connection, so the swap cuts
+/// nothing a person sees; held on, it lands once the relaunched app's panes have connected again.
+/// Leo's NIGHTLY, 2026-12-08 19Z-21Z: each nightly update quit the app, the new bundle replaced
+/// this daemon, the watch held the swap for load, the app came back 2.5 s later and its version
+/// handoff restarted the daemon under its fresh panes: one drop per update, 4 in 3 h. A daemon no
+/// app owns never sees `gone` turn true, so nothing changes for it.
+pub(crate) async fn until_owner_gone(
+    mut gone: tokio::sync::watch::Receiver<bool>,
+    hold: impl std::future::Future<Output = bool>,
+) -> bool {
+    let left = async move { gone.wait_for(|gone| *gone).await.is_ok() };
+    tokio::select! {
+        biased;
+        true = left => true,
+        held = hold => held,
+    }
+}
+
+/// Run `hold`, a wait the update watch started on its own (the update lock, chat starts, an
+/// overloaded host), unless a client asks for the swap meanwhile ([`request_swap`], `asked`):
+/// `Some` with the hold's answer, or `None` when the ask cut it short. The watch sits in the hold,
+/// not in its `select!`, so without this the app's ask went unheard until the hold ended: after a
+/// Restart to Update on a loaded Mac the app waited its whole `swapWithin` (45 s) for the old
+/// daemon, and no chat could start meanwhile (2026-12-01).
+pub(crate) async fn unless_asked(
+    asked: &tokio::sync::Notify,
+    hold: impl std::future::Future<Output = bool>,
+) -> Option<bool> {
+    tokio::select! {
+        biased;
+        () = asked.notified() => None,
+        held = hold => Some(held),
+    }
+}
+
 /// How long a swap waits while a host update holds the host's update lock ([`update_lease_held`]).
 /// That update installs, restarts this daemon itself and checks the new one, or puts the build it
 /// ran back: either way it, not this watch, decides the restart. Before, the watch swapped on its
@@ -162,7 +198,9 @@ pub(crate) fn same_build(installed: &Path) -> bool {
     }
 }
 
-/// Whether `a` and `b` hold the same bytes; false when either cannot be read.
+/// Whether `a` and `b` hold the same bytes; false when either cannot be read. Only Linux reads
+/// its own executable this way (`same_build`).
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn same_bytes(a: &Path, b: &Path) -> bool {
     use std::io::Read as _;
     let (Ok(mut fa), Ok(mut fb)) = (std::fs::File::open(a), std::fs::File::open(b)) else {
@@ -239,7 +277,7 @@ pub(super) fn watch(args: Vec<String>) -> impl std::future::Future<Output = ()> 
         // lifetime-ok: this watcher is intentionally long-lived and wakes on kernel events or bounded retries.
         loop {
             let retry = failed.checked_sub(1).and_then(|i| RETRY_AFTER.get(i)).copied();
-            let wake = tokio::select! {
+            let mut wake = tokio::select! {
                 got = rx.recv(), if watching => match got {
                     Some(()) => Wake::Changed,
                     None => {
@@ -262,11 +300,18 @@ pub(super) fn watch(args: Vec<String>) -> impl std::future::Future<Output = ()> 
                     "update: {why}; a host update holds the update lock, so it restarts this daemon itself: the swap waits up to {}s",
                     LEASE_HOLD.as_secs()
                 );
-                if !hold_for_calm(|| update_lease_held(&lease), LEASE_HOLD, LEASE_LOOK).await {
-                    tracing::warn!(
+                match unless_asked(
+                    &SWAP_NOW,
+                    hold_for_calm(|| update_lease_held(&lease), LEASE_HOLD, LEASE_LOOK),
+                )
+                .await
+                {
+                    None => wake = Wake::Asked,
+                    Some(false) => tracing::warn!(
                         "update: the host update still holds the lock after {}s; swapping anyway",
                         LEASE_HOLD.as_secs()
-                    );
+                    ),
+                    Some(true) => {}
                 }
             }
             if owned.lost().is_none() {
@@ -317,24 +362,43 @@ pub(super) fn watch(args: Vec<String>) -> impl std::future::Future<Output = ()> 
                         "update: {held} chat start(s) in flight; holding the swap up to {}s",
                         START_HOLD.as_secs()
                     );
-                    if !hold_for_starts(&STARTS, START_HOLD).await {
-                        tracing::warn!(
+                    match unless_asked(&SWAP_NOW, hold_for_starts(&STARTS, START_HOLD)).await {
+                        None => wake = Wake::Asked,
+                        Some(false) => tracing::warn!(
                             "update: chat starts still in flight after {}s; swapping anyway",
                             START_HOLD.as_secs()
-                        );
+                        ),
+                        Some(true) => {}
                     }
                 }
             }
-            if !matches!(wake, Wake::Asked) && crate::gauges::host_overloaded() {
+            if !matches!(wake, Wake::Asked)
+                && crate::gauges::host_overloaded()
+                && super::owner_exit::owner_gone()
+            {
+                tracing::info!(
+                    "update: the host is overloaded, but the owner app is gone: swapping now, before its panes connect again"
+                );
+            } else if !matches!(wake, Wake::Asked) && crate::gauges::host_overloaded() {
                 tracing::info!(
                     "update: the host is overloaded; holding the swap up to {}s",
                     LOAD_HOLD.as_secs()
                 );
-                if !hold_for_calm(crate::gauges::host_overloaded, LOAD_HOLD, LOAD_LOOK).await {
-                    tracing::warn!(
+                match unless_asked(
+                    &SWAP_NOW,
+                    until_owner_gone(
+                        super::owner_exit::gone_watch(),
+                        hold_for_calm(crate::gauges::host_overloaded, LOAD_HOLD, LOAD_LOOK),
+                    ),
+                )
+                .await
+                {
+                    None => wake = Wake::Asked,
+                    Some(false) => tracing::warn!(
                         "update: host still overloaded after {}s; swapping anyway",
                         LOAD_HOLD.as_secs()
-                    );
+                    ),
+                    Some(true) => {}
                 }
             }
             match wake {

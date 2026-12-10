@@ -1,3 +1,5 @@
+import Foundation
+
 /// The harness and model picked last (Leo 2026-10-11), for every folder and for the folder each was
 /// picked in. The app keeps them because an agent page's own storage ends with the launch (its web
 /// view's store is not persistent): the page sends each pick (`newTab.remember`) and the New Tab
@@ -50,17 +52,51 @@ public nonisolated struct AgentPaneLastPicks: Codable, Sendable, Equatable {
     /// page's own copy ends with the launch, so a Cloud chat after a relaunch or an update started in
     /// the machine's default (Auto) instead of the person's last pick (Bypass permissions).
     public var newChatModes: [String: [String: String]]?
+    /// The GitHub repositories the person added as a project (Add project… → GitHub) or picked again, newest
+    /// first: the folder menu's recent list holds them (the page's addedRepos.ts, cmux#53226). The page's own copy
+    /// ends with the launch, so a repository added before a relaunch or an update was gone from the menu.
+    public var addedRepos: [AddedRepo]?
+
+    /// A GitHub repository added as a project: `owner/name`, whether it is private, and when it was last
+    /// added or picked (page milliseconds since 1970).
+    public nonisolated struct AddedRepo: Codable, Sendable, Equatable {
+        public var fullName: String
+        public var isPrivate: Bool
+        public var at: Double
+
+        public init(fullName: String, isPrivate: Bool, at: Double) {
+            self.fullName = fullName
+            self.isPrivate = isPrivate
+            self.at = at
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case fullName
+            case isPrivate = "private"
+            case at
+        }
+
+        /// `{fullName, private, at}` from the page; nil for anything else.
+        public init?(_ value: Any?) {
+            guard let object = value as? [String: Any],
+                  let fullName = object["fullName"] as? String, fullName.count <= 256,
+                  fullName.range(of: #"^[^/\s]+/[^/\s]+$"#, options: .regularExpression) != nil,
+                  let at = (object["at"] as? NSNumber)?.doubleValue, at.isFinite else { return nil }
+            self.init(fullName: fullName, isPrivate: object["private"] as? Bool == true, at: at)
+        }
+    }
 
     public init(global: Pick? = nil, folders: [FolderPick] = [], cloud: Pick? = nil, harnesses: [Pick] = [],
-                newChatModes: [String: [String: String]]? = nil) {
+                newChatModes: [String: [String: String]]? = nil, addedRepos: [AddedRepo]? = nil) {
         self.global = global
         self.folders = folders
         self.cloud = cloud
         self.harnesses = harnesses
         self.newChatModes = newChatModes
+        self.addedRepos = addedRepos
     }
 
-    private enum CodingKeys: String, CodingKey { case global, folders, cloud, harnesses, newChatModes }
+    private enum CodingKeys: String, CodingKey { case global, folders, cloud, harnesses, newChatModes, addedRepos }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -69,6 +105,26 @@ public nonisolated struct AgentPaneLastPicks: Codable, Sendable, Equatable {
         cloud = try container.decodeIfPresent(Pick.self, forKey: .cloud)
         harnesses = try container.decodeIfPresent([Pick].self, forKey: .harnesses) ?? []
         newChatModes = try container.decodeIfPresent([String: [String: String]].self, forKey: .newChatModes)
+        addedRepos = try? container.decodeIfPresent([AddedRepo].self, forKey: .addedRepos)
+    }
+
+    /// The added repositories kept (the page keeps as many); the least recently used goes first.
+    public static let maxAddedRepos = 50
+
+    /// Records `repo` as the newest added repository (one per name, any case). False when nothing changed.
+    public mutating func record(_ repo: AddedRepo) -> Bool {
+        let key = repo.fullName.lowercased()
+        var repos = addedRepos ?? []
+        if let index = repos.firstIndex(where: { $0.fullName.lowercased() == key }) {
+            // An older add arriving late (another page's) never moves a newer one back.
+            guard repos[index].at < repo.at else { return false }
+            repos[index] = repo
+        } else {
+            repos.append(repo)
+        }
+        repos.sort { $0.at > $1.at }
+        addedRepos = Array(repos.prefix(Self.maxAddedRepos))
+        return true
     }
 
     /// The agents kept per mode bucket (the page keeps as many).
@@ -105,12 +161,17 @@ public nonisolated struct AgentPaneLastPicks: Codable, Sendable, Equatable {
         return harnesses.last(where: { $0.harness == harness })?.model
     }
 
-    /// Records `pick` for every folder and for `folder`.
-    public mutating func record(_ pick: Pick, folder: String?) {
-        global = pick
+    /// Records `pick` as its harness's own last choice: the newest of ``harnesses``.
+    public mutating func recordHarness(_ pick: Pick) {
         harnesses.removeAll { $0.harness == pick.harness }
         harnesses.append(Pick(harness: pick.harness, model: pick.model))
         if harnesses.count > Self.maxHarnesses { harnesses.removeFirst(harnesses.count - Self.maxHarnesses) }
+    }
+
+    /// Records `pick` for every folder and for `folder`.
+    public mutating func record(_ pick: Pick, folder: String?) {
+        global = pick
+        recordHarness(pick)
         guard let folder else { return }
         folders.removeAll { $0.folder == folder }
         folders.append(FolderPick(folder: folder, harness: pick.harness, model: pick.model))
@@ -132,18 +193,21 @@ public nonisolated struct AgentPaneRememberedPick: Sendable, Equatable {
     /// The person started a Cloud chat in this folder of this Mac or GitHub repository (`cloudStarted`,
     /// `github:owner/name`): later pages with Cloud picked default to it (cmux#53226).
     public var cloudStarted: String?
+    /// The pick is its harness's own last choice only (`scope: "harness"`, a started chat's): it updates
+    /// ``AgentPaneLastPicks/harnesses`` and leaves the New Tab's agent and picks as they were (cmux#74125).
+    public var harnessOnly = false
     /// The agent pick is for a Cloud machine (`place: "cloud"`): it is Cloud's last pick
     /// (``AgentPaneLastPicks/cloud``), never this Mac's.
     public var forCloud = false
     /// The level picked with a Cloud pick (`effort`, with `place: "cloud"`); nil keeps the level last
-    /// picked on the same agent unless ``exact`` is true.
+    /// picked on the same agent.
     public var effort: String?
-    /// `true`: the pick is a whole chat's state (`selectedChatPick.ts`), so an omitted model or level
-    /// clears what Cloud remembered for that agent instead of keeping it.
-    public var exact = false
     /// A permission mode picked (or one the agent refused, `forget`) for a new chat (`newChatMode`):
     /// the mode the next new chat in its bucket starts in (``AgentPaneLastPicks/newChatModes``).
     public var newChatMode: NewChatMode?
+    /// A GitHub repository added as a project or picked again in the folder menu (`addedRepo`): kept for the
+    /// menu's recent list past the launch (``AgentPaneLastPicks/addedRepos``).
+    public var addedRepo: AgentPaneLastPicks.AddedRepo?
 
     public nonisolated struct NewChatMode: Sendable, Equatable {
         /// `cloud` (Cloud and Auto) or `local` (This Mac).
@@ -183,38 +247,5 @@ public nonisolated struct AgentPaneRememberedPick: Sendable, Equatable {
         self.agent = agent
         self.model = model
         self.folder = folder
-    }
-
-    /// Decodes a `newTab.remember` request's params; nil when no recognized choice is present.
-    public init?(params: [String: Any]?) {
-        if let agent = params?["agent"] as? String, !agent.isEmpty, agent.count <= 128 {
-            let model = (params?["model"] as? String).flatMap { !$0.isEmpty && $0.count <= 256 ? $0 : nil }
-            let folder = (params?["folder"] as? String).flatMap { !$0.isEmpty && $0.count <= 4096 ? $0 : nil }
-            self.init(agent: agent, model: model, folder: folder)
-            // A pick for a Cloud machine: Cloud's own last pick, apart from this Mac's.
-            self.forCloud = params?["place"] as? String == "cloud"
-            if self.forCloud {
-                self.effort = (params?["effort"] as? String).flatMap { !$0.isEmpty && $0.count <= 128 ? $0 : nil }
-                self.exact = params?["exact"] as? Bool == true
-            }
-        } else if let started = params?["started"] as? String, started.hasPrefix("/"), started.count <= 4096 {
-            // The project of a chat the person picked and started (a page choice like the agent pick).
-            self.init(agent: "")
-            self.started = started
-        } else if let cloud = params?["cloudStarted"] as? String, Self.isCloudPick(cloud) {
-            // The folder or repository of a Cloud chat the person started (Cloud's own default, cmux#53226).
-            self.init(agent: "")
-            self.cloudStarted = cloud
-        } else if let mode = Self.NewChatMode(params?["newChatMode"]) {
-            // A permission mode picked for a new chat (newChatMode.ts): kept past the launch.
-            self.init(agent: "")
-            self.newChatMode = mode
-        } else if params?["harnessHint"] as? String == "dismissed" {
-            // Integrate a harness dismissed for good (a page choice like the agent pick).
-            self.init(agent: "")
-            self.dismissesHarnessHint = true
-        } else {
-            return nil
-        }
     }
 }

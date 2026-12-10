@@ -24,6 +24,18 @@ export const MARKDOWN_EDITED_OP = "cmux.markdown.edited";
 export const MARKDOWN_FLUSH_OP = "cmux.markdown.flush";
 /** Host to page: selection `{text, startLine?, endLine?}`, or null (viewer comment, viewer-comments-DESIGN.md). */
 export const MARKDOWN_SELECTION_OP = "cmux.markdown.selection";
+/** Page to host: `{change}`, a change to one of the page's annotations (`{op: "put", annotation}`,
+ *  `{op: "remove", id}`, `{op: "send", annotation}`) for the chat that holds it, a new one for the chat
+ *  that opened the file. */
+export const MARKDOWN_ANNOTATE_OP = "cmux.markdown.annotate";
+/** Page to host: `{}` answers the send dock's targets, `{targets: [{id, kind, name}], default}`: the window's
+ *  chats and terminals, and Chief, with the chat the file's annotations go to as the default. */
+export const MARKDOWN_SEND_TARGETS_OP = "cmux.markdown.sendTargets";
+/** Page to host, on the person's click or ⌘Return: `{target?, annotations}` sends the file's annotations to
+ *  target `target` (default: the routing's) as one message; fails when that pane is gone or refused. */
+export const MARKDOWN_SEND_ALL_OP = "cmux.markdown.sendAll";
+/** Host to page: `{annotations}`, the chats' annotations made in the shown file, at once and after each change. */
+export const MARKDOWN_ANNOTATIONS_STREAM = "cmux.markdown.annotations";
 /** Page to host: `{path, id}` deletes one viewer comment; the host re-sends the list. */
 export const MARKDOWN_DELETE_COMMENT_OP = "cmux.markdown.deleteComment";
 export const MARKDOWN_OPEN_LINK_OP = "cmux.markdown.openLink";

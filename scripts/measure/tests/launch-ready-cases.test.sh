@@ -86,8 +86,8 @@ echo 'launch-ready cases: snapshot=unknown puts the kept snapshot and defaults b
 summary="$(python3 -I "$here/launch-ready-summary.py" "$root/runs.jsonl" --state kept --case "" --daemon warm --snapshot own --front "")"
 for want in "LR-CASE kept expect=last" "LR-REOPENED base 1/1 case=kept" "LR-REOPENED head 0/1 case=kept" \
   "LR-SURFACE head first=tabs home_page_drawn=0/1 mix=tabs:1" "LR-SURFACE-DIFF base first=home head first=tabs: not like for like"; do
-  grep -qxF "$want" <<<"$summary" || { echo "summary lacks '$want':"; echo "$summary"; exit 1; } >&2
+  grep -qxF "$want" < <(printf '%s\n' "$summary") || { echo "summary lacks '$want':"; echo "$summary"; exit 1; } >&2
 done
-grep -qxF 'LR-FAIL head run1 landed on workspace=w tab=t2, last front was Home (judged against the priming launch'"'"'s front)' <<<"$summary" \
+grep -qxF 'LR-FAIL head run1 landed on workspace=w tab=t2, last front was Home (judged against the priming launch'"'"'s front)' < <(printf '%s\n' "$summary") \
   || { echo "summary lacks head's LR-FAIL:"; echo "$summary"; exit 1; } >&2
 echo 'launch-ready cases: the summary flags the A/B not like for like'

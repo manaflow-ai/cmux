@@ -355,6 +355,10 @@ export function makeFakeUpstream(apiKey: string) {
         const reply = updateReplies.get(vm.id);
         if (reply !== undefined) return reply();
         const body: unknown = await request.clone().json();
+        if (typeof body === "object" && body !== null && "idleTimeoutSeconds" in body && typeof body.idleTimeoutSeconds === "number") {
+          // Like the provider: -1 (never) reads back as null.
+          vm.idleTimeoutSeconds = body.idleTimeoutSeconds >= 0 ? body.idleTimeoutSeconds : null;
+        }
         if (typeof body === "object" && body !== null && "maxRunTotalSeconds" in body && body.maxRunTotalSeconds === 0) {
           vm.maxRunTotalSeconds = 0;
           if (vm.state !== "stopped") vm.state = "paused";

@@ -1,6 +1,6 @@
 #if os(iOS)
 import CmuxChiefVoiceCore
-import CmuxMobileDesign
+import CmuxTelemetryUplink
 import SwiftUI
 import UIKit
 
@@ -54,7 +54,9 @@ public struct ChiefCallScreen: View {
         }
     }
 
-    public var body: some View {
+    public var body: some View { screenBody.tracksFeatureUsage(.voice) }
+
+    @ViewBuilder private var screenBody: some View {
         VStack(spacing: 12) {
             Text(String(name.prefix(1)).uppercased())
                 .font(.system(size: 44, weight: .semibold))
@@ -79,7 +81,7 @@ public struct ChiefCallScreen: View {
                         .font(.title)
                         .foregroundStyle(.white)
                         .frame(width: 76, height: 76)
-                        .background(Circle().fill(CmuxMobileTheme.standard.colors.danger.color))
+                        .background(Circle().fill(.red))
                 }
                 .accessibilityLabel(VoiceText.endButton)
                 .accessibilityIdentifier("chief-call-end")

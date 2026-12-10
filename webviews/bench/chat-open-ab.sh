@@ -9,7 +9,9 @@
 # of the sides turns every round, so a runner warming or tiring lands on every side alike. It prints, per side and
 # fixture, attach_to_latest p50 and p95 over every open (nearest rank), the median DOMContentLoaded, and their
 # ratio. BASE `-` measures this checkout only. Each run's log goes to OUT (default $FAST_CHECKS_OUT).
+# bash32-parse: skip (chat-open-perf-report.yml runs it on cmux-linux; declare -A)
 set -euo pipefail
+[ "${BASH_VERSINFO[0]}" -ge 4 ] || { echo "$0 needs bash 4 or later (macOS /bin/bash is 3.2): run it on the fleet, cmux-ci test -- bash $0, or with a newer bash" >&2; exit 2; }
 base="${1:?usage: chat-open-ab.sh BASE [rounds] [per]}"
 rounds="${2:-10}"
 per="${3:-2}"

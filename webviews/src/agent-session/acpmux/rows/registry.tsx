@@ -20,6 +20,8 @@ import { BtwAside } from "../aside/BtwAside";
 import { OFFER_RESULT } from "../offer/offersShown";
 import { STARTED_SESSIONS } from "../started/startedSessions";
 import { PLAN_BUILD_KIND } from "../planBuild/planBuild";
+import { HOOK_RUN } from "../conversation/hookRun";
+import { HookRunRow } from "./HookRunRow";
 import { type NativeRegistry } from "./rowProps";
 import { MessageRow } from "./MessageRow";
 import { QueuedMessageRow } from "./QueuedMessageRow";
@@ -38,11 +40,10 @@ import { SummaryRow } from "./SummaryRow";
 import { BackgroundTaskRow } from "./BackgroundTaskRow";
 import { CompactionRow } from "./CompactionRow";
 import { FailoverRow } from "./FailoverRow";
+import { MovedRow } from "./MovedRow";
 import { ReadOnlyRecapRow, ReadOnlySinceRow, RecapRow, SinceRow } from "./RecapRow";
 import { MemoryOfferRow } from "./MemoryOfferRow";
 import { MEMORY_OFFER } from "../conversation/memoryInbox";
-import { PromptCoachRow } from "./PromptCoachRow";
-import { PROMPT_COACH } from "../conversation/promptCoach";
 import { PresetApprovalRow } from "./PresetApprovalRow";
 import { PRESET_APPROVAL } from "../conversation/presetApproval";
 import { PolicyUnenforcedRow } from "./PolicyUnenforcedRow";
@@ -93,12 +94,13 @@ export const defaultRegistry: NativeRegistry = {
   backgroundTask: BackgroundTaskRow,
   compaction: CompactionRow,
   failover: FailoverRow,
+  moved: MovedRow,
   recap: RecapRow,
   [SINCE_DIVIDER]: SinceRow,
   [MEMORY_OFFER]: MemoryOfferRow,
-  [PROMPT_COACH]: PromptCoachRow,
   [PRESET_APPROVAL]: PresetApprovalRow,
   policyUnenforced: PolicyUnenforcedRow,
+  [HOOK_RUN]: HookRunRow,
   agentPair: AgentPairRow,
   sessionStart: SessionStartRow,
   sessionOffer: SessionOfferRow,
@@ -136,8 +138,6 @@ export const readOnlyRegistry: NativeRegistry = {
   [SINCE_DIVIDER]: ReadOnlySinceRow,
   // An offer to write the owner's instructions file is the owner's own.
   [MEMORY_OFFER]: NoRow,
-  // How the owner could have prompted better is feedback for the owner, not for a guest.
-  [PROMPT_COACH]: NoRow,
   // Approving one of the owner's presets is the owner's too.
   [PRESET_APPROVAL]: NoRow,
   sessionOffer: NoRow,

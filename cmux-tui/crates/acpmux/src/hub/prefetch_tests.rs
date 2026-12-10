@@ -95,6 +95,44 @@ fn plans_whole_files_and_windows_with_labels() {
     assert_eq!(p.tokens, text.len().div_ceil(4));
 }
 
+#[cfg(unix)]
+#[test]
+fn skips_inline_executable_commands_and_keeps_file_references() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let d = dir();
+    let path = d.path().join("src/tool");
+    std::fs::write(&path, format!("#!/bin/sh\n{}", "# example implementation line\n".repeat(399)))
+        .unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::write(d.path().join("src/input.txt"), "sample input\n").unwrap();
+
+    let run = "`./src/tool src/input.txt`";
+    let planned = |prompt: &str| plan(prompt, d.path(), None, true).unwrap();
+    let p = planned(run);
+    eprintln!("inline command prefetch: {} files, {} estimated tokens", p.files.len(), p.tokens);
+    assert_eq!(p.files.len(), 1);
+    assert!(p.files[0].path.ends_with("src/input.txt"));
+    assert_eq!(p.tokens, planned("src/input.txt").tokens);
+
+    for prompt in [
+        format!("{run}. Inspect `./src/tool`"),
+        format!("{run} and @./src/tool"),
+        format!("{run}. Read {run}"),
+        "`./src/input.txt src/input.txt` and ./src/tool".to_string(),
+        "``./src/tool src/input.txt``".to_string(),
+    ] {
+        let p = planned(&prompt);
+        assert_eq!(p.files.len(), 2, "{prompt}");
+        assert!(p.files.iter().any(|file| file.path.ends_with("src/tool")), "{prompt}");
+    }
+    let p = planned(&format!("{run}; ./src/tool:200"));
+    assert_eq!(p.files[0].ranges, vec![(120, 280)]);
+
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(planned(run).files.len(), 2);
+}
+
 #[test]
 fn budgets_hold_and_later_prompts_take_only_cued() {
     let d = dir();

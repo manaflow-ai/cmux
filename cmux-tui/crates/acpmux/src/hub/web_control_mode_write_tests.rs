@@ -138,3 +138,57 @@ async fn config_option_model_fallback_syncs_models_current_model_id() {
         "models.currentModelId must follow configOptions when the agent falls back to another model"
     );
 }
+
+#[tokio::test]
+async fn synthetic_full_access_suppresses_in_flight_and_active_standin_echo() {
+    let hub = test_hub();
+    let session = hub
+        .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() })
+        .await
+        .expect("session");
+    {
+        let mut m = session.meta.lock().unwrap();
+        m.family = Some("antigravity".into());
+        m.mode_set_by_cmux = None;
+    }
+    hub.write_mode_state(
+        &session,
+        [ModeWrite::Modes(json!({
+            "currentModeId": "default",
+            "availableModes": [
+                {"id": "default", "name": "Ask"},
+                {"id": "auto", "name": "Auto"},
+                {"id": "plan", "name": "Plan"},
+            ],
+        }))],
+    );
+
+    // While cmux has a synthetic `full-access` `session/set_mode` (wire `auto`) in flight, an
+    // inbound `current_mode_update("auto")` from the harness must be suppressed so it cannot race
+    // ahead of or overwrite the `full-access` write.
+    let guard = session.begin_synthetic_full_access();
+    hub.write_mode_state(&session, [ModeWrite::HarnessCurrentMode(json!("auto"))]);
+    assert_eq!(session.meta().modes.unwrap()["currentModeId"], json!("default"));
+
+    // Committing `full-access` and its `mode_set_by_cmux` mark atomically keeps `full-access`
+    // across subsequent `auto` echoes once the in-flight guard drops.
+    hub.write_mode_state(
+        &session,
+        [
+            ModeWrite::CurrentMode(json!("full-access")),
+            ModeWrite::MarkSetByCmux("full-access".into()),
+        ],
+    );
+    drop(guard);
+    assert_eq!(session.meta().modes.unwrap()["currentModeId"], json!("full-access"));
+    assert_eq!(session.meta().mode_set_by_cmux.as_deref(), Some("full-access"));
+
+    hub.write_mode_state(&session, [ModeWrite::HarnessCurrentMode(json!("auto"))]);
+    assert_eq!(session.meta().modes.unwrap()["currentModeId"], json!("full-access"));
+    assert_eq!(session.meta().mode_set_by_cmux.as_deref(), Some("full-access"));
+
+    // Real harness drift to a non-standin mode (`default`) still applies and clears the mark.
+    hub.write_mode_state(&session, [ModeWrite::HarnessCurrentMode(json!("default"))]);
+    assert_eq!(session.meta().modes.unwrap()["currentModeId"], json!("default"));
+    assert_eq!(session.meta().mode_set_by_cmux, None);
+}

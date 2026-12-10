@@ -139,6 +139,19 @@ impl Type {
     }
 }
 
+/// Sizes of the overlay's growing tables ([`Overlay::retained`]).
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Retained {
+    pub names: usize,
+    pub paths: usize,
+    pub disk_numbers: usize,
+    pub dead: usize,
+    pub whiteouts: usize,
+    pub handles: usize,
+    pub to_invalidate: usize,
+}
+
 /// One path's attributes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Attr {
@@ -915,302 +928,6 @@ impl Overlay {
         self.handles.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    // MARK: Paths and numbers
-
-    fn path_of(&self, ino: u64) -> Result<String, i32> {
-        let inner = self.lock();
-        if let Some(path) = inner.paths.get(&ino) {
-            return Ok(path.clone());
-        }
-        if inner.dead.contains(&ino) {
-            return Err(ENOENT);
-        }
-        drop(inner);
-        let index = ino.checked_sub(1).and_then(|index| u32::try_from(index).ok()).ok_or(ENOENT)?;
-        // Head paths: index + 1; rest from counter.
-        if (index as usize) < self.manifest.head_len() {
-            Ok(self.manifest.path_of(index))
-        } else {
-            Err(ENOENT)
-        }
-    }
-
-    /// `path`'s number: its own, else the manifest's if free, else new.
-    fn name_ino(&self, inner: &mut Inner, path: &str) -> u64 {
-        if let Some(ino) = inner.inos.get(path) {
-            return *ino;
-        }
-        if let Some(index) =
-            self.manifest.resolve(path).filter(|index| (*index as usize) < self.manifest.head_len())
-        {
-            let ino = u64::from(index) + 1;
-            if !inner.paths.contains_key(&ino) && !inner.dead.contains(&ino) {
-                return ino;
-            }
-        }
-        let ino = inner.next;
-        inner.next += 1;
-        inner.paths.insert(ino, path.to_owned());
-        inner.inos.insert(path.to_owned(), ino);
-        ino
-    }
-
-    /// The number of `path`, which is `node`.
-    fn ino_of(&self, path: &str, node: &Node) -> u64 {
-        let mut inner = self.lock();
-        let Node::Upper(stat) = node else { return self.name_ino(&mut inner, path) };
-        Self::upper_ino(self, &mut inner, path, (stat.dev, stat.ino))
-    }
-
-    fn upper_ino(&self, inner: &mut Inner, path: &str, key: (u64, u64)) -> u64 {
-        if let Some(ino) = inner.by_upper.get(&key).copied() {
-            // Another name of a hard-linked file: remember it under this name too.
-            if inner.inos.get(path) != Some(&ino) {
-                inner.inos.insert(path.to_owned(), ino);
-            }
-            return ino;
-        }
-        let ino = self.name_ino(inner, path);
-        inner.by_upper.insert(key, ino);
-        ino
-    }
-
-    /// The path the number of `ino` now answers to, when `gone` was its name.
-    fn repoint(&self, inner: &mut Inner, ino: u64, gone: &str) {
-        let primary = inner.paths.get(&ino).cloned().or_else(|| {
-            ino.checked_sub(1)
-                .and_then(|index| u32::try_from(index).ok())
-                .filter(|index| (*index as usize) < self.manifest.head_len())
-                .map(|index| self.manifest.path_of(index))
-        });
-        if primary.as_deref() != Some(gone) {
-            return;
-        }
-        let other = inner.inos.iter().find(|(path, at)| **at == ino && *path != gone);
-        if let Some((other, _)) = other {
-            let other = other.clone();
-            inner.paths.insert(ino, other);
-        }
-    }
-
-    /// `last`: final name, so the number dies.
-    fn forget_name(&self, path: &str, ino: u64, upper: Option<(u64, u64)>, last: bool) {
-        let mut inner = self.lock();
-        inner.inos.remove(path);
-        if last {
-            inner.paths.remove(&ino);
-            // Counter numbers never repeat; only manifest ones could, so keep just those.
-            if ino <= self.manifest.head_len() as u64 {
-                inner.dead.insert(ino);
-            }
-            if let Some(key) = upper {
-                inner.by_upper.remove(&key);
-            }
-        } else {
-            self.repoint(&mut inner, ino, path);
-        }
-    }
-
-    /// Whether `path` or a folder above it is whited out.
-    fn hidden(inner: &Inner, path: &str) -> bool {
-        let mut at = path;
-        loop {
-            if inner.whiteouts.contains(at) {
-                return true;
-            }
-            match at.rfind('/') {
-                Some(cut) => at = at.get(..cut).unwrap_or_default(),
-                None => return false,
-            }
-        }
-    }
-
-    /// The lower entry at `path`, when the agent has not hidden it.
-    fn lower(&self, path: &str) -> Option<u32> {
-        if !path.is_empty() && Self::hidden(&self.lock(), path) {
-            return None;
-        }
-        self.manifest.resolve(path)
-    }
-
-    fn node(&self, path: &str) -> Option<Node> {
-        if let Ok(stat) = self.upper.stat(path) {
-            return Some(Node::Upper(stat));
-        }
-        self.lower(path).map(Node::Lower)
-    }
-
-    fn attr_of(&self, ino: u64, node: &Node) -> Attr {
-        let (uid, gid) = self.owner;
-        match node {
-            Node::Upper(stat) => Self::upper_attr(ino, stat),
-            Node::Lower(index) => {
-                let kind = self
-                    .manifest
-                    .entry(*index)
-                    .map_or(Type::Dir, |entry| Type::of_kind(entry.kind));
-                let stat = self.stat_of(*index).map(|(stat, _)| stat);
-                let size = stat.map_or(0, |stat| stat.size);
-                let mtime = stat.map_or(0, |stat| stat.mtime_ns);
-                Attr {
-                    ino,
-                    kind,
-                    size,
-                    blocks: size.div_ceil(512),
-                    mode: stat.map_or(0o755, |stat| stat.mode),
-                    atime_ns: mtime,
-                    mtime_ns: mtime,
-                    ctime_ns: mtime,
-                    nlink: if kind == Type::Dir { 2 } else { 1 },
-                    uid,
-                    gid,
-                    rdev: 0,
-                    upper: false,
-                }
-            }
-        }
-    }
-
-    fn upper_attr(ino: u64, stat: &Stat) -> Attr {
-        Attr {
-            ino,
-            kind: Type::of_mode(stat.mode),
-            size: stat.size,
-            blocks: stat.blocks,
-            mode: stat.mode & 0o7777,
-            atime_ns: stat.atime_ns,
-            mtime_ns: stat.mtime_ns,
-            ctime_ns: stat.ctime_ns,
-            nlink: stat.nlink,
-            uid: stat.uid,
-            gid: stat.gid,
-            rdev: stat.rdev,
-            upper: true,
-        }
-    }
-
-    /// [`Version`] now; `None` for non-files.
-    pub fn version(&self, ino: u64) -> Result<Option<Version>, i32> {
-        let path = self.path_of(ino)?;
-        Ok(match self.node(&path).ok_or(ENOENT)? {
-            Node::Upper(stat) if stat.format() == fmt::S_IFREG => Some(Version::Upper {
-                dev: stat.dev,
-                ino: stat.ino,
-                size: stat.size,
-                mtime_ns: stat.mtime_ns,
-                ctime_ns: stat.ctime_ns,
-            }),
-            Node::Upper(_) => None,
-            Node::Lower(index) => {
-                let file = self.manifest.entry(index).is_some_and(|entry| entry.kind == Kind::File);
-                self.stat_of(index).filter(|_| file).map(|(stat, _)| Version::Lower {
-                    entry: index,
-                    size: stat.size,
-                    mtime_ns: stat.mtime_ns,
-                })
-            }
-        })
-    }
-
-    fn attr(&self, path: &str, node: &Node) -> Attr {
-        let ino = self.ino_of(path, node);
-        self.attr_of(ino, node)
-    }
-
-    fn kind(node: &Node, manifest: &Lower) -> Type {
-        match node {
-            Node::Upper(stat) => Type::of_mode(stat.mode),
-            Node::Lower(index) => {
-                manifest.entry(*index).map_or(Type::Dir, |entry| Type::of_kind(entry.kind))
-            }
-        }
-    }
-
-    fn child(&self, parent: u64, name: &str) -> Result<(String, String), i32> {
-        if name.is_empty() || name == "." || name == ".." || name.contains('/') {
-            return Err(EINVAL);
-        }
-        // FUSE passes long names; disks refuse.
-        if name.len() > NAME_MAX {
-            return Err(ENAMETOOLONG);
-        }
-        let parent = self.path_of(parent)?;
-        let node = self.node(&parent).ok_or(ENOENT)?;
-        if Self::kind(&node, &self.manifest) != Type::Dir {
-            return Err(ENOTDIR);
-        }
-        let child = join(&parent, name);
-        Ok((parent, child))
-    }
-
-    fn set_whiteout(&self, path: &str, on: bool) -> Result<(), i32> {
-        let mut inner = self.lock();
-        let changed =
-            if on { inner.whiteouts.insert(path.to_owned()) } else { inner.whiteouts.remove(path) };
-        if !changed {
-            return Ok(());
-        }
-        // One append per change (crash-atomic), not a full rewrite.
-        let entry = if on { format!("{path}\0") } else { format!("/{path}\0") };
-        if self.append_whiteouts(&inner, entry.as_bytes(), 1) {
-            return Ok(());
-        }
-        let saved = self.write_whiteouts(&inner);
-        if saved.is_err() {
-            // Full disk: on-disk state unchanged; match memory to it.
-            if on {
-                inner.whiteouts.remove(path);
-            } else {
-                inner.whiteouts.insert(path.to_owned());
-            }
-        }
-        saved
-    }
-
-    /// Clears `path`'s whiteout for a new entry; a lower folder's names stay hidden (opaque, like
-    /// overlayfs).
-    fn unhide(&self, path: &str) -> Result<(), i32> {
-        let mut inner = self.lock();
-        if !inner.whiteouts.contains(path) {
-            return Ok(());
-        }
-        // One append, tombstone last: a crash keeps it deleted, never with old names.
-        let mut entries = Vec::new();
-        let mut added = Vec::new();
-        if let Some(index) = self.manifest.resolve(path) {
-            for (_, entry) in self.manifest.children(index) {
-                let child = join(path, &entry.name);
-                if inner.whiteouts.insert(child.clone()) {
-                    entries.extend_from_slice(child.as_bytes());
-                    entries.push(0);
-                    added.push(child);
-                }
-            }
-        }
-        inner.whiteouts.remove(path);
-        entries.push(b'/');
-        entries.extend_from_slice(path.as_bytes());
-        entries.push(0);
-        if self.append_whiteouts(&inner, &entries, added.len() + 1) {
-            return Ok(());
-        }
-        let written = self.write_whiteouts(&inner);
-        if written.is_err() {
-            // What the file on disk still says: the path stays deleted.
-            for child in &added {
-                inner.whiteouts.remove(child);
-            }
-            inner.whiteouts.insert(path.to_owned());
-        }
-        written
-    }
-
-    fn scratch_path(&self) -> PathBuf {
-        // Per-overlay prefix: an old overlay's late fetch can't reuse a scratch name.
-        let n = self.temp.fetch_add(1, Ordering::Relaxed);
-        self.scratch.join(format!("t{:x}-{n}", self.temp_prefix))
-    }
-
     // MARK: Reads
 
     pub fn lookup(&self, parent: u64, name: &str) -> Result<Attr, i32> {
@@ -1342,7 +1059,10 @@ impl Overlay {
             .map(|(name, (kind, inode, index))| {
                 let child = join(&path, &name);
                 let ino = match inode {
-                    Some(inode) => self.upper_ino(&mut inner, &child, (dev, inode)),
+                    // A listing does not know the link count, so a disk number another name
+                    // holds is never taken for a hard link here (it may be a deleted file's
+                    // the disk gave out again); `lookup` makes that link when it sees one.
+                    Some(inode) => self.upper_ino(&mut inner, &child, (dev, inode), 1),
                     None => self.name_ino(&mut inner, &child),
                 };
                 let attr = index
@@ -2091,6 +1811,36 @@ impl Overlay {
         self.mutation.seal(timeout)
     }
 
+    /// How many entries each of the overlay's growing tables holds, for a test that runs it for
+    /// a long time and checks that deleted files leave nothing behind.
+    #[doc(hidden)]
+    pub fn retained(&self) -> Retained {
+        let inner = self.lock();
+        Retained {
+            names: inner.inos.len(),
+            paths: inner.paths.len(),
+            disk_numbers: inner.by_upper.len(),
+            dead: inner.dead.len(),
+            whiteouts: inner.whiteouts.len(),
+            handles: self.handles().len(),
+            to_invalidate: self.to_invalidate.lock().unwrap_or_else(PoisonError::into_inner).len(),
+        }
+    }
+
+    /// What the tables say about `ino` and `path`, for a test that finds them disagreeing.
+    #[doc(hidden)]
+    pub fn explain(&self, ino: u64, path: &str) -> String {
+        let inner = self.lock();
+        let disk: Vec<_> = inner.by_upper.iter().filter(|(_, at)| **at == ino).collect();
+        format!(
+            "paths[ino]={:?} inos[path]={:?} dead={} disk={disk:?} head_len={}",
+            inner.paths.get(&ino),
+            inner.inos.get(path),
+            inner.dead.contains(&ino),
+            self.manifest.head_len()
+        )
+    }
+
     /// Whether [`Overlay::seal`] was called.
     #[must_use]
     pub fn is_sealed(&self) -> bool {
@@ -2333,12 +2083,31 @@ impl Overlay {
         let ino = self.ino_of(path, node);
         let parent = Self::parent_of(path);
         if let Node::Upper(stat) = node {
+            // The numbers lock stays held from the delete to the forgetting: the disk gives a
+            // freed inode number to the next new file at once, and a thread numbering that file
+            // between the two would take the deleted file's number.
+            let mut inner = self.lock();
+            // What is there now, not what the caller saw: another thread may have replaced it.
+            let (ino, stat) = match self.upper.stat(path) {
+                Ok(now) => {
+                    let found = Self::number_now(&inner, path, (now.dev, now.ino));
+                    (found.unwrap_or(ino), now)
+                }
+                Err(_) => (ino, *stat),
+            };
             if dir {
                 self.in_folder(parent, || self.upper.rmdir(path))?;
             } else {
                 self.in_folder(parent, || self.upper.unlink(path))?;
             }
-            self.forget_name(path, ino, Some((stat.dev, stat.ino)), dir || stat.nlink <= 1);
+            self.forget_in(
+                &mut inner,
+                path,
+                ino,
+                Some((stat.dev, stat.ino)),
+                dir || stat.nlink <= 1,
+            );
+            drop(inner);
         } else {
             self.forget_name(path, ino, None, true);
         }
@@ -2379,134 +2148,6 @@ impl Overlay {
             return Err(ENOTEMPTY);
         }
         self.remove(&child, &node, true)
-    }
-
-    /// rename(2), with `RENAME_NOREPLACE` or `RENAME_EXCHANGE` in `flags`.
-    pub fn rename(
-        &self,
-        parent: u64,
-        name: &str,
-        new_parent: u64,
-        new_name: &str,
-        flags: u32,
-    ) -> Result<(), i32> {
-        let _mutation = self.mutation.enter()?;
-        let (_, from) = self.child(parent, name)?;
-        let (to_parent, to) = self.child(new_parent, new_name)?;
-        let exchange = flags & RENAME_EXCHANGE != 0;
-        let noreplace = flags & RENAME_NOREPLACE != 0;
-        if flags & !(RENAME_EXCHANGE | RENAME_NOREPLACE) != 0 || (exchange && noreplace) {
-            return Err(EINVAL);
-        }
-        let node = self.node(&from).ok_or(ENOENT)?;
-        let target = self.node(&to);
-        if exchange && target.is_none() {
-            return Err(ENOENT);
-        }
-        if noreplace && target.is_some() {
-            return Err(EEXIST);
-        }
-        if from == to {
-            return Ok(());
-        }
-        // A folder can never move below itself.
-        if to.starts_with(&format!("{from}/")) || (exchange && from.starts_with(&format!("{to}/")))
-        {
-            return Err(EINVAL);
-        }
-        let is_dir = Self::kind(&node, &self.manifest) == Type::Dir;
-        // Lower folder moves: EXDEV, tools copy.
-        if is_dir && self.lower(&from).is_some() {
-            return Err(EXDEV);
-        }
-        if exchange {
-            return self.exchange(&from, &to, &to_parent, node, target);
-        }
-        let mut replaced = None;
-        if let Some(target) = target {
-            let target_dir = Self::kind(&target, &self.manifest) == Type::Dir;
-            match (is_dir, target_dir) {
-                (false, true) => return Err(EISDIR),
-                (true, false) => return Err(ENOTDIR),
-                (true, true) => {
-                    if !self.readdir(self.ino_of(&to, &target))?.is_empty() {
-                        return Err(ENOTEMPTY);
-                    }
-                    if self.lower(&to).is_some() {
-                        return Err(EXDEV);
-                    }
-                }
-                (false, false) => {}
-            }
-            // Two names of one file: rename does nothing.
-            if let (Node::Upper(a), Node::Upper(b)) = (&node, &target)
-                && (a.dev, a.ino) == (b.dev, b.ino)
-            {
-                return Ok(());
-            }
-            replaced = Some((self.ino_of(&to, &target), target));
-        }
-        self.ensure_upper(&from)?;
-        let moved_node = self.node(&from).ok_or(ENOENT)?;
-        let moved = self.ino_of(&from, &moved_node);
-        self.upper_folder(&to_parent)?;
-        let from_parent = Self::parent_of(&from).to_owned();
-        self.in_folder(&from_parent, || {
-            self.in_folder(&to_parent, || self.upper.rename(&from, &to, 0))
-        })?;
-        if let Some((ino, target)) = replaced {
-            let (key, last) = match &target {
-                Node::Upper(stat) => (Some((stat.dev, stat.ino)), stat.is_dir() || stat.nlink <= 1),
-                Node::Lower(_) => (None, true),
-            };
-            self.forget_name(&to, ino, key, last);
-        }
-        self.hide_lower(&from)?;
-        self.unhide(&to)?;
-        self.move_names(&from, &to, moved);
-        Ok(())
-    }
-
-    /// Keeps numbers of the moved path's tree.
-    fn move_names(&self, from: &str, to: &str, moved: u64) {
-        let mut inner = self.lock();
-        let prefix = format!("{from}/");
-        let below = names_below(&inner.inos, &prefix);
-        inner.inos.remove(from);
-        inner.paths.insert(moved, to.to_owned());
-        inner.inos.insert(to.to_owned(), moved);
-        for (path, ino) in below {
-            let renamed = format!("{to}/{}", path.get(prefix.len()..).unwrap_or_default());
-            inner.inos.remove(&path);
-            inner.paths.insert(ino, renamed.clone());
-            inner.inos.insert(renamed, ino);
-        }
-    }
-
-    fn exchange(
-        &self,
-        from: &str,
-        to: &str,
-        to_parent: &str,
-        node: Node,
-        target: Option<Node>,
-    ) -> Result<(), i32> {
-        let target = target.ok_or(ENOENT)?;
-        if Self::kind(&target, &self.manifest) == Type::Dir && self.lower(to).is_some() {
-            return Err(EXDEV);
-        }
-        let a = self.ino_of(from, &node);
-        let b = self.ino_of(to, &target);
-        self.ensure_upper(from)?;
-        self.ensure_upper(to)?;
-        self.upper_folder(to_parent)?;
-        self.upper.rename(from, to, RENAME_EXCHANGE)?;
-        // Swap the two names' numbers (and everything below each).
-        let temp = format!("\0exchange\0{a}");
-        self.move_names(from, &temp, a);
-        self.move_names(to, from, b);
-        self.move_names(&temp, to, a);
-        Ok(())
     }
 
     /// setattr(2) on `ino`, via `handle` if any (deleted-file `ftruncate`).
@@ -2629,6 +2270,12 @@ impl Overlay {
 
 #[path = "pin.rs"]
 pub mod pin;
+
+#[path = "overlay_names.rs"]
+mod names;
+
+#[path = "overlay_rename.rs"]
+mod rename;
 
 #[path = "overlay_swap.rs"]
 mod swap;

@@ -4,6 +4,7 @@
 // provider, read off its id (never its display name, which a live list may shorten, and never the
 // harness that runs it: a Codex harness behind a router runs Opus, and Opus is Claude's). Only a chip
 // that names no model (a harness still starting, the bare harness name) draws its harness's mark.
+import { providerMarkId } from "../shared/harnessIcons";
 
 declare const chipFaceBrand: unique symbol;
 
@@ -51,6 +52,9 @@ function markOf(raw: string): string | undefined {
   if (/^(?:meta|meta-llama|llama|muse)(?:$|-)/.test(id)) return "meta";
   if (/^(?:xai|x-ai|grok)(?:$|-)/.test(id)) return "grok";
   if (/^(?:moonshotai|moonshot|kimi)(?:$|-)/.test(id)) return "kimi";
+  // The model cmux includes with a plan draws cmux's mark, as its picker entry does (cloudV2Inference.ts
+  // INCLUDED_MARK). Never a bare id: a person's own harness may carry it (shared/harnessIcons.ts providerMarkId).
+  if (/^particle(?:$|-)/.test(id)) return providerMarkId("cmux");
   return undefined;
 }
 

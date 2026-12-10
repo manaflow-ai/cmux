@@ -53,6 +53,8 @@ fi
 
 filter=()
 [ -z "$extra" ] || filter=(--filter "$extra")
+# Swift Testing's width: the cores, as package-test-lane.sh caps it (tests/test_ci_kit_test_width.py).
+export SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}"
 swift build --package-path "$package" --build-tests || exit 1
 [ -d "$package/Tests" ] || exit 0
 swift test --package-path "$package" --skip-build --parallel ${filter[@]+"${filter[@]}"}

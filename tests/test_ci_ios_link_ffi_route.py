@@ -24,7 +24,8 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import pr_router  # noqa: E402
 
 NAME = "ios-link-ffi-linux.yml"
-CRATE_DOC = "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/pane_filter.rs"
+# Any source file of the FFI crate (pane_filter.rs itself went with the #56982 undo).
+CRATE_DOC = "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/mac_reachability.rs"
 BINDING = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift"
 FFI = "cmux-next-ios/rust/crates/cmux-mobile-link-ffi"
 # cmux#65536's changed files (merged 21862b8f): only the Rust one is a crate the FFI compiles.

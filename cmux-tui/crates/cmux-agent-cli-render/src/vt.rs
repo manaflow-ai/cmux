@@ -79,6 +79,29 @@ fn set_style(out: &mut String, style: &mut Option<Style>, want: Style) {
 /// The bytes that apply `frame` to a terminal of `rows` rows showing the frame's base (a
 /// blank one for a keyframe), then put the cursor at `cursor`. `None` when `frame.data` is
 /// not a delta.
+/// The spans with each run of `Set` spans that continue one another on a row joined as one: a span
+/// holds cells of one style, and a blank cell's foreground is not compared, so a wide glyph's empty
+/// right cell can begin the next span. Drawn apart, the glyph went first and the next span's space
+/// on its right half erased it in the viewer's terminal (the 958-test agent set's full-screen
+/// frames parity failure, 2026-12-03); joined, the empty cell goes first, as within a span.
+fn runs(spans: &[Span]) -> Vec<Span> {
+    let mut out: Vec<Span> = Vec::with_capacity(spans.len());
+    for span in spans {
+        if let (
+            Some(Span::Set { row, col, cells }),
+            Span::Set { row: next_row, col: next_col, cells: more },
+        ) = (out.last_mut(), span)
+            && row == next_row
+            && usize::from(*col) + cells.len() == usize::from(*next_col)
+        {
+            cells.extend(more.iter().cloned());
+            continue;
+        }
+        out.push(span.clone());
+    }
+    out
+}
+
 pub fn frame_bytes(frame: &Frame, rows: u16, cursor: Cursor) -> Option<Vec<u8>> {
     let delta = Delta::decode(&frame.data)?;
     // Synchronized output (mode 2026): the viewer draws the frame as one update.
@@ -100,7 +123,7 @@ pub fn frame_bytes(frame: &Frame, rows: u16, cursor: Cursor) -> Option<Vec<u8>> 
         }
     }
     let mut style: Option<Style> = None;
-    for span in &delta.spans {
+    for span in &runs(&delta.spans) {
         match span {
             Span::Set { row, col, cells } => {
                 let _ = write!(out, "\x1b[{};{}H", row + 1, col + 1);

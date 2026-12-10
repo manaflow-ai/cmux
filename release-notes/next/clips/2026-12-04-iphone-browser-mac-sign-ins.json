@@ -1,0 +1,10 @@
+{
+  "app": "iphone",
+  "caption": "A Mac's page opens in the iPhone's own browser, asks to use your sign-in from that Mac, and loads signed in after Allow.",
+  "launch_args": ["-cmux-mobile-browser-signin", "ask", "-cmux-mobile-signin-autoanswer", "allow"],
+  "steps": [
+    {"title": "The Mac's page asks to use its sign-in", "wait": 1.5},
+    {"title": "Allow: the page loads signed in", "wait": 5, "clip": true}
+  ],
+  "crop": [0, 0.08, 1, 0.72]
+}

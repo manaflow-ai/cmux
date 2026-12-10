@@ -130,6 +130,25 @@ public nonisolated struct Signposter: Sendable {
                                 tallyDetail: tallyStart == 0 ? nil : "owner=\(owner)")
     }
 
+    /// Begins a ``SignpostName/motionResizeStep`` interval with the step's fields, formatted by the log system only
+    /// when something reads them (`kind=<kind> step=<n> gesture=<n>`): one per resize step, so no `String` is built.
+    ///
+    /// - Parameters:
+    ///   - name: A catalog name of this signposter's category.
+    ///   - kind: What the step resizes.
+    ///   - step: The step's number (the flight recorder's `step`).
+    ///   - gesture: Its gesture's number (`g`).
+    /// - Returns: The state to pass to ``end(_:_:)``.
+    public func begin(_ name: SignpostName, resizeStep kind: PerfStepKind, step: UInt64, gesture: UInt32) -> SignpostInterval {
+        assert(name.category == category, "\(name) is not in category \(category)")
+        let id = signposter.makeSignpostID()
+        let state = signposter.beginInterval(
+            name.staticName, id: id,
+            "kind=\(kind.label, privacy: .public) step=\(step, privacy: .public) gesture=\(gesture, privacy: .public)"
+        )
+        return SignpostInterval(state: state, metricKitID: mirror.begin(name), tallyStart: tally.begin())
+    }
+
     /// Ends an interval begun with ``begin(_:_:)`` under the same name.
     public func end(_ name: SignpostName, _ interval: SignpostInterval) {
         signposter.endInterval(name.staticName, interval.state)

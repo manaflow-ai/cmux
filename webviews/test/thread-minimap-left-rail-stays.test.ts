@@ -2,8 +2,8 @@
 // pushed aside by Session Info (Leo, 2026-10-25: "So the left rail thing, that still gets hidden. So, like, when that session rail is
 // there, the session rail ends up pushing it to the side, and also when the left pane gets too narrow,
 // the session rail still disappears. We can't have it disappear."). Session Info floats and never
-// moves the chat's column (Leo, 2026-10-29: "it's not supposed to be a fucking sidebar that pushes the
-// fucking layout"); the rail stays at its pane-edge inset, open or closed, also where the chat's column
+// moves the chat's column (Leo, 2026-10-29: "it's not supposed to be a sidebar that pushes the
+// layout"); the rail stays at its pane-edge inset, open or closed, also where the chat's column
 // moves left beside a pushing panel (Lucas, 2026-11-06), the rail then marking itself occluded where
 // that column reaches it.
 // In a wide pane (1600), panes whose gutter cannot hold the panel (1100 and 1200), a narrow window (800), the

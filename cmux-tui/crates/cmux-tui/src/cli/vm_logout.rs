@@ -85,7 +85,9 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
 pub(super) fn off() -> Value {
     json!({
         "code": "auto_cloud.off",
-        "message": "cmux vm logout is part of Auto Cloud, which is off. Turn it on with \"cloud\": {\"autoCloud\": true} in cmux-next.json, then run it again.",
+        // AutoCloud is behind the `labs.autoCloud` flag (not ready for launch), so the refusal no
+        // longer tells the person how to turn `cloud.autoCloud` on.
+        "message": "cmux vm logout is part of AutoCloud, which is off or not available yet (labs.autoCloud).",
         "retryable": false,
     })
 }

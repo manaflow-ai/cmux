@@ -1166,6 +1166,8 @@ fn changed(mux: &Arc<Mux>, params: &Value, chats: &mut HashMap<String, Chat>) {
     if closes_chat(params) {
         (crate::server_hooks::server_hooks().close_chat_shares)(mux, session);
         mux.computer_use_turn_ended(session.to_owned(), false);
+        // Its Computer Use session is listed no more, and ended if it acts on (computer_use_reaper.rs).
+        mux.note_computer_use_chat(session, crate::computer_use_reaper::ChatPhase::Closed);
     }
     if params["kind"] == "purged" {
         chats.remove(session);
@@ -1187,6 +1189,14 @@ fn closes_chat(params: &Value) -> bool {
 
 /// What the chat's change from `before` reads and posts; then the watch knows `next`.
 fn apply(mux: &Arc<Mux>, before: Option<&Chat>, mut next: Chat, chats: &mut HashMap<String, Chat>) {
+    // Whether a turn runs: a chat's Computer Use session is listed past its turn only briefly
+    // (computer_use_reaper.rs).
+    let phase = if next.running {
+        crate::computer_use_reaper::ChatPhase::Running
+    } else {
+        crate::computer_use_reaper::ChatPhase::Idle
+    };
+    mux.note_computer_use_chat(&next.session, phase);
     next.notified_turn = before.and_then(|chat| chat.notified_turn.clone());
     next.notified_lost = before.is_some_and(|chat| chat.notified_lost);
     next.held_turn = before.and_then(|chat| chat.held_turn.clone());
@@ -1400,10 +1410,6 @@ impl Chat {
         // Work it started past its turn ended in this change.
         let below_ended = before.is_some_and(|chat| chat.works_below) && !self.works_below;
         let lost_was_notified = before.is_some_and(|chat| chat.notified_lost);
-        let failed_turn_was_notified = self.last_turn.as_ref().is_some_and(|(turn, status)| {
-            status == "failed"
-                && before.is_some_and(|chat| chat.notified_turn.as_ref() == Some(turn))
-        });
         let mut failed_turn_notice_posted = false;
         if let Some((turn, status)) = &self.last_turn
             && !self.works_below
@@ -1487,11 +1493,9 @@ impl Chat {
             // new turn and must be allowed to post again.
             self.notified_lost = false;
         }
-        if self.indicator == "lost"
-            && was != "lost"
-            && !failed_turn_notice_posted
-            && !failed_turn_was_notified
-        {
+        // Only the failed notice of this same change folds it: a lost transition in a later change
+        // is a new death (the failed turn it still lists was told before) and posts.
+        if self.indicator == "lost" && was != "lost" && !failed_turn_notice_posted {
             notices.push(Notice {
                 event: None,
                 key: format!("lost-{}", self.last_seq),

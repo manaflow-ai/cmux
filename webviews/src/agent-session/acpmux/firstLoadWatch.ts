@@ -81,6 +81,15 @@ export function firstLoadFields(frames: FrameRecord[], painted?: number): FirstL
   };
 }
 
+/// A digest of what a row shows, its words folded: the row's identity across an id renamed in place
+/// (firstLoadFrames.ts `sameRowIn`). Its length and an FNV-1a hash, never the words themselves.
+export function contentKey(row: Element): string {
+  const text = (row.textContent ?? "").replace(/\s+/g, " ").trim();
+  let hash = 0x811c9dc5;
+  for (let at = 0; at < text.length; at += 1) hash = Math.imul(hash ^ text.charCodeAt(at), 0x01000193);
+  return `${text.length}:${(hash >>> 0).toString(36)}`;
+}
+
 /// One frame of `doc` as firstLoadFrames.ts reads it.
 export function readFrame(doc: Document, now: number): FrameRecord {
   const drawn = doc.querySelector<HTMLElement>(SNAPSHOT_HOST_TAG);
@@ -94,7 +103,7 @@ export function readFrame(doc: Document, now: number): FrameRecord {
     for (const row of Array.from(scope.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]"))) {
       const box = row.getBoundingClientRect();
       if (box.height <= 0 || box.bottom <= view.top || box.top >= view.bottom) continue;
-      rows.push({ id: row.dataset.rowId ?? "", top: box.top });
+      rows.push({ id: row.dataset.rowId ?? "", top: box.top, key: contentKey(row) });
     }
   rows.sort((a, b) => a.top - b.top);
   const composer = rootHidden
@@ -114,7 +123,7 @@ export function readFrame(doc: Document, now: number): FrameRecord {
 const signature = (frame: FrameRecord) =>
   JSON.stringify([
     frame.copyShown,
-    frame.rows.map((row) => [row.id, Math.round(row.top)]),
+    frame.rows.map((row) => [row.id, Math.round(row.top), row.key]),
     frame.composer && [Math.round(frame.composer.top), Math.round(frame.composer.height)],
   ]);
 

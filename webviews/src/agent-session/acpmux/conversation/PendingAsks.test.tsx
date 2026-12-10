@@ -7,7 +7,7 @@ import { act, type ReactNode, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import type { AcpmuxRow } from "../model";
-import { nextStepAsk, pinnedAsk } from "./nextStepAsk";
+import { nextStepAsk } from "./nextStepAsk";
 import { foldMotion } from "./fold";
 import { PendingAsks, useLeavingAsks, withLeaving } from "./PendingAsks";
 import {
@@ -25,6 +25,7 @@ import { NextStepRow } from "../rows/NextStepRow";
 import { TurnActionsContext } from "./turnActions";
 import { NEXT_STEP, turnView, turnViewFrom, waitingAsks } from "./turns";
 import { settleReact } from "../../../../test/support/domTeardown";
+import { translate } from "../i18n";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -274,16 +275,6 @@ test("a pinned card in a pane that cannot send is the same card read only, and k
   expect(dismissed).toEqual([askKey(asked)]);
 });
 
-test("the pinned copy's ask is one object per ask, without its recap, so the card's memo holds", () => {
-  const ask = nextStepAsk(
-    "Done: the fix is in.\n\n[taste] Should I allow GitHub-hosted runners until the pool is back?",
-  )!;
-  const withRecap = { ...ask, recap: "Done: the fix is in." };
-  expect(pinnedAsk(withRecap)).toBe(pinnedAsk(withRecap));
-  expect("recap" in pinnedAsk(withRecap)).toBe(false);
-  expect(pinnedAsk(withRecap).question).toBe(ask.question);
-});
-
 // Doc step 4 (docs/design/transcript-motion-model.md, rule 9): the pinned copy leaves on the shared
 // clock with the transcript card's fold, instead of unmounting in the frame it is answered.
 type Played = { onfinish: (() => void) | null; oncancel: (() => void) | null; cancel: () => void };
@@ -380,4 +371,98 @@ test("a leaving ask keeps its place among the waiting ones", () => {
   expect([...drawn.leaving]).toEqual([askKey(b!)]);
   // It comes back (an undo): it is waiting again, not leaving.
   expect(withLeaving(drawn.asks, [a!, b!, c!, d!]).leaving.size).toBe(0);
+});
+
+test("typing in Type your answer moves the selected state off row 1 and routes ⌘↩ to the typed answer", async () => {
+  const sent: string[] = [];
+  let fireKey: (() => void) | undefined;
+  const container = await render(
+    <PendingAsks
+      asks={[asked]}
+      onAnswer={(text) => (sent.push(text), Promise.resolve())}
+      registerKey={(fire) => {
+        fireKey = fire;
+        return () => {
+          if (fireKey === fire) fireKey = undefined;
+        };
+      }}
+      onDismiss={() => undefined}
+      asker="Claude Code"
+    />,
+  );
+  const firstRow = () => container.querySelector<HTMLButtonElement>(".acpmux-next-step__answer")!;
+  const other = () => container.querySelector<HTMLElement>(".acpmux-next-step__other")!;
+  const field = () => container.querySelector<HTMLInputElement>(".acpmux-next-step__other input")!;
+  const window = dom!.window;
+  const setDraft = async (value: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(field(), value);
+      field().dispatchEvent(new window.Event("input", { bubbles: true }));
+    });
+  };
+
+  expect(firstRow().classList.contains("is-primary")).toBe(true);
+  expect(other().hasAttribute("data-selected")).toBe(false);
+  expect(other().hasAttribute("data-typed")).toBe(false);
+
+  // Focusing Type your answer moves selection off row 1.
+  await act(async () => field().focus());
+  expect(firstRow().classList.contains("is-primary")).toBe(false);
+  expect(other().hasAttribute("data-selected")).toBe(true);
+  expect(other().hasAttribute("data-typed")).toBe(false);
+
+  // Typing marks it typed, and blurring keeps the typed row selected over row 1.
+  await setDraft("why is this happening");
+  expect(other().hasAttribute("data-selected")).toBe(true);
+  expect(other().hasAttribute("data-typed")).toBe(true);
+  await act(async () => field().blur());
+  expect(firstRow().classList.contains("is-primary")).toBe(false);
+  expect(other().hasAttribute("data-selected")).toBe(true);
+
+  // Clearing the text and blurring restores row 1 as selected.
+  await act(async () => field().focus());
+  await setDraft("");
+  await act(async () => field().blur());
+  expect(firstRow().classList.contains("is-primary")).toBe(true);
+  expect(other().hasAttribute("data-selected")).toBe(false);
+
+  // With text typed, ⌘↩ (registerKey) sends the typed answer, not row 1.
+  await setDraft("why is this happening");
+  await act(async () => fireKey?.());
+  expect(sent).toEqual(["> Claude Code: Which look should ship?\n\nwhy is this happening"]);
+});
+
+test("Type your answer's send arrow keeps its own look on ui/Button: off the tab order, disabled until text is typed", async () => {
+  const sent: string[] = [];
+  const container = await render(
+    <PendingAsks
+      asks={[asked]}
+      onAnswer={(text) => (sent.push(text), Promise.resolve())}
+      onDismiss={() => undefined}
+      asker="Claude Code"
+    />,
+  );
+  const send = () => container.querySelector<HTMLButtonElement>(".acpmux-next-step__other .acpmux-next-step__send")!;
+  const field = () => container.querySelector<HTMLInputElement>(".acpmux-next-step__other input")!;
+  const window = dom!.window;
+  // Its own class alone (NextStepCard.css), never ui/Button's classes or data attributes.
+  expect(send().tagName).toBe("BUTTON");
+  expect(send().type).toBe("button");
+  expect(send().className).toBe("acpmux-next-step__send");
+  for (const look of ["data-variant", "data-size", "data-icon", "data-danger"])
+    expect(send().hasAttribute(look), look).toBe(false);
+  expect(send().tabIndex).toBe(-1);
+  expect(send().getAttribute("aria-label")).toBe(translate("composer.send"));
+  expect(send().querySelector(".acpmux-next-step__arrow")).not.toBeNull();
+  // Nothing typed: disabled (natively, so NextStepCard.css's :disabled applies), and a press sends nothing.
+  expect(send().disabled).toBe(true);
+  await act(async () => send().click());
+  expect(sent).toEqual([]);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(field(), "the box");
+    field().dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+  expect(send().disabled).toBe(false);
+  await act(async () => send().click());
+  expect(sent).toEqual(["> Claude Code: Which look should ship?\n\nthe box"]);
 });

@@ -20,7 +20,7 @@ set -euo pipefail
 # behind_hours= lines and writes them to the step summary.
 resolved="$(scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published)"
 printf '%s\n' "$resolved"
-grep -Eq '^commit=[0-9a-f]{40}$' <<<"$resolved"
-grep -Eq '^source_commit=[0-9a-f]{40}$' <<<"$resolved"
-grep -Eq '^key=[0-9a-f]{40}$' <<<"$resolved"
+grep -Eq '^commit=[0-9a-f]{40}$' < <(printf '%s\n' "$resolved")
+grep -Eq '^source_commit=[0-9a-f]{40}$' < <(printf '%s\n' "$resolved")
+grep -Eq '^key=[0-9a-f]{40}$' < <(printf '%s\n' "$resolved")
 printf '%s\n' "$resolved" >> "$GITHUB_OUTPUT"

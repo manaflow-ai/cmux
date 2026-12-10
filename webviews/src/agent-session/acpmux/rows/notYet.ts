@@ -82,7 +82,6 @@ export const NOT_IN_CORPUS: readonly NotYet[] = [
   { field: "row:policyUnenforced", home: "a", builder: "2c", note: "policy" },
   { field: "row:planBuild", home: "a", builder: "2c", note: "a plan's build" },
   { field: "row:memory", home: "a", builder: "2c", note: "a memory offer" },
-  { field: "row:coach", home: "a", builder: "2c", note: "a prompt coach" },
   { field: "row:presetApproval", home: "a", builder: "2c", note: "a preset's approval" },
   { field: "row:offers", home: "a", builder: "2c", note: "session offers" },
   { field: "row:received", home: "a", builder: "2c", note: "a received message" },

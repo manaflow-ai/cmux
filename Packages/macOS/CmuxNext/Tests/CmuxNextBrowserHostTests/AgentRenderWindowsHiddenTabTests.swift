@@ -121,6 +121,88 @@ import Testing
         other.close()
         window.close()
     }
+
+    /// Parking many hidden tabs bounds active off-screen render panels via LRU
+    /// eviction, refreshes recency on repeated agent calls, returns evicted
+    /// panes' views to their home, and transparently re-parks an evicted tab on
+    /// its next agent call.
+    @Test func manyHiddenTabsAreBoundedByLRUAndEvictedTabsReturnHome() {
+        let windows = AgentRenderWindows(windowDraws: { _ in false }, maxParked: 4, idleTimeout: nil)
+        var chromes: [NSView] = []
+        var panes: [PaneStandIn] = []
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300),
+                              styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        for i in 0..<4 {
+            let pane = PaneStandIn(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+            let chrome = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+            window.contentView?.addSubview(pane)
+            pane.addSubview(chrome)
+            panes.append(pane)
+            chromes.append(chrome)
+            #expect(windows.keepRendering(tabID: "tab_\(i)", chrome: chrome, webView: nil))
+        }
+        #expect(windows.parkedCount == 4)
+        // Touch tab_0 so tab_1 becomes the least recently used eviction candidate.
+        #expect(!windows.keepRendering(tabID: "tab_0", chrome: chromes[0], webView: nil))
+        #expect(windows.parkedCount == 4)
+
+        // Drive 196 more hidden tabs (200 total): panel count never exceeds 4.
+        for i in 4..<200 {
+            let chrome = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+            chromes.append(chrome)
+            #expect(windows.keepRendering(tabID: "tab_\(i)", chrome: chrome, webView: nil))
+            #expect(windows.parkedCount <= 4)
+            if i == 4 {
+                // tab_1 (not tab_0) was evicted first and returned to its home pane.
+                #expect(windows.panel(for: "tab_1") == nil)
+                #expect(windows.panel(for: "tab_0") != nil)
+                #expect(panes[1].takenBack == 1)
+                #expect(chromes[1].window === window)
+            }
+        }
+        #expect(windows.parkedCount == 4)
+        #expect(windows.panel(for: "tab_199") != nil)
+        #expect(windows.panel(for: "tab_196") != nil)
+        #expect(windows.panel(for: "tab_195") == nil)
+
+        // Re-driving an evicted tab transparently parks it again while staying bounded.
+        #expect(windows.keepRendering(tabID: "tab_1", chrome: chromes[1], webView: nil))
+        #expect(windows.parkedCount == 4)
+        #expect(windows.panel(for: "tab_1") != nil)
+        #expect(windows.panel(for: "tab_196") == nil)
+
+        for i in 0..<200 { windows.release(tabID: "tab_\(i)") }
+        #expect(windows.parkedCount == 0)
+        window.close()
+    }
+
+    /// An idle parked panel is suspended automatically after `idleTimeout`
+    /// without agent calls, dropping active off-screen render panels to zero.
+    @Test func idleParkedPanelsAreSuspendedAutomatically() async throws {
+        let windows = AgentRenderWindows(windowDraws: { _ in false }, maxParked: 4, idleTimeout: .milliseconds(30))
+        let pane = PaneStandIn(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        let chrome = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        let window = NSWindow(contentRect: pane.frame, styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView?.addSubview(pane)
+        pane.addSubview(chrome)
+
+        #expect(windows.keepRendering(tabID: "tab_idle", chrome: chrome, webView: nil))
+        #expect(windows.parkedCount == 1)
+        #expect(windows.panel(for: "tab_idle") != nil)
+
+        // Wait up to 2s for the 30ms idle suspend timer to fire.
+        let deadline = ContinuousClock.now + .seconds(2)
+        while windows.parkedCount > 0 && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(windows.parkedCount == 0)
+        #expect(windows.panel(for: "tab_idle") == nil)
+        #expect(pane.takenBack == 1)
+        #expect(chrome.window === window)
+        window.close()
+    }
 }
 
 /// A pane: it adds a chrome back to itself, as `PaneContentView.show` does.

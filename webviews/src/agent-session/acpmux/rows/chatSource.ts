@@ -7,15 +7,23 @@
 // where v1's kept tail would be; the store's first window then replaces it in one step.
 import { HOLD_ATTACH_CAPABILITY } from "../attachParams";
 import { type AdaptedChat, ChatAdapter, type ChatRowsContext } from "./adapter";
-import { CHAT_ROWS_OFF, CHAT_ROWS_OTHER_SID, CHAT_ROWS_SLOW, ChatRowsHost, type ChatRowsPost } from "./host";
+import {
+  CHAT_ROWS_OFF,
+  CHAT_ROWS_OTHER_SID,
+  CHAT_ROWS_SLOW,
+  CHAT_ROWS_SURFACE_OFF,
+  ChatRowsHost,
+  type ChatRowsPost,
+} from "./host";
 import { addChatRowsHost, listenForChatRows, receiveChatRows, removeChatRowsHost } from "./receiver";
 import { type ChatFall, ChatRowStore, type ChatRowsSnapshot } from "./store";
 import { SNAPSHOT_GLOBAL } from "../chatSnapshot/shared";
 
 /// What this document knows of the host's switch: `off` once a host said it has no such operation
 /// (`chat.rows.off`: the page host's `unknown_op` or the old bridge's `unsupported`), and then no
-/// open is asked again; `on` once one opened. Page memory; a restart's first open reads `on` from the
-/// chat's saved copy (`rememberedOn`).
+/// open is asked again; `on` once one opened, until a daemon says it serves no chat rows
+/// (`ChatSource.surfaces`). Page memory; a restart's first open reads `on` from the chat's saved copy
+/// (`rememberedOn`).
 export type ChatRowsState = "unknown" | "off" | "on";
 let state: ChatRowsState = "unknown";
 export const chatRowsState = (): ChatRowsState => state;
@@ -92,6 +100,14 @@ export class ChatSource {
   private kept = new Map<string, Kept>();
   /// Chats that fell while shown: v1 until another chat is chosen.
   private fallen = new Set<string>();
+  /// This connection's daemon grants no row store (a `surface_off` fall: its upgrade was refused, or
+  /// granted no `chat`), which holds for the daemon's life. No chat is asked of the store again until
+  /// the client connects again (`connecting`): each ask fell, and its fall ran the select a second
+  /// time (a second host tail read and hold) for every chat a page opened.
+  private refused = false;
+  /// Sids held when the client connected again: a late fall of one is the old connection's, so it
+  /// says nothing of this one's daemon.
+  private before = new Set<string>();
 
   constructor(
     post: ChatRowsPost,
@@ -106,7 +122,26 @@ export class ChatSource {
   /// Whether the page asks the switch at all: not once a host said off, and never of a daemon
   /// without the hold (read from each handshake's capabilities, never remembered).
   asks(capabilities: ReadonlySet<string> | undefined): boolean {
-    return state !== "off" && capabilities?.has(HOLD_ATTACH_CAPABILITY) === true;
+    return state !== "off" && !this.refused && capabilities?.has(HOLD_ATTACH_CAPABILITY) === true;
+  }
+
+  /// The client opens a new connection (a daemon restart, a reconnect): its daemon may grant the
+  /// row store, so the next open asks again.
+  connecting(): void {
+    this.refused = false;
+    this.before = new Set(this.host.store.sidsHeld());
+  }
+
+  /// The `acpmux.v2` surfaces this connection's daemon serves, as its handshake names them
+  /// (`_meta.acpmux.v2Surfaces`, acpmux `initialize.rs`). With no `chat` among them it grants no row
+  /// store: known before any ask, so no chat is asked of the store, where each ask was a host open, a
+  /// hold, a fall and a second select. A host that opened a chat says nothing of this daemon then, so
+  /// the next first open (a reconnect, the chat's saved copy at a restart) guesses a plain attach.
+  /// A daemon from before the field names none (`undefined`): its first ask is the answer (`onFall`).
+  surfaces(names: unknown): void {
+    if (!Array.isArray(names) || names.includes("chat")) return;
+    this.refused = true;
+    if (state === "on") state = "unknown";
   }
 
   /// A host on this page opened a chat on the store: an open asked before its handshake answers
@@ -294,6 +329,8 @@ export class ChatSource {
   }
 
   private onFall(fall: ChatFall): void {
+    if (fall.code === CHAT_ROWS_SURFACE_OFF && !this.before.has(fall.sid)) this.refused = true;
+    this.before.delete(fall.sid);
     const shown = this.shown;
     if (shown?.sid !== fall.sid) return;
     this.fall(shown, fall.code);

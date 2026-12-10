@@ -228,8 +228,6 @@ keyed! {
     AgentHomeParams: ["sessionId"];
     /// `_acpmux/agent_home_resolve`.
     AgentHomeResolveParams: ["sessionId", "accept", "drop"];
-    /// `_acpmux/prompt_coach`.
-    PromptCoachParams: ["sessionId", "coachId"];
     PullRequestActionParams: ["sessionId", "url", "headSha", "action"];
     /// `_acpmux/btw`.
     BtwParams: ["sessionId", "question", "model", "inline", "targetHarness"];
@@ -356,8 +354,9 @@ keyed! {
     SubsessionLimitsParams: ["sessionId", "maxRunning", "workspaceId"];
     /// `acp.trust.get`.
     TrustGetParams: ["cwd", "sessionId", "peer"];
-    /// `acp.trust.set`.
-    TrustSetParams: ["cwd", "level", "sessionId", "peer"];
+    /// `acp.trust.set`. `homeConfirmed`: the person chose the home folder as the chat's folder
+    /// (`server/remote_guard/home_rule.rs`).
+    TrustSetParams: ["cwd", "level", "sessionId", "peer", "homeConfirmed"];
     /// `_acpmux/warm`.
     WarmParams: ["sessionIds", "limit"];
     /// `_acpmux/watch_take_over`.

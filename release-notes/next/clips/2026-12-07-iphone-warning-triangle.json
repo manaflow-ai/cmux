@@ -1,0 +1,11 @@
+{
+  "app": "iphone",
+  "caption": "On iPhone, a tab closed on your Mac is said in a toast that starts with the warning triangle, with Copy Text for what you typed.",
+  "launch_args": ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-no-restore", "-cmuxMobile.settings.horizontalTabs", "<true/>", "-cmux-mobile-demo", "closed-terminal-draft"],
+  "env": {"CMUX_MOBILE_MOCK_AUTH": "1", "CMUX_MOBILE_MOCK_STRIP": "1"},
+  "steps": [
+    {"title": "A terminal tab with a reply typed", "wait": 3},
+    {"title": "The Mac closes the tab: the toast starts with the triangle", "wait": 5, "clip": true}
+  ],
+  "crop": [0, 0, 1, 0.4]
+}

@@ -1,7 +1,7 @@
 //! Adopting a harness's own session (`session/new` with
-//! `_meta.acpmux.adopt = {harness, agentSessionId}`): a Claude Code, Codex
-//! or OpenCode conversation started outside acpmux becomes an acpmux session
-//! that resumes it (`claude --resume <id>`, or ACP `session/load`).
+//! `_meta.acpmux.adopt = {harness, agentSessionId}`): a Claude Code, Codex,
+//! OpenCode or Antigravity conversation started outside acpmux becomes an
+//! acpmux session that resumes it (`claude --resume <id>`, or ACP `session/load`).
 //!
 //! The id comes from a client, so it is checked before it names a file: a
 //! bare id only, found in the harness's own store, or the request fails.
@@ -27,6 +27,42 @@ pub struct AdoptRequest {
     /// `adopt.watch`: show the conversation and follow its transcript without starting a harness
     /// on it, until a client takes it over (`hub/watch.rs`).
     pub watch: bool,
+    /// `endsTerminal` beside `adopt`: the terminal process that runs the conversation now. A family only
+    /// one process may run (Antigravity) ends it before the chat loads the conversation
+    /// (`hub/terminal_owner.rs`); a family the chat can follow ignores it.
+    pub ends_terminal: Option<EndsTerminal>,
+}
+
+/// `endsTerminal: {pid, seenMs, stopsWork?}` on an adopt and on `_acpmux/watch_take_over`: a terminal
+/// process the app saw running a conversation, which acpmux ends so the chat is the only process
+/// on it (`hub/terminal_owner.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EndsTerminal {
+    pub pid: u32,
+    /// When the app saw the process (ms since the epoch). A process that started after that took
+    /// the pid of one that is gone: it is another process and is never signalled. So a request
+    /// sent again later (the page adopts again after Trust, or after a reload) ends nothing new.
+    pub seen_ms: u64,
+    /// `stopsWork: true`: the person agreed that work the agent runs below it (a process it
+    /// started) ends with it. Without it such an agent is not ended (`terminal.works_below`).
+    pub stops_work: bool,
+}
+
+impl EndsTerminal {
+    /// Reads `{pid, seenMs}`; `None` when absent, an error when malformed: a request that names
+    /// a process acpmux cannot read is refused whole, never run as if it named none.
+    pub fn parse(value: Option<&Value>) -> Result<Option<Self>, String> {
+        let Some(value) = value.filter(|v| !v.is_null()) else { return Ok(None) };
+        let pid = value.get("pid").and_then(Value::as_u64).and_then(|p| u32::try_from(p).ok());
+        let seen_ms = value.get("seenMs").and_then(Value::as_u64);
+        match (pid, seen_ms) {
+            (Some(pid), Some(seen_ms)) if pid > 1 => {
+                let stops_work = value.get("stopsWork").and_then(Value::as_bool).unwrap_or(false);
+                Ok(Some(Self { pid, seen_ms, stops_work }))
+            }
+            _ => Err(format!("endsTerminal {value} is not {{pid, seenMs}}")),
+        }
+    }
 }
 
 /// `adopt.ifLive`: a chat live in another process is refused (the
@@ -52,8 +88,11 @@ impl IfLive {
 }
 
 impl AdoptRequest {
-    /// Reads `{harness, agentSessionId, ifLive?, cwdMap?, watch?}`; `None` when
-    /// absent, an error when malformed.
+    /// Reads `adopt: {harness, agentSessionId, ifLive?, cwdMap?, watch?}`; `None` when absent, an
+    /// error when malformed. The terminal agent it ends is `endsTerminal` beside `adopt`, never
+    /// in it: the app's host writes that key, and a chat page cannot (the page's frames keep
+    /// `adopt` whole and lose every key the page policy does not list), so no page names a
+    /// process for acpmux to signal.
     pub fn from_meta(meta: Option<&Value>) -> Result<Option<Self>, String> {
         let Some(adopt) = meta.and_then(|m| m.get("adopt")) else { return Ok(None) };
         let id = adopt
@@ -76,7 +115,16 @@ impl AdoptRequest {
             Some(other) => return Err(format!("adopt cwdMap {other} is not a list of FROM=TO")),
         };
         let watch = adopt.get("watch").and_then(Value::as_bool).unwrap_or(false);
-        Ok(Some(Self { harness, agent_session_id: id.to_owned(), if_live, cwd_map, watch }))
+        let ends_terminal = EndsTerminal::parse(meta.and_then(|m| m.get("endsTerminal")))
+            .map_err(|e| format!("adopt {e}"))?;
+        Ok(Some(Self {
+            harness,
+            agent_session_id: id.to_owned(),
+            if_live,
+            cwd_map,
+            watch,
+            ends_terminal,
+        }))
     }
 }
 
@@ -89,11 +137,14 @@ pub fn parse_cwd_map(text: &str) -> Option<(PathBuf, PathBuf)> {
 
 /// Where the harnesses keep their sessions: `CLAUDE_CONFIG_DIR` (else
 /// `~/.claude`) and `CODEX_HOME` (else `~/.codex`), from the daemon's
-/// environment, else the imported login shell environment.
+/// environment, else the imported login shell environment. Antigravity's
+/// CLI has one store per person (`~/.gemini/antigravity-cli`) and no variable
+/// that moves it.
 #[derive(Debug, Clone)]
 pub struct HarnessHomes {
     pub claude: PathBuf,
     pub codex: PathBuf,
+    pub antigravity: PathBuf,
 }
 
 impl HarnessHomes {
@@ -102,7 +153,21 @@ impl HarnessHomes {
         let dir = |key: &str, default: &str| {
             crate::chats::login_var(key).map(PathBuf::from).unwrap_or_else(|| home.join(default))
         };
-        Self { claude: dir("CLAUDE_CONFIG_DIR", ".claude"), codex: dir("CODEX_HOME", ".codex") }
+        Self {
+            claude: dir("CLAUDE_CONFIG_DIR", ".claude"),
+            codex: dir("CODEX_HOME", ".codex"),
+            antigravity: home.join(ANTIGRAVITY_STORE),
+        }
+    }
+
+    /// The store of `family` (`codex`, `antigravity`; any other family reads Claude Code's, as
+    /// every Claude Code profile does).
+    pub fn of(&self, family: &str) -> PathBuf {
+        match family {
+            "codex" => self.codex.clone(),
+            "antigravity" => self.antigravity.clone(),
+            _ => self.claude.clone(),
+        }
     }
 
     /// These homes with the `CLAUDE_CONFIG_DIR` / `CODEX_HOME` of spawn env
@@ -129,6 +194,23 @@ impl HarnessHomes {
     }
 }
 
+/// Antigravity's store under the person's home folder (`conversations/<id>.db`).
+const ANTIGRAVITY_STORE: &str = ".gemini/antigravity-cli";
+
+/// Whether acpmux can find `family`'s own sessions in a store, so one adopts by its id
+/// (`find`): the families whose chat an adopt may open.
+pub fn has_store(family: &str) -> bool {
+    matches!(family, "claude" | "codex" | "opencode" | "antigravity")
+}
+
+/// Whether acpmux reads `family`'s transcript itself (`adopt_replay.rs`): such a chat shows its
+/// past from the file and can be watched while another process writes it (`hub/watch.rs`). Any
+/// other family's past is what its agent replays on `session/load` (`hub/load_history.rs`), and
+/// only one process may run its conversation at a time.
+pub fn reads_transcript(family: &str) -> bool {
+    matches!(family, "claude" | "codex")
+}
+
 /// A session found in a harness store.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Adoptable {
@@ -145,8 +227,8 @@ pub fn is_bare_id(id: &str) -> bool {
         && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-/// Finds `id` in the store of harness `family` (`claude`, `codex` or
-/// `opencode`). OpenCode's store is its data dir, where the chat index looks.
+/// Finds `id` in the store of harness `family` (`claude`, `codex`, `opencode` or
+/// `antigravity`). OpenCode's store is its data dir, where the chat index looks.
 pub fn find(family: &str, id: &str, homes: &HarnessHomes) -> Result<Adoptable, String> {
     if !is_bare_id(id) {
         return Err(format!("agentSessionId {id:?} is not a session id"));
@@ -155,6 +237,7 @@ pub fn find(family: &str, id: &str, homes: &HarnessHomes) -> Result<Adoptable, S
         "claude" => vec![homes.claude.clone()],
         "codex" => vec![homes.codex.clone()],
         "opencode" => opencode_stores(),
+        "antigravity" => vec![homes.antigravity.clone()],
         other => return Err(format!("adopt is not supported for {other} sessions")),
     };
     stores
@@ -172,6 +255,12 @@ fn find_in(family: &str, id: &str, store: &Path) -> Option<Adoptable> {
             // One DB holds every OpenCode chat; it records the folder in the session row.
             let (db, cwd) = cmux_chat_index::find_opencode_session(store, id)?;
             return Some(Adoptable { file: db, cwd: cwd.map(PathBuf::from) });
+        }
+        "antigravity" => {
+            // One file per conversation. It records no folder acpmux reads: the chat opens in
+            // the folder the adopt names (the terminal's).
+            let db = store.join("conversations").join(format!("{id}.db"));
+            return db.is_file().then_some(Adoptable { file: db, cwd: None });
         }
         _ => return None,
     };

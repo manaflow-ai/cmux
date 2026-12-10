@@ -44,15 +44,21 @@ public final class AgentVoiceMode {
     public func install(accountID: String?) {
         if accountID != self.accountID { stop() }
         self.accountID = accountID
+        #if DEBUG
         if accountID == nil {
             launcher.handler = nil
         } else {
             launcher.handler = { [weak self] (source: any AgentVoiceSource) in self?.toggle(source) }
         }
+        #else
+        // Release has no microphone (``VoiceBuild``): no composer draws a voice button.
+        launcher.handler = nil
+        #endif
     }
 
     /// Starts voice mode on `source`, or ends it when it already runs there.
     public func toggle(_ source: any AgentVoiceSource) {
+        #if DEBUG
         if launcher.activeSourceID == source.voiceSourceID, let session, !session.hasEnded {
             stop()
             return
@@ -100,6 +106,10 @@ public final class AgentVoiceMode {
             }
             await session.start()
         }
+        #else
+        // Release has no microphone (``VoiceBuild``): nothing to start.
+        stop()
+        #endif
     }
 
     /// Ends voice mode and closes its bar.
@@ -123,12 +133,6 @@ public final class AgentVoiceMode {
     /// The agent the bar names.
     public var agentName: String? { session?.agentName }
 
-    /// The Mac whose link the running voice mode uses; nil when off or ended.
-    public var macID: String? {
-        guard let session, !session.hasEnded else { return nil }
-        return source?.voiceMacID
-    }
-
     private static func scriptedLink() -> (any VoiceCallLink)? {
         #if DEBUG
         return ScriptedAgentVoiceLink.requested()
@@ -142,6 +146,7 @@ public final class AgentVoiceMode {
         SHA256.hash(data: Data("cmux-voice-mode:\(accountID)".utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
+    #if DEBUG
     private static func microphoneAllowed() async -> Bool {
         switch AVAudioApplication.shared.recordPermission {
         case .granted: true
@@ -149,5 +154,6 @@ public final class AgentVoiceMode {
         default: await AVAudioApplication.requestRecordPermission()
         }
     }
+    #endif
 }
 #endif

@@ -600,7 +600,7 @@ pub(crate) fn profile_findings(roots: &crate::Roots, profile: &Profile) -> Vec<F
                     if let Some(message) = document {
                         message
                     } else if key == "workspaceColors.indicatorStyle" {
-                        "the profile's value for workspaceColors.indicatorStyle is invalid; use \"dot\", \"leftRail\" or \"fill\" (legacy \"solidFill\" is accepted)".to_owned()
+                        "the profile's value for workspaceColors.indicatorStyle is invalid; use \"glass\", \"dot\", \"leftRail\" or \"fill\" (legacy \"solidFill\" is accepted)".to_owned()
                     } else {
                         format!("the profile's value for {key} is not one that setting accepts")
                     },

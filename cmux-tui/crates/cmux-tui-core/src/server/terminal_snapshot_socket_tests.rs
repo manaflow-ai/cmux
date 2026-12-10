@@ -1483,3 +1483,9 @@ fn latest_screen_first_bench() {
 
 #[path = "history_window_socket_tests.rs"]
 mod history_window;
+
+#[path = "terminal_snapshot_attach_resize_tests.rs"]
+mod attach_resize;
+
+#[path = "frame_resize_socket_tests.rs"]
+mod frame_resize;

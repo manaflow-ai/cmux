@@ -21,8 +21,8 @@ import Testing
     /// Every item a press or click opened.
     private(set) var activated: [LayoutItemID] = []
 
-    /// `pinsAreLinks`: the Pinned rows are links (same ids) instead of workspaces. A pinned workspace never drags
-    /// (`LayoutItem.isMovable(in:)`), so a test of a block row's drag itself drags pinned links.
+    /// `pinsAreLinks`: the Pinned rows are links (same ids) instead of workspaces. This table takes every drop, but the
+    /// reducer's never lets a pinned workspace out of Pinned (`drag_begin`'s pin tier), so a drop-out test drags links.
     init(pinsAreLinks: Bool = false) {
         _ = NSApplication.shared
         let top = LayoutSection(id: SidebarLayoutDocument.topSectionID, region: .top, look: .builtIn, arrangement: .list, items: [Self.home])

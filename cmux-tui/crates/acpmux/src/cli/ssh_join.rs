@@ -2,7 +2,7 @@
 //! (cmuxterm-hq docs/design/remote-spin-up.md, section 2.1).
 //!
 //! Leo, 2026-11-16: "keep improving the usability and experience of the remote product. it should
-//! not take much at all to simply spin shit up".
+//! not take much at all to simply spin stuff up".
 //!
 //! One join underneath: the hub join (`cmux-tui/scripts/machine-join.sh`, served by the hub at
 //! `/v1/machines/join.sh`). The script downloads the build for the far machine's own OS and

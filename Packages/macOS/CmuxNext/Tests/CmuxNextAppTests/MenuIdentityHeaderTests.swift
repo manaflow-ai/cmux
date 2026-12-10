@@ -99,13 +99,21 @@ struct MenuIdentityHeaderTests {
         MenuIdentityHeader.install(in: menu, registry: registry, target: target, name: "api", rename: "renameWorkspace")
         let header = try #require(menu.items.first?.view as? MenuIdentityHeaderView)
         let field = try #require(header.field)
-        let window = NSWindow(contentRect: header.frame, styleMask: .borderless, backing: .buffered, defer: true)
-        defer { window.closeAfterTest() }
-        window.contentView = header
-        let editor = try #require(field.currentEditor() as? MenuFieldEditor, "the name field edits with the menu's field editor")
+        // Only the open menu's own window keeps a view's `enclosingMenuItem`: moving the header into a test window
+        // takes it out of its item (measured on macOS 26.7 and 27.0). So the header stays the item's view, out of
+        // any window, and the field editor sits in the field, as AppKit places it while the field edits.
+        let editor = try #require(field.cell?.fieldEditor(for: field) as? MenuFieldEditor, "the name field edits with the menu's field editor")
+        let undo = WindowUndo()
+        editor.delegate = undo
+        editor.allowsUndo = true
+        editor.string = field.stringValue
+        field.addSubview(editor)
+        // The delegate is not retained: keep it to the end, then take it off.
+        defer { withExtendedLifetime((undo, menu)) { editor.delegate = nil }; editor.removeFromSuperview() }
+        #expect(editor.enclosingMenuItem === menu.items.first)
         func command(_ character: String, _ keyCode: UInt16, shift: Bool = false) throws -> NSEvent {
             try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shift ? [.command, .shift] : .command, timestamp: 0,
-                                          windowNumber: window.windowNumber, context: nil, characters: character,
+                                          windowNumber: 0, context: nil, characters: character,
                                           charactersIgnoringModifiers: character, isARepeat: false, keyCode: keyCode))
         }
 
@@ -186,6 +194,12 @@ struct MenuIdentityHeaderTests {
 @MainActor private final class PressRecorder: NSResponder {
     var presses = 0
     override func mouseDown(with event: NSEvent) { presses += 1 }
+}
+
+/// Stands in for the menu window's undo manager, which a field editor out of a window has not.
+@MainActor private final class WindowUndo: NSObject, NSTextViewDelegate {
+    let manager = UndoManager()
+    func undoManager(for view: NSTextView) -> UndoManager? { manager }
 }
 
 @MainActor private final class Box {

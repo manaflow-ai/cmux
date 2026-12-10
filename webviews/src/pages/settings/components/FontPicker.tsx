@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "../../../ui/Button";
 import { Combobox } from "../../../ui/Combobox";
 import { Popover } from "../../../ui/Popover";
+import { usePopoverTrigger } from "../../../ui/popoverTrigger";
 import { Icon } from "../icons";
 import { t } from "../strings";
 import { DEFAULT_FONT_ROW, fontFace, fontRows } from "../fontPickerModel";
@@ -46,10 +47,6 @@ export function FontPicker({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-  // A press on the button while the list is open closes it as a press outside; the click that
-  // follows must not open it again. Never closed yet: no guard, or a click in the page's first
-  // 400 ms would do nothing.
-  const closedAt = useRef(Number.NEGATIVE_INFINITY);
   const showing = useRef<string | null>(null);
   const owner = useRef<object | null>(null);
   const dwell = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -89,7 +86,6 @@ export function FontPicker({
     dwell.current = setTimeout(() => preview(target), DWELL_MS);
   };
   const dismiss = () => {
-    closedAt.current = performance.now();
     setOpen(false);
     setQuery("");
   };
@@ -113,6 +109,11 @@ export function FontPicker({
     });
   };
   const { rows, recent: recentRows } = fontRows({ names, recent, query });
+  const triggerProps = usePopoverTrigger(open && !disabled, (next) => {
+    if (disabled) return;
+    if (next) setOpen(true);
+    else close();
+  });
   return (
     <span className="domain">
       <Button
@@ -120,20 +121,17 @@ export function FontPicker({
         type="button"
         className="button domain-button"
         data-font-picker=""
+        data-popup-open={open && !disabled ? "" : undefined}
         aria-labelledby={labelId}
-        aria-haspopup="dialog"
-        aria-expanded={open}
         disabled={disabled}
         style={value ? { fontFamily: face(value) } : undefined}
-        onClick={() => {
-          if (open) close();
-          else if (performance.now() - closedAt.current > 400) setOpen(true);
-        }}
+        {...triggerProps}
       >
         {value ?? defaultLabel}
         <Icon name="chevron.popup" className="popup-caret" />
       </Button>
       <Popover
+        id={triggerProps["aria-controls"]}
         open={open && !disabled}
         onOpenChange={(next) => (next ? setOpen(true) : close())}
         anchor={anchor}

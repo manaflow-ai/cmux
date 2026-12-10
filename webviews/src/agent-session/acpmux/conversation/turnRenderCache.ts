@@ -25,6 +25,8 @@ export const L1_MAX_ENTRIES = 2048;
 export const L1_MAX_BYTES = 8 * 1024 * 1024;
 export const L2_MAX_ENTRIES = 4096;
 export const L2_MAX_BYTES = 24 * 1024 * 1024;
+/// The most keys kept as "not on disk". Past it the set starts over, and those keys are asked once more.
+const ABSENT_MAX_KEYS = 16_384;
 
 export type CachedKeyedBlock = { key: string; block: MdBlock };
 
@@ -57,6 +59,8 @@ export type DiskRecord = {
 
 /// Persistence backend (IndexedDB in browsers/webviews; injectable in unit tests).
 export interface RenderCacheDiskBackend {
+  /// The records the store has for `keys`. Rejects when the read did not run to its end: a key
+  /// with no record in a resolved read is one the store does not have.
   getMany(keys: readonly string[]): Promise<DiskRecord[]>;
   putMany(records: readonly DiskRecord[]): Promise<void>;
   prune(maxEntries: number, maxBytes: number): Promise<void>;
@@ -87,11 +91,13 @@ export function markdownCacheKey(source: string, messageAt: number | undefined):
 }
 
 /// Stable content-hash key for a finished row's measured height at a given width, scale, and look.
+/// `hash`: the text's `contentHash`, when the caller has it.
 export function rowHeightCacheKey(
   row: CacheableRow,
   width: number,
   scale: number,
   lookKey: string,
+  hash?: string,
 ): string | undefined {
   if (row.streaming) return undefined;
   const text = row.text;
@@ -99,7 +105,7 @@ export function rowHeightCacheKey(
   const roundedWidth = Math.round(width * 2) / 2;
   const roundedScale = Math.round(scale * 100) / 100;
   const kind = row.kind ?? "";
-  return `row:${roundedWidth}:${roundedScale}:${lookKey}:${kind}:${contentHash(text)}`;
+  return `row:${roundedWidth}:${roundedScale}:${lookKey}:${kind}:${hash ?? contentHash(text)}`;
 }
 
 function estimateBytes(value: unknown): number {
@@ -167,7 +173,7 @@ export function createIndexedDbBackend(dbName = DB_NAME): RenderCacheDiskBackend
       if (keys.length === 0) return [];
       const db = await openDb();
       if (!db) return [];
-      return new Promise((resolve) => {
+      return new Promise((resolve, reject) => {
         try {
           const tx = db.transaction(STORE_NAME, "readonly");
           const store = tx.objectStore(STORE_NAME);
@@ -180,10 +186,12 @@ export function createIndexedDbBackend(dbName = DB_NAME): RenderCacheDiskBackend
             };
           }
           tx.oncomplete = () => resolve(found);
-          tx.onerror = () => resolve(found);
-          tx.onabort = () => resolve(found);
-        } catch {
-          resolve([]);
+          // A read that stopped part way says nothing of the keys it did not reach.
+          const stopped = () => reject(new Error("render cache read did not end"));
+          tx.onerror = stopped;
+          tx.onabort = stopped;
+        } catch (error) {
+          reject(error);
         }
       });
     },
@@ -294,6 +302,36 @@ export class TurnRenderCache {
   private flushIdle: number | undefined;
   private writesSincePrune = 0;
   private inFlightHydrate = new Set<string>();
+  /// A row's text hash, by row object. A chat's rows are read at each commit (`putRowHeights`,
+  /// `hydrateRows`), a streamed chunk included, and a hash reads the whole text: made again for every
+  /// row at every commit, it cost more than the rows' own work, and more with every row of the chat.
+  /// `key`: the height key last built from it, for that kind, width, scale and look.
+  private readonly hashes = new WeakMap<
+    object,
+    { text: string; hash: string; kind?: string; width?: number; scale?: number; look?: string; key?: string }
+  >();
+  /// A row's disk keys, by row object, with the text, time, kind, width, scale and look they are for.
+  /// `settled`: the `drops` count at which each key was in L1 or absent. No key left either since
+  /// while the count is the same, so the row has nothing to ask.
+  private readonly rowKeys = new WeakMap<
+    object,
+    {
+      text: string;
+      at: number | undefined;
+      kind: string | undefined;
+      variant: string;
+      keys: string[];
+      settled?: number;
+    }
+  >();
+  /// Counts the times an entry left L1 other than by its own replacement, or the absent keys started over.
+  private drops = 0;
+  /// Keys a whole disk read did not find. They are not asked again until they are written: a row has
+  /// up to three keys and most rows have no record under one of them, so every commit asked the disk
+  /// for them again.
+  private readonly absent = new Set<string>();
+  /// Keys written while a read of them was in flight: that read's "not found" is older than the write.
+  private readonly writtenInFlight = new Set<string>();
 
   /// Counters for diagnostics, benchmarks, and unit tests.
   stats = {
@@ -328,6 +366,7 @@ export class TurnRenderCache {
       if (oldestKey === undefined) break;
       const oldest = this.l1.get(oldestKey);
       this.l1.delete(oldestKey);
+      this.drops += 1;
       if (oldest) this.l1Bytes -= oldest.bytes;
     }
   }
@@ -342,6 +381,8 @@ export class TurnRenderCache {
 
   private enqueueDisk(key: string, kind: "md" | "row", bytes: number, payload: CachedMarkdownParse | RowHeight): void {
     if (!this.backend) return;
+    this.absent.delete(key);
+    if (this.inFlightHydrate.has(key)) this.writtenInFlight.add(key);
     this.pending.set(key, {
       key,
       schema: RENDER_CACHE_SCHEMA,
@@ -415,9 +456,32 @@ export class TurnRenderCache {
     this.enqueueDisk(key, "md", bytes, parsed);
   }
 
+  /// `rowHeightCacheKey` with the row's text hash kept from its last use.
+  private rowKey(row: CacheableRow, width: number, scale: number, lookKey: string): string | undefined {
+    const text = row.text;
+    if (row.streaming || !text) return undefined;
+    let kept = this.hashes.get(row);
+    if (kept?.text !== text) this.hashes.set(row, (kept = { text, hash: contentHash(text) }));
+    else if (
+      kept.key !== undefined &&
+      kept.kind === row.kind &&
+      kept.width === width &&
+      kept.scale === scale &&
+      kept.look === lookKey
+    )
+      return kept.key;
+    const key = rowHeightCacheKey(row, width, scale, lookKey, kept.hash);
+    kept.kind = row.kind;
+    kept.width = width;
+    kept.scale = scale;
+    kept.look = lookKey;
+    kept.key = key;
+    return key;
+  }
+
   /// Synchronous L1 lookup for a finished row's measured height at `(width, scale, lookKey)`.
   getRowHeight(row: CacheableRow, width: number, scale: number, lookKey: string): RowHeight | undefined {
-    const key = rowHeightCacheKey(row, width, scale, lookKey);
+    const key = this.rowKey(row, width, scale, lookKey);
     if (!key) return undefined;
     const entry = this.touchL1(key);
     if (entry && entry.kind === "row" && isValidRowHeight(entry.payload)) {
@@ -431,7 +495,7 @@ export class TurnRenderCache {
   /// Records a finished row's measured height in L1 and queues disk persistence.
   putRowHeight(row: CacheableRow, width: number, scale: number, lookKey: string, height: RowHeight): void {
     if (!isValidRowHeight(height)) return;
-    const key = rowHeightCacheKey(row, width, scale, lookKey);
+    const key = this.rowKey(row, width, scale, lookKey);
     if (!key) return;
     const clean: RowHeight = {
       width: height.width,
@@ -458,7 +522,7 @@ export class TurnRenderCache {
       if (row.streaming || !row.text) continue;
       const measured = heights.get(row);
       if (!measured || Math.abs(measured.width - width) > 0.5) continue;
-      const key = rowHeightCacheKey(row, width, scale, lookKey);
+      const key = this.rowKey(row, width, scale, lookKey);
       if (!key) continue;
       const existing = this.l1.get(key);
       if (
@@ -475,6 +539,8 @@ export class TurnRenderCache {
 
   /// Hydrates L1 from disk in a single batched transaction for any finished rows (both their
   /// Markdown parses and their measured heights) not already warm in L1. Never throws.
+  /// Callers pass a chat's rows at each commit: a row's keys are built once, and a key the disk does
+  /// not have is asked once.
   async hydrateRows(
     rows: readonly (CacheableRow & { at?: number })[],
     width: number,
@@ -483,49 +549,64 @@ export class TurnRenderCache {
   ): Promise<number> {
     if (!this.backend || rows.length === 0) return 0;
     const keys: string[] = [];
+    // The width and scale as the row key rounds them.
+    const variant = `${Math.round(width * 2) / 2}:${Math.round(scale * 100) / 100}:${lookKey}`;
     for (const row of rows) {
-      if (row.streaming || !row.text) continue;
-      const mdKey = markdownCacheKey(row.text, row.at);
-      if (!this.l1.has(mdKey) && !this.inFlightHydrate.has(mdKey)) {
-        keys.push(mdKey);
-        this.inFlightHydrate.add(mdKey);
+      const text = row.text;
+      if (row.streaming || !text) continue;
+      let kept = this.rowKeys.get(row);
+      if (!kept || kept.text !== text || kept.at !== row.at || kept.kind !== row.kind || kept.variant !== variant) {
+        const of = [markdownCacheKey(text, row.at)];
+        // Also without messageAt (many callers omit messageAt).
+        if (row.at !== undefined) of.push(markdownCacheKey(text, undefined));
+        const rowKey = width > 0 ? this.rowKey(row, width, scale, lookKey) : undefined;
+        if (rowKey) of.push(rowKey);
+        this.rowKeys.set(row, (kept = { text, at: row.at, kind: row.kind, variant, keys: of }));
+      } else if (kept.settled === this.drops) continue;
+      let settled = true;
+      for (const key of kept.keys) {
+        if (this.l1.has(key) || this.absent.has(key)) continue;
+        settled = false;
+        if (this.inFlightHydrate.has(key)) continue;
+        keys.push(key);
+        this.inFlightHydrate.add(key);
       }
-      // Also check without messageAt (many callers omit messageAt).
-      if (row.at !== undefined) {
-        const mdKeyPlain = markdownCacheKey(row.text, undefined);
-        if (!this.l1.has(mdKeyPlain) && !this.inFlightHydrate.has(mdKeyPlain)) {
-          keys.push(mdKeyPlain);
-          this.inFlightHydrate.add(mdKeyPlain);
-        }
-      }
-      if (width > 0) {
-        const rowKey = rowHeightCacheKey(row, width, scale, lookKey);
-        if (rowKey && !this.l1.has(rowKey) && !this.inFlightHydrate.has(rowKey)) {
-          keys.push(rowKey);
-          this.inFlightHydrate.add(rowKey);
-        }
-      }
+      if (settled) kept.settled = this.drops;
     }
     if (keys.length === 0) return 0;
     try {
       const records = await this.backend.getMany(keys);
-      let loaded = 0;
+      // The keys this read gave an entry for.
+      const usable = new Set<string>();
       for (const rec of records) {
         if (rec.schema !== RENDER_CACHE_SCHEMA) continue;
         if (rec.kind === "md" && isValidMarkdownParse(rec.payload)) {
           this.setL1(rec.key, { kind: "md", bytes: rec.bytes || estimateBytes(rec.payload), payload: rec.payload });
-          loaded += 1;
+          usable.add(rec.key);
         } else if (rec.kind === "row" && isValidRowHeight(rec.payload)) {
           this.setL1(rec.key, { kind: "row", bytes: rec.bytes || 128, payload: rec.payload });
-          loaded += 1;
+          usable.add(rec.key);
         }
       }
+      const loaded = usable.size;
       this.stats.diskHydrated += loaded;
+      // The read ran to its end: a key with no record, or with one of no use, is not on disk.
+      if (this.absent.size + keys.length > ABSENT_MAX_KEYS) {
+        this.absent.clear();
+        this.drops += 1;
+      }
+      for (const key of keys) {
+        if (!usable.has(key) && !this.writtenInFlight.has(key) && !this.pending.has(key)) this.absent.add(key);
+      }
       return loaded;
     } catch {
+      // A read that failed says nothing of its keys: they are asked again.
       return 0;
     } finally {
-      for (const key of keys) this.inFlightHydrate.delete(key);
+      for (const key of keys) {
+        this.inFlightHydrate.delete(key);
+        this.writtenInFlight.delete(key);
+      }
     }
   }
 
@@ -538,6 +619,9 @@ export class TurnRenderCache {
     this.l1Bytes = 0;
     this.pending.clear();
     this.inFlightHydrate.clear();
+    this.absent.clear();
+    this.writtenInFlight.clear();
+    this.drops += 1;
   }
 }
 

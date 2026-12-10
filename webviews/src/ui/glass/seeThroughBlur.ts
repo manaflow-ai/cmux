@@ -65,6 +65,13 @@ export function overlaps(a: DOMRectReadOnly, b: DOMRectReadOnly): boolean {
   return a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 }
 
+/** Whether the element paints: one hidden by `visibility`, `display` or `content-visibility` shows
+ * nothing for an underlay to hide. */
+function paints(element: Element, view: Window): boolean {
+  if (typeof element.checkVisibility === "function") return element.checkVisibility({ visibilityProperty: true });
+  return view.getComputedStyle(element).visibility !== "hidden";
+}
+
 /** The surface's hole in `target`'s own box (the filter's user space is the element's border box). */
 export function holeIn(
   surface: DOMRectReadOnly,
@@ -329,7 +336,10 @@ export function attachSeeThroughBlur(
     if (shown && keepUnderlayOver)
       for (const element of keepUnderlayOver(surface)) {
         watch(element, false);
-        if (overlaps(rect, element.getBoundingClientRect())) unblurrable = true;
+        // Only a composer that paints: a parked chat's dock (PaneBody.tsx PARKED_DOCK_STYLE) stays
+        // mounted under New Tab, hidden at the pane's foot, and a long suggestions list over it
+        // dropped the App's glass for the opaque underlay (Lucas, 2026-12-01).
+        if (overlaps(rect, element.getBoundingClientRect()) && paints(element, view)) unblurrable = true;
       }
     surface.toggleAttribute(OVER_ATTRIBUTE, blurrable && !unblurrable);
     surface.toggleAttribute(KEEPS_UNDERLAY_ATTRIBUTE, unblurrable);

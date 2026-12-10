@@ -172,7 +172,7 @@ export type FlashEvent = {
   phase: "turn-end" | "mid-turn";
 };
 
-/// Rows drawn for less than this read as a flash (Leo, 2026-11-22: "sub-second in and out bullshit").
+/// Rows drawn for less than this read as a flash (Leo, 2026-11-22: "sub-second in and out nonsense").
 export const FLASH_MS = 1_000;
 
 export type SimOptions = {
@@ -594,8 +594,8 @@ export function createSimulation(scenario: SimScenario, options: SimOptions = {}
     }
 
     // (d) what Leo saw 22:05-22:11Z on 2026-11-22 (test/fixtures/chat-sim/leo-2205-subagent-burst.ndjson):
-    // "ENTIRE THING FUCKING BLANKED AND FUCKING SHIFTED AND PLAYED SOME BULLSHIT ANIMATIONS WHEN YOU
-    // STARTED A SUBAGENT"; "WHY DID IT FUCKING DISPLAY NOTHING THEN COPY BUTTONS THEN YOU SENT SHIT THEN
+    // "Entire thing blanked and shifted and played some nonsense animations when you
+    // started a subagent"; "Why did it display nothing then copy buttons then you sent stuff then
     // MY STEER WENT UNDER IT".
     if (rows.length > 0) drewRows = true;
     else if (drewRows) flag("d-blank", "", "the chat drew no row after it drew some");

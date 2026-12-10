@@ -13,11 +13,15 @@
 set -uo pipefail
 root="$(git rev-parse --show-toplevel)"
 cd "$root" || exit 1
-work="$(mktemp -d "${TMPDIR:-/tmp}/release-compile-step.XXXXXX")"
+# On the work volume, not in a fleet step's small TMPDIR image (lib/build-scratch.sh).
+# shellcheck source=scripts/cmux-next/lib/build-scratch.sh
+source scripts/cmux-next/lib/build-scratch.sh
+work="$(cmux_next_build_scratch_dir release-compile-step)" || exit 1
 export RUNNER_TEMP="$work" GITHUB_ENV="$work/github-env" GITHUB_OUTPUT="$work/github-output"
 export GITHUB_STEP_SUMMARY="$work/summary.md"
 : >"$GITHUB_ENV"; : >"$GITHUB_OUTPUT"
-export CMUX_NEXT_RELEASE_DERIVED_DATA="$work/DerivedData"
+# Named like the RUNNER_TEMP lanes (cmux-next-*), so the stale-module retry may clear it now that it is not under /tmp.
+export CMUX_NEXT_RELEASE_DERIVED_DATA="$work/cmux-next-release-compile"
 trap 'rm -rf -- "$work"' EXIT
 results=()
 failed=0

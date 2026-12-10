@@ -121,8 +121,9 @@
       mask-image: none;
     }
 
-    /* Nested links sit inside the expanding group. The folder cutout belongs to top-level tabs. */
-    :root[data-settings-look="refined"]:not([data-settings-folder-tab="pill"]) .settings .sidebar-scroll-viewport:not(:has(.section-link[data-section-link][aria-current])) {
+    /* Nested links sit inside the expanding group. The folder cutout belongs to top-level tabs. The
+       category list hidden while a search shows (SettingsApp) cuts out nothing. */
+    :root[data-settings-look="refined"]:not([data-settings-folder-tab="pill"]) .settings .sidebar-scroll-viewport:not(:has(.section-list:not([hidden]) .section-link[data-section-link][aria-current])) {
       background: var(--cmux-sidebar-surface, transparent);
     }
 
@@ -227,22 +228,21 @@
   margin-top: var(--ds-space-3);
 }
 
-:root[data-settings-look="refined"] .settings :is(.row, .more-options) {
+:root[data-settings-look="refined"] .settings :is(.row, .disclosure-row) {
   padding: var(--look-row-pad-y) var(--look-row-pad-x);
   border-radius: 0;
   box-shadow: none;
 }
 
 /* The line sits on top of every row after the first, drawn as a background image so it stays off
-   the card's sides and a hover fill keeps it. A collapsed row has no height and so no line. The More
-   Options toggle draws none, above or below: it reads as the card's quiet last line, and the rows it
-   opens part from each other only (Lucas 2026-11-11: the lines around it "felt weird"). A row in a
+   the card's sides and a hover fill keeps it. A search result after its card's first draws it too. The
+   disclosure row draws none, above or below: it reads as the card's quiet last line (Lucas 2026-11-11:
+   the lines around it "felt weird"). A row in a
    `.card-busy` fieldset (layout.css) is after the first unless it opens a fieldset that opens the list. */
 :root[data-settings-look="refined"] .settings .rows > .row:not(:first-child),
 :root[data-settings-look="refined"] .settings .rows > :where(.card-busy) > .row:not(:first-child),
 :root[data-settings-look="refined"] .settings .rows > :where(.card-busy:not(:first-child)) > .row:first-child,
-:root[data-settings-look="refined"] .settings .more-options-rows .row:not(:first-child),
-:root[data-settings-look="refined"] .settings .rows > .collapse[data-open] ~ .collapse[data-open] .row {
+:root[data-settings-look="refined"] .settings .rows > .search-slot:not([data-edge~="first"]) .row {
   background-image: linear-gradient(var(--look-line), var(--look-line));
   background-position: center top;
   background-size: calc(100% - 2 * var(--look-line-inset)) 1px;
@@ -367,8 +367,8 @@
     center / contain no-repeat;
 }
 /* Over a picture the caret takes the primary ink so it stays readable over busy art. */
-:root[data-cmux-see-through]:not([data-reduce-transparency], [data-glass="off"])[data-settings-look="refined"] .settings .ui-select-button .ui-select-chevron,
-:root[data-cmux-see-through]:not([data-reduce-transparency], [data-glass="off"])[data-settings-look="refined"] .bg-popover .ui-select-button .ui-select-chevron {
+:root[data-cmux-see-through]:not([data-reduce-transparency])[data-settings-look="refined"] .settings .ui-select-button .ui-select-chevron,
+:root[data-cmux-see-through]:not([data-reduce-transparency])[data-settings-look="refined"] .bg-popover .ui-select-button .ui-select-chevron {
   color: var(--polish-ink);
 }
 
@@ -393,19 +393,26 @@
 
 /* The glass cards (Chief) are their group's container already: match the standard card fill, border,
    and radius so they inherit the same surface as every other Settings card while keeping opaque
-   fallbacks under Reduce Transparency and Liquid Glass off. */
+   fallbacks under Reduce Transparency. */
 :root[data-settings-look="refined"] .settings .group.ui-glass.ui-glass-content {
   --glass-rim-shadow: none;
   border: var(--look-card-border-width) solid var(--look-card-border);
   border-radius: var(--look-card-radius);
 }
 
-@media not (prefers-reduced-transparency: reduce) {
-  :root[data-settings-look="refined"]:not([data-reduce-transparency], [data-glass="off"])
-    .settings
-    .group.ui-glass.ui-glass-content {
-    --glass-tint: var(--look-card-fill);
-    background: var(--look-card-fill);
+:root[data-settings-look="refined"]:not([data-reduce-transparency])
+  .settings
+  .group.ui-glass.ui-glass-content {
+  --glass-tint: var(--look-card-fill);
+  background: var(--look-card-fill);
+}
+
+/* Positive media query instead of `@media not (...)`: WebKit treats unknown `prefers-reduced-transparency`
+   as false when negated, which dropped the rule above in WKWebView (glass.css:634). */
+@media (prefers-reduced-transparency: reduce) {
+  :root:root[data-settings-look="refined"] .settings .group.ui-glass.ui-glass-content {
+    --glass-tint: var(--glass-opaque);
+    background: var(--glass-opaque);
   }
 }
 
@@ -420,21 +427,21 @@
   box-shadow: inset 0 1px var(--look-line);
 }
 
-/* More Options: the card's row that opens the rows behind it in place (MoreOptions.tsx). Quiet at
-   rest: its count and chevron are muted. Its label is a button's, in the text ink: muted, it read 1.8:1
+/* A disclosure row: a card's quiet last row that opens a list below it in place (an agent's All N
+   Settings, AgentSettingsSection.tsx). Its label is a button's, in the text ink: muted, it read 1.8:1
    over a busy picture in dark (control-contrast-11, #aaaaaa on #7c7c7c). */
-.more-options {
-  --more-options-inset: var(--ds-space-2);
-  --more-options-inset-top: var(--ds-space-1);
-  --more-options-inset-bottom: var(--ds-space-1);
-  --more-options-min-height: var(--ds-control-primary);
+.disclosure-row {
+  --disclosure-row-inset: var(--ds-space-2);
+  --disclosure-row-inset-top: var(--ds-space-1);
+  --disclosure-row-inset-bottom: var(--ds-space-1);
+  --disclosure-row-min-height: var(--ds-control-primary);
   position: relative;
   isolation: isolate;
   display: flex;
   align-items: center;
   gap: var(--ds-space-2);
   width: 100%;
-  min-height: var(--more-options-min-height);
+  min-height: var(--disclosure-row-min-height);
   border: 0;
   background-color: transparent;
   color: var(--muted-text);
@@ -446,78 +453,60 @@
 }
 
 /* The fill's corner subtracts its inset and the card's border from the card's outer radius. */
-.more-options::before {
+.disclosure-row::before {
   content: "";
   position: absolute;
-  inset: var(--more-options-inset-top) var(--more-options-inset) var(--more-options-inset-bottom);
+  inset: var(--disclosure-row-inset-top) var(--disclosure-row-inset) var(--disclosure-row-inset-bottom);
   z-index: var(--layer-backdrop);
   border-radius: min(
     max(
       var(--page-size-2),
-      calc(var(--look-card-radius, var(--card-radius)) - var(--look-card-border-width) - var(--more-options-inset))
+      calc(var(--look-card-radius, var(--card-radius)) - var(--look-card-border-width) - var(--disclosure-row-inset))
     ),
-    calc((var(--more-options-min-height) - var(--more-options-inset-top) - var(--more-options-inset-bottom)) / 2)
+    calc((var(--disclosure-row-min-height) - var(--disclosure-row-inset-top) - var(--disclosure-row-inset-bottom)) / 2)
   );
   pointer-events: none;
 }
 
-.more-options:not([data-open]) {
-  --more-options-inset-bottom: var(--more-options-inset);
+.disclosure-row:not([data-open]) {
+  --disclosure-row-inset-bottom: var(--disclosure-row-inset);
 }
 
-:root[data-settings-look="refined"] .settings .more-options {
-  padding-top: calc(var(--look-row-pad-y) + (var(--more-options-inset-top) - var(--more-options-inset-bottom)) / 2);
-  padding-bottom: calc(var(--look-row-pad-y) + (var(--more-options-inset-bottom) - var(--more-options-inset-top)) / 2);
+:root[data-settings-look="refined"] .settings .disclosure-row {
+  padding-top: calc(var(--look-row-pad-y) + (var(--disclosure-row-inset-top) - var(--disclosure-row-inset-bottom)) / 2);
+  padding-bottom: calc(var(--look-row-pad-y) + (var(--disclosure-row-inset-bottom) - var(--disclosure-row-inset-top)) / 2);
 }
 
-.more-options:hover,
-.more-options[data-open],
-.more-options .more-options-label {
+.disclosure-row:hover,
+.disclosure-row[data-open],
+.disclosure-row .disclosure-row-label {
   color: var(--text);
 }
 
-.more-options:hover::before {
+.disclosure-row:hover::before {
   background-color: var(--polish-hover, var(--accent-soft));
 }
 
-.more-options:active::before {
+.disclosure-row:active::before {
   background-color: var(--polish-pressed, var(--row-focus));
 }
 
-.more-options:focus-visible,
-:root[data-settings-look="refined"] .settings .more-options:focus-visible {
+.disclosure-row:focus-visible,
+:root[data-settings-look="refined"] .settings .disclosure-row:focus-visible {
   /* The ring is the rounded shape's (below); the page's square button ring must not draw too. */
   outline: none;
 }
 
-.more-options:focus-visible::before {
+.disclosure-row:focus-visible::before {
   box-shadow: 0 0 0 2px var(--polish-focus, var(--accent));
 }
 
-.more-options-label {
+.disclosure-row-label {
   flex: 1;
 }
 
-.more-options-count {
-  font-variant-numeric: tabular-nums;
-}
-
-/* The shared chevron points down. Closed, it is turned to point at the label; open, it points down
-   at the rows that opened below. The turn is the only change: label and count keep their place. */
-.more-options-chevron {
-  width: var(--ds-icon-12);
-  height: var(--ds-icon-12);
-  rotate: -90deg;
-  transition: rotate var(--motion-hover) var(--motion-ease);
-}
-
-.more-options[data-open] .more-options-chevron {
-  rotate: 0deg;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .more-options,
-  .more-options-chevron {
+  .disclosure-row {
     transition: none;
   }
 }
@@ -795,7 +784,7 @@
   --look-control-line-hover: transparent;
 }
 
-:root[data-cmux-see-through]:not([data-reduce-transparency], [data-glass="off"])[data-settings-look="refined"] .settings {
+:root[data-cmux-see-through]:not([data-reduce-transparency])[data-settings-look="refined"] .settings {
   --look-card-fill: color-mix(in srgb, var(--polish-ink) 4.5%, transparent);
   --look-control-fill: color-mix(in srgb, var(--polish-ink) 9.5%, transparent);
   --look-control-fill-hover: color-mix(in srgb, var(--polish-ink) 14%, transparent);
@@ -817,12 +806,16 @@
 }
 
 :root[data-settings-look="refined"] .settings .section-link {
-  min-height: var(--look-px-30);
-  border-radius: var(--look-control-radius);
   color: var(--polish-muted);
-  font-size: var(--text-body);
   font-weight: 400;
   transition: color var(--cmux-motion-micro) var(--look-ease);
+}
+
+/* A search starting or ending moves no link's color (the sidebar's `data-searching`, SettingsApp): the shown page's
+   link loses its mark as the first key draws the results and takes it back with the key that ends
+   them, and a key moves nothing. */
+:root[data-settings-look="refined"] .settings .sidebar[data-searching] .section-link {
+  transition: none;
 }
 
 :root[data-settings-look="refined"] .settings .section-link .section-icon {
@@ -856,6 +849,12 @@
   line-height: 1.25;
 }
 
+:root[data-settings-look="refined"] .settings .search-results {
+  /* A far search category's box (layout.css .category-sketch) counts this look's group spacing and titles. */
+  --sketch-group-gap: var(--look-section-gap);
+  --sketch-title: calc(var(--text-body) * 1.35 + var(--look-px-9));
+}
+
 :root[data-settings-look="refined"] .settings .group-title {
   margin: 0 var(--grid-half-step) var(--look-px-9);
   font-size: var(--text-body);
@@ -878,6 +877,13 @@
 :root[data-settings-look="refined"] .settings .rows .row {
   min-height: var(--look-row-min-h);
   padding: var(--ds-space-3) var(--ds-space-4);
+}
+
+/* Single-line Environments directory rows stay compact and let .rows > .row own the single inset hairline. */
+:root[data-settings-look="refined"] .settings .rows .row.project-setup-list-row {
+  min-height: var(--ds-control-primary);
+  padding: var(--ds-space-2) var(--ds-space-4);
+  border-bottom: 0;
 }
 
 :root[data-settings-look="refined"] .settings .row-main {
@@ -907,14 +913,16 @@
 
 /* Tactile dropdown buttons, theme/accent pickers, and row action buttons matching the Lab 1:1:
    30px height, 7px radius, 1px subtle border, inset 1px top highlight + contact shadow, crisp 12px chevron. */
-:root[data-settings-look="refined"] .settings .row-control .select .ui-select-button {
+:root[data-settings-look="refined"] .settings .row-control .select .ui-select-button,
+:root[data-settings-look="refined"] .settings .devices-field .select .ui-select-button,
+:root[data-settings-look="refined"] .settings .chief-editor .select .ui-select-button {
   width: auto;
   min-width: 0;
   height: var(--look-px-30);
   min-height: var(--look-px-30);
   padding: 0 var(--look-px-28) 0 var(--look-px-11);
   border: 1px solid var(--look-control-line);
-  border-radius: var(--look-control-radius); /* radius-allow: refined settings control corner */
+  border-radius: var(--cmux-button-radius, var(--look-control-radius)); /* radius-allow: refined settings control corner */ /* concentric-allow: button radius matches host control corner */
   background: var(--look-control-fill);
   color: var(--polish-ink);
   font-size: var(--text-body);
@@ -927,17 +935,27 @@
     box-shadow var(--cmux-motion-micro) var(--look-ease);
 }
 
-:root[data-settings-look="refined"] .settings .row-control .select .ui-select-button {
+:root[data-settings-look="refined"] .settings .chief-editor .select .ui-select-button {
+  width: 100%;
+}
+
+:root[data-settings-look="refined"] .settings .row-control .select .ui-select-button,
+:root[data-settings-look="refined"] .settings .devices-field .select .ui-select-button,
+:root[data-settings-look="refined"] .settings .chief-editor .select .ui-select-button {
   box-shadow: var(--look-control-shadow);
 }
 
-:root[data-settings-look="refined"] .settings .row-control .select .ui-select-button:is(:hover, [data-popup-open]):not(:disabled, [data-disabled]) {
+:root[data-settings-look="refined"] .settings .row-control .select .ui-select-button:is(:hover, [data-popup-open]):not(:disabled, [data-disabled]),
+:root[data-settings-look="refined"] .settings .devices-field .select .ui-select-button:is(:hover, [data-popup-open]):not(:disabled, [data-disabled]),
+:root[data-settings-look="refined"] .settings .chief-editor .select .ui-select-button:is(:hover, [data-popup-open]):not(:disabled, [data-disabled]) {
   background: var(--look-control-fill-hover);
   border-color: var(--look-control-line-hover);
   box-shadow: var(--look-control-shadow-hover);
 }
 
-:root[data-settings-look="refined"] .settings .row-control .select .ui-select-button:focus-visible {
+:root[data-settings-look="refined"] .settings .row-control .select .ui-select-button:focus-visible,
+:root[data-settings-look="refined"] .settings .devices-field .select .ui-select-button:focus-visible,
+:root[data-settings-look="refined"] .settings .chief-editor .select .ui-select-button:focus-visible {
   outline: none;
   border-color: var(--polish-focus);
   box-shadow: var(--look-control-shadow);
@@ -957,30 +975,71 @@
   color: var(--polish-ink);
 }
 
-:root[data-settings-look="refined"] .settings .row-control :is(.button, .theme-button):not(.ui-btn, .danger, .agent-tools-copied),
-:root[data-settings-look="refined"] .settings .row-control .ui-button.ui-btn[data-variant="subtle"]:not([data-danger], .danger, .agent-tools-copied) {
+/* Unified geometry and typography for all standard Settings action buttons (subtle, solid, danger,
+   and ghost in button groups) so sibling buttons like Switch Account… and Sign Out match exactly. */
+:root[data-settings-look="refined"] .settings :is(.button, .theme-button):not(.ui-btn, .link-button, .devices-copy, .bg-more-btn, .bg-seg-ctrl-btn, .accounts-sec-action, .models-more, .models-add),
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn:not([data-icon], .ui-select-button, .ui-dialog-button, .link-button, .customize-progress__next, .customize-progress__more, .customize-progress__open, .devices-copy, .bg-more-btn, .bg-seg-ctrl-btn, .accounts-sec-action, .models-more, .models-add, .models-dialog-close) {
   height: var(--look-px-30);
   min-height: var(--look-px-30);
   padding: 0 12px;
-  border: 1px solid var(--look-control-line);
-  border-radius: var(--look-control-radius); /* radius-allow: refined settings control corner */
-  background: var(--look-control-fill);
-  color: var(--polish-ink);
+  border-radius: var(--cmux-button-radius, var(--look-control-radius)); /* radius-allow: refined settings control corner */ /* concentric-allow: button radius matches host control corner */
   font-size: var(--look-text-12-5);
   font-weight: var(--look-weight-medium);
+  line-height: 1;
   letter-spacing: -0.005em;
+}
+
+/* A section header's actions (GroupHeader; Cloud Environments' Refresh beside Add environment, issue
+   74462): the rule above draws text buttons 30 px tall but skips icon buttons, which stayed 28 and
+   top-aligned, so Refresh sat high beside its label. The icon button takes the same square, the
+   actions center on one line, and the lead-in starts on its title's edge, not 2 px left of it. */
+:root[data-settings-look="refined"] .settings .group-actions {
+  align-items: center;
+}
+:root[data-settings-look="refined"] .settings .group-actions > .ui-button.ui-btn[data-icon] {
+  width: var(--look-px-30);
+  height: var(--look-px-30);
+  min-height: var(--look-px-30);
+  padding: 0;
+}
+:root[data-settings-look="refined"] .settings .group-header .group-heading > .row-help {
+  margin-inline-start: var(--grid-half-step);
+}
+
+:root[data-settings-look="refined"] .settings :is(.button, .theme-button):not(.ui-btn, .danger, .link-button, .devices-copy, .bg-more-btn, .bg-seg-ctrl-btn, .accounts-sec-action, .models-more, .models-add),
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"]:not([data-danger], .danger, [data-icon], .ui-select-button, .ui-dialog-button, .link-button, .customize-progress__next, .customize-progress__more, .customize-progress__open, .devices-copy, .bg-more-btn, .bg-seg-ctrl-btn, .accounts-sec-action, .models-more, .models-add, .models-dialog-close) {
+  border: 1px solid var(--look-control-line);
+  background: var(--look-control-fill);
+  color: var(--polish-ink);
   transition:
     background-color var(--cmux-motion-micro) var(--look-ease),
     border-color var(--cmux-motion-micro) var(--look-ease),
     box-shadow var(--cmux-motion-micro) var(--look-ease);
 }
 
-:root[data-settings-look="refined"] .settings .row-control :is(.button, .theme-button):not(.ui-btn, .danger, .agent-tools-copied),
-:root[data-settings-look="refined"] .settings .row-control .ui-button.ui-btn[data-variant="subtle"]:not([data-danger], .danger, .agent-tools-copied) {
+:root[data-settings-look="refined"] .settings :is(.button, .theme-button):not(.ui-btn, .danger, .link-button, .devices-copy, .bg-more-btn, .bg-seg-ctrl-btn, .accounts-sec-action, .models-more, .models-add),
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"]:not([data-danger], .danger, [data-icon], .ui-select-button, .ui-dialog-button, .link-button, .customize-progress__next, .customize-progress__more, .customize-progress__open, .devices-copy, .bg-more-btn, .bg-seg-ctrl-btn, .accounts-sec-action, .models-more, .models-add, .models-dialog-close) {
   box-shadow: var(--look-control-shadow);
 }
 
-:root[data-settings-look="refined"] .settings .row-control .theme-button {
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"][data-danger]:not([data-icon], .ui-dialog-button),
+:root[data-settings-look="refined"] .settings .button.danger:not(.ui-btn) {
+  border: 1px solid var(--look-border-52);
+  background: var(--look-bg-53);
+  color: var(--look-ink-51);
+  transition:
+    background-color var(--cmux-motion-micro) var(--look-ease),
+    border-color var(--cmux-motion-micro) var(--look-ease),
+    color var(--cmux-motion-micro) var(--look-ease),
+    box-shadow var(--cmux-motion-micro) var(--look-ease);
+}
+
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"][data-danger]:not([data-icon], .ui-dialog-button),
+:root[data-settings-look="refined"] .settings .button.danger:not(.ui-btn) {
+  box-shadow: var(--look-control-shadow);
+}
+
+:root[data-settings-look="refined"] .settings .row-control :is(.ui-button.ui-btn, .button).theme-button {
   width: auto;
   max-width: 260px;
   padding: 0 var(--look-px-9) 0 var(--look-px-11);
@@ -989,14 +1048,32 @@
   font-weight: 400;
 }
 
-:root[data-settings-look="refined"] .settings .row-control :is(.button, .theme-button):not(.ui-btn, .danger, .agent-tools-copied):is(:hover, [data-popup-open]):not(:disabled, [data-disabled]),
-:root[data-settings-look="refined"] .settings .row-control .ui-button.ui-btn[data-variant="subtle"]:not([data-danger], .danger, .agent-tools-copied):is(:hover, [data-popup-open]):not(:disabled, [data-disabled]) {
+:root[data-settings-look="refined"] .settings :is(.button, .theme-button):not(.ui-btn, .danger, .link-button, .devices-copy, .bg-more-btn, .bg-seg-ctrl-btn, .accounts-sec-action, .models-more, .models-add, .agent-tools-copied):is(:hover, [data-popup-open]):not(:disabled, [data-disabled]),
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"]:not([data-danger], .danger, [data-icon], .ui-select-button, .ui-dialog-button, .link-button, .customize-progress__next, .customize-progress__more, .customize-progress__open, .devices-copy, .bg-more-btn, .bg-seg-ctrl-btn, .accounts-sec-action, .models-more, .models-add, .models-dialog-close, .agent-tools-copied):is(:hover, [data-popup-open]):not(:disabled, [data-disabled]) {
   background: var(--look-control-fill-hover);
   border-color: var(--look-control-line-hover);
+}
+
+:root[data-settings-look="refined"] .settings :is(.button, .theme-button):not(.ui-btn, .danger, .link-button, .devices-copy, .bg-more-btn, .bg-seg-ctrl-btn, .accounts-sec-action, .models-more, .models-add, .agent-tools-copied):is(:hover, [data-popup-open]):not(:disabled, [data-disabled]),
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"]:not([data-danger], .danger, [data-icon], .ui-select-button, .ui-dialog-button, .link-button, .customize-progress__next, .customize-progress__more, .customize-progress__open, .devices-copy, .bg-more-btn, .bg-seg-ctrl-btn, .accounts-sec-action, .models-more, .models-add, .models-dialog-close, .agent-tools-copied):is(:hover, [data-popup-open]):not(:disabled, [data-disabled]) {
   box-shadow: var(--look-control-shadow-hover);
 }
 
-:root[data-settings-look="refined"] .settings .row-control .ui-button.ui-btn[data-variant="subtle"]:focus-visible {
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"][data-danger]:not([data-icon], .ui-dialog-button):is(:hover, [data-popup-open]):not(:disabled, [data-disabled]),
+:root[data-settings-look="refined"] .settings .button.danger:not(.ui-btn):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--look-ink-51) 14%, transparent);
+  border-color: color-mix(in srgb, var(--look-ink-51) 34%, transparent);
+  color: color-mix(in srgb, var(--look-ink-51) 75%, var(--polish-ink));
+}
+
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"][data-danger]:not([data-icon], .ui-dialog-button):is(:hover, [data-popup-open]):not(:disabled, [data-disabled]),
+:root[data-settings-look="refined"] .settings .button.danger:not(.ui-btn):hover:not(:disabled) {
+  box-shadow: var(--look-control-shadow-hover);
+}
+
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"]:not([data-icon], .ui-dialog-button):focus-visible,
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn[data-variant="subtle"][data-danger]:not([data-icon], .ui-dialog-button):focus-visible,
+:root[data-settings-look="refined"] .settings .button.danger:not(.ui-btn):focus-visible {
   outline: none;
   border-color: var(--polish-focus);
   box-shadow: var(--look-control-shadow);
@@ -1040,12 +1117,12 @@
   }
 }
 
-/* Item-aligned select popups (Linear / Lab styling: concentric 10/4/6, matched 12px left & 30px right
-   edges with the trigger button so the menu opens flush over its trigger with zero width bloat). */
+/* Item-aligned select popups (Linear / Lab styling: concentric 10/4/6, matched 12px left & 16px
+   trailing icon centers so the chevron and checkmark land on the exact same pixel). */
 :root[data-settings-look="refined"] .ui-popup.ui-select-popup[data-item-aligned] {
   position: relative;
   top: var(--item-align-shift-y, 0px);
-  min-width: var(--anchor-width, 0px);
+  min-width: calc(var(--anchor-width, 0px) + 2px);
   height: var(--item-align-h, auto);
   max-height: var(--item-align-max-h, calc(100vh - 24px));
   overflow: hidden;
@@ -1151,14 +1228,15 @@
 :root[data-settings-look="refined"] .ui-popup.ui-select-popup[data-item-aligned] .ui-menu-item {
   min-height: 28px;
   padding-inline-start: 8px;
-  padding-inline-end: var(--look-px-26);
+  padding-inline-end: calc(var(--look-px-26) - 1px);
   font-size: var(--text-body);
   font-weight: 400;
-  letter-spacing: -0.008em;
+  letter-spacing: -0.005em;
 }
 
 :root[data-settings-look="refined"] .ui-popup.ui-select-popup[data-item-aligned] .ui-menu-item .ui-menu-check {
-  inset-inline-end: 8px;
+  width: 12px;
+  inset-inline-end: var(--look-px-6);
   color: var(--polish-ink);
   opacity: 0.72;
 }
@@ -1181,13 +1259,16 @@
 }
 
 :root[data-settings-look="refined"] .settings .ui-switch .ui-switch-thumb {
-  width: 26px;
+  inset-inline-start: var(--ui-switch-inset);
+  inset-inline-end: var(--look-px-16);
+  width: auto;
   height: var(--look-px-16);
+  translate: none;
   border-radius: var(--ds-radius-full, 999px);
   background: var(--look-bg-3);
   transition:
-    translate var(--cmux-motion-standard) var(--look-ease-switch),
-    width var(--cmux-motion-micro) var(--look-ease),
+    inset-inline-start var(--cmux-motion-standard) var(--look-ease-switch),
+    inset-inline-end var(--cmux-motion-standard) var(--look-ease-switch),
     background-color var(--cmux-motion-micro) var(--cmux-ease-out);
 }
 
@@ -1195,9 +1276,12 @@
   box-shadow: var(--look-thumb-shadow);
 }
 
-:root[data-settings-look="refined"] .settings .ui-switch:active .ui-switch-thumb {
-  /* pressed-state: allow Tahoe switch thumb elongates while pressed */
-  width: 28px;
+:root[data-settings-look="refined"] .settings .ui-switch:not([data-checked]):active .ui-switch-thumb {
+  /* pressed-state: allow Tahoe switch thumb elongates strictly inward from the pinned left edge */
+  inset-inline-end: var(--look-px-14);
+  transition:
+    inset-inline-end var(--cmux-motion-micro) var(--look-ease),
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out);
 }
 
 :root[data-settings-look="refined"] .settings .ui-switch[data-checked] {
@@ -1206,13 +1290,18 @@
 }
 
 :root[data-settings-look="refined"] .settings .ui-switch[data-checked] .ui-switch-thumb {
+  inset-inline-start: var(--look-px-16);
+  inset-inline-end: var(--ui-switch-inset);
+  translate: none;
   background: var(--look-bg-6);
-  translate: 14px 0;
 }
 
 :root[data-settings-look="refined"] .settings .ui-switch[data-checked]:active .ui-switch-thumb {
-  /* pressed-state: allow Tahoe switch thumb shifts to stay inset while elongated */
-  translate: 12px 0;
+  /* pressed-state: allow Tahoe switch thumb elongates strictly inward to the left while right edge stays pinned */
+  inset-inline-start: var(--look-px-14);
+  transition:
+    inset-inline-start var(--cmux-motion-micro) var(--look-ease),
+    background-color var(--cmux-motion-micro) var(--cmux-ease-out);
 }
 
 /* Refined sliders closer to the Lab (4px track, 15px crisp elevated thumb) */
@@ -1316,7 +1405,7 @@
     box-shadow var(--cmux-motion-micro) var(--look-ease);
 }
 
-:root[data-cmux-see-through]:not([data-reduce-transparency], [data-glass="off"])[data-settings-look="refined"]
+:root[data-cmux-see-through]:not([data-reduce-transparency])[data-settings-look="refined"]
   .settings
   :is(.text-size-card, .tile-card)
   .ui-text-size__tile {
@@ -1420,7 +1509,7 @@
   min-height: var(--look-px-30);
   padding: 0 12px;
   border: 1px solid transparent;
-  border-radius: var(--look-control-radius); /* radius-allow: refined settings control corner */
+  border-radius: var(--cmux-button-radius, var(--look-control-radius)); /* radius-allow: refined settings control corner */ /* concentric-allow: button radius matches host control corner */
   background: var(--accent);
   color: var(--on-accent);
   font-size: var(--look-text-12-5);
@@ -1578,8 +1667,8 @@
 }
 
 :root[data-settings-look="refined"] .settings .thumb-box-glass {
-  background:
-    var(--look-bg-19);
+  /* glass-opaque-allow: miniature wallpaper preview thumbnail swatch, not a glass overlay */
+  background: var(--look-bg-19);
 }
 
 :root[data-settings-look="refined"] .settings .thumb-bar {
@@ -2248,8 +2337,8 @@
   position: fixed;
   z-index: var(--layer-modal);
   border-radius: var(--look-card-radius);
+  /* glass-opaque-allow: Reduce Transparency fallback fill only (glass.css applies it under Reduce Transparency) */
   --glass-opaque: var(--surface-popup);
-  --glass-tint: var(--surface-popup);
   --glass-elevation: var(--elevation-2);
   border: var(--look-card-border-width, 1px) solid var(--look-popup-edge);
   overflow: hidden;
@@ -2295,7 +2384,7 @@
 :root[data-settings-look="refined"] .bg-popover .art-browser-search .button {
   height: var(--look-px-30);
   min-height: var(--look-px-30);
-  border-radius: var(--look-control-radius); /* radius-allow: refined settings control corner */
+  border-radius: var(--cmux-button-radius, var(--look-control-radius)); /* radius-allow: refined settings control corner */ /* concentric-allow: button radius matches host control corner */
   background: var(--look-control-fill);
   border: 1px solid var(--look-control-line);
   color: var(--polish-ink);
@@ -2310,65 +2399,101 @@
   padding-right: var(--look-px-26);
 }
 
-/* When a window background is active, turn select dropdowns, model pickers, row menus, and the background library popover into frosted glass. */
-@media not (prefers-reduced-transparency: reduce) {
-  :root[data-cmux-see-through]:not([data-reduce-transparency], [data-glass="off"])[data-settings-look="refined"]
-    :is(.ui-popup.ui-select-popup, .ui-popup.models-picker, .ui-popup.models-row-menu, .bg-popover).ui-glass {
-    --glass-tint: light-dark(
-      color-mix(in srgb, var(--glass-surface) 44%, transparent),
-      color-mix(in srgb, var(--glass-surface) 20%, transparent)
-    ) !important;
-    --glass-backdrop: blur(var(--ds-transient-web-blur)) saturate(var(--ds-transient-web-saturation)) !important;
-    --ui-scroll-arrow-fade: transparent;
-  }
-
-  :root[data-cmux-see-through]:not([data-reduce-transparency], [data-glass="off"], [data-borders="none"], [data-cmux-borders="none"])[data-settings-look="refined"]
-    :is(.ui-popup.ui-select-popup, .ui-popup.models-picker, .ui-popup.models-row-menu, .bg-popover).ui-glass {
-    --glass-rim-shadow:
-      inset 0 var(--cmux-hairline, 0.5px) 0 0 light-dark(rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.16)),
-      inset 0 0 0 var(--cmux-hairline, 0.5px) light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.12)) !important;
-  }
-
-  :root[data-cmux-see-through]:not([data-reduce-transparency], [data-glass="off"])[data-settings-look="refined"]
-    .models-dialog.ui-glass {
-    --glass-tint: light-dark(
-      color-mix(in srgb, var(--glass-surface) 62%, transparent),
-      color-mix(in srgb, var(--glass-surface) 36%, transparent)
-    ) !important;
-    --glass-backdrop: blur(var(--ds-transient-web-blur)) saturate(var(--ds-transient-web-saturation)) !important;
-  }
-
-  :root[data-cmux-see-through]:not([data-reduce-transparency], [data-glass="off"], [data-borders="none"], [data-cmux-borders="none"])[data-settings-look="refined"]
-    .models-dialog.ui-glass {
-    --glass-rim-shadow:
-      inset 0 var(--cmux-hairline, 0.5px) 0 0 light-dark(rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.18)),
-      inset 0 0 0 var(--cmux-hairline, 0.5px) light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.14)) !important;
-  }
-
-  :root[data-cmux-see-through]:not([data-reduce-transparency], [data-glass="off"])[data-settings-look="refined"]
-    .bg-popover.ui-glass {
-    --look-control-fill: color-mix(in srgb, var(--polish-ink) 9%, transparent);
-    --look-control-fill-hover: color-mix(in srgb, var(--polish-ink) 14%, transparent);
-    border-color: transparent;
-  }
-
-  :root[data-cmux-see-through]:not([data-reduce-transparency], [data-glass="off"])[data-settings-look="refined"]
+/* When a window background is active, turn select dropdowns, pickers, row menus, and the background library popover into frosted glass.
+   Do not wrap in `@media not (prefers-reduced-transparency: reduce)`: WebKit treats that unknown feature as false when negated (glass.css:634). */
+:root[data-cmux-see-through]:not([data-reduce-transparency])[data-settings-look="refined"]
+  :is(
+    .ui-popup.ui-select-popup,
+    .ui-popup.models-picker,
+    .ui-popup.models-row-menu,
+    .ui-popup.theme-popover,
+    .ui-popup.domain-panel,
     .bg-popover
-    :is(.search .search-input, .art-browser-search .ui-input) {
-    background: var(--look-control-fill);
-    color: var(--polish-ink);
-    border: 1px solid var(--look-control-line);
-    --ui-input-glass-underlay: transparent;
+  ).ui-glass {
+  --glass-tint: light-dark(
+    color-mix(in srgb, var(--glass-surface) 44%, transparent),
+    color-mix(in srgb, var(--glass-surface) 20%, transparent)
+  ) !important;
+  --glass-backdrop: blur(var(--ds-transient-web-blur)) saturate(var(--ds-transient-web-saturation)) !important;
+  --ui-scroll-arrow-fade: transparent;
+}
+
+:root[data-cmux-see-through]:not([data-reduce-transparency], [data-borders="none"], [data-cmux-borders="none"])[data-settings-look="refined"]
+  :is(
+    .ui-popup.ui-select-popup,
+    .ui-popup.models-picker,
+    .ui-popup.models-row-menu,
+    .ui-popup.theme-popover,
+    .ui-popup.domain-panel,
+    .bg-popover
+  ).ui-glass {
+  --glass-rim-shadow:
+    inset 0 var(--cmux-hairline, 0.5px) 0 0 light-dark(rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0.16)),
+    inset 0 0 0 var(--cmux-hairline, 0.5px) light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.12)) !important;
+}
+
+:root[data-cmux-see-through]:not([data-reduce-transparency])[data-settings-look="refined"]
+  .models-dialog.ui-glass {
+  --glass-tint: light-dark(
+    color-mix(in srgb, var(--glass-surface) 62%, transparent),
+    color-mix(in srgb, var(--glass-surface) 36%, transparent)
+  ) !important;
+  --glass-backdrop: blur(var(--ds-transient-web-blur)) saturate(var(--ds-transient-web-saturation)) !important;
+}
+
+:root[data-cmux-see-through]:not([data-reduce-transparency], [data-borders="none"], [data-cmux-borders="none"])[data-settings-look="refined"]
+  .models-dialog.ui-glass {
+  --glass-rim-shadow:
+    inset 0 var(--cmux-hairline, 0.5px) 0 0 light-dark(rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.18)),
+    inset 0 0 0 var(--cmux-hairline, 0.5px) light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.14)) !important;
+}
+
+:root[data-cmux-see-through]:not([data-reduce-transparency])[data-settings-look="refined"]
+  .bg-popover.ui-glass {
+  --look-control-fill: color-mix(in srgb, var(--polish-ink) 9%, transparent);
+  --look-control-fill-hover: color-mix(in srgb, var(--polish-ink) 14%, transparent);
+  border-color: transparent;
+}
+
+:root[data-cmux-see-through]:not([data-reduce-transparency])[data-settings-look="refined"]
+  .bg-popover
+  :is(.search .search-input, .art-browser-search .ui-input) {
+  background: var(--look-control-fill);
+  color: var(--polish-ink);
+  border: 1px solid var(--look-control-line);
+  --ui-input-glass-underlay: transparent;
+}
+
+:root[data-cmux-see-through]:not([data-reduce-transparency])[data-settings-look="refined"]
+  .bg-popover
+  :is(.bg-pop-lip, .bg-pop-status, .bg-pop-drop-box) {
+  background: color-mix(in srgb, var(--polish-ink) 2%, transparent);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root:root[data-cmux-see-through][data-settings-look="refined"]
+    :is(
+      .ui-popup.ui-select-popup,
+      .ui-popup.models-picker,
+      .ui-popup.models-row-menu,
+      .ui-popup.theme-popover,
+      .ui-popup.domain-panel,
+      .bg-popover,
+      .models-dialog
+    ).ui-glass {
+    --glass-tint: var(--glass-opaque) !important;
+    --glass-backdrop: none !important;
+    --glass-rim-shadow: inset 0 0 0 var(--cmux-hairline, 0.5px) var(--glass-edge) !important;
   }
 
-  :root[data-cmux-see-through]:not([data-reduce-transparency], [data-glass="off"])[data-settings-look="refined"]
+  :root:root[data-cmux-see-through][data-settings-look="refined"]
     .bg-popover
     :is(.bg-pop-lip, .bg-pop-status, .bg-pop-drop-box) {
-    background: color-mix(in srgb, var(--polish-ink) 2%, transparent);
+    background: color-mix(in srgb, var(--polish-ink) 3%, var(--surface-popup));
   }
 }
 
-:root[data-cmux-see-through]:not([data-reduce-transparency], [data-glass="off"])[data-settings-look="refined"]
+:root[data-cmux-see-through]:not([data-reduce-transparency])[data-settings-look="refined"]
   .bg-popover
   .bg-pop-swatch[aria-pressed="true"] {
   box-shadow: 0 0 0 2px var(--accent);
@@ -2756,6 +2881,12 @@
   }
 }
 
+:root[data-settings-look="refined"] .settings .accounts-row {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
 :root[data-settings-look="refined"] .settings .accounts-row > .row-main {
   gap: 12px;
   align-items: center;
@@ -2785,6 +2916,52 @@
 
 :root[data-settings-look="refined"] .settings .accounts-service-icon svg {
   display: block;
+}
+
+:root[data-settings-look="refined"] .settings .accounts-service-icon.accounts-service-icon-cmux,
+:root[data-settings-look="refined"] .settings .accounts-service-icon.accounts-avatar {
+  position: relative;
+  border-radius: var(--ds-radius-full, 999px);
+  overflow: hidden;
+}
+
+:root[data-settings-look="refined"] .settings .accounts-service-icon.accounts-service-icon-cmux:not(.accounts-avatar) {
+  box-shadow: inset 0 0 0 1px var(--look-line);
+}
+
+:root[data-settings-look="refined"] .settings .accounts-row[data-account="cmux"] > .accounts-body.accounts-body-flush {
+  padding-left: var(--look-px-44);
+}
+
+:root[data-settings-look="refined"] .settings .accounts-service-icon.accounts-avatar-photo {
+  background: transparent;
+}
+
+:root[data-settings-look="refined"] .settings .accounts-service-icon.accounts-avatar-photo::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--ds-radius-full, 999px);
+  box-shadow: inset 0 0 0 1px var(--look-line);
+  pointer-events: none;
+}
+
+:root[data-settings-look="refined"] .settings .accounts-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  border-radius: var(--ds-radius-full, 999px);
+}
+
+:root[data-settings-look="refined"] .settings .accounts-service-icon.accounts-avatar-initials {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: var(--text-caption);
+  font-weight: var(--look-weight-medium);
+  line-height: 1;
+  letter-spacing: -0.01em;
+  user-select: none;
 }
 
 :root[data-settings-look="refined"] .settings .accounts-title-line {
@@ -2819,6 +2996,12 @@
   color: var(--look-ink-44);
   background: var(--look-bg-45);
   border-color: var(--look-border-46);
+}
+
+:root[data-settings-look="refined"] .settings .accounts-status[data-status="danger"] {
+  color: var(--look-ink-51);
+  background: var(--look-bg-53);
+  border-color: var(--look-border-52);
 }
 
 :root[data-settings-look="refined"] .settings .accounts-dot {
@@ -2859,15 +3042,18 @@
 :root[data-settings-look="refined"] .settings .accounts-buttons {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
   flex-wrap: nowrap;
 }
 
 :root[data-settings-look="refined"] .settings .accounts-buttons .accounts-primary-btn {
   background: var(--look-bg-47);
   color: var(--look-ink-48);
-  border-color: var(--look-border-49);
+  border: 1px solid var(--look-border-49);
   font-weight: var(--look-weight-medium);
+}
+
+:root[data-settings-look="refined"] .settings .accounts-buttons .accounts-primary-btn {
   box-shadow: var(--look-shadow-50);
 }
 
@@ -2875,11 +3061,6 @@
   display: inline-flex;
   align-items: center;
   gap: var(--look-px-5);
-  height: 28px;
-  min-height: 28px;
-  padding: 0 var(--look-px-10);
-  font-size: var(--look-text-12-5);
-  font-weight: var(--look-weight-480);
   color: var(--polish-ink);
   background: transparent;
   border-color: transparent;
@@ -2890,23 +3071,12 @@
   opacity: 0.55;
 }
 
-:root[data-settings-look="refined"] .settings .accounts-buttons .accounts-ghost-btn,
-:root[data-settings-look="refined"] .settings .accounts-buttons .accounts-ghost-danger {
-  height: 28px;
-  min-height: 28px;
-  padding: 0 var(--look-px-9);
-  font-size: var(--text-detail);
-  font-weight: var(--look-weight-book);
+:root[data-settings-look="refined"] .settings .accounts-ghost-btn,
+:root[data-settings-look="refined"] .settings .accounts-ghost-danger {
   color: var(--polish-muted);
   background: transparent;
   border-color: transparent;
   box-shadow: none;
-}
-
-:root[data-settings-look="refined"] .settings .accounts-buttons .button.danger {
-  color: var(--look-ink-51);
-  border-color: var(--look-border-52);
-  background: var(--look-bg-53);
 }
 
 :root[data-settings-look="refined"] .settings .accounts-sub-action {
@@ -2939,6 +3109,22 @@
   margin: 0;
 }
 
+/* ── Refined Devices Tab ─────────────────────────────────────────────────── */
+:root[data-settings-look="refined"] .settings .devices-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 var(--grid-half-step) var(--ds-space-3);
+}
+
+:root[data-settings-look="refined"] .settings .devices-status-pill {
+  height: auto;
+  min-height: var(--look-px-19);
+  padding: var(--grid-half-step) var(--look-px-7);
+  line-height: 1.25;
+}
+
 :root[data-settings-look="refined"] .settings .devices-status {
   display: inline-flex;
   align-items: center;
@@ -2963,6 +3149,212 @@
 
 :root[data-settings-look="refined"] .settings .devices-status[data-tone="danger"] .accounts-dot {
   color: var(--look-ink-51);
+}
+
+:root[data-settings-look="refined"] .settings .devices-device > .row-main {
+  align-items: center;
+  gap: var(--ds-space-3);
+}
+
+:root[data-settings-look="refined"] .settings .devices-service-icon {
+  margin-top: 0;
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .devices-service-icon[data-offline] {
+  color: var(--polish-muted);
+  opacity: 0.68;
+}
+
+:root[data-settings-look="refined"] .settings .devices-glyph-host {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+:root[data-settings-look="refined"] .settings .devices-online-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--look-px-5);
+  color: var(--polish-muted);
+  font-size: var(--text-detail);
+  font-weight: var(--weight-regular);
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .devices-online-dot {
+  width: var(--look-px-6);
+  height: var(--look-px-6);
+  border-radius: var(--ds-radius-full, 999px);
+  background: var(--look-ink-56);
+  flex: none;
+}
+
+:root[data-settings-look="refined"] .settings .devices-badge {
+  border-color: var(--look-line);
+  border-radius: var(--ds-radius-full, 999px);
+}
+
+:root[data-settings-look="refined"] .settings .devices-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--look-px-5);
+}
+
+:root[data-settings-look="refined"] .settings .devices-meta-sep {
+  opacity: 0.5;
+}
+
+:root[data-settings-look="refined"] .settings .devices-controls {
+  align-self: center;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: var(--ds-space-2);
+}
+
+:root[data-settings-look="refined"] .settings .devices-screen-action {
+  gap: var(--look-px-6);
+}
+
+:root[data-settings-look="refined"] .settings .devices-screen-action svg {
+  width: 14px;
+  height: 14px;
+}
+
+:root[data-settings-look="refined"] .settings .devices-access {
+  display: flex;
+  width: var(--look-devices-access-w, 126px);
+  flex: none;
+}
+
+:root[data-settings-look="refined"] .settings .devices-access > .select {
+  width: 100%;
+}
+
+:root[data-settings-look="refined"] .settings .devices-access .ui-select-button {
+  width: 100%;
+  justify-content: space-between;
+}
+
+:root[data-settings-look="refined"] .settings .devices-inline-panel {
+  margin-top: 0;
+  padding: var(--ds-space-3);
+  border-radius: var(--ds-radius-md);
+  border: 1px solid var(--look-line);
+  background: color-mix(in srgb, var(--polish-ink) 3.5%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+:root[data-settings-look="refined"] .settings .devices-rename-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+:root[data-settings-look="refined"] .settings .devices-rename-row > .field {
+  flex: 1 1 220px;
+  max-width: 320px;
+}
+
+:root[data-settings-look="refined"] .settings .devices-field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+  max-width: 440px;
+}
+
+:root[data-settings-look="refined"] .settings .devices-field {
+  gap: var(--look-px-5);
+}
+
+:root[data-settings-look="refined"] .settings .devices-field-label {
+  font-size: var(--text-detail);
+  font-weight: var(--look-weight-medium);
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .devices-urls {
+  width: 100%;
+  padding: var(--ds-space-2) var(--look-px-10);
+  border: 1px solid var(--look-control-line);
+  border-radius: var(--look-control-radius);
+  background: var(--look-control-fill);
+  color: var(--polish-ink);
+  font-size: var(--text-detail);
+  line-height: 1.45;
+}
+
+:root[data-settings-look="refined"] .settings .devices-urls:focus-visible {
+  outline: none;
+  border-color: var(--polish-focus);
+}
+
+:root[data-settings-look="refined"] .settings .devices-relay-urls {
+  font-family: var(--font-mono);
+  font-size: var(--page-text-size-11-5);
+}
+
+:root[data-settings-look="refined"] .settings .devices-history th {
+  padding: var(--look-px-9) var(--ds-space-3);
+  font-size: var(--text-caption);
+  font-weight: var(--look-weight-medium);
+  color: var(--polish-muted);
+  background: color-mix(in srgb, var(--polish-ink) 3%, transparent);
+  box-shadow: inset 0 -1px 0 var(--look-line);
+}
+
+:root[data-settings-look="refined"] .settings .devices-history td {
+  padding: var(--look-px-10) var(--ds-space-3);
+  font-size: var(--text-detail);
+  vertical-align: middle;
+  box-shadow: inset 0 -1px 0 var(--look-line);
+}
+
+:root[data-settings-look="refined"] .settings .devices-history tbody tr:last-child td {
+  box-shadow: none;
+}
+
+:root[data-settings-look="refined"] .settings .devices-time,
+:root[data-settings-look="refined"] .settings .devices-nowrap {
+  font-variant-numeric: tabular-nums;
+  color: var(--polish-muted);
+}
+
+:root[data-settings-look="refined"] .settings .devices-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--look-px-19);
+  padding: var(--grid-half-step) var(--look-px-7);
+  border: 1px solid var(--look-line);
+  border-radius: var(--ds-radius-full, 999px);
+  background: color-mix(in srgb, var(--polish-ink) 5%, transparent);
+  color: var(--polish-muted);
+  font-size: var(--text-caption);
+  font-weight: var(--look-weight-medium);
+  line-height: 1.15;
+}
+
+:root[data-settings-look="refined"] .settings .devices-pill[data-tone="success"] {
+  color: var(--look-ink-41);
+  background: var(--look-bg-42);
+  border-color: var(--look-border-43);
+}
+
+:root[data-settings-look="refined"] .settings .devices-pill[data-tone="attention"] {
+  color: var(--look-ink-44);
+  background: var(--look-bg-45);
+  border-color: var(--look-border-46);
+}
+
+:root[data-settings-look="refined"] .settings .devices-pill[data-tone="danger"] {
+  color: var(--look-ink-51);
+  background: var(--look-bg-53);
+  border-color: var(--look-border-52);
 }
 
 :root[data-settings-look="refined"] .settings .devices-advanced-bar {
@@ -2998,6 +3390,15 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
+  :root[data-settings-look="refined"] .settings .devices-copy:hover:not(:disabled) {
+    color: var(--polish-ink);
+    background: color-mix(in srgb, var(--polish-ink) 8%, transparent);
+  }
+
+  :root[data-settings-look="refined"] .settings .devices-history tbody tr:hover td {
+    background: color-mix(in srgb, var(--polish-ink) 2.5%, transparent);
+  }
+
   :root[data-settings-look="refined"] .settings .devices-advanced-toggle:hover {
     color: var(--polish-ink);
     background: color-mix(in srgb, var(--polish-ink) 6%, transparent);
@@ -3062,7 +3463,7 @@
   gap: var(--look-px-10);
 }
 
-:root[data-settings-look="refined"] .settings .agent-tools-copied {
+:root[data-settings-look="refined"] .settings .ui-button.ui-btn.agent-tools-copied {
   color: var(--look-ink-41);
   border-color: var(--look-border-55);
 }
@@ -3381,19 +3782,14 @@
     background: color-mix(in srgb, var(--polish-ink) 7%, transparent);
   }
 
-  :root[data-settings-look="refined"] .settings .accounts-buttons .accounts-ghost-btn:hover:not(:disabled) {
+  :root[data-settings-look="refined"] .settings .accounts-ghost-btn:hover:not(:disabled) {
     color: var(--polish-ink);
     background: color-mix(in srgb, var(--polish-ink) 6%, transparent);
   }
 
-  :root[data-settings-look="refined"] .settings .accounts-buttons .accounts-ghost-danger:hover:not(:disabled) {
+  :root[data-settings-look="refined"] .settings .accounts-ghost-danger:hover:not(:disabled) {
     color: var(--look-ink-51);
     background: var(--look-bg-68);
-  }
-
-  :root[data-settings-look="refined"] .settings .accounts-buttons .button.danger:hover:not(:disabled) {
-    background: var(--look-bg-69);
-    border-color: var(--look-border-70);
   }
 
   :root[data-settings-look="refined"] .settings .accounts-inline-link:hover:not(:disabled) {
@@ -3489,6 +3885,96 @@
   block-size: 12px;
 }
 
+/* Chief > Chiefs card (ChiefsCard.tsx): matches Models & Cloud cards, clipped corners, aligned circular + row. */
+:root[data-settings-look="refined"] .settings .chiefs-rows .chiefs-row {
+  transition: background var(--cmux-motion-micro) var(--look-ease);
+}
+
+:root[data-settings-look="refined"] .settings .chiefs-rows .chiefs-row:hover {
+  background: color-mix(in srgb, var(--polish-ink) 5%, transparent);
+}
+
+:root[data-settings-look="refined"] .settings .chiefs-rows .chiefs-row:focus-visible {
+  outline: var(--cmux-focus-ring-width) solid var(--ui-ring);
+  outline-offset: calc(-1 * var(--ds-space-1));
+}
+
+:root[data-settings-look="refined"] .settings .chiefs-rows .chiefs-row-chevron {
+  color: var(--polish-placeholder);
+  transition: color var(--cmux-motion-micro) var(--look-ease);
+}
+
+:root[data-settings-look="refined"] .settings .chiefs-rows .chiefs-row:hover .chiefs-row-chevron {
+  color: var(--polish-muted);
+}
+
+/* Chief editor inside Settings > Chief: inherits the refined card surface and tactile controls. */
+:root[data-settings-look="refined"] .settings .chiefs-card.editing .ce-card {
+  border: 1px solid var(--look-card-border);
+  border-radius: var(--look-card-radius); /* concentric-allow: matches Settings .group card radius */
+  background: var(--look-card-fill);
+  box-shadow: var(--look-card-shadow);
+}
+
+:root[data-settings-look="refined"] .settings .chiefs-card.editing .ce-setting-row {
+  min-height: var(--look-row-min-h);
+  padding: var(--look-row-pad-y) var(--look-row-pad-x);
+}
+
+:root[data-settings-look="refined"] .settings .chiefs-card.editing .ce-setting-row + .ce-setting-row,
+:root[data-settings-look="refined"] .settings .chiefs-card.editing .ce-setting-row + .ce-backend-extras {
+  border-top-color: var(--look-line);
+}
+
+:root[data-settings-look="refined"] .settings .chiefs-card.editing .ce-setting-title,
+:root[data-settings-look="refined"] .settings .chiefs-card.editing fieldset.ce-grant > legend.ce-label {
+  font-size: var(--text-body);
+  font-weight: var(--look-weight-medium);
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .chiefs-card.editing .ce-setting-control .ce-select-button {
+  min-width: 112px;
+}
+
+:root[data-settings-look="refined"] .settings .chief-editor .ui-input[data-variant="filled"],
+:root[data-settings-look="refined"] .settings .chief-editor .ce-textarea {
+  background: var(--look-control-fill);
+  color: var(--polish-ink);
+  border: 1px solid var(--look-control-line);
+  border-radius: var(--look-control-radius);
+  box-shadow: var(--look-control-shadow);
+}
+
+:root[data-settings-look="refined"] .settings .chief-editor .ui-input[data-variant="filled"] {
+  height: var(--look-px-30);
+  min-height: var(--look-px-30);
+  padding-inline: var(--look-px-11);
+  font-size: var(--text-body);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root[data-settings-look="refined"] .settings .chief-editor .ui-input[data-variant="filled"]:hover:not(:disabled, :focus-visible),
+  :root[data-settings-look="refined"] .settings .chief-editor .ce-textarea:hover:not(:disabled, :focus-visible) {
+    background: var(--look-control-fill-hover);
+    border-color: var(--look-control-line-hover);
+  }
+}
+
+:root[data-settings-look="refined"] .settings .chief-editor .ui-input[data-variant="filled"]:focus-visible,
+:root[data-settings-look="refined"] .settings .chief-editor .ce-textarea:focus-visible {
+  outline: none;
+  border-color: var(--polish-focus);
+  box-shadow: inset 0 0 0 1px var(--polish-focus);
+}
+
+:root[data-settings-look="refined"] .settings .chief-editor .ui-button.ui-btn[data-size="sm"]:not([data-icon]) {
+  height: var(--ds-control-compact);
+  min-height: var(--ds-control-compact);
+  padding: 0 var(--ds-space-2);
+  font-size: var(--text-caption);
+}
+
 /* Connect provider picker popover */
 :root[data-settings-look="refined"] .ui-popup.models-picker {
   --look-card-radius: var(--ds-space-3, 12px);
@@ -3504,7 +3990,7 @@
   color: var(--polish-ink);
 }
 
-:root[data-cmux-see-through]:not([data-reduce-transparency], [data-glass="off"])[data-settings-look="refined"] .ui-popup.models-picker {
+:root[data-cmux-see-through]:not([data-reduce-transparency])[data-settings-look="refined"] .ui-popup.models-picker {
   --look-line: light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.085)); /* colour-allow: refined settings look palette */
   --look-control-fill: light-dark(rgba(0, 0, 0, 0.045), rgba(255, 255, 255, 0.09)); /* colour-allow: refined settings look palette */
   --look-control-fill-hover: light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.14)); /* colour-allow: refined settings look palette */
@@ -3673,7 +4159,7 @@
   color: var(--polish-ink);
 }
 
-:root[data-cmux-see-through]:not([data-reduce-transparency], [data-glass="off"])[data-settings-look="refined"] .ui-popup.models-row-menu {
+:root[data-cmux-see-through]:not([data-reduce-transparency])[data-settings-look="refined"] .ui-popup.models-row-menu {
   border-color: transparent;
 }
 
@@ -3706,7 +4192,7 @@
   inline-size: min(29rem, calc(100vw - 2 * var(--ds-space-4)));
 }
 
-:root[data-cmux-see-through]:not([data-reduce-transparency], [data-glass="off"])[data-settings-look="refined"]
+:root[data-cmux-see-through]:not([data-reduce-transparency])[data-settings-look="refined"]
   .models-dialog.ui-glass {
   --look-line: light-dark(rgba(0, 0, 0, 0.085), rgba(255, 255, 255, 0.09)); /* colour-allow: refined settings look palette */
   --look-control-fill: light-dark(rgba(0, 0, 0, 0.045), rgba(255, 255, 255, 0.09)); /* colour-allow: refined settings look palette */
@@ -3855,7 +4341,7 @@
   height: var(--look-px-34);
   min-height: var(--look-px-34);
   padding: 0 12px;
-  border-radius: var(--look-control-radius); /* radius-allow: refined settings control corner */
+  border-radius: var(--cmux-button-radius, var(--look-control-radius)); /* radius-allow: refined settings control corner */ /* concentric-allow: button radius matches host control corner */
   background: var(--look-control-fill);
   border: 1px solid var(--look-control-line);
   color: var(--polish-ink);
@@ -3905,11 +4391,19 @@
   border-block-start: 1px solid var(--look-line);
 }
 
+/* A sign-in dialog (title, then one action): the heading's rule already parts them, so the footer
+   draws no second one over an empty band (Leo 2026-12-08: the dialogs' styling is broken, paraphrased). */
+:root[data-settings-look="refined"] .models-dialog .models-form > .models-footer-buttons:first-child {
+  margin-block-start: 0;
+  padding-block-start: 0;
+  border-block-start: 0;
+}
+
 :root[data-settings-look="refined"] .models-dialog .models-footer-buttons .ui-dialog-button.ui-btn {
   height: 32px;
   min-height: 32px;
   padding: 0 12px;
-  border-radius: var(--look-control-radius); /* radius-allow: refined settings control corner */
+  border-radius: var(--cmux-button-radius, var(--look-control-radius)); /* radius-allow: refined settings control corner */ /* concentric-allow: button radius matches host control corner */
   font-size: var(--text-body);
   font-weight: var(--look-weight-medium);
   gap: var(--look-px-7);
@@ -3982,4 +4476,216 @@
 :root[data-settings-look="refined"] .models-dialog .models-footer-buttons .ui-dialog-button .ui-key-hint {
   font-size: var(--text-caption);
   opacity: 0.56;
+}
+
+/* Search clear button, Linear-style grouped sidebar search, and calm accent landing highlight. */
+:root[data-settings-look="refined"] .settings {
+  --look-landing-wash: light-dark(
+    color-mix(in srgb, var(--ds-color-accent) 9%, transparent),
+    color-mix(in srgb, var(--ds-color-accent) 13%, transparent)
+  );
+  --look-landing-ring: light-dark(
+    color-mix(in srgb, var(--ds-color-accent) 42%, transparent),
+    color-mix(in srgb, var(--ds-color-accent) 48%, transparent)
+  );
+}
+
+/* Search field inline clear button. */
+:root[data-settings-look="refined"] .settings .search[data-has-query] .search-input {
+  padding-right: var(--look-px-28);
+}
+
+:root[data-settings-look="refined"] .settings .search-clear {
+  position: absolute;
+  right: var(--ds-space-1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ds-control-icon);
+  height: var(--ds-control-icon);
+  padding: 0;
+  border: 0;
+  border-radius: var(--ds-radius-sm);
+  background: transparent;
+  color: var(--polish-muted);
+  cursor: default;
+  transition:
+    color var(--cmux-motion-quick) var(--cmux-ease-out),
+    background-color var(--cmux-motion-quick) var(--cmux-ease-out),
+    transform var(--cmux-motion-quick) var(--cmux-ease-out);
+}
+
+:root[data-settings-look="refined"] .settings .search-clear > .icon {
+  position: static;
+  width: var(--ds-icon-12);
+  height: var(--ds-icon-12);
+  color: currentColor;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root[data-settings-look="refined"] .settings .search-clear:hover {
+    background: var(--polish-hover);
+    color: var(--polish-ink);
+  }
+}
+
+:root[data-settings-look="refined"] .settings .search-clear:active {
+  transform: scale(0.96);
+}
+
+/* Linear-style grouped sidebar search results: [Icon] Section with indented child settings. */
+:root[data-settings-look="refined"] .settings .sidebar-search-results {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .sidebar-search-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-3);
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .sidebar-search-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--look-nav-gap);
+  min-width: 0;
+}
+
+:root[data-settings-look="refined"] .settings .sidebar-search-item {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  width: 100%;
+  min-width: 0;
+  min-height: var(--look-nav-height);
+  padding: 0 var(--look-nav-inset);
+  border: 0;
+  border-radius: var(--look-nav-radius);
+  background: transparent;
+  color: var(--polish-muted);
+  font: inherit;
+  font-size: var(--look-nav-font-size);
+  line-height: 1.3;
+  text-align: left;
+  cursor: default;
+  transition:
+    background-color var(--cmux-motion-quick) var(--cmux-ease-out),
+    color var(--cmux-motion-quick) var(--cmux-ease-out);
+}
+
+:root[data-settings-look="refined"] .settings .sidebar-search-row {
+  padding-left: calc(var(--look-nav-inset) + var(--settings-nav-icon) + var(--ds-space-2));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root[data-settings-look="refined"] .settings .sidebar-search-item:hover {
+    background: var(--polish-hover);
+    color: var(--polish-ink);
+  }
+}
+
+:root[data-settings-look="refined"] .settings .sidebar-search-item:is([data-active], [data-selected-hit]) {
+  background: var(--polish-selected);
+  color: var(--polish-ink);
+}
+
+:root[data-settings-look="refined"] .settings .sidebar-search-item:focus-visible {
+  outline: 2px solid var(--polish-focus);
+  outline-offset: -2px;
+}
+
+:root[data-settings-look="refined"] .settings .sidebar-search-icon {
+  display: inline-flex;
+  flex: none;
+  color: currentColor;
+  opacity: 0.78;
+}
+
+:root[data-settings-look="refined"] .settings .sidebar-search-item:is([data-active], [data-selected-hit], :hover) .sidebar-search-icon,
+:root[data-settings-look="refined"] .settings .sidebar-search-item:is([data-active], [data-selected-hit], :has([data-popup-open])) .sidebar-search-icon {
+  opacity: 1;
+}
+
+:root[data-settings-look="refined"] .settings .sidebar-search-icon > .icon {
+  width: var(--settings-nav-icon);
+  height: var(--settings-nav-icon);
+}
+
+:root[data-settings-look="refined"] .settings .sidebar-search-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:root[data-settings-look="refined"] .settings .sidebar-search-empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-2);
+  padding: var(--ds-space-3) var(--look-nav-inset);
+}
+
+:root[data-settings-look="refined"] .settings .sidebar-search-empty-title {
+  margin: 0;
+  color: var(--polish-muted);
+  font-size: var(--text-control);
+}
+
+/* Calm Linear-style accent highlight on landing (?focus= / click or Enter from search).
+   Zero dimming of sibling rows; concentric inner rounding stays on first/last child through the
+   entire fade-out so corners never snap square while the border and wash dissolve. */
+:root[data-settings-look="refined"] .settings .section[data-spotlight] .rows > .row,
+:root[data-settings-look="refined"] .settings .section[data-spotlight] .rows > .bg-shelf-wrap,
+:root[data-settings-look="refined"] .settings .section[data-spotlight] .group > .rows,
+:root[data-settings-look="refined"] .settings .section[data-spotlight] [data-card] {
+  transition:
+    background-color var(--cmux-motion-large) var(--cmux-ease-out),
+    box-shadow var(--cmux-motion-large) var(--cmux-ease-out),
+    border-color var(--cmux-motion-large) var(--cmux-ease-out);
+}
+
+:root[data-settings-look="refined"] .settings .section[data-spotlight] .rows > :is(.row, .bg-shelf-wrap):first-child {
+  border-top-left-radius: calc(var(--look-card-radius) - var(--look-px-1));
+  border-top-right-radius: calc(var(--look-card-radius) - var(--look-px-1));
+}
+
+:root[data-settings-look="refined"] .settings .section[data-spotlight] .rows > :is(.row, .bg-shelf-wrap):last-child {
+  border-bottom-left-radius: calc(var(--look-card-radius) - var(--look-px-1));
+  border-bottom-right-radius: calc(var(--look-card-radius) - var(--look-px-1));
+}
+
+:root[data-settings-look="refined"] .settings [data-link-target] {
+  position: relative;
+  outline: none;
+  background-color: var(--look-landing-wash);
+  box-shadow: inset 0 0 0 var(--look-px-1) var(--look-landing-ring);
+}
+
+:root[data-settings-look="refined"] .settings .group[data-link-target] > .rows,
+:root[data-settings-look="refined"] .settings [data-card][data-link-target]:not(.bg-shelf-wrap) {
+  border-color: var(--look-landing-ring);
+  background-color: var(--look-landing-wash);
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-settings-look="refined"] .settings .search-clear,
+  :root[data-settings-look="refined"] .settings .sidebar-search-item,
+  :root[data-settings-look="refined"] .settings .section[data-spotlight] .rows > .row,
+  :root[data-settings-look="refined"] .settings .section[data-spotlight] .rows > .bg-shelf-wrap,
+  :root[data-settings-look="refined"] .settings .section[data-spotlight] .group > .rows,
+  :root[data-settings-look="refined"] .settings .section[data-spotlight] [data-card] {
+    transition: none;
+  }
+}
+
+:root[data-settings-look="refined"][data-reduce-motion] .settings .section[data-spotlight] .rows > .row,
+:root[data-settings-look="refined"][data-reduce-motion] .settings .section[data-spotlight] .rows > .bg-shelf-wrap,
+:root[data-settings-look="refined"][data-reduce-motion] .settings .section[data-spotlight] .group > .rows,
+:root[data-settings-look="refined"][data-reduce-motion] .settings .section[data-spotlight] [data-card] {
+  transition: none;
 }

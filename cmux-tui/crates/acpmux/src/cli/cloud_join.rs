@@ -226,8 +226,8 @@ fn settle_clone_at_start_in(home: &std::path::Path) -> Result<CloneCheck> {
     // record that showed the copy). Refused while the link adopted it: the caller keeps it off
     // WireGuard.
     // A refusal a cmux link wrote and stopped before it recorded the key: finished first.
-    crate::cli::mesh_node_key::finish_link_refusals(home)?;
-    crate::cli::mesh_node_key::replace_copied_at(home)?;
+    crate::mesh_node_key::finish_link_refusals(home)?;
+    crate::mesh_node_key::replace_copied_at(home)?;
     settle_clone_at(home, host_fingerprint::current().as_deref())
 }
 
@@ -342,7 +342,7 @@ pub fn joined_node_key_at(home: &std::path::Path) -> Option<String> {
 fn copied_at(home: &std::path::Path, current: Option<&str>) -> bool {
     let record = load_at(home).ok().flatten();
     settle_evidence(home, record.as_ref(), current) != CopyState::Own
-        || crate::cli::mesh_node_key::serves_copied_key(home)
+        || crate::mesh_node_key::serves_copied_key(home)
 }
 
 /// [`settle_clone_at_start`] in `home`, as the box whose fingerprint is `current`. The caller
@@ -351,9 +351,7 @@ pub(crate) fn settle_clone_at(home: &std::path::Path, current: Option<&str>) -> 
     let Some(mut record) = load_at(home)? else { return Ok(CloneCheck::NotJoined) };
     match copy_state(home, &record, current) {
         CopyState::Unsettled => {
-            use crate::cli::mesh_node_key::{
-                public_key_at, record_copied_public_key, replace_at_if,
-            };
+            use crate::mesh_node_key::{public_key_at, record_copied_public_key, replace_at_if};
             // Recorded before anything else: a failed replacement (the link adopted the key)
             // or a later leave never leaves the copy's key unmarked.
             let copied = public_key_at(home);
@@ -654,6 +652,51 @@ pub async fn join_with_token(
             })
         })
         .await;
+    }
+    Ok(())
+}
+
+/// `acpmux host join --apply`: the running daemon takes this machine's join now
+/// (`_acpmux/machine_join_apply`), with no restart, so its agents and links keep running. The
+/// Cloud asks this right after it joins a just-claimed machine, while a person's chat may be
+/// starting there, and restarts the daemon only when this fails. Exits 0 once the daemon runs the
+/// join; 3 when it runs none (no join here, or a sign-out's leave pending); 5 when no daemon
+/// answered or it is older than the method.
+pub async fn apply_live(json_out: bool) -> Result<()> {
+    let refused = |code, message: String, exit| {
+        crate::cli::errors::AppError::new(code, "join.apply", message).with_exit(exit)
+    };
+    let client = crate::daemon::connect(false).await.map_err(|e| {
+        refused(
+            crate::cli::errors::Code::Runtime,
+            format!("no running acpmux daemon took the join: {e:#}"),
+            5,
+        )
+    })?;
+    let answer = client
+        .request(crate::rpc::method::MUX_MACHINE_JOIN_APPLY, json!({}))
+        .await
+        .map_err(|e| {
+            refused(
+                crate::cli::errors::Code::Runtime,
+                format!("the running acpmux daemon did not take the join live: {e:#}"),
+                5,
+            )
+        })?;
+    let applied = answer.get("applied").and_then(Value::as_bool) == Some(true);
+    if json_out {
+        println!("{answer}");
+    } else if applied {
+        println!("the running daemon took this machine's join; nothing restarted");
+    }
+    if !applied {
+        let relay = answer.get("relay").and_then(Value::as_str).unwrap_or("off");
+        return Err(refused(
+            crate::cli::errors::Code::Refused,
+            format!("the running daemon runs no join here ({relay})"),
+            3,
+        )
+        .into());
     }
     Ok(())
 }

@@ -58,7 +58,7 @@ nonisolated enum TerminalOutgoing: Sendable {
     /// The user clicked a disconnected terminal: re-attach.
     case reconnect
     /// The mirror needs a full snapshot from the owner.
-    case resync
+    case resync(TerminalResyncReason)
 }
 
 /// Ordered hand-off from Ghostty's IO thread to the async `TerminalIO.write`.
@@ -97,8 +97,8 @@ nonisolated struct TerminalInputSink: Sendable {
         continuation.yield(.reconnect)
     }
 
-    func resync() {
-        continuation.yield(.resync)
+    func resync(_ reason: TerminalResyncReason) {
+        continuation.yield(.resync(reason))
     }
 
     func focusGained() {

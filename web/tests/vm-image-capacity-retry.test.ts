@@ -11,6 +11,11 @@ const capacity = () => new Response(CAPACITY_BODY, { status: 429, headers: { "co
 // temporarily unavailable" 4.2 s into the bake's identity-final exec; the log does not carry the status.
 const BG_UNAVAILABLE_BODY = JSON.stringify({ code: "SERVICE_UNAVAILABLE", message: "Background requests are temporarily unavailable" });
 const bgUnavailable = (status = 503) => () => new Response(BG_UNAVAILABLE_BODY, { status, headers: { "content-type": "application/json" } });
+// The VM start's 409 refusals: the 5-clone smoke's in image roll runs 46766938096 and 46724986208 (2026-12-01), and
+// the scaler's refusal ledger (cmuxterm-hq#42814) for the layer one.
+const PLACEMENT_STORAGE = "placement rejected: storage start admission protects 176128 MiB per filesystem for other accounts; minimum available above the start floor is Some(170780) MiB";
+const PLACEMENT_MEMORY = "placement rejected: memory headroom exhausted or allocation stalled at /sys/fs/cgroup/freestyle-vms-3h7u/paid/account-x";
+const PLACEMENT_LAYER = "placement rejected: eager layer ly-1 could not be prepared on this manager: cache free-space reserve reached: available=1 floor=2 additional=3";
 const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
 
 /** A provider that answers each call from `script` in turn and records what it was sent. */
@@ -47,6 +52,19 @@ describe("the provider's capacity answer", () => {
     expect(isCapacityAnswer(429, JSON.stringify({ code: "INFRASTRUCTURE_OVERLOADED" }))).toBe(true);
     expect(isCapacityAnswer(429, "infrastructure overloaded: VM start capacity queue wait expired")).toBe(true);
     expect(isCapacityAnswer(503, overloaded)).toBe(false);
+  });
+
+  test("is the VM start's 409 placement rejected (image roll runs 46672578269..46766938096, 2026-12-01)", () => {
+    for (const message of [PLACEMENT_STORAGE, PLACEMENT_MEMORY, PLACEMENT_LAYER]) {
+      expect(isCapacityAnswer(409, JSON.stringify({ code: "CONFLICT", message }))).toBe(true);
+      expect(isCapacityAnswer(409, message)).toBe(true);
+    }
+    expect(isCapacityAnswer(409, `409 ${PLACEMENT_STORAGE}`)).toBe(true);
+    // Any other 409 is the request's own conflict, not the provider's room: never sent again.
+    expect(isCapacityAnswer(409, JSON.stringify({ code: "CONFLICT", message: "vm name already exists" }))).toBe(false);
+    expect(isCapacityAnswer(409, JSON.stringify({ message: "snapshot is busy; placement rejected: later" }))).toBe(false);
+    expect(isCapacityAnswer(409, CAPACITY_BODY)).toBe(false);
+    expect(isCapacityAnswer(500, PLACEMENT_STORAGE)).toBe(false);
   });
 
   test("the background-request refusal is retried whatever its error status (image roll 45957567838)", () => {
@@ -90,6 +108,20 @@ describe("capacityRetryFetch", () => {
     const r = recorder();
     await capacityRetryFetch(p.fetch, r.deps)("https://api.example/v5/vms", { method: "POST", body: "{}" });
     expect(r.waits).toEqual([30_000, 60_000]);
+  });
+
+  test("a VM create refused with 409 placement rejected is sent again (image roll 46766938096's smoke)", async () => {
+    const p = provider([() => json({ message: PLACEMENT_STORAGE }, 409), () => json({ message: PLACEMENT_MEMORY }, 409), () => json({ id: "vm-1" })]);
+    const r = recorder();
+    const response = await capacityRetryFetch(p.fetch, r.deps)("https://api.example/v5/vms", { method: "POST", body: "{}" });
+    expect(response.status).toBe(200);
+    expect(p.calls.map((c) => `${c.method} ${c.path}`)).toEqual(Array(3).fill("POST /v5/vms"));
+    expect(r.waits).toEqual(CAPACITY_RETRY_DELAYS_MS.slice(0, 2));
+    expect(r.lines[0]).toContain("PROVIDER AT CAPACITY: POST /v5/vms answered 409; retry 1/");
+    // A 409 that is the request's own conflict goes straight to the caller.
+    const conflict = provider([() => json({ message: "vm name already exists" }, 409)]);
+    expect((await capacityRetryFetch(conflict.fetch, r.deps)("https://api.example/v5/vms", { method: "POST", body: "{}" })).status).toBe(409);
+    expect(conflict.calls).toHaveLength(1);
   });
 
   test("anything else is the caller's: another 429, a 5xx, a stored background answer, a streamed body", async () => {

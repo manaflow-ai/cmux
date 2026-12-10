@@ -242,7 +242,6 @@ extension RemoteHandlers {
             guard let pane = context.daemonPane(invocation) else { throw ActionFailure.invalidTarget(RefusalStrings.noPaneID(invocation.target?.id ?? "focused")) }
             let machines = context.services.machines
             let known = machines.ssh.map { OpenRemoteMachine(id: $0.machineID, name: $0.host.label, destination: $0.host.destination.description) }
-                + machines.cloud.map { OpenRemoteMachine(id: $0.machineID, name: $0.machine.title, destination: "") }
             guard let match = OpenRemoteMachine.match(request.host, in: known) else {
                 throw ActionFailure.notFound(RemoteStrings.openRemoteHostNotFound(request.host))
             }

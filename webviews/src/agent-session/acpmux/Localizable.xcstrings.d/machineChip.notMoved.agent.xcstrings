@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "machineChip.notMoved.agent" : {
+      "comment" : "Agent pane: machine chip menu line after a move was refused because the destination machine cannot run the chat's agent. {machine} is the destination's name (Cloud, or a machine's name)",
+      "extractionState" : "manual",
+      "localizations" : {
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "لم يُنقل: لا يمكن لـ {machine} تشغيل وكيل هذه الدردشة"
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nije premješteno: {machine} ne može pokrenuti agenta ovog chata"
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ikke flyttet: {machine} kan ikke køre denne chats agent"
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nicht verschoben: {machine} kann den Agenten dieses Chats nicht ausführen"
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not moved: {machine} can't run this chat's agent"
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No movido: {machine} no puede ejecutar el agente de este chat"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non déplacé : {machine} ne peut pas exécuter l’agent de cette discussion"
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non spostato: {machine} non può eseguire l’agente di questa chat"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "移動されていません: {machine} ではこのチャットのエージェントを実行できません"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "មិនបានផ្លាស់ទី៖ {machine} មិនអាចដំណើរការភ្នាក់ងាររបស់ការជជែកនេះបានទេ"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이동되지 않음: {machine}에서 이 채팅의 에이전트를 실행할 수 없습니다"
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ikke flyttet: {machine} kan ikke kjøre agenten til denne chatten"
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nie przeniesiono: {machine} nie może uruchomić agenta tego czatu"
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Não movido: {machine} não consegue executar o agente deste chat"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не перемещено: {machine} не может запустить агента этого чата"
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ไม่ได้ย้าย: {machine} เรียกใช้เอเจนต์ของแชทนี้ไม่ได้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Taşınmadı: {machine} bu sohbetin ajanını çalıştıramıyor"
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не переміщено: {machine} не може запустити агента цього чату"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chưa chuyển: {machine} không chạy được tác nhân của cuộc trò chuyện này"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未移动：{machine} 无法运行此对话的代理"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未移動：{machine} 無法執行此對話的代理"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

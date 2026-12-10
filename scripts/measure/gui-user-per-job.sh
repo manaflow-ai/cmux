@@ -498,7 +498,7 @@ host_mem() {  # used MB (active + wired + compressed), swap used MB, CPU idle % 
 }
 read -r base_used base_swap base_idle base_load < <(host_mem)
 say "{\"stage\":\"density-base\",\"used_mb\":$base_used,\"swap_mb\":$base_swap,\"cpu_idle_pct\":$base_idle,\"load1\":${base_load:-0},\"runner_note\":\"a lease lets running jobs finish; host use here includes them\"}"
-IFS=, read -ra ks <<<"$ns"
+IFS=, read -ra ks < <(printf '%s\n' "$ns")
 for k in "${ks[@]}"; do
   (( k > ${#created[@]} )) && break
   rm -f "$WORK"/status/d*.json

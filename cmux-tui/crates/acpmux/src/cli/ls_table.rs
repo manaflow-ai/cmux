@@ -207,7 +207,7 @@ fn stuck(row: &Value, now: u64, pauses: &BTreeMap<String, String>) -> String {
     // stranded (its last turn failed and nothing will): `hub/pause_state.rs`.
     let pause = crate::hub::pause_state::of_row(row);
     if let Some(state @ crate::hub::pause_state::PauseState::Paused { .. }) = &pause {
-        return crate::hub::pause_state::short_line(state);
+        return crate::hub::pause_state::row_line(row, state);
     }
     match row.get_str("stuckReason").unwrap_or("") {
         "" => {}
@@ -226,7 +226,7 @@ fn stuck(row: &Value, now: u64, pauses: &BTreeMap<String, String>) -> String {
         return format!("stalled {}", ago(now, since));
     }
     if let Some(state) = &pause {
-        return crate::hub::pause_state::short_line(state);
+        return crate::hub::pause_state::row_line(row, state);
     }
     match lane["state"].as_str() {
         Some("failed") => "failed turn".into(),

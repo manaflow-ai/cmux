@@ -66,3 +66,35 @@ import Testing
         #expect(ComposerSubmit.shellQuoted("/tmp/it's.png") == "'/tmp/it'\\''s.png'")
     }
 }
+
+/// SPEC 10.2: the send circle is text plus Return; "when empty in TUI mode it sends a bare
+/// Return". The classic-parity composer (2026-10-26) dimmed it whenever the draft was empty, so
+/// over a coding agent's permission menu or "Press Enter to continue" the composer page had no
+/// one-tap Return (T13, 2026-12-05: Claude Code's "Do you want to proceed?" sat unanswered).
+@Suite struct ComposerSendActionTests {
+    @Test func aDraftSends() {
+        #expect(ComposerSendAction(draft: "ls", attachments: 0, fullScreenApp: false) == .send)
+        #expect(ComposerSendAction(draft: "yes", attachments: 0, fullScreenApp: true) == .send)
+    }
+
+    @Test func attachmentsAloneSend() {
+        #expect(ComposerSendAction(draft: "", attachments: 1, fullScreenApp: false) == .send)
+        #expect(ComposerSendAction(draft: "", attachments: 2, fullScreenApp: true) == .send)
+    }
+
+    @Test func emptyOverAFullScreenAppIsABareReturn() {
+        let action = ComposerSendAction(draft: "", attachments: 0, fullScreenApp: true)
+        #expect(action == .bareReturn)
+        #expect(action.isEnabled)
+        // What it sends: Return alone, at once.
+        #expect(ComposerSubmit(text: "", pressReturn: true, fullScreenApp: true).steps == [.enter])
+    }
+
+    /// At a shell prompt an empty send stays off (classic parity): a stray tap must not stack
+    /// blank prompts; the key row's ⏎ is the bare Return there.
+    @Test func emptyAtAShellPromptIsOff() {
+        let action = ComposerSendAction(draft: "", attachments: 0, fullScreenApp: false)
+        #expect(action == .none)
+        #expect(!action.isEnabled)
+    }
+}

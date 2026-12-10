@@ -374,6 +374,72 @@
       return;
     fn(json ? JSON.parse(json) : null);
   }
+  function streamWith(name, params, onItem, options, invocationGesture) {
+    if (state.knownOps && !state.knownOps.has(name)) {
+      return Promise.reject(new CmuxError("operation.unsupported", `${name} is not an operation of this cmux version`, { op: name }));
+    }
+    if (state.allowedOps && !state.allowedOps.has(name)) {
+      return Promise.reject(new CmuxError("scope.missing", `this app cannot call ${name}`, { op: name }));
+    }
+    const host = native();
+    if (!host.openStream)
+      return Promise.reject(new CmuxError("operation.unsupported", "this cmux cannot open streams for apps", { op: name }));
+    const { signal, ...rest } = options ?? {};
+    const gesture = invocationGesture ?? (typeof rest.gesture === "string" ? rest.gesture : undefined) ?? state.gesture ?? undefined;
+    delete rest.gesture;
+    if (gesture)
+      rest.gesture = gesture;
+    if (signal?.aborted)
+      return Promise.reject(aborted());
+    let settle = () => {};
+    const ended = new Promise((resolve) => settle = resolve);
+    let open = true;
+    const finish = (end) => {
+      if (!open)
+        return;
+      open = false;
+      state.subscriptions.delete(subId);
+      signal?.removeEventListener("abort", onAbort);
+      settle(end);
+    };
+    const cbId = state.nextCallback++;
+    const subId = host.openStream(name, JSON.stringify(params ?? {}), JSON.stringify(rest), cbId);
+    state.subscriptions.set(subId, (body) => {
+      const b = body ?? {};
+      if ("item" in b)
+        onItem(b.item);
+      else if (b.end)
+        finish(b.end);
+    });
+    const close = () => {
+      if (!open)
+        return;
+      finish({ reason: "canceled" });
+      state.native?.unsubscribe(subId);
+    };
+    let rejectOpen = () => {};
+    function onAbort() {
+      close();
+      if (state.pending.delete(cbId))
+        rejectOpen(aborted());
+    }
+    onCleanup(close);
+    return new Promise((resolve, reject) => {
+      rejectOpen = reject;
+      state.pending.set(cbId, {
+        resolve: (r) => resolve({ value: r.value, ended, close }),
+        reject: (e) => {
+          if (!open)
+            return resolve({ value: undefined, ended, close });
+          const error = e instanceof CmuxError ? { code: e.code, message: e.message } : { code: "operation.failed", message: String(e) };
+          finish({ reason: "error", error });
+          state.native?.unsubscribe(subId);
+          reject(e);
+        }
+      });
+      signal?.addEventListener("abort", onAbort);
+    });
+  }
   function live(op, params = {}, options = {}) {
     const name = typeof op === "string" ? op : op.opName;
     const family = name.slice(0, name.lastIndexOf("."));
@@ -505,7 +571,7 @@
       return { status: r.status, ok: r.status >= 200 && r.status < 300, headers: r.headers ?? {}, text: () => body, json: () => JSON.parse(body) };
     };
     const opFunction = (name) => {
-      const fn = (params, options) => c(name, params, options);
+      const fn = (params, second, third) => typeof second === "function" ? streamWith(name, params ?? {}, second, third, gesture()) : c(name, params, second);
       return Object.assign(fn, { opName: name, raw: (params, options) => g(name, params, options) });
     };
     const familyProxy = (prefix) => new Proxy(Object.create(null), {
@@ -527,6 +593,7 @@
     const builtins = {
       call: c,
       callRaw: g,
+      stream: (name, params, onItem, options) => streamWith(name, params ?? {}, onItem, options, gesture()),
       live,
       log: (...parts) => log("info", ...parts),
       CmuxError,
@@ -1703,22 +1770,27 @@
           const r = await call("integration.request", { provider: "github", method: "GET", path: `/search/issues?q=${encodeURIComponent(query(role, "@me"))}&per_page=${limit}` });
           return r?.items ?? [];
         } catch (e) {
+          if (!NO_GATEWAY.has(codeOf(e)))
+            throw e;
           viaGateway = false;
           gatewayError = e;
         }
       }
-      if (!login) {
-        if (gatewayError instanceof CmuxError && gatewayError.retryable)
-          throw gatewayError;
-        const code = codeOf(gatewayError);
-        throw new CmuxError(code === "scope.missing" ? "scope.missing" : "integration.unavailable", "Connect GitHub, or set a GitHub login for the public search.", { signal: "github.pulls", gateway: code }, code !== "scope.missing");
+      if (!login || isSandboxed(gatewayError))
+        throw refusal("github.pulls", gatewayError);
+      let r;
+      try {
+        r = await call("net.fetch", {
+          url: `https://api.github.com/search/issues?q=${encodeURIComponent(query(role, login))}&per_page=${limit}`,
+          method: "GET",
+          headers: { Accept: "application/vnd.github+json" },
+          body: null
+        });
+      } catch (e) {
+        if (e instanceof CmuxError && e.code === "scope.missing")
+          throw refusal("github.pulls", gatewayError, e);
+        throw e;
       }
-      const r = await call("net.fetch", {
-        url: `https://api.github.com/search/issues?q=${encodeURIComponent(query(role, login))}&per_page=${limit}`,
-        method: "GET",
-        headers: { Accept: "application/vnd.github+json" },
-        body: null
-      });
       if (r.status < 200 || r.status >= 300)
         throw publicFailure(r.status);
       return JSON.parse(r.body || "{}").items ?? [];
@@ -1752,23 +1824,31 @@
   var PUBLIC_DETAIL_AGE_MS = 900000;
   var PUBLIC_ROWS = 5;
   var NO_GATEWAY = new Set(["integration.unavailable", "integration.not_connected", "scope.missing", "operation.unsupported", "op.unknown", "method.not_found"]);
-  var SANDBOXED = "This extension runs sandboxed, with no network. To let it read GitHub, turn off Run sandboxed in the App Store: Installed, Permissions.";
   function isSandboxed(e) {
     return e instanceof CmuxError && e.code === "scope.missing" && /sandboxed/i.test(e.message);
   }
+  function isPreview(e) {
+    return e instanceof CmuxError && e.code === "scope.missing" && /preview/i.test(e.message);
+  }
+  var GITHUB_SANDBOXED = "Runs sandboxed: turn off Run sandboxed in App Store > Installed.";
+  var GITHUB_PREVIEW = "Install this app to read GitHub.";
+  var GITHUB_SIGN_IN = "Sign in to GitHub: run gh auth login.";
+  function refusal(signalName, gatewayError, netError) {
+    if (gatewayError instanceof CmuxError && gatewayError.retryable)
+      return gatewayError;
+    const sandboxed = isSandboxed(gatewayError) || isSandboxed(netError);
+    const code = codeOf(gatewayError);
+    const message = sandboxed ? GITHUB_SANDBOXED : isPreview(gatewayError) ? GITHUB_PREVIEW : GITHUB_SIGN_IN;
+    return new CmuxError(code === "scope.missing" ? "scope.missing" : "integration.unavailable", message, { signal: signalName, gateway: code, sandboxed }, !sandboxed && code !== "scope.missing");
+  }
   function publicFailure(status) {
     const limited = status === 403 || status === 429;
-    return new CmuxError("upstream.failed", limited ? "GitHub's public API limit for this network is used up; it resets within the hour. Sign in to GitHub (gh auth login) to read without it." : `GitHub answered ${status}`, { status, ...limited ? { limit: "public" } : {} }, limited || status >= 500);
+    return new CmuxError("upstream.failed", limited ? "GitHub's public limit is used up: Sign in to GitHub (gh auth login), or wait an hour." : `GitHub answered ${status}.`, { status, ...limited ? { limit: "public" } : {} }, limited || status >= 500);
   }
   function githubGetter(call, signalName) {
     let viaGateway = true;
     let gatewayError = null;
-    const refused = (netError) => {
-      if (gatewayError instanceof CmuxError && gatewayError.retryable)
-        return gatewayError;
-      const code = codeOf(gatewayError);
-      return new CmuxError(code === "scope.missing" ? "scope.missing" : "integration.unavailable", isSandboxed(gatewayError) || isSandboxed(netError) ? SANDBOXED : "Sign in to GitHub (gh auth login), or set a GitHub login for public repositories.", { signal: signalName, gateway: code, sandboxed: isSandboxed(gatewayError) || isSandboxed(netError) }, code !== "scope.missing");
-    };
+    const refused = (netError) => refusal(signalName, gatewayError, netError);
     const get = async (path) => {
       if (viaGateway) {
         try {

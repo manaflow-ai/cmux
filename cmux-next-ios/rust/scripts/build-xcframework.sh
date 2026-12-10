@@ -28,14 +28,36 @@
 #
 # Environment: JOBS (default 6), IPHONEOS_DEPLOYMENT_TARGET (default 17.0), CARGO_TARGET_DIR
 # (default rust/target; the CI step passes a warm per-worker dir, scripts/ci/ios_ffi_cache.py build),
-# DEVELOPER_DIR (default /Applications/Xcode.app/Contents/Developer; the
-# selected command line tools have no iOS SDK). SKIP_VERIFY=1 skips the
+# DEVELOPER_DIR (default: the xcode-pins.txt Xcode for this macOS, else the selected Xcode, else
+# /Applications/Xcode.app; the command line tools have no iOS SDK). SKIP_VERIFY=1 skips the
 # Swift typecheck and simulator link check.
 set -euo pipefail
 
 rust_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cmux_mobile_dir="$(cd "$rust_dir/.." && pwd)"
-export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+# --- xcode default (tests/test_ios_ffi_xcode_default.py runs this block) ---
+# With no DEVELOPER_DIR: the Xcode scripts/ci/xcode-pins.txt names for this Mac's macOS, as
+# cmux-next-ios-sim.sh picks it, then the selected Xcode (xcode-select -p, unless it is the
+# command line tools), then /Applications/Xcode.app. 2026-12-03: the fleet's Macs carry
+# Xcode_27.2.app, and /Applications/Xcode.app is gone on some (ultra2: "xcrun: error: missing
+# DEVELOPER_DIR path") and an older Xcode on others (the AWS Macs' 26.x), which an FFI build must
+# not use beside a 27.2 app build.
+if [[ -z "${DEVELOPER_DIR:-}" ]]; then
+  xcode_apps="${xcode_apps:-/Applications}"
+  pins="$cmux_mobile_dir/../scripts/ci/xcode-pins.txt"
+  major="$(sw_vers -productVersion 2>/dev/null | cut -d. -f1)"
+  pin="$( [[ -f "$pins" && -n "$major" ]] && awk -v m="$major" '$1 == m { print $2 }' "$pins" )" || pin=""
+  selected="$(xcode-select -p 2>/dev/null)" || selected=""
+  if [[ -n "$pin" && -d "$xcode_apps/Xcode_$pin.app/Contents/Developer" ]]; then
+    DEVELOPER_DIR="$xcode_apps/Xcode_$pin.app/Contents/Developer"
+  elif [[ -n "$selected" && "$selected" == *.app/Contents/Developer && -d "$selected" ]]; then
+    DEVELOPER_DIR="$selected"
+  else
+    DEVELOPER_DIR="$xcode_apps/Xcode.app/Contents/Developer"
+  fi
+fi
+export DEVELOPER_DIR
+# --- end xcode default ---
 export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-17.0}"
 # Thin LTO would leave LLVM bitcode that Apple's ld may not read.
 export CARGO_PROFILE_RELEASE_LTO=off

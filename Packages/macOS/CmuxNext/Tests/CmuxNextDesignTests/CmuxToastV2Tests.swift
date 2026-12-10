@@ -8,7 +8,7 @@ import Testing
 /// stacking"): a working toast leads with a spinner, its result takes its slot, and the switch draws every
 /// toast in the v2 look (a mark for the tone, Undo as an ink-filled button). Off, nothing changes.
 @MainActor
-@Suite(.serialized, .closesItsWindows)
+@Suite(.serialized, .closesItsWindows, .inTreePagesOff)
 struct CmuxToastV2Tests {
     private static func window() -> NSWindow {
         NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)

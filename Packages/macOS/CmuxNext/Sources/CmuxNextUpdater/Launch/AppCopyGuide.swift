@@ -35,7 +35,7 @@ import Security
     /// not DEV or a second-instance opt-out) takes part, and only the person's own (`activates` false for an agent
     /// launch, which never asks anything).
     public func start(activates: Bool, afterFrame: (@escaping @MainActor () -> Void) -> Void = { $0() }) {
-        guard activates, SingleInstanceGuard.current.isGuarded, let bundleIdentifier = Bundle.main.bundleIdentifier else { return }
+        guard activates, SingleInstanceGuard.current.forwardsToRunningCopy, let bundleIdentifier = Bundle.main.bundleIdentifier else { return }
         register(bundleIdentifier: bundleIdentifier)
         afterFrame { [weak self] in self?.offerMoveIfPassing() }
     }

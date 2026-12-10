@@ -6,10 +6,15 @@ import CmuxNextCompat
 /// window's own field editor drops a Command key (manaflow-ai/cmux#71459). Outside a menu it keys as
 /// the stock field editor does.
 public final class MenuFieldEditor: NSTextView {
-    /// `init(frame:)` builds the text system, then messages `init(frame:textContainer:)` back to this
-    /// subclass. Without that initializer, creating the editor traps while a right-click menu opens.
-    public init() {
-        super.init(frame: .zero)
+    /// Convenience init so `NSTextView` builds the full text system via `init(frame:)` while every
+    /// designated initializer (`init(frame:)`, `init(frame:textContainer:)`) stays implemented and
+    /// sets `isFieldEditor = true` (manaflow-ai/cmux#71504, #72356).
+    public convenience init() {
+        self.init(frame: .zero)
+    }
+
+    public override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
         isFieldEditor = true
     }
 

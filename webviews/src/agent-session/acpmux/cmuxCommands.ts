@@ -24,6 +24,7 @@ export type CmuxCommand = SlashCommand & {
     | "resume"
     | "login"
     | "customize"
+    | "appTry"
     | "help";
   descriptionKey?: SlashCommand["descriptionKey"];
 };
@@ -190,6 +191,17 @@ export const CMUX_COMMANDS: readonly CmuxCommand[] = [
     source: "cmux",
     action: "customize",
   },
+  // Another build of cmux in this app, or in another copy on this Mac (`cmux app try`, run by the
+  // chat's agent: appTryCommand.ts). Leo (2026-12-01): "what is the / command in the composer in the
+  // app for stuff like that".
+  {
+    name: "try",
+    description: "",
+    descriptionKey: "composer.slashTry",
+    hint: "<PR|branch|sha|.|undo|status> [--app PATH]",
+    source: "cmux",
+    action: "appTry",
+  },
   // Every command, skill and key in one searchable sheet (composerHelp.ts, HelpSheet.tsx), for
   // every harness: Claude Code's own /help needs its terminal (Leo 2026-11-22: "is there a /help?
   // apparently not").
@@ -283,11 +295,14 @@ export function continueTargets<T extends HarnessTarget>(
 /// family too, since a switch forks the chat in place rather than handing it off (Leo 2026-11-11:
 /// "across any and all conditions of workspaces/folders/models/provides/harnesses").
 export function switchTargets<T extends HarnessTarget>(
-  catalog: readonly (T & { pickable?: boolean; unavailable?: string })[],
+  catalog: readonly (T & { pickable?: boolean; unavailable?: string; probeFailed?: boolean })[],
   currentHarness: string | undefined,
 ): T[] {
   if (!currentHarness) return [];
-  return catalog.filter((target) => target.id !== currentHarness && target.pickable !== false && !target.unavailable);
+  return catalog.filter(
+    (target) =>
+      target.id !== currentHarness && target.pickable !== false && (!target.unavailable || target.probeFailed === true),
+  );
 }
 
 /** Resolves the target typed after `/continue` by id or its visible catalog name. */
@@ -392,6 +407,9 @@ export function cmuxCommandRefusal(
       // The agent edits this machine's cmux: a chat on a Cloud machine would change that machine's,
       // and so would the chat a New Tab with Cloud or Sandboxed picked is about to start.
       return state.inCloud || state.startsElsewhere ? "composer.cmuxCustomizeHere" : undefined;
+    case "appTry":
+      // `cmux app try` changes a cmux app on this Mac: a chat elsewhere has none to change.
+      return state.inCloud || state.startsElsewhere ? "composer.cmuxTryHere" : undefined;
     case "status":
       return state.summary ? undefined : "composer.cmuxStatusUnavailable";
     case "mcp":
