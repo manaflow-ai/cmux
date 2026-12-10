@@ -154,6 +154,9 @@ jobs:
       pull-requests: write
       actions: write
     timeout-minutes: 5
+    env:
+      # ci_pool_tokens.py reads through gh_http: give up loudly a minute before the job's 5-minute timeout.
+      GH_HTTP_DEADLINE_S: "240"
     steps:
       # The no-verdict cancel below must not lean on github.token alone: run 48337126543 (2026-12-09 15:46Z) compiled
       # green with no verdict, and its cancel read "API rate limit exceeded for installation" (the repository's shared
@@ -167,6 +170,8 @@ jobs:
         with:
           sparse-checkout: |
             /scripts/ci/ci_pool_tokens.py
+            /scripts/ci/gh_http.py
+            /scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
       - name: Mint the CI pool's tokens for the no-verdict cancel
         if: ${{ needs.compile-fleet.outputs.verdict != 'pass' && needs.compile-fleet.outputs.verdict != 'fail' }}
