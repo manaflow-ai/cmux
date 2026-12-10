@@ -154,6 +154,8 @@ final class ChiefBenchRecorder {
     var kept: () -> Int = { 0 }
     private var sectionSeconds: [String: Double] = [:]
     private var sectionCalls: [String: Int] = [:]
+    /// The sections' time since the last frame, for a traced phase's lines (`sec`).
+    private var frameSections: [String: Double] = [:]
 
     private struct Open {
         var phase: ChiefBenchPhase
@@ -196,9 +198,11 @@ final class ChiefBenchRecorder {
         trace = []
         sectionSeconds = [:]
         sectionCalls = [:]
+        frameSections = [:]
         ConversationBenchSections.record = { [weak self] name, seconds in
             self?.sectionSeconds[name, default: 0] += seconds
             self?.sectionCalls[name, default: 0] += 1
+            if traced { self?.frameSections[name, default: 0] += seconds }
         }
         token = FrameClock.shared.subscribe { [weak self] in self?.tick($0) }
         stacks = ""
@@ -319,6 +323,13 @@ final class ChiefBenchRecorder {
             }
         }
         self.open = open
+    }
+
+    /// A frame's sections as a trace line carries them: the six that took longest, in
+    /// milliseconds, none under a fifth of one. Sections nest (a rebuild holds its batch).
+    static func traceSections(_ seconds: [String: Double]) -> String {
+        let longest = seconds.filter { $0.value >= 0.0002 }.sorted { ($0.value, $1.key) > ($1.value, $0.key) }.prefix(6)
+        return "{" + longest.map { "\"\($0.key)\":\(String(format: "%.1f", $0.value * 1000))" }.joined(separator: ",") + "}"
     }
 
     private func tick(_ tick: FrameClock.Tick) {
@@ -473,7 +484,8 @@ final class ChiefBenchRecorder {
                 + "\"first\":\"\(first?.id ?? "")\",\"firstTop\":\(f(first?.top ?? 0)),\"last\":\"\(last?.id ?? "")\","
                 + "\"lastTop\":\(f(last?.top ?? 0)),\"lastBottom\":\(f(last?.bottom ?? 0)),"
                 + "\"vis\":\(f(frame.visibleFraction)),"
-                + "\"common\":\(common.map { f($0) } ?? "null")}")
+                + "\"common\":\(common.map { f($0) } ?? "null"),\"sec\":\(Self.traceSections(frameSections))}")
+            frameSections.removeAll(keepingCapacity: true)
         }
         open.updatedThisFrame = false
     }

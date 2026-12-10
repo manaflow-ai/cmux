@@ -395,6 +395,39 @@ import Testing
         await MainActor.run { cache.removeAll() }
     }
 
+    /// A save compares the messages between the front and the end its caller knows unchanged
+    /// (the store's journal: a page that landed above a long window is the only part that
+    /// changed), and writes what differs there.
+    @Test func aSaveComparesOnlyWhatLiesBetweenTheUnchangedFrontAndEnd() async throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "newer-\(UUID().uuidString)")
+        let cache = ConversationTranscriptCache(directory: directory)
+        func messages(_ range: ClosedRange<Int>, text: String = "m") -> [ConversationMessage] {
+            range.map { ConversationMessage(id: "m\($0)", seq: $0, clientMessageID: nil, senderID: "lc",
+                                            sentAt: Date(timeIntervalSince1970: Double($0)), text: "\(text)\($0)") }
+        }
+        await MainActor.run {
+            cache.save("k", info: nil, meID: "me", messages: messages(51...100))
+            // A page landed above: 50 new messages, and the 50 under them as they were.
+            cache.save("k", info: nil, meID: "me", messages: messages(1...50) + messages(51...100), unchangedSuffix: 50)
+        }
+        cache.flush()
+        #expect(await cache.storedCount("k") == 100)
+        #expect(await cache.syncedRange("k")?.oldestSeq == 1)
+        await MainActor.run {
+            // Only the stretch in between is looked at: m20 there is written, m5 (front) and
+            // m90 (end) are taken on the caller's word.
+            cache.save("k", info: nil, meID: "me", messages: messages(1...100, text: "edited"), unchangedPrefix: 10, unchangedSuffix: 50)
+        }
+        cache.flush()
+        let relaunched = ConversationTranscriptCache(directory: directory)
+        #expect(await relaunched.older("k", beforeSeq: 21, limit: 1)?.messages.first?.text == "edited20")
+        #expect(await relaunched.older("k", beforeSeq: 6, limit: 1)?.messages.first?.text == "m5")
+        #expect(await relaunched.older("k", beforeSeq: 91, limit: 1)?.messages.first?.text == "m90")
+        // What the cache remembers of its writes is still every message of the window.
+        #expect(await MainActor.run { cache.heldMessageCount } == 200)
+        await MainActor.run { cache.removeAll() }
+    }
+
     @Test func stretchesThatTouchBecomeOne() {
         #expect(ConversationTranscriptCache.joined([301...400, 51...200, 101...300]) == [51...400])
         #expect(ConversationTranscriptCache.joined([301...400, 51...200]) == [51...200, 301...400])

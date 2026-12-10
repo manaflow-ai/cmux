@@ -56,7 +56,7 @@ public final class ConversationStore {
     }
     /// Acknowledged messages ascend by seq; pending sends follow in creation order.
     public internal(set) var messages: [ConversationMessage] = [] {
-        didSet { recordTranscriptChange(from: messageChangeFloor ?? 0) }
+        didSet { recordTranscriptChange(from: messageChangeFloor ?? 0, keepingLast: messageChangeKeptLast) }
     }
     public private(set) var older: ConversationOlderState = .idle
     public private(set) var hasLoadedNewest = false
@@ -168,14 +168,17 @@ public final class ConversationStore {
     /// Bumps on every change to what the transcript's rows are built from.
     public private(set) var transcriptRevision = 0
 
-    /// Recent changes, oldest first: each change's revision and the lowest
-    /// message index it may have touched.
-    private var transcriptJournal: [(revision: Int, from: Int)] = []
+    /// Recent changes, oldest first: each change's revision, the lowest
+    /// message index it may have touched, and how many messages at the end
+    /// it left as they were.
+    private var transcriptJournal: [(revision: Int, from: Int, last: Int)] = []
     private static let transcriptJournalLimit = 64
     /// Set while a change that leaves the messages before it alone runs
-    /// (see `changingMessages(from:_:)`); any other write to `messages`
-    /// counts as changing all of them.
+    /// (see `changingMessages(from:keepingLast:_:)`); any other write to
+    /// `messages` counts as changing all of them.
     private var messageChangeFloor: Int?
+    /// And how many messages at the end that change leaves as they were.
+    private var messageChangeKeptLast = 0
 
     /// How many leading messages are the same messages, unchanged and in the
     /// same places, as at `revision`: a transcript built then needs only
@@ -191,11 +194,31 @@ public final class ConversationStore {
         return prefix
     }
 
-    /// Something the rows read changed, leaving the messages before `index` as they were.
-    func recordTranscriptChange(from index: Int) {
+    /// How many messages at the end are the same messages, unchanged, as the
+    /// ones that ended the transcript at `revision`. Their places may have
+    /// moved (a page landed above them, the oldest side was trimmed): what
+    /// keeps the device's history compares the messages between the unchanged
+    /// front and this unchanged end, so a landed page costs its own size. 0
+    /// when that is not known.
+    public func unchangedMessageSuffix(since revision: Int) -> Int {
+        guard revision != transcriptRevision else { return messages.count }
+        guard revision < transcriptRevision, let oldest = transcriptJournal.first, oldest.revision <= revision + 1 else { return 0 }
+        // Each change kept its own count of the messages that ended the transcript before
+        // it: the smallest count is kept by every one of them.
+        var suffix = messages.count
+        for entry in transcriptJournal.reversed() {
+            guard entry.revision > revision else { break }
+            suffix = min(suffix, entry.last)
+        }
+        return suffix
+    }
+
+    /// Something the rows read changed, leaving the messages before `index`, and the last
+    /// `last` messages, as they were.
+    func recordTranscriptChange(from index: Int, keepingLast last: Int = 0) {
         transcriptRevision &+= 1
         if transcriptJournal.count == Self.transcriptJournalLimit { transcriptJournal.removeFirst() }
-        transcriptJournal.append((transcriptRevision, max(0, index)))
+        transcriptJournal.append((transcriptRevision, max(0, index), max(0, last)))
         scheduleTranscriptSave()
     }
 
@@ -286,23 +309,29 @@ public final class ConversationStore {
         let benchStart = ConversationBenchSections.begin()
         defer { ConversationBenchSections.end("store saveTranscript", since: benchStart) }
         #endif
-        // Only the messages a change since the last save may have touched are compared.
+        // Only the messages a change since the last save may have touched are compared: the
+        // ones after the unchanged front and before the unchanged end (a page that landed
+        // above a window of 1,500 messages is 50 of them).
         let unchanged = transcriptSavedRevision.map { unchangedMessagePrefix(since: $0) } ?? 0
+        let unchangedEnd = transcriptSavedRevision.map { unchangedMessageSuffix(since: $0) } ?? 0
         transcriptSavedRevision = transcriptRevision
         transcriptCache.save(transcriptCacheKey, info: info, meID: meID, messages: messages,
                              newest: isAtNewest ? [] : newestKept, deleted: deletedMessageIDs,
-                             reachedStart: older == .exhausted, unchangedPrefix: unchanged)
+                             reachedStart: older == .exhausted, unchangedPrefix: unchanged, unchangedSuffix: unchangedEnd)
     }
 
     /// The transcript revision the last save wrote (nil: nothing saved under this key yet).
     private var transcriptSavedRevision: Int?
 
     /// Runs `body`, a change to `messages` that leaves every message before
-    /// `index` as it was (an append passes the old count).
-    func changingMessages<T>(from index: Int, _ body: () throws -> T) rethrows -> T {
-        let outer = messageChangeFloor
+    /// `index` as it was (an append passes the old count), and the last
+    /// `last` messages as they were, wherever they end up (a page put in
+    /// front passes the old count).
+    func changingMessages<T>(from index: Int, keepingLast last: Int = 0, _ body: () throws -> T) rethrows -> T {
+        let outer = (messageChangeFloor, messageChangeKeptLast)
         messageChangeFloor = index
-        defer { messageChangeFloor = outer }
+        messageChangeKeptLast = last
+        defer { (messageChangeFloor, messageChangeKeptLast) = outer }
         return try body()
     }
 
@@ -1259,7 +1288,8 @@ public final class ConversationStore {
             sortAndReindex()
             return
         }
-        messages.insert(contentsOf: sorted, at: 0)
+        // Every loaded message stays as it is, after the page.
+        changingMessages(from: 0, keepingLast: messages.count) { messages.insert(contentsOf: sorted, at: 0) }
         indexByID.shift(by: sorted.count)
         for (index, message) in sorted.enumerated() { indexByID[message.id] = index }
     }
@@ -1361,9 +1391,13 @@ public final class ConversationStore {
         guard cut > 0 else { return false }
         for message in messages[..<cut] {
             polls.server[message.id] = nil
-            pollFailures[message.id] = nil
+            // Only a refused vote that is there: every write to `pollFailures` counts as a change
+            // to the whole transcript, and one per dropped message filled the journal, so the
+            // rows and the device's history took the trim for a change to every message.
+            if pollFailures[message.id] != nil { pollFailures[message.id] = nil }
         }
-        messages.removeFirst(cut)
+        // The messages that stay are as they were.
+        changingMessages(from: 0, keepingLast: messages.count - cut) { messages.removeFirst(cut) }
         indexByID.removeAll(keepingCapacity: true)
         for (index, message) in messages.enumerated() {
             indexByID[message.id] = index
@@ -1440,7 +1474,8 @@ public final class ConversationStore {
         }
         for message in dropped {
             polls.server[message.id] = nil
-            pollFailures[message.id] = nil
+            // Only a refused vote that is there (see `trimOlder`).
+            if pollFailures[message.id] != nil { pollFailures[message.id] = nil }
             indexByID[message.id] = nil
         }
         changingMessages(from: keep) { messages.removeLast(dropped.count) }

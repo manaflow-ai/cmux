@@ -21,6 +21,15 @@
 /// trim waits for one without, at most `busyFramesWaited` frames (a burst
 /// that fills every frame would keep the window growing), and then shares
 /// one after all.
+///
+/// A page on its way is busy too. The trim builds the rows again from the
+/// store, which already holds a page whose rows are still being measured
+/// off the main thread, so a trim beside one measured that page's rows
+/// itself, in its own frame: 13 to 18 ms where a trim alone took 9 (Chief
+/// bench `deep-older`, 2026-12-10, a reader held at the top with a page
+/// landing every other frame). So while a trim waits no new page is asked
+/// for (`holdsPages`), the pages already asked for land first, and the trim
+/// has a frame with nothing else in it. Paging goes on in the frame after.
 public struct ConversationWindowTrimPacing: Sendable, Equatable {
     /// What a display frame is for.
     public enum Frame: Sendable, Equatable {
@@ -44,6 +53,10 @@ public struct ConversationWindowTrimPacing: Sendable, Equatable {
     /// Whether the owner's display link has more to do for the trim.
     public var wantsFrame: Bool { isRequested || isTrimFrame }
 
+    /// Whether the next page of history waits: from the request until the trim's frame is
+    /// over. The owner asks for it again in the frame after (`Frame.release`).
+    public var holdsPages: Bool { wantsFrame }
+
     public init() {}
 
     /// A page landed or a message arrived with the window over its size.
@@ -52,7 +65,7 @@ public struct ConversationWindowTrimPacing: Sendable, Equatable {
     }
 
     /// A display frame began; returns what it is for. `isBusy`: other people's changes wait
-    /// to land in it.
+    /// to land in it, or a page of history is on its way.
     public mutating func beginFrame(isBusy: Bool = false) -> Frame {
         let wasTrimFrame = isTrimFrame
         isTrimFrame = false

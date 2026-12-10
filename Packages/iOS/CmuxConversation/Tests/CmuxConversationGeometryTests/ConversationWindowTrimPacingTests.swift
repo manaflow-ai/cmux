@@ -92,4 +92,26 @@ import Testing
         #expect(second == .release)
         #expect(third == .free)
     }
+
+    /// A trim beside a page on its way measured that page's rows itself, in its own frame
+    /// (13 to 18 ms where a trim alone took 9). So from the request until the trim's frame
+    /// is over no new page is asked for, while the pages already asked for land.
+    @Test func noNewPageIsAskedForWhileATrimWaits() {
+        var pacing = ConversationWindowTrimPacing()
+        #expect(!pacing.holdsPages)
+        pacing.request()
+        #expect(pacing.holdsPages)
+        // A page already on its way: its frames are busy, and the hold stays.
+        let landing = pacing.beginFrame(isBusy: true)
+        #expect(landing == .free)
+        #expect(pacing.holdsPages)
+        // Nothing on its way any more: the trim's frame, still without a new page.
+        let trim = pacing.beginFrame()
+        #expect(trim == .trim)
+        #expect(pacing.holdsPages)
+        // The frame after it asks for the next page.
+        let after = pacing.beginFrame()
+        #expect(after == .release)
+        #expect(!pacing.holdsPages)
+    }
 }

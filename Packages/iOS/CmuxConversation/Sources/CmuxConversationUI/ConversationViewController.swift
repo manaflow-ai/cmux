@@ -376,6 +376,7 @@ public final class ConversationViewController: UIViewController {
         composer.translatesAutoresizingMaskIntoConstraints = false
         composer.delegate = self
         composer.onOpenAttachment = { [weak self] id, view in self?.openComposerAttachment(id, from: view) }
+        composer.fieldFrameDidChange = { [weak self] in self?.updateComposerBacking() }
         composer.linkPreview.fetch = { [weak store] url in await store?.fetchLinkPreview(for: url) }
         if let placeholder = options.placeholder { composer.placeholderText = placeholder }
         composerContainer.addSubview(composer)
@@ -610,6 +611,7 @@ public final class ConversationViewController: UIViewController {
         composer.maximumFieldHeight = max(ConversationTheme.composerMinHeight, fieldBottom - contentTop - 3.3)
         restoreSideInsetPin()
         layoutReplyOverlay()
+        updateComposerBacking()
         if store.background != nil, !wantsSystemTopPocket {
             collectionView.topFadeHeaderBottom = header.frame.maxY - collectionView.frame.minY
         }
@@ -987,6 +989,15 @@ public final class ConversationViewController: UIViewController {
         collectionView.contentOffset.y >= bottomOffset.y - tolerance
     }
 
+    /// Tells the composer whether messages are behind its field now (`ConversationComposerBacking`):
+    /// after a scroll, a layout pass and a change to the rows.
+    func updateComposerBacking() {
+        guard isViewLoaded, composer.window != nil else { return }
+        let contentBottom = collectionView.convert(CGPoint(x: 0, y: collectionView.contentSize.height), to: composer).y
+        composer.messagesAreBehindField = ConversationComposerBacking.messagesAreBehindField(
+            contentBottom: contentBottom, fieldTop: composer.fieldGlass.frame.minY)
+    }
+
     // MARK: Rows
 
     private func storeDidChange(_ change: ConversationStoreChange) {
@@ -1054,7 +1065,7 @@ public final class ConversationViewController: UIViewController {
     /// A display frame began after another person's change: applies what arrived since, and
     /// returns whether the frame after is wanted (something applied in this one).
     private func liveFrameBegan() -> Bool {
-        switch windowTrim.beginFrame(isBusy: liveGate.held != nil) {
+        switch windowTrim.beginFrame(isBusy: liveGate.held != nil || isPageOnItsWay) {
         case .trim:
             // This frame is the trim's (`ConversationWindowTrimPacing`): other people's changes
             // wait for the next one, as after a change of theirs, and so does a measured page
@@ -1067,6 +1078,9 @@ public final class ConversationViewController: UIViewController {
             let landings = landingsAfterWindowTrim
             landingsAfterWindowTrim = []
             for landing in landings { landing.resume() }
+            // The page the trim held back (`ConversationWindowTrimPacing.holdsPages`).
+            maybeLoadOlder()
+            maybeLoadNewer()
         case .free:
             break
         }
@@ -1901,6 +1915,7 @@ public final class ConversationViewController: UIViewController {
             if !isLive { glideRegrouped(from: screenBefore) }
         }
         probeSection(.batch, since: probeBatch)
+        updateComposerBacking()
         decelerationFill.contentShifted(by: collectionView.contentOffset.y - offsetBefore)
         appearances = appearances.filter { flyingRowIDs.contains($0.key) }
         popArrivals()
@@ -2108,7 +2123,8 @@ public final class ConversationViewController: UIViewController {
         guard hasPositionedInitially, store.hasLoadedNewest, !isScrollingToTop else { return }
         let fromTop = (targetOffsetY ?? collectionView.contentOffset.y) + collectionView.adjustedContentInset.top
         switch ConversationHistoryPrefetch.decision(distanceFromTop: fromTop, viewport: collectionView.bounds.height) {
-        case .load: store.loadOlder()
+        // A trim that waits has the next frames: the page is asked for after it.
+        case .load: if !windowTrim.holdsPages { store.loadOlder() }
         case .stop: store.olderNoLongerWanted()
         case .none: break
         }
@@ -2396,6 +2412,12 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
         liveFrames.start { [weak self] in self?.liveFrameBegan() ?? false }
     }
 
+    /// A page of history was asked for and has not landed: the store waits for it, or its
+    /// rows are being measured. The trim waits for it (`ConversationWindowTrimPacing`).
+    private var isPageOnItsWay: Bool {
+        liveGate.isMeasuring || store.older == .loading || store.isLoadingNewer
+    }
+
     /// The trim's display frame (`liveFrameBegan`).
     private func trimWindowInItsFrame() {
         let afterArrival = windowTrimIsAfterArrival
@@ -2435,7 +2457,9 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
     func maybeLoadNewer(targetOffsetY: CGFloat? = nil) {
         // While a landed page is measured the rows on screen are behind the store: their end is
         // not the window's end, and asking from it would read page after page before one shows.
-        guard hasPositionedInitially, !store.isAtNewest, !store.isLoadingNewer, !liveGate.isMeasuring else { return }
+        // And a trim that waits has the next frames: the page is asked for after it.
+        guard hasPositionedInitially, !store.isAtNewest, !store.isLoadingNewer, !liveGate.isMeasuring,
+              !windowTrim.holdsPages else { return }
         let fromBottom = bottomOffset.y - (targetOffsetY ?? collectionView.contentOffset.y)
         if ConversationHistoryPrefetch.decision(distanceFromTop: fromBottom, viewport: collectionView.bounds.height) == .load {
             store.loadNewer()
@@ -2498,6 +2522,7 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
         if scrollToTop.hasReachedTop(offsetY: scrollView.contentOffset.y, topInset: -top) {
             endScrollToTop(stoppingAt: top, landing: false)
         }
+        updateComposerBacking()
         maybeLoadOlder()
         maybeLoadNewer()
         // A finger that moved back below the top lets a waiting page land.

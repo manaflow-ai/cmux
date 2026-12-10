@@ -121,6 +121,12 @@ above is asked for once the scroll is there and lands with every row where it wa
 `top-tap-waiting`, `top-tap-waiting-again` (pages 700 ms away: the spinner waits on screen). Judged by
 `topRestShiftMax` and `topRestLostFrames`.
 
+`ChiefComposerGlassUITests` is not a bench scenario: it reads the screen's pixels along the composer's
+field, on the newest message and with the reader a little way up, in dark and light. The field is glass
+as Messages' is, so a bubble that ends behind it shows through (two levels along the field), and the
+plain background gives one. Run it on iOS 26 too (`--runtime 23F77`): there the field draws its own
+surface over the plain dark background, and must not while messages are behind it.
+
 ## What is measured
 
 Per phase:
@@ -184,7 +190,9 @@ Per phase:
 - **Where the time went**: `sectionsMs` and `sectionCalls`, the main thread's time per section (a batch
   of store events, each store observer by the line that added it, the transcript's rebuild, build, diff,
   apply and batch, the kept-history save, a live frame, and on open the screen's and the transcript's
-  `viewDidLoad`, first reload and cell warm-up). `chief-bench.py --sections` prints them.
+  `viewDidLoad`, first reload and cell warm-up). `chief-bench.py --sections` prints them. A traced
+  phase's lines carry each frame's own (`sec`: its six longest sections, in ms; sections nest, a
+  rebuild holds its batch), so a late frame says what it was made of.
 
 A phase can also write every frame as a JSON line (`trace`): the attachment
 `chief-bench-trace-<scenario>-<phase>`.
