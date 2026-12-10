@@ -128,19 +128,28 @@ const track = isRcRef ? 'rc' : isNextRef ? 'nightly-next' : 'nightly';
 // A manually dispatched fast build is a branch-dogfood artifact only.
 // It deliberately produces one Apple silicon DMG and never publishes
 // to the shared NIGHTLY release or feed.
-// nightly-next ships arm64 only (Leo, 2026-10-07): one DMG notarization per
-// build instead of three, after Apple's queue held all three past the wait in
-// runs 37648507383 and 37667249069. Its x86_64, universal and legacy feeds keep
-// their last build, so an Intel Mac is never offered an arm64-only app.
-// The main-track NIGHTLY and nightly-next tracks are arm64 only (Leo, 2026-11-25: "i thought we were already
-// skipping intel"; 2026-11-12: "Why do we keep building intel macs all the time").
+// nightly-next ships thin arm64 and x86_64 DMGs. Intel is optional there, so a
+// slow or failed Intel leg never holds the arm64 publication. Main NIGHTLY
+// remains arm64-only, while RC keeps its universal and thin architecture set.
 // RC (`rc/*`) builds universal + thin arm64 + thin x86_64 so both Apple silicon and Intel Macs can test RCs
 // before stable release.yml ships universal.
-const variants = track === 'rc' && !fastBuild ? ['universal', 'arm64', 'x86_64'] : ['arm64'];
+const variants = fastBuild
+  ? ['arm64']
+  : track === 'nightly-next'
+    ? ['arm64', 'x86_64']
+    : track === 'rc'
+      ? ['universal', 'arm64', 'x86_64']
+      : ['arm64'];
+const optionalVariants = !fastBuild && track === 'nightly-next' ? ['x86_64'] : [];
 // Compile only the slices these variants consume.
-const compileArchs = variants.includes('universal') ? ['arm64', 'x86_64'] : variants;
-const feeds = track === 'rc' && !fastBuild ? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml'] : ['appcast-arm64.xml'];
+const compileArchs = variants.includes('x86_64') || variants.includes('universal') ? ['arm64', 'x86_64'] : variants;
+const feeds = track === 'nightly-next'
+  ? ['appcast-arm64.xml', 'appcast-x86_64.xml']
+  : track === 'rc' && !fastBuild
+    ? ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast.xml']
+    : ['appcast-arm64.xml'];
 core.setOutput('variants', JSON.stringify(variants));
+core.setOutput('optional_variants', optionalVariants.join(' '));
 core.setOutput('compile_archs', compileArchs.join(' '));
 core.setOutput('feeds', feeds.join(' '));
 core.setOutput('legacy_variant', 'universal');
