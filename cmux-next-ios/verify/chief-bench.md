@@ -130,6 +130,17 @@ Per phase:
 - **Main thread per frame**: CPU time the main thread used between frames, and the time it spent past the
   frame's budget per second, at 60 Hz and at 120 Hz (`cpuLate60MsPerSecond`, `cpuLate120MsPerSecond`).
   This is the app's own work, which the host's renderer does not change: the number to compare.
+  The UI test harness's own time is taken out of each frame (`cpuHarnessMs` says how much, a traced
+  frame's `xct` which): a UI test drives the app through a library loaded into it, which reads the
+  screen before each touch and follows every animation to its end, on the main thread. A finger does
+  neither. The sampler below knows that library's code by its address range; a frame's harness time
+  is the share of its samples with the library on the stack, of the time since the last frame.
+  Before this (2026-12-10) that library was on the stack in 35 to 48% of a fling's busy samples, and
+  16 of the 23 ms of the frame that ended the keyboard's dismissal were its animation-ended hook.
+- **Response** (`cpuLeadMs`, `cpuLeadLate60Ms`, `cpuLeadOver60Frames`): the phase's frames up to the
+  first one that shows something moved (a row, the offset, the composer, an update; in a phase that
+  opens the conversation, the first frame that shows it), at most the phase's first second. A traced
+  frame says whether it was one (`lead`).
 - **Software drawing** (`softwareDrawMsPerSecond`): main-thread time per second spent drawing SwiftUI
   content in the app instead of handing layers to the render server, from the stack samples below. Text
   that changes inside an animation is cross-faded this way, every frame of the fade. It should stay near 0:
@@ -194,16 +205,24 @@ exported (2026-12-06), so the bench carries its own sampler.
 | The rows on screen when a status-bar tap's scroll came to the top of what is loaded | stay on screen, at most 0.5 pt from their place, the page above landing included | the test fails |
 | Messages in the window, and in the kept-history cache's memory | at most the cap, in every phase (`windowCap` + `windowSlack`, `keptCap` in the result's `limits`) | the test fails |
 | Main thread past the frame budget at 60 Hz | at most 5 ms/s (`held to 5` in the table) | `chief-bench.py --check` |
+| Frames that took more main-thread time than a 60 Hz frame has, outside a response | none (`late frames`; Aziz, 2026-12-10: "0 hitches") | `chief-bench.py --check` |
 | Open | at most 400 ms to rows in place | `chief-bench.py --check` |
-| The answer to a jump to the newest message, and to the keyboard coming up | at most 100 ms of main thread in its one turn | `chief-bench.py --check` |
+| The answer to a jump to the newest message, and to the keyboard coming up or going away | at most 100 ms of main thread before anything moves (`response ms`) | `chief-bench.py --check` |
 | Hitch time ratio on the host | reported | never asserted (the host's load) |
 
-A phase that begins with one action that replaces what is on screen (`open-cold`, `open-again`,
-`open-kept`, `return-newest`, `keyboard-open`) answers it in one long turn of the main thread: the
-screen is built, the newest rows are measured, UIKit brings its keyboard up. That turn is a wait
-before anything moves, not a hitch in something moving, so it has its own target (the open's 400 ms,
-100 ms for the others) and `held to 5` leaves it out: the phase's lateness is its `main late` without
-the one longest turn. Every other phase is held to `main late` as it is. Both columns are printed.
+A phase that begins with one action (`open-cold`, `open-again`, `open-kept`, `return-newest`,
+`keyboard-open`, `keyboard-close`) answers it before anything moves: the screen is built, the newest
+rows are measured, UIKit brings its keyboard up. That is a wait, not a hitch in something moving, so
+it has its own target (the open's 400 ms, 100 ms of main thread for the others) and `held to 5` and
+`late frames` leave it out. Every other phase is held to both as they are.
+
+The response is the phase's frames until the first one that shows something moved (`cpuLeadMs`), as
+the recorder marks them. Until 2026-12-10 it was the phase's one longest turn, wherever that fell.
+The keyboard takes two (the turn that takes focus, 37 ms on a simulator slot, then the system's that
+builds the keyboard, 56 ms; the composer first moves in the second one's frame), so the first read
+as lateness in something moving while nothing moved yet; and a long turn in the middle of a phase
+would have been left out as its "response". A result from before carries no `cpuLead*`: the old rule
+stands for it.
 
 `main late` is a rate over the phase's frames (`cpuSeconds`, first frame to last), and the phase's
 `seconds` is its wall time, which also holds the commands that begin and end it (5.0 s against 3.7 s
