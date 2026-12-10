@@ -58,6 +58,7 @@ VENDOR_KEPT: tuple[str, ...] = (
     ".github/workflows/cmux-terminal-client-xcframework.yml",
     ".github/workflows/cmux-tui-artifacts.yml",
     ".github/workflows/cmux-tui-build-package.yml",
+    ".github/workflows/cmux-tui-testbox-warmup.yml",
     ".github/workflows/cmux-tui.yml",
     ".github/workflows/coderouter-release.yml",
     ".github/workflows/command-palette-search-benchmarks.yml",
