@@ -23,7 +23,8 @@ export function fakeGithub(clock: () => number) {
     ["ghp_person", { login: "octocat", repos: { "acme/app": "push", "acme/lib": "pull", "elsewhere/readonly": "pull", "elsewhere/mine": "push" } }],
     ["ghu_person", { login: "octocat", repos: {} }],
   ]);
-  const minted = new Map<string, { installation: number; repos: string[] | null }>();
+  const minted = new Map<string, { installation: number; repos: string[] | null; permissions?: Record<string, string> }>();
+  const mintedRequests: { installation: number; repos: string[] | null; permissions?: Record<string, string> }[] = [];
   const calls: string[] = [];
   let n = 0;
   // GitHub's device sign-in: pending until the test approves (or denies) it.
@@ -52,8 +53,12 @@ export function fakeGithub(clock: () => number) {
       if (body.client_id !== "Iv1.client" || body.device_code !== "dc_1") return j({ error: "incorrect_device_code" });
       return device.state === "approved" ? j({ access_token: device.token, token_type: "bearer" }) : j({ error: device.state === "denied" ? "access_denied" : "authorization_pending" });
     }
-    if (url.origin === WEB && url.pathname === "/login/oauth/access_token") {
-      return body.client_id === "Iv1.client" && body.client_secret === "shh" && body.code === "good-code" ? j({ access_token: "ghu_person" }) : j({ error: "bad_verification_code" });
+    if ((url.origin === WEB || url.hostname === "127.0.0.1") && url.pathname === "/login/oauth/access_token") {
+      if (body.client_id === "Iv1.client" && body.client_secret === "shh") {
+        if (body.code === "good-code") return j({ access_token: "ghu_person" });
+        if (body.code === "good-code-202") return j({ access_token: "ghu_person_202" });
+      }
+      return j({ error: "bad_verification_code" });
     }
     if (url.origin !== API) throw new Error(`unexpected network call to ${input}`);
     let m: RegExpExecArray | null;
@@ -69,9 +74,11 @@ export function fakeGithub(clock: () => number) {
       const i = installations.get(id);
       if (!i) return j({ message: "Not Found" }, 404);
       const repos = (body.repositories as string[] | undefined) ?? null;
+      const permissions = body.permissions as Record<string, string> | undefined;
       if (repos?.some((r) => !i.repos.includes(r))) return j({ message: "There is at least one repository that does not exist or is not accessible" }, 422);
       const token = `ghs_${id}_${repos?.join("+") ?? "all"}_${++n}`;
-      minted.set(token, { installation: id, repos });
+      minted.set(token, { installation: id, repos, permissions });
+      mintedRequests.push({ installation: id, repos, permissions });
       const life = repos?.[0] === "short" ? 5 * MIN : 60 * MIN;
       return j({ token, expires_at: new Date(clock() + life).toISOString() }, 201);
     }
@@ -90,7 +97,11 @@ export function fakeGithub(clock: () => number) {
       const p = people.get(bearer);
       return p ? j({ login: p.login }) : j({ message: "Bad credentials" }, 401);
     }
-    if (url.pathname === "/user/installations") return bearer === "ghu_person" ? j({ installations: [{ id: 101 }] }) : j({}, 401);
+    if (url.pathname === "/user/installations") {
+      if (bearer === "ghu_person") return j({ installations: [{ id: 101 }] });
+      if (bearer === "ghu_person_202") return j({ installations: [{ id: 202 }] });
+      return j({}, 401);
+    }
     if ((m = /^\/repos\/([^/]+\/[^/]+)$/.exec(url.pathname))) {
       const p = people.get(bearer);
       if (!p) return j({}, 401);
@@ -99,12 +110,14 @@ export function fakeGithub(clock: () => number) {
     }
     return j({ message: `fake GitHub has no ${method} ${url.pathname}` }, 404);
   }
-  return { fetch: fetchFake, installations, people, device, calls, count: (c: string) => calls.filter((x) => x === c).length };
+  return { fetch: fetchFake, installations, people, device, calls, mintedRequests, count: (c: string) => calls.filter((x) => x === c).length };
 }
 
 export const ENV = {
   CLOUD_TS_GITHUB_APP_ID: "4242",
   CLOUD_TS_GITHUB_APP_PRIVATE_KEY: PKCS1_PEM.replace(/\n/g, "\\n"), // as it sits in an env file
+  CLOUD_TS_GITHUB_APP_CLIENT_ID: "Iv1.client",
+  CLOUD_TS_GITHUB_APP_CLIENT_SECRET: "shh",
   CLOUD_TS_GITHUB_API_URL: API,
   CLOUD_TS_GITHUB_WEB_URL: WEB,
 };

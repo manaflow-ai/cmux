@@ -16,12 +16,14 @@ final class ChiefProfilePageRoute: PageProvider {
 
     func call(_ op: String, params: CmuxNextSettings.JSONValue, context: PageCallContext) async throws -> CmuxNextSettings.JSONValue {
         guard op.hasPrefix(Self.prefix) else { throw PageError.unknownOp(op) }
+        let operation = String(op.dropFirst("cmux.".count))
+        try ChiefProfilePagePolicy.refuseIfDisabled(operation)
         var members = params.objectValue ?? [:]
         let key = DaemonPageRelay.idempotencyKey(members.removeValue(forKey: "idempotency_key")?.stringValue, context: context)
         do {
-            let result = try await relay.send(operation: String(op.dropFirst("cmux.".count)), params: try DaemonPageRelay.daemonParams(members),
+            let result = try await relay.send(operation: operation, params: try DaemonPageRelay.daemonParams(members),
                                               idempotencyKey: key, gestureEvent: context.userGesture ? context.gestureEvent : nil)
-            return try DaemonPageRelay.pageValue(result)
+            return ChiefProfilePagePolicy.filter(try DaemonPageRelay.pageValue(result), operation: operation)
         } catch let error as DaemonError {
             throw DaemonPageRelay.pageError(error)
         }

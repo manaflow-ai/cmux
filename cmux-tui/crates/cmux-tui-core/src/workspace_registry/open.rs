@@ -64,11 +64,34 @@ impl WorkspaceRegistry {
     /// no registry exists there, so no owner of that state dir is running.
     pub fn stored_registry_id(root: &Path, session_name: &str) -> anyhow::Result<Option<String>> {
         let root = platform::normalize_filesystem_path(root.to_path_buf());
-        let db_path = platform::normalize_filesystem_path(
-            persistent_session_state_dir(&root, session_name).join(WORKSPACE_REGISTRY_FILE),
-        );
-        if !db_path.is_file() {
-            return Ok(None);
+        let session_dir = persistent_session_state_dir(&root, session_name);
+        Self::stored_registry_id_at_session_dir(&session_dir)
+    }
+
+    /// Reads the registry beside the launch snapshot an owner advertises.
+    /// An invalid snapshot path or inaccessible registry returns an error.
+    pub fn stored_registry_id_for_launch_snapshot(
+        snapshot: &Path,
+    ) -> anyhow::Result<Option<String>> {
+        match snapshot.parent() {
+            Some(directory)
+                if snapshot.is_absolute()
+                    && snapshot.ends_with(crate::server_protocol::LAUNCH_SNAPSHOT_FILE) =>
+            {
+                Self::stored_registry_id_at_session_dir(directory)
+            }
+            _ => anyhow::bail!("invalid launch snapshot path"),
+        }
+    }
+
+    fn stored_registry_id_at_session_dir(session_dir: &Path) -> anyhow::Result<Option<String>> {
+        let db_path =
+            platform::normalize_filesystem_path(session_dir.join(WORKSPACE_REGISTRY_FILE));
+        match fs::metadata(&db_path) {
+            Ok(metadata) if metadata.is_file() => {}
+            Ok(_) => return Ok(None),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.into()),
         }
         let connection = open_registry_database_read_only(&db_path)?;
         connection.busy_timeout(std::time::Duration::from_millis(500))?;
@@ -670,6 +693,7 @@ impl WorkspaceRegistry {
             // After the repair: it can tombstone terminals too.
             resource_store::prune_agent_records_of_closed_terminals_at_open(&tx)?;
             public_projection_store::prune_stale_notification_reads_at_open(&tx)?;
+            public_projection_store::prune_stale_notification_acks_at_open(&tx)?;
             terminal_keep_store::classify_legacy_terminals(&tx)?;
             // Additive: also on a registry a build before the table wrote.
             terminal_unplaced_store::create_terminal_unplaced_schema(&tx)?;
@@ -696,6 +720,10 @@ impl WorkspaceRegistry {
         personal_store::migrate_personal_v1(&connection, &registry_id, &session_name)?;
         crate::state::store::migrate_saved_tab_groups_to_personal(&connection)?;
         crate::state::window_record_store::migrate_window_projection(&connection)?;
+        // A registry opens with its window records as they are when the move fails.
+        if let Err(error) = crate::state::window_record_parts::split_whole_records(&connection) {
+            eprintln!("cmux-tui: move window records to parts: {error:#}");
+        }
         // sidebar-doc-v1: once, from the old sidebar stores (which stay).
         // One transaction: a failure rolls it back and is retried at the
         // next open; it never stops the registry from opening (the old

@@ -151,7 +151,8 @@ class DaemonPrCrateStep(unittest.TestCase):
         dirs = closure({self.members[p] for p, _ in self.runs})
         missed = [f for f in [*tracked(*sorted(dirs)), *WORKSPACE_INPUTS]
                   if not any(p.match(f) for p in self.named)]
-        self.assertEqual(missed, [], f"add each file's directory as `DIR/*` to [step.{STEP}] inputs")
+        self.assertEqual(missed, [], f"add these lines to [step.{STEP}] inputs in ci/steps.toml (sorted among its "
+                                     f"siblings):\n" + "\n".join(ci_steps.input_lines_to_add(self.step.inputs, missed)))
 
     def test_every_cmux_next_test_of_its_members_is_in_a_target_it_runs(self) -> None:
         by_pkg: dict[str, set[str]] = {}

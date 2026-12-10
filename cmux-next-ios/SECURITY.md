@@ -37,7 +37,9 @@ What stays, and why:
   connections, and a phone never claiming the Mac app's install identity or another device's.
 - **The approval step.** Settings > Mobile > Allow iPhone Connections
   (`mobile.allowIPhoneConnections`, its default unchanged), the Mac's "Allow <phone> to connect?"
-  prompt, `mobile.autoApprovePhones` off, and removing a phone. A phone never approves a pairing:
+  prompt, `mobile.autoApprovePhones` off, and removing a phone. The phone's copy that sends the
+  person to that prompt ("Pair again, then click Allow on the Mac" for a Mac that hasn't approved
+  it, `MacWorkspacesRefusal`) is part of this step. A phone never approves a pairing:
   hostd refuses `pairing-response` and `pairing_request.resolve`, and the daemon refuses an
   approval from a remote device even on the app's own connection (`pairing_gate_tests.rs`). A
   phone cannot turn its own Full access on or issue a credential (acpmux's `pair_set` and
@@ -76,17 +78,23 @@ not list.
 
 Aziz, with Lawrence and Leo, 2026-12-05: a paired iPhone must not be restricted beyond the
 Mac's initial pairing approval. Pairing (the `auth` service below: the person allows the
-phone on the Mac, or the Mac's own dev auto-approve for its own tag) is the phone's only gate.
+phone on the Mac, or the Mac's own dev auto-approve for its own tag) is the phone's only gate;
+the person's per-phone Full access switch (Settings > Devices, on by default) is their own choice
+to narrow it (T45, 2026-12-06).
 This supersedes every "a phone may not" rule further down that the Mac app's own pane may do;
 where a section below says otherwise, this section wins.
 
-- **acpmux:** a phone's own credential (`Role::Phone`) is served as the Mac app's own pane
-  (`Origin::LocalApp` with `ConnAuth::Device`, `server/pairing.rs` `origin_of`), not as a Web
-  client. So no Web folder roots (any folder of the Mac, home included), no forced asking modes
+- **acpmux:** a phone's own credential (`Role::Phone`) with Full access on is served as the Mac
+  app's own pane (`Origin::LocalApp` with `ConnAuth::Device`, `server/pairing.rs` `origin_of`), not
+  as a Web client; with it off, as a Web client under its own id. So no Web folder roots (any folder of the Mac, home included), no forced asking modes
   or asking policy (auto and bypass modes, as on the Mac), lasting grants ("Always allow",
   "switch to auto mode"), `acp.trust.set`, opencode and the codex-acp adapter, and every chat
   setting the Mac's pane can set. The phone's prompt through the local relay
-  (`via: cloud-mobile`) is held to the same rules as the Mac's own.
+  (`via: cloud-mobile`) is held to the same rules as the Mac's own. `acp.trust.set` from the phone
+  (Full access on) follows the Mac pane's folder rule: never `/` or a folder above home, and home
+  only with `homeConfirmed`, once the person chose it as the chat's folder
+  (`remote_guard/home_rule.rs`); a Web client is refused every trust answer, and home and above stay
+  outside its roots, so its refusal does not say which folder is home.
 - **The phone app** offers what the Mac offers (#75554, "an approved phone hides, filters and
   refuses nothing on its own").
 - **What stays the Mac app's own limit:** what the app's pane itself cannot send (MCP servers,
@@ -94,7 +102,39 @@ where a section below says otherwise, this section wins.
   stays unix-socket only, for the phone as for the app. The person's per-chat phone visibility
   (Settings > Mobile, `SessionExposure`) is their own choice and stays.
 - **Taking it back:** removing the phone on the Mac (Settings > Mobile > Remove) revokes its
-  credential, as before.
+  credential, as before. Turning its Full access off ends its open connections, and it connects
+  again under acpmux's Web rules. Its own turn that runs then ends, in any mode. What it sent as
+  the app and that has not run yet is refused then with `remote.full_access_ended`
+  (`Hub::phone_as_app_ended`, `hub/phone_sweep.rs`): a queued prompt or one sent as a steer
+  before its turn showed, a steer its agent has not read (taken back), a message a bridged
+  chat's rate-limit hold keeps, the continuation of its cut turn (also one that starts to wait as
+  the sweep runs, or that a compaction sends; only that continuation ends: the chat's rate-limit
+  hold stays, held to its reset or parked until a retry or the person's own prompt, and no turn
+  carries the continuation's words, also after a restart). A queued prompt is read again under the lock that takes it out: one the Mac app edited
+  meanwhile is the Mac's and stays. The phone sends it again under the rules it has now. Each is
+  checked again as it runs, also when it runs later: a carried turn at every carry, a first send
+  or model retry, a handoff the phone started, a prompt the phone edited or sent now (the
+  editor's or sender's device).
+- **Across a restart:** what acpmux keeps to run later names the phone that sent it by its
+  pairing record's name (`phoneAsApp`, `hub/phone_sender.rs`), which the person gives it; the
+  phone's own request names no sender. Read back, it is the live phone record of that name,
+  unless a phone of that name was removed since the record that named it: then it is refused. That
+  record is the newest to name the sender: an edit (whose editor it names), a copy put back in the
+  queue (a lost start, an unread steer), a cut turn's continuation, the turn result that names a
+  carried turn. A phone removed and paired again under its name before that record is the phone
+  that sent it. A carried turn or a continuation of a Web turn names no machine, also one a
+  restart adopted (`hub/hosts.rs`).
+- **Records from before the update (a migration):** a record written before records named their
+  sender (no `phoneAsApp`) restores exactly as the daemon before did, at every restart until it
+  runs: a queued prompt, an unread steer and its copy put back in the queue, a carried turn and a
+  continuation run for no machine (the Mac app's); a Retry that waited runs for the credential it
+  recorded, so the phone's Retry runs only while that credential is still live with Full access on
+  (or the credential that replaced it since this daemon started). The Mac app issues the phone a
+  new credential at each launch and reconnect, and this daemon does not know one replaced before
+  it started: such a Retry is refused, as before, with "this Retry was from before the update; send
+  it again". So a phone's prompt queued before the update, whose phone is turned off or removed
+  before that prompt runs, still runs once, as it would have before. Only records written before
+  the update; every record the new daemon writes names its sender and takes every check above.
 
 ## Who the peer is
 
@@ -208,8 +248,12 @@ every resource operation, on any of the person's machines and sessions.
     token, withdraw, the inbox digest, author and provenance fields) it
     refuses the phone too, and an organization's
     `sessions.allowFullAccess = false` (`full_access_bound.rs`) binds both.
-    acpmux reads the phone's pairing record and setting again on every
-    request (`server/remote_guard/owner_phone_app.rs`).
+    acpmux serves the phone by its setting when it connects
+    (`server/pairing.rs` `origin_of`). Turning the setting off or removing
+    the phone ends its open connections at once (`Pairing::ended`), and a
+    request in the moment before the close is refused; the phone connects
+    again under the new setting. A turn it started before runs to its end,
+    as a turn the Mac app started does.
   - **Kept for it, as identity.** An allow still carries the phone's signed
     decision. A permission group's allow counts as an enrolled Mac's signed
     one-time allow of every member (`mac_approvers.rs`); "allow for this

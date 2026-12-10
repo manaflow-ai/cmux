@@ -17,7 +17,9 @@ on:
   # dev-build is added to a docs-only pull request.
   pull_request:
     # ready_for_review: a draft head runs only the cheap tier (scripts/ci/head_tier.py); marking it ready runs the rest.
-    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
+    # No unlabeled (RFD 0272 phase 0): into feat-cmux-next every job skips on it, since removing a label asks for
+    # less than the run at that head already did, so it only bought zero-job runs (about 1,050 a day, 2026-12-09).
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
     # docs-only paths: BEGIN (scripts/ci/docs_only_paths.py --sync writes this block; edit DOCS_ONLY_PATHS there)
     paths:
       - "**"
@@ -148,7 +150,7 @@ jobs:
     # secret), so it takes the persistent cmux-linux pool like the rest of Linux CI. Fork pull requests keep
     # their Blacksmith branch. It took GitHub-hosted Ubuntu on attempt 1 until 2026-11-18, when hosted runners
     # left it queued for hours (cmux#45735). Measured: 11 s of work, 5 min timeout.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX_NS || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: holds a secret, the CI owner keeps it on our runners
     timeout-minutes: 5
     env:
       GH_HTTP_DEADLINE_S: "240"  # head_tier.py reads through gh_http: give up inside timeout-minutes
@@ -243,7 +245,7 @@ jobs:
       # JSON or "", which compile admission records (warm_distance.py).
       macos_pr_admission_route: ${{ steps.macos-pool.outputs.admission_route }}
       # JSON tiers of root runner names warm for this run (merge base first,
-      # then this pull request), for ci-macos.yml's admission-placement.
+      # then this pull request).
       macos_pr_admission_warm: ${{ steps.macos-pool.outputs.admission_warm }}
     permissions:
       actions: read
@@ -1386,7 +1388,7 @@ jobs:
     # The Linux runner pool (RUNNER_POOLS, kept on a live member by runner_pools.py), never one size: on
     # 2026-10-31 this job sat 41 minutes on blacksmith-4vcpu-ubuntu-2404 (run 41158893861) while the
     # 16 and 32 vCPU sizes started jobs.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 20
     steps:
       - name: Checkout repository

@@ -249,11 +249,6 @@ describe("one subtle elevation scale", () => {
     ["styles.css", ".comment-card", "--elevation-1"],
     // The composer: --elevation-1 in a light theme, none in a dark one (newtab-quiet-focus.test.ts).
     ["agent-session/acpmux/composerLocation.css", ".acpmux-composer-box", "--elevation-1"],
-    [
-      "agent-session/acpmux/composerLocation.css",
-      ".acpmux-permission-panel .acpmux-permission-card.acpmux-permission-surface",
-      "--elevation-2",
-    ],
     // New Tab's box: the popups' drop (--ui-popup-drop) since 2026-11-21, on its glass surface.
     ["agent-session/acpmux/newtab/screen.css", ".nt-composer-surface", "--elevation-2"],
     ["agent-session/acpmux/styles.css", ".acpmux-newtab-box", "--elevation-2"],

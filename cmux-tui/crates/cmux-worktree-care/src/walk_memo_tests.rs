@@ -87,3 +87,60 @@ fn facts_stand_while_their_signature_does() {
     assert!(super::facts(path, 10 + 2 * TTL_MS, |_| sig(1)).is_none());
     reset_for_test();
 }
+
+fn mtime_of(path: &Path) -> Option<u64> {
+    let modified = std::fs::symlink_metadata(path).ok()?.modified().ok()?;
+    u64::try_from(modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis()).ok()
+}
+
+#[test]
+fn a_listed_folders_activity_is_walked_once_until_its_own_time_moves() {
+    reset_for_test();
+    let store = scratch("memo-activity-store");
+    let root = scratch("memo-activity");
+    std::fs::write(root.join("a"), b"a").unwrap();
+    let walks = Cell::new(0u32);
+    let ask = |now: u64, answer: u64| {
+        activity(&root, mtime_of(&root), now, || {
+            walks.set(walks.get() + 1);
+            (Some(answer), 10)
+        })
+    };
+    open(&store);
+    assert_eq!(ask(1_000, 7), Some(7));
+    close(1_000).unwrap();
+
+    // The next pass: the folder's own time is unchanged, so nothing is walked.
+    open(&store);
+    assert_eq!(ask(61_000, 8), Some(7));
+    assert_eq!(walks.get(), 1);
+    let cost = take_cost();
+    assert_eq!((cost.activity_walked, cost.activity_reused, cost.activity_stats), (1, 1, 10));
+
+    // A new entry moves the folder's time: walked again at once.
+    std::thread::sleep(Duration::from_millis(20));
+    std::fs::write(root.join("b"), b"b").unwrap();
+    assert_eq!(ask(62_000, 9), Some(9));
+    assert_eq!(walks.get(), 2);
+
+    // Past its time to live, with budget left, it is walked again too.
+    assert_eq!(ask(62_000 + 2 * TTL_MS, 10), Some(10));
+    assert_eq!(walks.get(), 3);
+    close(62_000 + 2 * TTL_MS).unwrap();
+    reset_for_test();
+}
+
+#[test]
+fn without_an_open_memo_activity_always_walks() {
+    reset_for_test();
+    let root = scratch("memo-activity-closed");
+    let walks = Cell::new(0u32);
+    for now in [1, 2] {
+        activity(&root, mtime_of(&root), now, || {
+            walks.set(walks.get() + 1);
+            (None, 1)
+        });
+    }
+    assert_eq!(walks.get(), 2);
+    reset_for_test();
+}

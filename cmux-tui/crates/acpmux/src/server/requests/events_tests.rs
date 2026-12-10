@@ -416,6 +416,165 @@ fn a_page_cuts_an_oversized_tool_output_and_the_record_reads_whole_on_its_own() 
     assert!(update.pointer("/_meta/acpmux/cut").is_none());
 }
 
+/// The phone's open of a chat whose newest turn is short and whose turn before it is one long
+/// streamed answer (Aziz, 2026-12-06: the chat opened on one turn, a third of the screen empty).
+/// As logged, the open's 400 records hold the short turn and the tail of that answer, which a
+/// page that starts at its first prompt drops. With `joinChunks` each run of chunks is one
+/// record, so the same read holds the short turn, the whole answer and the turns before it, and
+/// each joined record names where its run starts, so the page before it reads from there.
+#[test]
+fn a_page_joins_a_streamed_replys_chunks_and_holds_the_turns_before_it() {
+    let mut records: Vec<EventRecord> = Vec::new();
+    let mut append = |dir: &str, kind: &str, msg: Value| {
+        let seq = records.len() as u64 + 1;
+        records.push(EventRecord {
+            seq,
+            at: seq,
+            dir: dir.into(),
+            kind: kind.into(),
+            msg,
+            host_seq: None,
+        });
+        seq
+    };
+    let chunk = |kind: &str, text: &str| {
+        json!({"jsonrpc": "2.0", "method": "session/update", "params": {"sessionId": "c",
+            "update": {"sessionUpdate": kind, "messageId": "m", "content": {"type": "text", "text": text}}}})
+    };
+    let mut prompts = Vec::new();
+    for turn in 0..10 {
+        prompts.push(append(
+            "mux",
+            "user_message",
+            json!({"turnId": format!("t{turn}"), "text": "why"}),
+        ));
+        append("in", "agent_message_chunk", chunk("agent_message_chunk", "because "));
+        append("in", "agent_message_chunk", chunk("agent_message_chunk", "of the frame"));
+        append("mux", "turn_result", json!({"turnId": format!("t{turn}"), "status": "completed"}));
+    }
+    let long_prompt =
+        append("mux", "user_message", json!({"turnId": "long", "text": "write it all"}));
+    append("in", "agent_thought_chunk", chunk("agent_thought_chunk", "First "));
+    let first_word =
+        append("in", "agent_thought_chunk", chunk("agent_thought_chunk", "the plan.")) + 1;
+    let mut answer = String::new();
+    let mut last_word = 0;
+    for word in 0..3_000 {
+        let text = if word % 40 == 39 { "end.\n\n".to_owned() } else { format!("part {word} ") };
+        answer += &text;
+        last_word = append("in", "agent_message_chunk", chunk("agent_message_chunk", &text));
+    }
+    append("mux", "turn_result", json!({"turnId": "long", "status": "completed"}));
+    let short_prompt = append("mux", "user_message", json!({"turnId": "short", "text": "vgg"}));
+    append("in", "agent_message_chunk", chunk("agent_message_chunk", "Done."));
+    let end = append("mux", "turn_result", json!({"turnId": "short", "status": "completed"}));
+    let store = MemoryStore::default();
+    let meta: SessionMeta = serde_json::from_value(json!({
+        "schema": crate::store::META_SCHEMA, "id": "c", "name": "chat", "harness": "fake",
+        "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 1,
+        "lastSeq": end, "eventCount": end,
+    }))
+    .unwrap();
+    store.save(&meta).unwrap();
+    for record in &records {
+        store.append("c", record).unwrap();
+    }
+    let mut config = crate::config::Config::default();
+    config.store.mode = crate::config::StoreMode::Memory;
+    let hub = Hub::new(config, Box::new(store));
+    let open = |join: bool| {
+        let mut ask = json!({"sessionId": "c", "beforeSeq": end + 1, "limit": 400,
+            "maxBytes": 128 * 1024, "kinds": ["transcript"]});
+        if join {
+            ask["joinChunks"] = json!(true);
+        }
+        handle(&hub, method::MUX_EVENTS, &ask, None).unwrap()
+    };
+    let text = |event: &Value| {
+        event["msg"]["params"]["update"]["content"]["text"].as_str().unwrap_or("").to_owned()
+    };
+
+    // As logged: the page starts inside the long answer, so the short turn is its only whole turn.
+    let logged = open(false);
+    let seen = seqs(&logged);
+    assert!(seen.contains(&short_prompt) && !seen.contains(&long_prompt), "as logged: {seen:?}");
+    assert!(
+        logged["events"].as_array().unwrap().iter().all(|e| e["msg"].get("_joinedFrom").is_none())
+    );
+
+    let joined = open(true);
+    let seen = seqs(&joined);
+    assert!(seen.contains(&long_prompt), "the long turn's prompt is in the page: {seen:?}");
+    for prompt in &prompts {
+        assert!(seen.contains(prompt), "the turns before it are in the page: {seen:?}");
+    }
+    assert_eq!(joined["hasMore"], false);
+    assert!(joined.to_string().len() < 128 * 1024);
+    let events = joined["events"].as_array().unwrap();
+    // The answer's text is whole and in order, in records that each name where their run starts.
+    let words: Vec<&Value> = events
+        .iter()
+        .filter(|e| {
+            e["kind"] == "agent_message_chunk"
+                && e["seq"].as_u64().is_some_and(|s| s >= first_word && s <= last_word)
+        })
+        .collect();
+    assert!(words.len() < 8, "the answer is {} records", words.len());
+    assert_eq!(words.iter().map(|e| text(e)).collect::<String>(), answer);
+    assert_eq!(words[0]["msg"]["_joinedFrom"], first_word);
+    assert_eq!(words.last().unwrap()["seq"], last_word);
+    for pair in words.windows(2) {
+        assert_eq!(
+            pair[1]["msg"]["_joinedFrom"].as_u64().unwrap(),
+            pair[0]["seq"].as_u64().unwrap() + 1
+        );
+    }
+    // A thought is not joined into the words after it, nor a turn's words into another turn's.
+    let thought: Vec<&Value> =
+        events.iter().filter(|e| e["kind"] == "agent_thought_chunk").collect();
+    assert_eq!(thought.len(), 1);
+    assert_eq!(text(thought[0]), "First the plan.");
+    let first_turn: Vec<String> = events
+        .iter()
+        .filter(|e| e["seq"].as_u64().is_some_and(|s| s > prompts[0] && s < prompts[1]))
+        .filter(|e| e["kind"] == "agent_message_chunk")
+        .map(text)
+        .collect();
+    assert_eq!(first_turn, ["because of the frame"]);
+
+    // The page before a joined record reads from where its run starts: nothing twice, nothing lost.
+    let tail = handle(
+        &hub,
+        method::MUX_EVENTS,
+        &json!({"sessionId": "c", "beforeSeq": last_word + 1, "limit": 2, "maxBytes": 128 * 1024,
+            "kinds": ["transcript"], "joinChunks": true}),
+        None,
+    )
+    .unwrap();
+    assert_eq!(tail["hasMore"], true);
+    let tail_events = tail["events"].as_array().unwrap();
+    let from = tail_events[0]["msg"]["_joinedFrom"]
+        .as_u64()
+        .unwrap_or(tail_events[0]["seq"].as_u64().unwrap());
+    let before = handle(
+        &hub,
+        method::MUX_EVENTS,
+        &json!({"sessionId": "c", "beforeSeq": from, "afterSeq": first_word - 1, "limit": 400,
+            "maxBytes": 128 * 1024, "kinds": ["transcript"], "joinChunks": true}),
+        None,
+    )
+    .unwrap();
+    let both: String = before["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(tail_events)
+        .filter(|e| e["kind"] == "agent_message_chunk")
+        .map(text)
+        .collect();
+    assert_eq!(both, answer);
+}
+
 /// Bytes this thread has read (Linux `rchar`): other tests' reads are not counted.
 fn read_bytes() -> u64 {
     std::fs::read_to_string("/proc/thread-self/io")
@@ -495,10 +654,12 @@ fn an_unchanged_chats_newest_page_asked_again_reads_nothing() {
     assert_eq!(again, first);
     assert!(again_read < 64 << 10, "the same ask read {again_read} bytes of an unchanged log");
 
-    // A lane's own read marks its reports read: it reads the log every time.
+    // An authenticated caller can reuse the scan. Its receipt is checked against its own
+    // identity, separately from the caller-independent page.
     let lane_read = read_bytes();
-    handle(&hub, method::MUX_EVENTS, &ask, Some("lane")).unwrap();
-    assert!(read_bytes() - lane_read > 4 << 20);
+    let lane_page = handle(&hub, method::MUX_EVENTS, &ask, Some("lane")).unwrap();
+    assert_eq!(lane_page, first);
+    assert!(read_bytes() - lane_read < 64 << 10);
 
     let s = hub.resolve("c").unwrap();
     let update =

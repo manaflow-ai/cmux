@@ -10,11 +10,14 @@ REPO_ROOT="$(dirname "$SCRIPT_DIR")"
 
 ORIGINAL_ARGS=("$@")
 NAMESPACE_FIX=0
+REGISTRY_ONLY=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --namespace-fix) NAMESPACE_FIX=1 ;;
+        --registry-only) REGISTRY_ONLY=1 ;;
         -h|--help)
-            echo "usage: $0 [--namespace-fix]"
+            echo "usage: $0 [--namespace-fix | --registry-only]"
+            echo "  --registry-only  Update only the three registry modules; leave hook wiring and other copies unchanged."
             exit 0
             ;;
         *)
@@ -24,6 +27,10 @@ while [[ $# -gt 0 ]]; do
     esac
     shift
 done
+if (( REGISTRY_ONLY && NAMESPACE_FIX )); then
+    echo "error: --registry-only and --namespace-fix cannot be combined." >&2
+    exit 2
+fi
 
 cd "$REPO_ROOT"
 
@@ -163,6 +170,17 @@ sys.exit(128 - code if code < 0 else code)
         ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
 fi
 unset CMUX_HOOKS_INSTALL_LOCK_HELD
+install_registry_modules() {
+    install -m 0644 scripts/ci/validate_test_execution_registry.py "$TRUSTED_HOOK_DIR/validate_test_execution_registry.py"
+    install -m 0644 scripts/ci/test_execution_registry.py "$TRUSTED_HOOK_DIR/test_execution_registry.py"
+    install -m 0644 scripts/ci/workload_entrypoints.py "$TRUSTED_HOOK_DIR/workload_entrypoints.py"
+}
+# Use the same clone-wide lock as a full install without refreshing unrelated hook sources.
+if (( REGISTRY_ONLY )); then
+    install_registry_modules
+    echo "==> Registry modules installed; hook wiring and other installed copies left unchanged."
+    exit 0
+fi
 install -m 0755 scripts/git-hooks/pre-commit "$TRUSTED_HOOK_DIR/pre-commit"
 install -m 0755 scripts/git-hooks/post-merge "$TRUSTED_HOOK_DIR/post-merge"
 # pre-push always runs the web lint and the cmux-next checks gate; its namespace autofix part runs only when
@@ -183,6 +201,10 @@ install -m 0644 scripts/ci/github_release_download.py "$TRUSTED_HOOK_DIR/github_
 # ...and the HTTP transport that fallback imports from beside itself.
 install -m 0644 scripts/ci/deadline_http.py "$TRUSTED_HOOK_DIR/deadline_http.py"
 install -m 0644 scripts/ci/base_merge_warning.py "$TRUSTED_HOOK_DIR/base_merge_warning.py"
+# ...and the Swift build-break lint its typecheck phase runs (a tree from before the lint has none to install).
+if [[ -f scripts/ci/swift_build_break_lint.py ]]; then
+    install -m 0644 scripts/ci/swift_build_break_lint.py "$TRUSTED_HOOK_DIR/swift_build_break_lint.py"
+fi
 # ...and the workflow job-bounds reader its JOB_BOUNDS_CHECK loads from beside itself.
 install -m 0644 scripts/ci/workflow_job_bounds.py "$TRUSTED_HOOK_DIR/workflow_job_bounds.py"
 # ...and the reusable-workflow permission reader its REUSABLE_PERMS_CHECK loads from beside itself.
@@ -228,9 +250,7 @@ if (( NAMESPACE_FIX )); then
     install -m 0755 scripts/lint_swift_namespaces.py "$TRUSTED_HOOK_DIR/lint_swift_namespaces.py"
     install -m 0644 scripts/swift_source_mask.py "$TRUSTED_HOOK_DIR/swift_source_mask.py"
 fi
-install -m 0644 scripts/ci/validate_test_execution_registry.py "$TRUSTED_HOOK_DIR/validate_test_execution_registry.py"
-install -m 0644 scripts/ci/test_execution_registry.py "$TRUSTED_HOOK_DIR/test_execution_registry.py"
-install -m 0644 scripts/ci/workload_entrypoints.py "$TRUSTED_HOOK_DIR/workload_entrypoints.py"
+install_registry_modules
 install -m 0644 scripts/normalize-pbxproj.py "$TRUSTED_HOOK_DIR/normalize-pbxproj.py"
 # The one reader of the bun version webviews/package.json pins (pre-commit's vp bootstrap).
 install -m 0644 scripts/webviews_bun_version.py "$TRUSTED_HOOK_DIR/webviews_bun_version.py"

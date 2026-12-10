@@ -43,7 +43,7 @@ export function SuggestionGlyph({ row }: { row: ScreenRow }) {
   if (row.type === "ask")
     return (
       <span className="nt-row-glyph nt-row-icon" aria-hidden="true">
-        <AgentMark agent={row.harness} size={14} fallback={<Icon name="agent.chat" size={14} />} />
+        <AgentMark agent={row.mark ?? row.harness} size={14} fallback={<Icon name="agent.chat" size={14} />} />
       </span>
     );
   if (row.type === "action")

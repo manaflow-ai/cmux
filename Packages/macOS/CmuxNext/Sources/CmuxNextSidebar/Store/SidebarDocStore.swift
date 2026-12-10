@@ -74,7 +74,7 @@ public final class SidebarDocStore {
         storedDocPhase = next
         if shownDiff { shownChanges &+= 1 }
         withMutation(keyPath: \.docPhase) {}
-        if activeDiff { withMutation(keyPath: \.isActive) {} }
+        if activeDiff { withMutation(keyPath: \.isActive) {}; placements.reset(drawnRefs) } // the document came or went
         if provDiff { withMutation(keyPath: \.isProvisional) {} }
         if shownDiff { withMutation(keyPath: \.shown) {} }
     }
@@ -169,13 +169,13 @@ public final class SidebarDocStore {
     var unansweredCount: Int { unanswered.count }
     @ObservationIgnored private var failedLoads = 0 // consecutive failed loads while unanswered changes wait
     @ObservationIgnored private var adopting: Set<SidebarDocWorkspaceRef> = [] // refs already sent to `sidebar.adopt`
-    @ObservationIgnored private var foldRefusals: [String: @MainActor () -> Void] = [:]
+    @ObservationIgnored let folds = SidebarDocFolds() // the folds sent: one no ask answered is kept and sent again at a load
     @ObservationIgnored private var pendingRecords = SidebarDocPendingRecords() // optimistic record writes (#26382)
     public var shownRecords: SidebarDocRecords { pendingRecords.isEmpty ? records : pendingRecords.applied(to: records) }
+    @ObservationIgnored let placements = SidebarDocPlacements() // `placesItem(with:)`: keyed, asked only when a change may move it
     @ObservationIgnored var pendingChief: [(key: String, add: SidebarPendingChief)] = []
     @ObservationIgnored var answeredChief: [String: UInt64] = [:] // revision holding each answered Chief add
     @ObservationIgnored var answeredKeys: [String: UInt64] = [:] // revision holding each answered intent awaiting echo
-
     /// The records of the document while the sidebar draws it; nil on the older path.
     public var activeRecords: SidebarDocRecords? { shown != nil ? records : nil }
 
@@ -240,9 +240,11 @@ public final class SidebarDocStore {
             self.records = records
             self.groupFolds = records.items.compactMapValues(\.body.groupCollapsed)
             if case .live = self.storedDocPhase {} else { self.transitionDoc(.live(self.storedDocPhase.shown)) }
-            self.bump()
+            self.bump(); self.placements.settle(done.union(held), touched: true, ask: self.drawnRefs)
             let early = self.earlyBatches; self.earlyBatches = []
-            for batch in early { self.applyReceived(batch: batch) }
+            for batch in early { self.placingReceived(batch: batch) }
+            // A fold clicked while the daemon was away goes out again: this document does not hold it (`SidebarDocFolds`).
+            self.folds.loaded(shown: { self.groupFolds[Self.item(group: GroupID($0), in: records)] }) { self.setGroupCollapsed($0.group, $0.collapsed, refused: $0.refused) }
         }
     }
 
@@ -252,10 +254,10 @@ public final class SidebarDocStore {
             if earlyBatches.count < 512 { earlyBatches.append(data) }
             else { queueRefetchIfLoading() } // A fresh snapshot recovers the tail we could not retain.
         }
-        applyReceived(batch: data)
+        placingReceived(batch: data)
     }
 
-    private func applyReceived(batch data: Data) {
+    func applyReceived(batch data: Data) {
         // The launch snapshot's document is not the chain a batch extends: batches wait for the first load.
         guard case .live = storedDocPhase else { return }
         // The mirror drops the pending intent with the batch's key in every case: so do its record writes.
@@ -401,20 +403,19 @@ public final class SidebarDocStore {
     /// Folds or opens `group` in the document (the owner of record; other clients follow it). The
     /// sidebar already shows the fold (it is view state the window applies at once): this sends one
     /// `group.update` with the value, not a toggle, so fast clicks each send what they show, and it
-    /// rebuilds no row, now or at the echo. `refused` runs when the daemon or the mirror refuses it.
+    /// rebuilds no row, now or at the echo. `refused` runs when the daemon or the mirror refuses it, never for silence.
     public func setGroupCollapsed(_ group: String, _ collapsed: Bool, refused: @escaping @MainActor () -> Void) {
         let ops: [[String: Any]] = [["op": "group.update", "id": Self.item(group: GroupID(group), in: records), "patch": ["collapsed": collapsed]]]
         guard let data = try? JSONSerialization.data(withJSONObject: ops) else { return refused() }
         let intent = SidebarMirrorIntent.apply(data, key: Self.newKey())
-        foldRefusals[intent.idempotencyKey] = refused
+        folds.sent(intent.idempotencyKey, group: group, collapsed: collapsed, refused: refused)
         do {
             try submit(intent, title: Self.moveTitle, undoable: false, redraws: false) { remote, key, stamped in
                 try await remote.apply(ops: stamped ?? data, key: key)
             }
         } catch {
             // Refused at once (the document is not active, or the mirror refuses it): say why, as a later refusal does (#26382).
-            foldRefusals[intent.idempotencyKey] = nil
-            refused()
+            folds.refused(intent.idempotencyKey) // runs `refused`
             showIfPerson(error)
         }
     }
@@ -457,7 +458,7 @@ public final class SidebarDocStore {
     }
 
     /// A change refused at once: logged, and shown when the person made it (``refuse(_:origin:key:detail:)``).
-    private func showIfPerson(_ error: SidebarDocSendRefusal) {
+    func showIfPerson(_ error: SidebarDocSendRefusal) {
         let origin = changeOrigin
         Self.logger.error("sidebar change refused at once: \(error.code, privacy: .public) (\(origin.rawValue, privacy: .public))")
         if origin == .person { onRefused(error.message) }
@@ -483,9 +484,9 @@ public final class SidebarDocStore {
         let changeOrigin = changeOrigin
         if let chief = SidebarPendingChief(ops: intent.ops) { pendingChief.append((intent.idempotencyKey, chief)) }
         let key = intent.idempotencyKey
-        // A rename, recolor or new group draws from its records: they show with the rows, not at the echo (#26382).
-        pendingRecords.add(key: key, ops: stamped ?? intent.ops, records: shownRecords)
-        if redraws { bump() }
+        if pendingRecords.add(key: key, ops: stamped ?? intent.ops, records: shownRecords), redraws, var current = shown,
+           current.applyGroupUpdates(pendingRecords.groupUpdates(for: key, in: shownRecords)) { shown = current }
+        if redraws { bump() }; placements.intent(key, ops: stamped ?? intent.ops, records: records, ask: drawnRefs)
         // An undo's or redo's inverse fills the step the undo put; a user's change puts its own step now (cx-kpicb).
         let origin = undoOrigin ?? (undoable ? onUndoPending(title) : nil)
         inFlight += 1
@@ -503,8 +504,7 @@ public final class SidebarDocStore {
                     // Answered only after an unanswered ask: the daemon replays a committed change without a new
                     // echo, and the first echo may have gone to a closed connection. The next load settles the key.
                     if asked > 1 { self.settleByLoad(key) }
-                    self.foldRefusals[key] = nil
-                    self.pendingRecords.noteReplied(key)
+                    self.folds.answered(key); self.pendingRecords.noteReplied(key)
                     if reply.hasInverse, let revision = reply.revision { self.answeredKeys[key] = revision }
                     if reply.hasInverse, let revision = reply.revision, self.pendingChief.contains(where: { $0.key == key }) {
                         self.answeredChief[key] = revision
@@ -539,15 +539,15 @@ public final class SidebarDocStore {
                     if error is SidebarDocUnsettled {
                         // Never answered: the daemon may have the change. The rows keep the optimistic look until the
                         // next load shows the document (the change stays, or the rows spring back once).
-                        // A fold stops holding its look: the load shows the document's fold.
-                        self.foldRefusals.removeValue(forKey: key)?()
+                        // A fold keeps its look past that load, which sends it again; it says nothing here (`SidebarDocFolds`).
+                        let kept = self.folds.unanswered(key)
                         self.settleByLoad(key)
-                        self.tell("no_answer", origin: changeOrigin, key: key, detail: title, ops: intent.ops)
+                        if !kept { self.tell("no_answer", origin: changeOrigin, key: key, detail: title, ops: intent.ops) }
                         return
                     }
                     // The daemon refused it (or it failed twice): no batch will echo the key. The rows spring back
                     // once, in the same redraw as the notice.
-                    self.foldRefusals.removeValue(forKey: key)?()
+                    self.folds.refused(key)
                     self.drop(key)
                     self.refuse(SidebarDocStrings.code(error), origin: changeOrigin, key: key, detail: "\(title): \(error)", ops: intent.ops)
                     return
@@ -570,7 +570,7 @@ public final class SidebarDocStore {
     private func drop(_ key: String, redraws: Bool = true) {
         let dropped = Set(mirror.reject(key)).union([key])
         settlePendingChief(dropped)
-        if dropped.reduce(false, { pendingRecords.remove($1) || $0 }) || redraws { bump() }
+        if dropped.reduce(false, { pendingRecords.remove($1) || $0 }) || redraws { bump() }; placements.settle(dropped, ask: drawnRefs)
     }
 
     private func bump() { version &+= 1 }

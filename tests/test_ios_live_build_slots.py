@@ -49,7 +49,8 @@ FAKE_SIM = r'''#!/usr/bin/env bash
 set -euo pipefail
 key="$CMUX_CI_STEP_KEY"
 { echo "CMUX_CI_CACHE_DIR=${CMUX_CI_CACHE_DIR:-}"; echo "CI_JOB_DIR=${CI_JOB_DIR:-}"
-  echo "CMUX_CI_JOB_ID=${CMUX_CI_JOB_ID:-}"; echo "PATH0=${PATH%%:*}"; echo "ARGS=$*"; } >"$FAKE_OUT/$key.env"
+  echo "CMUX_CI_JOB_ID=${CMUX_CI_JOB_ID:-}"; echo "PATH0=${PATH%%:*}"; echo "ARGS=$*"
+  echo "CMUX_CI_IOS_SIM_RUNTIME=${CMUX_CI_IOS_SIM_RUNTIME:-}"; } >"$FAKE_OUT/$key.env"
 action="$(cat "$FAKE_OUT/$key.action" 2>/dev/null || echo build-for-testing)"
 xcodebuild -project cmux-next-ios/CmuxMobileApp.xcodeproj -scheme CmuxMobileApp -quiet "$action"
 # FAKE_OUT/KEY.say: lines the step prints (its log), FAKE_OUT/KEY.rc: its exit with a given summary.
@@ -89,6 +90,23 @@ if [[ -f "$pcm" || -f "$FAKE_OUT/live.error" ]]; then
 fi
 FAKE_KEY=phone "$FAKE_REAL_BIN/xcodebuild" live-code
 mkdir -p "$2" && echo "$2/CmuxMobileApp.app" >"$2/app-path"
+'''
+
+# xcrun simctl list -j runtimes devicetypes for device_say: one available iOS runtime per FAKE_RUNTIMES word
+# (BUILD=VERSION), each with an iPhone 17 Pro.
+FAKE_XCRUN = r'''#!/usr/bin/env python3
+import json, os, sys
+if sys.argv[1:4] != ["simctl", "list", "-j"]:
+    sys.exit(1)
+phone = [{"identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro", "name": "iPhone 17 Pro",
+          "productFamily": "iPhone"}]
+runtimes = []
+for word in os.environ.get("FAKE_RUNTIMES", "").split():
+    build, version = word.split("=")
+    runtimes.append({"identifier": "com.apple.CoreSimulator.SimRuntime.iOS-" + version.replace(".", "-"),
+                     "name": "iOS " + version, "version": version, "buildversion": build, "platform": "iOS",
+                     "isAvailable": True, "supportedDeviceTypes": phone})
+print(json.dumps({"runtimes": runtimes, "devicetypes": phone}))
 '''
 
 
@@ -418,6 +436,59 @@ class IosLiveBuildSlots(unittest.TestCase):
         self.assertEqual((self.out / "live.log").read_text().count("live build"), 1)
         self.assertTrue((inter / "SwiftExplicitPrecompiledModules").is_dir())
 
+    def runtime_host(self, slot: int, runtimes: str) -> dict:
+        """The slot's app checkout has ios_sim_runtime.py (device_say reads it) and simctl lists RUNTIMES."""
+        ci = self.root / "slots" / str(slot) / "src" / "scripts" / "ci"
+        ci.mkdir(parents=True)
+        shutil.copy(ROOT / "scripts" / "ci" / "ios_sim_runtime.py", ci / "ios_sim_runtime.py")
+        xbin = self.tmp / "xcrun-bin"
+        xbin.mkdir(exist_ok=True)
+        (xbin / "xcrun").write_text(FAKE_XCRUN)
+        (xbin / "xcrun").chmod(0o755)
+        return {"PATH": f"{xbin}{os.pathsep}{self.env['PATH']}", "FAKE_RUNTIMES": runtimes}
+
+    def test_runtime_asked_for_reaches_the_step_and_the_device_line(self) -> None:
+        # 2026-12-06: host.sh test-start with CMUX_CI_IOS_SIM_RUNTIME=23F77 booted iOS 26.5, and its device line said
+        # "iOS 27.2 (24B8117)": device_say named the newest runtime whatever the run asked for.
+        (self.out / "release").touch()
+        env = self.runtime_host(1, "24B8117=27.2 23F77=26.5")
+        self.assertEqual(self.host(1, "lease", "take", "agent-1", **env).returncode, 0)
+        r = self.host(1, "test-start", "agent-1", self.sha, "test", CMUX_CI_IOS_SIM_RUNTIME="23F77", **env)
+        self.assertEqual(r.returncode, 0, f"{r.stdout}\n{r.stderr}")
+        lines = [ln for ln in r.stdout.splitlines() if ln.strip()]
+        self.assertEqual(lines[0], "device: iPhone 17 Pro, iOS 26.5 (23F77) (the default; device=NAME for another)"
+                                   " (runtime 23F77, as asked)")
+        tdir = self.root / "slots" / "1" / "tests" / lines[-1]
+        self.assertEqual((tdir / "runtime").read_text().strip(), "23F77")
+        self.done(tdir)
+        self.assertEqual(self.run_env(1)["CMUX_CI_IOS_SIM_RUNTIME"], "23F77")
+
+    def test_no_runtime_asked_is_the_newest_and_the_step_gets_none(self) -> None:
+        (self.out / "release").touch()
+        env = self.runtime_host(1, "24B8117=27.2 23F77=26.5")
+        self.assertEqual(self.host(1, "lease", "take", "agent-1", **env).returncode, 0)
+        r = self.host(1, "test-start", "agent-1", self.sha, "test", **env)
+        self.assertEqual(r.returncode, 0, f"{r.stdout}\n{r.stderr}")
+        lines = [ln for ln in r.stdout.splitlines() if ln.strip()]
+        self.assertEqual(lines[0], "device: iPhone 17 Pro, iOS 27.2 (24B8117) (the default; device=NAME for another)")
+        tdir = self.root / "slots" / "1" / "tests" / lines[-1]
+        self.assertFalse((tdir / "runtime").exists())
+        self.done(tdir)
+        self.assertEqual(self.run_env(1)["CMUX_CI_IOS_SIM_RUNTIME"], "")
+
+    def test_a_host_without_the_runtime_starts_no_run(self) -> None:
+        env = self.runtime_host(1, "24B8117=27.2")
+        self.assertEqual(self.host(1, "lease", "take", "agent-1", **env).returncode, 0)
+        r = self.host(1, "test-start", "agent-1", self.sha, "test", CMUX_CI_IOS_SIM_RUNTIME="23F77", **env)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("ios-live: no test run here: iOS runtime 23F77 is not on this host; it has iOS 27.2 (24B8117)",
+                      r.stderr)
+        self.assertFalse((self.root / "slots" / "1" / "tests").exists() and
+                         any((self.root / "slots" / "1" / "tests").iterdir()))
+        bad = self.host(1, "test-start", "agent-1", self.sha, "test", CMUX_CI_IOS_SIM_RUNTIME="23F77;x", **env)
+        self.assertEqual(bad.returncode, 1, bad.stdout + bad.stderr)
+        self.assertIn("CMUX_CI_IOS_SIM_RUNTIME wants simulator runtime builds such as 23F77, got '23F77;x'", bad.stderr)
+
     def test_a_full_disk_says_so_in_the_summary(self) -> None:
         # cmux12s-mac-mini, 2026-12-04, run 20261204T165817Z-70282: "No space left on device" in step.log, and SUMMARY.md
         # said only "exit status: 1".
@@ -661,6 +732,25 @@ class IosLiveDiskCap(unittest.TestCase):
         self.assertIn("slot 2: kept test run open (ended 4.0 h ago): open in pid 4242", out)
         self.assertIn("slot 2: removed test-dd", out)
         self.assertNotIn("recent", out.replace(str(recent), ""))  # under 2 h old: not even looked at
+
+    def test_trim_empties_a_slot_the_cap_has_held_a_day(self) -> None:
+        # 2026-12-08: slots the cap held for days kept their checkouts and DerivedData.
+        free = self.tmp / "free"
+        free.write_text("50\n")
+        day = int(time.time()) - 25 * 3600
+        self.hold(3, "ios-live-disk-cap", since=day)  # parked: held over a day
+        self.hold(4, "ios-live-disk-cap")  # held just now: its checkout stays
+        self.hold(2, "agent-b", since=day)  # an agent's: never the trim's
+        for n in (2, 3, 4):
+            for rel in ("dd/Build", "test-src/cmux-next-ios", "src/cmux-next-ios"):
+                (self.slot(n) / rel).mkdir(parents=True)
+        out = self.trim(free)
+        for rel in ("dd", "test-src", "src"):
+            self.assertFalse((self.slot(3) / rel).exists(), f"parked slot 3 kept {rel}:\n{out}")
+            self.assertTrue((self.slot(2) / rel).exists(), f"agent slot 2 lost {rel}:\n{out}")
+        self.assertTrue((self.slot(4) / "src").exists(), out)
+        self.assertTrue((self.slot(4) / "test-src").exists(), out)
+        self.assertIn("slot 3: removed src (parked 25 h)", out)
 
     def test_trim_stops_once_back_over_the_mark(self) -> None:
         # The fake df answers from a file the fake rm can't change, so the stop is shown by the volume being over the

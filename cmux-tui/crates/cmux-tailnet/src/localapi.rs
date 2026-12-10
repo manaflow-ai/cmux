@@ -29,6 +29,11 @@ impl LocalApi {
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(10))
+            // reqwest's blocking client ends every request, body read included, after 30 s by
+            // default. The state stream (`watch`) is one long response: it must outlive that, or
+            // the node reads as stopped 30 s after it joined. The other requests set their own
+            // 30 s bound in `request`.
+            .timeout(None)
             // LocalAPI is plain http on loopback and needs no TLS roots. The
             // platform verifier fails to build where the host has no CA bundle
             // (a bare Linux container), which stopped every node before it

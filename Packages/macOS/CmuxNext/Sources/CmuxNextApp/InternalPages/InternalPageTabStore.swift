@@ -4,6 +4,7 @@ import CmuxNextBridge
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextIcons
+import CmuxNextPages
 import CmuxNextSettingsWindow
 import CmuxNextTabs
 import Observation
@@ -15,6 +16,7 @@ final class InternalPageTabStore {
     private let tabsByPane = ObservedMap<String, [String]>()
     @ObservationIgnored private var views: [String: InternalPageView] = [:]
     @ObservationIgnored let pictures = PageTabPictures()  // the tabs' hover-card pictures
+    @ObservationIgnored let closedPictures = ClosedPagePictures() // closed file tabs' last frames, for Reopen Closed Tab
     /// The main window each tab opened in, for its provider's theme scope.
     @ObservationIgnored private var windows: [String: WindowController] = [:]
     /// The daemon tree each pane with page tabs belongs to; watched so the
@@ -41,7 +43,11 @@ final class InternalPageTabStore {
     }
     /// Store page tabs: each store (or provisional) tab id and the provider
     /// key its view and state live under.
-    @ObservationIgnored private var storeKeys: [String: String] = [:]
+    @ObservationIgnored private var storeKeys: [String: String] = [:] // written by setKey only: observed per tab, so a shown tab is named again
+    private let observedKeys = ObservedMap<String, String>(sparse: true)
+    let documentTitles = PageTabDocumentTitles() // file and folder tabs' names
+    /// The daemon tree a store tab is in and whether it is this Mac's (the app sets it; tests leave nil).
+    @ObservationIgnored var place: @MainActor (TabModel) -> (store: DaemonStore, local: Bool)? = { _ in nil }
     /// The daemon tree each store page tab belongs to.
     @ObservationIgnored private var storeTabStores: [String: DaemonStore] = [:]
     /// Store page tabs a live tree has listed; gone from it, they closed.
@@ -71,11 +77,7 @@ final class InternalPageTabStore {
               window: WindowController? = nil, key: String? = nil) -> String {
         let key = key.flatMap { LocalPageTab.page(of: $0) == page ? $0 : nil } ?? LocalPageTab.makeKey(page)
         var tabs = tabsByPane[paneKey] ?? []
-        if let after, let index = tabs.firstIndex(of: after) {
-            tabs.insert(key, at: index + 1)
-        } else {
-            tabs.append(key)
-        }
+        if let after, let index = tabs.firstIndex(of: after) { tabs.insert(key, at: index + 1) } else { tabs.append(key) }
         tabsByPane[paneKey] = tabs.isEmpty ? nil : tabs
         windows[key] = window
         paneStores[paneKey] = store
@@ -110,16 +112,34 @@ final class InternalPageTabStore {
 
     func stripItem(_ key: String) -> StripTabItem {
         let page = LocalPageTab.page(of: key), provider = page.flatMap { providers[$0] }
-        return StripTabItem(id: StripTabID(key), title: Self.tabTitle(provider, key: key, page: page), subtitle: nil,
+        return StripTabItem(id: StripTabID(key), title: tabTitle(provider, key: key, page: page), subtitle: nil,
                             icon: Self.tabIcon(provider), isBusy: false)
     }
 
-    /// Fallback title while a restored provider is still registering.
-    private static func tabTitle(_ provider: (any InternalPageProvider)?, key: String, page: InternalPageID?) -> String {
-        if let title = provider?.title(for: key), !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return title }
-        if let title = provider?.title, !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return title }
+    /// The one name of a page tab: what its page shows now (a followed link, a renamed file), else what its
+    /// route names (restored, not shown yet); a path route never reads as the viewer's kind ("Markdown").
+    private func tabTitle(_ provider: (any InternalPageProvider)?, key: String?, route: String? = nil, local: Bool = false, page: InternalPageID?) -> String {
+        let named = { (title: String?) in title.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 } }
+        if key != nil || route == nil, let title = named(provider?.title(for: key ?? "")), title != provider?.title || route == nil { return title } // no key, no route: a page that names itself
+        if let route, let title = named(provider?.title(forRoute: route, local: local)) ?? (route.hasPrefix("/") ? DocumentTitleRule.fileName(route) : nil) { return title }
+        if let title = named(provider?.title) { return title }
         guard let page, !page.rawValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return Strings.untitledBrowser }
         return switch page { case .settings: SettingsDeepLink.pageTitle; case .debugSettings: DebugSettingsModel.paneTitle; case .changelog: ChangelogPageStrings.title; default: page.rawValue }
+    }
+
+    /// The file or folder store page tab `tab` shows (its hover card's path), nil for none.
+    func documentPath(of tab: TabModel) -> String? {
+        let path = shownKey(tab).flatMap { key in tab.page.flatMap { providers[InternalPageID(rawValue: $0)]?.route(for: key) } } ?? tab.pageRoute
+        return path?.hasPrefix("/") == true ? path : nil
+    }
+
+    /// The key a tab's name reads its page by: none for another machine's routed tab, whose page here shows
+    /// nothing of its route (no restore: a file or folder of this Mac would stand in for it).
+    private func shownKey(_ tab: TabModel) -> String? { tab.pageRoute == nil || place(tab)?.local == true ? observedKeys[tab.id] : nil }
+
+    private func setKey(_ id: String, _ key: String?) {
+        storeKeys[id] = key
+        observedKeys[id] = key
     }
 
     static func tabIcon(_ provider: (any InternalPageProvider)?) -> TabIcon {
@@ -162,12 +182,13 @@ final class InternalPageTabStore {
     /// A store page tab's strip title and icon, from the page it shows.
     func storeTabItem(_ tab: TabModel, page: InternalPageID? = nil) -> (title: String, icon: TabIcon)? {
         guard let page = page ?? tab.page.map(InternalPageID.init(rawValue:)) else { return nil }
-        let provider = providers[page]
-        // A restored tab before its first show has no key yet: its route names what it shows.
-        if storeKeys[tab.id] == nil, let route = tab.pageRoute, let title = provider?.title(forRoute: route) {
-            return (title, Self.tabIcon(provider))
-        }
-        return (Self.tabTitle(provider, key: storeKeys[tab.id] ?? "", page: page), Self.tabIcon(provider))
+        let provider = providers[page], place = place(tab), local = place?.local ?? false
+        let title = tabTitle(provider, key: shownKey(tab), route: tab.pageRoute, local: local, page: page)
+        // Tabs of one pane named alike, showing different files or folders, add their folder ("README.md — docs").
+        guard let path = documentPath(of: tab), let pane = place?.store.pane(holding: tab) else { return (title, Self.tabIcon(provider)) }
+        let twins = pane.tabs.compactMap { other in other === tab ? nil : other.page.flatMap { InternalPageID(rawValue: $0) }.flatMap { page in
+            documentPath(of: other).flatMap { $0 != path && tabTitle(providers[page], key: shownKey(other), route: other.pageRoute, local: local, page: page) == title ? $0 : nil } } }
+        return (twins.isEmpty ? title : DocumentTitleRule.disambiguated(title, path: path, among: Set(twins + [path])), Self.tabIcon(provider))
     }
 
     /// The view of store page tab `tab` (its `page` source, or `page` for an
@@ -178,9 +199,9 @@ final class InternalPageTabStore {
     func view(forStoreTab tab: TabModel, page: InternalPageID? = nil, in store: DaemonStore, local: Bool = false,
               window: WindowController?) -> InternalPageView? {
         guard let page = page ?? tab.page.map(InternalPageID.init(rawValue:)) else { return nil }
+        if storeKeys[tab.id] == nil, let standIn = store.creations.standIn(replacedBy: tab.surface), let key = storeKeys[standIn] { track(tab.id, key: key, in: store, window: nil); seenLive.insert(tab.id) } // a reopened tab's stand-in gave way to it (`ReopenedTabCommand`): the stand-in's view is its view
         if let key = storeKeys[tab.id], let view = views[key] {
-            // The tab moved to another window: the same view shows there, and its window follows.
-            if let window { windows[key] = window }
+            if let window { windows[key] = window } // the tab moved to another window: the same view shows there, and its window follows
             return view
         }
         guard let provider = providers[page], storeKeys[tab.id] != nil || store.liveTreeLists(tab: tab.id) != false else { return nil }
@@ -193,6 +214,8 @@ final class InternalPageTabStore {
         let view = InternalPageView(key: key, page: page, content: content, topBar: provider.makeTopBar(for: key))
         view.navigate = navigate
         views[key] = view
+        let closed = store.closedTab(shownBy: tab.id)?.rawValue, kept = local ? closedPictures.take(closed ?? tab.id) : nil
+        if closed != nil || kept != nil { view.pagePlacement.standIn(over: kept?.image, top: kept?.top ?? 0) } // a closed tab comes back (Reopen Closed Tab): it shows now over the picture kept as it closed, or its pane's ground, never the tab before it
         return view
     }
 
@@ -282,7 +305,7 @@ final class InternalPageTabStore {
                 daemon.logger.error("new-conversation-tab (page) failed: \(String(describing: error), privacy: .public)")
                 onFailed?(store.creations.wasCancelled(transaction) ? nil : error)
                 if requiresSurface {
-                    self?.storeKeys[provisional.id] = nil
+                    self?.setKey(provisional.id, nil)
                     self?.storeTabStores[provisional.id] = nil
                     self?.forget(key)
                 } else if !store.creations.wasCancelled(transaction) {
@@ -301,14 +324,11 @@ final class InternalPageTabStore {
     /// and the selection move to it.
     func storeTabCreated(_ provisional: String, as real: String, surface: SurfaceID) {
         guard provisional != real, let key = storeKeys[provisional] else { return }
-        storeKeys[real] = key
+        setKey(real, key)
         storeTabStores[real] = storeTabStores[provisional]
         // The provisional id resolves until the tree drops it.
         seenLive.insert(provisional)
-        for pane in windows[key]?.content?.panes.values.map({ $0 }) ?? []
-        where pane.stripModel.selectedID?.rawValue == provisional {
-            pane.selectWhenReported(surface: surface)
-        }
+        for pane in windows[key]?.content?.panes.values.map({ $0 }) ?? [] where pane.stripModel.selectedID?.rawValue == provisional { pane.selectWhenReported(surface: surface) }
     }
 
     /// The store refused provisional page tab `id`: its page stays, as an
@@ -316,7 +336,7 @@ final class InternalPageTabStore {
     /// foreground Home open deferred selection to placement.
     private func keepAsLocalTab(_ id: String, key: String, page: InternalPageID, in paneKey: String, controller pane: PaneController?,
                                 store: DaemonStore, window: WindowController, focus: Bool) {
-        storeKeys[id] = nil
+        setKey(id, nil)
         storeTabStores[id] = nil
         seenLive.remove(id)
         // The pane went meanwhile: nothing holds the page.
@@ -340,15 +360,20 @@ final class InternalPageTabStore {
                 seenLive.insert(id)
             } else if seenLive.contains(id) {
                 seenLive.remove(id)
+                if let key = storeKeys[id], let next = store.tab(inPlaceOfStandIn: id), storeKeys[next.id] == nil { track(next.id, key: key, in: store, window: nil); seenLive.insert(next.id) } // a reopened tab's stand-in gave way to its tab before a pane asked for that tab's view: the view is that tab's
                 storeTabStores[id] = nil
-                if let key = storeKeys.removeValue(forKey: id), !storeKeys.values.contains(key) { forget(key) }
+                guard let key = storeKeys[id] else { continue }
+                setKey(id, nil)
+                guard !storeKeys.values.contains(key) else { continue }
+                let filePage = !ProvisionalTab.isProvisional(id) && LocalPageTab.page(of: key).map { [InternalPageID.markdown, .editor].contains($0) } == true // a stand-in that went is no closed tab
+                closedPictures.keep(filePage ? views[key] : nil, of: id) { [weak self] in self?.forget(key) } // a file tab's page is pictured before its view goes, for Reopen Closed Tab (`ClosedPagePictures`)
             }
         }
         forgetUnusedStores()
     }
 
     private func track(_ id: String, key: String, in store: DaemonStore, window: WindowController?) {
-        storeKeys[id] = key
+        setKey(id, key)
         storeTabStores[id] = store
         if let window { windows[key] = window }
         watch(store)
@@ -402,9 +427,7 @@ final class InternalPageTabStore {
     private func forgetUnusedStores() {
         paneStores = paneStores.filter { tabsByPane[$0.key] != nil }
         let used = Set((Array(paneStores.values) + Array(storeTabStores.values)).map { ObjectIdentifier($0) })
-        for id in watches.keys where !used.contains(id) {
-            watches.removeValue(forKey: id)?.cancel()
-        }
+        for id in watches.keys where !used.contains(id) { watches.removeValue(forKey: id)?.cancel() }
     }
 }
 

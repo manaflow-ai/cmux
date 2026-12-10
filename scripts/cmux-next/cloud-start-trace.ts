@@ -5,7 +5,7 @@
  * The platform keeps one trace per create (cmux-platform /v1/cloud/start-traces), keyed by the create op's
  * idempotency key when the create names no `trace`, and records its own hops (api, placement, provider_create,
  * restore, boot, network). It has no mark for the agent's start or its first token, so the client posts those
- * (source "cli"): agent_auth [login, session_ready] and first_token [send, first_text], from the journey's own
+ * (source "cli"): agent_auth [login, login_ready] + [session_start, session_ready] and first_token [send, first_text], from the journey's own
  * FirstTextTiming marks (ms from the create call, `createSentAt` epoch). Then it reads the trace back and the last
  * day's per-hop p50/p95, for the summary. Fixed names and numbers only.
  */
@@ -27,7 +27,16 @@ export function clientSpans(marks: Record<string, number> | undefined, createSen
     const b = marks[to];
     return a === undefined || b === undefined || b < a ? [] : [{ hop, start_ms: createSentAt + a, end_ms: createSentAt + b, source: "cli" }];
   };
-  return [...span("agent_auth", "login", "session_ready"), ...span("first_token", "send", "first_text")];
+  // agent_auth is the login reaching the machine plus the agent's start. The journey's own probes between the two
+  // (its model stub, the 429/529 it queues, the owner and pool reads: login_ready to session_start) are no hop of
+  // a person's start; counted in agent_auth they read as 28 s p50 where the start's own parts took ~10 s (prod
+  // journey 47612708070: login 6.0 s, then 8-12 s of stub setup). A run without the two middle marks keeps the one
+  // span it had.
+  const split = marks.login_ready !== undefined && marks.session_start !== undefined;
+  const auth = split
+    ? [...span("agent_auth", "login", "login_ready"), ...span("agent_auth", "session_start", "session_ready")]
+    : span("agent_auth", "login", "session_ready");
+  return [...auth, ...span("first_token", "send", "first_text")];
 }
 
 /** Each hop's ms in one trace: the sum of its winning source's spans (platform wins; network adds server and client). */

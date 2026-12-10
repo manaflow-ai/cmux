@@ -354,6 +354,11 @@ impl Hub {
     ) -> Result<(), RpcError> {
         self.web_control_check(session, control, device)?;
         self.full_access_hold(&session.meta(), control, device)?;
+        // A steer the phone served as the app sent, queued or sent at its turn's start, is the
+        // app's only while that phone's Full access holds, as its queued prompt is.
+        if let Some(e) = self.phone_as_app_ended(control, device) {
+            return Err(e);
+        }
         if control != Control::Web {
             return Ok(());
         }
@@ -411,6 +416,7 @@ impl Hub {
                     Ok(())
                 })
                 .and_then(|()| self.full_access_hold(&m, control, device))
+                .and_then(|()| self.phone_as_app_ended(control, device).map_or(Ok(()), Err))
                 .err()
         };
         let refused = match refused {
@@ -656,6 +662,29 @@ impl Hub {
         device.is_some_and(|d| self.pairing.paired_phone(d) && self.pairing.full_access(d))
     }
 
+    /// A Local request that names a device came from the phone served as the app's pane (its own
+    /// credential with Full access on, `server/pairing.rs` `origin_of`): nothing else gives a
+    /// Local request a device (`remote_guard::sending_device`). It runs with the app's rights only
+    /// while [`Self::owner_phone_as_app`] still holds: a prompt it queued, or a steer its agent
+    /// reads as a turn of its own, after the person turned the phone's Full access off or removed
+    /// the phone is refused (`remote.full_access_ended`), never run as the Mac app. The phone may
+    /// send it again under the rules it has now. A credential the Mac app issued the phone since
+    /// is the same phone, for its last 256 ([`crate::pairing::Pairing::current_phone`]).
+    pub(crate) fn phone_as_app_ended(
+        &self,
+        control: Control,
+        device: Option<&str>,
+    ) -> Option<RpcError> {
+        let device = device.filter(|_| control == Control::Local)?;
+        if self.owner_phone_as_app(Some(device)) {
+            return None;
+        }
+        Some(
+            RpcError::new(-32000, super::remote_floor::phone_sender::refusal(device))
+                .with_data(json!({"reason": "remote.full_access_ended"})),
+        )
+    }
+
     /// Whether a request of `control` from `device` is held to the Web's rules: a Web one, but
     /// the owner's phone with Full access ([`Self::owner_phone_as_app`]).
     pub(crate) fn held_to_web(&self, control: Control, device: Option<&str>) -> bool {
@@ -890,7 +919,7 @@ fn cloud_v2_place_option(harness: &str, id: &str) -> bool {
     harness == crate::config::CLOUD_V2_PROFILE && id.starts_with("cloud_")
 }
 
-#[cfg(test)]
+#[cfg(all(test, acpmux_tests_hub))]
 mod cloud_v2_place_option_tests {
     use super::cloud_v2_place_option;
 

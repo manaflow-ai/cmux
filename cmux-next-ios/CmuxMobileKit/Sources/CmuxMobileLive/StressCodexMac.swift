@@ -72,12 +72,18 @@ public actor StressCodexMac {
         /// message, 40 tokens a second for 8 s and then 150 a second (the chat scroll bench's
         /// `longstream` pass; a reader scrolling beside a fast answer).
         case long
+        /// One answer whose blocks are giant (`giant`): a 20 KB paragraph, a 1,200-line code block,
+        /// a 240-row table, a 150-item list and a 60 KB paragraph, about 8 KB a second (the chat
+        /// scroll bench's `giantstream` pass: what showing more of an answer costs as its last
+        /// block grows).
+        case giant
 
         public init(environment value: String?) {
             switch value {
             case "0", "off": self = .off
             case "1", "on": self = .continuous
             case "long": self = .long
+            case "giant": self = .giant
             default: self = .normal
             }
         }
@@ -99,6 +105,7 @@ public actor StressCodexMac {
     /// The folder the recorded turns worked in: each chat's own folder takes its place.
     let recordedCwd: String
     private let speed: Double
+    private static let pageDelay = Int(ProcessInfo.processInfo.environment["CMUX_MOBILE_STRESS_PAGE_DELAY_MS"] ?? "") ?? 0
     /// Earlier turns a chat has when it first opens (`CMUX_MOBILE_STRESS_HISTORY`; nil: two).
     private let history: Int?
     private var stream: Stream
@@ -220,6 +227,9 @@ public actor StressCodexMac {
             ]))
             await opened(sessionID)
         case "_acpmux/events":
+            // `CMUX_MOBILE_STRESS_PAGE_DELAY_MS=N`: an older page takes that long to come, as it does
+            // from a Mac on a slow link (the transcript's top spinner, `ChatEdgeSpinners`).
+            if Self.pageDelay > 0 { try? await Task.sleep(for: .milliseconds(Self.pageDelay)) }
             let page = self.page(sessionID, params)
             reply(id, .object(["events": .array(page.events), "hasMore": .bool(page.hasMore)]))
         case "session/prompt":
@@ -330,8 +340,8 @@ public actor StressCodexMac {
         guard let session = sessions[sessionID], session.turn == nil, session.queue.isEmpty, session.ask == nil,
               !turns.isEmpty else { return }
         // One after another: only turns that end by themselves (an approval would wait for a person).
-        if stream == .long {
-            let turn = Self.longAnswer()
+        if stream == .long || stream == .giant {
+            let turn = stream == .giant ? Self.giantAnswer() : Self.longAnswer()
             start(turn, text: turn.prompt, promptID: nil, reply: nil, in: sessionID)
             return
         }
@@ -445,6 +455,58 @@ public actor StressCodexMac {
             reply(replyID, .object(["stopReason": .string(cancelled ? "cancelled" : "end_turn")]))
         }
         startNext(sessionID)
+    }
+
+    /// One message of five giant blocks, streamed 40 bytes or so at a time, 200 times a second.
+    static func giantAnswer() -> Turn {
+        let words = ["the", "retry", "budget", "is", "**per host**,", "with", "*full jitter*", "between", "attempts;", "`frame.rs`",
+                     "costs", "$5", "and", "$6", "a", "turn,", "a_1", "+", "a_2", "holds,", "snake_case", "stays,", "[the policy](https://example.com/retry)",
+                     "says", "~~never~~", "once."]
+        func prose(_ bytes: Int) -> String {
+            var out = ""
+            var index = 0
+            while out.utf8.count < bytes {
+                out += words[index % words.count] + (index % 23 == 22 ? "\n" : " ")
+                index += 1
+            }
+            return out
+        }
+        var text = "## One answer, five giant blocks\n\n" + prose(20_000) + "\n\n```swift\n"
+        for line in 1...1200 {
+            text += "    let value\(line) = store.rows[\(line)].height + measure(rows[\(line)], width: width) // line \(line)\n"
+        }
+        text += "```\n\n| File | Before | After | Note |\n| --- | ---: | ---: | --- |\n"
+        for row in 1...240 {
+            text += "| `src/store/row\(row).rs` | \(row * 3) ms | \(row) ms | **kept** in place, *row \(row)* |\n"
+        }
+        text += "\n"
+        for item in 1...150 {
+            text += "\(item). The list keeps `row \(item)` where it is, with **one** stable identity and *no* shift.\n"
+            if item % 5 == 0 { text += "   - A nested point under \(item): an update never moves a row the person reads.\n" }
+        }
+        text += "\n" + prose(60_000) + "\n"
+        var records: [JSONValue] = []
+        var chunk = ""
+        func emit() {
+            guard !chunk.isEmpty else { return }
+            let update: JSONValue = .object([
+                "content": .object(["text": .string(chunk), "type": .string("text")]),
+                "messageId": .string("giant_1"), "sessionUpdate": .string("agent_message_chunk"),
+            ])
+            records.append(.object([
+                "dir": .string("in"), "kind": .string("agent_message_chunk"), "pauseMs": .number(5),
+                "msg": .object(["jsonrpc": .string("2.0"), "method": .string("session/update"),
+                                "params": .object(["sessionId": .string(""), "update": update])]),
+            ]))
+            chunk = ""
+        }
+        for character in text {
+            chunk.append(character)
+            if chunk.utf8.count >= 40, character == " " || character == "\n" { emit() }
+        }
+        emit()
+        return Turn(prompt: "bench: one giant answer", records: records, result: .object(["status": .string("completed")]),
+                    afterAllow: nil, afterDecline: nil)
     }
 
     /// One message of `parts` sections streamed a word at a time: 40 a second for 8 s, then 150.
@@ -703,13 +765,18 @@ public final class StressCodexChannel: LinkChannel, @unchecked Sendable {
 public enum StressCodexLink {
     private static var mac: StressCodexMac?
     private static var hub: AcpmuxHub?
+    /// Builds the stress Mac at the first seed (`install`).
+    private static var makeMac: (() -> StressCodexMac)?
 
     /// The seeded chats open on the stress Mac now (a launch that opens one by itself waits for this).
     public static var isReady: Bool { hub != nil }
 
-    /// Once at launch, before any seed (DEBUG and Demo builds).
+    /// Once at launch, before any seed (DEBUG and Demo builds). The stress Mac, and the decoding of its
+    /// recorded turns (``StressCodexTurns``), wait for the first seed: decoded here, on the main thread,
+    /// they held every launch's first frames of Home 25 to 35 ms, a sign-in's included, with no
+    /// stress fleet asked for (T48's main-thread stacks).
     public static func install(fleet: StressMockFleet = .shared, environment: [String: String] = ProcessInfo.processInfo.environment) {
-        guard mac == nil else { return }
+        guard makeMac == nil else { return }
         let speed = environment["CMUX_MOBILE_STRESS_MOCK_SPEED"].flatMap(Double.init) ?? 1
         // `CMUX_MOBILE_STRESS_HISTORY=N`: a chat opens on N earlier turns, read a page at a time.
         // `CMUX_MOBILE_STRESS_STREAM=0|1`: opened chats run no turn, or one after another.
@@ -718,15 +785,18 @@ public enum StressCodexLink {
         _ = NotificationCenter.default.addObserver(forName: StressCodexMac.streamNotification, object: nil, queue: .main) { note in
             let on = note.userInfo?["on"] as? Bool ?? false
             let long = note.userInfo?["long"] as? Bool ?? false
-            Task { @MainActor in await StressCodexLink.mac?.setStream(on ? (long ? .long : .continuous) : .off) }
+            let giant = note.userInfo?["giant"] as? Bool ?? false
+            Task { @MainActor in await StressCodexLink.mac?.setStream(on ? (giant ? .giant : long ? .long : .continuous) : .off) }
         }
-        mac = StressCodexMac.recorded(speed: speed, history: history, stream: stream) { tabID, activity in
-            await MainActor.run {
-                switch activity {
-                case .opened: fleet.chatDriven.insert(tabID)
-                case .working: fleet.chatStatus(tabID: tabID, status: .working)
-                case .waiting: fleet.chatStatus(tabID: tabID, status: .waiting)
-                case .idle: fleet.chatStatus(tabID: tabID, status: nil)
+        makeMac = {
+            StressCodexMac.recorded(speed: speed, history: history, stream: stream) { tabID, activity in
+                await MainActor.run {
+                    switch activity {
+                    case .opened: fleet.chatDriven.insert(tabID)
+                    case .working: fleet.chatStatus(tabID: tabID, status: .working)
+                    case .waiting: fleet.chatStatus(tabID: tabID, status: .waiting)
+                    case .idle: fleet.chatStatus(tabID: tabID, status: nil)
+                    }
                 }
             }
         }
@@ -734,7 +804,9 @@ public enum StressCodexLink {
     }
 
     private static func seeded(_ rows: [Workspace]) async {
-        guard let mac else { return }
+        // Nothing seeded yet and nothing to seed: no stress Mac to build.
+        guard mac != nil || !rows.isEmpty, let mac = mac ?? makeMac?() else { return }
+        self.mac = mac
         await mac.setSessions(rows)
         for row in rows {
             for tab in row.tabs { AgentSessionDirectory.shared.invalidate(id: tab.id, macID: row.macID) }

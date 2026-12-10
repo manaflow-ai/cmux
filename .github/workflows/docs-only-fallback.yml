@@ -15,7 +15,7 @@ name: docs-only fallback
 # and media publishing stay inside the protected environments of the workflows that own them.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
 
 permissions: {}
 
@@ -35,7 +35,7 @@ jobs:
     # Into feat-cmux-next a label event for any other label skips with no runner
     # (tests/test_ci_label_events_skip_full_ci.py).
     if: ${{ (((github.event.action != 'labeled' && github.event.action != 'unlabeled') && (vars.CI_CONTROLLER_DOCS_FALLBACK_GATE != '1' || github.event.pull_request.changed_files > 300)) || (contains(fromJSON('["full-ci","dev-build"]'), github.event.label.name) && (github.event.action == 'labeled' || github.event.pull_request.changed_files > 300))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","dev-build"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX_NS || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       actions: read
@@ -66,7 +66,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
-          CALLS: '{"changed-tests.yml":{"branches":null,"types":["opened","synchronize","reopened","ready_for_review"]},"ci.yml":{"branches":null,"types":["opened","synchronize","reopened","labeled","unlabeled","ready_for_review"]},"cmux-next-pr-autofix.yml":{"branches":["feat-cmux-next"],"types":["opened","synchronize","reopened","ready_for_review","labeled"]},"pr-checks.yml":{"branches":["feat-cmux-next"],"types":["opened","synchronize","reopened","edited","ready_for_review"]},"rust-workspaces.yml":{"branches":null,"types":["opened","synchronize","reopened","ready_for_review","labeled"]},"web-validation.yml":{"branches":["main"],"types":["opened","synchronize","reopened","ready_for_review"]}}'
+          CALLS: '{"changed-tests.yml":{"branches":null,"types":["opened","synchronize","reopened","ready_for_review"]},"ci.yml":{"branches":null,"types":["opened","synchronize","reopened","labeled","ready_for_review"]},"cmux-next-pr-autofix.yml":{"branches":["feat-cmux-next"],"types":["opened","synchronize","reopened","ready_for_review","labeled"]},"pr-checks.yml":{"branches":["feat-cmux-next"],"types":["opened","synchronize","reopened","edited","ready_for_review"]},"rust-workspaces.yml":{"branches":null,"types":["opened","synchronize","reopened","ready_for_review","labeled"]},"web-validation.yml":{"branches":["main"],"types":["opened","synchronize","reopened","ready_for_review"]}}'
         run: python3 scripts/ci/docs_only_paths.py --fallback-plan
 
   changed-tests:

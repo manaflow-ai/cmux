@@ -2843,19 +2843,6 @@
           ]
         },
         {
-          "key": "agentPane.display.layout.messages",
-          "title": "Message Layout",
-          "help": "How your messages sit in the chat: a bubble on the right, a flat row on the left with an accent rule, or a card on the left.",
-          "kind": "choice",
-          "default": "bubbles",
-          "group": "Agent Chat",
-          "values": [
-            "bubbles",
-            "flat",
-            "card"
-          ]
-        },
-        {
           "key": "agentPane.display.liveLineTokens",
           "title": "Tokens on the Working Line",
           "help": "Show how many tokens a running turn has written so far, after its time.",
@@ -2877,7 +2864,6 @@
           "group": "Agent Chat",
           "values": [
             "compact",
-            "full",
             "off"
           ]
         },
@@ -6514,6 +6500,14 @@
           ]
         },
         {
+          "key": "ui.haptics.dragReorder",
+          "title": "Drag-to-Reorder Haptics",
+          "help": "Plays a light trackpad tick as items shift while dragging to reorder. Follows System Settings > Trackpad.",
+          "kind": "toggle",
+          "default": true,
+          "group": "Motion"
+        },
+        {
           "key": "ui.paneAnimations",
           "title": "Animate Panes",
           "help": "Splits, closes, moves, zooms and column scrolls slide into place.",
@@ -8729,7 +8723,7 @@
         {
           "key": "mobile.allowIPhoneConnections",
           "title": "Allow iPhone Connections",
-          "help": "The cmux app on your iPhone, signed in to the same account, can open this Mac's workspaces. You allow each new phone once.",
+          "help": "The cmux app on your iPhone, signed in to the same account, can do anything you can do in cmux on this Mac. You allow each new phone once.",
           "kind": "toggle",
           "default": true,
           "group": "iPhone"
@@ -8755,7 +8749,7 @@
           "title": "Share Cookies and Site Data on iPhone",
           "help": "When you open a browser tab on your iPhone, share this Mac's cookies and site storage for that site.",
           "kind": "toggle",
-          "default": false,
+          "default": true,
           "group": "iPhone"
         },
         {
@@ -8763,7 +8757,7 @@
           "title": "Let Your Phone Start cmux",
           "help": "When cmux isn't open, your paired phones can still see this Mac and start cmux in the background, including after a restart. It can't wake a Mac that's asleep.",
           "kind": "toggle",
-          "default": false,
+          "default": true,
           "group": "iPhone"
         },
         {

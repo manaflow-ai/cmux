@@ -71,6 +71,8 @@ test("outside DEV builds Development is absent from the sidebar", async () => {
   const links = sidebar(page.container).flatMap((section) => section.links);
   expect(links).not.toContain("development");
   expect(links).not.toContain("mcpServers");
+  expect(links).toContain("projects");
+  expect(page.container.querySelector('[data-section-link="projects"]')?.textContent).toBe("Environments");
   expect(links).toHaveLength(23);
   expect(page.container.querySelector('[data-sidebar-section="more"]')).toBeNull();
 });

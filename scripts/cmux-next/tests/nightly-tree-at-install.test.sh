@@ -284,9 +284,9 @@ check '[[ $status == 1 && $took -ge 600 ]] && grep -q "is building tree" "$TMP/e
 
 # Preflight gates every build: the incident had only this job, queued without a runner.
 reset_cdn; set_runs "$no_runs"; own_run "$own" 10
-jobs_file 10 '{"jobs":[{"name":"cmux-tui tree preflight","status":"queued","runner_name":null,"labels":["cmux-gcp-lane-build-x64"],"created_at":"'"$(ago 1000)"'"}]}'
+jobs_file 10 '{"jobs":[{"name":"cmux-tui tree preflight","status":"queued","runner_name":null,"labels":["cmux-need-l"],"created_at":"'"$(ago 1000)"'"}]}'
 client "$own" "$app"
-check '[[ $status == 1 && $took -ge 120 && $took -lt 300 ]] && grep -q "stalled cmux-tui tree preflight queued" "$TMP/err" && grep -q "cmux-gcp-lane-build-x64" "$TMP/err" && grep -q "/actions/runs/10" "$TMP/err"' "a preflight with no runner past the stall bound fails fast with its state and run (took $took s)"
+check '[[ $status == 1 && $took -ge 120 && $took -lt 300 ]] && grep -q "stalled cmux-tui tree preflight queued" "$TMP/err" && grep -q "cmux-need-l" "$TMP/err" && grep -q "/actions/runs/10" "$TMP/err"' "a preflight with no runner past the stall bound fails fast with its state and run (took $took s)"
 
 preflight_failed='{"jobs":[{"name":"cmux-tui tree preflight","status":"completed","conclusion":"failure","runner_name":"linux-1","created_at":"2023-11-14T22:00:00Z"}]}'
 reset_cdn; set_runs "$no_runs"; own_run "$own" 11 3; jobs_file 11 "$preflight_failed"
@@ -325,7 +325,7 @@ for attempt in 1 2; do
 done
 
 reset_cdn; set_runs "$no_runs"; own_run "$own" 13
-jobs_file 13 '{"jobs":[{"name":"cmux-tui tree preflight","status":"queued","runner_name":null,"labels":["cmux-gcp-lane-build-x64"],"created_at":"'"$(ago 0)"'"}]}'
+jobs_file 13 '{"jobs":[{"name":"cmux-tui tree preflight","status":"queued","runner_name":null,"labels":["cmux-need-l"],"created_at":"'"$(ago 0)"'"}]}'
 client "$own" "$app"
 check '[[ $status == 1 && $took -ge 600 ]] && grep -q "is building tree" "$TMP/err"' "a preflight queued under the stall bound keeps the wait (took $took s)"
 
@@ -425,6 +425,25 @@ check '[[ $status == 0 && $took -ge 60 && $took -lt 120 ]]' "the gate waits for 
 reset_cdn; gate "$own"
 check '[[ $status == 1 && $took -ge 300 ]] && grep -q "not written in time" "$TMP/out"' "no marker fails at the limit"
 
+# tree-commit-marker.sh ready: the marker when present, else the build commit's own Rust-input digest
+# (its v2 key, from git objects) and tree/<key> itself, verified against its publisher's manifest.
+ready_of() { # <commit> [env...] -> status, out
+  local c="$1"; shift; status=0
+  out=$(cd "$TMP/src" && env "${env_common[@]}" "$@" bash scripts/cmux-next/tree-commit-marker.sh ready "$c" 2>"$TMP/err") || status=$?
+}
+reset_cdn; ready_of "$app"
+check '[[ $status == 1 ]]' "ready: no marker and no published tree is not ready"
+reset_cdn; publish_tree "$own"; publish_manifest "$own"; ready_of "$app"
+check '[[ $status == 0 ]] && grep -qx "key=$key" < <(printf "%s\n" "$out") && grep -qx "publishedBy=$own" < <(printf "%s\n" "$out") && grep -qx "via=digest" < <(printf "%s\n" "$out")' "ready: with no marker, the commit's tree is found by its input digest"
+reset_cdn; publish_tree "$own"; ready_of "$app"
+check '[[ $status != 0 ]] && ! grep -q "via=" < <(printf "%s\n" "$out")' "ready: a tree whose publisher's manifest does not verify is not ready"
+reset_cdn; publish_tree "$own"; publish_manifest "$own"; ready_of "$app" CMUX_TREE_READY_BY_DIGEST=0
+check '[[ $status == 1 ]]' "ready: CMUX_TREE_READY_BY_DIGEST=0 reads the marker only"
+reset_cdn; marker "$app" "$key" "$own"; ready_of "$app"
+check '[[ $status == 0 ]] && grep -qx "publishedBy=$own" < <(printf "%s\n" "$out") && grep -qx "via=marker" < <(printf "%s\n" "$out")' "ready: a marker answers first"
+reset_cdn; publish_tree "$own"; publish_manifest "$own"; ready_of "$base"
+check '[[ $status == 1 ]]' "ready: another commit's published tree does not make a commit with other Rust inputs ready"
+
 # A build that bundled the newest published tree (base's) instead of its own.
 base_key=$(cd "$TMP/src" && python3 scripts/ci/cmux_tui_tree_key.py --version v2 "$base")
 # publish_tree_as <key> <publisher>: tree <key> published by <publisher>, with its manifest.
@@ -446,8 +465,12 @@ reset_cdn; publish_tree_as "$base_key" "$own"; gate_fallback "$base" "$base_key"
 check '[[ $status == 1 ]] && grep -q "installed the client of" "$TMP/out"' "a fallback tree published by another commit refuses"
 reset_cdn; gate_fallback "$base" "$base_key"
 check '[[ $status == 1 && $took -lt 20 ]] && grep -q "is not published" "$TMP/out"' "an unpublished fallback tree refuses"
+# #75168: an installed tree equal to the build's own passes on that verified tree, with no marker wait;
+# a marker alone no longer stands in for it.
+reset_cdn; publish_tree_as "$key" "$own"; gate_fallback "$own" "$key"
+check '[[ $status == 0 && $took -lt 20 ]]' "INSTALLED_KEY equal to the build's tree passes on its verified tree, with no marker wait"
 reset_cdn; marker "$app" "$key" "$own"; gate_fallback "$own" "$key"
-check '[[ $status == 0 ]]' "INSTALLED_KEY equal to the build's tree keeps the marker gate"
+check '[[ $status == 1 ]] && grep -q "is not published" "$TMP/out"' "INSTALLED_KEY equal to the build's tree refuses when that tree is not published"
 
 # The resolver's pending step.
 pending() { # [VAR=value...] -> status, output file
@@ -455,22 +478,28 @@ pending() { # [VAR=value...] -> status, output file
   (cd "$TMP/src" && env "${env_common[@]}" CMUX_TUI_TREE_FALLBACK_AT_RESOLVE=1 "$@" TIP_SHA="$app" GITHUB_OUTPUT="$TMP/gh-output" GITHUB_STEP_SUMMARY="$TMP/summary" \
     bash scripts/ci/nightly-steps/resolve-tree-pending.sh >/dev/null 2>&1) || status=$?
 }
+# NIGHTLY_TREE_MATCH (#74821, default on): with the tip's tree unpublished the resolver builds the newest
+# commit whose own tree is published, so the app and its binaries match; nothing is left pending.
+reset_cdn; publish_tree_as "$base_key" "$base"; pending
+check '[[ $status == 0 ]] && grep -qx "tree_pending=false" "$TMP/gh-output" && grep -q "NIGHTLY_TREE_MATCH" "$TMP/summary"' \
+  "NIGHTLY_TREE_MATCH builds the newest commit whose own tree is published"
+# The older-tree fallback below is NIGHTLY_TREE_MATCH=off's.
 # By default the fallback search runs beside the compile, not in the build's gate.
-reset_cdn; publish_tree_as "$base_key" "$base"; pending CMUX_TUI_TREE_FALLBACK_AT_RESOLVE=
+reset_cdn; publish_tree_as "$base_key" "$base"; pending NIGHTLY_TREE_MATCH=off CMUX_TUI_TREE_FALLBACK_AT_RESOLVE=
 check '[[ $status == 0 ]] && grep -qx "tree_pending=true" "$TMP/gh-output" && grep -qx "fallback=" "$TMP/gh-output" && grep -q "searched beside the compile" "$TMP/summary"' \
   "the resolver leaves the fallback search to the build job"
 reset_cdn; pending
 check '[[ $status == 0 ]] && grep -qx "tree_pending=true" "$TMP/gh-output" && grep -qx "candidates=$own $app" "$TMP/gh-output" && grep -qx "key=$key" "$TMP/gh-output"' \
   "an unpublished tip is built with its same-key candidates, oldest first"
 check 'grep -qx "fallback=" "$TMP/gh-output"' "with no published tree in the history there is no fallback"
-reset_cdn; publish_tree_as "$base_key" "$base"; pending
+reset_cdn; publish_tree_as "$base_key" "$base"; pending NIGHTLY_TREE_MATCH=off
 check '[[ $status == 0 ]] && grep -qx "tree_pending=true" "$TMP/gh-output" && grep -qx "fallback=$base $base_key" "$TMP/gh-output" && grep -q "fallback client" "$TMP/summary"' \
   "an unpublished tip names the newest published tree as its fallback"
 # The newest published tree past the first look's window (base is 3 commits back; run 45097887921's was 87).
-reset_cdn; publish_tree_as "$base_key" "$base"; pending CMUX_TUI_TREE_SEARCH_COMMITS=2
+reset_cdn; publish_tree_as "$base_key" "$base"; pending NIGHTLY_TREE_MATCH=off CMUX_TUI_TREE_SEARCH_COMMITS=2
 check '[[ $status == 0 ]] && grep -qx "fallback=$base $base_key" "$TMP/gh-output"' \
   "a published tree past the first look's window is still the fallback"
-reset_cdn; publish_tree_as "$base_key" "$base"; pending CMUX_TUI_TREE_SEARCH_COMMITS=2 CMUX_TUI_TREE_FALLBACK_SEARCH_COMMITS=2
+reset_cdn; publish_tree_as "$base_key" "$base"; pending NIGHTLY_TREE_MATCH=off CMUX_TUI_TREE_SEARCH_COMMITS=2 CMUX_TUI_TREE_FALLBACK_SEARCH_COMMITS=2
 check '[[ $status == 0 ]] && grep -qx "fallback=" "$TMP/gh-output"' "past the wider look's window there is no fallback"
 # The capability reader is not in this copy until here: could not tell keeps the fallback (above).
 # With it, base's client lacks language-packs-v1, which the tip's app lists: run 44975559258
@@ -479,7 +508,7 @@ cp "$ROOT/scripts/ci/nightly_fallback_covers.py" "$TMP/src/scripts/ci/"
 # check-daemon-capabilities-fresh.py loads gen-daemon-capabilities.py since #57018 (base run 46008833629).
 cp "$ROOT/scripts/cmux-next/check-app-capability-references.py" "$ROOT/scripts/cmux-next/check-daemon-capabilities-fresh.py" \
   "$ROOT/scripts/cmux-next/gen-daemon-capabilities.py" "$ROOT/scripts/cmux-next/daemon_capability_needs.py" "$TMP/src/scripts/cmux-next/"
-pending
+pending NIGHTLY_TREE_MATCH=off
 check '[[ $status == 0 ]] && grep -qx "tree_pending=true" "$TMP/gh-output" && grep -qx "fallback=" "$TMP/gh-output" && grep -q "lacks .language-packs-v1." "$TMP/summary"' \
   "a fallback whose client lacks a capability the tip's app lists is dropped at resolve time"
 reset_cdn; publish_tree "$own"; publish_manifest "$own"; pending
@@ -519,7 +548,7 @@ own_run "$own" 14 1; own_list 14; jobs_file 14 "$failed_jobs"; pending
 check '[[ $status == 0 ]] && grep -qx "tree_pending=true" "$TMP/gh-output"' "a failed build a retry will re-run keeps the tip pending"
 # Preflight is a required publisher stage on both resolver and wait surfaces.
 own_run "$own" 16; own_list 16
-jobs_file 16 '{"jobs":[{"name":"cmux-tui tree preflight","status":"queued","runner_name":null,"labels":["cmux-gcp-lane-build-x64"],"created_at":"'"$(ago 1000)"'"}]}'
+jobs_file 16 '{"jobs":[{"name":"cmux-tui tree preflight","status":"queued","runner_name":null,"labels":["cmux-need-l"],"created_at":"'"$(ago 1000)"'"}]}'
 pending
 check '[[ $status == 0 ]] && grep -qx "tree_pending=false" "$TMP/gh-output" && grep -q "cmux-tui tree preflight queued" "$TMP/summary"' "a stalled preflight leaves the tip to the resolver with its state"
 completed_run "$own" 17; set_runs "$no_runs"; jobs_file 17 "$preflight_failed"; pending
@@ -564,7 +593,8 @@ cat > "$B/scripts/cmux-next/await-tree-client.sh" <<'STUB'
 #!/usr/bin/env bash
 echo "await wait=${CMUX_TUI_TREE_CLIENT_WAIT_SECONDS:-default} unreadable=${CMUX_TUI_TREE_CLIENT_UNREADABLE_CHECKS:-unset} rebuild_ends=${CMUX_TUI_TREE_CLIENT_REBUILD_ENDS:-unset} $*" >> "$STUB_LOG"
 w="${CMUX_TUI_TREE_CLIENT_WAIT_SECONDS:-default}"
-[[ -z "${STUB_DISCOVERY_SLEEP:-}" ]] || sleep "$STUB_DISCOVERY_SLEEP"
+# The real sleep: the virtual clock's `sleep` returns at once, so the probe would never stall.
+[[ -z "${STUB_DISCOVERY_SLEEP:-}" ]] || command -p sleep "$STUB_DISCOVERY_SLEEP"
 if [[ "$w" == 0 ]]; then [[ -n "${STUB_EXACT:-}" ]] && { echo "$STUB_EXACT"; exit 0; }; exit 1; fi
 found="${STUB_EXACT:-${STUB_WAIT_EXACT:-}}"
 [[ -z "$found" && $(grep -c '^await ' "$STUB_LOG") -ge 2 ]] && found="${STUB_LATE_EXACT:-}"

@@ -153,6 +153,8 @@ extension AppStore {
     /// Preference keys that belong to the signed-in account (its teams, Macs,
     /// workspaces and setup), removed on sign-out so the next account starts
     /// clean. Device preferences (appearance, terminal, developer) stay.
+    /// `cmuxMobile.lastTabByWorkspace` is here for what an older build left: the last tabs are
+    /// rows of the workspace memory database now (`TabMemory`).
     public nonisolated static func isAccountPreference(_ key: String) -> Bool {
         let exact: Set<String> = ["cmuxMobile.lastTeamID", "cmuxMobile.setupComplete", "cmuxMobile.lastTabByWorkspace", "cmuxMobile.workspaces.newMac", "cmuxMobile.auth.selectedTeam"]
         let prefixes = ["cmuxMobile.teamAppearance.", "cmuxMobile.live.mac.", "cmuxMobile.workspaces.recentDirectories.", "cmuxMobile.workspaces.macFilter."]
@@ -166,6 +168,9 @@ extension AppStore {
         activeTeamID = ""
         workspaces = []
         lastActiveTabByWorkspace = [:]
+        // The account's rows stay under it (`TabMemory`), for its next sign-in; rows of no account go.
+        lastTabByWorkspace = [:]
+        tabMemory.forget(account: "")
         macLinkStatus = [:]
         macLinkDiagnostics = [:]
         macData = [:]

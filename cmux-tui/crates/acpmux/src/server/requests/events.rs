@@ -4,6 +4,22 @@
 use super::*;
 use crate::hub::page_replies;
 
+pub(super) async fn dispatch(
+    hub: &Arc<Hub>,
+    method: &str,
+    params: &Value,
+    caller: Option<&str>,
+) -> Result<Value, RpcError> {
+    // Wait without occupying a blocking thread. Queued reads of the same page can use
+    // the cached reply while the log stays unchanged.
+    let _read = if method == method::MUX_EVENTS {
+        hub.page_replies.read_slot(&page_replies::key(params)).await
+    } else {
+        None
+    };
+    crate::qos::off_worker(|| handle(hub, method, params, caller))
+}
+
 pub(super) fn handle(
     hub: &Arc<Hub>,
     m: &str,
@@ -68,7 +84,9 @@ pub(super) fn handle(
         .matching(pattern)
         // The phone's pages: a tool call past it goes with its output cut, marked with the
         // record's size and seq, and is read whole on the person's tap (`hub/tool_output_cut.rs`).
-        .cutting_tool_output(tool_output_max(params));
+        .cutting_tool_output(tool_output_max(params))
+        // The phone's pages: a streamed reply's chunks go joined (`hub/chunk_join.rs`).
+        .joining_chunks(joins_chunks(params));
     // After a hard stop the log runs ahead of the saved session until the chat's log loads: a
     // client reading the records it missed (its own cursor, a lag's resync) asks past the saved
     // `lastSeq`, and was refused as `cursor_future`, so its hole stayed.
@@ -105,15 +123,16 @@ pub(super) fn handle(
     }
     // The same ask of an unchanged log is answered as it was (`hub/page_replies.rs`): an app
     // asks for a chat's newest page again and again while nothing is appended.
-    let kept = (!since_seen
-        && caller.is_none()
-        && max_bytes.is_some_and(|b| b <= page_replies::MAX_PAGE_BYTES))
-    .then(|| hub.page_log_stamp(&s.id))
-    .flatten()
-    .map(|stamp| (page_replies::key(params), stamp));
+    let kept = (!since_seen && max_bytes.is_some_and(|b| b <= page_replies::MAX_PAGE_BYTES))
+        .then(|| hub.page_log_stamp(&s.id))
+        .flatten()
+        .map(|stamp| (page_replies::key(params), stamp));
     if let Some((key, stamp)) = &kept
         && let Some(reply) = hub.page_replies.get(&s.id, key, last, *stamp)
     {
+        if !prompt_index {
+            hub.lane_report_event_page_read(caller, &s.id, &reply);
+        }
         return Ok(reply);
     }
     // The prompt index (`Hub::prompt_index`): the newest prompts before `beforeSeq`, cut short,
@@ -244,6 +263,11 @@ pub(super) fn window_cursor(v: &Value) -> Result<u64, RpcError> {
         .and_then(|s| s.parse::<u64>().ok())
         .filter(|seq| *seq > 0)
         .ok_or_else(|| RpcError::invalid_params("cursor is not one a window reply gave"))
+}
+
+/// `joinChunks`: a newest-first page joins each run of a streamed reply's chunks into one record.
+pub(super) fn joins_chunks(params: &Value) -> bool {
+    params.get("joinChunks").and_then(Value::as_bool) == Some(true)
 }
 
 /// `toolOutputMaxBytes`: the most bytes a tool call record goes whole with (none: every one).

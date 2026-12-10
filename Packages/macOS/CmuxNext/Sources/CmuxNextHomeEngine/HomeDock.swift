@@ -306,7 +306,7 @@ public final class HomeDock {
         shown(view.mode)
         // task-owner: the dock view (cancelled by its close()); event-driven (Observation)
         view.tasks.append(Task { [weak view] in
-            for await enabled in ObservationStream({ DesignSettings.shared.homeChannelsEnabled }) where !enabled {
+            for await enabled in ObservationStream({ HomeTunables.peopleMessaging.value && DesignSettings.shared.homeChannelsEnabled }) where !enabled {
                 guard let view else { return }
                 // Not only when Channels shows now: a switch to it in flight lands first, then this one (in order).
                 view.switchTo(.messages)

@@ -1,9 +1,9 @@
 name: Tailnet stable node move (real staging VMs)
 
 # The stable tailnet node's move with two real staging Cloud machines as its backends:
-# cmux-tui/crates/cmux-tailnet-front/testing/stable-node-vm-move.sh. A throwaway headscale runs in docker on
-# this runner (reached from the VMs through a bore.pub TCP relay), acpmux built with --features tailnet hosts
-# the front (node `cmux`), scripts/cmux-next/tailnet-move-vms.ts starts cmux-test-<run>-tailnet-move-a and -b
+# cmux-tui/crates/cmux-tailnet-front/testing/stable-node-vm-move.sh. A throwaway headscale runs as a plain
+# process on this runner (reached from the VMs through a public TCP relay, bore.pub or else Pinggy), acpmux built with --features
+# tailnet hosts the front (node `cmux`), scripts/cmux-next/tailnet-move-vms.ts starts cmux-test-<run>-tailnet-move-a and -b
 # and joins each with its own single-use ephemeral key, and the run moves workspace default A -> B under
 # move_probe.py load and prints stable-node-e2e.sh's rows (reach, move numbers, restart identity).
 # Both VMs are logged out and deleted in the script's cleanup and again in the always() step below; leftovers
@@ -11,6 +11,9 @@ name: Tailnet stable node move (real staging VMs)
 #
 # Secrets: the staging agent test account in cmux-next-vm-image-dev (as cloud-journey-pr.yml). Same-repo pull
 # requests only; without the pair the job fails, never skips.
+# No docker: this job runs pull request code with those secrets, so its runner user has no docker, sudo or
+# tun device. Every tailnet node on the runner is an unprivileged userspace tailscaled (runs 47988168440 and
+# before failed "cannot reach docker" on the fleet label, which has none).
 
 on:
   workflow_dispatch:
@@ -19,6 +22,7 @@ on:
     paths:
       - cmux-tui/crates/cmux-tailnet-front/testing/stable-node-vm-move.sh
       - cmux-tui/crates/cmux-tailnet-front/testing/move_probe.py
+      - cmux-tui/crates/cmux-tailnet-front/testing/socks_forward.py
       - scripts/cmux-next/tailnet-move-vms.ts
       - .github/workflows/tailnet-stable-node-move.yml
       - cmux-tui/crates/cmux-tailnet-join/**

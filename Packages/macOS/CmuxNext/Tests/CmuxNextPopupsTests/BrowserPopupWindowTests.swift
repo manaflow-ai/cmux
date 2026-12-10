@@ -130,7 +130,7 @@ import Testing
         let saved = (design.densityTokens, design.chromeStyle)
         defer { (design.densityTokens, design.chromeStyle) = saved }
         design.densityTokens = DensityPreset.cozy.tokens
-        design.chromeStyle = .cardOutlined
+        design.chromeStyle = .shell
         let (popups, _, window, _) = open("https://example.com")
         defer { popups.closeAll() }
         window.contentView?.layoutSubtreeIfNeeded()

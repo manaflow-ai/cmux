@@ -355,7 +355,7 @@ fn walk_git_dir(
             return Ok(());
         };
         let relative = if prefix.is_empty() { name.to_owned() } else { format!("{prefix}/{name}") };
-        if relative == ".DS_Store" {
+        if crate::link::sync_cli::names::local_only(&relative) {
             return Ok(());
         }
         let (entry, meta) = match dir.entry_meta(name) {
@@ -470,7 +470,7 @@ fn walk_borrowed_objects(
             return Ok(());
         };
         let relative = if prefix.is_empty() { name.to_owned() } else { format!("{prefix}/{name}") };
-        if relative == ".DS_Store" {
+        if crate::link::sync_cli::names::local_only(&relative) {
             return Ok(());
         }
         let (entry, meta) = match dir.entry_meta(name) {

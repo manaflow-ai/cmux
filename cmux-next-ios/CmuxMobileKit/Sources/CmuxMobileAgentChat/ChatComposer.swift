@@ -180,6 +180,10 @@ struct ChatComposer: View {
             text = trimmed.isEmpty ? draft.text : draft.text + "\n\n" + text
             attachments = draft.attachments + attachments.filter { own in !draft.attachments.contains { $0.id == own.id } }
         }
+        #if DEBUG
+        // The chat scroll bench counts the send button's changes while turns run (the Stop blink).
+        .onChange(of: primaryState, initial: true) { _, state in ChatPerfSignal.event("chat.composerPrimary", "\(state)") }
+        #endif
         // The flip is placed even when the target stays (focused or drafting as the history
         // came), so a later collapse by the person is not taken for the chat opening.
         .onChange(of: collapsible) { _, now in if !collapsedTarget { placedCollapsible = now } }
@@ -691,7 +695,8 @@ struct ChatComposer: View {
     }
 
     private var primaryState: PrimaryState {
-        if store.isRunning { return hasContent ? .queue : .stop }
+        // Held through the gap between back-to-back turns: Stop does not come and go with each.
+        if store.isRunningSteady { return hasContent ? .queue : .stop }
         return hasContent ? .send : .empty
     }
 

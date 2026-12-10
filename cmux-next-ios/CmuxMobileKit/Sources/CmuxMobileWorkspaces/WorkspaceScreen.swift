@@ -130,6 +130,9 @@ public struct WorkspaceScreen: View {
             theme.metrics.exitSymbol = WorkspaceSplitDetail.toggleSymbol
             theme.metrics.exitLabel = splitDetail.toggleLabel
             theme.metrics.exitHint = ""
+            // The list, on its own opaque ground, covers the page's leading inset while it shows:
+            // the zoom and the dock's landing run from the page past it.
+            theme.metrics.leadingInsetCovered = splitDetail.listShown.wrappedValue
         }
         // A swipe on the page pages between tabs, never from the back swipe's strip (`WorkspaceBackSwipe`).
         theme.metrics.pageSwipeEdge = EdgeBackSwipe.stripWidth
@@ -311,7 +314,7 @@ public struct WorkspaceScreen: View {
             .transition(.opacity)
         } else if let text = source.toastText {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: "exclamationmark.circle")
+                ToastSymbolImage(source.toastSymbol)
                 Text(text).fixedSize(horizontal: false, vertical: true)
             }
             .font(theme.type.meta.weight(.semibold))

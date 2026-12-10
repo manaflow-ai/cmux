@@ -1,5 +1,6 @@
 import AppKit
 public import CmuxNextBrowser
+import CmuxNextCompat
 public import CmuxNextTabs
 import CmuxNextWakeups
 public import Foundation
@@ -23,25 +24,26 @@ public import Observation
 @MainActor
 @Observable
 public final class TabFaviconStore {
-    private struct Key: Hashable {
+    private nonisolated struct Key: Hashable, Sendable {
         var profile: BrowserProfileID
         var url: URL
     }
 
     /// Icons per profile and URL. `TabImage` identity is stable per entry,
-    /// so a strip redraws an icon only when it changes.
-    private var images = LRUCache<Key, TabImage>(capacity: 256)
+    /// so a strip redraws an icon only when it changes. Not observed itself: a reader observes its own icon's
+    /// ``changes`` cell, so an icon that lands re-maps the strip items and sidebar rows that show that icon, not
+    /// every one that shows any icon (1,451 workspaces: each landed icon mapped every browser row again).
+    @ObservationIgnored private var images = LRUCache<Key, TabImage>(capacity: 256)
+    /// One change count per icon, moved when it lands or its failure memory ends: the one cell a reader of that icon
+    /// observes. Entries of icons no longer here are discarded unobserved (``discardGone()``).
+    @ObservationIgnored private let changes = ObservedMap<Key, UInt64>()
     /// Counts landed icons: a reader outside an observed strip (Search Tabs, the bookmarks
-    /// bars) re-reads when it moves.
+    /// bars) re-reads when it moves. Never read per tab or row (each reads its own icon's cell).
     public private(set) var revision = 0
     /// One fetch per missing icon; each ends on its own (the loader's timeout).
     @ObservationIgnored private var pending: [Key: Task<Void, Never>] = [:]
     /// Failed URLs, each until its ``failureMemory`` ends.
     @ObservationIgnored private var failed: Set<Key> = []
-    /// Counts ended batches of failures. Observed: a scope that read a missing icon re-renders when a batch ends,
-    /// and that read fetches the icons whose failure ended. One write per batch: a failure and its end write
-    /// nothing else observed, so 500 failed icons do not map every reading scope 500 times.
-    private var forgotten = 0
     /// The failures waiting to end, per backoff step (0 is one ``failureMemory``).
     @ObservationIgnored private var batches: [Int: FailureBatch] = [:]
     /// Failures in a row per URL, for the backoff; a landed icon clears its count.
@@ -109,6 +111,9 @@ public final class TabFaviconStore {
               let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https"
         else { return nil }
         let key = Key(profile: profile, url: url)
+        // This icon's cell only: it moves when the icon lands or its failure memory ends (a read while a fetch is
+        // in flight or held off re-renders then, and that read fetches it again).
+        _ = changes[key]
         if let image = images.peek(key) ?? adopt(key, tab: tab) { return image }
         load(key, tab: tab)
         return nil
@@ -130,6 +135,15 @@ public final class TabFaviconStore {
         return image
     }
 
+    /// How many times the icon at `address` for `profile` landed or ended a failure memory; read inside an observation,
+    /// it observes that one icon's cell, nothing else (``image(for:profile:tab:)`` and ``face(for:profile:tab:page:origin:persist:fetching:)``
+    /// observe the same cell). For a keyed feed that maps a row or tab outside its read of the icon: a row whose icon
+    /// failed reads this for its address and maps again (and fetches it) when its failure memory ends, and no other row does.
+    public func iconChanges(for address: String?, profile: BrowserProfileID) -> UInt64 {
+        guard let address, let url = URL(string: address) else { return 0 }
+        return changes[Key(profile: profile, url: url)] ?? 0
+    }
+
     /// The icon at `address` for `profile` when it is already here; never fetches (a list
     /// of every bookmark must not fetch every site's icon).
     public func cachedImage(for address: String, profile: BrowserProfileID) -> TabImage? {
@@ -143,8 +157,6 @@ public final class TabFaviconStore {
     }
 
     private func load(_ key: Key, tab: (any BrowserTab)?) {
-        // Read even while a fetch is in flight: a scope that met this fetch re-renders when its failure memory ends.
-        _ = forgotten
         guard !failed.contains(key), pending[key] == nil else { return }
         pending[key] = Task { [weak self, weak tab, loader] in
             let icon: NSImage?
@@ -154,6 +166,7 @@ public final class TabFaviconStore {
             if let cgImage = icon?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
                 self.images.set(TabImage(cgImage), for: key)
                 self.failures.removeAll { $0 == key }
+                self.moved(key)
                 self.revision += 1
             } else {
                 self.remember(failed: key)
@@ -179,14 +192,30 @@ public final class TabFaviconStore {
         batches[step]?.timer.schedule(after: Self.failureMemory(after: step + 1)) { @MainActor [weak self] in self?.forget(step) }
     }
 
-    /// Ends the failures of `step` whose memory is over, in one observed write, and times the ones that came after.
+    /// Ends the failures of `step` whose memory is over and times the ones that came after. Each ended icon moves its
+    /// own cell: the scopes that show one of them re-render (and fetch it), no other scope does.
     private func forget(_ step: Int) {
         guard var batch = batches[step] else { return }
         failed.subtract(batch.ending)
-        forgotten += 1
+        for key in batch.ending { moved(key) }
         batch.ending = batch.next
         batch.next = []
         batches[step] = batch.ending.isEmpty ? nil : batch
         arm(step)
+    }
+
+    /// Moves `key`'s cell: the readers of that one icon re-render.
+    private func moved(_ key: Key) {
+        changes[key] = (changes[key] ?? 0) &+ 1
+        discardGone()
+    }
+
+    /// Keeps the cells to about the icons this store still knows: past twice what it can hold, the cells of icons it
+    /// dropped (out of the cache, no fetch out, no failure held) go, unobserved (a reader of one still hears its next
+    /// change). Each pass drops at least half the cells, so it costs O(1) per change over time.
+    private func discardGone() {
+        let known = images.count + failed.count + pending.count
+        guard changes.storedKeyCount > 2 * max(images.capacity, known) else { return }
+        changes.discard { [images, failed, pending] key in images.peek(key) != nil || failed.contains(key) || pending[key] != nil }
     }
 }

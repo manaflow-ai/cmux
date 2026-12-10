@@ -31,7 +31,7 @@ public struct WorkspacesListPages: Equatable, Sendable {
     public private(set) var position = 0
     /// Rows that draw and were passed over before the window (a collapsed group's are not rows),
     /// and rows the window took: with the list's rows in all, where the window is in the whole
-    /// list (`WorkspacesKnobGeometry`).
+    /// list (`WorkspacesListGeometry`).
     public private(set) var rowsBefore = 0
     public private(set) var rowsTaken = 0
     /// The first row of each page after the window's first, as `mark` was told (a page inside a

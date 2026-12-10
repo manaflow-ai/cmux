@@ -139,7 +139,7 @@ final class AllUIStatesHomeCaptureUITests: UIStateCaptureCase {
             Scene(group: g, id: "message-about-sheet", args: ["-cmux-mobile-tab", "workspaces"]) { app in
                 C.steps([
                     { C.longPress(app.buttons["workspace.row.ws-cmux"], "ws-cmux row") },
-                    { C.tap(C.label(app, contains: "Send Message"), "Send Message item") },
+                    { C.tap(C.label(app, contains: "Mention in Chief"), "Mention in Chief item") },
                 ])
             },
         ])
