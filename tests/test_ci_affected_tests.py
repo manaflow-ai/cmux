@@ -279,7 +279,7 @@ class AffectedTests(unittest.TestCase):
         # path; before the import edge a gh_expressions.py change selected 3 tests of 55.
         import focused_tests
         picked = {p["path"] for p in focused_tests.plan(ROOT, ["scripts/ci/gh_expressions.py"])["python"]}
-        direct = "tests/test_ci_fork_runner_routing.py"  # `import gh_expressions`
+        direct = "tests/test_ci_pr_runs_cancel_superseded.py"  # `import gh_expressions`
         self.assertNotIn("gh_expressions.py", (ROOT / direct).read_text())
         self.assertIn(direct, picked)
         # Transitively: test_cmux_next_route imports cmux_next_route, which imports gh_expressions.

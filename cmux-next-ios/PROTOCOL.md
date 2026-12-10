@@ -1585,6 +1585,18 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
     ("only http, https and about:blank load") and drops other `rb.navigate`
     without an answer. The phone's address bar sends `file:` URLs, Mac paths
     and the other schemes as typed.
+  **Page background** (2026-12-06, backward compatible): `rb.page` carries
+  `background`, the page's own background color as `#rrggbb` (lowercase,
+  opaque sRGB), read by the host from the page's properties at load and when
+  they change, never from video frames: `<html>`'s `background-color`, else
+  `<body>`'s when `<html>` has no background image (CSS Backgrounds 3
+  §2.11.2), else the page's `theme-color`, else its color scheme's canvas
+  color (white, or `#121212` dark); a translucent color is blended over that
+  last one. A host that reads it sends the key in every `rb.page`: `null`
+  means supported but not reported yet, and a navigation keeps the last value
+  until the new document reports its own. A host without it leaves the key
+  out, and the phone falls back to its own fill; an older phone ignores the
+  key. hostd forwards it unchanged (remote-tab-protocol.md, `rb.page`).
   **Keyboard** (2026-10-21): the phone types into the page with rb input events on
   the input lane: text as `ime_commit`, Return, Tab, Backspace, Escape and arrows
   as `key` down/up, and shortcuts as `key` with `modifiers` (Command = 8) and the
@@ -1755,17 +1767,6 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   the chosen probe's round trip) and `last_total_ms` (the newest sample's total) and without
   `phone` (2026-11-23). A phone that wants it (the DEBUG paint-latency overlay) reads one
   line after its report, for at most 2 s; one that does not closes, and the answer is dropped.
-- `try-pr` (`try-pr-v1`, 2026-11-23): cmux Dev's Try a pull request picker (Settings >
-  Developer, DEBUG builds). hostd (`try_pr.rs`) runs `cmux-next-ios/scripts/try.sh` from a
-  checkout on the Mac, found at `$CMUX_MOBILE_TRY_SH` or `~/.config/cmux/try.sh`, through the
-  person's login shell; with neither the capability is not listed. Arguments: `{"op":"list"}`
-  answers one frame, `try.sh list`'s JSON (`{"schema":"cmux.ios-try.list.v1","prs":[{"number",
-  "title", "author", "head", "updated_at", "draft", "build": "ahead"|"building"|"failed"|"cached"|"none"}],
-  "error"?}`); `{"op":"install","pr":"N"}` runs `try.sh N` (or joins the run for N; `busy` while
-  another PR installs), sends `{"line"}` frames as it prints and `{"done":true,"pr","exit"}`.
-  Installing replaces cmux Dev on the phones attached to the Mac, so the channel usually ends
-  with the app; the install runs on, and `{"op":"status"}` answers `{"run":{"pr","started_ms",
-  "lines","exit"?}|null}`, the last one. Phones only.
 - `tabs` (`tab-snapshots-v1`, 2026-11-22): the tab overview's cards for every tab of this
   Mac (title, kind, favicon, thumbnail or terminal screen text), with deltas and
   content-addressed blobs. No open args; machines need the View grant. Both ways the
@@ -2000,7 +2001,6 @@ cmux-tui daemon's names hostd itself declares or checks. Printed from
 | `surface-stream-v1` | hostd `version` | (2026-10-22) The host streams the Mac's phone tabs' simulators (`surface`); listed only when the Mac app streams simulators. |
 | `cloud-desktop-v1` | hostd `version` | (2026-11-02) `surface` also streams an owned Cloud machine's desktop, view only, on the key `c~<machine_id>~<team_id>`. |
 | `mac-display-v1` | hostd `version` | (2026-11-23) `surface` also streams this Mac's own display as rd/1 on the link, view only, on the key `d~<display>` (CGDirectDisplayID, 0 the main display); served while Share This Mac is on. |
-| `try-pr-v1` | hostd `version` | (2026-11-23) The host serves `try-pr`: cmux Dev's Try a pull request picker lists the open iPhone PRs and installs one on the phones attached to this Mac (`cmux-next-ios/scripts/try.sh`); listed only when the Mac has that script. |
 | `site-data-handoff-v1` | hostd `version` | (2026-11-24) The host serves `site-data`: after the person's consent on the phone (Open on iPhone, or Allow / Always Allow for that Mac), the tab's cookies and local storage for its own site only (RFD 0089); listed while the Mac's Share Cookies and Site Data on iPhone switch is on (on by default since T45). |
 | `site-data-switch-v1` | hostd `version` | (2026-12-04) The app reported the person's Share Cookies and Site Data on iPhone switch, on or off, and the host takes `site-data`'s `allowed_on_iphone` trigger. Without `site-data-handoff-v1` beside it the switch is off on that Mac: the phone says so once and loads the page signed out; with neither, an older Mac, and the phone says nothing. |
 | `folders-v1` | hostd `version` | (2026-12-04) The host serves `folders`: a paired phone lists the folders the Mac's cmux app can read (SECURITY.md `folders`; before T45 only a phone the person allowed); listed only while the person's Let iPhones Browse Folders is on (the default). |

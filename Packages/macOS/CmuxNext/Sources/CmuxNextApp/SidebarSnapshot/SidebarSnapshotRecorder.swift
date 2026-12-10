@@ -21,7 +21,7 @@ struct SidebarSnapshotRecorder {
         guard !everIncognito, !registry.isLaunching, registry.value.window(window)?.isOpen == true else { return }
         if savedKey == SidebarSnapshot.SaveKey(model) { return }
         savedKey = SidebarSnapshot.SaveKey(model)
-        let snapshot = SidebarSnapshot(model)
+        let snapshot = SidebarSnapshot.Source(model) // converted here, or the list handed over as it is (`defersConversion`)
         recordSequence += 1
         let store = services.sidebarSnapshots, sequence = recordSequence
         Task { await store.record(snapshot, window: window, sequence: sequence) }

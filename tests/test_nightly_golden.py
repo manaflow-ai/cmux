@@ -209,8 +209,18 @@ class MoveGoldenTest(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(self.pushes, [])
 
+    def test_push_ref_fetches_without_a_depth_into_a_full_clone(self):
+        with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "t"}), \
+                mock.patch.object(golden, "_is_shallow", return_value=False), \
+                mock.patch.object(golden.subprocess, "run",
+                                  return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+            self.assertTrue(golden.push_ref("o/r", self.B, self.A))
+        fetch = run.call_args_list[0].args[0]
+        self.assertEqual(fetch, ["git", "fetch", "--no-tags", "https://github.com/o/r.git", self.A])
+
     def test_push_ref_leases_the_ref_and_keeps_the_token_off_the_command_line(self):
         with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "tok-secret"}), \
+                mock.patch.object(golden, "_is_shallow", return_value=True), \
                 mock.patch.object(golden.subprocess, "run",
                                   return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
             self.assertTrue(golden.push_ref("o/r", self.B, self.A))
@@ -419,7 +429,13 @@ class WorkflowWiringTest(unittest.TestCase):
         self.assertNotIn("needs", compile_job)
         self.assertEqual(verdict["runs-on"], "cmux-need-secret-nightly")
         self.assertIs(workflow["concurrency"]["cancel-in-progress"], False)
-        self.assertEqual(compile_job["permissions"], {"contents": "read", "statuses": "write"})
+        # actions: write only for the golden wake: one dispatch of main's nightly-next tick with this commit.
+        self.assertEqual(compile_job["permissions"], {"actions": "write", "contents": "read", "statuses": "write"})
+        actions_uses = [step.get("name") for step in compile_job["steps"] if "gh workflow run" in step.get("run", "")]
+        self.assertEqual(actions_uses, ["Wake main's nightly-next tick for the golden commit"])
+        wake = next(step for step in compile_job["steps"] if step.get("name") == actions_uses[0])
+        self.assertIn("--ref main -f ready_sha=\"$BUILD_SHA\"", wake["run"])
+        self.assertTrue(wake.get("continue-on-error"))
         for step in compile_job["steps"]:
             self.assertNotIn("nightly_golden.py record", step.get("run", ""))
             self.assertNotIn("create-github-app-token", step.get("uses", ""))

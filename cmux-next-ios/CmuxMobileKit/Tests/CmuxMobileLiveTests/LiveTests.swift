@@ -927,7 +927,7 @@ final class Counter: @unchecked Sendable {
         guard case .userMessage(let text, "p", "t", _, _)? = records.map(user).first else { Issue.record("no user message"); return }
         #expect(text == "go")
         let result = json(#"{"seq":9,"dir":"mux","kind":"turn_result","msg":{"status":"failed","turnId":"t","errorText":"boom"}}"#)
-        guard case .turnResult("t", .failed, "boom", _)? = records.map(result).first else { Issue.record("no result"); return }
+        guard case .turnResult("t", .failed, "boom", _, _)? = records.map(result).first else { Issue.record("no result"); return }
         let decision = json(#"{"seq":10,"dir":"mux","kind":"permission_decision","msg":{"permissionId":"perm","outcome":{"outcome":"cancelled"}}}"#)
         #expect(records.map(decision) == [.permissionDecision(permissionId: "perm", optionId: nil)])
     }

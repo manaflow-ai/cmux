@@ -34,7 +34,9 @@ a usage or git error. A plan never runs the change's own code: only these script
 `look` plans, then puts the change into a copy of APP running beside everything else (side-instance.sh NAME,
 default hot-verify, under $CMUX_SIDE_ROOT), and writes into --out:
 
-  before/light.png, before/dark.png   the copy's main window before the change
+  before/light.png, before/dark.png   the copy's main window before the change, on the screen the change shows: with
+                                      no flow and no --state, the `cmux ui goto` route its paths pick (ui_routes.py)
+                                      is opened first (receipt.route; ui_shot_check.py fails a look left on Chief Home)
   after/light.png, after/dark.png     the same window with the change in
   steps/NAME.png                      the click-through after the change: --state (cmuxterm-hq
                                       build-fleet/pr_capture/nightly_steps.py's steps file), else a default
@@ -92,6 +94,7 @@ keeps the code a run swapped in: the branch cmux-try/NAME at the commit it ran a
 """
 from __future__ import annotations
 
+import ast
 import argparse
 import contextlib
 import fcntl
@@ -118,6 +121,7 @@ sys.path.insert(0, str(HERE))
 from state_wait import StateWaitTimeout, wait_stable, wait_until  # noqa: E402
 import look_flow  # noqa: E402
 import look_page_log  # noqa: E402
+import ui_routes  # noqa: E402
 import control_settings  # noqa: E402
 ROOT = HERE.parents[1]
 BASE_BRANCH = "feat-cmux-next"
@@ -248,6 +252,24 @@ def why_failed(output: str, most: int = 300) -> str:
         kept.append(line)
         size += len(line) + 3
     return " | ".join(reversed(kept))[:most] if kept else text[-most:]
+
+
+def hot_apply_why(done: subprocess.CompletedProcess, most: int = 400) -> str:
+    """Why a hot-apply.py run failed: the `error` of the receipt it prints as stdout's last line (with any part
+    its rollback could not put back), else why_failed of its output. hot-apply prints only its phase timings on
+    stderr, so `why_failed(stderr or stdout)` kept just "hot-apply: apply 39.8 s: fetch 32.2, ..." and hid the
+    reason: cmux#77484's two looks (2026-12-09) failed on the rust part with nothing else said."""
+    receipt: dict = {}
+    with contextlib.suppress(ValueError, IndexError):
+        receipt = json.loads((done.stdout or "").strip().splitlines()[-1])
+    said = str(receipt.get("error") or "").strip() if isinstance(receipt, dict) else ""
+    if said:
+        stuck = [part for part, step in (receipt.get("rollback") or {}).items()
+                 if isinstance(step, dict) and not step.get("ok")]
+        if stuck:
+            said += f" (rollback left {', '.join(stuck)} not put back)"
+        return said[:most]
+    return why_failed(done.stderr or done.stdout, most) or f"exited {done.returncode} and printed nothing"
 
 
 def why_exited(done: subprocess.CompletedProcess, most: int = 300) -> str:
@@ -1931,10 +1953,10 @@ def free_port() -> int:
         return probe.getsockname()[1]
 
 
-def fetch_json(url: str) -> dict | None:
+def fetch_json(url: str, timeout: float = 60) -> dict | None:
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "cmux-hot-verify"}),
-                                    timeout=60) as answer:
+                                    timeout=timeout) as answer:
             data = json.loads(answer.read())
     except (urllib.error.URLError, OSError, ValueError):
         return None
@@ -2052,6 +2074,10 @@ def web_checkout(repo: Path, head: str, scratch: Path, pool: Path | None = None,
             shutil.rmtree(tree, ignore_errors=True)
     if not (tree / ".git").exists():
         tree.parent.mkdir(parents=True, exist_ok=True)
+        # A pooled tree whose folder went away (a cache sweep, a killed look) stays registered in REPO, and
+        # `worktree add` then refuses it: "is a missing but already registered worktree" (cmux#75271's look on
+        # a gui-01 Mac mini, 2026-12-08). Prune the stale record first.
+        git(repo, "worktree", "prune", check=False)
         git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(tree), head)
         git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE)
         git(tree, "checkout", "-q", head)
@@ -2176,12 +2202,42 @@ def tree_source_key(tree: Path, script: Path) -> str | None:
     return key
 
 
+# How long the head's published key may take to answer before the tree is hashed instead.
+HEAD_KEY_SECONDS = 3
+
+
+def head_web_key(tree: Path) -> str | None:
+    """The web source key CI published for TREE's HEAD commit (cmux-next-web-bundle-publish.yml writes
+    head/<sha>.json after it publishes a pushed commit's bundles), in one bounded fetch, when TREE is that commit
+    with no edit (clean_tree_identity) and no toolchain override; else None. web-bundle-key.py --source took 6 s
+    and 11 s for two landed feat-cmux-next commits on a Mac (2026-12-07), against the 5 s a dev build has
+    end to end (goal team-dev-build-is-swap)."""
+    if os.environ.get("CMUX_WEB_BUN_VERSION") or os.environ.get("CMUX_WEB_NODE_VERSION"):
+        return None
+    if clean_tree_identity(tree) is None:
+        return None
+    try:
+        head = git(tree, "rev-parse", "--verify", "HEAD^{commit}")
+    except (Usage, LookError, OSError, subprocess.SubprocessError):
+        return None
+    if not SHA.fullmatch(head):
+        return None
+    value = fetch_json(f"{WEB_BASE}/head/{head}.json", timeout=HEAD_KEY_SECONDS)
+    key = str((value or {}).get("key"))
+    return key if (value or {}).get("head") == head and re.fullmatch(r"[0-9a-f]{64}", key) else None
+
+
 def tree_web_key(tree: Path) -> str | None:
     """TREE's web source key as it is on disk, edits and untracked files included (web-bundle-key.py hashes
-    every file git sees under the bundle inputs), when CI published bundles for exactly that key; else None."""
+    every file git sees under the bundle inputs), when CI published bundles for exactly that key; else None.
+    A clean checkout of a commit CI published reads its key from head/<sha>.json instead (head_web_key): that
+    pointer is written only after the bundles are."""
     script = tree / "scripts/cmux-next/web-bundle-key.py"
     if not script.is_file():
         return None
+    published = head_web_key(tree)
+    if published:
+        return published
     key = tree_source_key(tree, script)
     if key is None:
         return None
@@ -2342,8 +2398,7 @@ def apply_ffi_baseline(rules: Path, planned: dict, side: Side) -> dict:
     env = {**os.environ, "CMUX_HOT_APPLY_STATE_DIR": str(side.dir() / "hot-apply")}
     done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
     if done.returncode != 0:
-        raise LookError(f"hot-apply.py apply --parts ffi exited {done.returncode}: "
-                        f"{why_failed(done.stderr or done.stdout, 400)}")
+        raise LookError(f"hot-apply.py apply --parts ffi exited {done.returncode}: {hot_apply_why(done)}")
     receipt = {}
     with contextlib.suppress(ValueError, IndexError):
         receipt = json.loads(done.stdout.strip().splitlines()[-1])
@@ -2489,8 +2544,7 @@ def run_hot_apply_rust(argv: list[str], side: Side, how: str) -> dict:
     env = {**os.environ, "CMUX_HOT_APPLY_STATE_DIR": str(side.dir() / "hot-apply")}
     done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=APPLY_SECONDS)
     if done.returncode != 0:
-        raise LookError(f"hot-apply.py apply --parts rust exited {done.returncode}: "
-                        f"{why_failed(done.stderr or done.stdout, 400)}")
+        raise LookError(f"hot-apply.py apply --parts rust exited {done.returncode}: {hot_apply_why(done)}")
     receipt = {}
     with contextlib.suppress(ValueError, IndexError):
         receipt = json.loads(done.stdout.strip().splitlines()[-1])
@@ -2793,6 +2847,68 @@ def choose_flow(args, planned: dict, kit, scratch: Path):
     return flow, steps, info
 
 
+def route_plan(planned: dict, flow_info: dict) -> tuple[list[dict], dict]:
+    """The steps that put the copy on the screen the change shows (the `cmux ui goto` route its paths pick,
+    scripts/cmux-next/ui_routes.py), run before the before and the after shots, and the receipt's `route` record
+    {id, matched_paths, arrived, note, passes}. A launch opens Chief Home: without this every look of a sidebar or agent
+    chat change shot Chief (Leo, 2026-12-08: "you guys need to be able to directly go form one place to the other").
+    A flow or --state steps file names its own screens and starts from the launch, so it keeps the launch screen."""
+    info = {"id": None, "matched_paths": [], "arrived": False, "note": None, "passes": []}
+    if not str(flow_info.get("steps_source") or "").startswith("generic walk"):
+        info["note"] = f"the steps ({flow_info.get('steps_source')}) name their own screens"
+        return [], info
+    try:
+        table = ui_routes.load()
+        entry, paths = ui_routes.pick(table, list(planned.get("changed") or []))
+        if entry is None:
+            info["note"] = "no ui goto route shows the change's paths"
+            return [], info
+        shown, steps, skipped = ui_routes.expand(table, entry["id"])
+    except ui_routes.RouteError as error:
+        info["note"] = f"ui goto routes: {error}"
+        return [], info
+    info.update(id=shown, matched_paths=paths[:20])
+    if skipped:
+        info["debug_only"] = skipped  # a NIGHTLY copy is a release build: no debug.* fixtures
+    if entry["id"] == ui_routes.CHIEF:
+        info.update(arrived=True, note="Chief Home is the change's screen, and a launch opens it")
+        return [], info
+    return steps, info
+
+
+def arrive(stage: str, steps: list[dict], sock: str, side: "Side", info: dict) -> bool:
+    """STEPS (route_plan's) on the copy before STAGE's shots, recorded in INFO's passes; stops at the first that
+    fails. INFO["arrived"] says every pass got there: a release copy cannot read back its top page (that is
+    debug.update_surfaces), so the steps answering is the evidence, and the shots show the rest."""
+    cli = side.app() / "Contents/Resources/bin/cmux"
+    env = {**os.environ, **side.env()}
+    done = []
+    for step in steps:
+        started = time.monotonic()
+        name = step.get("rpc") or " ".join(step.get("cmux") or [])
+        try:
+            if step.get("rpc"):
+                answer = rpc(sock, step["rpc"], step.get("params") or {})
+                ok, said = "error" not in answer, json.dumps(answer.get("error"), default=str)[:300]
+            else:
+                ran = subprocess.run([str(cli), "--app-socket", sock, *step["cmux"]], capture_output=True, text=True,
+                                     timeout=STEP_SECONDS, env=env)
+                ok, said = ran.returncode == 0, (ran.stderr or ran.stdout)[-300:].strip()
+        except (OSError, ValueError, LookError, subprocess.SubprocessError) as error:
+            ok, said = False, str(error)[:300]
+        done.append({"step": name, "ok": ok, "ms": round((time.monotonic() - started) * 1000),
+                     **({} if ok else {"error": said})})
+        if not ok:
+            break
+        time.sleep(min(float(step.get("wait") or 0), MAX_WAIT))
+    got = bool(done) and all(d["ok"] for d in done)
+    info["passes"].append({"stage": stage, "ok": got, "steps": done})
+    info["arrived"] = all(p["ok"] for p in info["passes"])
+    if not got:
+        info["note"] = f"{stage}: {done[-1]['step']} failed: {done[-1].get('error')}" if done else f"{stage}: no steps"
+    return got
+
+
 def flow_pass(stage: str, flow: dict, steps: list, info: dict, ctx: dict) -> list[dict]:
     """The flow's STEPS once on the copy (STAGE "before" or "after"), recorded as out/flow/STAGE.mp4 (the copy's window)
     and STAGE.gif, its shots as out/flow/STAGE-NAME.png, then the flow's cleanup steps (the copy as the next pass
@@ -2866,6 +2982,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
     scratch = Path(tempfile.mkdtemp(prefix="hot-verify-look-"))
     flow, steps, flow_info = choose_flow(args, planned, kit, scratch)
     receipt["flow"] = flow_info
+    route_steps, receipt["route"] = route_plan(planned, flow_info)
     engine = steps_engine(args.state)
     receipt["app"]["engine"] = engine
     shoot = Shooter(kit)
@@ -2932,6 +3049,8 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         with phases("side"):
             pid, sock, repaint = copy_of(the_app)
         with phases("before"):
+            if route_steps:
+                arrive("before", route_steps, sock, side, receipt["route"])
             for index, mode in enumerate(("light", "dark")):
                 set_theme(sock, mode, side, pid)
                 # The first theme may be the one the copy has: only a later switch must show a change.
@@ -2964,6 +3083,9 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         with phases("apply"):
             if built_app is not None:
                 pid, sock, repaint = copy_of(built_app)
+                if route_steps:
+                    # A new copy launched on Chief Home again.
+                    arrive("after", route_steps, sock, side, receipt["route"])
                 applied["app"] = ({"how": "the head's Swift swapped into a copy of NIGHTLY (swap-binary.sh)",
                                    "commit": planned.get("daemon_from") or planned["head"]} if swapped else
                                   {"how": "fleet app build of the head (a fresh side copy)", "commit": planned["head"]})
@@ -3364,6 +3486,32 @@ def emit(result: dict, phases, began: float, code: int) -> int:
 RESOURCE_NOT_DATA = (".plist", ".entitlements", ".sh", ".py", ".dylib", ".so", ".a")
 
 
+def web_bundle_outputs() -> tuple:
+    """The web bundles every app build makes from the head's own sources (web-bundle-key.py OUTPUTS, read here so
+    the list stays one: build-web-bundles.sh, WebUpdateTree.swift and this engine). A committed copy of one is
+    rebuilt by the fleet's complete app build (cmux-build.sh runs build-web-bundles.sh --force), so it rides in
+    that app like the head's Swift. cmux#78596 regenerated only Native/OptChat/optchat-chief/inspector/index.html
+    (RFD 0048: a generated file), planned `Swift, resources or manifests` with no .swift path, and was refused a
+    look, so cmux/ui-proof held it pending while the NEXT nightly failed on the stale page."""
+    key = HERE / "web-bundle-key.py"
+    try:
+        tree = ast.parse(key.read_text())
+    except (OSError, SyntaxError):
+        return ()
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "OUTPUTS" for t in node.targets):
+            try:
+                return tuple(str(item) for item in ast.literal_eval(node.value))
+            except ValueError:
+                return ()
+    return ()
+
+
+def web_bundle_output(path: str) -> bool:
+    """Whether PATH is a web bundle output (web_bundle_outputs) or a file inside one."""
+    return any(path == out or path.startswith(out.rstrip("/") + "/") for out in web_bundle_outputs())
+
+
 def bundled_resource(path: str) -> bool:
     """Whether PATH is a data file the complete app bundles from a Resources/ folder (a theme file, an image, a
     JSON table). cmux#47278 changed only Resources/theme-files/*.json (Rust and web beside it): its plan named
@@ -3371,6 +3519,23 @@ def bundled_resource(path: str) -> bool:
     parts = path.split("/")
     return ("Resources" in parts[:-1] and "bin" not in parts[:-1] and not parts[-1].startswith(".")
             and not parts[-1].endswith(RESOURCE_NOT_DATA))
+
+
+# The source trees of the helpers the app's Xcode project builds from source and bundles (Native/DiffSidecar,
+# Native/OptChat: $(SRCROOT) inputs, hot-apply.py bundled_inputs, so the plan names them under `Swift, resources or
+# manifests`).
+HELPER_SOURCE_ROOTS = ("Native/",)
+
+
+def helper_source(path: str) -> bool:
+    """Whether PATH is source a bundled helper is built from (Native/...), which the head's complete fleet app builds
+    and bundles. cmux#78616 changed only Native/OptChat/optchat-chief/inspector/index.html (the page optchat-chief
+    serves): its plan named `Swift, resources or manifests` with no .swift path, so no look was built, `--record`
+    exited 3, and cmux/ui-proof held a base-red fix pending with no way to pass. Configuration and scripts
+    (RESOURCE_NOT_DATA) stay a build, as under Resources/."""
+    name = path.rsplit("/", 1)[-1]
+    return (path.startswith(HELPER_SOURCE_ROOTS) and not name.startswith(".")
+            and not name.endswith(RESOURCE_NOT_DATA))
 
 
 # Build reasons the head's complete fleet app answers whatever their paths: the fleet's cmux build
@@ -3392,7 +3557,7 @@ def can_build_swift_app(planned: dict) -> bool:
     (build_swift_app), not layers swapped into NIGHTLY's copy.
 
     It carries the head's Swift, package manifests, strings, the data files it bundles from Resources/
-    (bundled_resource), its bundled helpers and daemon from the head's cmux-tui, its web and its own app FFI
+    (bundled_resource), the helpers it builds from Native/ (helper_source), its bundled helpers and daemon from the head's cmux-tui, its web and its own app FFI
     (FLEET_APP_REASONS). Info.plist, entitlements and scripts under Resources/ change what the app is (cmux#63968) and
     unrelated history has no NIGHTLY before: those remain an explicit build-required result.
     """
@@ -3408,7 +3573,8 @@ def can_build_swift_app(planned: dict) -> bool:
     # A Swift change that also adds or edits a crate a bundled helper uses (cmux#38466: a new cmux-conductor-import
     # crate, so Cargo.lock) planned that reason beside Swift and was refused a build, so it could get no look.
     return all(paths and all(True if reason in FLEET_APP_REASONS else copy(path) if reason == "strings"
-                             else (swift(path) or bundled_resource(path) or manifest(path))
+                             else (swift(path) or bundled_resource(path) or helper_source(path) or manifest(path)
+                                   or web_bundle_output(path))
                              for path in paths)
                for reason, paths in build.items())
 
