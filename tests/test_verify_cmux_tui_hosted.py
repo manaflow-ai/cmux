@@ -30,6 +30,7 @@ and git ls-remote (no network) and checks what it does to the run:
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -85,8 +86,11 @@ case "$*" in
     fi
     printf '%s\t%s\tworkflow_dispatch\n' "${FAKE_IDENTITY_SHA:-$(cat "$STUB_DIR/head")}" "$(cat "$STUB_DIR/branch")" ;;
   *"--json jobs"*)
-    # The fail-fast read: how many failed jobs ran "Fail fast (cancel the run)".
-    echo "${FAKE_FAIL_FAST:-0}" ;;
+    # The fail-fast read: one "name<TAB>url" line per job whose "Fail fast (cancel the run)"
+    # step cancelled the run (fail_fast_filter_names_the_job runs the real filter).
+    if [[ "${FAKE_FAIL_FAST:-0}" == 1 ]]; then
+      printf 'Rust MSRV (1.91)\thttps://github.com/manaflow-ai/cmux/actions/runs/__RUN_ID__/job/7\n'
+    fi ;;
   *status,conclusion*)
     # Like the installed gh: a --json field it does not have is refused, and the read fails.
     if [[ "${FAKE_GH_FIELDS:-}" == old && "$*" == *attempt* ]]; then
@@ -333,6 +337,7 @@ def run_that_failed_fast_fails_at_once(failures: list[str], name: str, box: Sand
     code, out = box.run(["--full"], FAKE_STATES="completed|cancelled|1", FAKE_FAIL_FAST="1",
                         CMUX_TUI_HOSTED_TIMEOUT_SECONDS="60", CMUX_TUI_HOSTED_RESCUE_WINDOW_SECONDS="600")
     check(failures, name, code == 1 and "fail fast" in out and "waiting up to" not in out
+          and "Failed job: Rust MSRV (1.91) https://" in out
           and box.count("gh run cancel") == 0 and box.count("gh run download") == 0
           and box.count(f"gh run view --repo manaflow-ai/cmux {RUN_ID} --json jobs") == 1, box, out)
 
@@ -379,6 +384,30 @@ def workflow_jobs_fail_fast(failures: list[str]) -> None:
             bad.append(job_name)
     if bad or "fail_fast" not in doc[True]["workflow_dispatch"]["inputs"]:
         failures.append(f"cmux-tui.yml fail fast: jobs without the last step or a job-level actions: write: {bad}")
+
+
+def fail_fast_filter_names_the_job(failures: list[str]) -> None:
+    """The script's jq filter, run on the jobs of fail-fast run 46534332673 (2026-11-30).
+
+    The job whose fail-fast step cancels the run ends "cancelled" itself, so a filter on
+    conclusion "failure" matched nothing and the run waited out the rescue window as
+    "cancelled outside this script". The filter picks the job by its step instead.
+    """
+    import json
+    import subprocess
+    script = (ROOT / "scripts" / "verify-cmux-tui-hosted.sh").read_text()
+    match = re.search(r"^fail_fast_jobs_jq='(.*)'$", script, re.M)
+    if not match:
+        failures.append("fail fast filter: no fail_fast_jobs_jq='...' line in verify-cmux-tui-hosted.sh")
+        return
+    fixture = ROOT / "tests" / "fixtures" / "cmux_tui_fail_fast_run_46534332673_jobs.json"
+    out = subprocess.run(["jq", "-r", match.group(1)], input=fixture.read_text(),
+                         capture_output=True, text=True, check=False)
+    want = "Rust MSRV (1.91)\thttps://github.com/manaflow-ai/cmux/actions/runs/46534332673/job/142256298882\n"
+    if out.returncode != 0 or out.stdout != want:
+        failures.append(f"fail fast filter on run 46534332673: got {out.stdout!r} {out.stderr!r}, want {want!r}")
+    if '"conclusion": "cancelled"' not in json.dumps(json.loads(fixture.read_text())["jobs"][0]):
+        failures.append("fail fast fixture: the failing job must keep its real conclusion, cancelled")
 
 
 def cancel_on_timeout_flag_cancels(failures: list[str], name: str, box: Sandbox) -> None:
@@ -581,6 +610,7 @@ def main() -> int:
     ]:
         scenario(failures, name, test)
     workflow_jobs_fail_fast(failures)
+    fail_fast_filter_names_the_job(failures)
     if failures:
         print("\n\n".join(f"FAIL: {f}" for f in failures), file=sys.stderr)
         return 1
