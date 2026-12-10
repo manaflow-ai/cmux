@@ -54,7 +54,15 @@ OVERFLOW_SWITCH = re.compile(
     r"vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'(?:cmux-linux|cmux-has-docker|cmux-need-gate(?:-control)?)'|"
     r"github\.run_attempt\s*==\s*1\s*&&\s*'cmux-need-gate'\s*\|\|\s*'nscloud-ubuntu-[\w.-]+'|"
     r"fromJSON\('\[(?:\"cmux-(?:linux|fleet-linux-x64)\",\"cmux-has-(?:netem|docker)\"|\"cmux-has-(?:netem|docker)\",\"cmux-(?:linux|fleet-linux-x64)\")\]'\))"
-    r")\s*}}\s*(?:\s#.*)?$")
+    r")\s*}}\s*(?:\s#.*)?$"
+    # A job asking a size-word set (RFD 0185 5.12: [cmux-linux, cmux-<size>]) reads its class pool while the switch is
+    # on (RUNNER_POOLS.overflow_linux_<size>, the same size), else keeps the owned set: cmux-tui-spec.yml acpmux-sim.
+    r"|(?:\|\||\${{)\s*vars\.CI_OVERFLOW_LINUX\s*&&\s*fromJSON\(vars\.RUNNER_POOLS\s*\|\|\s*'\{\}'\)\.overflow_linux_(s|m|l|xl|2xl)"
+    r"\s*\|\|\s*fromJSON\('\[\"cmux-linux\",\"cmux-\1\"\]'\)\s*}}\s*(?:\s#.*)?$"
+    # A credential-free lane-host job re-runs on the vendor gate (#78052): attempt 1 asks the owned lane hosts, a later
+    # attempt the gate switch, else the 4-core overflow pool. The same kind of switch: unset, it runs where it did.
+    r"|\|\|\s*github\.run_attempt\s*>\s*1\s*&&\s*\(vars\.CI_GATE_LINUX\s*\|\|\s*fromJSON\(vars\.RUNNER_POOLS\)\.linux_4\)"
+    r"\s*\|\|\s*'cmux-lane-host-linux'\s*}}\s*(?:\s#.*)?$")
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
 RUNS_ON = re.compile(r"^(\s*)runs-on:\s*(.*)$")
 MATRIX_REF = re.compile(r"\bmatrix\.([A-Za-z_][\w-]*)")
@@ -216,6 +224,12 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
     def test_the_rules_see_what_they_claim(self) -> None:
         fork = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
         self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.LINUX_RUNNER || 'cmux-linux' }}")))
+        size_set = "vars.CI_OVERFLOW_LINUX && fromJSON(vars.RUNNER_POOLS || '{}').overflow_linux_l || "
+        self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + size_set + "fromJSON('[\"cmux-linux\",\"cmux-l\"]') }}")))
+        self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + size_set + "fromJSON('[\"cmux-linux\",\"cmux-xl\"]') }}")))
+        rerun = "github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || "
+        self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + rerun + "'cmux-lane-host-linux' }}")))
+        self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + rerun + "'cmux-linux' }}")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || 'cmux-has-docker' }}")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux' }}")))
