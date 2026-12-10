@@ -237,6 +237,19 @@ public final class LiveCoordinator {
     @ObservationIgnored var linkStatusTask: Task<Void, Never>?
     /// Per Mac: a dropped list waiting out the shared quiet bound before it says "Offline" (`holdOffline`).
     @ObservationIgnored var offlineHolds: [String: Task<Void, Never>] = [:]
+    /// Per Mac: last-known rows drawn as live while their list binds again (`holdRows`), and the Macs
+    /// whose hold ran out: no new hold until their list is live again.
+    @ObservationIgnored var rowsHolds: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored var rowsHoldSpent: Set<String> = []
+    /// How long a list that lost its channel on a link that is up keeps its rows undimmed.
+    static let rowsHoldGrace: Duration = .seconds(15)
+    /// Per Mac: an "offline" from presence waiting out `presenceGrace` while this phone's link to the
+    /// Mac is up (`holdsPresence`).
+    @ObservationIgnored var presenceHolds: [String: Task<Void, Never>] = [:]
+    /// How long presence may call a Mac this phone is linked to offline before the phone says so. The
+    /// Mac's signaling socket reconnects in a second or two (a network change on the Mac, the service
+    /// restarting its hub), and so does the phone's own presence socket on cellular.
+    static let presenceGrace: Duration = .seconds(10)
     @ObservationIgnored var everConnected = false
     /// Macs a link was connected to: a failed redial to one says
     /// "Reconnecting", not "Can't reach" (the link keeps retrying).
@@ -923,7 +936,31 @@ public final class LiveCoordinator {
         activeTeamChanged()
     }
 
-    private func presenceUpdate(_ update: PresenceListener.Update, teamID: String) {
+    /// Whether `mac`'s presence frame is held back: it says offline (not asleep: a sleeping Mac's
+    /// link is not one to trust), this phone's link to the Mac is connected, and the frame is not the
+    /// one a hold kept (`afterHold`). Any frame for the Mac ends a hold under way.
+    private func holdsPresence(_ mac: LiveAPI.Mac, teamID: String, afterHold: Bool) -> Bool {
+        let id = mac.deviceId
+        presenceHolds.removeValue(forKey: id)?.cancel()
+        let reading = mac.reading
+        guard !afterHold, !reading.isOnline, reading.offlineReason == nil,
+              sessions[id]?.link.phase.isConnected == true else { return false }
+        log.notice("presence: \(id.prefix(8), privacy: .public) offline while its link is up: waiting before saying so")
+        presenceHolds[id] = Task { [weak self, clock] in
+            do { try await clock.sleep(for: Self.presenceGrace) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.presenceHolds[id] = nil
+            self.presenceUpdate(.mac(mac), teamID: teamID, afterHold: true)
+        }
+        return true
+    }
+
+    /// A presence frame as the listener would hand it (tests).
+    func presenceForTests(_ mac: LiveAPI.Mac, teamID: String) {
+        presenceUpdate(.mac(mac), teamID: teamID)
+    }
+
+    private func presenceUpdate(_ update: PresenceListener.Update, teamID: String, afterHold: Bool = false) {
         guard store.activeTeamID == teamID else { return }
         switch update {
         case .connected(let connected):
@@ -933,6 +970,10 @@ public final class LiveCoordinator {
         case .mac(let mac) where mac.removed == true:
             forgetMac(mac.deviceId)
         case .mac(let mac):
+            // Offline, says presence, of a Mac this phone holds a link to: the link is the better
+            // witness for a moment (`presenceGrace`). The header and the rows stay as they are, and
+            // the word is taken up again when the grace ends unless the Mac came back.
+            if holdsPresence(mac, teamID: teamID, afterHold: afterHold) { return }
             // A Mac came or went: discovery looks now (another team's Mac to follow, or the
             // fast wait again) instead of at its backed-off cadence.
             discovery.wake()
