@@ -163,6 +163,7 @@ struct ShellView: View {
             shell.toast = CmuxMobileToast(symbol: "desktopcomputer", text: "\(followed.macName) is in \(followed.teamName). Switched to it.")
         }
         .modifier(LinkSettingsObserver(shell: shell))
+        .modifier(FolderTrustAlert(shell: shell))
         // A chat pushed outside Workspaces (Home, Feed) whose tab closed went back: its screen
         // says what closed in the app's top toast, once (Workspaces shows it in its own slot).
         .onChange(of: shell.store.closeNotice?.id) { _, _ in

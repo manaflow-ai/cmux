@@ -725,7 +725,8 @@
         "scripts/ci/cmux-next-daemon-tests.sh",
         "schemas/window-registry-store/vectors.json",
         ".github/actions/cargo-build-r2/**", "scripts/ci/cargo_target_strip.py", "scripts/ci/toolchain-r2.sh", "scripts/ci/warnings_policy.py",
-        "schemas/settings/source/agent-pane-display.json"
+        "schemas/settings/source/agent-pane-display.json",
+        "scripts/ci/**"
       ],
       "jobs": {"conformance": "seven-language live conformance", "packages": "${{ matrix.language }} package", "consumers": "${{ matrix.language }} consumer", "rust-msrv": "Rust SDK MSRV (1.88)", "code-mode": "code-mode MCP cancellation"}
     },

@@ -1,3 +1,4 @@
+import { agentKey } from "../shared/agentKey";
 import { afterNextPaint } from "./afterNextPaint";
 import { composerHealthHarness } from "./composerPickerEntries";
 import { cloudStartGoes } from "./cloudStartJustGo.experiment";
@@ -72,7 +73,7 @@ import { OpenAppCard } from "./OpenAppCard";
 import { afterLatestFooter } from "./afterLatestFooter";
 import { setCloudPreviewContext, useCloudPreviewPorts } from "./cloudPreviewPorts";
 import { useChatCloudEnvironment } from "./chatCloudEnvironment";
-import { useChatCloudOptions } from "./cloudOptions/chatCloudOptions";
+import { projectForCloudOptions, useChatCloudOptions } from "./cloudOptions/chatCloudOptions";
 import { useDefaultCloudSize } from "./cloudOptions/defaultSize";
 import { cachedCloudEnvironmentForStart, refreshCloudEnvironments } from "./cloudOptions/envQuick";
 import { NativeError } from "./nativeError";
@@ -311,7 +312,7 @@ import {
   type AutoLanding,
 } from "./autoWhereModel";
 import { usePeerCloudMachine } from "./peerCloudMachine";
-import { inThisVisit, useFolderTrustAsk, visitOf } from "./useFolderTrustAsk";
+import { inThisVisit, trustQuestionDrawn, useFolderTrustAsk, visitOf } from "./useFolderTrustAsk";
 import {
   movedOn,
   sentIn as sentInHeld,
@@ -499,7 +500,7 @@ import {
 } from "./conversation/waitingAskStore";
 import { turnPreviewUrl, turnServedUrl } from "./conversation/previewUrl";
 import { canFork, forksAnyTurn, forkRefusal, latestForkSeq, canForkTurn } from "./conversation/messageMenu";
-import { callChipHost } from "./chips/host";
+import { callChipHost, tryChipHost } from "./chips/host";
 import { type SaveDocument } from "./conversation/ArtifactPanel";
 import { useArtifactCoversPane } from "./conversation/artifactPanelModel";
 import { pullRequestRef } from "./chips/pullRequestCardModel";
@@ -717,7 +718,15 @@ import { Notice, NoticeSlot } from "./NoticeSlot";
 import { createPaneToasts, paneNotices, postNativePaneToast } from "./paneToasts";
 import { turnPhase } from "./turnPhase";
 import { type ForumRule, forumRules } from "./rulesNoticeModel";
-import { type SignIn, SignInContext, signedOutHarnesses } from "./signIn";
+import {
+  type SignIn,
+  SignInContext,
+  boundFamilyRoutes,
+  harnessAuthStates,
+  isHarnessUnsigned,
+  shortUnsignedBrand,
+  signedOutHarnesses,
+} from "./signIn";
 import { ACCESS_ACTIONS, type AccessOffer } from "./accessOffer";
 import { type ChatAccounts, ChatAccountsContext, readChatAccounts } from "./chatAccounts";
 import { ModelSwitchCatalog } from "./modelSwitch";
@@ -2110,17 +2119,33 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       method === "harness.health" ? readHarnessHealth(params) : callNative(method, params),
     [readHarnessHealth],
   );
-  // After a Log In in a terminal tab, returning to the chat rechecks; so does a host-run
-  // `harness.update` once the chat restarts on it.
+  // After a Log In in a terminal tab, or after signing in via Settings > Models while blocked,
+  // returning to the chat rechecks health and session auth; so does a host-run `harness.update`.
   const healthStale = useRef(false);
+  const authBlockedRef = useRef(false);
+  const lastAuthFocusRecheck = useRef(0);
   const [healthRecheck, setHealthRecheck] = useState(0);
+  const [authRouteVersion, setAuthRouteVersion] = useState(0);
   const recheckHealth = useCallback(() => setHealthRecheck((count) => count + 1), []);
+  const recheckAuth = useCallback(() => {
+    setAuthRouteVersion((version) => version + 1);
+    setHealthRecheck((count) => count + 1);
+  }, []);
   const healthRechecked = useRef(0);
   useEffect(() => {
     const recheck = () => {
-      if (!healthStale.current || document.visibilityState === "hidden") return;
-      healthStale.current = false;
-      setHealthRecheck((count) => count + 1);
+      if (document.visibilityState === "hidden") return;
+      if (healthStale.current) {
+        healthStale.current = false;
+        lastAuthFocusRecheck.current = Date.now();
+        recheckAuth();
+        return;
+      }
+      if (!authBlockedRef.current) return;
+      const now = Date.now();
+      if (now - lastAuthFocusRecheck.current < 1000) return;
+      lastAuthFocusRecheck.current = now;
+      recheckAuth();
     };
     window.addEventListener("focus", recheck);
     document.addEventListener("visibilitychange", recheck);
@@ -2128,7 +2153,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       window.removeEventListener("focus", recheck);
       document.removeEventListener("visibilitychange", recheck);
     };
-  }, []);
+  }, [recheckAuth]);
   useEffect(() => {
     if (!healthHarness || !agentLocal) {
       setHarnessHealth(undefined);
@@ -2270,8 +2295,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [notices],
   );
   // A page without a session checks its own selected target (NewTabScreen), never a guessed one.
-  const [authRouteVersion, setAuthRouteVersion] = useState(0);
-  const setChatRoute = useCallback(async (sessionId: string, routeId: string) => {
+  const setChatRoute = useCallback(async (sessionId: string, routeId: string | null) => {
     const client = directClient.current;
     if (!client) throw new Error("acpmux.notConnected");
     await client.setChatRoute(sessionId, routeId);
@@ -2313,35 +2337,76 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const {
     auth: sessionAuth,
     pending: authPending,
+    revalidating: authRevalidating,
     recheck: recheckSession,
   } = useSessionAuth(authQuery, readAuth, authEpoch, healthRecheck, authObservation);
-  const targetSignInHealth: HarnessHealth | undefined =
-    !snapshot.sessionId &&
-    !!healthHarness &&
-    sessionAuth.state === "signedOut" &&
-    sessionAuth.harness === healthHarness &&
-    sessionAuth.login?.kind === "terminal" &&
-    !!sessionAuth.login.command
-      ? {
-          id: healthHarness,
-          auth: "signedOut",
-          login: sessionAuth.login.command,
-        }
-      : undefined;
+  // Unsigned local accounts now render in the fused composer top strip rather than a floating notice card.
+  const targetSignInHealth: HarnessHealth | undefined = undefined;
   useEffect(() => {
-    settleRoute(snapshot.sessionId, authPending);
-  }, [authPending, settleRoute, snapshot.sessionId]);
+    settleRoute(snapshot.sessionId, authRevalidating);
+  }, [authRevalidating, settleRoute, snapshot.sessionId]);
+  const harnessAuth = useMemo(() => harnessAuthStates(healthRows), [healthRows]);
+  const [activeFamilyRoutes, setActiveFamilyRoutes] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    const client = directClient.current;
+    if (!connected || !client || !healthLocal) {
+      setActiveFamilyRoutes((held) => (held.size ? new Set() : held));
+      return;
+    }
+    let live = true;
+    void Promise.resolve()
+      .then(() => client.routes())
+      .then((reply) => {
+        if (!live) return;
+        const next = boundFamilyRoutes(reply);
+        setActiveFamilyRoutes((held) =>
+          held.size === next.size && [...next].every((id) => held.has(id)) ? held : next,
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [connected, healthLocal, healthRecheck, authRouteVersion]);
   const authPreflightPending = isAuthPreflightPending(routeChanging, routeAuthPending, snapshot.sessionId, authPending);
+  const healthFamily =
+    snapshot.summary?.family ??
+    catalog.find((entry) => entry.id === healthHarness)?.family ??
+    (healthHarness ? agentKey(healthHarness) : undefined);
+  const healthHasActiveRoute = Boolean(
+    (healthFamily && activeFamilyRoutes.has(healthFamily)) || (healthHarness && activeFamilyRoutes.has(healthHarness)),
+  );
+  const healthUnsigned = isHarnessUnsigned(healthHarness, sessionAuth, harnessAuth, {
+    ...(healthFamily ? { accountFamily: healthFamily } : {}),
+    pending: authPreflightPending,
+    local: agentLocal,
+    hasSignIn: Boolean(snapshot.summary?.authSource),
+    hasActiveRoute: healthHasActiveRoute,
+  });
+  useEffect(() => {
+    authBlockedRef.current = authBlocksSend(sessionAuth) || healthUnsigned;
+  }, [sessionAuth, healthUnsigned]);
+  const healthUnsignedBlock = healthUnsigned
+    ? (() => {
+        const brand = shortUnsignedBrand(healthHarness, healthHarness ? harnessName(healthHarness) : undefined);
+        return brand ? `No ${brand} account connected. Add an account to send messages.` : t("harnesses.signIn");
+      })()
+    : undefined;
   const authBlock = authPreflightPending
     ? t("harnesses.checking")
     : authBlocksSend(sessionAuth)
       ? authText(sessionAuth, t)
-      : undefined;
+      : healthUnsignedBlock;
   const signIn = useMemo<SignIn>(
     () => ({
       signedOut,
+      harnessAuth,
+      activeFamilyRoutes,
       sessionAuth,
+      authPending: authPreflightPending,
       recheckSession,
+      recheckHealth,
+      recheckAuth,
       readSessionAuth: readAuth,
       authEpoch,
       authRefresh: healthRecheck,
@@ -2379,8 +2444,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     }),
     [
       signedOut,
+      harnessAuth,
+      activeFamilyRoutes,
       sessionAuth,
+      authPreflightPending,
       recheckSession,
+      recheckHealth,
+      recheckAuth,
       readAuth,
       authEpoch,
       healthRecheck,
@@ -2399,23 +2469,33 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
               if (!client) throw new Error("acpmux.notConnected");
               return readChatAccounts(await client.routes(sessionId));
             },
+            listFamily: async (family) => {
+              const client = directClient.current;
+              if (!client) throw new Error("acpmux.notConnected");
+              return readChatAccounts(await client.routes(), family);
+            },
             set: switchRoute,
             setDefault: async (family, routeId) => {
               const client = directClient.current;
               if (!client) throw new Error("acpmux.notConnected");
               await client.setFamilyRoute(family, routeId);
+              recheckAuth();
             },
             add: async (account) => {
               await postNative("account.add", account);
               // A new route can serve other models: acpmux reads the harnesses again (cmux#68911).
-              recheckHealth();
+              recheckAuth();
             },
             // A new Claude or ChatGPT login signs in in place; once it did, acpmux checks the
             // harnesses again and the picker's models follow (cmux#68911).
             signIn: localAccountSignIn({
               client: () => directClient.current ?? undefined,
-              openURL: (url) => void callChipHost("browser.openIn", { url, browserId: "cmux" }),
-              onSignedIn: recheckHealth,
+              openURL: (url) => {
+                void tryChipHost("browser.openIn", { url, browserId: "default" }).then((ok) => {
+                  if (!ok) void callChipHost("browser.openIn", { url, browserId: "cmux" }).catch(() => undefined);
+                });
+              },
+              onSignedIn: recheckAuth,
             }),
             // A CLI with one login of its own signs in with the command acpmux names for it, in a
             // terminal tab on this click; coming back to the chat checks the harnesses again.
@@ -2435,7 +2515,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
             },
           }
         : undefined,
-    [connected, healthLocal, switchRoute, recheckHealth],
+    [connected, healthLocal, switchRoute, recheckAuth],
   );
   const loginCommand = chatLoginCommand(catalog, snapshot.summary?.harness, harnessHealth);
   // A new chat centers its composer under the hero.
@@ -4216,7 +4296,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       supported: loginSupported,
       gesture: (intent) =>
         postNative<{ ticket?: string }>("transport.gesture", { intent }).then((reply) => reply?.ticket),
-      openURL: (url) => void callChipHost("browser.openIn", { url, browserId: "cmux" }),
+      openURL: (url) => {
+        void tryChipHost("browser.openIn", { url, browserId: "default" }).then((ok) => {
+          if (!ok) void callChipHost("browser.openIn", { url, browserId: "cmux" }).catch(() => undefined);
+        });
+      },
       // Claude's automatic page opens in a Chromium tab whose localhost is the chat's machine
       // (AgentPaneSignInPage.swift); where the host refuses, the card pastes instead.
       openOnMachine: (url) =>
@@ -5037,7 +5121,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Tab page's project while it shows, else the composer's).
   const cloudOptions = useChatCloudOptions(
     `${snapshot.sessionId ?? ""}:${newTabGeneration}`,
-    snapshot.sessionId ? undefined : newTabProject?.page === newTabGeneration ? newTabProject.project : projectDraft,
+    snapshot.sessionId ? undefined : projectForCloudOptions(projectDraft, newTabProject, newTabGeneration),
   );
   const hostDefaultCloudSize = useDefaultCloudSize();
   /// Run mode set for this new chat by the person (`sandboxModeRows.onMode`) or an automation.
@@ -11753,7 +11837,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   };
   const permissionStill = usePermissionUpkeep(snapshot.permissionGroups, permissionActions);
   const hasPermissionGroups = groupsHoldStack(snapshot.permissionGroups, permissionStill);
-  const trustOpen = Boolean(trustAsk.ask && (trustAsk.ask.state !== "decided" || trustAsk.ask.level === "untrusted"));
+  // The open question waits for a prompt sent under it (trustQuestionDrawn): a new or idle chat shows none.
+  const trustOpen = trustQuestionDrawn(trustAsk.ask, {
+    held: trustHeld.rows.some((row) => !row.waking),
+    refused: trustAsk.askedOnSend,
+    sendOff: trustSendOff,
+  });
   // An answered trust question folds out on the fold's clock (conversation/fold.ts), so the stack's
   // top and the rows over it move together instead of dropping in one frame (gallery
   // `agent-pane.bottom-stack` trust-fold-*). While folding it draws the last question, inert, no keys.
@@ -11847,7 +11936,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     />
   ) : null;
   const trustQuestion =
-    trustAsk.ask && (trustAsk.ask.state !== "decided" || trustAsk.ask.level === "untrusted") ? (
+    trustAsk.ask && trustOpen ? (
       <TrustAsk
         ask={trustAsk.ask}
         agent={
@@ -12899,8 +12988,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     newTabGeneration,
     setNewTabAppGone,
     newTabAdoptions,
-    setupContinuation,
-    setHarnessesOpen,
     handleCmuxCommand,
     importFile,
     importError,
