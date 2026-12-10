@@ -32,6 +32,7 @@ extension SidebarListViewComponents {
         view.closingEnd = nil
         fadingRows[ObjectIdentifier(view)] = nil
         view.clearFoldClip()
+        view.clearPassClip()
         view.layer?.zPosition = 0 // a stuck header's raise belongs to the header it stood for
         view.isVeiled = false // as does the cover over a row under it
         // A parked view must not retain a render-server move from the list it just left. In

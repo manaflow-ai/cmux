@@ -259,6 +259,9 @@ class SidebarRowView: NSView {
 
     /// The opaque ground a move gave the row to pass over other rows on, while its cover runs (`RowMotion.passOver`).
     var passOverGround: ThemeRGB?
+    /// Until when (media time) the row passes over other rows in a see-through window, which clips each row under it
+    /// to the part it is not over (`SidebarRowPassClip`).
+    var passesOverUntil: CFTimeInterval?
 
     /// The row paints a fill now (`paintFill`); debug.sidebar_rows `fill`.
     private(set) var paintsFill = false
