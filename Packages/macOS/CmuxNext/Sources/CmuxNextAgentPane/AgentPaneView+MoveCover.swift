@@ -57,6 +57,9 @@ extension AgentPaneView {
         /// The page's size where it waited.
         let parkedSize: CGSize
         let requiresFrame: Bool
+        /// A page that drew out of sight under a paint hold and keeps that frame (a stand-in's page the daemon's pane
+        /// took over): it shows with it when the hold ends before its own frame, not the pane's bare ground.
+        let keepsDrawnFrame: Bool
         /// Tells the page's window to follow its view.
         let moved: @MainActor () -> Void
     }
@@ -83,10 +86,10 @@ extension AgentPaneView {
     /// the window, at the size its pane rests at, until it drew a frame there and the pane is at that size, so no
     /// frame at the old size or at a size of the pane's spring shows. `moved` runs
     /// each time the page changes place (by default: its window follows, ``PageWebView/chromiumWindowMoved()``).
-    public func placeMovedChromiumPage(requiringFrame: Bool = false, moved: (@MainActor () -> Void)? = nil) {
+    public func placeMovedChromiumPage(requiringFrame: Bool = false, keepsDrawnFrame: Bool = false, moved: (@MainActor () -> Void)? = nil) {
         if requiringFrame, chromiumMoveWait != nil { return }
         let follow = moved ?? { [weak self] in self?.page?.chromiumWindowMoved() }
-        chromiumMove = ChromiumMove(parkedSize: pageContent.frame.size, requiresFrame: requiringFrame, moved: follow)
+        chromiumMove = ChromiumMove(parkedSize: pageContent.frame.size, requiresFrame: requiringFrame, keepsDrawnFrame: keepsDrawnFrame, moved: follow)
         needsLayout = true
     }
 
@@ -285,7 +288,10 @@ extension AgentPaneView: PanePaintHoldUnseen {
     public func endDrawingUnseen() {
         guard drawsUnseenForHold else { return }
         drawsUnseenForHold = false
-        // A move's wait that is not over (the hold's limit passed): the page shows when it drew, as without a hold.
+        // A move's wait that is not over (the hold's limit passed): the page shows when it drew, as without a hold. One
+        // that kept what it drew for the hold (a stand-in's page taken over) shows with it now: the hold showed the
+        // screen before until here, and the pane's bare ground until the page's frame is what the hold was for.
+        if holdsPageAway, let wait = chromiumMoveWait, wait.move.keepsDrawnFrame { return showMovedChromiumPage(wait) }
         guard holdsPageAway, chromiumMoveWait == nil else { return }
         pageContent.frame = topBar.pageFrame(in: bounds)
         holdsPageAway = false

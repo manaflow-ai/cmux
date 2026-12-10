@@ -22,7 +22,7 @@ extension AgentPaneView {
     /// `keepsDrawnFrame`: the page moves between two panes that show the same tab, the stand-in's and the one that took
     /// it over (a create the daemon answered); a Chromium page that owes the frame of its new screen then shows what it
     /// drew until it draws that, rather than leave the new pane to its bare ground (one held out of sight for a paint
-    /// hold still waits outside the window, where it draws).
+    /// hold still waits outside the window, where it draws, and shows with what it drew there when the hold ends first).
     public func coverMove(in host: any AgentPaneMoveCoverHost, size: CGSize, limit: Duration, keepsDrawnFrame: Bool = false, mark: @escaping (String) -> Void) {
         let appearance = host.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua])
         let own = redraw.takeRememberedFrame(size: size, appearance: appearance)
@@ -43,7 +43,7 @@ extension AgentPaneView {
         if owed { mark("newTab.cover.owed") }
         if pageDrawsOverCovers {
             // Such a page draws over any cover, in its own window: it stays out of the pane until its frame.
-            placeMovedChromiumPage(requiringFrame: owed && !(keepsDrawnFrame && !drawsUnseenForHold))
+            placeMovedChromiumPage(requiringFrame: owed && !(keepsDrawnFrame && !drawsUnseenForHold), keepsDrawnFrame: keepsDrawnFrame)
             _ = whenMovedPageShows(clear)
         } else {
             hideMovedPage(overPicture: image != nil, until: clear)
