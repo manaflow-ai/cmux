@@ -203,3 +203,31 @@ fn model(v: &Value) -> String {
 #[cfg(all(test, acpmux_tests_cli))]
 #[path = "resolve_tests.rs"]
 mod tests;
+
+#[cfg(all(test, acpmux_tests_cli))]
+mod shared_purge_tests {
+    use super::*;
+
+    /// The 2026-12-10 case: the chat's id on the machine it left and on the one it runs on.
+    #[test]
+    fn two_hosts_holding_one_id_are_listed() {
+        let cards = [
+            json!({"host": "source-box", "status": "closed", "sessionId": "01a2"}),
+            json!({"host": "target-box", "status": "idle", "sessionId": "01a2"}),
+        ];
+        assert_eq!(shared_hosts(&cards), Some(vec!["source-box".into(), "target-box".into()]));
+    }
+
+    #[test]
+    fn one_host_is_not_shared() {
+        let cards = [json!({"host": "a"}), json!({"host": "a"})];
+        assert_eq!(shared_hosts(&cards), None);
+        assert_eq!(shared_hosts(&[]), None);
+    }
+}
+
+/// RED STUB: the base has no shared-id check.
+#[cfg(test)]
+pub(crate) fn shared_hosts(_cards: &[Value]) -> Option<Vec<String>> {
+    None
+}
