@@ -416,6 +416,10 @@ path = "tests/test_nightly_resume_tracks.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_nightly_overlay_tokenless.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_nightly_runner_preflight.py"
 lane = "linux-guard"
 
