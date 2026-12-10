@@ -1,18 +1,85 @@
 #!/usr/bin/env python3
 """Verify how the signed Cloud move matrix scopes its bundled CLI."""
 
+import io
+import json
 import os
 import plistlib
 import tempfile
 import unittest
 from pathlib import Path
 from runpy import run_path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/measure/cloud-move-matrix.py"
 
 
 class CloudMoveMatrixTests(unittest.TestCase):
+    def test_paused_rows_require_the_chat_machine_to_pause_for_inactivity(self):
+        matrix = run_path(str(SCRIPT))
+        thread, machine = "th_chat", "machine_chat"
+        for name in ("sc_paused_vm", "sc_paused_then_back"):
+            with self.subTest(scenario=name):
+                cli = Mock()
+                cli.bridge.return_value = (0, {"thread_id": thread, "machine_id": machine}, "")
+                cli.wait_for_idle_pause.return_value = ({"status": "paused"}, "machine paused for no recorded reason")
+                scenario = matrix["Scenario"](cli, "claude", name, Path("repo"), Path("out"), "other-machine")
+                scenario.move = Mock(return_value={"ok": True, "thread": thread})
+                matrix[name](scenario)
+                cli.bridge.assert_called_once_with(["cloud", "status", thread, "--json"], 60, "cloud-status")
+                cli.wait_for_idle_pause.assert_called_once_with(machine)
+                scenario.move.assert_called_once_with("other-machine")
+                cli.assert_not_called()
+                self.assertEqual(scenario.row["fail_step"], "observe the machine pause for inactivity")
+
+    def test_idle_pause_reads_the_same_machine_and_only_accepts_the_idle_reason(self):
+        matrix = run_path(str(SCRIPT))
+        cli_type = matrix["Cli"]
+        cli = cli_type.__new__(cli_type)
+        origin = "https://cloud.example.test"
+        cli.cloud_url, cli.env = f"{origin}/v1/cloud/v2", {}
+        auth = {"api_origin": origin, "access_token": "fixture-credential", "team": "fixture-team"}
+        machine = "machine_chat"
+        globals_ = cli_type.wait_for_idle_pause.__globals__
+        for observed_machine, reason, expected in ((machine, "idle", ""),
+                                                    (machine, None, "no recorded reason"),
+                                                    (machine, "no_report", "machine paused for no_report"),
+                                                    ("different_machine", "idle", "returned no row")):
+            with self.subTest(observed_machine=observed_machine, reason=reason):
+                running = {"id": machine, "status": "running"}
+                paused = {"id": observed_machine, "status": "paused", "pause_reason": reason}
+                responses = [io.BytesIO(json.dumps({"value": row}).encode()) for row in (running, paused)]
+                read = Mock(side_effect=responses)
+                with patch.object(cli_type, "__call__", return_value=(0, auth, "")) as mint:
+                    with patch.dict(globals_, {"urlopen": read}), patch.object(globals_["time"], "sleep"):
+                        observed, failure = cli.wait_for_idle_pause(machine)
+                    mint.assert_called_once_with(["--json", "auth", "token"], 35)
+                requests = read.call_args_list
+                self.assertEqual(len(requests), 2)
+                for request_call in requests:
+                    request = request_call.args[0]
+                    self.assertEqual(request.full_url, f"{origin}/v1/read")
+                    self.assertEqual(request.get_method(), "POST")
+                    self.assertEqual(json.loads(request.data), {"op": "cloud.machine.get", "params": {"machine": machine}})
+                self.assertEqual(bool(failure), bool(expected))
+                self.assertIn(expected, failure)
+                if not failure:
+                    self.assertEqual(observed["pause_reason"], "idle")
+
+    def test_paused_send_requires_the_new_turn_to_reply(self):
+        matrix = run_path(str(SCRIPT))
+        thread, machine = "th_chat", "machine_chat"
+        reply = {"thread_id": thread, "machine_id": machine, "sent": True, "state": "ended", "timed_out": False,
+                 "reply": matrix["PAUSED_REPLY"]}
+        for change, expected in (({}, True), ({"state": "running"}, False), ({"reply": "ok"}, False),
+                                 ({"machine_id": "different_machine"}, False)):
+            with self.subTest(change=change):
+                cli = Mock()
+                cli.bridge.return_value = (0, {**reply, **change}, "receipt")
+                scenario = matrix["Scenario"](cli, "claude", "paused-vm", Path("repo"), Path("out"), "cloud")
+                scenario.send_on_paused_cloud_thread(thread, machine)
+                self.assertEqual(scenario.row["steps"][0]["ok"], expected)
+
     def test_cli_keeps_only_the_selected_copys_acpmux_home(self):
         cli_type = run_path(str(SCRIPT))["Cli"]
         bundle_id = "com.cmuxterm.app.nightly.side-t"
@@ -48,6 +115,19 @@ class CloudMoveMatrixTests(unittest.TestCase):
                     self.assertEqual(cli.env["CMUX_SOCKET_PATH"], socket)
                     for key in foreign:
                         self.assertNotIn(key, cli.env)
+
+    def test_sign_in_receipt_keeps_only_known_cli_refusal_codes(self):
+        cloud_sign_in = run_path(str(SCRIPT))["cloud_sign_in"]
+        with tempfile.TemporaryDirectory() as directory:
+            for code, expected in (("app.transport", "app.transport"), ("socket.unreachable", "socket.unreachable"),
+                                   ("unknown", None)):
+                with self.subTest(code=code):
+                    stderr = json.dumps({"code": code, "message": "private diagnostic"})
+                    cli = Mock(socket="", return_value=(3, {}, stderr))
+                    receipt = cloud_sign_in(cli, Path(directory), None)
+                    self.assertEqual(receipt["refusal"], expected)
+                    self.assertFalse(receipt["minted"])
+                    self.assertNotIn("private diagnostic", json.dumps(receipt))
 
 
 if __name__ == "__main__":
