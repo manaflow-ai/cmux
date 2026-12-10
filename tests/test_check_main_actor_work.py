@@ -24,6 +24,8 @@ def hits(source: str, default_main: bool = True) -> list[tuple[int, str]]:
 
 
 WRITE = "synchronous file write or file-system change"
+PATH = "path resolution or stat (realpath, getattrlist, stat, fileExists)"
+SOUND = "sound load or playback (NSSound: Core Audio start, file read)"
 
 
 class ScopeTests(unittest.TestCase):
@@ -100,10 +102,32 @@ class BlockingRuleTests(unittest.TestCase):
             "sqlite3_step(statement)": "SQLite statement",
             "try FileManager.default.removeItem(at: url)": WRITE,
             "try string.write(toFile: path, atomically: true, encoding: .utf8)": WRITE,
+            # #79699: path reads and sound playback on the main thread.
+            "let real = realpath(path, nil)": PATH,
+            "_ = getattrlist(path, &request, buffer, size, 0)": PATH,
+            "_ = stat(path, &info)": PATH,
+            "let gone = !FileManager.default.fileExists(atPath: path)": PATH,
+            "let real = url.resolvingSymlinksInPath()": PATH,
+            "let sound = NSSound(named: \"Glass\")": SOUND,
+            "_ = NSSound(contentsOfFile: path, byReference: false)": SOUND,
+            "sound.play()": SOUND,
         }
         for call, rule in calls.items():
             with self.subTest(call=call):
                 self.assertEqual(hits(f"func f() {{\n    {call}\n}}\n"), [(2, rule)])
+
+    def test_path_and_sound_rules_skip_declarations_and_off_main_code(self):
+        source = """nonisolated func canonical(_ path: String) -> String? {
+    realpath(path, nil).map { String(cString: $0) }
+}
+func stat(_ path: String) async throws -> Info
+func f() {
+    var info = stat()
+    SoundQueue.play(named: "Glass", volume: 0.5)
+    NSSound.beep()
+}
+"""
+        self.assertEqual(hits(source), [])
 
     def test_menu_remove_item_is_not_a_file_change(self):
         self.assertEqual(hits("func f(menu: NSMenu, item: NSMenuItem) {\n    menu.removeItem(item)\n    menu.removeItem(at: 0)\n}\n"), [])

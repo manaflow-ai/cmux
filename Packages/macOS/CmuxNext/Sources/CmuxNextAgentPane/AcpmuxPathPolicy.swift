@@ -1,3 +1,4 @@
+import CmuxNextCompat
 import Darwin
 public import Foundation
 import os
@@ -366,8 +367,13 @@ nonisolated enum AcpmuxPathPolicy {
     /// The canonical form of an absolute path that exists, nil otherwise: `realpath` (symlinks and
     /// `..` resolved), then each component in the filesystem's own spelling (APFS is case- and
     /// normalization-insensitive and realpath keeps the typed spelling), then NFC. Off the main
-    /// actor (``check(_:roots:)``): it touches the disk.
+    /// actor (``check(_:roots:)``): it touches the disk (1144 ms on a loaded Mac's main thread, #79699),
+    /// so the detector records a main-thread call. Main-actor code reads ``AcpmuxPaneSessions/paths``.
     public static func canonical(_ path: String) -> String? {
+        blockingCall(.fileIO) { canonicalOnThisThread(path) }
+    }
+
+    private static func canonicalOnThisThread(_ path: String) -> String? {
         guard path.hasPrefix("/"), !path.utf8.contains(0), let resolved = realpath(path, nil) else { return nil }
         let real = String(cString: resolved)
         free(resolved)
@@ -402,9 +408,13 @@ nonisolated enum AcpmuxPathPolicy {
         }
     }
 
+    /// Whether `path` is a folder. Touches the disk: off the main actor (the detector records a
+    /// main-thread call, #79699).
     static func isDirectory(_ path: String) -> Bool {
-        var info = stat()
-        return stat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFDIR
+        blockingCall(.fileIO) {
+            var info = stat()
+            return stat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFDIR
+        }
     }
 
     /// Whether canonical `path` is canonical `root` or under it, by components.

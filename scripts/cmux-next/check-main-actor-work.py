@@ -89,6 +89,16 @@ RULES: list[tuple[str, re.Pattern[str]]] = [
      re.compile(r"(?:^|[^.\w]|Darwin\.)fsync\(|\bF_FULLFSYNC\b|\bF_BARRIERFSYNC\b")),
     ("SQLite statement",
      re.compile(r"\bsqlite3_(exec|step|prepare(_v[23])?|open(_v2)?|close(_v2)?|wal_checkpoint(_v2)?)\(")),
+    # #79699 (cmux NEXT Nightly, 2026-12-10): AcpmuxPathPolicy.canonical (realpath + getattrlist) 1144 ms and
+    # WorkingURL.isDirectory (fileExists) 668 ms on the main thread of a loaded Mac. Read paths off the main actor
+    # (PathFacts.resolve, a @concurrent function), or read what PathFacts remembered.
+    ("path resolution or stat (realpath, getattrlist, stat, fileExists)",
+     re.compile(r"(?<!func)(?:^|[^.\w]|Darwin\.)(realpath|getattrlist|lstat)\(|(?<!func)(?:^|[^.\w]|Darwin\.)stat\(\s*[^)\s]"
+                r"|\.fileExists\(atPath:|\.resolvingSymlinksInPath\(\)|\.attributesOfItem\(atPath:")),
+    # #79699: the first NSSound.play() starts Core Audio (491 ms on the main thread) and a sound made from a file
+    # reads it. Load and play on SoundQueue (CmuxNextCompat).
+    ("sound load or playback (NSSound: Core Audio start, file read)",
+     re.compile(r"\bNSSound\((named|contentsOf|contentsOfFile|data):|\bsound\.play\(\)")),
     ("synchronous file write or file-system change",
      # A FileManager receiver only (`FileManager.default`, `.checked`, or a local named manager/fileManager/fm):
      # `menu.removeItem(at:)` is an NSMenu, not a file.

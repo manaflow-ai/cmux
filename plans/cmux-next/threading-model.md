@@ -153,6 +153,10 @@ still waits for everything queued before it on that queue.
 A new thread or queue in `Packages/macOS/CmuxNext/Sources` needs its label here (the `thread-doc` guardrail
 matches the label's literal text; `<x>` matches an interpolation). Its owner row above says what it may block on.
 
+- App sounds: `com.cmuxterm.app.next.sound` (SoundQueue, userInitiated, serial, one per owner: a chat's finish sound,
+  each notification sound, a terminal bell; loads an `NSSound` (a file read) and starts, stops or retunes it, so the
+  first `play()`'s Core Audio start never runs on the main thread (#79699); it blocks only on Core Audio and that
+  file; a burst queues at most one load and play per call, each well under a second)
 - Disk writes: `com.cmuxterm.app.next.coalescing-file-writer` (CoalescingFileWriter: one utility queue per writer, newest bytes per path, pending bytes bounded, flushed at quit)
 - The app's own output lines: `com.cmuxterm.app.next.output-lines` (OutputLines, utility, serial: writes the lines
   the app hands it to standard error in the order they came, one `write(2)` per line; it blocks only on that

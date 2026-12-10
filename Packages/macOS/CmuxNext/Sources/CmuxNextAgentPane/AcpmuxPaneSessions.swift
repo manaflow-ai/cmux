@@ -38,6 +38,11 @@ public nonisolated final class AcpmuxPaneSessions: Sendable {
     }
 
     private let state = Mutex(State())
+    /// The canonical form of each folder the pane checks (its sessions', the home folder), read off the
+    /// main thread and remembered for the main actor's root checks (#79699: a `realpath` per call, 1144 ms).
+    package let paths = PathFacts<String?> { AcpmuxPathPolicy.canonical($0) }
+    /// Whether each folder a terminal opened from the chat would start in is one, remembered (#79699).
+    package let directories = PathFacts<Bool> { WorkingURL.isDirectory($0) }
 
     public init() {}
 

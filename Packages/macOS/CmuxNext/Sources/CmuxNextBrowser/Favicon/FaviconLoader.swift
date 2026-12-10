@@ -87,8 +87,18 @@ public final class BrowserFaviconLoader: BrowserFaviconLoading {
     /// Keeps an icon a tab's engine fetched itself (a Chromium tab's own request context,
     /// cx-d0d.8), decoded and capped as a fetch here is, so every reader of `url` for
     /// `profile` gets it without a second, cookieless fetch. Nil when it does not decode.
+    /// Decodes on the calling thread: tests only; the app's tabs use ``storeDecodedOffMain(_:at:profile:)``.
     public func store(_ data: Data, at url: URL, profile: BrowserProfileID) -> NSImage? {
         guard let image = Self.decode(data) else { return nil }
+        caches[profile, default: LRUCache(capacity: Self.entriesPerProfile)].set(image, for: url)
+        return image
+    }
+
+    /// ``store(_:at:profile:)`` with the decode and redraw off the main thread: an ICO's bitmaps or a
+    /// PNG decoded and redrawn on the main thread stalled it (#79699).
+    public func storeDecodedOffMain(_ data: Data, at url: URL, profile: BrowserProfileID) async -> NSImage? {
+        let decoded = await Task.detached(priority: .utility) { () -> NSImage? in Self.decode(data) }.value
+        guard let image = decoded else { return nil }
         caches[profile, default: LRUCache(capacity: Self.entriesPerProfile)].set(image, for: url)
         return image
     }

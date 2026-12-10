@@ -11,10 +11,12 @@ extension AgentPaneModel {
         // or a sensitive credential/config folder unless explicitly granted via `addedRoots`), so
         // switching harness or reading files in a spare-adopted or cross-worktree chat passes.
         // Canonicalize first so APFS case variants (`~/library`), `..`, and symlinks cannot bypass
-        // `isSensitiveHomeFolder` or `isHomeOrAbove`.
+        // `isSensitiveHomeFolder` or `isHomeOrAbove`. The canonical form is remembered
+        // (``AcpmuxPaneSessions/paths``) and a frame check reads it fresh off the main actor first
+        // (``AgentPaneTransport/preparedRoots()``): never a `realpath` per call on the main thread (#79699).
         if let id = sessionId, transport.sessions.contains(id),
            let folder = transport.sessions.folder(of: id),
-           let canonical = AcpmuxPathPolicy.canonical(folder),
+           let canonical = transport.sessions.paths.value(folder),
            !isHomeOrAbove(canonical),
            !AgentPaneTransport.isSensitiveHomeFolder(canonical, home: transport.homeFolder),
            !roots.contains(canonical) {
@@ -63,14 +65,23 @@ extension AgentPaneModel {
         // Compatibility only (a daemon without workspace-agent-start-v1). Remove with cx-6bf9.
         let candidates = [handshakeCwd, chosenFolder] + (workspaceRoots?() ?? []).map(Optional.some) + [tabsNewTabFolder]
         return AgentPanePrimaryRoot(answered: false, candidates: candidates.compactMap { $0 }, home: transport.homeFolder,
-                                    agentHome: workspaceAgentHome?()?.home)
+                                    agentHome: workspaceAgentHome?()?.home ?? standardAgentHome,
+                                    canonicalHome: transport.homeFolder.flatMap { transport.sessions.paths.value($0) })
     }
 
     /// Whether `path` is in an agent-home folder: this workspace's base, else the standard one.
     /// Agent-home is only the folder of agent chats (AGENT-CWD-FOR-FOLDERLESS-WORKSPACE).
     func isAgentHome(_ path: String) -> Bool {
-        (workspaceAgentHome?()?.home ?? AgentHome.standard)?.contains(path) == true
+        (workspaceAgentHome?()?.home ?? standardAgentHome)?.contains(path) == true
     }
+
+    /// ``AgentHome/standard`` with its anchors' canonical forms remembered: read on every
+    /// `terminalFolder` read, it ran a `realpath` of the home folder each time (#79699).
+    var standardAgentHome: AgentHome? { AgentHome.standard(canonical: transport.sessions.paths.value) }
+
+    /// Whether `folder` is a folder, remembered (``AcpmuxPaneSessions/directories``): a new terminal's
+    /// folder check never runs a `stat` per read on the main thread (#79699).
+    public func isFolder(_ folder: String) -> Bool { transport.sessions.directories.value(folder) }
 
     /// The chat's folder as the start of another tab (a terminal or split opened from the chat,
     /// #16620). An agent-home folder never leaves the chat: agent-home is never a terminal's
@@ -114,8 +125,9 @@ extension AgentPaneModel {
               let cwd = value["cwd"] as? String else { return reply }
         // The reply to the person's click waits for it.
         let canonical = await Task.detached(priority: .userInitiated) { AcpmuxPathPolicy.canonical(cwd) }.value
+        let scope = await transport.preparedRoots() // canonical forms read off the main actor (#79699)
         guard pick == pickSequence else { return reply }
-        let allowed = transport.roots() + transport.addedRoots + Array(transport.confirmedStartFolders)
+        let allowed = scope + transport.addedRoots + Array(transport.confirmedStartFolders)
         // An agent-home pick replaces an earlier project: it gives no terminal folder (``folderForOtherTabs(_:)``).
         let usable = isAgentHome(cwd) || allowed.contains(cwd) || canonical.map(allowed.contains) == true
         pickedFolder = usable ? cwd : nil
@@ -211,8 +223,10 @@ extension AgentPaneModel {
 
     /// Whether `path` is the user's home folder (``AgentPaneTransport/homeFolder``) or above it,
     /// canonicalizing `homeFolder` so APFS case mismatches or symlinked home paths cannot bypass it.
+    /// The canonical home is remembered (``AcpmuxPaneSessions/paths``), not read again per call:
+    /// a `realpath` on each `terminalFolder` read stalled the main thread for 1144 ms (#79699).
     func isHomeOrAbove(_ path: String) -> Bool {
-        let canonicalHome = transport.homeFolder.flatMap(AcpmuxPathPolicy.canonical)
+        let canonicalHome = transport.homeFolder.flatMap { transport.sessions.paths.value($0) }
         if let canonicalHome, AgentHome.isHomeOrAbove(path, home: canonicalHome) { return true }
         return AgentHome.isHomeOrAbove(path, home: transport.homeFolder)
     }
@@ -229,12 +243,14 @@ nonisolated struct AgentPanePrimaryRoot: Equatable, Sendable {
     var home: String? = NSHomeDirectory()
     /// The workspace's agent home; nil: the standard one, looked up when it is chosen.
     var agentHome: AgentHome?
+    /// `home` in canonical form when the caller knows it (the pane remembers it, #79699); nil reads it.
+    var canonicalHome: String?
 
     /// The root. May read the disk (`standardizingPath`, the standard agent home's lookup).
     func resolve() -> String? {
         if answered { return candidates.first }
         let agentHome = agentHome ?? AgentHome.standard
-        let canonicalHome = home.flatMap(AcpmuxPathPolicy.canonical)
+        let canonicalHome = self.canonicalHome ?? home.flatMap(AcpmuxPathPolicy.canonical)
         return candidates.first { candidate in
             if let canonicalHome, AgentHome.isHomeOrAbove(candidate, home: canonicalHome) { return false }
             return !AgentHome.isHomeOrAbove(candidate, home: home) && agentHome?.contains(candidate) != true

@@ -26,7 +26,13 @@ public nonisolated struct AgentHome: Sendable, Equatable {
     /// `~/Library/Application Support/cmux-next/agent-home`, a DEV build's own folder in a DEV build
     /// (``BuildStatePaths/agentHome``).
     public static var standard: AgentHome? {
-        AgentHome(base: anchored(BuildStatePaths.current.agentHome.path))
+        standard(canonical: AcpmuxPathPolicy.canonical)
+    }
+
+    /// ``standard`` with `canonical` resolving its anchors: a main-actor caller passes the forms it
+    /// remembers (``AcpmuxPaneSessions/paths``) instead of a `realpath` of HOME per call (#79699).
+    static func standard(canonical: (String) -> String?) -> AgentHome? {
+        AgentHome(base: anchored(BuildStatePaths.current.agentHome.path, resolve: canonical))
     }
 
     /// The folders a base is built under that the account itself names (HOME, a state root), not
@@ -41,14 +47,15 @@ public nonisolated struct AgentHome: Sendable, Equatable {
     }
 
     /// `base` with its leading anchor (``anchors``) in canonical form, else as given.
-    static func anchored(_ base: String, anchors: [String] = AgentHome.anchors) -> String {
+    static func anchored(_ base: String, anchors: [String] = AgentHome.anchors,
+                         resolve: (String) -> String? = AcpmuxPathPolicy.canonical) -> String {
         for anchor in anchors {
             // The anchor as typed and standardized: standardizingPath drops a leading /private only when the
             // result exists, so a base under /private/var (not made yet) still reads /private (d37163d4).
             let typed = anchor.count > 1 && anchor.hasSuffix("/") ? String(anchor.dropLast()) : anchor
             for root in [typed, (anchor as NSString).standardizingPath] {
                 guard root.hasPrefix("/"), root != "/", base == root || base.hasPrefix(root + "/"),
-                      let canonical = AcpmuxPathPolicy.canonical(root) else { continue }
+                      let canonical = resolve(root) else { continue }
                 return canonical + base.dropFirst(root.count)
             }
         }
