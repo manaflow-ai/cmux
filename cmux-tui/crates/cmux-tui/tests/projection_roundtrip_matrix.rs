@@ -360,6 +360,11 @@ fn trip_with(
         }
         panic!("not projected: {answer} {stderr}");
     }
+    // `start-chat copy` may answer after the head manifest is mounted but before its full
+    // projection extend has opened the sync barrier. Every matrix case mutates or reads the
+    // initial folder as a complete baseline, so do not let those operations race the extend.
+    cmux_git::sync_barrier::wait_ready(&trip.folder, Duration::from_secs(120))
+        .map_err(|error| format!("projection did not become ready: {error}"))?;
     Ok(trip)
 }
 
