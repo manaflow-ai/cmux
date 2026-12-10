@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Live end-to-end gate: a Space on an SSH host, in three lanes (terminal, browser, chat), against a real host.
 
-  scripts/cmux-next/remote-space-ssh-live.py --tag <tag> --host <ssh destination> --app PATH [--out DIR] [--port N]
+  scripts/cmux-next/remote-space-ssh-live.py --tag <tag> --host <ssh destination> --app PATH [--out DIR] [--port N] [--lane chat]
 
 GUI host only (a tagged DEBUG build; never the person's own Mac). `--host` is an ssh destination this account
 reaches with key-only ssh (BatchMode); the script never edits keys or ssh config. The app connects the host
@@ -54,6 +54,9 @@ parser.add_argument("--app", required=True, help="the tagged DEBUG .app")
 parser.add_argument("--out", default=os.environ.get("NX_ARTIFACTS") or tempfile.mkdtemp(prefix="remote-space-"))
 parser.add_argument("--keep-host-files", action="store_true", help="leave the host's test folder (for a look after)")
 parser.add_argument("--port", type=int, default=0, help="dev server port (default: random 41000-48999)")
+parser.add_argument("--lane", choices=["all", "chat"], default="all",
+                    help="chat: run C1 to C7 and the steps they stand on (setup, browser lane, link drop), skip the "
+                         "carrier repeats, the empty Space and offline, and judge the chat lane alone")
 opts = parser.parse_args()
 os.makedirs(opts.out, exist_ok=True)
 SOCKET = f"/tmp/cmux-debug-{opts.tag}.sock"
@@ -1058,8 +1061,9 @@ def offline():
 
 
 try:
-    for step in (setup_and_terminal, browser_lane, chat_lane, outage, browser_after, chat_after, mixed_chat,
-                 chat_in_mac_workspace, carrier_repeats, empty_space, offline):
+    steps = [setup_and_terminal, browser_lane, chat_lane, outage, browser_after, chat_after, mixed_chat,
+             chat_in_mac_workspace, carrier_repeats, empty_space, offline]
+    for step in steps[:steps.index(chat_in_mac_workspace) + 1] if opts.lane == "chat" else steps:
         step()
     t5_summary()
 finally:
@@ -1080,10 +1084,13 @@ finally:
         app.wait()
     teardown.end()
 
+JUDGED = {"chat": LANES["chat"]} if opts.lane == "chat" else LANES
 for name, checks in LANES.items():
     for cid in checks:
+        if name not in JUDGED:
+            continue
         verdict = results.get((name, cid), ("UNVERIFIED",))[0]
         safe_print(f"LANE {name:<8} {cid:<3} {verdict:<10} {checks[cid]}", flush=True)
-bad = [(n, c) for n in LANES for c in LANES[n] if results.get((n, c), ("UNVERIFIED",))[0] != "PASS"]
+bad = [(n, c) for n in JUDGED for c in JUDGED[n] if results.get((n, c), ("UNVERIFIED",))[0] != "PASS"]
 safe_print(f"RESULT {'FAIL' if bad else 'PASS'} ({len(bad)} not passed)", flush=True)
 sys.exit(1 if bad else 0)
