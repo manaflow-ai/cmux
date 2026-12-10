@@ -90,6 +90,20 @@ import Testing
         #expect(engine?.isReady("muse") == true)
     }
 
+    /// A Chief on a Claude route of its own (`claude-sr2`) shows the Claude card ready with no Claude Code sign-in,
+    /// and Continue does not wait: the route brings its own sign-in. Plain `claude` still waits for one.
+    @Test func aClaudeRouteNeedsNoClaudeSignIn() async {
+        let setup = Setup()
+        setup.setups = Self.fourHarnesses()
+        setup.setups["claude"]?.state = "signInRequired"
+        let routed = await chief(setup, on: "claude-sr2")
+        #expect(routed.currentHarness == "claude")
+        #expect(routed.engine?.setups["claude"]?.state == .ready && routed.engine?.isReady("claude") == true)
+        #expect(routed.engine?.isReady("codex") == false)
+        let plain = await chief(setup, on: "claude")
+        #expect(plain.engine?.isReady("claude") == false)
+    }
+
     /// Every card that is not ready says a grey "Set up", installed or not: there is no "Get" and no yellow.
     @Test func theCardsShowReadyOrSignInAndContinueWaits() async {
         _ = NSApplication.shared

@@ -86,4 +86,25 @@ import Testing
         ]
         #expect(HomeChiefBackendList.setUp(models: nil, harnesses: harnesses) == ["github", "codex", "gemini"])
     }
+
+    /// A person's own Claude Code profile (`claude-sr2`, the team's gateway) has no model connection: its
+    /// health row (`_acpmux/harness/health`) keeps it in the menu, as Settings > Chief shows it.
+    @Test func aProfileWithOnlyAnInstallStaysInTheMenu() {
+        let listed: JSONValue = ["defaultHarness": "claude", "harnesses": [
+            "claude": ["family": "claude", "kind": "claude-stdio"],
+            "claude-sr2": ["family": "claude-sr2", "kind": "claude-stdio"],
+            "codex": ["family": "codex"],
+        ]]
+        let models: JSONValue = ["personal": ["connections": [
+            ["kind": "claude-token", "provider": "anthropic", "families": ["claude"], "enabled": true, "signedIn": true],
+        ]]]
+        let health: JSONValue = ["harnesses": [
+            ["id": "claude-sr2", "program": "sr2", "version": "2.1.0", "auth": "unknown", "outdated": false],
+        ]]
+        let list = HomeChiefBackendList.parse(listed)
+        let connectionsOnly = HomeChiefBackendList.options(list, setUp: HomeChiefBackendList.setUp(models: models, harnesses: nil), harness: nil)
+        #expect(!connectionsOnly.rows.map(\.id).contains("claude-sr2"))
+        let menu = HomeChiefBackendList.options(list, setUp: HomeChiefBackendList.setUp(models: models, harnesses: health), harness: nil)
+        #expect(menu.rows.map(\.id) == ["claude", "claude-sr2"])
+    }
 }
