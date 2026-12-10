@@ -229,18 +229,15 @@ Claude harness, `chief spawn|tell|zoom|date` on any other).
 - Subagents get `zoom` and `date` only (`optchat-chief mcp --role subagent`;
   `chief` refuses spawn/tell under `OPTCHAT_SUBAGENT=1`, and the socket refuses
   them from a subagent). Their tool calls stay in their own session.
-- Each subagent gets its own cmux workspace named `a<N> · <task>` whose
-  selected tab is the agent chat on the SAME acpmux session (app action
-  `agent.openSessionWorkspace` over `CMUX_SOCKET_PATH`, with a key chosen by the
-  host). The user watches it live and can write to it; that input is a normal
-  user message to the subagent and shows in the trace as `subagent.input`. When
-  the subagent finishes, the workspace is renamed `✓ a<N> · <task>` (daemon
-  `rename-workspace` by key); it runs again, the mark goes. Closing the
-  workspace or tab only detaches; the session is never killed by the host.
-  `OPTCHAT_SUBAGENT_WORKSPACES=0` turns workspaces off;
-  `OPTCHAT_SUBAGENT_ON_FINISH=close` closes a finished subagent's workspace
-  (daemon `close-workspace` by key, into the closed history) instead of the
-  done mark.
+- Each subagent gets its own ordinary cmux workspace named from the task's
+  short title (never `a<N> · <task>`). Its selected tab is the agent chat on
+  the SAME acpmux session (app action `agent.openSessionWorkspace` over
+  `CMUX_SOCKET_PATH`, with a key chosen by the host). The user watches it live
+  in the left sidebar and can write to it; that input is a normal user message
+  to the subagent and shows in the trace as `subagent.input`. The workspace
+  stays named and stays open when the subagent finishes; there is no checkmark,
+  hidden workspace, or close-on-finish switch. Closing the workspace or tab
+  only detaches; the session is never killed by the host.
 - Subagent workspaces always live in the Chief's own owner daemon (the
   host's `--daemon-socket`), also when the app started the Chief (hq-6d
   2026-10-09): one place, and they outlive the app. Before, the app's
@@ -264,9 +261,9 @@ Claude harness, `chief spawn|tell|zoom|date` on any other).
   session, and an app on another machine shows the chat tab as running on
   that host until it can attach to that host's acpmux.
 - The spawn answer says, per subagent, the workspace it got and where it
-  lives (`workspace "a1 · task" in the cmux app on this Mac`), or `no cmux
-  workspace (<why>)`: no app socket, workspaces turned off, or the open
-  failed. The Chief is told to repeat only that. Before 2026-10-06 the answer
+  lives (`workspace "task" in the cmux app on this Mac`), or `no cmux
+  workspace (<why>)`: no app socket or the open failed. The Chief is told to
+  repeat only that. Before 2026-10-06 the answer
   always said "each in its own cmux workspace", and a headless brain without
   an app socket told the user about workspaces that did not exist.
 - Each subagent's report (its last reply) reaches the chat as its own `user`
@@ -602,7 +599,7 @@ replies).
 | `OPTCHAT_CHIEF_ISOLATE` | `1` | `0` runs turns with the user's own Claude Code configuration; it never changes the compactor's isolation |
 | `OPTCHAT_SUBAGENT_HARNESS` | the Chief's harness | section 9: the subagents' harness |
 | `OPTCHAT_SUBAGENT_MODEL` | harness default | the subagents' model |
-| `OPTCHAT_SUBAGENT_WORKSPACES` | on | `0`: no cmux workspace per subagent |
+| Chief setting `subagents.showWorkspaces` | off | `true` puts every subagent in the main sidebar; `false` follows the task's sidebar rules and may use the existing `Chief's workspaces` group; both create a workspace |
 | `OPTCHAT_CACHE_TTL` | the Chief setting `cache.ttl`, else `1h` on the Claude Code path and `5m` on the native engine | `5m` or `1h`: the TTL of every cache mark of a turn (see Cache marks and TTL) |
 | `OPTCHAT_TRACE_FULL` | off | `1`: whole texts and tool arguments in the trace (debugging only) |
 | `OPTCHAT_CHIEF_TURN_LIMIT_MIN` | `180` | a turn longer than this is stopped and says so (`0`: no limit) |
