@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48541715303",
+  "recorded_at": "2026-12-10T12:17:47Z",
+  "reason": "cmux-tui 6062c241e264 changes the image's cmux-tui (pinned db80039c7471)",
+  "dry_run": false,
+  "cmux_tui": "6062c241e264d4a0cdd1456c85c7200d02d6eadd",
+  "fixes": [
+    {
+      "sha": "2c6e09ec8b749a804fe903ee40e209254ca88c83",
+      "mergedAt": "2026-12-10T11:37:36Z",
+      "subject": "chore(next): base autofix at 32e21f3f9937"
+    },
+    {
+      "sha": "4496912419e43ef00ef245da88fd5ace755aed8a",
+      "mergedAt": "2026-12-10T11:11:08Z",
+      "subject": "cmux-tui spec checks: every public CLI file may name --relay-slot (#79267)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T12:17:47Z",
+    "snapshot_id": "sh-2ae13b7a12b14e5db4d79983b21662e5",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48541715303): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "5fef08d7a7fc9b3fc69fec175ae3b2c4b623a0cc",
+    "image": "cloud-native-auto-6062c241-48541715303-1",
+    "revision": "ci-48541715303-1",
+    "at": "2026-12-10T12:17:47Z"
+  },
+  "rolled_back": false
+}
