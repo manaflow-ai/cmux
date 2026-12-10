@@ -42,6 +42,11 @@ jobs:
 
   request:
     if: github.repository == 'manaflow-ai/cmux'
+    # It reads CMUX_BOT_APP_KEY, so it names an environment (tests/test_supplychain_security.py), as cmux-tui-artifacts.yml's
+    # pool-key jobs do: ci-routing-agent has no branch policy or secrets, and deployment: false records no deployment.
+    environment:
+      name: ci-routing-agent
+      deployment: false
     # RFD 0021 route by need: attempt 1 takes the nightly's reserved label (no PR job may ask for it), a rerun cmux-linux.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-xl' || github.event_name != 'pull_request' && 'cmux-need-secret-nightly' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     # Thirty minutes (it waits for nightly-next's ref to move after the promote dispatch), and its gh calls wait at most four of them for a rate limit (env below).

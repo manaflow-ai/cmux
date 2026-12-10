@@ -29,6 +29,11 @@ permissions: {}
 jobs:
   fetch:
     name: cmux-infra scripts/ci at ci-stable
+    # Every caller passes CI_INFRA_READ_TOKEN, so this job names an environment (tests/test_supplychain_security.py).
+    # ci-routing-agent has no branch policy, so pull requests and forks still run it; no deployment is recorded.
+    environment:
+      name: ci-routing-agent
+      deployment: false
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || inputs.gate && github.run_attempt == 1 && 'cmux-need-gate' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 5
     permissions: {}
