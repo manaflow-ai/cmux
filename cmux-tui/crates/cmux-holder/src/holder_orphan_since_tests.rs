@@ -42,8 +42,8 @@ fn a_token_file_that_is_gone_or_replaced_makes_the_holder_unadoptable() {
 
 /// A socket file a sweeper deleted under a live holder is bound again, in a
 /// folder made again; a file another holder bound there is left alone
-/// (cosmic-gray, 2026-12-10: a /tmp sweeper took `/tmp/cmux-hd-501`, and 27
-/// terminals read as ended while their shells still ran).
+/// (a /tmp sweeper took the socket folder, and every terminal of the holder
+/// read as ended while its shell still ran).
 #[test]
 fn a_deleted_socket_file_is_bound_again_and_a_foreign_one_is_kept() {
     let dir = std::env::temp_dir().join(format!("cmux-hd-rebind-{}", std::process::id()));
