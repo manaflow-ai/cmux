@@ -29,11 +29,8 @@ import gate_read  # noqa: E402
 import proof_record  # noqa: E402
 import ui_proof_verdict  # noqa: E402
 
-spec = importlib.util.spec_from_file_location("merged_before_compile", ROOT / "scripts/ci/merged_before_compile.py")
-mbc = importlib.util.module_from_spec(spec)
-assert spec.loader is not None
-sys.modules["merged_before_compile"] = mbc
-spec.loader.exec_module(mbc)
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import merged_before_compile as mbc  # noqa: E402
 
 SHA = "404b2e2a80bf630a1fdda8736d966bd9f8d66322"
 MERGED = "2026-12-08T12:56:54Z"
