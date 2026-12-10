@@ -2786,6 +2786,10 @@ path = "tests/test_ci_apt_ensure.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_rfd0135_gates_workflow.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cla_guard_lander_successor.py"
 lane = "linux-guard"
 
@@ -2815,4 +2819,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_need_secret_noop_gate.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_nightly_publication_outcome.py"
 lane = "linux-guard"
