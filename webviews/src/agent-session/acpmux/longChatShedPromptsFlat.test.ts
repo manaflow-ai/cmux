@@ -4,8 +4,8 @@
 // each shed, O(every prompt the chat ever had) per record: the bench chat grown live to 400k rows stopped at turn
 // ~125k with its main thread busy and never drew its newest turn, and at 1M rows it never did in an hour
 // (bench/chat-felt-scroll.bench.ts, fleet job 86b540baf9ad0529462fb652). Now each shed appends its own prompts, so a
-// record costs the same at 20k records as at 200k, the newest turn is drawn, and the list is what a merge of every
-// shed prompt gives.
+// record costs the same at 20k records as at 200k, the newest turn is drawn, and the list keeps only a bounded tail
+// while its logical count still describes every shed prompt.
 // Leo, 2026-11-29: "honestly how about we either go further on the goal or find more goals and better goals? without
 // trying to reward hack, of course"; "ya ok i'd like us to aim for smooth 120hz tbh".
 import { afterAll, beforeAll, expect, test } from "bun:test";
@@ -174,12 +174,16 @@ test("a chat grown live sheds its prompts to the rail at the same cost per recor
       .join(" ");
     // The newest turn is drawn.
     expect(text).toContain(`Grown answer ${COUNT / 4}:`);
-    // The earlier prompts are every prompt shed, oldest first: the held shed list itself.
+    // The earlier prompts keep a bounded newest tail; the logical total still counts every prompt shed.
     const { PromptHeads } = await import("./promptHeads");
     const earlier = chat.snapshot().earlierPrompts!;
     const shed = chat.shed();
+    const currentPromptCount = chat.snapshot().rows.filter((row) => row.kind === "user").length;
     expect(earlier.length).toBe(shed.length);
-    expect(earlier.length).toBeGreaterThan(COUNT / 4 - 1_000);
+    expect(earlier.length).toBeLessThanOrEqual(4_000);
+    expect(PromptHeads.total(earlier) + currentPromptCount).toBe(Math.floor(COUNT / 4));
+    expect(PromptHeads.total(shed)).toBe(PromptHeads.total(earlier));
+    expect(PromptHeads.seq(shed, 0)).toBe(PromptHeads.seq(shed, shed.length - 1) - (shed.length - 1) * 4);
     for (const index of [0, 1, earlier.length >> 1, earlier.length - 1]) {
       expect(PromptHeads.seq(earlier, index)).toBe(PromptHeads.seq(shed, index));
       expect(PromptHeads.text(earlier, index)).toBe(`Grown question ${(PromptHeads.seq(earlier, index) - 1) / 4 + 1}`);
