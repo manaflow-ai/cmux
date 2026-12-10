@@ -21,6 +21,8 @@ cmux-linux
 # its REQUIRED_LABELS, cmux-ci #532) as one JIT runner per queued job.
 cmux-l
 cmux-mac
+# xcode-<version>: the Mac controller (cmux-ci mac_grants.py) registers it beside cmux-mac on every Mac that has that Xcode.
+xcode-27.2
 cmux-macos-vm-1
 cmux-macos-vm-2
 cmux-macos-vm-3
