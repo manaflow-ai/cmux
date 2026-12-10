@@ -321,8 +321,7 @@ jobs:
             exit 0
           fi
           [ -n "${CI_INFRA_TOKEN:-}" ] || fail "no CI_INFRA_READ_TOKEN for trusted CI scripts"
-          # The Mac token step puts github.token on every github.com fetch through GIT_CONFIG_COUNT, which git reads
-          # after -c: its empty value drops our header and cmux-infra answers "repository not found". Our header alone.
+          # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-mac-token-step-puts-github-token-on-l324.md
           export GIT_CONFIG_COUNT=0
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CI_INFRA_TOKEN" | base64 | tr -d '\n')"
           url=https://github.com/manaflow-ai/cmux-infra.git
@@ -357,8 +356,7 @@ jobs:
           src="$t/cmux/scripts/ci"
           [ -d "$src" ] || fail "cmux-infra scripts are missing from this job"
           n=0
-          # Every cmux checkout in the workspace (the root, .publish-tooling and the like): a scripts/ci dir holding a name
-          # cmux-infra's has. Each gets cmux-infra's bytes over its copy.
+          # Why: docs/ci/nightly-workflow-notes/2026-12-10-every-cmux-checkout-in-the-workspace-the-l360.md
           while IFS= read -r d; do
             hit=
             for f in "$d"/*; do [ -e "$src/${f##*/}" ] && { hit=1; break; }; done
@@ -605,8 +603,7 @@ jobs:
         id: clean-workdir
         shell: bash
         run: |
-          # Before any checkout or secret: an earlier job's files (a DMG, a feed, notes) never reach this one.
-          # The runner empties its temp dir itself; the workspace stays between jobs on an owned Mac.
+          # Why: docs/ci/nightly-workflow-notes/2026-12-10-before-any-checkout-or-secret-an-earlier-l608.md
           case "${RUNNER_NAME:-}" in *-glaeda|*-glaeda-*) ;; *) [ "${RUNNER_OS:-}" = macOS ] && [ -d /Users/Shared/cmux-build-fleet ] || exit 0 ;; esac
           ws="${GITHUB_WORKSPACE:-}"
           if [ -n "$ws" ] && [ -d "$ws" ] && [ "$ws" != / ] && [ "$ws" != "$HOME" ]; then
@@ -703,8 +700,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          # Last, whatever failed: the next job on this mini finds none of this job's tokens or files. Tokens
-          # live in env and in the runner temp dir (gh_app_token.sh's wrapper state); files in the workspace.
+          # Why: docs/ci/nightly-workflow-notes/2026-12-10-last-whatever-failed-the-next-job-on-thi-l706.md
           case "${RUNNER_NAME:-}" in *-glaeda|*-glaeda-*) ;; *) [ "${RUNNER_OS:-}" = macOS ] && [ -d /Users/Shared/cmux-build-fleet ] || exit 0 ;; esac
           # The runner's own _-prefixed dirs (the event file, step file commands) stay until it ends the job.
           tmp="${RUNNER_TEMP:-}"
@@ -972,8 +968,7 @@ jobs:
           set -euo pipefail
           # Keep the pinned archives across jobs on this Mac. The installer checks their hashes on every hit.
           export ZIG_TARBALL_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/cmux/zig-tarballs"
-          # The verified, patched Zig install itself, at its version-pinned path: a warm Mac reuses it with no
-          # download or extraction (install-zig-ci.sh ZIG_KEEP_DIR; 2.6 min cold in run 45562645699).
+          # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-verified-patched-zig-install-itself-l975.md
           export ZIG_KEEP_DIR="$HOME/Library/Caches/cmux-ci/zig"
           ./scripts/install-zig-ci.sh
           GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh
@@ -1117,8 +1112,7 @@ jobs:
       - &nightly-source-download
         name: Download the build source
         id: nightly-source-get
-        # The name is the one the upload used, passed as source_artifact: empty when no pack was uploaded
-        # (already published, one-job nightly, a failed pack), so no job asks for one that is not there.
+        # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-name-is-the-one-the-upload-used-pass-l1120.md
         if: env.PREPARE_REUSED != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.source_artifact != ''
         continue-on-error: true
         timeout-minutes: 5
@@ -1138,8 +1132,7 @@ jobs:
         name: Checkout build ref
         id: checkout-build-ref
         if: steps.nightly-source.outputs.ok != 'true'
-        # A failed checkout gets one clean retry below: on 2026-12-05 an xfs stall on the runner work disk made git
-        # exit 128 ("unable to write new index file") in the nightly App Store shelf job.
+        # Why: docs/ci/nightly-workflow-notes/2026-12-10-a-failed-checkout-gets-one-clean-retry-b-l1141.md
         continue-on-error: true
         uses: *a-checkout
         with:
@@ -2624,8 +2617,7 @@ jobs:
           NIGHTLY_FEEDS: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || inputs.nightly_next_loop_retry != '') && inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.one_job == 'true' && needs.decide.outputs.feeds || '' }}
           GH_TOKEN: ${{ github.token }}  # compare: is the build commit an ancestor of the published source
         run: bash scripts/ci/nightly-steps/resolve-choose-build-commit.sh
-      # Why: a one-job nightly (nightly-next-one) checks out build_sha itself; only the non-gating shelf check
-      # would read this pack, and it checks out on a miss. Skipping it takes 18-52 s off the path to the compile.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-10-why-a-one-job-nightly-nightly-next-one-c-l2627.md
       - name: Pack the build source for later jobs
         id: source-pack
         if: steps.build.outputs.build_sha != '' && steps.build.outputs.already_published != 'true' && needs.decide.outputs.one_job != 'true'
@@ -2853,8 +2845,7 @@ jobs:
         timeout-minutes: 8
         continue-on-error: true
         uses: ./.github/actions/shelf-cargo-seed
-      # Bounded below the job's 45: a build that has not finished by then is a cold one on a loaded runner, and the
-      # job held its runner slot for the whole 45 (2026-12-08). This check does not block publishing.
+      # Why: docs/ci/nightly-workflow-notes/2026-12-10-bounded-below-the-job-s-45-a-build-that-l2856.md
       - name: Every Discover listing installs and shows something, on the build commit
         id: shelf
         timeout-minutes: 30
@@ -2985,9 +2976,7 @@ jobs:
         if: env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true'
         shell: bash
         run: &clear-workspace-git-locks |
-          # Self-hosted macOS runners reuse the workspace. A job cancelled or
-          # killed mid-checkout can leave a stale .git/modules/*/index.lock that
-          # fails every later submodule checkout (e.g. ghostty). Clear them first.
+          # Why: docs/ci/nightly-workflow-notes/2026-12-10-self-hosted-macos-runners-reuse-the-work-l2988.md
           ws="${GITHUB_WORKSPACE:-$PWD}"
           rm -f "$ws/.git/index.lock" 2>/dev/null || true
           if [ -d "$ws/.git/modules" ]; then
@@ -3407,9 +3396,7 @@ jobs:
 
       - &legacy-route-shared-5
         name: Initialize cmux-next notices submodule
-        # rc/** too: a cmux NEXT RC runs the same license check, and without ghostty-next it fails
-        # "ghostty-next/build.zig.zon: missing" after Apple accepted the build (run 48045073524). A classic
-        # rc/** branch (from main) has no ghostty-next gitlink, so the step skips there.
+        # Why: docs/ci/nightly-workflow-notes/2026-12-10-rc-too-a-cmux-next-rc-runs-the-same-lice-l3410.md
         if: github.ref_name == 'nightly-next' || startsWith(github.ref_name, 'rc/')
         shell: bash
         run: |
@@ -3852,8 +3839,7 @@ jobs:
           # so older macOS keeps the previous (legacy) items still in the feed.
           SPARKLE_MINIMUM_SYSTEM_VERSION="$(python3 scripts/ci/appcast_minimum_system_version.py floor "$CHANNEL_APP_PATH")"
           export SPARKLE_MINIMUM_SYSTEM_VERSION
-          # nightly-next ships the deltas from its nearest earlier builds with the build itself (hq#13299).
-          # A build tree from before it has no script: that build publishes full-only, as before.
+          # Why: docs/ci/nightly-workflow-notes/2026-12-10-nightly-next-ships-the-deltas-from-its-n-l3855.md
           if [ "$TRACK" = nightly-next ] && [ -f scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh ]; then
             bash scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh
             exit 0
@@ -5030,9 +5016,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 3
 
-  # The DMG wait, on a shared runner: the VM legs start once this run's DMG is handed over, so no VM host is held while
-  # the build still signs (run 47727630581: four legs sat 1h43 in await-artifact on their VM hosts with no
-  # VM running). Its name starts with "macos-matrix-nightly ", so `due` and `await-job` count it while it runs.
+  # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-dmg-wait-on-a-shared-runner-the-vm-l-l5033.md
   macos-matrix-dmg:
     name: macos-matrix-nightly dmg wait
     needs: [runner-preflight, decide, resolve-nightly-cmux-tui-client, macos-matrix-due]
@@ -5125,8 +5109,7 @@ jobs:
     steps: *macos-matrix-leg-steps
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-04-macos-matrix-pool.md
-  # The verdict of the whole matrix: every images.json major must pass on some host of the pool. A fail is the
-  # build's and is never run elsewhere. publish-nightly and nightly-next-one read this job, as before the pool.
+  # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-verdict-of-the-whole-matrix-every-im-l5128.md
   macos-matrix-nightly:
     needs: [runner-preflight, decide, resolve-nightly-cmux-tui-client, macos-matrix-due, macos-matrix-vm, macos-matrix-retry-route, macos-matrix-vm-fallback]
     if: *macos-matrix-when
@@ -6613,10 +6596,7 @@ jobs:
             published
             exit 0
           fi
-          # A forced build waits its turn; any other run whose source another live run is building is a
-          # duplicate: that run publishes this source, so this one ends now instead of holding a runner and
-          # the feed alarm until it can find the source published. published=true skips the build and retry.
-          # A plain string, not an array: bash 3.2 (a macOS runner's /bin/bash) treats an empty array as unbound under set -u.
+          # Why: docs/ci/nightly-workflow-notes/2026-12-10-a-forced-build-waits-its-turn-any-other-l6616.md
           duplicate=''
           [[ "$FORCE_BUILD" == 'true' ]] || duplicate='--exit-if-building'
           # The script's copy comes from cmux-infra by pin bump; until that copy has the flag, wait as before.
@@ -6914,8 +6894,7 @@ jobs:
       - name: Wait through GitHub API rate limits in this job's gh calls
         if: inputs.nightly_next_unsigned_run == ''
         run: bash .publish-tooling/scripts/ci/gh_budget_wait.sh --install
-      # The adoption holds the R2 publication keys, so a stray-process check comes first, as before every other set
-      # of secrets. Why: docs/ci/nightly-workflow-notes/2026-11-26-nightly-next-one-refuse-stray-processes-before-secrets.md
+      # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-adoption-holds-the-r2-publication-ke-l6917.md
       - name: Refuse stray processes before the source adoption
         id: adopt-source-fence
         if: needs.admit-nightly-next-source.result == 'success'
@@ -7036,9 +7015,7 @@ jobs:
         id: nightly-product
         env:
           GH_TOKEN: ${{ github.token }}
-          # The handoff reads go out on the CI pool App tokens first (each its own hour) and github.token last: the
-          # repository's one github.token bucket is every run's, and spent it compiled run 48218940652 on the signer.
-          # A spent hour waits for its reset within the take's bound. scripts/ci/nightly_prebuild.py Tokens.
+          # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-handoff-reads-go-out-on-the-ci-pool-l7039.md
           GH_TOKEN_SPARES: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           # nightly-next-build (on unless vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER is off) or the compile guest made the app: take it.
           NIGHTLY_NEXT_PREBUILD: ${{ vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER != 'off' && 'on' || vars.NIGHTLY_NEXT_PREBUILD }}
@@ -7286,8 +7263,7 @@ jobs:
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
-      # The bundle size budget reads only the final DMG, so it runs beside the smoke and the delta wait; its
-      # verdict is reported after the feed (the "Bundle size budget" step below).
+      # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-bundle-size-budget-reads-only-the-fi-l7289.md
       - name: Start the bundle size budget
         if: ${{ !env.LEFT_SLOT }}
         continue-on-error: true
@@ -7421,8 +7397,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 5
         run: |
-          # Ran beside the smoke and the delta wait ("Start the bundle size budget"); the deltas join read its
-          # status. A red budget fails this step, after the feed is out.
+          # Why: docs/ci/nightly-workflow-notes/2026-12-10-ran-beside-the-smoke-and-the-delta-wait-l7424.md
           [ "${BUDGET_RESULT:-}" != failed ] || { echo "::error::the bundle size budget failed (its log is in the delta wait step)"; exit 1; }
       # Not the rolling-name DMG (note-32). Fed: no DMG, R2 has it. Why: docs/ci/nightly-workflow-notes/2026-11-27-variant-from-r2.md
       - name: Upload nightly variant artifacts
@@ -8816,8 +8791,7 @@ jobs:
           GH_TOKEN: ${{ steps.reel-read-token.outputs.token || github.token }}
           GH_BUDGET_WAIT_MAX_SECONDS: "0"
         run: |
-          # Only skip publication after reading the signed notes and a complete clip listing.
-          # If the quick lookup fails, the existing publisher can retry discovery.
+          # Why: docs/ci/nightly-workflow-notes/2026-12-10-only-skip-publication-after-reading-the-l8819.md
           set -euo pipefail
           counts=$(python3 scripts/cmux-next/media/reel.py --build "$NIGHTLY_BUILD" \
             --notes "notes/$NIGHTLY_BUILD.json" --clip-count)
