@@ -9,7 +9,7 @@ restore/record around their build; the fat legs restored a dependency-only rust-
 recompiled every workspace crate, 916-1008 s per build step (runs 43630816742, 43630990255).
 
 This pins the fat legs' wiring:
-- each shipped target mounts its own sticky disk on feat-cmux-next pushes, keyed apart from
+- each shipped target mounts its own sticky disk on feat-cmux-next pushes and queued dispatches, keyed apart from
   every thin disk (fat and thin objects never mix) and from the other targets;
 - no sticky disk step admits both LTO modes;
 - the rust-cache restore is skipped when the disk is mounted (restore refuses an existing target);
@@ -46,8 +46,7 @@ WARM = ROOT / "scripts" / "ci" / "machine-channel-warm-target.sh"
 MACOS_CROSS = ROOT / "scripts" / "ci" / "macos-cross.sh"
 STICKY = "useblacksmith/stickydisk@"
 SHIPPED = ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl", "aarch64-apple-darwin")
-NEXT_PUSH = "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'"
-# The pool darwin leg runs on the trees cmux-next dispatches, not only pushes (which skip it).
+# The run-to-completion dispatch runs on the same feat-cmux-next tree as its push.
 NEXT_TREE = "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next'"
 
 
@@ -74,7 +73,7 @@ def is_thin(cond: str) -> bool:
 
 
 def fat_mount_for(target: str) -> dict:
-    """The fat sticky disk step a feat-cmux-next push of TARGET mounts, with its key resolved."""
+    """The fat sticky disk step a feat-cmux-next build of TARGET mounts, with its key resolved."""
     found = []
     for s in sticky_steps():
         cond = str(s.get("if", ""))
@@ -95,12 +94,12 @@ def fat_mount_for(target: str) -> dict:
 
 
 class FatWarmWiring(unittest.TestCase):
-    def test_every_shipped_target_mounts_its_own_fat_disk_on_next_pushes(self) -> None:
+    def test_every_shipped_target_mounts_its_own_fat_disk_on_next_builds(self) -> None:
         keys = {}
         for target in SHIPPED:
             mount = fat_mount_for(target)
             cond = str(mount["if"])
-            self.assertIn(NEXT_PUSH, cond, f"{target}: only feat-cmux-next pushes write the disk")
+            self.assertIn(NEXT_TREE, cond, f"{target}: only feat-cmux-next pushes and queued dispatches write the disk")
             self.assertIn("startsWith(runner.name, 'blacksmith')", cond)
             self.assertIn("runner.os == 'Linux'", cond)
             self.assertTrue(mount.get("continue-on-error"), f"{target}: a failed mount is a cold build")
