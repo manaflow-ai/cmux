@@ -3,23 +3,30 @@ import CMUXAuthCore
 import Foundation
 import Testing
 
-/// The Cloud control plane's account routes: where a request goes and what it carries.
+/// The Cloud control plane's account routes: each call is the daemon's `cloud.owner.account` (one `cmux cloud api`
+/// request on the child's stdin, never Swift HTTP); a fake child stands in for the bundled cmux. The request itself
+/// (path under the mount, headers, body, deadline) is cmux-cloud-api's, tested in `tests/account.rs`.
 @Suite struct CloudAccountAPITests {
-    actor Sent {
-        var requests: [URLRequest] = []
-        func note(_ request: URLRequest) { requests.append(request) }
+    nonisolated final class Seen: @unchecked Sendable {
+        // @unchecked: `requests` is read and written only under `lock`.
+        private let lock = NSLock()
+        private var requests: [[String: Any]] = []
+        func add(_ request: [String: Any]) { lock.withLock { requests.append(request) } }
+        var all: [[String: Any]] { lock.withLock { requests } }
     }
 
     struct SignedOut: Error {}
 
     static let origin = URL(string: "https://api.example.test")!
 
-    func api(space: CMUXBuildSpaceState = .nightly, team: String? = "team_1", sent: Sent = Sent(), status: Int = 200,
-             body: String = "{}") -> CloudAccountAPI {
+    /// The API with a fake child that records each request and prints `line`.
+    func api(space: CMUXBuildSpaceState = .nightly, team: String? = "team_1", seen: Seen = Seen(),
+             bearer: @escaping CloudAccountAPI.Bearer = { "access-1" },
+             line: String = #"{"ok":true,"body":{"status":200,"body":"{}"}}"#) -> CloudAccountAPI {
         CloudAccountAPI(baseURL: CloudAccountAPI.baseURL(apiOrigin: Self.origin, environment: [:]), buildSpace: space,
-                        bearer: { "access-1" }, team: { team }, transport: { request in
-            await sent.note(request)
-            return (Data(body.utf8), HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+                        bearer: bearer, team: { team }, run: { input, _ in
+            seen.add((try JSONSerialization.jsonObject(with: input) as? [String: Any]) ?? [:])
+            return Data((line + "\n").utf8)
         })
     }
 
@@ -41,57 +48,77 @@ import Testing
         #expect(base("  ") == "https://api.example.test/v1/cloud/v2")
     }
 
-    @Test func aReadCarriesTheBearerTheAccountTokenAndTheTeam() throws {
-        let request = try api().request("GET", "v1/model-route/inference", bearer: "access-1", team: "team_1")
-        #expect(request.url?.absoluteString == "https://api.example.test/v1/cloud/v2/v1/model-route/inference")
-        #expect(request.httpMethod == "GET")
-        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer access-1")
-        #expect(request.value(forHTTPHeaderField: CloudAccountAPI.accountTokenHeader) == "access-1")
-        #expect(request.value(forHTTPHeaderField: CloudAccountAPI.teamHeader) == "team_1")
-        #expect(request.value(forHTTPHeaderField: CMUXBuildSpace.headerName) == nil)
-        #expect(request.value(forHTTPHeaderField: "X-Stack-Refresh-Token") == nil)
-        #expect(request.httpBody == nil)
+    @Test func aReadIsTheDaemonsAccountCallAsThePersonInTheTeam() async throws {
+        let seen = Seen()
+        let reply = try await api(seen: seen, line: #"{"ok":true,"body":{"status":200,"body":"{\"state\":\"off\"}"}}"#)
+            .send("GET", "v1/model-route/inference")
+        #expect(reply.status == 200)
+        #expect(String(decoding: reply.body, as: UTF8.self) == #"{"state":"off"}"#)
+        let request = try #require(seen.all.first)
+        #expect(request["call"] as? String == "owner.account")
+        #expect(request["auth"] as? String == "owner")
+        #expect(request["api"] as? String == "https://api.example.test/v1/cloud/v2")
+        #expect(request["credential"] as? String == "access-1")
+        #expect(request["team"] as? String == "team_1")
+        #expect(request["refresh"] == nil)
+        let args = try #require(request["args"] as? [String: Any])
+        #expect(args["method"] as? String == "GET")
+        #expect(args["path"] as? String == "v1/model-route/inference")
+        #expect(args["timeout_ms"] as? Int == 15_000)
+        #expect(args["body_json"] == nil)
     }
 
-    @Test func noTeamSendsNoTeamHeaderAndAWriteCarriesItsJSON() throws {
-        let request = try api().request("PUT", "v1/model-route/retention", body: Data(#"{"consent":true}"#.utf8), bearer: "a", team: " ")
-        #expect(request.value(forHTTPHeaderField: CloudAccountAPI.teamHeader) == nil)
-        #expect(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
-        #expect(request.httpBody == Data(#"{"consent":true}"#.utf8))
+    @Test func aWriteCarriesItsJSONTextAndABlankTeamNamesNone() async throws {
+        let seen = Seen()
+        _ = try await api(team: " ", seen: seen).send("PUT", "v1/model-route/retention", body: Data(#"{"consent":true}"#.utf8))
+        let request = try #require(seen.all.first)
+        #expect(request["team"] == nil)
+        let args = try #require(request["args"] as? [String: Any])
+        #expect(args["method"] as? String == "PUT")
+        #expect(args["body_json"] as? String == #"{"consent":true}"#)
     }
 
-    @Test func aTaggedDevBuildNamesItsSpaceAndAnUntaggedOneSendsNothing() async throws {
-        let dev = CMUXBuildSpaceState(devBuild: true, devTag: "cloud-v2-inf16")
-        let request = try api(space: dev).request("GET", "v1/account/usage", bearer: "a", team: nil)
-        #expect(request.value(forHTTPHeaderField: CMUXBuildSpace.headerName) == "dev:cloud-v2-inf16")
+    @Test func anUntaggedDevBuildRunsNothing() async throws {
+        let seen = Seen()
+        let tagged = api(space: CMUXBuildSpaceState(devBuild: true, devTag: "cloud-v2-inf16"), seen: seen)
+        _ = try await tagged.send("GET", "v1/account/usage")
+        #expect(seen.all.count == 1)
 
-        let sent = Sent()
-        let untagged = api(space: CMUXBuildSpaceState(devBuild: true, devTag: nil), sent: sent)
+        let none = Seen()
+        let untagged = api(space: CMUXBuildSpaceState(devBuild: true, devTag: nil), seen: none)
         await #expect(throws: CMUXBuildSpaceError.self) { _ = try await untagged.send("GET", "v1/account/usage") }
-        #expect(await sent.requests.isEmpty)
+        #expect(none.all.isEmpty)
     }
 
-    @Test func aRefusalIsAnAnswerAndSignedOutSendsNothing() async throws {
-        let sent = Sent()
-        let reply = try await api(sent: sent, status: 403, body: #"{"error":"purchases are not available here"}"#).send("POST", "v1/model-route/credits/checkout", body: Data("{}".utf8))
+    @Test func aRefusalIsAnAnswerAndSignedOutRunsNothing() async throws {
+        let seen = Seen()
+        let refused = #"{"ok":true,"body":{"status":403,"body":"{\"error\":\"purchases are not available here\"}"}}"#
+        let reply = try await api(seen: seen, line: refused).send("POST", "v1/model-route/credits/checkout", body: Data("{}".utf8))
         #expect(reply.status == 403)
         #expect(String(decoding: reply.body, as: UTF8.self).contains("purchases are not available here"))
-        #expect(await sent.requests.count == 1)
+        #expect(seen.all.count == 1)
 
-        let none = Sent()
-        let signedOut = CloudAccountAPI(baseURL: Self.origin, buildSpace: .nightly, bearer: { throw SignedOut() }, team: { nil }, transport: { request in
-            await none.note(request)
-            return (Data(), URLResponse())
-        })
-        await #expect(throws: SignedOut.self) { _ = try await signedOut.send("GET", "v1/account/usage") }
-        #expect(await none.requests.isEmpty)
+        let none = Seen()
+        let signedOut = api(seen: none, bearer: { throw SignedOut() })
+        await #expect(throws: CloudAPIError.notSignedIn) { _ = try await signedOut.send("GET", "v1/account/usage") }
+        #expect(none.all.isEmpty)
 
+        // A team that cannot be used (a managed-team restriction) throws before the daemon is asked.
         let blocked = CloudAccountAPI(baseURL: Self.origin, buildSpace: .nightly, bearer: { "access-1" },
-                                      team: { throw CloudAccessToken.Failure.managed }, transport: { request in
-            await none.note(request)
-            return (Data(), URLResponse())
+                                      team: { throw CloudAccessToken.Failure.managed }, run: { input, _ in
+            none.add((try JSONSerialization.jsonObject(with: input) as? [String: Any]) ?? [:])
+            return Data()
         })
         await #expect(throws: CloudAccessToken.Failure.managed) { _ = try await blocked.send("GET", "v1/model-route/inference") }
-        #expect(await none.requests.isEmpty)
+        #expect(none.all.isEmpty)
+    }
+
+    @Test func noAnswerThrowsTheDaemonsFailureAndNoCmuxRunsNothing() async {
+        let late = api(line: #"{"ok":false,"error":{"kind":"timed_out","path":"/v1/account/usage"}}"#)
+        await #expect(throws: CloudAPIError.timedOut("/v1/account/usage")) { _ = try await late.send("GET", "v1/account/usage") }
+        let notARoute = api(line: #"{"ok":false,"error":{"kind":"transport","message":"not a Cloud account route"}}"#)
+        await #expect(throws: CloudAPIError.transport("not a Cloud account route")) { _ = try await notARoute.send("GET", "v1/ops") }
+        let noCmux = CloudAccountAPI(baseURL: Self.origin, buildSpace: .nightly, bearer: { "access-1" }, team: { nil })
+        await #expect(throws: CloudAPIError.transport("cmux is not available")) { _ = try await noCmux.send("GET", "v1/account/usage") }
     }
 }
