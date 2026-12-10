@@ -59,17 +59,11 @@ class HelpersMatchBuildScripts(unittest.TestCase):
 
 class HelperExecution(unittest.TestCase):
     def test_runs_each_helper_and_returns_success(self) -> None:
-        class FakeProcess:
-            stdout = ()
-
-            def wait(self) -> int:
-                return 0
-
-        with mock.patch.object(npb.subprocess, "Popen", return_value=FakeProcess()) as popen:
+        with mock.patch.object(npb.subprocess, "run", return_value=mock.Mock(returncode=0)) as run:
             self.assertEqual(npb.run_helpers(Path("/tmp/nightly-pr-build-test")), 0)
-        self.assertEqual(popen.call_count, len(npb.HELPERS))
+        self.assertEqual(run.call_count, len(npb.HELPERS))
         self.assertEqual(
-            {call.kwargs["cwd"] for call in popen.call_args_list},
+            {call.kwargs["cwd"] for call in run.call_args_list},
             {Path("/tmp/nightly-pr-build-test") / helper["dir"] for helper in npb.HELPERS},
         )
 
