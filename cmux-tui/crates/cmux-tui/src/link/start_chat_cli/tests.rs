@@ -333,9 +333,9 @@ fn a_free_machine_of_mine_is_not_reused_for_a_new_workspace() {
 
 #[test]
 fn a_new_machine_for_chats_gets_a_free_name() {
-    assert_eq!(pick::new_machine_name(["fs-lane-1"]), "cloud-chats");
-    assert_eq!(pick::new_machine_name(["Cloud-Chats", "cloud-chats-2"]), "cloud-chats-3");
-    assert_eq!(pick::new_machine_name([" cloud-chats "]), "cloud-chats-2");
+    assert_eq!(pick::new_machine_name(["fs-lane-1"], None), "cloud-chats");
+    assert_eq!(pick::new_machine_name(["Cloud-Chats", "cloud-chats-2"], None), "cloud-chats-3");
+    assert_eq!(pick::new_machine_name([" cloud-chats "], None), "cloud-chats-2");
 }
 
 /// #28845: the first try took vm-a; then vm-a dropped its link and the list's

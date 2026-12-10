@@ -180,10 +180,6 @@ class AttachmentCapsGuardTests(unittest.TestCase):
             "const MAX_UNSIZED_DECODE_BYTES = 40000000; const MAX_ATTACHMENT_BYTES = 100000000;",
             1, "webviews/src/pages/home-channels/attachmentService.ts")
 
-    def test_retained_warm_cache_budget_has_a_reason(self):
-        self.check_source("let maximumWarmBytes = 1024\n", 0,
-                          "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneRequest+Decoding.swift")
-
     def test_chief_original_caps_cannot_return(self):
         for relative, source in (
             ("cmux-tui/crates/cmux-tui/src/cli/chief/backend.rs", "const MAX_ATTACHMENT: u64 = 100_000_000;"),

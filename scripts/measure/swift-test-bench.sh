@@ -105,7 +105,7 @@ main() {
   local restore_paths=() path
   if [[ -n "$restore_list" ]]; then
     local items=()
-    IFS=, read -r -a items <<< "$restore_list,"
+    IFS=, read -r -a items < <(printf '%s\n' "$restore_list,")
     for path in ${items[@]+"${items[@]}"}; do
       if ! [[ "$path" =~ ^[A-Za-z0-9_][A-Za-z0-9_.+/-]*$ ]] || [[ "/$path/" == */../* || "/$path/" == */./* || "$path" == */ || "$path" == *//* ]]; then
         echo "swift-test-bench.sh: restore= takes file paths relative to PACKAGE, comma-separated (got '$path')" >&2; exit 2

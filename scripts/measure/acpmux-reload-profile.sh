@@ -51,7 +51,7 @@ build() {
   fi
 }
 
-IFS=, read -r -a profile_list <<<"$profiles"
+IFS=, read -r -a profile_list < <(printf '%s\n' "$profiles")
 for profile in "${profile_list[@]}"; do
   [[ "$profile" == release || "$profile" == devbuild ]] || { echo "error: profile $profile is release or devbuild" >&2; exit 2; }
 done

@@ -11,10 +11,11 @@ import Foundation
 extension WorkspaceRowView {
     /// Applies `style` after the rest of `configure`: the row badge and the trailing time. `trailing` leaves the row as it was.
     func configureBadges(_ ws: SidebarWorkspace, shown: WorkspaceRowContent, style: SidebarRowBadgeStyle,
-                         stackLimit: Int = SidebarRowBadgeStackCap.tunable.defaultValue.limit) {
+                         stackLimit: Int = SidebarRowBadgeStackCap.tunable.defaultValue.limit,
+                         busyUnreadMark: SidebarBusyUnreadMark = SidebarBusyUnreadMark.tunable.value) {
         let badges = WorkspaceRowBadges(unread: ws.unread, activity: shown.activity, stackLimit: stackLimit,
-                                        detailed: shown.detailedStatus || ws.activityFromProgram)
-        needsYouTone = isShowingPlaceholder ? nil : Self.needsYouTone(badges)
+                                        detailed: shown.detailedStatus || ws.activityFromProgram, rules: badgeRules)
+        needsYouTone = isShowingPlaceholder ? nil : Self.needsYouTone(badges, rules: badgeRules)
         guard style != .trailing, !isShowingPlaceholder else {
             shownBadges = (ws.id, [])
             rowBadge.configure([], look: .corner)
@@ -28,15 +29,14 @@ extension WorkspaceRowView {
         }
         // The leading icon slot holds one glyph: a leading status mark is the corner badge in any style.
         let corner = style == .corner || shown.statusLeads
-        // One glyph (`corner`) or the stack, in the trailing slot. A stack keeps its chips only
-        // when glyphs overlap; a lone glyph is bare (no disc behind the spinner or the unread dot,
-        // Lawrence 2026-10-18).
-        let states = corner ? badges.first.map { [$0] } ?? [] : badges.stacked
+        let resolved = SidebarBusyUnreadMark.resolveWorkspaceRow(
+            badges, corner: corner, detailed: shown.detailedStatus || ws.activityFromProgram, statusLeads: shown.statusLeads, mark: busyUnreadMark)
+        let states = resolved.states
         // The same workspace's work just finished: its done glyph settles in once.
         let previous = shownBadges?.workspace == ws.id ? shownBadges?.states : nil
         shownBadges = (ws.id, states)
         let settles = previous.map { WorkspaceRowBadges.settles(from: $0, to: states) } ?? false
-        rowBadge.configure(states, look: states.count > 1 ? .stack : .plain, settles: settles)
+        rowBadge.configure(states, look: resolved.look, unreadOverlay: resolved.overlay, settles: settles)
         // What the badges say goes to VoiceOver, built when it reads them (`RowBadgeView.accessibilityHelp`); the row's
         // hover card shows the same (a1315's cut 3: no tooltip).
         rowBadge.spokenBadges = .init(badges: badges, stacked: !corner)

@@ -153,6 +153,19 @@ class Rfd0135GatesTest(unittest.TestCase):
         popen.assert_not_called()
         self.assertIn("not started", gates.cut_why(run))
 
+    def test_another_jobs_deadline_does_not_stop_the_gate(self) -> None:
+        # Run 47076421035 (12-03): an earlier job's deadline left in a reused runner's temp folder cut the move gate
+        # as "not started". Gate subprocesses use this workflow's deadline, not the shared API wait ledger.
+        with tempfile.TemporaryDirectory() as tmp:
+            now = int(time.time())
+            ledger = Path(tmp) / "gh-budget-wait"
+            ledger.mkdir()
+            (ledger / "deadline").write_text(str(now + 60))
+            env = {"RUNNER_TEMP": tmp, "JOB_END_EPOCH": str(now + 3600)}
+            with mock.patch.dict(os.environ, env):
+                run = gates.run_bounded("echo started", "move drill", shell=True)
+        self.assertEqual((run.returncode, run.stdout.strip(), gates.cut_why(run)), (0, "started", None))
+
     def test_a_cut_gate_is_not_run_with_the_reason(self) -> None:
         def cut(name: str, env: dict[str, str]):
             run = gates.subprocess.CompletedProcess(["cargo"], 124, "", "")

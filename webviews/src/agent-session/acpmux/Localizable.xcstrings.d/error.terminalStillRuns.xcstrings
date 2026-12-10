@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "error.terminalStillRuns" : {
+      "comment" : "Agent pane: why a chat could not take its conversation from a terminal: the agent that runs in that terminal did not quit when asked",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The agent in the terminal did not stop. Quit it there, then switch again."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يتوقف الوكيل في الطرفية. أنهِه هناك ثم بدّل مرة أخرى."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Der Agent im Terminal wurde nicht beendet. Beende ihn dort und wechsle dann erneut."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "El agente del terminal no se detuvo. Ciérralo allí y vuelve a cambiar."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L’agent dans le terminal ne s’est pas arrêté. Quittez-le là-bas, puis basculez à nouveau."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナル内のエージェントが停止しませんでした。ターミナルで終了してから、もう一度切り替えてください。"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "터미널의 에이전트가 중지되지 않았습니다. 터미널에서 종료한 다음 다시 전환하세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "终端中的代理没有停止。请在那里退出它，然后再切换。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "終端機中的代理沒有停止。請在那裡結束它，然後再切換。"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent u terminalu se nije zaustavio. Zatvorite ga tamo, pa prebacite ponovo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agenten i terminalen stoppede ikke. Afslut den der, og skift igen."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L’agente nel terminale non si è fermato. Chiudilo lì, poi passa di nuovo."
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ភ្នាក់ងារនៅក្នុងទែមីណាល់មិនបានឈប់ទេ។ សូមបិទវានៅទីនោះ រួចប្ដូរម្ដងទៀត។"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agenten i terminalen stoppet ikke. Avslutt den der, og bytt igjen."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent w terminalu nie zatrzymał się. Zakończ go tam, a potem przełącz ponownie."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O agente no terminal não parou. Encerre-o lá e alterne novamente."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агент в терминале не остановился. Завершите его там и переключитесь снова."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "เอเจนต์ในเทอร์มินัลยังไม่หยุด ออกจากเอเจนต์ที่นั่น แล้วสลับอีกครั้ง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminaldeki ajan durmadı. Onu orada kapatın, sonra yeniden geçiş yapın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Агент у терміналі не зупинився. Завершіть його там, а потім перемкніться знову."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tác tử trong terminal chưa dừng. Hãy thoát nó ở đó rồi chuyển lại."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

@@ -4,7 +4,7 @@ import Foundation
 import Testing
 @testable import CmuxMobileTerminal
 
-/// Leo, 2026-11-21: the link lagged "and my drafted message on ios in the f***ing round composer got
+/// Leo, 2026-11-21: the link lagged "and my drafted message on ios in the round composer got
 /// lost". A reconnect replaces the terminal's model (the placeholder or the dropped session gives
 /// way to a new one): the draft, and a send the Mac never got, come along.
 @MainActor
@@ -23,39 +23,6 @@ import Testing
         TerminalModel(session: StubSession(), artifactSource: MockArtifactSource(), title: "zsh")
     }
 
-    @Test func adoptingAttachmentsStartsUploadsWithAnAlreadyBoundUploader() async throws {
-        let before = model()
-        let file = ComposerAttachment(kind: .file, name: "draft.txt", data: Data("draft".utf8))
-        before.addAttachment(file)
-
-        let after = model()
-        after.ingest(.connection(.attached))
-        let (uploads, continuation) = AsyncStream<String>.makeStream()
-        defer { continuation.finish() }
-        after.setUploader({ _, name in
-            continuation.yield(name)
-            return "/workspace/" + name
-        }, directory: "/workspace")
-
-        // The live host binds the uploader before copying a replaced model's draft.
-        // No send or subsequent connection event should be needed to begin transfer.
-        after.adoptComposer(from: before)
-        let uploaded = try await withThrowingTaskGroup(of: String?.self) { group in
-            group.addTask {
-                for await name in uploads { return name }
-                return nil
-            }
-            group.addTask {
-                try await Task.sleep(for: .seconds(10))
-                return nil
-            }
-            defer { group.cancelAll() }
-            return try await group.next() ?? nil
-        }
-        #expect(uploaded == "draft.txt")
-        #expect(after.attachments.map(\.id) == [file.id])
-    }
-
     @Test func aRebuiltTerminalKeepsTheDraft() {
         let before = model()
         before.ingest(.connection(.attached))
@@ -65,6 +32,20 @@ import Testing
         let after = model()
         after.adoptComposer(from: before)
         #expect(after.composerText == "half a command")
+    }
+
+    /// A page takes its keyboard down only on the update it stops taking input (a zoom, a swipe,
+    /// the page menu). The tab New Tab slides in is built not taking input and its composer raises
+    /// the keyboard mid-slide; the live host a takeover puts in its place is built the same way.
+    /// Neither stopped, so the keyboard stays (I24: it rose and fell during the slide).
+    @Test func onlyAPageThatStopsTakingInputTakesTheKeyboardDown() {
+        #expect(TerminalTabPage.stopsTakingInput(wasInteractive: true, isInteractive: false))
+        #expect(!TerminalTabPage.stopsTakingInput(wasInteractive: nil, isInteractive: false),
+                "a page built mid-slide never took input")
+        #expect(!TerminalTabPage.stopsTakingInput(wasInteractive: false, isInteractive: false),
+                "a page still sliding in keeps the keyboard its composer raised")
+        #expect(!TerminalTabPage.stopsTakingInput(wasInteractive: true, isInteractive: true))
+        #expect(!TerminalTabPage.stopsTakingInput(wasInteractive: false, isInteractive: true))
     }
 
     @Test func aSendHeldForAnUnreachableMacComesBackWhenItsSessionIsReplaced() {

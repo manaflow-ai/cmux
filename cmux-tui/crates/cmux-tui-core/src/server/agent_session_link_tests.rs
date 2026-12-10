@@ -379,7 +379,11 @@ fn more_calls_than_the_old_cap_wait_on_one_link_and_each_is_answered() {
             std::thread::spawn(move || link.call("session/list", json!({}), WAIT))
         })
         .collect();
-    let answered = callers.into_iter().map(|caller| caller.join().unwrap().unwrap()).count();
+    let mut answered = 0;
+    for caller in callers {
+        caller.join().unwrap().unwrap();
+        answered += 1;
+    }
     assert_eq!(answered, CALLS);
     link.close();
 }

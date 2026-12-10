@@ -74,7 +74,9 @@ test("the buttons lead the footer row, then its age, with no Worked for", () => 
 });
 
 test("a turn stopped within a second still says it stopped", () => {
-  expect(footerLabel(t, footer({ durationMs: 400, status: "cancelled" }))).toBe("You stopped after 0s");
+  expect(footerLabel(t, footer({ durationMs: 400, status: "cancelled", stopCause: "person" }))).toBe(
+    "You stopped after 0s",
+  );
 });
 
 test("a turn whose work folds under Worked for says nothing in its footer", () => {
@@ -323,4 +325,33 @@ test("a failed turn that said nothing draws no footer once its card is gone", ()
   // One that spoke keeps its row (Copy) after its card goes.
   const spoke = renderToStaticMarkup(<TurnFooter row={{ ...failedRow, text: "Half an answer", recovered: true }} />);
   expect(spoke).toContain("cv-turn-actions");
+});
+
+// Leo, 2026-12-01 (ask-0242614a7c), on Fork buttons left standing under turns that failed
+// mid-work once their error cards expired: "these errant fork buttons need to go. i assume errors
+// occured in teh middle, and then they expired, but the space reserved for them and the fork buttons
+// shold also leav eif they expired."
+test("a failed turn that did work goes back to a hover-only footer of no height once its card expired", () => {
+  const midWork = footer({
+    status: "failed",
+    error: "stream timed out",
+    seq: 4,
+    toolCount: 3,
+    turnCopy: [{ kind: "tool", text: "Read a.ts" }] as never,
+  });
+  // Live: the card and the failed line, always shown.
+  expect(renderToStaticMarkup(<TurnFooter row={midWork} />)).toContain("cv-turn-actions--failed");
+  expect(isEmptyFooter(midWork)).toBe(false);
+  // Expired: no failed line, and the footer lays over the turn gap (no reserved line).
+  const expired = { ...midWork, recovered: true as const };
+  const markup = renderToStaticMarkup(<TurnFooter row={expired} />);
+  expect(markup).not.toContain("cv-turn-actions--failed");
+  expect(markup).toContain("cv-turn-actions--empty");
+  expect(isEmptyFooter(expired)).toBe(true);
+  // An expired one that answered keeps its Copy row, hover-only like any answer's.
+  const answered = { ...expired, text: "Half an answer" };
+  const spoke = renderToStaticMarkup(<TurnFooter row={answered} />);
+  expect(spoke).not.toContain("cv-turn-actions--failed");
+  expect(spoke).not.toContain("cv-turn-actions--empty");
+  expect(isEmptyFooter(answered)).toBe(false);
 });

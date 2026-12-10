@@ -49,8 +49,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-read -r runtime device_type device_name <<<"$(xcrun simctl list -j runtimes devicetypes |
-  python3 -I scripts/ci/ios_sim_runtime.py --with-name)"
+read -r runtime device_type device_name < <(printf '%s\n' "$(xcrun simctl list -j runtimes devicetypes |
+  python3 -I scripts/ci/ios_sim_runtime.py --with-name)")
 udid="$(sim create fc-simctl "$device_type" "$runtime")"
 sim boot "$udid"
 sim bootstatus "$udid" -b >/dev/null

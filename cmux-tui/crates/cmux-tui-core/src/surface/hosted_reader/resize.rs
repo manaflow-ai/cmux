@@ -107,6 +107,8 @@ impl HostedReader {
             let kept = (!before.1 && (geometry.cols, geometry.rows) == (cols, rows))
                 .then(|| scrolled_back_anchor(term))
                 .flatten();
+            // The replay carries no OSC 133 marks: the shell is where it was.
+            replacement.carry_prompt_phase_from(term);
             *term = replacement;
             if let Some(anchor) = kept {
                 restore_scrolled_back_anchor(term, &anchor);

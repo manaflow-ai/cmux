@@ -3,8 +3,8 @@
 //! defaults and the disk, observes its main-actor state, and asks here what each means.
 
 use cmux_cloud_start_core::moves::{
-    asks, autosize, bridge, chat_moves, cli, folder, handoff, ledger, machine_update, pin, place,
-    priority, progress, seed, session_transfer, settle, sync_back, targets, wait,
+    asks, autosize, bridge, chat_moves, cli, failure, folder, handoff, ledger, machine_update, pin,
+    place, priority, progress, promote, seed, session_transfer, settle, sync_back, targets, wait,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -61,6 +61,10 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
         b"cloud_move_progress" => {
             let facts: progress::Facts = read(request)?;
             to_value(progress::line(&facts))?
+        }
+        b"cloud_move_failure" => {
+            let request: failure::Request = read(request)?;
+            to_value(failure::classify(&request))?
         }
         b"cloud_move_restarted_daemon" => {
             let answer: cli::Answer = read(request)?;
@@ -483,6 +487,42 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             let off = text(sync_back::SYNC_BACK_OFF_LIST);
             let read_only = text(sync_back::READ_ONLY_LIST);
             to_value(sync_back::answer(policy.as_ref(), &off, &read_only, &folder))?
+        }
+        // RFD 0206 option 3: a folder's promotion row (its line and action), from what the app read
+        // of the seed record and the machine's partial note; this side checks the disk.
+        b"cloud_move_promote_row" => {
+            #[derive(Deserialize)]
+            #[serde(rename_all = "camelCase")]
+            struct Request {
+                local: std::path::PathBuf,
+                #[serde(default)]
+                record: bool,
+                #[serde(default)]
+                partial_reason: Option<String>,
+                #[serde(default)]
+                promoted: bool,
+                #[serde(default)]
+                missing: Option<u64>,
+            }
+            let request: Request = read(request)?;
+            let facts = promote::Facts {
+                record: request.record,
+                local_exists: request.local.exists(),
+                partial_reason: request.partial_reason,
+                promoted: request.promoted,
+                partial_file: request.local.join(promote::PARTIAL_FILE).exists(),
+                missing: request.missing,
+            };
+            to_value(promote::row(&facts))?
+        }
+        // Where a promoted folder comes back (a new folder, never over what is there).
+        b"cloud_move_promote_target" => {
+            #[derive(Deserialize)]
+            struct Request {
+                folder: std::path::PathBuf,
+            }
+            let request: Request = read(request)?;
+            json!({ "target": promote::target(&request.folder, |path| path.exists()) })
         }
         b"cloud_move_moved_chats" => {
             #[derive(Deserialize)]

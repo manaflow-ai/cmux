@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The Chromium login/redirect/popup cases (cases 8-15 of scripts/cmux-next/browser-auth-flows-live.py) in cmux NEXT
 # on a fleet Mac with a console session. Leo 2026-11-24 (after cmux#53071): "> this is fixable. I feel like there is
-# similar thing maybe with probably logins and redirects and popups and whatnot... things to examine and shit"
+# similar thing maybe with probably logins and redirects and popups and whatnot... things to examine and stuff"
 # (ask-2d244f2b2e). A build of the ref (build=here, DEBUG: the debug.* checks need it) or the NIGHTLY DMG is copied
 # into a side instance, as meet-browser.sh does, and the live script drives it with the local fixture provider.
 #   cmux-ci run --class exclusive --label measure --display \

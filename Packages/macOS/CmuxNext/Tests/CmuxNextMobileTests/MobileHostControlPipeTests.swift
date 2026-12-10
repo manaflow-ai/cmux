@@ -59,7 +59,7 @@ import Testing
         let script = try Self.script(in: directory, body: """
         echo '{"type":"need_token"}'
         echo '{"type":"unpaired","phone_device_id":"test-phone"}'
-        read token
+        while read line; do case "$line" in *'"type":"token"'*) break ;; esac; done
         echo '{"type":"online","device_id":"d","team_id":"personal-u"}'
         while read line; do :; done
         """)
@@ -77,83 +77,68 @@ import Testing
         await supervisor.stop()
     }
 
-    /// A stalled acpmux lookup must not consume the phone's approval window.
-    /// The pairing and status events arrive while the endpoint is still held.
-    @Test(.timeLimit(.minutes(1)), arguments: [false, true])
-    func acpmuxRefreshDoesNotHoldPairingOrShutdown(stopWhileHeld: Bool) async throws {
+    /// A cold Mac: hostd asks for acpmux while the app is still starting it (seconds on a cold launch),
+    /// then a phone asks to pair. The pairing request must reach the app while acpmux still starts: the
+    /// answer to `need_acpmux` used to be awaited inside the line pump, so every later line (a pairing
+    /// request, a browser tab, a token) waited for acpmux (T16, the cold Mac app).
+    @Test(.timeLimit(.minutes(1))) func aColdAcpmuxStartDoesNotHoldLaterLines() async throws {
         let directory = try Self.directory()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let identity = MobileHostPairingTests.identity
-        let approval = MobileHostPairingTests.approval
         let script = try Self.script(in: directory, body: """
-        i=0
-        while [ "$i" -lt 32 ]; do
-          echo '{"type":"need_acpmux"}'
-          i=$((i + 1))
+        echo '{"type":"need_acpmux"}'
+        echo '{"type":"unpaired","phone_device_id":"test-phone"}'
+        while read line; do
+          case "$line" in *'"acpmux"'*) echo '{"type":"online","device_id":"d","team_id":"personal-u"}' ;; esac
         done
-        echo '{"type":"pair_request","phone_device_id":"test-phone","name":"Test phone","identity_key":"\(identity)","approval_key":"\(approval)"}'
-        echo '{"type":"online","device_id":"d","team_id":"personal-u"}'
+        """)
+        let gate = AcpmuxGate()
+        let supervisor = MobileHostSupervisor()
+        await supervisor.start(.init(launch: MobileHostTests.launch(executable: script), accessToken: { _ in "h.e.s" },
+                                     acpmux: { await gate.endpoint() }, log: nil))
+        var pairing = supervisor.pairing.makeAsyncIterator()
+        // acpmux is still starting (the gate holds every answer): the phone's request arrives anyway.
+        #expect(await pairing.next() == .unpaired(phoneDeviceID: "test-phone"))
+        #expect(await gate.released == false)
+        await gate.release()
+        // Once acpmux is up, hostd gets its endpoint.
+        for await state in supervisor.states where state.phase == .online { break }
+        await supervisor.stop()
+    }
+
+    /// A cold Mac (T16): the app's daemon state is the first line a new hostd reads, so a phone's first channel
+    /// already waits for the daemon; and an older read of that state that reaches the supervisor late never
+    /// replaces a newer one (a stale `starting` after `ready` would hold every phone's channel).
+    @Test(.timeLimit(.minutes(1))) func theDaemonsStateGoesFirstAndAnOlderReadNeverWins() async throws {
+        let directory = try Self.directory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let script = try Self.script(in: directory, body: """
+        read first
+        case "$first" in
+          *'"state":"starting"'*) echo '{"type":"unpaired","phone_device_id":"starting-first"}' ;;
+          *) echo '{"type":"unpaired","phone_device_id":"something-else-first"}' ;;
+        esac
         while read line; do
           case "$line" in
-            *'"type":"acpmux"'*) echo '{"type":"unpaired","phone_device_id":"endpoint-received"}' ;;
+            *'"state":"restoring"'*) echo '{"type":"unpaired","phone_device_id":"restoring"}' ;;
+            *'"state":"ready"'*) echo '{"type":"unpaired","phone_device_id":"ready"}' ;;
           esac
         done
         """)
-        let gate = AcpmuxEndpointGate()
         let supervisor = MobileHostSupervisor()
+        await supervisor.setDaemonReadiness(.starting, serial: 2)
+        // Read before the one above, arriving after it: ignored.
+        await supervisor.setDaemonReadiness(.ready, serial: 1)
         await supervisor.start(.init(launch: MobileHostTests.launch(executable: script), accessToken: { _ in "h.e.s" },
-                                     acpmux: { await gate.fetch() }, log: nil))
+                                     acpmux: { nil }, log: nil))
         var pairing = supervisor.pairing.makeAsyncIterator()
-        #expect(await pairing.next() == .pairRequest(MobileHostPairRequest(
-            phoneDeviceID: "test-phone", name: "Test phone", identityKey: identity, approvalKey: approval)))
-        for await state in supervisor.states where state.phase == .online { break }
-        await gate.waitForFetch()
-        #expect(await gate.calls == 1)
-        if stopWhileHeld {
-            await supervisor.stop()
-            #expect(await supervisor.current.phase == .off)
-            await gate.release(Self.endpoint)
-        } else {
-            await gate.release(Self.endpoint)
-            #expect(await pairing.next() == .unpaired(phoneDeviceID: "endpoint-received"))
-            await supervisor.stop()
-        }
+        #expect(await pairing.next() == .unpaired(phoneDeviceID: "starting-first"))
+        await supervisor.setDaemonReadiness(.restoring(waitedMs: 5_000), serial: 3)
+        #expect(await pairing.next() == .unpaired(phoneDeviceID: "restoring"))
+        await supervisor.setDaemonReadiness(.starting, serial: 2)
+        await supervisor.setDaemonReadiness(.ready, serial: 4)
+        #expect(await pairing.next() == .unpaired(phoneDeviceID: "ready"))
+        await supervisor.stop()
     }
-
-    @Test(.timeLimit(.minutes(1))) func stoppedAcpmuxSupplyDiscardsLateAnswerAndCannotRestart() async throws {
-        let gate = AcpmuxEndpointGate()
-        let sent = AcpmuxEndpointLog()
-        let supply = MobileHostAcpmuxSupply(fetch: { await gate.fetch() }, send: { sent.record($0.token) })
-        let pending = try #require(await supply.request())
-        await gate.waitForFetch()
-        await supply.stop()
-        #expect(await supply.request() == nil)
-        // The provider deliberately ignores cancellation and returns a valid endpoint.
-        await gate.release(Self.endpoint)
-        await pending.value
-        #expect(sent.values.isEmpty)
-        #expect(await gate.calls == 1)
-    }
-
-    @Test(.timeLimit(.minutes(1))) func unavailableAcpmuxEndpointAllowsAnotherLookup() async throws {
-        let gate = AcpmuxEndpointGate()
-        let sent = AcpmuxEndpointLog()
-        let supply = MobileHostAcpmuxSupply(fetch: { await gate.fetch() }, send: { sent.record($0.token) })
-        let unavailable = try #require(await supply.request())
-        await gate.waitForFetch()
-        await gate.release(nil)
-        await unavailable.value
-        #expect(sent.values.isEmpty)
-        let retry = try #require(await supply.request())
-        await gate.waitForFetch(count: 2)
-        await gate.release(Self.endpoint)
-        await retry.value
-        #expect(sent.values == [Self.endpoint.token])
-        #expect(await gate.calls == 2)
-        await supply.stop()
-    }
-
-    private static let endpoint = (url: URL(string: "ws://127.0.0.1:12345")!, token: "test-token")
 
     private static func directory() throws -> URL {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("cmux-control-pipe-\(UUID().uuidString)")
@@ -169,39 +154,21 @@ import Testing
     }
 }
 
-private actor AcpmuxEndpointGate {
-    private(set) var calls = 0
-    private var waiting: [CheckedContinuation<MobileHostAcpmuxSupply.Endpoint?, Never>] = []
-    private var started: CheckedContinuation<Void, Never>?
-    private var wanted = 1
+/// The app's acpmux on a cold launch: every endpoint read waits until `release()` (acpmux up).
+private actor AcpmuxGate {
+    private(set) var released = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
 
-    func fetch() async -> MobileHostAcpmuxSupply.Endpoint? {
-        calls += 1
-        if calls >= wanted {
-            started?.resume()
-            started = nil
-        }
-        return await withCheckedContinuation { waiting.append($0) }
+    func endpoint() async -> (url: URL, token: String)? {
+        if !released { await withCheckedContinuation { waiting.append($0) } }
+        return (URL(string: "ws://127.0.0.1:4100/")!, "t")
     }
 
-    func waitForFetch(count: Int = 1) async {
-        if calls >= count { return }
-        wanted = count
-        await withCheckedContinuation { started = $0 }
-    }
-
-    func release(_ endpoint: MobileHostAcpmuxSupply.Endpoint?) {
-        for continuation in waiting { continuation.resume(returning: endpoint) }
+    func release() {
+        released = true
+        for continuation in waiting { continuation.resume() }
         waiting.removeAll()
     }
-}
-
-private final class AcpmuxEndpointLog: @unchecked Sendable {
-    private let lock = NSLock()
-    private var tokens: [String] = []
-
-    var values: [String] { lock.withLock { tokens } }
-    func record(_ token: String) { lock.withLock { tokens.append(token) } }
 }
 
 private actor TokenGate {

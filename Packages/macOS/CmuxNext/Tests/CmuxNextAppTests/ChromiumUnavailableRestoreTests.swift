@@ -7,7 +7,8 @@ import Testing
 
 /// A copy of cmux whose Chromium could not start never restores a Chromium tab into WebKit, where it has none
 /// of Chromium's cookies and a signed-in page came back as github.com/login?return_to=… (field log, 2026-10-26).
-/// The tab shows "Chromium unavailable"; Reload tries again.
+/// The tab waits unloaded and says why (the browser could not start, or another copy of cmux holds its profile);
+/// Reload tries again.
 @MainActor @Suite(.serialized) struct ChromiumUnavailableRestoreTests {
     private func cache(_ reason: CEFUnavailableReason?) -> TabContentCache {
         let cache = TabContentCache(daemon: DaemonService(), cef: CEFEngine(layout: nil, stores: .inMemory(), signInCallbacks: CEFSignInCallbacks()), fileInput: NoFileInput())
@@ -20,8 +21,9 @@ import Testing
                              browserRenderer: "frontend", browserEngine: "cef"))
     }
 
-    @Test func onlyAStartFailureHoldsTheTab() {
+    @Test func onlyAStartFailureOrAProfileInUseHoldsTheTab() {
         #expect(CEFUnavailableReason.startFailed("CefInitialize failed").keepsChromiumTabsOutOfWebKit)
+        #expect(CEFUnavailableReason.profileInUse.keepsChromiumTabsOutOfWebKit, "the tab's cookies are in the profile another copy holds")
         #expect(!CEFUnavailableReason.notBundled.keepsChromiumTabsOutOfWebKit, "a build without Chromium keeps its WebKit fallback")
         #expect(!CEFUnavailableReason.downloading(fraction: nil).keepsChromiumTabsOutOfWebKit)
         #expect(!CEFUnavailableReason.downloadFailed("offline").keepsChromiumTabsOutOfWebKit)
@@ -44,6 +46,27 @@ import Testing
         let page = try #require(entry.tab as? DeferredBrowserTab, "no WebKit page: nothing loads")
         #expect(page.engineKind == .cef)
         #expect(page.state.url?.absoluteString == "https://github.com/settings/tokens", "the address bar keeps the tab's page")
+    }
+
+    /// Every waiting tab says why it waits, in the person's words: another copy of cmux holds the browser profile
+    /// (a second copy, field log 2026-12-02), or the browser could not start; never a reason that is not the one.
+    @Test func eachWaitingTabNamesTheRealReason() throws {
+        let profileInUse = CEFUnavailableReason.profileInUse.waitingNotice
+        let startFailed = CEFUnavailableReason.startFailed("CefInitialize failed").waitingNotice
+        #expect(profileInUse.contains("Another copy of cmux") && !startFailed.contains("another copy"))
+        for (reason, notice) in [(CEFUnavailableReason.profileInUse, profileInUse), (.startFailed("CefInitialize failed"), startFailed)] {
+            let cache = cache(reason)
+            let tabs = [restoredChromiumTab(71), restoredChromiumTab(72), restoredChromiumTab(73)]
+            defer { tabs.forEach { cache.release($0.id) } }
+            for tab in tabs {
+                let entry = try #require(cache.browser(for: tab))
+                #expect(entry.tab is DeferredBrowserTab, "\(reason.code): nothing loads")
+                #expect(entry.state.noticeText == notice, "\(reason.code): every restored Chromium tab says why")
+            }
+        }
+        for notice in [profileInUse, startFailed, CEFUnavailableReason.profileInUseMessage] {
+            #expect(!notice.contains("WebKit") && !notice.contains("Chromium"), "no engine names in the notice: \(notice)")
+        }
     }
 
     @Test func reloadTriesAgainAndWaitsAgainWhileChromiumStillCannotStart() throws {

@@ -18,10 +18,12 @@ import Testing
         let recorder = Recorder()
         let coalescer = make(recorder)
         var postsPerFrame: [Int] = []
-        for _ in 0..<15 {
+        for frame in 0..<15 {
             let before = recorder.posts
+            // A display frame starts with its tick (the owed post of the frame before goes then, as this
+            // frame's one post, #67619), then the drag's requests of this frame.
+            if frame > 0 { _ = coalescer.frameDidTick() }
             for _ in 0..<3 { coalescer.request(coalesce: true) }
-            _ = coalescer.frameDidTick()
             postsPerFrame.append(recorder.posts - before)
         }
         #expect(postsPerFrame.allSatisfy { $0 <= 1 }, "posts per frame: \(postsPerFrame)")

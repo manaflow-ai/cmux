@@ -43,10 +43,14 @@ public nonisolated struct AgentHome: Sendable, Equatable {
     /// `base` with its leading anchor (``anchors``) in canonical form, else as given.
     static func anchored(_ base: String, anchors: [String] = AgentHome.anchors) -> String {
         for anchor in anchors {
-            let root = (anchor as NSString).standardizingPath
-            guard root.hasPrefix("/"), root != "/", base == root || base.hasPrefix(root + "/"),
-                  let canonical = AcpmuxPathPolicy.canonical(root) else { continue }
-            return canonical + base.dropFirst(root.count)
+            // The anchor as typed and standardized: standardizingPath drops a leading /private only when the
+            // result exists, so a base under /private/var (not made yet) still reads /private (d37163d4).
+            let typed = anchor.count > 1 && anchor.hasSuffix("/") ? String(anchor.dropLast()) : anchor
+            for root in [typed, (anchor as NSString).standardizingPath] {
+                guard root.hasPrefix("/"), root != "/", base == root || base.hasPrefix(root + "/"),
+                      let canonical = AcpmuxPathPolicy.canonical(root) else { continue }
+                return canonical + base.dropFirst(root.count)
+            }
         }
         return base
     }

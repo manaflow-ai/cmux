@@ -131,51 +131,172 @@ clr_curl() {
   done
 }
 
+# Canonical standard base64 decode: VALUE OUT. Fails if non-canonical or invalid.
+clr_b64_decode() {
+  case "$1" in
+    '' | *[!A-Za-z0-9+/=]*) return 1 ;;
+  esac
+  [ "$((${#1} % 4))" -eq 0 ] || return 1
+  printf '%s' "$1" | openssl base64 -d -A >"$2" 2>/dev/null || return 1
+  [ "$(openssl base64 -A -in "$2" 2>/dev/null)" = "$1" ] || return 1
+}
+
+clr_has_ml_dsa() {
+  case "$(openssl version 2>/dev/null || true)" in
+    "OpenSSL 3."[5-9].* | "OpenSSL 3."[1-9][0-9].* | "OpenSSL "[4-9].* | "OpenSSL "[1-9][0-9].*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # FILE: the payload of the envelope in FILE, to $clr_dir/payload, when a
-# signature by an embedded key covers it.
+# signature by an embedded key covers it (plus ML-DSA-87 when a partner is
+# required or the one-way ratchet has armed).
 clr_verify_envelope() {
   clr_flatten "$1" >"$clr_dir/envelope.flat" || {
     clr_refuse "$2 is not a signed release envelope" "$3"
     return 1
   }
+  if [ -n "$(cut -f 1 "$clr_dir/envelope.flat" | sort | uniq -d)" ]; then
+    clr_refuse "$2 has duplicate envelope fields" "$3"
+    return 1
+  fi
   [ "$(clr_get "$clr_dir/envelope.flat" schema)" = 1 ] || {
     clr_refuse "$2 has an unknown envelope schema" "$3"
     return 1
   }
   clr_b64="$(clr_get "$clr_dir/envelope.flat" payload)"
-  case "$clr_b64" in
-    '' | *[!A-Za-z0-9+/=]*)
-      clr_refuse "$2 has no payload" "$3"
-      return 1
-      ;;
-  esac
-  printf '%s' "$clr_b64" | openssl base64 -d -A >"$clr_dir/payload" 2>/dev/null || {
-    clr_refuse "$2 has a payload that is not base64" "$3"
+  clr_b64_decode "$clr_b64" "$clr_dir/payload" || {
+    clr_refuse "$2 has a payload that is not canonical base64" "$3"
     return 1
   }
-  clr_good=""
   awk -F '	' '$1 ~ /^signatures\.[0-9]+\.key_id$/ { sub(/\.key_id$/, "", $1); print $1 "\t" $2 }' \
     "$clr_dir/envelope.flat" >"$clr_dir/sigs"
+  if [ "$(wc -l <"$clr_dir/sigs" | tr -d ' ')" -gt 32 ]; then
+    clr_refuse "$2 carries too many signatures; nothing was installed" "$3"
+    return 1
+  fi
+  if [ -n "$(cut -f 2 "$clr_dir/sigs" | sort | uniq -d)" ]; then
+    clr_refuse "$2 carries duplicate signature key ids; nothing was installed" "$3"
+    return 1
+  fi
+  clr_pq_keys >"$clr_dir/pq_keys"
+  : >"$clr_dir/pq_good"
+  clr_pq_unchecked=0
+  # Upfront pass: every present ML-DSA-87 signature for a trusted partner must verify (fail closed, no fall-through).
   while IFS='	' read -r clr_at clr_key_id; do
+    clr_pq_row="$(awk -v k="$clr_key_id" '$2 == k { print $1 "\t" $3 "\t" $4; exit }' "$clr_dir/pq_keys")"
+    [ -n "$clr_pq_row" ] || continue
+    clr_cid="${clr_pq_row%%	*}"
+    clr_rest_row="${clr_pq_row#*	}"
+    clr_pq_pub="${clr_rest_row#*	}"
+    # An OpenSSL before 3.5 (Ubuntu 24.04, Debian 12) cannot check ML-DSA-87. Such a host reads the file
+    # classically, as before the partner existed, while no partner is required and its ratchet is not
+    # armed (both refuse below); it never arms its ratchet on a signature it could not check.
+    clr_has_ml_dsa || {
+      clr_pq_unchecked=1
+      continue
+    }
+    [ "$(clr_get "$clr_dir/envelope.flat" "$clr_at.alg")" = "ml-dsa-87" ] || {
+      clr_refuse "$2 has a malformed ML-DSA-87 signature entry ($clr_key_id); nothing was installed" "$3"
+      return 1
+    }
+    clr_sig="$(clr_get "$clr_dir/envelope.flat" "$clr_at.sig")"
+    clr_b64_decode "$clr_sig" "$clr_dir/pq_sig" || {
+      clr_refuse "$2 has an invalid ML-DSA-87 signature ($clr_key_id); nothing was installed" "$3"
+      return 1
+    }
+    [ "$(clr_size "$clr_dir/pq_sig")" -eq 4627 ] || {
+      clr_refuse "$2 has an ML-DSA-87 signature of wrong length ($clr_key_id); nothing was installed" "$3"
+      return 1
+    }
+    printf '%s\n%s\n%s\n' '-----BEGIN PUBLIC KEY-----' "$clr_pq_pub" '-----END PUBLIC KEY-----' >"$clr_dir/pq_key.pem"
+    if ! openssl pkeyutl -verify -pubin -inkey "$clr_dir/pq_key.pem" -rawin -in "$clr_dir/payload" \
+      -sigfile "$clr_dir/pq_sig" >/dev/null 2>&1; then
+      clr_refuse "$2 failed ML-DSA-87 post-quantum signature verification ($clr_key_id); nothing was installed" \
+        "do not install from this file; report it at https://github.com/manaflow-ai/cmux/issues"
+      return 1
+    fi
+    printf '%s\n' "$clr_cid" >>"$clr_dir/pq_good"
+  done <"$clr_dir/sigs"
+  # Classical Ed25519 pass: alg must be absent and decoded signature must be 64 bytes.
+  : >"$clr_dir/ed_good"
+  while IFS='	' read -r clr_at clr_key_id; do
+    [ -z "$(clr_get "$clr_dir/envelope.flat" "$clr_at.alg")" ] || continue
     clr_pub="$(clr_keys | awk -v k="$clr_key_id" '$1 == k { print $2; exit }')"
     [ -n "$clr_pub" ] || continue
     clr_sig="$(clr_get "$clr_dir/envelope.flat" "$clr_at.sig")"
-    case "$clr_sig" in
-      '' | *[!A-Za-z0-9+/=]*) continue ;;
-    esac
+    clr_b64_decode "$clr_sig" "$clr_dir/sig" || continue
+    [ "$(clr_size "$clr_dir/sig")" -eq 64 ] || continue
     printf '%s\n%s\n%s\n' '-----BEGIN PUBLIC KEY-----' "$clr_pub" '-----END PUBLIC KEY-----' >"$clr_dir/key.pem"
-    printf '%s' "$clr_sig" | openssl base64 -d -A >"$clr_dir/sig" 2>/dev/null || continue
     if openssl pkeyutl -verify -pubin -inkey "$clr_dir/key.pem" -rawin -in "$clr_dir/payload" \
       -sigfile "$clr_dir/sig" >/dev/null 2>&1; then
-      clr_good="$clr_key_id"
-      break
+      printf '%s\n' "$clr_key_id" >>"$clr_dir/ed_good"
     fi
   done <"$clr_dir/sigs"
-  [ -n "$clr_good" ] || {
+  [ -s "$clr_dir/ed_good" ] || {
     clr_refuse "$2 is not signed by a cmux release key this installer trusts; nothing was installed" \
       "do not install from this file; report it at https://github.com/manaflow-ai/cmux/issues (or get a newer installer if cmux rotated its keys)"
     return 1
   }
+  # Enforce persistent one-way ML-DSA-87 ratchet and trust-domain-wide required partners.
+  clr_ratchet=""
+  if [ -n "${clr_state:-}" ]; then
+    clr_ratchet="$(dirname "$clr_state")/pq-ratchet"
+    if [ -L "$clr_ratchet" ] || [ -e "$clr_ratchet" ]; then
+      if [ -L "$clr_ratchet" ] || [ ! -f "$clr_ratchet" ] || [ ! -r "$clr_ratchet" ]; then
+        clr_refuse "$2 refused: ML-DSA-87 ratchet file $clr_ratchet is unreadable or a symlink; nothing was installed" \
+          "inspect $clr_ratchet; do not delete it unless you intentionally reset post-quantum enforcement"
+        return 1
+      fi
+      if [ ! -s "$clr_ratchet" ] || grep -Evq '^[0-9a-f]{16}$' "$clr_ratchet" 2>/dev/null; then
+        clr_refuse "$2 refused: ML-DSA-87 ratchet file $clr_ratchet is corrupt; nothing was installed" \
+          "inspect $clr_ratchet; do not delete it unless you intentionally reset post-quantum enforcement"
+        return 1
+      fi
+    fi
+  fi
+  : >"$clr_dir/armed_now"
+  while IFS= read -r clr_ed_id; do
+    if grep -Fxq "$clr_ed_id" "$clr_dir/pq_good" 2>/dev/null; then
+      printf '%s\n' "$clr_ed_id" >>"$clr_dir/armed_now"
+    fi
+  done <"$clr_dir/ed_good"
+  if [ -s "$clr_dir/armed_now" ]; then
+    if [ -n "$clr_ratchet" ]; then
+      mkdir -p "$(dirname "$clr_ratchet")" &&
+        (
+          umask 077
+          {
+            [ ! -f "$clr_ratchet" ] || cat "$clr_ratchet"
+            cat "$clr_dir/armed_now"
+          } | sort -u >"$clr_ratchet.new.$$" &&
+            mv -f "$clr_ratchet.new.$$" "$clr_ratchet"
+        ) || {
+          clr_refuse "cannot persist ML-DSA-87 ratchet to $clr_ratchet; nothing was installed" "$3"
+          return 1
+        }
+    fi
+  else
+    clr_any_req="$(awk '$3 == 1 { print $1; exit }' "$clr_dir/pq_keys")"
+    if [ -n "$clr_any_req" ] && [ "$clr_pq_unchecked" = 1 ]; then
+      clr_refuse "$2 carries an ML-DSA-87 signature that requires OpenSSL 3.5+; nothing was installed" \
+        "upgrade OpenSSL to 3.5 or newer, then run this again"
+      return 1
+    fi
+    if [ -n "$clr_any_req" ]; then
+      clr_refuse "$2 requires an ML-DSA-87 post-quantum signature; nothing was installed" \
+        "do not install from this file; report it at https://github.com/manaflow-ai/cmux/issues"
+      return 1
+    fi
+    if [ -n "$clr_ratchet" ] && [ -f "$clr_ratchet" ]; then
+      clr_keys | awk '{ print $1 }' >"$clr_dir/trusted_ids"
+      if grep -Fxf "$clr_dir/trusted_ids" "$clr_ratchet" >/dev/null 2>&1; then
+        clr_refuse "$2 is missing the ML-DSA-87 post-quantum signature required by the one-way ratchet ($clr_ratchet); nothing was installed" \
+          "do not install a classical-only release after a hybrid ML-DSA-87 release; report it at https://github.com/manaflow-ai/cmux/issues"
+        return 1
+      fi
+    fi
+  fi
 }
 
 # pointer CHANNEL | commit SHA [pinned]

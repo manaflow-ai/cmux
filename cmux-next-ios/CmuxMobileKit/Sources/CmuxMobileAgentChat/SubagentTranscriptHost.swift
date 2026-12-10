@@ -21,6 +21,10 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
     }
     /// The first layout with rows placed the transcript (its top, or its end while running).
     private(set) var positioned = false
+    /// A finished transcript that opened on its end (its start on disk, `SubagentWindow`) keeps
+    /// its end until the reader first scrolls: its rows measured after the first layout grow the
+    /// content below the opening place, which `follows` (running only) does not hold.
+    private var holdsOpeningEnd = false
     private var contentHeight: CGFloat = 0
     let probe: FollowProbe?
     /// Within this of the end counts as on it (a fling that stops just short while a row lands).
@@ -194,6 +198,7 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
         guard !scrollView.isTracking, !scrollView.isDragging else { return }
         if !positioned {
             positioned = true
+            holdsOpeningEnd = follow.follows && !running()
             scrollView.contentOffset.y = follow.follows ? bottomOffset : topOffset
             return
         }
@@ -201,7 +206,7 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
         // At rest the reader's place decides whether the end is followed; while it is, the end is
         // kept exactly (rows measured after the first layout grow the content below it).
         _ = follow.changed(atEnd: onEnd, grew: grew, scrolling: false, running: running())
-        if follows, !jumping, abs(scrollView.contentOffset.y - bottomOffset) > 0.5 {
+        if follows || holdsOpeningEnd, !jumping, abs(scrollView.contentOffset.y - bottomOffset) > 0.5 {
             scrollView.contentOffset.y = bottomOffset
         }
         // Not inside the layout pass: the trim changes the rows this pass lays out.
@@ -219,6 +224,7 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
     /// The reader's finger takes the transcript: following stops this frame, so the end is never
     /// pulled back under a drag. Coming to rest within the end's band follows it again.
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        holdsOpeningEnd = false
         follow.follows = false
     }
 
@@ -234,9 +240,9 @@ struct SubagentTranscriptRepresentable: UIViewControllerRepresentable {
     let store: AgentChatStore
     let subagentID: String
     var probe: FollowProbe?
+    var openFile = OpenFileAction { _, _ in }
     /// The "↓ N new" pill's state, drawn by the screen.
     let newRows: SubagentNewRows
-    var openFile = OpenFileAction { _, _ in }
     /// A subagent row tapped in a nested-subagent card.
     let open: (String) -> Void
 

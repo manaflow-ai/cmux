@@ -1,6 +1,6 @@
-//! A turn ends when its agent ends it (Leo, 2026-10-29: "why the fuck are you still depicted as
+//! A turn ends when its agent ends it (Leo, 2026-10-29: "why are you still depicted as
 //! thinking for 11 hours? This feels like we're not reading the data correctly. Because you're,
-//! like, you clearly just ended some fucking turns, and it still fucking shows this."). A steer
+//! like, you clearly just ended some turns, and it still shows this."). A steer
 //! Claude Code reads after its turn ended starts a new turn, with its own turnId and startedAt;
 //! one it reads during its turn joins that turn. codex-acp folds steers into its turn, as before.
 //! fake_claude.py's "gated: PATH" ends each of its turns on a gate file (`hub/carried_turn.rs`).

@@ -4,8 +4,8 @@ import CmuxNextDesign
 import CmuxNextWakeups
 import Observation
 
-/// Look A, "Quiet glass, picture first" (Leo 2026-11-21: "we need far better ui/ux for our shit! our screen shared scren
-/// look slike ass"): the picture takes the whole pane, letterboxed on the window's material; one 28 pt glass toolbar floats
+/// Look A, "Quiet glass, picture first" (Leo 2026-11-21: "we need far better ui/ux for our stuff! our screen shared scren
+/// look slike bad"): the picture takes the whole pane, letterboxed on the window's material; one 28 pt glass toolbar floats
 /// over its top and fades out while live and idle; View | Control is a segmented control; control shows as a focus edge
 /// and a corner pill; transient states are a small mark and one line, lasting ones a raised label with one primary button.
 ///
@@ -93,6 +93,7 @@ final class MacScreenViewerOverlay: MacScreenThemedView {
     private var picture = CGRect.zero
     private var pointerAtTop = false
     private var toolbarShown = true
+    private var toolbarFadeGeneration = 0
     private var outageMarkDue = false
     private var mark = Mark.none
 
@@ -297,13 +298,15 @@ final class MacScreenViewerOverlay: MacScreenThemedView {
         syncHandle(barShown: shown)
         guard shown != toolbarShown else { return }
         toolbarShown = shown
+        toolbarFadeGeneration &+= 1
+        let gen = toolbarFadeGeneration
         let toolbar = toolbar
         if shown {
             toolbar.autoHidden = false
             Motion.overlays.animate(.fadeIn, in: toolbar, { toolbar.animator().alphaValue = 1 })
         } else {
             Motion.overlays.animate(.fadeOut, in: toolbar, { toolbar.animator().alphaValue = 0 }, completion: { [weak self] in
-                guard let self, !toolbarShown else { return }
+                guard let self, self.toolbarFadeGeneration == gen, !self.toolbarShown else { return }
                 self.toolbar.autoHidden = true
             })
         }
@@ -314,6 +317,7 @@ final class MacScreenViewerOverlay: MacScreenThemedView {
         // The state the fade ends in, with no animation running (a capture mid-animation drew the pane blank).
         hideTimer.cancel()
         toolbarShown = false
+        toolbarFadeGeneration &+= 1
         syncHandle(barShown: false)
         toolbar.autoHidden = true
         toolbar.alphaValue = 0

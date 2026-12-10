@@ -1,9 +1,9 @@
 // l10n-allow-file: test fixture prompts and harness names, not shipped UI.
 // A new chat started from New Tab never draws the agent pane's older empty-chat hero ("What should
 // we build?", its folder and machine row and the Needs you list over a docked composer). Leo,
-// 2026-11-17, on his NIGHTLY after a start failed: "this is an old ass deprecated view. this should
+// 2026-11-17, on his NIGHTLY after a start failed: "this is an old bad deprecated view. this should
 // not have been shown." and "the layout shift when starting a new chat is prob caused by that
-// deprecated-ass screen maybe?".
+// deprecated screen maybe?".
 //
 // The real agent pane (the dev entry) in Chromium, with a stand-in host and a stand-in acpmux daemon
 // whose `session/new` answers late (a loaded Mac). Every painted frame from Return until the chat

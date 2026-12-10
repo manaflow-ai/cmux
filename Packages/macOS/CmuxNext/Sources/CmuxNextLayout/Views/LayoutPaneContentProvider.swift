@@ -77,7 +77,7 @@ final class LayoutViewContext {
     /// A pane's strip clip changed since the last overlay sync (`PaneHostView.setStripClip`): that sync tells the
     /// window once, with its divider lines, and its Chromium pages re-read their clips (`reportInteractiveRects`).
     var stripClipsChanged = false
-    /// Screens whose terminals keep their grids until their panes land (`ScreenContentView.holdsGrids`: nothing sets it now).
+    /// Screens whose terminals keep their grids until their panes land (empty at rest; retained for observer API).
     var gridHoldScreens: Set<ScreenID> = [] {
         didSet { if oldValue.isEmpty != gridHoldScreens.isEmpty { gridHoldDidChange(!gridHoldScreens.isEmpty) } }
     }
@@ -250,7 +250,7 @@ final class LayoutViewContext {
         tearDown(host)
     }
 
-    private func tearDown(_ host: PaneHostView) {
+    func tearDown(_ host: PaneHostView) {
         host.removeFromSuperview()
         host.chrome.removeFromSuperview()
         provider?.releaseContentView(host.content, for: host.pane)
@@ -267,7 +267,7 @@ final class LayoutViewContext {
     /// one frame of 42 ms, and the unzoom made them all again in one frame of 48 ms).
     /// `shown`: a layout change took the pane out and has not shown yet (`ScreenContentView+SnapFrame`): the host shows
     /// as it was until that change shows (``hideRetiredShown(of:)``), and is not torn down before.
-    private(set) var retired: [PaneID: (host: PaneHostView, screen: ScreenID, until: Retirement, shown: Bool)] = [:]
+    var retired: [PaneID: (host: PaneHostView, screen: ScreenID, until: Retirement, shown: Bool)] = [:]
     /// Work that waits for a closing pane to go (``afterClosing(_:id:_:)``), by pane and id.
     private var closingWork: [PaneID: [String: @MainActor () -> Void]] = [:]
     /// Runs work once the current main run-loop pass committed its frame (`AfterFrameCommit`); a test collects it and runs it.
@@ -370,7 +370,7 @@ final class LayoutViewContext {
     }
 
     /// `now`: the pane comes back and the work runs before it shows again; else after this frame's commit.
-    private func runClosingWork(of pane: PaneID, now: Bool = false) {
+    func runClosingWork(of pane: PaneID, now: Bool = false) {
         guard let work = closingWork.removeValue(forKey: pane) else { return }
         if now { for item in work.values { item() } } else { afterCommit { for item in work.values { item() } } }
     }

@@ -314,7 +314,7 @@
       "race": "01a20e97207775249a45135cfb5a17cd",
       "state": "completed",
       "winner": "c2",
-      "reason": "c2 fixes the bug and matches the old shlex behaviour elsewhere. It decides assignment status from per-character quoted flags, so quoting the name, the `+`, the `=` or a bracket makes the word ordinary. Quoted values and subscripts still count as assignments. I ran its 7 unit tests, which pass. Spot checks gave `\"X=1\" gh` -> `([], ['X=1','gh'])`, `X=\"a b\" gh`, `X+=1`, `X[0]=1` and `X[\"a\"]=1` as ass",
+      "reason": "c2 fixes the bug and matches the old shlex behaviour elsewhere. It decides assignment status from per-character quoted flags, so quoting the name, the `+`, the `=` or a bracket makes the word ordinary. Quoted values and subscripts still count as assignments. I ran its 7 unit tests, which pass. Spot checks gave `\"X=1\" gh` -> `([], ['X=1','gh'])`, `X=\"a b\" gh`, `X+=1`, `X[0]=1` and `X[\"a\"]=1` as bad",
       "single": 0.5,
       "single_tests": 0.8928571428571428,
       "pick": 0.0,

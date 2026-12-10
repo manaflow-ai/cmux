@@ -239,7 +239,7 @@ fn a_person_sets_their_own_picture_and_nobody_sets_another_persons() {
 
 #[test]
 fn the_owner_and_a_chief_set_chief_pictures_and_the_aliases_keep_their_shapes() {
-    let server = HeadlessServer::start("participant-avatars-chiefs");
+    let server = HeadlessServer::start_with_multiple_chiefs("participant-avatars-chiefs");
     let mut owner = Conn::open(&server.socket);
     let mut home = Unix::open(&server.socket);
 
@@ -313,7 +313,7 @@ fn the_owner_and_a_chief_set_chief_pictures_and_the_aliases_keep_their_shapes() 
 
 #[test]
 fn the_cli_sets_and_reads_pictures_and_refuses_an_agent_caller() {
-    let server = HeadlessServer::start("participant-avatars-cli");
+    let server = HeadlessServer::start_with_multiple_chiefs("participant-avatars-cli");
     let dir = unique_temp_dir("participant-avatars-cli-files");
     fs::create_dir_all(&dir).unwrap();
     let picture = dir.join("me.png");
@@ -390,7 +390,7 @@ fn a_chief_picture_reaches_the_brain_supervisor_without_a_restart() {
         "app": {"bin_dir": "/opt/cmux-test/bin", "user_name": "Test Person",
                 "chief_title": "Chief", "acpmux_bin": "/opt/cmux-test/bin/acpmux"}})
     .to_string();
-    let mut server = HeadlessServer::start_with_options(
+    let mut server = HeadlessServer::start_with_options_and_multiple_chiefs(
         "participant-avatars-brains",
         None,
         None,

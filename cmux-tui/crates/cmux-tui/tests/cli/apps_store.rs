@@ -110,7 +110,9 @@ impl Apps {
     /// A connection with no hello: the daemon derives origin agent.
     pub(crate) fn agent(&self) -> Client {
         let stream = UnixStream::connect(&self.socket).unwrap();
-        stream.set_read_timeout(Some(Duration::from_secs(12))).unwrap();
+        // A bound on a hung daemon, not a speed check: nightly 48296630961's loaded shelf runner took past 12 s
+        // for one install reply (read_line: WouldBlock at rpc) while the daemon was still working.
+        stream.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
         Client { reader: BufReader::new(stream), next: 100 }
     }
 
@@ -168,7 +170,11 @@ impl Client {
         writeln!(self.reader.get_mut(), "{request}").unwrap();
         loop {
             let mut line = String::new();
-            assert_ne!(self.reader.read_line(&mut line).unwrap(), 0, "the daemon closed");
+            let read = self
+                .reader
+                .read_line(&mut line)
+                .unwrap_or_else(|error| panic!("no reply to {request}: {error}"));
+            assert_ne!(read, 0, "the daemon closed");
             let reply: Value = serde_json::from_str(&line).unwrap();
             if reply["id"] == json!(self.next) {
                 return reply;
@@ -1860,7 +1866,7 @@ fn install_every_listing(apps: &Apps, shelf: Option<&str>) -> Vec<(String, Optio
 }
 
 /// Leo, 2026-11-16: "if i click install it means it works / these dont do
-/// anythin / stop shipping these into the app store if they're fucking busted".
+/// anythin / stop shipping these into the app store if they're busted".
 /// Every app the shipped App Store lists (the first-party directory as the Mac
 /// app hands it to its daemon, with no other app directory, as after #44290) provides
 /// an open target after installation, or a setting switch that changes the daemon's value. A

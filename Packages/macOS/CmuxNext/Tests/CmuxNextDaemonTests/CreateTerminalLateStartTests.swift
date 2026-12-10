@@ -4,8 +4,8 @@ import Testing
 
 /// Leo, 2026-10-21, on a loaded host: Open Agent Session showed "The terminal did not start: timed
 /// out: create-terminal (no reply within 5.0 seconds)", then the terminal appeared late as a bare
-/// shell, never attached to the session ("I JUST NEED TH GUI TO ATTACH WHY DOES IT EVEN HAVE A 5
-/// SECOND FUCKING TIME OUT"). cmux-tui kept starting the terminal after the app gave up.
+/// shell, never attached to the session ("I just need th gui to attach why does it even have a 5
+/// second time out"). cmux-tui kept starting the terminal after the app gave up.
 ///
 /// Socket boundary: a scripted daemon on the real JSON-lines transport. It serves one request at a
 /// time per connection and makes one terminal per mutation id, as cmux-tui does (a keyed

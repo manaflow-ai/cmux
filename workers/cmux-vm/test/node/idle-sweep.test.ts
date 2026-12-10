@@ -4,12 +4,15 @@
  */
 import { Effect, Redacted } from "effect";
 import { expect, it } from "vitest";
-import { IDLE_DELETE_MS, sweepIdleVms } from "../../src/upstream/idle-sweep.ts";
+import { IDLE_DELETE_MS, MAX_AGE_MS, sweepIdleVms } from "../../src/upstream/idle-sweep.ts";
 import { orphanSlug } from "../../src/upstream/orphan-sweep.ts";
 
 const NOW = Date.parse("2026-11-27T02:00:00Z");
 const old = new Date(NOW - IDLE_DELETE_MS - 60_000).toISOString();
 const recent = new Date(NOW - IDLE_DELETE_MS + 60_000).toISOString();
+/** Made inside the maximum lifetime: only the idle rule could take it (and never does, being younger than 24 h). */
+const young = new Date(NOW - MAX_AGE_MS + 60_000).toISOString();
+const aged = new Date(NOW - MAX_AGE_MS - 60_000).toISOString();
 const id = (n: number) => `vm_${String(n).padStart(26, "0")}`;
 
 interface Listed {
@@ -55,26 +58,29 @@ const provider = (vms: Listed[], environment: "staging" | "production" = "stagin
   return { live, deletes, reread, config: { baseUrl: "https://provider.test", apiKey: Redacted.make("key"), environment, fetch } };
 };
 
-it("deletes only our paused or stopped VMs that have not run for 24 h, in every tenant", async () => {
+it("deletes our paused or stopped VMs unused for 24 h, and any settled VM of ours past its 6 h lifetime, in every tenant", async () => {
   const p = provider([
-    ours(1), // paused a day ago: deleted
-    ours(2, { state: "stopped" }), // stopped a day ago: deleted (another tenant)
-    ours(3, { state: "running" }), // running for days: never deleted
-    ours(4, { updatedAt: recent }), // paused within the day
-    ours(5, { lastNetworkActivity: recent }), // reached within the day
-    ours(6, { createdAt: recent, updatedAt: recent, lastNetworkActivity: null }), // made within the day
-    ours(7, { state: "pausing" }),
-    ours(8, {}, "production"), // another environment
-    ours(9, { slug: "someone-else" }), // not our slug
-    ours(10, { metadata: { cmux_env: "staging", cmux_id: "not-an-id" } }),
-    ours(11, { lastNetworkActivity: "garbage" }), // an unreadable time is never old
-    { id: "up-12", slug: "unrelated", state: "paused", createdAt: old, updatedAt: old, lastNetworkActivity: old, metadata: {} },
+    ours(1), // paused a day ago: deleted (idle)
+    ours(2, { state: "stopped" }), // stopped a day ago: deleted (idle, another tenant)
+    ours(3, { state: "running" }), // running for days: deleted (age; Leo 2026-12-03 "get freestyle to 0 used")
+    ours(4, { updatedAt: recent }), // paused within the day but made days ago: deleted (age)
+    ours(5, { state: "running", createdAt: aged, updatedAt: young, lastNetworkActivity: young }), // in use, 6 h old: deleted (age)
+    ours(6, { createdAt: young, updatedAt: young, lastNetworkActivity: null }), // made within 6 h: kept
+    ours(7, { state: "running", createdAt: young, updatedAt: young, lastNetworkActivity: young }), // running, young: kept
+    ours(8, { state: "pausing" }), // mid-change: waits for a later run
+    ours(9, { state: "starting" }),
+    ours(10, {}, "production"), // another environment
+    ours(11, { slug: "someone-else" }), // not our slug
+    ours(12, { metadata: { cmux_env: "staging", cmux_id: "not-an-id" } }),
+    ours(13, { lastNetworkActivity: "garbage" }), // an unreadable time is never old
+    { id: "up-14", slug: "unrelated", state: "running", createdAt: old, updatedAt: old, lastNetworkActivity: old, metadata: {} },
   ]);
   const report = await Effect.runPromise(sweepIdleVms(p.config, { nowMs: NOW, dryRun: false }));
-  expect(report.idle.map((vm) => vm.upstreamId)).toEqual(["up-1", "up-2"]);
-  expect(report.idle.map((vm) => vm.tenant)).toEqual(["tenant-1", "tenant-2"]);
-  expect(report.deleted).toEqual(["up-1", "up-2"]);
-  expect(p.deletes).toEqual(["up-1", "up-2"]);
+  expect(report.idle.map((vm) => vm.upstreamId)).toEqual(["up-1", "up-2", "up-3", "up-4", "up-5"]);
+  expect(report.idle.map((vm) => vm.reason)).toEqual(["idle", "idle", "age", "age", "age"]);
+  expect(report.idle.map((vm) => vm.tenant)).toEqual(["tenant-1", "tenant-2", "tenant-0", "tenant-1", "tenant-2"]);
+  expect(report.deleted).toEqual(["up-1", "up-2", "up-3", "up-4", "up-5"]);
+  expect(p.deletes).toEqual(["up-1", "up-2", "up-3", "up-4", "up-5"]);
   expect(report).toMatchObject({ complete: true, kept: [], failed: [] });
 });
 
@@ -86,13 +92,23 @@ it("a dry run lists the same VMs and deletes nothing", async () => {
   expect(p.deletes).toEqual([]);
 });
 
-it("keeps a VM started since the listing", async () => {
+it("keeps a VM mid-change at the re-read right before its delete", async () => {
   const p = provider([ours(1), ours(2)]);
-  p.reread.set("up-1", { state: "running" });
-  p.reread.set("up-2", { updatedAt: new Date(NOW).toISOString() });
+  p.reread.set("up-1", { state: "starting" });
+  p.reread.set("up-2", { state: "pausing" });
   const report = await Effect.runPromise(sweepIdleVms(p.config, { nowMs: NOW, dryRun: false }));
   expect(report.kept).toEqual(["up-1", "up-2"]);
   expect(p.deletes).toEqual([]);
+});
+
+it("a VM past its lifetime goes even when used since the listing", async () => {
+  // Idle by the listing, then reached: the idle rule no longer holds.
+  const p = provider([ours(1, { createdAt: aged, updatedAt: aged, lastNetworkActivity: aged })]);
+  const now = NOW + IDLE_DELETE_MS; // the listing sees it idle for 24 h ...
+  p.reread.set("up-1", { lastNetworkActivity: new Date(now).toISOString() });
+  const report = await Effect.runPromise(sweepIdleVms(p.config, { nowMs: now, dryRun: false }));
+  // ... but it is past 6 h of life too, so the lifetime rule still deletes it.
+  expect(report.deleted).toEqual(["up-1"]);
 });
 
 it("never sweeps outside staging, whatever the VMs say", async () => {

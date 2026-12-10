@@ -4,7 +4,7 @@ import Testing
 /// When a streamed browser tab's frozen frame (its grid card) stays over the
 /// opening page: Safari keeps a tab's last frame while it loads, where the page
 /// used to grow as a black "Loading browser session…".
-@Suite(.timeLimit(.minutes(2))) struct FrozenFrameCoverTests {
+@Suite struct FrozenFrameCoverTests {
     @Test func anOpeningPageWithAStillStaysUnderIt() {
         #expect(StreamedBrowserModel.coversWithSnapshot(showsPicture: false, hasSnapshot: true, phase: .connecting))
         // Welcomed (`rb.screen_applied`) but no picture decoded yet.

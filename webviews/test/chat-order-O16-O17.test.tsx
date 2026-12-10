@@ -11,6 +11,7 @@ import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { ENTRANCE_MOUNT_MS } from "../src/agent-session/acpmux/conversation/pendingEntrances";
+import { HOLD_SETTLE_MS } from "../src/agent-session/acpmux/summary/heldWhileScrolling";
 import { installJsdomScroller, scrollerEnd } from "./support/jsdomScroller";
 import { teardownDom } from "./support/domTeardown";
 
@@ -51,7 +52,8 @@ Object.assign(scope, replacements);
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 760 });
 installJsdomScroller(dom.window as never, () => 600);
 
-// The pending entrances read `performance.now()`; the test moves that clock instead of waiting.
+// The pending entrances read `performance.now()`; the test moves that clock instead of waiting, and
+// only forward: a page's clock never runs back.
 const realNow = performance.now.bind(performance);
 let skew = 0;
 performance.now = () => realNow() + skew;
@@ -80,7 +82,6 @@ const registry = { user: Row, assistant: Row } as never;
 /// Mounts the chat at its latest row, scrolls the reader to the top, lets three rows arrive, and
 /// scrolls back to the latest after `awayMs`. Returns the entrance classes the arrived rows mount with.
 async function scrollBack(awayMs: number) {
-  skew = 0;
   const host = dom.window.document.createElement("div");
   dom.window.document.body.append(host);
   const root = createRoot(host);
@@ -115,6 +116,10 @@ async function scrollBack(awayMs: number) {
     const rows = history();
     await render(rows);
     await jump(0, "Home", () => mounted("prompt-0") && !mounted("reply-59"));
+    // The reader's scroll is over before the rows arrive: a row that arrives under a scroll is part of
+    // it and draws in place, in both lists. `releaseReaderScroll` (in `jump`) ends the scroll the shipped
+    // list reads from the page; the anchored list's engine reads the time since the view last moved.
+    skew += HOLD_SETTLE_MS + 1;
     expect(host.querySelector('[data-row-id="reply-59"]')).toBeNull();
     const added = [
       arrival("late-1", "user", "Late prompt"),
@@ -124,7 +129,7 @@ async function scrollBack(awayMs: number) {
     await render([...rows, ...added]);
     // Not mounted: the reader is a long way from them (O16).
     for (const item of added) expect(host.querySelector(`[data-row-id="${item.id}"]`)).toBeNull();
-    skew = awayMs;
+    skew += awayMs;
     await jump(scrollerEnd(scroller()), "End", () => added.every((item) => mounted(item.id)));
     return added.map((item) => {
       const node = host.querySelector<HTMLElement>(`[data-row-id="${item.id}"]`);

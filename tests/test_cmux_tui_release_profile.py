@@ -258,12 +258,14 @@ class NightlyReleaseProfileTest(unittest.TestCase):
         rc, _ = self.args("fast")
         self.assertEqual(rc, 2)
 
-    def test_main_and_rc_keep_the_release_profile(self):
+    def test_main_and_rc_build_the_nightly_profile_too(self):
+        # Leo, 2026-12-08, before a release cut with dozens of builds: "if going to 16 lets us do that
+        # We should". main and rc/** build the giants at 16 units like every other ref.
         shipped = profiles()["shipped"]
-        self.assertEqual(shipped["release_profile_main"], "release")
+        self.assertEqual(shipped["release_profile_main"], "nightly")
         self.assertEqual(shipped["release_profile"], "nightly")
         jobs = workflow(ROOT / ".github/workflows/cmux-tui-artifacts.yml")["jobs"]
-        for name in ("build", "build-linux", "build-darwin-fallback"):
+        for name in ("build", "build-linux", "build-linux-retry", "build-darwin-fallback"):
             with self.subTest(job=name):
                 value = jobs[name]["with"]["release_profile"]
                 self.assertEqual(PROFILE_REF.findall(value),
@@ -293,17 +295,19 @@ class BuildProfileSourceTest(unittest.TestCase):
         jobs = workflow(ROOT / ".github/workflows/cmux-tui-artifacts.yml")["jobs"]
         calls = {name: job.get("with") or {} for name, job in jobs.items()
                  if isinstance(job, dict) and job.get("uses") == BUILD_PACKAGE}
-        self.assertEqual(sorted(calls), ["build", "build-darwin-fallback", "build-linux", "build-windows"])
+        self.assertEqual(sorted(calls), ["build", "build-darwin-fallback", "build-linux", "build-linux-retry", "build-windows"])
         keyed = profiles()
+        # A fallback or retry builds the targets its plan found missing, under the same profile.
+        planned_targets = {"build-darwin-fallback": "${{ needs.darwin-fallback-plan.outputs.target_set }}",
+                           "build-linux-retry": "${{ needs.linux-retry-plan.outputs.target_set }}"}
         for name, inputs in calls.items():
             for key in BUILD_DEFINING:
                 if key not in inputs:
                     continue
                 value = str(inputs[key])
                 with self.subTest(job=name, input=key):
-                    if name == "build-darwin-fallback" and key == "target_set":
-                        # The targets `build` left unbuilt, under the same profile.
-                        self.assertEqual(value, "${{ needs.darwin-fallback-plan.outputs.target_set }}")
+                    if name in planned_targets and key == "target_set":
+                        self.assertEqual(value, planned_targets[name])
                         continue
                     if key == "include_windows" and inputs[key] is False:
                         continue  # no Windows leg: those are build-windows' own call

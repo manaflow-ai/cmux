@@ -39,14 +39,24 @@ sys.path.insert(0, os.path.join(ROOT, "scripts", "ci"))
 from pr_test_lanes import Expression, UNKNOWN, truthy  # noqa: E402
 
 
-# These crate-graph WASM checks (remote-web-wasm and its interop sibling, #66901) deliberately run when routing
-# fails. Pin each site and complete condition so another job or a widened condition is still checked.
+# These sites deliberately run when their router fails: the crate-graph WASM checks (remote-web-wasm and its
+# interop sibling, #66901) and the merge's post-merge jobs below. Pin each site and complete condition so another
+# job or a widened condition is still checked.
 INTENTIONAL_FAIL_OPEN = {
     # The tier rule as cmux-tui-spec.yml spells it, full-ci one-shot clause included (CI_FULL_CI_ONE_SHOT).
     ("cmux-tui-spec.yml", "remote-web-wasm", "changes"):
         "${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (inputs.only == '' || inputs.only == 'remote-web-wasm') && (!cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.run == 'true' && needs.changes.outputs.remote_web_wasm != 'false'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('[\"full-ci\",\"ready-to-land\"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}",
     ("cmux-tui-spec.yml", "remote-web-interop", "changes"):
         "${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (inputs.only == '' || inputs.only == 'remote-web-interop') && (!cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.run == 'true' && needs.changes.outputs.remote_web_interop != 'false'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('[\"full-ci\",\"ready-to-land\"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}",
+    # The merge's own post-merge work (#71757): each runs once, on the `closed` event of a merged pull request, so no
+    # re-run follows a failed gate and skipping it would drop the work for good (an issue the merge fixes stays open; a
+    # compile that was late at the merge pages no lane and gets no revert). Every gate step is continue-on-error, so
+    # the gate fails only when its job dies, and then the job runs as it did before the gate
+    # (tests/test_next_closes_issues.py, tests/test_merged_before_compile.py pin that read).
+    ("cmux-next-closes-issues.yml", "close", "gate"):
+        "${{ !cancelled() && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository && needs.gate.outputs.need != 'false' }}",
+    ("cmux-next-merged-before-compile.yml", "check", "gate"):
+        "${{ !cancelled() && github.event.pull_request.merged == true && github.event.pull_request.head.repo.full_name == github.repository && needs.gate.outputs.need != 'false' }}",
 }
 
 

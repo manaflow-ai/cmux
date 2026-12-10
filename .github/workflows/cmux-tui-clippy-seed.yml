@@ -42,7 +42,7 @@ jobs:
   due:
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: is a clippy base seed due
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -71,7 +71,7 @@ jobs:
     name: seed the clippy target
     needs: due
     if: ${{ needs.due.outputs.due == 'true' }}
-    runs-on: cmux-linux
+    runs-on: cmux-linux # owned-only: needs a secret that must not reach a vendor runner
     # 55: whole-workspace clippy (26 min) plus the selections (12 min) filled the old 40, and the cut fell on the
     # workspace delta save every run (06:20Z run 46360943894), so the next seed restored a stale delta and was slow again.
     timeout-minutes: 55

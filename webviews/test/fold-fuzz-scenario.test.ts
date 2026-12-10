@@ -269,7 +269,7 @@ describe("fold fuzz flags", () => {
   });
 });
 
-// docs/design/transcript-animation-rules.md. Leo, 2026-11-22: "i scroll down, some bullshit ABOVE folds...?
+// docs/design/transcript-animation-rules.md. Leo, 2026-11-22: "i scroll down, some nonsense ABOVE folds...?
 // and plays an animation!?"
 describe("stray animation starts", () => {
   const frame = (t: number, scrollTop: number): MotionRecord["frames"][number] => ({

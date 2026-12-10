@@ -1,0 +1,14 @@
+{
+  "caption": "Set the address bar to Compact: it moves into the tab bar, before the tabs.",
+  "frameInterval": 0.25,
+  "steps": [
+    {"title": "Launch", "wait": 2},
+    {"title": "A fixed window", "rpc": {"method": "debug.window_frame", "params": {"frame": [80, 80, 1200, 800]}}, "wait": 0.5},
+    {"title": "A browser tab", "cmux": ["tab", "new-browser", "--url", "https://example.com"], "wait": 3},
+    {"title": "Compact", "cmux": ["settings", "set", "browser.addressBarLayout", "compact"], "wait": 2, "clip": true},
+    {"title": "Separate", "cmux": ["settings", "set", "browser.addressBarLayout", "separate"], "wait": 2, "clip": true},
+    {"title": "Compact again", "cmux": ["settings", "set", "browser.addressBarLayout", "compact"], "wait": 2, "clip": true},
+    {"title": "Back to the usual layout", "cmux": ["settings", "reset", "browser.addressBarLayout"], "wait": 0.5}
+  ],
+  "crop": [0.19, 0, 0.81, 0.2]
+}

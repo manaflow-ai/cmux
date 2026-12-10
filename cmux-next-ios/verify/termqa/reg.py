@@ -97,7 +97,7 @@ def install(build):
         sim.tap_el(p[0])
         sim.wait_any([dict(contains="Connect your Mac"), dict(label="Workspaces", kind="RadioButton")], timeout=20)
     if sim.find(contains="Connect your Mac"):
-        sim.wait(ident="connect-mac.status", timeout=30)
+        sim.wait(ident="connect-mac.mac.allowed", timeout=90)  # the rig Mac allowed the phone
         rigsetup.continue_probe(sim)
     if sim.wait(label="Turn on notifications", timeout=3):
         sim.tap_q(label="Not now", kind="Button")

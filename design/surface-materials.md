@@ -45,7 +45,7 @@ chat adoption and before/after galleries are specified in
 | web-content | **web** | clear on the window material; docked bars at the chrome level | chat, New Tab, Settings, Home pages, markdown, diff, history, onboarding |
 | web-host | native shell, web content | real glass under or around the page's content | host glass, popups past a pane's edge (`WebPopupHost`, `DeclarativePopupHost`), the dialog page, web cards, the sidebar's Updated card, Session Info's panel, icon picker, quick composer |
 | sidebar-card | native | card veil | Update Ready, notices, Now Playing |
-| native-overlay | native | real glass | the floating native surfaces that exist today: palette, toasts, find bars, HUDs (which-key, zoom), drag ghosts, browser bubbles and cards, Chief pet, permission request, notifications panel, Home sheets. **A closed set.** |
+| native-overlay | native | real glass | the floating native surfaces that exist today: palette, toasts, find bars, HUDs (which-key, zoom), drag ghosts, browser bubbles and cards, permission request, notifications panel, Home sheets. **A closed set.** |
 | material-source | native | real glass | the shared glass itself and the hosts built on it: `Glass`, `GlassPanelView`, `OverlaySurface`, tooltip, hover card, find pill, shortcut chip |
 | scene-renderer | native | real glass or card veil | the Apps scene renderer, which draws the material each scene node names, and the glass card an app overlay (`presentation.overlay`) draws its scene on |
 | debug | native | real glass | Debug fixtures and playgrounds, never shipped |
@@ -72,9 +72,9 @@ What the rule means in practice:
 
 Leo, 2026-11-11, on the context card over the composer beside the model picker and the native menus:
 
-> Like, man, it's really f***ing ugly when it mixes like this, you know?
+> Like, man, it's really ugly when it mixes like this, you know?
 
-> The whole point is to have things show through to show off the f***ing art. The point is, the
+> The whole point is to have things show through to show off the art. The point is, the
 > styles mix and they don't look good. So they need to look good.
 
 His reference is the account menu of a desktop chat app: one translucent surface, one radius, one row rhythm.
@@ -152,12 +152,13 @@ shrinks.
 | Tooltips, hover cards | material-source | real glass | `CmuxNextDesign/Tooltip/TooltipPanel.swift`, `HoverCards/HoverCardPanel.swift` |
 | Toasts | native-overlay | real glass (the toast role: Liquid Glass on macOS 26, the blur before it, opaque under Reduce Transparency) | `CmuxNextDesign/Toast/CmuxToastView.swift`, `CmuxToastOverlayHost.swift` |
 | Find bars (terminal, browser) | native-overlay | real glass (the find pill) | `CmuxNextDesign/FindPill/FindPillView.swift` |
+| Terminal dimensions chip ("65×48" while a phone sizes the pane) | native-overlay | real glass (the chip level, a capsule under the find pill) | `CmuxNextTerminal/TerminalSizedForChip.swift` |
 | Which-key HUD, pane zoom, shortcut chips | native-overlay | real glass | `WhichKeyOverlay.swift`, `PaneZoomIndicatorView.swift` |
 | Tab and link drag ghosts, drop overlay | native-overlay | real glass | `TabDragGhostPanel.swift`, `LinkDragGhost.swift`, `DropOverlayGlassRenderers.swift` |
 | Browser bubbles and cards (page info, extensions, bookmarks, downloads, notices, prompt bar) | native-overlay | real glass | `CmuxNextBrowser/UI/*`, `PageInfo/UI/PageInfoPanel.swift` |
 | Permission request, notifications panel, restart notice, update sheet | native-overlay | real glass | `PermissionRequestPanel.swift`, `NotificationsPanelView.swift` |
 | Home sheets, recipient suggestions, agent pill card | native-overlay | real glass | `CmuxNextHome/*` |
-| Chief pet, quick composer | native-overlay / web-host | real glass | `CmuxNextFloating/*` |
+| Quick composer | native-overlay / web-host | real glass | `CmuxNextFloating/*` |
 | Right-click menus | system-menu | system | `CmuxNextDesign/Overlay/WebContextMenu.swift`, `CmuxNextPages/PageMenuPresenter.swift` |
 | Debug Settings | (debug, SwiftUI) | flat | `CmuxNextSettingsWindow/SettingsPane.swift` |
 

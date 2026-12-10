@@ -55,7 +55,6 @@ const inPlace =
 
 function cloudStartHandlers(record: Recorder) {
   return {
-    onAnswer: inPlace(record, "answer the start's question"),
     // retry-prompt-ok: CloudStartView's Retry sends the start prompt again and starts a billed Cloud machine.
     onRetry: inPlace(record, "retry the start"),
     // cloudSignInRetry: the browser sign-in, then the same start goes again by itself.
@@ -143,7 +142,7 @@ const HOST_ANSWERS: readonly HostAnswer[] = [
     message: "Claude Code did not start on paint-dev.",
     from: "checklist-harness",
   },
-  // CloudStartChat: a Pro refusal keeps its own code (CloudStartView's Upgrade, This Mac, Not now).
+  // CloudStartChat: a Pro refusal keeps its own code (CloudStartView's pricing dialog).
   { id: "cloud_plan_required", code: "cloud_plan_required", message: "Cloud machines need a Pro plan." },
   // The same refusal in a team that is not the person's own (CloudStartChat `teams`): "This team has no Cloud plan".
   {

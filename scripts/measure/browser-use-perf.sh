@@ -75,7 +75,7 @@ bench=(python3 -I tests/automation-bench/perf/bench.py --deps "$work/deps" --chr
 status=0
 [[ "$runs" != 0 ]] && { "${bench[@]}" --runs "$runs" --out "$work/out" | sed 's/^/BROWSER-USE-PERF warm /' || status=1; }
 [[ "$cold" != 0 ]] && { "${bench[@]}" --cold "$cold" --out "$work/out" | sed 's/^/BROWSER-USE-PERF cold /' || status=1; }
-yt_tools="$(tr ',' '\n' <<<"$tools" | grep -v -e '^cmux-cli$' -e '^cmux-tuned$' | paste -sd, -)"
+yt_tools="$(tr ',' '\n' < <(printf '%s\n' "$tools") | grep -v -e '^cmux-cli$' -e '^cmux-tuned$' | paste -sd, -)"
 [[ "$youtube" != 0 ]] && { "${bench[@]}" --tools "$yt_tools" --task youtube --runs "$youtube" --out "$work/out" | sed 's/^/BROWSER-USE-PERF youtube /' || status=1; }
 echo "BROWSER-USE-PERF-LOAD end $(sysctl -n vm.loadavg)"
 python3 -I - "$work/out" "$root/browser-use-perf.json" <<'PY'

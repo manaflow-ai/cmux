@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 #endif
 @testable import CmuxHomeCore
 
-// Leo, 2026-10-26: "why the FUCK SHOULD THERE BE A FUCKING SIZE CAP ANYWAYS ... I ALREADY SAID WE NEED
+// Leo, 2026-10-26: "why should there be a size cap anyways ... I already said we need
 // ARBITARRILY LARGE FILES OF ANY TYPE". A send with more files than the owner's parts per message
 // (`HomeAttachmentPolicy.maxParts`, cmux-conversation `MAX_PARTS`) was refused as `tooManyParts`, and
 // the native composer refused the 16th file. Now the send goes as several messages, in order.

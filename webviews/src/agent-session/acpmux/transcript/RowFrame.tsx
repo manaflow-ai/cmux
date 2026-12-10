@@ -10,7 +10,7 @@ import React, {
 import { LOAD_FADE_CLASS } from "../../shared/loadFade";
 import { rowFrameStyle } from "../conversation/settledRowSkip";
 import { sendPopEnabled } from "../chatDisplay";
-import { holdEntranceForFirstFrame } from "../conversation/entranceClock";
+import { holdEntranceForFirstFrame, watchStalledEntrances } from "../conversation/entranceClock";
 import { markRecapEntrance } from "../conversation/turnEndFold";
 import { NEXT_STEP } from "../conversation/turns";
 import { type AcpmuxRow, type StatusEdge, rowFrameKey, isLineRow, SINCE_DIVIDER } from "../model";
@@ -172,6 +172,7 @@ export const RowFrame = React.memo(function RowFrame({
   offscreen,
   placedHeight,
   shelved,
+  measureRef,
   children,
 }: {
   row: AcpmuxRow;
@@ -258,12 +259,21 @@ export const RowFrame = React.memo(function RowFrame({
   githubRepository?: string;
   /// Which repository the row's bare `#N` names (conversation/bareReferences.ts).
   referenceScope?: ReferenceScope;
+  /// Optional TanStack Virtual `measureElement` ref callback attached to the `<article>` element.
+  measureRef?: (node: HTMLElement | null) => void;
   children: React.ReactNode;
 }) {
   acpmuxPerf.span("row.renders", 1);
   if (acpmuxPerf.enabled) acpmuxPerf.render(`row:${row.id}`);
   const t = useT();
   const ref = useRef<HTMLElement>(null);
+  const setArticleRef = useCallback(
+    (node: HTMLElement | null) => {
+      ref.current = node;
+      measureRef?.(node);
+    },
+    [measureRef],
+  );
   const [arrived] = useState(enter);
   const [entering] = useState(enter && enterUnseen !== true);
   // Prompts and replies get the message-specific entrance. Tool/status rows keep the existing
@@ -363,6 +373,8 @@ export const RowFrame = React.memo(function RowFrame({
   // Pop In Sent Prompts is on) waits for its first frame the same way; other messages keep their own send clock.
   const holdEntranceOnMount = useEffectEvent(() => {
     if (!entering || !ref.current) return undefined;
+    // An entrance WebKit never plays is finished, never left at opacity 0 (entranceClock.ts).
+    watchStalledEntrances(ref.current.ownerDocument);
     if (messageEntering)
       return row.kind === "user" && sendPopEnabled()
         ? holdEntranceForFirstFrame(ref.current, undefined, true)
@@ -449,8 +461,9 @@ export const RowFrame = React.memo(function RowFrame({
   const integralTop = Math.floor(placedTop);
   return (
     <article
-      ref={ref}
+      ref={setArticleRef}
       id={rowDomId(row.id)}
+      data-index={index}
       data-row-id={row.id}
       data-row-card={row.ended ? "true" : undefined}
       data-opens-turn={opensTurn ? "true" : undefined}

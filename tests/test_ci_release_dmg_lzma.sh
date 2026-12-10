@@ -14,7 +14,7 @@ line_of() {
 create_line="$(line_of 'create-dmg \')"
 convert_line="$(line_of 'hdiutil convert')"
 format_line="$(line_of 'Expected ULMO')"
-sign_line="$({ grep -n -E 'codesign --force --timestamp --keychain build.keychain' "$WORKFLOW" || true; } | awk -F: -v after="${create_line:-0}" '$1 > after {print $1; exit}')"
+sign_line="$({ grep -n -E 'codesign-retry\.sh --force --timestamp --keychain build.keychain' "$WORKFLOW" || true; } | awk -F: -v after="${create_line:-0}" '$1 > after {print $1; exit}')"
 
 if [ -z "$create_line" ] || [ -z "$sign_line" ]; then
   echo "FAIL: release.yml no longer has the create-dmg and DMG codesign steps this test expects" >&2

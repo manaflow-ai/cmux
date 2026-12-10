@@ -1,0 +1,19 @@
+{
+  "id": "agent-start-reads-the-daemon",
+  "title": "The phone's first message in an agent tab nobody sent in starts its chat on any current Mac: whether the Mac starts an app tab's chat is read from its daemon's identify, never from the host's version list, and only a daemon older than the app-tab start reads as older; a tab with no agent picked names no harness, so the Mac starts its default",
+  "source": [
+    "pr:74653"
+  ],
+  "kit": [
+    "CmuxMobileLiveTests/StartOnSendAgentSourceTests"
+  ],
+  "ui": [],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/StartOnSendAgentSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/DaemonTree.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/OpenedURL.swift"
+  ]
+}

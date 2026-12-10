@@ -182,6 +182,7 @@ impl Surface {
                 terminal_metadata: Mutex::new(Default::default()),
                 tail_pin: Default::default(),
                 port_mark: Default::default(),
+                hookless_probe: Default::default(),
                 command_tracker: Mutex::new(Default::default()),
                 mouse_encoders: RankedMutex::new(
                     LockRank::Leaf,
@@ -426,5 +427,29 @@ impl Surface {
             .lock()
             .unwrap()
             .apply(ghostty_vt::ProgramStatusEvent::Report(report), at_ms);
+    }
+    /// The OSC 7501 `alerts` as the output reader and the terminal publisher
+    /// handle them: this terminal's rate limit, then the mux's post.
+    #[cfg(test)]
+    pub(crate) fn post_program_status_alerts_for_test(
+        &self,
+        alerts: Vec<crate::program_status::ProgramStatusAlert>,
+    ) {
+        let pty = self.as_pty().expect("a PTY surface");
+        let mux = pty.mux.upgrade().expect("a live mux");
+        let notifications = pty
+            .terminal_metadata
+            .lock()
+            .unwrap()
+            .admit_program_status_alerts(alerts, Instant::now());
+        mux.post_terminal_notifications(self.id, notifications);
+    }
+
+    /// Clears this terminal's notification rate limit, as a second without a
+    /// notification would.
+    #[cfg(test)]
+    pub(crate) fn forget_notification_rate_limit_for_test(&self) {
+        let pty = self.as_pty().expect("a PTY surface");
+        pty.terminal_metadata.lock().unwrap().forget_rate_limit_for_test();
     }
 }

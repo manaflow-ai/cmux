@@ -2,7 +2,7 @@
 //! started) are loading, not hung, and a stall the renderer restarts cannot clear is not answered by
 //! a renderer kill every 30 s.
 //!
-//! Leo, 2026-11-22 06:44Z: "also holy fuck idk why there was some sort of situation just now that
+//! Leo, 2026-11-22 06:44Z: "also wow idk why there was some sort of situation just now that
 //! compLETELY blanked out this agent chat + the update notes". On cosmic-gray (load 133 on 15
 //! cores) a `web-dev.json` change at 06:41:33.121Z reloaded every served page at the same ms; the
 //! documents finished loading only at 06:42:17Z and 06:42:45Z. Health read the loading pages as

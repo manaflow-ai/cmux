@@ -56,7 +56,7 @@ const shown = () =>
     button.getAttribute("data-quick-action"),
   );
 
-test("the header shows Changes, Terminal and Browser; Preview, New tab, Files and Split Down fold into the chat menu", async () => {
+test("the header shows Changes, Terminal and Browser; chat menu never duplicates visible Changes or dumps hidden tab/files/split tools", async () => {
   const { createRoot } = await import("react-dom/client");
   const { ChatHeaderTools } = await import("../src/agent-session/acpmux/header/ChatHeaderTools");
   const { configureQuickActions } = await import("../src/agent-session/acpmux/header/quickActions");
@@ -88,24 +88,19 @@ test("the header shows Changes, Terminal and Browser; Preview, New tab, Files an
   render();
   expect(shown()).toEqual(["changes", "terminal", "browser"]);
   await act(async () => void openPicker("Chat actions"));
-  // The chat's page is Preview's row, never the globe's (https://github.com/manaflow-ai/cmux/issues/49623).
-  expect(labels()).toEqual(["Changes", "Preview", "New tab", "Files", "Split Down", "Rename"]);
+  // Changes is already visible as a header button (not duplicated), and New tab / Files / Split Down are never dumped into "...".
+  // Preview folds only when relevant and not shown as a button.
+  expect(labels()).toEqual(["Preview", "Rename"]);
   const rows = () => [...doc.querySelectorAll<HTMLElement>(".acpmux-chat-menu-popover .acpmux-chat-menu-item")];
-  await act(async () => rows()[4].click());
-  expect(runs).toEqual(["splitDown:toggle"]);
-  await act(async () => void openPicker("Chat actions"));
-  await act(async () => rows()[1].click());
-  expect(runs).toEqual(["splitDown:toggle", "preview:http://localhost:5173/:toggle"]);
-  await act(async () => void openPicker("Chat actions"));
   await act(async () => rows()[0].click());
-  expect(runs).toEqual(["splitDown:toggle", "preview:http://localhost:5173/:toggle", "changes:toggle"]);
+  expect(runs).toEqual(["preview:http://localhost:5173/:toggle"]);
 
-  // Shown in the header again: its button is back and "..." no longer lists it.
-  act(() => configureQuickActions({ quickActions: ["changes", "terminal", "browser", "splitDown"] }));
+  // Shown in the header too: Preview leaves "..." once its button is visible.
+  act(() => configureQuickActions({ quickActions: ["changes", "terminal", "browser", "preview"] }));
   render();
-  expect(shown()).toEqual(["changes", "terminal", "browser", "splitDown"]);
+  expect(shown()).toEqual(["changes", "terminal", "browser", "preview"]);
   await act(async () => void openPicker("Chat actions"));
-  expect(labels()).toEqual(["Changes", "Preview", "New tab", "Files", "Rename"]);
+  expect(labels()).toEqual(["Rename"]);
   act(() => root?.unmount());
   root = undefined;
   configureQuickActions({});
@@ -147,23 +142,21 @@ test("a hidden Changes or Preview folds into the chat menu while it applies; the
   };
   act(() => configureQuickActions({ quickActions: ["terminal", "browser"] }));
 
-  // No edits, no page, no Files handler (a remote chat): only New tab folds.
+  // No edits, no page: nothing folds into "...".
   render({});
-  expect(await open()).toEqual(["New tab", "Rename"]);
-  // Edits: Changes folds; with the side tabs shown, New tab reads Hide tabs.
+  expect(await open()).toEqual(["Rename"]);
+  // Edits while Changes is hidden from quick actions: Changes folds (Hide tabs / New tab never dumped).
   render({ hasChanges: true, sideTabs: true });
-  expect(await open()).toEqual(["Changes", "Hide tabs", "Rename"]);
+  expect(await open()).toEqual(["Changes", "Rename"]);
   await act(async () => (doc.querySelector(".acpmux-chat-menu-popover .acpmux-chat-menu-item") as HTMLElement).click());
   expect(runs).toEqual(["changes:toggle"]);
-  // The diff and the preview opened since this render: the refresh as "..." opens lists both. Browser
-  // never stands in for Preview, so the preview folds beside a Browser button too
-  // (https://github.com/manaflow-ai/cmux/issues/49623).
+  // The diff and the preview opened since this render: the refresh as "..." opens lists both when hidden from quick actions.
   render({ refresh: [HEADER_ACTIONS.changes, HEADER_ACTIONS.preview] });
-  expect(await open()).toEqual(["Changes", "Preview", "New tab", "Rename"]);
+  expect(await open()).toEqual(["Changes", "Preview", "Rename"]);
   // Without a Browser button, the same.
   act(() => configureQuickActions({ quickActions: ["terminal"] }));
   render({ refresh: [HEADER_ACTIONS.changes, HEADER_ACTIONS.preview] });
-  expect(await open()).toEqual(["Changes", "Preview", "New tab", "Rename"]);
+  expect(await open()).toEqual(["Changes", "Preview", "Rename"]);
   act(() => configureQuickActions({ quickActions: ["terminal", "browser"] }));
   // Quick Chat has no tab tools: nothing folds.
   act(() => setHeaderState({ lit: [] }));

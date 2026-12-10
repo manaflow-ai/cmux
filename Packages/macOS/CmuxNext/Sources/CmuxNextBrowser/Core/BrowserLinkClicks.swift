@@ -75,8 +75,8 @@ public nonisolated struct BrowserLinkClickMapping: Hashable, Sendable {
     public var middleClick: BrowserLinkAction
 
     /// Chrome's defaults (what a script's request without a user gesture
-    /// follows). cmux's own Cmd-click default (`linkPlacement`) comes from
-    /// cmux.json `browser.links.cmdClick`.
+    /// follows), which are also cmux.json `browser.links`'s defaults (a
+    /// person's own choices come from there).
     public static let chrome = BrowserLinkClickMapping()
 
     public init(cmdClick: BrowserLinkAction = .backgroundTab, cmdShiftClick: BrowserLinkAction = .foregroundTab,

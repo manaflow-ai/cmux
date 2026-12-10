@@ -137,8 +137,8 @@ import Testing
     /// sync, so the page follows its pane's page area at each frame's size, and its landing (`notifyPaneMotionSettled`)
     /// ends it, with the page at the final size. The page window stays attached all along, as in a key resize (RESIZE P0
     /// 5): detached (#37754), a page in a pane that grew upward showed at its old place, clipped or blank, and snapped at
-    /// the landing (Leo 2026-11-08, ask-1cbd6386ac, softened: "the upwards thing ... shit doesn't look right, shit is not
-    /// smooth, shit lags"). The main thread never waits for it.
+    /// the landing (Leo 2026-11-08, ask-1cbd6386ac, softened: "the upwards thing ... stuff doesn't look right, stuff is not
+    /// smooth, stuff lags"). The main thread never waits for it.
     @Test func aSplitOrCloseSpringShowsThePageAtThePanesSizeInEveryFrameWithItsWindowAttached() throws {
         PageSpyShim.forkAPI = 30
         PageSpyShim.hostingContext = 7

@@ -59,7 +59,7 @@ impl Hub {
 
     /// Set (or, with None, clear) the icon every surface draws for `session`
     /// (`session_icon.rs`). Any client that may rename the chat may set it; nothing else is
-    /// asked (Leo, 2026-11-22: "WE'D BETTER NOT HAVE BULLSHIT LOCKS").
+    /// asked (Leo, 2026-11-22: "We'd better not have nonsense locks").
     pub(crate) fn set_session_icon(
         &self,
         session: &Session,

@@ -1470,3 +1470,35 @@ async fn a_chat_answered_from_kept_lists_starts_nothing_at_register() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(g.server_pid("chat-k2").await, None, "a shared list starts nothing");
 }
+
+/// A chat's server never inherits the daemon's own cmux tool list, Chief engine or upstreams: a
+/// daemon restarted from a Chief turn's shell carried `CMUX_MCP_TOOLS`, and every chat on the
+/// machine then listed only the Chief's tools, no `cmux_exec` (2026-12-03). A chat's own value
+/// (a Chief turn's preset, in its launch) still reaches it; the daemon's other env still does.
+#[test]
+fn a_chats_server_never_inherits_the_daemons_tool_list() {
+    let daemon = [
+        ("PATH", "/usr/bin:/bin"),
+        ("CMUX_MCP_TOOLS", "agents_snapshot,render"),
+        ("CMUX_CHIEF_ENGINE", "/chief/engine.json"),
+        ("CMUX_MCP_UPSTREAMS", "[]"),
+        ("CMUX_AGENT_SESSION", "daemon-terminal"),
+    ]
+    .map(|(k, v)| (std::ffi::OsString::from(k), std::ffi::OsString::from(v)));
+    let get = |env: &[(std::ffi::OsString, std::ffi::OsString)], key: &str| {
+        let found: Vec<_> = env.iter().filter(|(k, _)| k == key).collect();
+        assert!(found.len() <= 1, "{key} twice: {env:?}");
+        found.first().map(|(_, v)| v.to_string_lossy().into_owned())
+    };
+    let own = vec![("CMUX_AGENT_SESSION".to_owned(), "chat-1".to_owned())];
+    let env = server_env(daemon.clone(), &own);
+    assert_eq!(get(&env, "CMUX_MCP_TOOLS"), None, "{env:?}");
+    assert_eq!(get(&env, "CMUX_CHIEF_ENGINE"), None, "{env:?}");
+    assert_eq!(get(&env, "CMUX_MCP_UPSTREAMS"), None, "{env:?}");
+    assert_eq!(get(&env, "PATH").as_deref(), Some("/usr/bin:/bin"));
+    assert_eq!(get(&env, "CMUX_AGENT_SESSION").as_deref(), Some("chat-1"));
+    // A Chief turn names its own list in its launch: that one, never the daemon's.
+    let own = vec![("CMUX_MCP_TOOLS".to_owned(), "workspace_list".to_owned())];
+    let env = server_env(daemon, &own);
+    assert_eq!(get(&env, "CMUX_MCP_TOOLS").as_deref(), Some("workspace_list"));
+}

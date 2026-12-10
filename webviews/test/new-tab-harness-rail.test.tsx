@@ -1,5 +1,5 @@
-// The New Tab composer's model menu always shows the harness rail (Leo 2026-10-31: "IM SAYING I
-// CANT FUCKING SEE ANY HARNESS"). A pick or a typed prompt on the page starts its deferred chat
+// The New Tab composer's model menu always shows the harness rail (Leo 2026-10-31: "Im saying I
+// cant see any harness"). A pick or a typed prompt on the page starts its deferred chat
 // behind it; that session's start row counted as a message, so the chips locked the harness and
 // the menu dropped the rail to the plain list of one harness's models. A chat with a message now
 // opens the same shared picker too (cmux#55750).

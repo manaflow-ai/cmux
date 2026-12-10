@@ -110,8 +110,7 @@ fn pruning_keeps_the_newest_checkpoints_and_bounds_the_table() {
     assert!(next > latest);
 
     for (mux, root) in [(unpruned, unpruned_root), (pruned, pruned_root)] {
-        mux.shutdown();
-        drop(mux);
+        stop_test_daemon(mux);
         std::fs::remove_dir_all(root).unwrap();
     }
 }
@@ -148,8 +147,7 @@ fn pruning_keeps_every_checkpoint_the_next_seal_needs() {
     );
     assert!(refused.is_err(), "the trigger refuses one of the newest checkpoints");
 
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -175,14 +173,12 @@ fn opening_the_registry_replaces_an_older_binarys_delete_trigger() {
         )
         .unwrap();
     assert!(prune(&mux).is_err(), "the old trigger defers pruning");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let mux = open_mux("checkpoint-old-trigger", &root);
     // The shutdown may have added a checkpoint of its own.
     assert!(prune(&mux).unwrap() >= 1);
     assert_eq!(checkpoint_rows(&mux).0, JOURNAL_CHECKPOINTS_KEPT);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }

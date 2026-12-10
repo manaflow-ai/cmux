@@ -10,7 +10,7 @@ import Testing
 /// while the click had put the keyboard in the box, and the key router ran the terminal's Paste
 /// (`terminalPaste`, `requires: terminalFocused`) on that terminal. An editable text input outside
 /// the named terminal owns the edit keys: the router takes none of them, so AppKit gives them to it.
-@MainActor @Suite(.closesItsWindows, .serialized) struct EditKeysFollowTheClickedInputTests {
+@MainActor @Suite(.closesItsWindows, .serialized, .inTreePagesOff) struct EditKeysFollowTheClickedInputTests {
     private static var timestamp: TimeInterval = 5_000
 
     /// A cmux window whose focus model names a terminal pane, and an editable text view of the window

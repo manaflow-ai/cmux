@@ -97,8 +97,7 @@ fn the_same_listing_splits_the_same_and_one_change_rewrites_one_path() {
     edited[at].size += 1;
     let second = split(&Manifest::build(5, edited).unwrap()).unwrap();
     assert_ne!(first.root, second.root);
-    let old: std::collections::HashSet<&str> =
-        first.pieces.iter().map(|p| p.sha256.as_str()).collect();
+    let old: HashSet<&str> = first.pieces.iter().map(|p| p.sha256.as_str()).collect();
     let fresh = second.pieces.iter().filter(|p| !old.contains(p.sha256.as_str())).count();
     assert!((1..=4).contains(&fresh), "{fresh} of {} pieces changed", second.pieces.len());
 }
@@ -133,4 +132,22 @@ fn a_missing_piece_fails_the_whole_revision() {
     let mut blobs = Mem::of(&parts);
     blobs.blobs.remove(&parts.pieces[2].sha256);
     assert!(assemble(&parts.root, &blobs).is_err());
+}
+
+#[test]
+fn split_streaming_matches_in_memory_split() {
+    let manifest = Manifest::build(5, big(40, 60)).unwrap();
+    let eager = split(&manifest).unwrap();
+    let mut emitted = HashMap::new();
+    let summary = split_streaming(&manifest, &mut |piece| {
+        emitted.insert(piece.sha256, piece.bytes);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(summary.root, eager.root);
+    assert_eq!(summary.tree(), eager.tree());
+    assert_eq!(emitted.len(), eager.pieces.len());
+    for piece in &eager.pieces {
+        assert_eq!(emitted.get(&piece.sha256), Some(&piece.bytes));
+    }
 }

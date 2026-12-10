@@ -49,7 +49,7 @@ run() {
   [[ -n "$user_zdotdir" ]] && env+=(CMUX_CLI_AGENT_ZDOTDIR="$user_zdotdir")
   local out
   out=$(cd "$TMP" && env -i "${env[@]}" /bin/zsh "$@" "$probe" </dev/null 2>&1 || true)
-  local line; line=$(grep -aoE 'cmux=.*' <<<"$out" | tail -1 || true)
+  local line; line=$(grep -aoE 'cmux=.*' < <(printf '%s\n' "$out") | tail -1 || true)
   if [[ "$line" != "cmux=$bundled "* ]]; then
     echo "FAIL: $name: $line" >&2; printf '%s\n' "$out" | tail -10 >&2; fail=1; return
   fi

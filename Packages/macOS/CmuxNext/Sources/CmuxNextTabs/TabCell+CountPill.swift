@@ -82,9 +82,9 @@ extension TabCell {
         guard animated else { return }
         switch (before, after) {
         case (nil, .some):
-            Motion.tabs.set(pill, "opacity", to: Float(1), fade: .crossfade, from: Float(0))
+            Motion.tabs.set(pill, "opacity", to: Float(1), fade: .crossfade)
         case (.some, nil):
-            Motion.tabs.set(pill, "opacity", to: Float(0), fade: .crossfade, from: pill.presentation()?.opacity ?? 1)
+            Motion.tabs.set(pill, "opacity", to: Float(0), fade: .crossfade)
         default:
             Motion.tabs.crossfadeInPlace(pill)
         }

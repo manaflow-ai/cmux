@@ -40,7 +40,6 @@ struct PrimaryInputPasteRoute {
     /// window, the app, a delegate), or a text view that takes no typing.
     private static func yields(_ found: AnyObject?) -> Bool {
         guard let found else { return true }
-        if let text = found as? NSText { return !text.isEditable }
-        return !(found is NSView)
+        return (found as? NSText).map { !$0.isEditable } ?? !(found is NSView)
     }
 }

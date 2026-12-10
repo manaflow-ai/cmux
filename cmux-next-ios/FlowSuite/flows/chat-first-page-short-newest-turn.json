@@ -1,0 +1,16 @@
+{
+  "id": "chat-first-page-short-newest-turn",
+  "title": "A chat whose newest turn is short after one long streamed answer opens on several screens of history in its one open read, and an older page that lands above a list shorter than the screen moves no row the reader sees, under a real finger too",
+  "source": ["report:aziz-2026-12-06"],
+  "kit": ["CmuxMobileInstantPerfTests/ChatFirstPageTests"],
+  "ui": ["ChatOlderPageTouchUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatTranscriptList.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatKeyboardDock.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver+ShortFirstPage.swift",
+    "cmux-next-ios/UITests/ChatOlderPageTouchUITests.swift",
+    "cmux-tui/crates/acpmux/src/hub/chunk_join.rs",
+    "cmux-tui/crates/acpmux/src/hub/paging.rs"
+  ]
+}

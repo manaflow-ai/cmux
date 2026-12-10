@@ -8,16 +8,21 @@ extension TerminalProcessInfoRequest {
         /// The spawn command (`argv` joined), nil for the login shell.
         public var command: String?
         public var foregroundExecutable: String?
+        /// The process that leads the terminal's foreground job (`foregroundExecutable`'s own): an agent that
+        /// runs there, which Switch to Chat names to acpmux when the chat takes its conversation over.
+        public var foregroundPid: Int?
 
-        public init(pid: Int? = nil, command: String? = nil, foregroundExecutable: String? = nil) {
+        public init(pid: Int? = nil, command: String? = nil, foregroundExecutable: String? = nil, foregroundPid: Int? = nil) {
             self.pid = pid
             self.command = command
             self.foregroundExecutable = foregroundExecutable
+            self.foregroundPid = foregroundPid
         }
 
         enum CodingKeys: String, CodingKey {
             case pid, command
             case foregroundExecutable = "foreground_executable"
+            case foregroundPid = "foreground_pid"
         }
 
         /// The foreground program when it is not the terminal's own shell
@@ -34,7 +39,18 @@ extension TerminalProcessInfoRequest {
         /// (`acpmux process show --follow`, AgentPaneProcessViewer). That tab only shows the task: closing it ends the
         /// view and the task keeps running, so it closes as an idle terminal does. A workspace or window close still
         /// asks (an incognito one deletes the chat, and its tasks stop).
-        public var programATabCloseAsksAbout: String? { isBackgroundTaskViewer ? nil : runningProgram }
+        ///
+        /// Nor in a Cloud v2 machine's terminal (``isCloudMachineTerminal``): the program in front is the machine's
+        /// shell seen from here, and the tab asked "Still running: cmux-cloud-v2-bridge" at every close.
+        public var programATabCloseAsksAbout: String? { isBackgroundTaskViewer || isCloudMachineTerminal ? nil : runningProgram }
+
+        /// Whether the terminal was started on the Cloud v2 bridge's `term` (a machine's shell, cloud-ts/apps/cmux-bridge
+        /// `terminalArgv`) and that program still leads its foreground. What runs in the machine's shell is not known
+        /// here, so the tab closes as an idle shell does.
+        public var isCloudMachineTerminal: Bool {
+            guard let command, let executable = foregroundExecutable.map(Self.basename), executable == Self.cloudBridgeProgram else { return false }
+            return command.split(separator: " ").contains { Self.basename(String($0)) == Self.cloudBridgeProgram } && command.contains(" term")
+        }
 
         /// Whether the terminal was spawned as a background task's viewer (on this Mac, or the `/bin/sh -c` one on a
         /// chat's machine) and the viewer still runs in its foreground. The viewer's words as arguments of another
@@ -52,6 +68,9 @@ extension TerminalProcessInfoRequest {
         static let backgroundTaskViewerArguments = " process show --follow --session "
         /// The programs a viewer runs as: acpmux, or the cmux binary that serves it (`cmux-tui` on a Cloud machine).
         static let backgroundTaskViewerPrograms: Set<String> = ["acpmux", "cmux", "cmux-tui"]
+
+        /// The Cloud v2 bridge's program (cloud-ts/apps/cmux-bridge, bundled in the app's `Resources/bin`).
+        static let cloudBridgeProgram = "cmux-cloud-v2-bridge"
 
         /// Interactive shells a terminal idles in.
         static let shells: Set<String> = ["zsh", "bash", "fish", "sh", "dash", "ksh", "tcsh", "csh", "nu", "xonsh", "elvish", "pwsh", "login"]

@@ -31,7 +31,7 @@ if "$SCRIPT" --probe "$TMP/old/cmux"; then fail "--probe accepted a cmux from be
 out=$("$SCRIPT" "$TMP/folded")
 for name in cmux-browser-host cmux-app-host; do
   [[ -L "$TMP/folded/$name" && "$(readlink "$TMP/folded/$name")" == cmux ]] || fail "$name is not a link to cmux"
-  grep -qx "folded $name" <<<"$out" || fail "no 'folded $name' in: $out"
+  grep -qx "folded $name" < <(printf '%s\n' "$out") || fail "no 'folded $name' in: $out"
 done
 [[ "$("$TMP/folded/cmux-browser-host" version)" == "cmux-browser-host 1.0.0 (abc)" ]] || fail "the link does not run the host"
 # Again: the links stay.
@@ -48,7 +48,7 @@ out=$("$SCRIPT" "$TMP/old")
 for name in cmux-browser-host cmux-app-host; do
   [[ -f "$TMP/old/$name" && ! -L "$TMP/old/$name" ]] || fail "a cmux from before the fold lost its $name copy"
 done
-grep -q "keeping their own binaries" <<<"$out" || fail "no note for a cmux from before the fold: $out"
+grep -q "keeping their own binaries" < <(printf '%s\n' "$out") || fail "no note for a cmux from before the fold: $out"
 
 # A cmux that prints its list (CMUX_FOLDED_HOSTS_PROBE=1, cmux_tui::main FOLDED_HOSTS)
 # folds every name on it; the default links them all.
@@ -73,7 +73,7 @@ for name in "${listed[@]}"; do printf 'copy' > "$TMP/listed/$name"; done
 out=$("$SCRIPT" "$TMP/listed")
 for name in "${listed[@]}"; do
   [[ "$(readlink "$TMP/listed/$name")" == cmux ]] || fail "$name is not a link to cmux"
-  grep -qx "folded $name" <<<"$out" || fail "no 'folded $name' in: $out"
+  grep -qx "folded $name" < <(printf '%s\n' "$out") || fail "no 'folded $name' in: $out"
 done
 # The first fold carries only the two hosts: the detector stays a copy there.
 printf 'copy' > "$TMP/folded/cmux-agent-screen-detection"

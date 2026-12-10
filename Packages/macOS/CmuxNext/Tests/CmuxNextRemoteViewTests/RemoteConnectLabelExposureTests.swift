@@ -84,8 +84,10 @@ import Testing
         #expect(Self.measure(Self.reconnect("reconnect-9.5s", after: 9500)).cardMs == 0)
     }
 
-    @Test func aLongReconnectShowsItsCardAtTenSeconds() {
-        #expect(Self.measure(Self.reconnect("reconnect-12s", after: 12000)).cardMs == 2000)
+    /// An automatic reconnect stays quiet past the 10 s bound too (#44800, Leo: "pls no messages like this"): only an
+    /// actionable end shows a card.
+    @Test func aLongReconnectDrawsNoCardEither() {
+        #expect(Self.measure(Self.reconnect("reconnect-12s", after: 12000)).cardMs == 0)
     }
 
     /// Waiting on the other side's approval needs a person: it shows at once, as before.

@@ -31,6 +31,42 @@ public struct TerminalOutputBurst: Sendable, Equatable {
         lastArrival = now
     }
 
+    /// A chunk that is a key's own echo goes at once: nothing waits, it came
+    /// within ``echoWindow`` after a key, and it is a few plain characters (no
+    /// escape sequence and no line feed), so it cannot be the first piece of a
+    /// redraw (D1 above: a row, then its live area). The hold was 3.6 ms of
+    /// the 8.4 ms LAN echo (terminal-speed, 2026-12-04). A second chunk before
+    /// the feed is a burst again and waits as before.
+    public mutating func arrived(at now: TimeInterval, bytes: Data, keyAt: TimeInterval?) {
+        guard firstPending == nil, let keyAt, now >= keyAt, now - keyAt <= Self.echoWindow,
+              Self.isPlainEcho(bytes) else {
+            arrived(at: now)
+            return
+        }
+        firstPending = now
+        lastArrival = now - Self.quiet
+    }
+
+    /// How long after a key its echo may come and skip the hold.
+    public static let echoWindow: TimeInterval = 0.5
+    /// The most bytes a lone echo has (a typed character, a short completion).
+    public static let echoMaxBytes = 32
+
+    /// A few characters with no escape sequence and no line feed.
+    public static func isPlainEcho(_ bytes: Data) -> Bool {
+        !bytes.isEmpty && bytes.count <= echoMaxBytes && !bytes.contains(0x1B) && !bytes.contains(0x0A)
+    }
+
+    /// The clock ``arrived(at:bytes:keyAt:)`` compares: `CACurrentMediaTime`'s
+    /// (mach absolute time, in seconds), so a session can stamp its keys with it.
+    public static func now() -> TimeInterval {
+        #if canImport(Darwin)
+        return Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1_000_000_000
+        #else
+        return ProcessInfo.processInfo.systemUptime
+        #endif
+    }
+
     /// The earliest time a feed may start, or nil when nothing waits.
     public var readyTime: TimeInterval? {
         guard let first = firstPending, let last = lastArrival else { return nil }
@@ -72,6 +108,10 @@ public struct TerminalFeedPacer: Sendable, Equatable {
     }
 
     public mutating func arrived(at now: TimeInterval) { burst.arrived(at: now) }
+    /// Output arrived: a key's lone echo skips the hold (``TerminalOutputBurst/arrived(at:bytes:keyAt:)``).
+    public mutating func arrived(at now: TimeInterval, bytes: Data, keyAt: TimeInterval?) {
+        burst.arrived(at: now, bytes: bytes, keyAt: keyAt)
+    }
 
     /// A batch may be handed to Ghostty now.
     public func canFeed(at now: TimeInterval) -> Bool {

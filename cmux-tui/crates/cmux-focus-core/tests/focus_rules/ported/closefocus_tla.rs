@@ -120,12 +120,20 @@ fn successor_rule(config: &Config, before: &State, after: &State) -> Result<(), 
             next == expected
         }
         Kind::Strip => {
-            if let Some(recent) =
+            if col.len() > 1 {
+                let in_col: HashSet<String> =
+                    col.iter().filter(|q| *q != focus && live.contains(*q)).cloned().collect();
+                if let Some(recent) =
+                    first_in(&h, &in_col).filter(|_| config.policy == CloseFocusPolicy::MostRecent)
+                {
+                    *next == recent
+                } else {
+                    next == if k > 0 { &col[k - 1] } else { &col[k + 1] }
+                }
+            } else if let Some(recent) =
                 first_in(&h, &live).filter(|_| config.policy == CloseFocusPolicy::MostRecent)
             {
                 *next == recent
-            } else if col.len() > 1 {
-                next == if k > 0 { &col[k - 1] } else { &col[k + 1] }
             } else if c > 0 {
                 cols[c - 1].contains(next)
             } else {
@@ -251,4 +259,6 @@ fn the_history_mutant_is_caught() {
     // strip with the previous-neighbor policy.
     let error = explore(&STRIP, true).unwrap_err();
     assert!(error.starts_with("SuccessorRule"), "{error}");
+    let recent_error = explore(&STRIP_RECENT, true).unwrap_err();
+    assert!(recent_error.starts_with("SuccessorRule"), "{recent_error}");
 }

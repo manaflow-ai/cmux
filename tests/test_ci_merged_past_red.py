@@ -8,7 +8,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/cmux-next-fast-gates.yml"
-GATES = {"fast-gates", "compile-swift", "compile-swift-tests", "compile-rust", "compile-ios-rust", "cargo-locks"}
+GATES = {"fast-gates", "compile-swift", "compile-swift-tests", "compile-rust", "compile-ios-rust", "cargo-locks",
+         "compile-ts"}
 
 
 def job() -> dict:
@@ -38,3 +39,17 @@ def test_reads_merged_then_dispatches_the_batch():
 
 def test_no_checkout_of_pull_request_code():
     assert all("uses" not in step for step in job()["steps"])
+
+
+def load_tests(loader, tests, pattern):
+    """unittest.main() below runs this file's test_ functions too, each its own case: a direct run judges every one."""
+    import unittest
+    tests.addTests(unittest.FunctionTestCase(f) for n, f in sorted(globals().items())
+                   if n.startswith("test_") and callable(f) and not isinstance(f, type))
+    return tests
+
+
+if __name__ == "__main__":
+    import unittest
+
+    unittest.main()

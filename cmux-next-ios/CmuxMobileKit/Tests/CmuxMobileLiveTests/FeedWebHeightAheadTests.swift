@@ -61,7 +61,9 @@ extension FeedWebEngineBoundTests {
             for _ in 0 ..< 90 {
                 table.contentOffset.y += 1
                 rig.window.layoutIfNeeded()
-                try? await Task.sleep(for: .milliseconds(16))
+                // The list settles 150 ms after the last move on media time, which a test cannot move yet (T38 left
+                // it): a frame a starved simulator stretches past that lets it settle mid-drag.
+                try? await Task.sleep(for: .milliseconds(16)) // test: a frame of the slow drag the test plays (iOS simulator only)
                 guard !rig.list.rowsSettled else { continue }
                 movingFrames += 1
                 for (i, (a, b)) in zip(sized, heights()).enumerated() where abs(a - b) > 0.25 && !changed.contains(where: { $0.hasPrefix("m\(i + 8) ") }) {

@@ -16,6 +16,17 @@ import Testing
         #expect(SetupFlow.step(after: .createTeam, in: plan) == .pairMac)
     }
 
+    /// The permissions page sits between Connect your Mac and notifications (Minimal keeps both).
+    @Test func thePermissionsPageLeadsOnInOrder() {
+        let minimal: [SetupFlow.Step] = [.intro, .team, .pairMac, .permissions, .notifications]
+        #expect(SetupFlow.step(after: .pairMac, in: minimal) == .permissions)
+        #expect(SetupFlow.step(after: .permissions, in: minimal) == .notifications)
+        #expect(SetupFlow.step(after: .permissions, in: [.intro, .permissions]) == nil)
+        #expect(SetupFlow.step(after: .permissions, in: [.intro, .permissions, .plan]) == .plan)
+        // Connect your Mac dropped once the team list loaded: it still leads to the permissions page.
+        #expect(SetupFlow.step(after: .pairMac, in: [.intro, .team, .permissions]) == .permissions)
+    }
+
     @Test func aPageThePlanDroppedStillLeadsOn() {
         #expect(SetupFlow.step(after: .pairMac, in: [.team, .notifications]) == .notifications)
         #expect(SetupFlow.step(after: .team, in: [.notifications]) == .notifications)

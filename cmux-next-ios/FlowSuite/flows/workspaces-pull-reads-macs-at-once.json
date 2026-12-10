@@ -1,0 +1,22 @@
+{
+  "id": "workspaces-pull-reads-macs-at-once",
+  "title": "Workspaces' pull to refresh reads every linked Mac at once, each Mac's rows showing as its list answers, and waits for a Mac at most 2 s (LiveCoordinator.workspacesPullWait): a Mac that is slow, asleep or never answers holds no other Mac's rows and no pull. A pull joins a Mac's list already out, and lists asked for while one is out share one more (ListRuns): no caller waits for lists asked after its own",
+  "source": [
+    "regression:workspaces-pull-reads-macs-at-once"
+  ],
+  "kit": [
+    "CmuxMobileLiveTests/WorkspacesPullTests",
+    "CmuxMobileLiveTests/WorkspaceSyncListRunsTests"
+  ],
+  "ui": [
+    "PullToRefreshSlotUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator+Links.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/ListRuns.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/Screens.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver+OfflineReasons.swift"
+  ]
+}

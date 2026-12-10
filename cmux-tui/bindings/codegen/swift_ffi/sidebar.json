@@ -11,7 +11,9 @@
     "sidebar_edits::Node": {"swift": "RustEditNode", "access": "internal",
       "cases": {"Workspace": {"labels": ["_"]}, "Group": {"labels": ["_"]}, "Item": {"labels": ["_"]}}},
     "sidebar_edits::Section": {"swift": "RustEditSection", "access": "internal"},
-    "sidebar_edits::EditReply": {"swift": "RustEditReply", "access": "internal", "conforms": ["Decodable", "Sendable"]}
+    "sidebar_edits::EditReply": {"swift": "RustEditReply", "access": "internal", "conforms": ["Decodable", "Sendable"]},
+    "sidebar_sections::Place": {"swift": "RustSectionsPlace", "access": "internal", "conforms": ["Decodable", "Sendable"]},
+    "sidebar_sections::Edit": {"swift": "RustSectionsEdit", "access": "internal", "conforms": ["Decodable", "Sendable"]}
   },
   "names": {"SectionId": "RustSectionID", "FoldKind": "SidebarDoneFoldID.Kind", "ListHeader": "SidebarListHeader"},
   "string_ids": ["GroupID", "WorkspaceID", "MachineID"],

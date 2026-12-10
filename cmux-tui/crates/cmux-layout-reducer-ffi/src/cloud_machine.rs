@@ -5,7 +5,7 @@
 
 use cmux_cloud_machine::record::{self, Machine, Operation, Status};
 use cmux_cloud_machine::{
-    cap, changes, error, github, github_setup, harness_copy, limits, list_facts, models, preview,
+    cap, changes, error, github, github_setup, limits, list_facts, models, preview,
     push, reads, rules, vm_host,
 };
 use serde::Deserialize;
@@ -152,9 +152,12 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             struct Request {
                 taken: Vec<String>,
                 candidates: Vec<String>,
+                /// The chat's folder on this Mac, when the machine is made for a chat.
+                #[serde(default)]
+                folder: Option<String>,
             }
-            let request: Request = read(request)?;
-            json!({"name": rules::default_name(&request.taken, &request.candidates)})
+            let Request { taken, candidates, folder } = read(request)?;
+            json!({"name": rules::default_name_for(&taken, &candidates, folder.as_deref())})
         }
         // The Pause, Resume and Kill overlay: each answers the new state.
         b"cloud_machine_changes_begin" => {
@@ -488,18 +491,6 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             let fallback = github_setup::fallback(request.app, &outcome);
             let fields = github_setup::fields(&outcome, &request.identity, fallback);
             json!({"outcome": outcome, "ok": outcome.ok(), "fallback": fallback, "fields": fields})
-        }
-        b"cloud_model_harness_copy_current" => {
-            #[derive(Deserialize)]
-            #[serde(rename_all = "camelCase")]
-            struct Request {
-                #[serde(default)]
-                enabled: Option<bool>,
-                ttl_seconds: i64,
-                age_ms: i64,
-            }
-            let request: Request = read(request)?;
-            json!({"enabled": harness_copy::current(request.enabled, request.ttl_seconds, request.age_ms)})
         }
         b"cloud_model_preview_url" => {
             #[derive(Deserialize)]

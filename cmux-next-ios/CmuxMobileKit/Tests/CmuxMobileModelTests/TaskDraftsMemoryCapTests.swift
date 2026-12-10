@@ -34,4 +34,21 @@ import Testing
         let onDisk = try JSONDecoder().decode([SavedTaskDraft].self, from: Data(contentsOf: folder.appendingPathComponent("index.json")))
         #expect(onDisk.count == 10_001, "\(onDisk.count) drafts on disk")
     }
+
+    /// The Drafts sheet reads its older rows again from past the store's new oldest held draft
+    /// when a save pushes one out of memory: that page starts with the draft pushed out, so it
+    /// stays in the list (it vanished when the older rows kept their old start).
+    @Test func aDraftPushedOutOfMemoryLeadsThePageAfterTheNewOldestHeld() async throws {
+        let folder = try Self.folder(drafts: 150)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = TaskDraftStore(directory: folder)
+        await store.load()
+        #expect(store.drafts.last?.prompt == "Task 50")
+
+        store.save(TaskDraft(prompt: "One more"), now: Date(timeIntervalSince1970: 2_000_000))
+        #expect(store.drafts.last?.prompt == "Task 51", "the oldest held draft did not leave memory")
+        let page = await store.page(after: store.drafts.last.map { TaskDraftCursor($0) }, limit: 50)
+        #expect(page.drafts.first?.prompt == "Task 50")
+        #expect(page.drafts.count == 50)
+    }
 }

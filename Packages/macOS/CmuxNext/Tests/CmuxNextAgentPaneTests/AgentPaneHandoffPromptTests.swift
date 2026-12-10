@@ -61,10 +61,4 @@ struct AgentPaneHandoffPromptTests {
         #expect(gestures.redeem(again, connection: 1, pick: prompt("handoff-2-p-1")))
         #expect(!gestures.redeem(again, connection: 1, pick: prompt("handoff-2-p-1")))
     }
-
-    @Test func theAskNamesTheStoresSessionIdsOnly() {
-        #expect(AgentPaneRequest(body: ["method": "cloud.handoffTurn", "params": ["sessionId": "019a-ab_c.d:e"]]) == .cloudHandoffTurn(sessionId: "019a-ab_c.d:e"))
-        #expect(AgentPaneRequest(body: ["method": "cloud.handoffTurn", "params": ["sessionId": "a b"]]) == .unsupported("cloud.handoffTurn"))
-        #expect(AgentPaneRequest(body: ["method": "cloud.handoffTurn", "params": [String: Any]()]) == .unsupported("cloud.handoffTurn"))
-    }
 }

@@ -38,7 +38,8 @@ dir (`cmux-git-hooks/`). The post-merge hook refreshes that copy after a pull to
 
 - pre-commit: normalizes a staged `cmux.xcodeproj/project.pbxproj`, and registers the tests the commit adds
   (`scripts/ci/validate_test_execution_registry.py --write`).
-- pre-push: the fast tier (`scripts/cmux-next/prepush_fast_tier.py`), web lint (warns only), the cmux-next gate
+- pre-push: the fast tier (`scripts/cmux-next/prepush_fast_tier.py`), the profanity check
+  (`scripts/check-profanity.py`, refuses), web lint (warns only), the cmux-next gate
   `scripts/cmux-next/prepush-gate.py` (refuses a new violation), and `scripts/ci/base_merge_warning.py`. Each
   step has a time limit; past it the push goes on. The header of `scripts/git-hooks/pre-push` lists them all.
 

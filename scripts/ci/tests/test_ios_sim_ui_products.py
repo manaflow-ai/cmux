@@ -36,11 +36,33 @@ elif name == "xcodebuild" and args[:1] == ["build-for-testing"]:
     config = args[args.index("-configuration") + 1]
     products = pathlib.Path(args[args.index("-derivedDataPath") + 1]) / "Build/Products"
     for app in ["CmuxMobileApp.app", "CmuxMobileAppUITests-Runner.app"]:
-        (products / (config + "-iphonesimulator") / app).mkdir(parents=True)
+        (products / (config + "-iphonesimulator") / app).mkdir(parents=True, exist_ok=True)
         (products / (config + "-iphonesimulator") / app / "exe").write_text("fixture")
+    (products / (config + "-iphonesimulator") / "CmuxMobileApp.app" / "Info.plist").write_bytes(b'<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>dev.cmux.mobile.fixture</string></dict></plist>')
     (products / ("CmuxMobileApp_CmuxMobileApp_iphonesimulator26.0-arm64.xctestrun")).write_text("<plist/>")
 elif name == "xcodebuild":
     if args == ["-version"]:''',
+)
+
+TOOL = TOOL.replace(
+    'elif name == "unzip":',
+    '''elif name == "unzip" and len(args) > 3 and args[2].endswith("products.zip"):
+    with zipfile.ZipFile(args[2]) as z:
+        z.extract(args[3], args[args.index("-d") + 1])
+elif name == "unzip":''',
+).replace(
+    'elif name == "xcrun":',
+    '''elif name == "xcrun" and args[:2] == ["simctl", "--set"]:
+    command = args[3]
+    if command == "create":
+        print("fixture-udid")
+    elif command == "install":
+        # Stop at the install gate: the restored app must have reached it.
+        print("fixture install failure", file=sys.stderr)
+        sys.exit(67)
+    elif command not in ("boot", "bootstatus", "ui", "shutdown", "delete"):
+        raise SystemExit("unexpected simulator operation: " + repr(args))
+elif name == "xcrun":''',
 )
 
 
@@ -81,11 +103,57 @@ class UIProductsTests(unittest.TestCase):
                     info = json.loads(archive.read("ui-build.json"))
                     self.assertEqual(info["config"], configuration)
                     self.assertEqual(info["sha"], "a" * 40)
+                    self.assertEqual(info["schema"], "cmux.ios-ui-build.v2")
+                    self.assertEqual(info["xcode"], "Xcode fixture ")
+                    self.assertEqual(info["xctestrun"], "CmuxMobileApp_CmuxMobileApp_iphonesimulator26.0-arm64.xctestrun")
                     self.assertGreater(info["bytes"], 0)
                 with tarfile.open(self.out / "ui-products.tar.gz") as tar:
                     members = tar.getnames()
                 self.assertIn("Products/CmuxMobileApp_CmuxMobileApp_iphonesimulator26.0-arm64.xctestrun", members)
                 self.assertIn(f"Products/{configuration}-iphonesimulator/CmuxMobileAppUITests-Runner.app/exe", members)
+
+    def test_ui_build_replaces_stale_test_descriptors(self):
+        products = self.root / ".build/ios-sim-dd/dd-ui/Build/Products"
+        products.mkdir(parents=True)
+        (products / "old_iphonesimulator25.0-arm64.xctestrun").write_text("stale")
+        result = self.run_script("ui-build", "config=debug")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        with tarfile.open(self.out / "ui-products.tar.gz") as tar:
+            self.assertEqual([p for p in tar.getnames() if p.endswith(".xctestrun")],
+                             ["Products/CmuxMobileApp_CmuxMobileApp_iphonesimulator26.0-arm64.xctestrun"])
+
+    def product_fixture(self, **changes):
+        result = self.run_script("ui-build", "config=debug")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        manifest = json.loads((self.out / "ui-build.json").read_text())
+        manifest.update(changes)
+        archive = self.root / "products.zip"
+        with zipfile.ZipFile(archive, "w") as z:
+            z.writestr("ui-build.json", json.dumps(manifest))
+            z.write(self.out / "ui-products.tar.gz", "ui-products.tar.gz")
+        (self.root / "calls.jsonl").unlink()
+        return archive
+
+    def test_restored_products_still_run_isolated_launch_install(self):
+        archive = self.product_fixture()
+        result = self.run_script("test", "ui=SomeUITests", "config=debug", "products=" + "a" * 24,
+                                 CMUX_CI_UI_PRODUCTS=str(archive), CMUX_CI_SIM_CREATE="")
+        self.assertEqual(result.returncode, 67, result.stdout + result.stderr)
+        self.assertIn("fixture install failure", result.stderr)
+        installs = [c for c in self.calls() if c[:3] == ["xcrun", "simctl", "--set"] and c[4] == "install"]
+        self.assertEqual(len(installs), 1, self.calls())
+        self.assertTrue(installs[0][-1].endswith("/ui-products/Products/Debug-iphonesimulator/CmuxMobileApp.app"))
+        self.assertEqual(self.builds(), [])
+        self.assertFalse(any(c[0] in ("ffi", "xcodegen", "cache") for c in self.calls()))
+
+    def test_incompatible_product_manifest_refuses_before_unpack_or_install(self):
+        archive = self.product_fixture(xcode="different Xcode build")
+        result = self.run_script("test", "ui=SomeUITests", "config=debug", "products=" + "a" * 24,
+                                 CMUX_CI_UI_PRODUCTS=str(archive), CMUX_CI_SIM_CREATE="")
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn("build identity mismatch", result.stderr)
+        self.assertFalse(any("ui-products.tar.gz" in c for c in self.calls()))
+        self.assertEqual(self.builds(), [])
 
     def test_ui_build_failure_fails_without_products(self):
         result = self.run_script("ui-build", "config=demo", FIXTURE_BUILD_FAILURE="65")

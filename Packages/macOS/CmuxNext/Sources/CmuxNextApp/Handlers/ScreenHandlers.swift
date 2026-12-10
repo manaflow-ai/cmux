@@ -56,9 +56,9 @@ enum ScreenHandlers {
         }
         // The daemon's closed history is the only one (reopen-closed.md 9).
         registry.bind("screen.reopenClosed", invoke: { _ in
-            guard let entry = DaemonClosedHistory.entries([.screen], in: ctx.services).first
-                ?? ctx.refuse(ScreenStrings.noClosedScreen) else { return }
-            DaemonClosedHistory.reopen(entry, services: ctx.services)
+            DaemonClosedHistory.reopenNext(in: ctx.services, pick: {
+                DaemonClosedHistory.entries([.screen], in: ctx.services, excludingClaimed: true).first
+            }, onEmpty: { ctx.refuse(ScreenStrings.noClosedScreen); return ActionWorkFailure(refusal: .unavailable, reason: ScreenStrings.noClosedScreen) })
         })
     }
 

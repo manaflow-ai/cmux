@@ -26,8 +26,9 @@ import CmuxNextFeedClient
 ///   Mac could hold) answers nothing.
 /// - Before it answers, it re-reads the prompt: still pending, the same request
 ///   (sha256 of its canonical JSON), and the option the decision maps to is
-///   offered. Allow maps to the offered `allow_once` option, deny to the
-///   offered reject option. Then `_acpmux/permission_respond` with
+///   offered. The phone has the Mac banner's answers (T45, Aziz: "everything should be
+///   allowed by default"): Allow once maps to `allow_once`, Always to `allow_always` when
+///   offered, deny to the offered reject option. Then `_acpmux/permission_respond` with
 ///   `answeredBy {device: <by>, feedItem: <id>}`. An expired, cancelled or
 ///   already closed prompt answers nothing.
 ///
@@ -48,8 +49,6 @@ final class AcpmuxPermissionFeedBridge {
         /// sha256 of the shown text this Mac posted (FeedApproveShownText):
         /// what the phone's proof must cover.
         let shown: String
-        /// The Mac cut what it posted: an allow from the phone is refused.
-        let truncated: Bool
         /// A question's notice: withdrawn when answered elsewhere, never answered from the feed.
         var notice = false
     }
@@ -236,8 +235,8 @@ final class AcpmuxPermissionFeedBridge {
         let rawCommand = input.acpmuxShownCommand
         let command = rawCommand.map { $0.secretsScrubbed.acpmuxVisible }
         let summary = input.acpmuxInputSummary
-        // Anything cut, dropped or redacted: the phone shows it shortened and never allows it
-        // (cx-aocz): a redaction must never hide what the person signs.
+        // Anything cut, dropped or redacted: the phone shows it shortened (the proof covers that mark),
+        // and the person may still allow it, as the Mac's own banner does with its summary (T45).
         let redacted = (rawCommand.map { $0.secretsScrubbed != $0 } ?? false)
             || rawTitle.secretsScrubbed != rawTitle
         let truncated = (command?.count ?? 0) > 8000 || title.count > 500 || kind.count > 200
@@ -252,11 +251,13 @@ final class AcpmuxPermissionFeedBridge {
         if truncated { action["truncated"] = true }
         let key = "acpmux:\(permission)"
         let heading = String(localized: "feed.bridge.title", defaultValue: "Allow \((title.isEmpty ? kind : title).acpmuxCut(120))?", bundle: .module.inAppLanguage)
+        // Always allow too when the agent offers it, as on the Mac's own banner (T45).
+        let scopes = (request["options"] as? [[String: Any]])?.acpmuxAlwaysOption == nil ? ["once"] : ["once", "always"]
         var params: [String: Any] = [
             "type": "request",
             "kind": "approve",
             "title": heading.acpmuxCut(200),
-            "prompt": ["action": action, "scopes": ["once"]],
+            "prompt": ["action": action, "scopes": scopes],
             // The phone reads the Mac it answers from here (FeedApproveRequest).
             "context": ["host": String(host.prefix(128)), "acp_session": String(session.prefix(128))],
             "dedupe_key": String(key.prefix(200)),
@@ -316,7 +317,6 @@ final class AcpmuxPermissionFeedBridge {
             let action = ((body["params"] as? [String: Any])?["prompt"] as? [String: Any])?["action"] as? [String: Any] ?? [:]
             posted[id] = Posted(session: session, permission: permission, digest: request.acpmuxDigest,
                                 shown: FeedApproveProofCheck.shownSHA256(action: action),
-                                truncated: action["truncated"] as? Bool ?? false,
                                 notice: (body["params"] as? [String: Any])?["type"] as? String == "notice")
             logger.info("feed bridge: posted \(id, privacy: .public) for \(permission, privacy: .public)")
         } catch {
@@ -356,16 +356,15 @@ final class AcpmuxPermissionFeedBridge {
         case sessionAnswer
         case ownInstall
         case byNotPlain
-        case notPending
         case changed
         case notOffered
-        case scope
     }
 
-    /// The acpmux option a decision maps to, from what the prompt offers now.
+    /// The acpmux option a decision maps to, from what the prompt offers now: Always to `allow_always`, as the Mac's banner.
     nonisolated static func option(for decision: FeedApproveDecision, offered: [[String: Any]]) -> Result<String, Refusal> {
-        if decision.outcome == .allow, let scope = decision.scope, scope != .once { return .failure(.scope) }
-        return offered.acpmuxOption(allow: decision.outcome == .allow).map { .success($0) } ?? .failure(.notOffered)
+        let id = decision.outcome == .deny ? offered.acpmuxOption(allow: false) : decision.scope == .always
+            ? offered.acpmuxAlwaysOption : decision.scope == .session ? nil : offered.acpmuxOption(allow: true)
+        return id.map { .success($0) } ?? .failure(.notOffered)
     }
 
     /// Whether `by` may answer for the person here: an install (not a session)
@@ -396,9 +395,6 @@ final class AcpmuxPermissionFeedBridge {
         case .success(let id): option = id
         case .failure(let refusal):
             return logger.error("feed bridge: \(item, privacy: .public): \(String(describing: refusal), privacy: .public); nothing answered")
-        }
-        if decision.outcome == .allow, entry.truncated {
-            return logger.error("feed bridge: \(item, privacy: .public): the request was shortened for the phone; an allow from the phone is refused (approve on this Mac)")
         }
         if decision.outcome == .allow {
             let presence: (context: FeedApproveProofCheck.Context, keys: [String: FeedApproveProofCheck.Key])

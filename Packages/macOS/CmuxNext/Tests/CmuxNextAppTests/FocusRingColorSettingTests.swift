@@ -7,7 +7,7 @@ import CmuxNextSettings
 import CmuxNextTestSupport
 import Testing
 
-/// Leo, 2026-11-19: "just fucking have them be highlights." The active pane highlight color is
+/// Leo, 2026-11-19: "just have them be highlights." The active pane highlight color is
 /// `focusRing.color` (Settings > Appearance > Focus Ring > Color). A color picked in cmux.json is
 /// the color the focused pane's ring draws, whatever `focusRing.contrast` says; panes without
 /// focus draw no ring; "theme" (or null) goes back to the theme's focus color.
@@ -34,7 +34,8 @@ struct FocusRingColorSettingTests {
             DesignSettings.shared.focusRing = before
         }
         let model = LayoutModel(screens: [LayoutScreen(id: "s", name: "s", layout: .splits(
-            .split("x", axis: .horizontal, ratio: 0.5, a: .leaf("p1"), b: .leaf("p2"))))], activeScreenID: "s", focusedPane: "p1")
+            .split("x", axis: .horizontal, ratio: 0.5, a: .leaf("p1"), b: .leaf("p2"))))], activeScreenID: "s",
+            focusedPane: pane == "p1" ? "p2" : "p1") // a key that moves focus earns the ring; re-focusing the focused pane does not
         let provider = Panes()
         let root = LayoutRootView(model: model, contentProvider: provider)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 600), styleMask: [.borderless],

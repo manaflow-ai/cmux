@@ -1,0 +1,11 @@
+{
+  "date": "2026-12-05",
+  "row": "app_lines",
+  "allow": 129,
+  "why": "Switch to Chat on a terminal the person started the agent in replaces it in place (stacked on terminal-chat-one-tab): the watch-first take over and the close once the agent is over (TerminalChatHandOff.swift), the asks-back facts (TerminalChatHandler.swift), and a hold that keeps the replaced terminal out of the strip until it closes (NewTabSlot.Hold, NewTabSuccession.keeps and end). Each piece names App-only types (AppServices, PaneController, PaneModel, NewTabSlot); the pure rule (TerminalChatRules.agentOver) is in CmuxNextWindowRules and the route stays Rust (cmux-window-rules tabs::terminal_chat_toggle). Removal step: the same CmuxNextTerminalChat target against a TerminalChatHost protocol as terminal-chat-one-tab; the strip hold moves with NewTabSuccession when the tab strip gets its domain package.",
+  "author": "switch-chat-own-terminal lane (claude opus 5.5)",
+  "owner": "switch-chat-terminal lane",
+  "receipt": "Review (claude subagent a0932594e0a48be60): SHIP at aebe29da5acfd2662f0e309bf5d75d92a83eb4ac",
+  "expiry": "2026-12-19",
+  "applied_sha": "2c8d17707e05ddd2cb50c773d67b9486edfab4bb"
+}

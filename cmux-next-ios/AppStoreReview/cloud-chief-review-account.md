@@ -37,16 +37,12 @@ never here.
   notifications offer **Not now**. The team step shows only for an account with more than one team.
 - **Home reads the Cloud Chief's brain.** It reads on sign-in, on every Home visit, back from the
   background and on a network change.
-- **While the brain is off, Home shows a "Chief Is Off" card** (`ChiefOffCardView`) at the top:
-  - "It doesn't answer messages until you turn it on." with **Turn On**.
-  - The button shows its spinner while the request is out. A failure says "It couldn't be turned
-    on. Check your connection and try again." with **Try Again**.
-  - When the service refuses because the account may not run the Chief's model
-    (`chief_claude_unavailable`, `chief_model_unavailable`), the card says "Chief isn't available
-    on this account." with no button. The next return to the app offers Turn On again, so a fix
-    on the server takes effect without a reinstall.
-- **Only the person's tap turns a brain on.** A read never does.
-- **When it is on,** the card goes and Home lists Chief ("Main · Cloud"); its conversation answers.
+- **While the brain is off, Home shows no card and no Turn On** (I37, 2026-12-03: Chief is meant
+  to be always on). Home shows the Mac Chief, if any, and lists the Cloud Chief once its brain is on.
+  A read that fails says nothing either; the phone reads again by itself.
+- **The phone never turns a brain on by itself.** Only New Chief turns on the brain of the Chief it
+  makes. A Hosted Chief whose brain is off is turned on by the operator (step 5 below).
+- **When it is on,** Home lists Chief ("Main · Cloud"); its conversation answers.
 
 ## Operator setup, once per review account (production)
 
@@ -64,10 +60,11 @@ never here.
 4. **Add the team to the owner list.** Add that `team_...` id to the production API Worker secret
    `CHIEF_BRAIN_CLAUDE_OWNERS_EXTRA`. Setting the secret replaces its whole value: read the current
    list from whoever owns it, and write the list with the new id added. No deploy is needed.
-5. **Turn the Chief on.** In the app, on the review account, Home shows "Chief Is Off". Tap Turn On,
-   open Chief, send "hello" and wait for the reply. The card does not come back after a relaunch.
-   - If the card says "Chief isn't available on this account.", step 4 has not taken effect.
-     Check the secret, then leave the app and come back to get Turn On again.
+5. **Turn the Chief on.** As the account's owner, `PUT /v1/chiefs/<agent>/brain` with
+   `{"enabled": true, "model": "claude-opus-5-5", "effort": "low"}` on `cloud-api.cmux.dev`
+   (the same request the Mac's Home Turn On sends). Then, in the app, Home lists Chief
+   ("Main · Cloud"): open it, send "hello" and wait for the reply.
+   - A `chief_claude_unavailable` refusal means step 4 has not taken effect: check the secret.
 6. **Fill the review form.** Leave the account signed in nowhere else. In the review information
    form, enter the email, "no password: sign in with the emailed code", the public inbox link and
    the reviewer steps below.
@@ -82,7 +79,6 @@ never here.
    about notifications, tap "Not now" there too.
 5. Home opens. Tap Chief (it is labeled "Main · Cloud"), type a message (for example "What can you
    help me with?") and send it. Chief answers in the conversation within a few seconds.
-6. If Home shows "Chief Is Off" instead, tap "Turn On", then open Chief and send the message.
 
 ## Checks before each submission
 

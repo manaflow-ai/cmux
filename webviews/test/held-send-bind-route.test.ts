@@ -38,6 +38,8 @@ test("a held send binds its Enter at once only when it goes to the chat open now
   expect(bindsHeldSendNow({ ...open, cloudStart: true })).toBe(false);
   expect(bindsHeldSendNow({ ...open, cloudWake: true })).toBe(false);
   expect(bindsHeldSendNow({ ...open, sandbox: true })).toBe(false);
+  // A chat whose conversation a terminal holds asks the app for it first, on this same Enter.
+  expect(bindsHeldSendNow({ ...open, takesBack: true })).toBe(false);
 });
 
 test("a deferred remote switch with files still pending keeps the Enter for its start", async () => {

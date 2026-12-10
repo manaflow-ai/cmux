@@ -101,6 +101,7 @@ import {
 } from "../services/vms/drivers/cmuxTuiDaemon";
 import {
   retryFreestyleOverload,
+  isFreestyleTransient,
   devboxBakeStepBudgetMs,
   devboxDaemonUnit,
   CMUX_TUI_STATE_IMAGE_PATH,
@@ -806,7 +807,10 @@ try {
 // Snapshot slugless first (the sh-… id is the pointer), then attach the slug.
 // A slug already held by another snapshot only moves with --replace-slug.
 const displayName = `cmux devbox ${slug} (epoch ${preflight.epoch}, ${preflight.sha.slice(0, 10)})`;
-const snap = await vm.snapshot({ displayName });
+// A server error on the snapshot ask is the provider's, not the image's: a
+// bake whose every step passed was lost to one. Ask again; a snapshot a
+// failed ask did make carries the cmux-devbox-ci-* name, so prune reaps it.
+const snap = await retryFreestyleOverload("bake snapshot", () => vm.snapshot({ displayName }), 5 * 60_000, 15_000, isFreestyleTransient);
 const snapshotId = snap.snapshotId;
 console.log("SNAPSHOT_RESULT", JSON.stringify(snap));
 if (!snapshotId) {

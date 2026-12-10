@@ -10,7 +10,8 @@
 # CMUX_LIVE_CODE_KEEP_APP=PATH (live mode, scripts/live-code/live-mode.py) builds with
 # `--build-only --keep-app PATH`: the running app of TAG keeps running and the live code build waits
 # at PATH for the swap. CMUX_LIVE_CODE_DERIVED_DATA=DIR builds in its own derived data, so the
-# normal build's stays as it is and the patches' intermediates stay the live build's.
+# normal build's stays as it is and the patches' intermediates stay the live build's. A DerivedData with no
+# build starts from the commit's seed (seed.sh), CMUX_LIVE_CODE_SEED=0 skips it.
 set -euo pipefail
 out="$(mkdir -p "${1:?usage: build.sh OUT [TAG [CONFIG]] [ENV=VALUE...]}" && cd "$1" && pwd)"; shift
 tag="live-code"; config="debug"
@@ -33,8 +34,24 @@ fail_build() {
   [[ -n "$build_log" && -f "$build_log" ]] && grep -E "\.swift:[0-9]+:[0-9]+: error|error: " "$build_log" | head -n 40 >&2
   exit 1
 }
-# 1. Build and link, nothing interposable yet.
-app="$(reload "$out/reload.log" "$@")"
+# 0. A DerivedData with no build yet starts from the seed of this commit (scripts/live-code/seed.sh): the
+# build a fleet Mac made of it, so the first build compiles what differs, not the whole app.
+# CMUX_LIVE_CODE_SEED=0 builds cold; a miss leaves everything as it was.
+if [[ "${CMUX_LIVE_CODE_SEED:-1}" != 0 ]]; then
+  seed_dd="${CMUX_LIVE_CODE_DERIVED_DATA:-}"
+  if [[ -n "$seed_dd" && ! -d "$seed_dd/Build" ]]; then
+    bash scripts/live-code/seed.sh restore "$seed_dd" "${CMUX_LIVE_CODE_SEED_REVISION:-HEAD}" "$tag" "$config" >&2 || true
+  fi
+fi
+# The last interposable list of this tag and DerivedData, kept by content (a changed list is a changed link flag), so
+# the next build's first pass links with it and the second pass runs only when the CmuxNext symbols changed: a warm
+# one-file edit then links once, not twice (swift-rebuild-delta 2026-12-09: 185 s + 106 s for one edit).
+list_dir="${CMUX_LIVE_CODE_DERIVED_DATA:-${XDG_CACHE_HOME:-$HOME/Library/Caches}/cmux-live-code/$tag-$config}"
+prev_list="$(cat "$list_dir/live-code-interposable.path" 2>/dev/null || true)"
+first_env=()
+[[ -n "$prev_list" && -s "$prev_list" ]] && first_env=(CMUX_LIVE_CODE_INTERPOSABLE_LIST="$prev_list") || prev_list=""
+# 1. Build and link, with the last list when there is one, else nothing interposable yet.
+app="$(reload "$out/reload.log" "$@" ${first_env[@]+"${first_env[@]}"})"
 [[ -n "$app" && -d "$app" ]] || fail_build "$out/reload.log"
 # The full build's xcodebuild log holds the frontend commands a patch compiles with; the relink
 # below writes a new one.
@@ -48,21 +65,37 @@ bin="$app/Contents/MacOS/cmux"
 source scripts/live-code/lib/two-pass.sh
 # shellcheck source=scripts/live-code/lib/xcodebuild-args.sh
 source scripts/live-code/lib/xcodebuild-args.sh
+# Every module's commands, not only this pass's: an incremental build logs the modules it compiled and no
+# other, so a patch of a module it skipped found no command (live-probe.py's CmuxNextControl after a
+# CmuxNextDesign edit: "no frontend compile"). The DerivedData keeps each module's last commands
+# (live-code-commands.log, kept by the seed's prune); the modules this pass did not compile get theirs appended.
+dd="$(cd "$(dirname "$app")/../../.." && pwd)"
+if [[ -d "$dd/Build" ]]; then
+  python3 -I scripts/live-code/lib/carry_commands.py "$log" "$dd/live-code-commands.log" \
+    "-module-name (CmuxNext[A-Za-z0-9_]*|$(live_code_shared_modules | paste -sd '|' -)) " >&2 || true
+fi
 live_code_list "$bin" "$out"
-app="$(reload "$out/reload-2.log" "$@" CMUX_LIVE_CODE_INTERPOSABLE_LIST="$out/interposable.txt")"
-[[ -n "$app" && -d "$app" ]] || fail_build "$out/reload-2.log"
+list="$list_dir/live-code-interposable-$(shasum "$out/interposable.txt" | cut -c1-12).txt"
+if [[ -n "$prev_list" && "$list" == "$prev_list" ]]; then
+  echo "live-code build: the CmuxNext symbols are unchanged; the first pass linked with their list, no second link" >&2
+else
+  mkdir -p "$list_dir" && cp "$out/interposable.txt" "$list"
+  app="$(reload "$out/reload-2.log" "$@" CMUX_LIVE_CODE_INTERPOSABLE_LIST="$list")"
+  [[ -n "$app" && -d "$app" ]] || fail_build "$out/reload-2.log"
+  printf '%s\n' "$list" > "$list_dir/live-code-interposable.path"
+fi
 # Whether the CmuxNext modules compiled a file at a time, unoptimized and testable, as the live build
 # asks; printed before the check, which a whole-module module can fail.
 # One line for CmuxNextApp, and the other modules named only when one is not as asked.
 while IFS= read -r module; do
   commands="$(grep -E -- "-module-name $module " "$log" || true)"
   [[ -n "$commands" ]] || continue
-  total="$(grep -c . <<<"$commands")"
-  wmo="$(grep -c -- "-whole-module-optimization" <<<"$commands" || true)"
-  onone="$(grep -c -- "-Onone" <<<"$commands" || true)"
-  testing="$(grep -c -- "-enable-testing" <<<"$commands" || true)"
+  total="$(grep -c . < <(printf '%s\n' "$commands"))"
+  wmo="$(grep -c -- "-whole-module-optimization" < <(printf '%s\n' "$commands") || true)"
+  onone="$(grep -c -- "-Onone" < <(printf '%s\n' "$commands") || true)"
+  testing="$(grep -c -- "-enable-testing" < <(printf '%s\n' "$commands") || true)"
   # The engine's `#if DEBUG || CMUX_BENCH_HOOKS || CMUX_LIVE_CODE`: without one, it compiles to nothing.
-  defined="$(grep -cE -- "-D (DEBUG|CMUX_BENCH_HOOKS|CMUX_LIVE_CODE)( |$)|-D(DEBUG|CMUX_BENCH_HOOKS|CMUX_LIVE_CODE)( |$)" <<<"$commands" || true)"
+  defined="$(grep -cE -- "-D (DEBUG|CMUX_BENCH_HOOKS|CMUX_LIVE_CODE)( |$)|-D(DEBUG|CMUX_BENCH_HOOKS|CMUX_LIVE_CODE)( |$)" < <(printf '%s\n' "$commands") || true)"
   if [[ "$module" == CmuxNextApp || "$module" == CmuxNextLiveCode || "$wmo" != 0 || "$onone" != "$total" || "$testing" != "$total" ]]; then
     echo "live-code build: $module frontend commands: $total, whole-module: $wmo, -Onone: $onone, -enable-testing: $testing, live code defined: $defined" >&2
   fi

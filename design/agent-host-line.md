@@ -14,7 +14,7 @@ the host can't clear by itself, and it always comes with the one step that clear
 A state the person can't act on gets fixed, not narrated. Leo, 2026-11-22, after an update showed
 "Not verified as you. Reconnecting your identity to the agent service…", "Reconnecting…" and
 "Waiting for the agent service (0:46)  Restart agent service" over the composer: "remove all this
-bullshit", "fix the root problem", and on the Restart: "who the fuck is going to click restart on
+nonsense", "fix the root problem", and on the Restart: "who is going to click restart on
 the agent service".
 
 - No row is added or removed above the composer, in the header or in the sidebar for a state the
@@ -36,7 +36,7 @@ narrowing "bound" to "drawn through the quiet chip" is the follow-up named in th
 It says only what the person needs, and never asks them to do what the pane does by itself. Leo,
 2026-11-12, after the machine hosting a chat's agent rebooted and the line read "Couldn't connect to
 the agent. [Retry]" over two reassurance sentences: "the recovery needs to be a lot better and it
-shouldn't talk so much bullshit"; on "Something went wrong, so that didn't go through. Try again.":
+shouldn't talk so much nonsense"; on "Something went wrong, so that didn't go through. Try again.":
 "try what? no, it should just automatically do stuff".
 
 ## States

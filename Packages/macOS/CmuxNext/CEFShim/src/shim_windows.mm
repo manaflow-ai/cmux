@@ -44,6 +44,13 @@ PendingPopups& pending_popups() {
   return popups;
 }
 
+// Tabs that took no popup at AFTER_CREATED (no URL yet), each with the time
+// it was noted, until their insertion (TakeInsertedCreatedBy) or close.
+std::map<int, int64_t>& unmatched_tabs() {
+  static std::map<int, int64_t> tabs;
+  return tabs;
+}
+
 int64_t NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
@@ -68,15 +75,21 @@ void RememberPopup(int opener, int popup_id, const std::string& url, int disposi
   pending_popups().Remember(opener, std::move(popup));
 }
 
+void RememberLinkOpen(int opener, const std::string& url, int disposition, bool user_gesture) {
+  PendingPopup popup;
+  popup.popup_id = PendingPopups::kLinkOpen;
+  popup.url = url;
+  popup.disposition = disposition;
+  popup.user_gesture = user_gesture;
+  popup.at_ms = NowMs();
+  pending_popups().Remember(opener, std::move(popup));
+}
+
 void AbortPopup(int opener, int popup_id) {
   pending_popups().Abort(opener, popup_id);
 }
 
 int64_t TakePopup(CefRefPtr<CefBrowser> browser, std::string* features, std::string* url) {
-  const int opener = browser->GetHost()->GetOpenerIdentifier();
-  if (opener <= 0) {
-    return 0;
-  }
   // The new tab's pending navigation is the popup's target, when Chromium
   // already shows it. A tab with no visible URL here takes no popup
   // (PendingPopups::Take): no disposition, no user gesture.
@@ -84,18 +97,30 @@ int64_t TakePopup(CefRefPtr<CefBrowser> browser, std::string* features, std::str
   if (CefRefPtr<CefNavigationEntry> entry = browser->GetHost()->GetVisibleNavigationEntry()) {
     visible = entry->GetURL().ToString();
   }
-  int disposition = 0;
-  PendingPopup popup;
-  if (pending_popups().Take(opener, visible, NowMs(), &popup)) {
-    disposition = (popup.disposition & 0xffff) | (popup.user_gesture ? 1 << 16 : 0);
-    *features = popup.features;
-    *url = popup.url;
-  }
-  return (static_cast<int64_t>(opener) << 32) | static_cast<uint32_t>(disposition);
+  return TakeCreatedBy(pending_popups(), browser->GetHost()->GetOpenerIdentifier(), visible, NowMs(), features, url);
 }
 
 void ForgetPopups(int opener) {
   pending_popups().Forget(opener);
+  unmatched_tabs().erase(opener);
+}
+
+void NoteUnmatchedTab(int browser) {
+  unmatched_tabs()[browser] = NowMs();
+}
+
+int64_t TakeInsertedCreatedBy(int browser_id, std::string* features, std::string* url) {
+  if (!unmatched_tabs().count(browser_id)) return 0;
+  std::string visible;
+  int opener = 0;
+  auto it = browsers().find(browser_id);
+  if (it != browsers().end() && it->second) {
+    opener = it->second->GetHost()->GetOpenerIdentifier();
+    if (CefRefPtr<CefNavigationEntry> entry = it->second->GetHost()->GetVisibleNavigationEntry()) {
+      visible = entry->GetURL().ToString();
+    }
+  }
+  return TakeInsertedCreatedBy(pending_popups(), unmatched_tabs(), browser_id, opener, visible, NowMs(), features, url);
 }
 
 bool IsWindowCommand(int command_id) {

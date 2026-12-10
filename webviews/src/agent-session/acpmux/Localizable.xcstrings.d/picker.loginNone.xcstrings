@@ -8,127 +8,127 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "لا يعرف cmux كيف يسجّل {cli} الدخول. سجّل الدخول إليه في طرفية، ثم تحقق مجددًا."
+            "value" : "سجّل الدخول إلى {cli} في طرفية، ثم تحقق مجددًا."
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux ne zna kako se {cli} prijavljuje. Prijavi se u terminalu, pa provjeri ponovo."
+            "value" : "Prijavi se u {cli} u terminalu, pa provjeri ponovo."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux ved ikke, hvordan {cli} logger ind. Log ind i en terminal, og tjek igen."
+            "value" : "Log ind i {cli} i en terminal, og tjek igen."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux weiß nicht, wie sich {cli} anmeldet. Melde dich in einem Terminal an und prüfe dann erneut."
+            "value" : "Melde dich in einem Terminal bei {cli} an und prüfe dann erneut."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux doesn’t know how {cli} signs in. Sign in to it in a terminal, then check again."
+            "value" : "Sign in to {cli} in a terminal, then check again."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux no sabe cómo inicia sesión {cli}. Inicia sesión en una terminal y vuelve a comprobarlo."
+            "value" : "Inicia sesión en {cli} en una terminal y vuelve a comprobarlo."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux ne sait pas comment {cli} se connecte. Connecte-toi dans un terminal, puis vérifie à nouveau."
+            "value" : "Connecte-toi à {cli} dans un terminal, puis vérifie à nouveau."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux non sa come accede {cli}. Accedi in un terminale, poi controlla di nuovo."
+            "value" : "Accedi a {cli} in un terminale, poi controlla di nuovo."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux は {cli} のサインイン方法を知りません。ターミナルでサインインしてから、もう一度確認してください。"
+            "value" : "ターミナルで {cli} にサインインしてから、もう一度確認してください。"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux មិនដឹងពីរបៀបដែល {cli} ចូលទេ។ ចូលក្នុងទែមីណាល់ រួចពិនិត្យម្ដងទៀត។"
+            "value" : "ចូល {cli} ក្នុងទែមីណាល់ រួចពិនិត្យម្ដងទៀត។"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux는 {cli}의 로그인 방법을 모릅니다. 터미널에서 로그인한 뒤 다시 확인하세요."
+            "value" : "터미널에서 {cli}에 로그인한 뒤 다시 확인하세요."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux vet ikke hvordan {cli} logger på. Logg på i en terminal, og sjekk igjen."
+            "value" : "Logg på {cli} i en terminal, og sjekk igjen."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux nie wie, jak loguje się {cli}. Zaloguj się w terminalu, a potem sprawdź ponownie."
+            "value" : "Zaloguj się do {cli} w terminalu, a potem sprawdź ponownie."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "O cmux não sabe como o {cli} faz login. Entre em um terminal e verifique de novo."
+            "value" : "Entre no {cli} em um terminal e verifique de novo."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux не знает, как входит {cli}. Войдите в терминале, затем проверьте снова."
+            "value" : "Войдите в {cli} в терминале, затем проверьте снова."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux ไม่ทราบวิธีลงชื่อเข้าของ {cli} ลงชื่อเข้าในเทอร์มินัล แล้วตรวจสอบอีกครั้ง"
+            "value" : "ลงชื่อเข้า {cli} ในเทอร์มินัล แล้วตรวจสอบอีกครั้ง"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux, {cli} uygulamasının nasıl oturum açtığını bilmiyor. Bir terminalde oturum aç, sonra yeniden kontrol et."
+            "value" : "Bir terminalde {cli} oturumu aç, sonra yeniden kontrol et."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux не знає, як входить {cli}. Увійдіть у терміналі, потім перевірте знову."
+            "value" : "Увійдіть у {cli} у терміналі, потім перевірте знову."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux không biết {cli} đăng nhập thế nào. Hãy đăng nhập trong terminal rồi kiểm tra lại."
+            "value" : "Hãy đăng nhập {cli} trong terminal rồi kiểm tra lại."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux 不知道 {cli} 如何登录。请在终端中登录，然后再次检查。"
+            "value" : "请在终端中登录 {cli}，然后再次检查。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "cmux 不知道 {cli} 如何登入。請在終端機中登入，然後再次檢查。"
+            "value" : "請在終端機中登入 {cli}，然後再次檢查。"
           }
         }
       }
