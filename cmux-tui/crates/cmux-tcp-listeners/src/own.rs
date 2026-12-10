@@ -18,6 +18,8 @@ const SFI_KIND: usize = 256;
 const SFI_LPORT: usize = 268;
 const SFI_VFLAG: usize = 288;
 const SFI_LADDR: usize = 312;
+const SFI_LADDR_END: usize = 328;
+const SFI_LPORT_LO: usize = 269;
 const SFI_STATE: usize = 344;
 
 /// A LISTEN socket of this user and one process descriptor that holds it.
@@ -168,13 +170,16 @@ fn listening(pid: i32, fd: i32) -> Option<Option<Listener>> {
     {
         return Some(None);
     }
-    let vflag = info[SFI_VFLAG];
-    let Some(addr) = local_addr(vflag, &info[SFI_LADDR..SFI_LADDR + 16]) else {
+    // The reply is SFI_SIZE bytes (checked above), so these reads are in
+    // range; a short one would read as unreadable, not panic.
+    let vflag = *info.get(SFI_VFLAG)?;
+    let Some(addr) = local_addr(vflag, info.get(SFI_LADDR..SFI_LADDR_END)?) else {
         return Some(None);
     };
+    let port = u16::from_be_bytes([*info.get(SFI_LPORT)?, *info.get(SFI_LPORT_LO)?]);
     Some(Some(Listener {
         addr,
-        port: u16::from_be_bytes([info[SFI_LPORT], info[SFI_LPORT + 1]]),
+        port,
         uid: 0,
         // A dual-stack socket carries both vflags.
         v4_too: addr.is_unspecified() && vflag & INP_IPV6 != 0 && vflag & INP_IPV4 != 0,
