@@ -239,7 +239,7 @@ struct ShellView: View {
             NewTabLiveProbe.attach(shell)
             PhoneNavRig.attach(shell)
             // The mock Mac's live tab changes for the paged strip's UI tests (CMUX_MOBILE_MOCK_STRIP=1).
-            MockStripMac.start(shell.store)
+            MockStripMac.start(shell.store, creation: shell.mockCreation)
             #endif
             if options.sidebarOpen { shell.sidebar.open() }
             #if DEBUG
