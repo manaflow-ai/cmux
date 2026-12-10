@@ -210,11 +210,11 @@ public final class PanePaintHold {
 
     /// The short limit passed before `incoming` painted: the pages still waiting in it stand in with their pictures
     /// (``standsIn(_:)``) and it shows now, in one frame. When one has no picture, it shows when it paints, or `rest`
-    /// later as ``limitPassed(_:)`` says.
+    /// later as ``limitPassed(_:)`` says (now, with no `rest` left: a swap past its run's limit waits as any hold's does).
     private func firstLimitPassed(_ token: UInt64, rest: Duration) {
         guard holding, self.token == token, let incoming else { return }
-        guard Self.standsIn(incoming) || rest <= .zero else {
-            return deadline.schedule(after: rest) { @MainActor [weak self] in self?.limitPassed(token) }
+        guard Self.standsIn(incoming) else {
+            return rest > .zero ? deadline.schedule(after: rest, { @MainActor [weak self] in self?.limitPassed(token) }) : limitPassed(token)
         }
         end(token)
     }
