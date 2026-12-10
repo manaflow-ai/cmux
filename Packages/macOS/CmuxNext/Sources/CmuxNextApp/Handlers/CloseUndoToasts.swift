@@ -67,31 +67,11 @@ final class CloseUndoToasts {
     func hidePages(_ ids: [StripTabID], in pane: PaneController) {
         pageHides.hide(ids.map(\.rawValue)) { [weak pane] id in
             guard let pane, let surface = pane.tab(StripTabID(id))?.surface else { return nil }
-            let selected = pane.stripModel.selectedID, focused = pane.isFocusedInWorkspace
-            let show = { @MainActor (restored: Bool) -> Void in
-                pane.apply(pane.snapshot())
-                if !restored, pane.stripModel.tabs.isEmpty { _ = pane.showPaneClose() }
-                if restored, !pane.stripModel.tabs.isEmpty, let workspace = pane.workspace,
-                   workspace.layoutModel.withdrawPaneClose(pane.layoutPaneID) {
-                    workspace.applyCurrent()
-                    if focused { workspace.layoutModel.focus(pane.layoutPaneID, notify: false); PaneHandlers.focus(pane.layoutPaneID, in: workspace) }
-                }
-                if restored, let selected { pane.applySelection(selected) }
-            }
-            return HiddenTabClose.hide([surface], in: pane.daemon.store, panes: [show], lifted: [{
+            return HiddenTabClose.hide([surface], in: pane.daemon.store, panes: [pane.hiddenClosePresentation()], lifted: [{
                 pane.workspace?.layoutModel.handOffPaneClose(pane.layoutPaneID)
             }]).map { hide in
-                .init(lift: hide.lift, restore: hide.restore, close: { [weak pane] in
-                    hide.lift()
-                    pane?.close([StripTabID(id)], userClose: false)
-                }) }
+                .init(lift: hide.lift, restore: hide.restore, close: { hide.lift(); pane.close([StripTabID(id)], userClose: false) }) }
         }
-    }
-
-    /// A page whose tab is out of its strip while it decides (`PageCloseHides`) closes it, or asks and it comes back.
-    func pageRequested(_ id: String, _ intent: BrowserTabIntent) {
-        guard pageHides.contains(id) else { return }
-        if case .close = intent { pageHides.pageRequested(id, close: true) } else if case .activate = intent { pageHides.pageRequested(id, close: false) }
     }
 
     /// ``pageDecidesClose``'s answer in the app: the tab's browser page decides.

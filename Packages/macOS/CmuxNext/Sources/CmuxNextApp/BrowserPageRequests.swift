@@ -151,7 +151,9 @@ final class BrowserPageRequests: BrowserTabDelegate {
         // A popup panel's page: the panel handles it (window.close closes
         // the panel), except links it opens in tabs (its opener's pane).
         if let services, services.popups.handle(page, intent) { return }
-        if let key = services?.cache.key(of: page) { services?.closedTabs?.undoToasts.pageRequested(key, intent) } // a tab out of its strip while its page decides
+        if let key = services?.cache.key(of: page), let hides = services?.closedTabs?.undoToasts.pageHides {
+            if case .close = intent { hides.pageRequested(key, close: true) } else if case .activate = intent { hides.pageRequested(key, close: false) }
+        }
         if case .close = intent, let services, services.cache.key(of: page) == nil {
             // Not installed yet: its daemon tab is still being created.
             return pageClosedBeforeAdoption(page)

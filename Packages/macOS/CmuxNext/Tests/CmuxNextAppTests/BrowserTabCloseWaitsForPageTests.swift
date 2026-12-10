@@ -154,7 +154,7 @@ struct BrowserTabCloseWaitsForPageTests {
         }
     }
 
-    enum FinalPageDecision: CaseIterable { case close, ask, silent }
+    enum FinalPageDecision: CaseIterable, Sendable { case close, ask, silent }
 
     /// A final deciding tab hides its pane immediately; a question restores the same page and focus, and either
     /// the page's close or its silence deadline completes the pending pane close.
@@ -249,8 +249,8 @@ struct BrowserTabCloseWaitsForPageTests {
             let seen = Set(store.closedItems.map(\.id))
 
             CloseUndoToasts.close(in: controller, ids.map { StripTabID($0) })
-            #expect(!layout.isClosing(paneID), "the pane left before its pages decided")
-            #expect(Set(controller.orderedIDs.map(\.rawValue)) == Set(ids), "deciding tabs left their strip: \(controller.orderedIDs)")
+            #expect(layout.isClosing(paneID), "the pane waited for its pages")
+            #expect(controller.orderedIDs.isEmpty, "deciding tabs stayed in their strip: \(controller.orderedIDs)")
             // The pages close, one after the other, as Chromium reports them.
             deciding = []
             for page in pages { services.cache.pageRequests.browserTab(page, didRequest: .close) }
