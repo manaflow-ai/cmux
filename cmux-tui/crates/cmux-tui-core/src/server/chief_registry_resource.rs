@@ -565,7 +565,7 @@ fn mutate(
                     &record,
                     created,
                     operation == Op::ChiefProfileDelete,
-                    clone_source.as_deref(),
+                    clone_source,
                 )
             {
                 // Resolved by `answer` once the registry lock is released.
