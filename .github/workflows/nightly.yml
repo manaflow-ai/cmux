@@ -6199,7 +6199,7 @@ jobs:
       contents: read
       actions: read
     # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-3.md
-    runs-on: *shared-runs-on-10
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}
     continue-on-error: true
     strategy:
       fail-fast: false
@@ -6218,6 +6218,7 @@ jobs:
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-6.md
       SPARKLE_CHANNEL: ${{ needs.published-build.outputs.track == 'nightly-next' && (vars.NIGHTLY_NEXT_DEV_RING == 'on' && 'cmux-next-dev' || 'cmux-next') || '' }}
     steps:
+      - *hold-the-whole-mac
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-generate-nightly-deltas-2.md
       - &forget-kept-sparse-mode
         name: Forget the kept clone's sparse-checkout mode
@@ -6809,12 +6810,6 @@ jobs:
           persist-credentials: false
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           submodules: recursive
-      # Why: docs/ci/nightly-workflow-notes/2026-12-10-claim-before-the-ci-infra-bootstrap-step-l6877.md
-      - name: Claim the whole Mac for signing
-        shell: bash
-        run: |
-          if [ -f scripts/ci/signing-runner-claim.sh ]; then bash scripts/ci/signing-runner-claim.sh
-          else echo "Signing runner: no checkout yet; the claim gate holds the Mac, the publication-tooling claim runs the script"; fi
       - *ci-infra-scripts
       - *bring-mirror-checkout-action
       # Sparse with no .git: this Mac's warm workspace keeps its own .git, which the warm checkout below serves.
@@ -6829,6 +6824,8 @@ jobs:
           path: .publish-tooling
           sparse-checkout: scripts
       - *ci-infra-scripts
+      - name: Claim the whole Mac for signing
+        run: bash .publish-tooling/scripts/ci/signing-runner-claim.sh
       - name: Wait through GitHub API rate limits in this job's gh calls
         if: inputs.nightly_next_unsigned_run == ''
         run: bash .publish-tooling/scripts/ci/gh_budget_wait.sh --install
@@ -7829,6 +7826,8 @@ jobs:
           path: .nightly-next-deltas/.publish-tooling
           sparse-checkout: scripts
       - *ci-infra-scripts
+      - name: Claim the whole Mac for signing
+        run: bash .nightly-next-deltas/.publish-tooling/scripts/ci/signing-runner-claim.sh
       - name: Select Xcode for nightly-next deltas
         working-directory: .nightly-next-deltas
         run: ./scripts/select-ci-xcode.sh
