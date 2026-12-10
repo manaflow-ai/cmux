@@ -74,6 +74,34 @@ fn feeding_next_back_walks_the_hysteresis() {
     assert_eq!(states, [Pressured, Saturated, Saturated, Saturated, Saturated, Ok]);
 }
 
+/// A busy Mac, 2026-12-10: saturated by a swap burst, then `warn` for hours with 34% available
+/// and swap settled. It used to stay `saturated:mem` (only a `normal` sample counted toward
+/// leaving), holding every start there; three such samples now leave to `pressured`.
+#[test]
+fn warn_with_plenty_available_leaves_a_mem_saturation() {
+    let mut previous = None;
+    let mut states = Vec::new();
+    for (i, growth) in [200.0, 200.0, 0.0, 0.0, 0.0, 0.0].into_iter().enumerate() {
+        let at = 1_000_000 + i as u64 * 60_000;
+        let inputs = ShadowInputs {
+            now_ms: Some(at + 1_000),
+            health_at_ms: Some(at),
+            mem_pressure: Some("warn".into()),
+            available_fraction: Some(0.34),
+            swap_used_bytes: Some(37_549_178_880),
+            swap_total_bytes: Some(38_654_705_664),
+            swap_growth_mb_per_min: Some(growth),
+            previous,
+            ..ShadowInputs::default()
+        };
+        let v = shadow_verdict(&inputs);
+        states.push(v.mem.state);
+        previous = Some(v.next);
+    }
+    use SignalState::{Pressured, Saturated};
+    assert_eq!(states, [Pressured, Saturated, Saturated, Saturated, Pressured, Pressured]);
+}
+
 #[test]
 fn the_digest_ignores_the_clock_and_follows_the_readings() {
     let a = ShadowInputs {
