@@ -28,6 +28,43 @@ _spec.loader.exec_module(matrix)
 WORKFLOW = ROOT / ".github/workflows/cloud-chat-proof.yml"
 
 
+class ProductionOnlyWorkflow(unittest.TestCase):
+    def test_dispatch_uses_the_signed_production_job_and_requires_its_result(self):
+        import os
+        import subprocess
+
+        import yaml
+
+        workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+        flow = workflow[True]["workflow_dispatch"]["inputs"]["flow"]
+        jobs = workflow["jobs"]
+        self.assertEqual(flow["default"], "chat")
+        self.assertIn("production-chat", flow["options"])
+        self.assertIn("inputs.flow != 'production-chat'", jobs["resolve"]["if"])
+        self.assertNotIn("production-chat", jobs["proof-staging"]["if"])
+        self.assertIn("inputs.flow == 'production-chat'", jobs["proof-prod"]["if"])
+        self.assertIn("ci-infra-overlay", jobs["proof-prod"]["needs"])
+        self.assertEqual(jobs["proof-prod"]["environment"]["name"], "cmux-next-cloud-journey")
+        self.assertIn("inputs.flow == 'production-chat'", jobs["verdict"]["if"])
+
+        verdict = jobs["verdict"]["steps"][0]["run"]
+        for mode, staging, prod, status in (
+            ("production-chat", "skipped", "success", 0),
+            ("production-chat", "skipped", "failure", 1),
+            ("production-chat", "skipped", "skipped", 1),
+            ("production-chat", "success", "success", 1),
+            ("chat", "success", "success", 0),
+            ("chat", "skipped", "success", 1),
+            ("github-pr-app", "success", "skipped", 0),
+        ):
+            with self.subTest(mode=mode, staging=staging, prod=prod):
+                env = {**os.environ, "FLOW": mode, "STAGING": staging, "PROD": prod,
+                       "CLEANUP_MACHINE": "", "PAUSED_CAPTURE": "false"}
+                result = subprocess.run(["bash", "-ec", verdict], env=env, capture_output=True,
+                                        text=True, timeout=10)
+                self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+
+
 def chat_steps() -> list[str]:
     """The staging and prod "Cloud chat and reply" steps' text (env and run)."""
     text = WORKFLOW.read_text(encoding="utf-8")
