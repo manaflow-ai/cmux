@@ -1901,6 +1901,16 @@ class RunningAcpmux(unittest.TestCase):
                                   "build": "c230bb58a 2026-10-29",
                                   "keeps_chats": True, "env_readable": True}])
 
+    def test_daemon_answers_on_the_configured_socket_when_lsof_lists_a_short_listener(self):
+        exe, args, socket = self.procs["52164"]
+        self.procs["52164"] = (exe, args, "/tmp/acpmux-501/.a1b2c3/s")
+        self.envs[52164]["ACPMUX_SOCKET"] = socket
+
+        found = self.hot.running_acpmux(self.app)
+
+        self.assertEqual([(d["pid"], d["home"], d.get("socket"), d["keeps_chats"]) for d in found],
+                         [(52164, self.CHIEF, socket, True)])
+
     def test_the_multicall_daemon_is_found_too(self):
         prefix = str(self.app / self.hot.BIN)
         self.procs["52164"] = (f"{prefix}/cmux", "acp daemon run", f"{self.CHIEF}/acpmux.sock")

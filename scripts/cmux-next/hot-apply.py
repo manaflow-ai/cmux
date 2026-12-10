@@ -1784,13 +1784,19 @@ def running_acpmux(app: Path) -> list[dict]:
         if not ((program == "acpmux" and words[:2] == ["daemon", "run"])
                 or (program == "cmux" and words[:3] == ["acp", "daemon", "run"])):
             continue  # the CLI, an agent host, a terminal daemon or an MCP server: not an acpmux daemon
+        launch = process_env(int(pid))
+        configured = launch.get("ACPMUX_SOCKET") if launch else None
         lsof = subprocess.run(["lsof", "-a", "-p", pid, "-U", "-Fn"], capture_output=True, text=True).stdout
-        for name in sorted({entry[1:] for entry in lsof.splitlines() if entry.startswith("n/")}):
+        names = sorted({entry[1:] for entry in lsof.splitlines() if entry.startswith("n/")})
+        # macOS can bind the listener at a shorter path than the socket its clients use.
+        if configured:
+            names = list(dict.fromkeys([configured, *names]))
+        for name in names:
             status = acpmux_status(app, socket=name)
             if str(status.get("pid")) == pid and status.get("home"):
                 found.append({"pid": int(pid), "home": str(status["home"]), "socket": name,
                               "build": str(status.get("build", "")), "keeps_chats": keeps_its_chats(status),
-                              "env_readable": process_env(int(pid)) is not None})
+                              "env_readable": launch is not None})
                 break
         else:
             # Its `daemon status` timed out, was malformed or named another pid: it is still a daemon on the old
