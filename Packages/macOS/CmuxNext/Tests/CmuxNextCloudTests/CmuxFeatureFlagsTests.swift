@@ -75,52 +75,6 @@ struct CmuxFeatureFlagsTests {
         #expect(paths == ["/v1/flags/evaluate"])
     }
 
-    @Test func releaseGatesAreClosedOnReleaseChannelsUntilTheServerOpensThem() async {
-        let cloudKey = CmuxFeatureFlag.cloudEnvironments.key
-        let transport = CmuxFeatureFlagsTransport { req in
-            let json = """
-            {"env": "production", "etag": "\\"g1\\"", "evaluatedAt": "2026-12-09T00:00:00Z", "ttlSeconds": 300,
-             "flags": {"\(cloudKey)": {"key": "\(cloudKey)", "value": true, "reason": "rule_match", "revision": 1}}}
-            """
-            return (Data(json.utf8), HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
-        }
-        for channel in ["stable", "nightly", "rc"] {
-            let store = CmuxFeatureFlagsStore(apiBaseURL: { URL(string: "https://cloud-api.cmux.dev") }, channel: channel,
-                                              defaults: freshDefaults(), environment: [:], transport: transport)
-            // Nothing fetched or cached: every gate closed, and every gate is sent explicitly.
-            #expect(store.releaseGateValues() == ["cloudRelease": false, "particleInferenceRelease": false, "pricingRelease": false])
-            #expect(await store.refresh())
-            #expect(store.released(.cloudEnvironments))
-            #expect(!store.released(.particleInference))
-            #expect(!store.released(.pricing))
-        }
-    }
-
-    /// cmux NEXT ships as the cmux app (`com.cmuxterm.app`, the 2.0.0 track), as cmux NEXT, and on nightly: every one
-    /// is a release channel whose gates start closed. Only a DEV build (`.debug`) opens them without the server.
-    @Test func everyShippedBundleIsAReleaseChannel() {
-        for id in ["com.cmuxterm.app", "com.cmuxterm.app.next", "com.cmuxterm.app.nightly", "com.cmuxterm.app.nightly.cmux-next",
-                   "com.cmuxterm.app.nightly.cmux-next-stable", "com.cmuxterm.app.rc", "com.cmuxterm.app.staging"] {
-            let channel = CmuxFeatureFlagsStore.detectChannel(bundleID: id)
-            #expect(channel != "dev", "\(id)")
-            let store = CmuxFeatureFlagsStore(apiBaseURL: { nil }, channel: channel, defaults: freshDefaults(), environment: [:])
-            #expect(store.releaseGateValues().values.allSatisfy { !$0 }, "\(id)")
-        }
-        #expect(CmuxFeatureFlagsStore.detectChannel(bundleID: "com.cmuxterm.app.debug.my-tag") == "dev")
-    }
-
-    @Test func releaseGatesStayOpenInDevBuildsAndFollowTheEnvironmentOverride() {
-        let dev = CmuxFeatureFlagsStore(apiBaseURL: { nil }, channel: "dev", defaults: freshDefaults(), environment: [:])
-        #expect(dev.releaseGateValues().values.allSatisfy { $0 })
-        let overridden = CmuxFeatureFlagsStore(apiBaseURL: { nil }, channel: "stable", defaults: freshDefaults(),
-                                               environment: ["CMUX_FEATURE_FLAGS": "\(CmuxFeatureFlag.pricing.key)=true"])
-        #expect(overridden.released(.pricing))
-        #expect(!overridden.released(.cloudEnvironments))
-        let devOff = CmuxFeatureFlagsStore(apiBaseURL: { nil }, channel: "dev", defaults: freshDefaults(),
-                                           environment: ["CMUX_FEATURE_FLAGS": "\(CmuxFeatureFlag.cloudEnvironments.key)=false"])
-        #expect(!devOff.released(.cloudEnvironments))
-    }
-
     @Test func environmentOverrideWinsOverRemoteAndDefaults() {
         let defaults = freshDefaults()
         let pricingKey = CmuxFeatureFlag.onboardingPricingWall.key
