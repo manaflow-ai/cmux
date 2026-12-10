@@ -870,7 +870,7 @@ def slot_cas(p) -> Path:
     return CAS_ROOT / p["cache"].name  # slot-a, slot-b
 
 
-def write_shim(p, cores: int) -> None:
+def write_shim(p, cores: int, live: bool = False) -> None:
     """xcodebuild on the slot's PATH: the real one with -jobs capped to the slot's cores (RFD 0106) and,
     unless LOOP_CAS=0, the compilation cache on in the slot's own CAS (slot_cas)
     (hq docs/findings/2026-12-05-xcode-path-keyed-state.md): scripts/ci/fleet-compilation-cache.sh's
@@ -882,7 +882,11 @@ def write_shim(p, cores: int) -> None:
     # FileSpecificDiagnosticConsumer::subconsumerForLocation, bad_optional_access), twice on ultra2 slot a's setup
     # after slot b filled the shared store (2026-12-09). Its own store still makes the slot's next build replay.
     cas_dir = slot_cas(p)
-    cas = "" if os.environ.get("LOOP_CAS") == "0" else str(cas_dir)
+    # A live code build compiles without the cache: scripts/live-code/patch.py replays a file's frontend compile
+    # from the build log, and a cached compile job (-cache-compile-job) reads its inputs from the CAS tree, not the
+    # disk, so every CmuxNextApp patch failed "error opening input file .../GeneratedStringSymbols_*.swift" and the
+    # push rebuilt (2026-12-10). The cache missed every job of those live builds anyway (0 hits of 9220, of 1273).
+    cas = "" if os.environ.get("LOOP_CAS") == "0" or live else str(cas_dir)
     if cas:
         cas_dir.mkdir(parents=True, exist_ok=True)
         try:
@@ -934,7 +938,7 @@ def ensure_shim(p, state) -> None:
     diagnostics (2026-12-09). Once per process: write_shim rewrites only when the contents differ."""
     if state.get("_shim"):
         return
-    write_shim(p, int(state.get("cores") or 6))
+    write_shim(p, int(state.get("cores") or 6), live=state.get("build") == "live")
     state["_shim"] = True
 
 
@@ -1940,10 +1944,30 @@ def remote_apply(args) -> int:
         state["health"] = out.get("health")
         with (p["cache"] / "history.jsonl").open("a") as fh:
             fh.write(json.dumps(state["last"]) + "\n")
+        if out.get("ok") and out.get("rung") in UI_LEDGER_RUNGS:
+            ui_ledger(out["total_s"], f"loop push {out['rung']}, slot {args.slot}")
     print(json.dumps(out))
     if out.get("needs_clean"):
         return EXIT_CLEAN
     return 0 if out["ok"] else 1
+
+
+# A push the running app shows without a relaunch is one UI edit -> visible reading for NOW's speed chain
+# (leo-workspace tools/now_speed_chain_source.py pools every host's ledger rows): the same {at, seconds} line
+# scripts/live-code/live-mode.py writes for a save. Slot pushes wrote none, so the goal ui-edit-to-dev-10s read
+# unknown while slots patched (2026-12-10).
+UI_LEDGER = Path(os.environ.get("LOOP_UI_LEDGER", Path.home() / ".local/state/speed-chain/ui-edit-to-see.jsonl"))
+UI_LEDGER_RUNGS = ("swift-live", "web-live")
+
+
+def ui_ledger(seconds: float, source: str) -> None:
+    try:
+        UI_LEDGER.parent.mkdir(parents=True, exist_ok=True)
+        at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        with UI_LEDGER.open("a") as fh:
+            fh.write(json.dumps({"at": at, "seconds": round(float(seconds), 3), "source": source}) + "\n")
+    except OSError:
+        pass
 
 
 KEEP_WARM_LABEL = "ai.manaflow.cmux-warm-keep"
