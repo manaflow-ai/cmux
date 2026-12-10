@@ -302,7 +302,7 @@ test("the pricing dialog offers the plans a refusal names: cmux NEXT's own by de
     cpu: 4,
     memory: 16,
     disk: 64,
-    maxActive: 1,
+    maxActive: 8,
   });
   expect(CLOUD_RECOMMENDED_PLAN).toBe("next_pro");
   expect(primaryCloudPlan(CLOUD_PLAN_IDS)).toBe("next_pro");
@@ -310,6 +310,7 @@ test("the pricing dialog offers the plans a refusal names: cmux NEXT's own by de
   expect(primaryCloudPlan([])).toBeUndefined();
   expect(cloudPlanMachineWords("next_plus")).toBe("4 vCPU and 16 GB memory");
   expect(cloudPlanMachineWords("next_pro")).toBe("8 vCPU and 32 GB memory");
+  expect(cloudPlanMachineWords("next_max")).toBe("16 vCPU and 64 GB memory");
   expect(cloudPlanMachineWords("pro")).toBe("8 vCPU and 16 GB memory");
   // A size refusal on cmux NEXT Plus names cmux NEXT Pro.
   expect(cloudSizeLocked({ needed: "lg", allowed: "md", upgrade_plan: "next_pro" })).toEqual({
