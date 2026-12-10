@@ -37,7 +37,6 @@ env:
 
 jobs:
   ci-infra-overlay:
-    if: "${{ (github.repository == 'manaflow-ai/cmux' && vars.CLOUD_MACHINE_FIRST_PCT != '') }}"
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cloud-machine-rollout-step

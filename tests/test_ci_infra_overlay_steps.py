@@ -58,6 +58,9 @@ TREE_RE = re.compile(r"actions/checkout@|\*a-checkout|mirror-checkout|unpack\.sh
 # pointer job runs cmux's own copy, as it did before this guard saw it.
 EXEMPT = {"language-boundaries.yml", "update-homebrew.yml", "nightly.yml", "nightly-sign.yml", "app-ffi-release.yml",
           "app-pointer-shadow.yml"}
+# Scheduled workflows run main's copy, so a change to their jobs here needs a Main-Twin PR (prepush-gate): these three
+# keep the overlay job unconditional until their twin lands on main.
+EXEMPT |= {"ci-shed-superseded-runs.yml", "cloud-machine-rollout-step.yml", "cmux-tui-channel-heal.yml"}
 # cmux-tui-artifacts.yml keep-feat-channel must start before the publisher ends, with no needs
 # (tests/test_cmux_tui_dispatch_points_channel.py, a file cmux-infra owns): it runs cmux's own copy until that test,
 # changed in cmux-infra, reaches cmux.
