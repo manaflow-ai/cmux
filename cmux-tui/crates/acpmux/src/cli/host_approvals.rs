@@ -13,13 +13,13 @@
 //! does not reload fails the command. Only this command writes the file; no
 //! RPC does.
 
-use crate::cli::host_peering::{Io, PeerTarget, remote_cli};
 use crate::cli::host_steps::{Step, StepResult, StepState};
-use crate::cli::hosts::ssh_argv;
-use crate::cli::output::print_json;
 use crate::harness_health::channel::quote as shell_quote;
+use crate::host_peering::{Io, PeerTarget, remote_cli};
+use crate::hosts::ssh_argv;
 use crate::hub::approvers::Approver;
 use crate::hub::mac_approvers;
+use crate::output::print_json;
 use anyhow::{Context, Result, anyhow};
 use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
@@ -120,8 +120,8 @@ async fn on_peer(peer: &str, enroll: bool, json_out: bool) -> Result<()> {
     let client = crate::daemon::connect(true).await?;
     let peers = client.request("_acpmux/peers", json!({})).await?;
     let list = peers.get("peers").and_then(Value::as_array).cloned().unwrap_or_default();
-    let (name, host, port) = crate::cli::host_enroll::pick_target(&list, peer);
-    let local_name = crate::cli::hosts::short_name(&crate::hand::pair::hostname());
+    let (name, host, port) = crate::host_enroll::pick_target(&list, peer);
+    let local_name = crate::hosts::short_name(&crate::hand::pair::hostname());
     let t = PeerTarget {
         name: &name,
         host: &host,
@@ -129,10 +129,10 @@ async fn on_peer(peer: &str, enroll: bool, json_out: bool) -> Result<()> {
         local_name: &local_name,
         local_dest: None,
     };
-    let io = crate::cli::host_peering::Live(Some(&*client));
+    let io = crate::host_peering::Live(Some(&*client));
     let r = if enroll { approvals_with(&io, &t, true).await } else { unenroll_with(&io, &t).await };
     if json_out {
-        println!("{}", crate::cli::host_enroll::step_line(&r));
+        println!("{}", crate::host_enroll::step_line(&r));
     } else {
         println!("{}", r.detail);
         if let Some(fix) = &r.fix {

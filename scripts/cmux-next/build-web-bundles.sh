@@ -65,6 +65,7 @@ ACTIVITY="Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/Resources/agent-
 APP="Resources/markdown-viewer/webviews-app"
 INSPECTOR="Native/OptChat/optchat-chief/inspector"
 STAMP="$ROOT/.web-bundles.key"
+
 KEY="$ROOT/scripts/cmux-next/web-bundle-key.py"
 
 # CMUX_WEB_BUNDLES_TOOLS_OPTIONAL=1 (scripts/reload.sh while the bundles are
@@ -197,14 +198,24 @@ fi
 need_bun
 cd "$ROOT/webviews"
 # The lockfile may have changed since node_modules was installed (a merge, a
-# branch switch); a bundle built with other dependencies differs.
-bun install --frozen-lockfile >/dev/null
+# branch switch); a bundle built with other dependencies differs, so a change
+# forces a reinstall.
+# webviews_install: a reinstall when the lockfile changed (lib/webviews-install.sh); a scratch tree
+# holding only this script (the bundle tests) installs as before.
+if [ -f "$ROOT/scripts/cmux-next/lib/webviews-install.sh" ]; then
+  . "$ROOT/scripts/cmux-next/lib/webviews-install.sh"
+else
+  webviews_install() { (cd "${1:-.}" && bun install --frozen-lockfile); }
+fi
+webviews_install >/dev/null
 # The strings tables are inputs of the pane and page bundles. They are build
 # output, ignored by git (#21946), made here from the commit's xcstrings
 # catalogs and settings schema, which the source key hashes; so a build still
 # ships only what a commit holds (cx-t3e5). A missing translation fails, unless
 # CMUX_STRINGS_BEST_EFFORT=1 (the autofix export jobs, whose bundles never ship).
 bun scripts/pages/gen-strings.mjs
+# githubRefsStore.ts's wasm, build output too (RFD 0048), from cmux-tui crate cmux-github-refs.
+bun scripts/gen-github-refs-wasm.mjs
 cd "$ROOT"
 
 if [ -z "$OUT_ROOT" ] && [ -z "$REPORT_DIR" ] && [ "$MODE" = build ] && current; then
