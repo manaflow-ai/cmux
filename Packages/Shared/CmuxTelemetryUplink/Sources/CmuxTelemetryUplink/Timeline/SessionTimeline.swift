@@ -135,6 +135,8 @@ public final class SessionTimeline: Sendable {
         var trafficStart: TimeInterval?
         var shown: [String: Shown] = [:]
         var causes: [String: [String: TimelineWord]] = [:]
+        /// This process said its `app`/`launch` (once, the first time the timeline is on).
+        var saidLaunch = false
         var on: Bool { grant == .granted && switchOn }
     }
 
@@ -150,6 +152,39 @@ public final class SessionTimeline: Sendable {
     }
 
     // MARK: Setup and gate
+
+    /// Posted (on any thread) when the grant or the switch changes: Settings reads ``status()`` again.
+    public static let didChange = Notification.Name("dev.cmux.telemetry.timeline.didChange")
+    /// The person's switch in `UserDefaults` (Settings → Developer → Session timeline). Missing: on.
+    public static let switchKey = "cmuxMobile.developer.sessionTimeline"
+    /// The service's last answer, kept so a launch records from its first moment: `<user id> <granted|denied> <unix seconds>`.
+    static let grantKey = "cmuxMobile.developer.sessionTimeline.grant"
+    /// How long a kept answer stands in for the service's. Every launch asks again whatever this says.
+    static let grantLifetime: TimeInterval = 24 * 3600
+
+    /// The person's switch as stored.
+    public static func storedSwitch(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: switchKey) == nil ? true : defaults.bool(forKey: switchKey)
+    }
+
+    /// The service's answer for `userID` kept from an earlier launch, if it is not older than a day.
+    /// It is the service's own verdict for this account (never the app's guess from an email), and the
+    /// service refuses the upload of anyone it would not grant, so a stale one sends nothing.
+    public static func keptGrant(userID: String, defaults: UserDefaults = .standard, now: Date = Date()) -> Grant {
+        let parts = (defaults.string(forKey: grantKey) ?? "").split(separator: " ")
+        guard parts.count == 3, parts[0] == Substring(userID), let at = TimeInterval(parts[2]),
+              now.timeIntervalSince1970 - at < grantLifetime, now.timeIntervalSince1970 >= at else { return .unknown }
+        return Grant(rawValue: String(parts[1])) ?? .unknown
+    }
+
+    /// Keeps the service's answer for `userID` (nil: forgets it, at sign-out).
+    public static func keepGrant(_ grant: Grant, userID: String?, defaults: UserDefaults = .standard, now: Date = Date()) {
+        guard let userID, !userID.contains(" "), grant != .unknown else {
+            defaults.removeObject(forKey: grantKey)
+            return
+        }
+        defaults.set("\(userID) \(grant.rawValue) \(Int(now.timeIntervalSince1970))", forKey: grantKey)
+    }
 
     /// Where the ring is kept and where events are sent. Call once at launch; the gate decides the rest.
     public func configure(file: URL?, uplink: (any TelemetrySubmitting)?, limits: Limits = Limits()) {
@@ -182,10 +217,13 @@ public final class SessionTimeline: Sendable {
     private typealias Outgoing = [(any TelemetrySubmitting, TelemetryRecord)]
 
     private func change(_ body: @Sendable (inout State) -> Void) {
-        let result: (turnedOn: Bool, wipe: Bool, file: URL?) = state.withLock { state in
+        let result: (turnedOn: Bool, wipe: Bool, file: URL?, launch: Bool) = state.withLock { state in
             let was = state.on
             body(&state)
-            if state.on { return (!was, false, nil) }
+            if state.on {
+                defer { state.saidLaunch = true }
+                return (!was, false, nil, !state.saidLaunch)
+            }
             // Off: nothing stays. The day's budget is kept in memory so a flip of the switch does not reset it.
             state.ring.removeAll()
             state.traffic.removeAll()
@@ -194,13 +232,16 @@ public final class SessionTimeline: Sendable {
             state.causes.removeAll()
             state.unsaved = 0
             state.loaded = false
-            return (false, true, state.file)
+            return (false, true, state.file, false)
         }
         if result.wipe, let file = result.file { try? FileManager.default.removeItem(at: file) }
         if result.turnedOn {
             load()
             emit(.meta, "timeline_on")
+            // `t_ms` of this event is how long after the process started its timeline the account was known.
+            if result.launch { emit(.app, "launch") }
         }
+        NotificationCenter.default.post(name: Self.didChange, object: nil)
     }
 
     /// Words every later event carries (the phone's own hashed id as `peer`).
