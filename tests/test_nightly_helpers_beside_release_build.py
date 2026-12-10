@@ -79,10 +79,12 @@ class WorkflowStructureTests(unittest.TestCase):
     def setUpClass(cls):
         cls.jobs = yaml.safe_load(nightly_text())["jobs"]
         cls.app = cls.jobs["build-nightly-app"]
-        cls.names = [step.get("name", "") for step in cls.app["steps"]]
+        # Order is read without the ci-stable overlay that follows each checkout (workflow_jobs).
+        cls.app_steps = workflow_jobs.without_ci_stable_overlay(cls.app["steps"])
+        cls.names = [step.get("name", "") for step in cls.app_steps]
 
     def step(self, name):
-        return self.app["steps"][self.names.index(name)]
+        return self.app_steps[self.names.index(name)]
 
     def index(self, name):
         self.assertIn(name, self.names)
@@ -101,7 +103,7 @@ class WorkflowStructureTests(unittest.TestCase):
         self.assertIn("'glaeda-nightly-only-m4pro'", runs_on)
         self.assertNotIn("RUNNER_POOLS", runs_on)
         self.assertNotIn("macos-", runs_on)
-        self.assertEqual(workflow_jobs.secret_names(job), set())
+        self.assertEqual(workflow_jobs.secret_names(workflow_jobs.job_without_ci_stable_overlay(job)), set())
         # Each upload has a retry step for the same artifact (tests/test_nightly_artifact_uploads_retry.py).
         uploads = list(dict.fromkeys(step["with"]["name"] for step in job["steps"] if "upload-artifact" in step.get("uses", "")))
         self.assertEqual(uploads, ["cmux-nightly-web-bundles", "cmux-nightly-notices"])
@@ -148,7 +150,7 @@ class WorkflowStructureTests(unittest.TestCase):
         join = self.step(CEF_JOIN)
         self.assertEqual(join["if"], fetch["if"])
         self.assertIn('background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" chromium-engine', join["run"])
-        for i, step in enumerate(self.app["steps"]):
+        for i, step in enumerate(self.app_steps):
             if i != self.index(CEF):
                 self.assertNotIn("CMUX_CEF_R2", yaml.safe_dump(step.get("env", {})), step.get("name"))
         # Every track starts it, so every track's cleanup stops it.
@@ -247,7 +249,7 @@ class WorkflowStructureTests(unittest.TestCase):
         self.assertIn("nightly_inputs.py bundle-notices build-universal/Build/Products/Release/cmux.app", run)
 
     def test_a_failed_or_cancelled_job_stops_the_background_builds(self):
-        step = self.app["steps"][-1]
+        step = self.app_steps[-1]
         self.assertEqual(step["name"], STOP)
         self.assertTrue(step["if"].startswith("always()"))
         self.assertIn("background_build.py stop", step["run"])

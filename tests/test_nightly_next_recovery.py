@@ -307,7 +307,9 @@ class WorkflowTests(unittest.TestCase):
         # token spread (#64981) also hands it the cmux-bot App and the quota pool's read tokens.
         self.assertEqual(workflow_jobs.resolve(jobs["find-nightly-next-recovery"]).environment,
                          {"name": "ci-routing-agent", "deployment": False})
-        self.assertEqual(workflow_jobs.secret_names(jobs["find-nightly-next-recovery"]), {"GLAEDA_ROUTE_APP_KEY", "CMUX_BOT_APP_KEY"})
+        # Besides the ci-stable overlay's read token (workflow_jobs.without_ci_stable_overlay).
+        self.assertEqual(workflow_jobs.secret_names(workflow_jobs.job_without_ci_stable_overlay(jobs["find-nightly-next-recovery"])),
+                         {"GLAEDA_ROUTE_APP_KEY", "CMUX_BOT_APP_KEY"})
         # #69078 reverted #64981's quota-pool read tokens here: the routing App, then cmux-bot.
         recover_text = json.dumps(jobs["recover-nightly-next-notarization"])
         self.assertNotIn("CF_R2_", recover_text)
@@ -321,12 +323,14 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("recover-nightly-next-notarization", job["needs"])
         # The exact claim gate comes first, before any checkout; no release token is minted until the gate and
         # the helper (after the publication tooling checkout) both pass.
+        # The ci-stable overlay after the tooling checkout reads only its read token, never a release credential.
+        steps = workflow_jobs.without_ci_stable_overlay(job["steps"])
         gate = step(job, "Hold the whole Mac before any credential")
-        gate_index = job["steps"].index(gate)
+        gate_index = steps.index(gate)
         self.assertEqual(gate_index, 0)
-        helper_index = job["steps"].index(step(job, "Claim the whole Mac for signing"))
-        self.assertGreater(helper_index, job["steps"].index(step(job, "Checkout publication tooling at the workflow commit")))
-        credential_indices = [index for index, item in enumerate(job["steps"])
+        helper_index = steps.index(step(job, "Claim the whole Mac for signing"))
+        self.assertGreater(helper_index, steps.index(step(job, "Checkout publication tooling at the workflow commit")))
+        credential_indices = [index for index, item in enumerate(steps)
                               if workflow_jobs.secret_names(item)]
         self.assertTrue(credential_indices, "publication must have a credentialed step to guard")
         self.assertLess(gate_index, min(credential_indices))
@@ -495,6 +499,7 @@ class FailureIssueTests(unittest.TestCase):
         push = {name: outcome[name] for name in self.PUSH_JOBS}
         push["nightly-next-one"] = "skipped"  # NIGHTLY_NEXT_ONE_JOB unset
         push["early-nightly-webviews"] = "skipped"  # one-job mode only
+        push["admit-nightly-next-source"] = "skipped"  # one-job mode only (#76932)
         push.update(dict.fromkeys(self.TAIL_JOBS, "skipped"))
         if decide.get("should_publish") == "true" and push["publish-nightly"] == "success":
             push["published-build"] = outcome["published-build"]
@@ -512,7 +517,7 @@ class FailureIssueTests(unittest.TestCase):
             record = dict(decide, cross_run="true", run_tail="true", publish_result=push["publish-nightly"],
                           push_clean="false" if any(push[n] in ("failure", "cancelled") for n in dispatch_needs) else "true",
                           **publish_outputs)
-            tail = dict.fromkeys((*self.PUSH_JOBS, "nightly-next-one", "early-nightly-webviews"), "skipped")
+            tail = dict.fromkeys((*self.PUSH_JOBS, "nightly-next-one", "early-nightly-webviews", "admit-nightly-next-source"), "skipped")
             tail.update({name: outcome[name] for name in self.TAIL_JOBS})
             reports |= job_runs("report-nightly-failure", tail, {"published-build": record})
             closes |= job_runs("close-nightly-failure-issue", tail, {"published-build": record})
@@ -1232,7 +1237,7 @@ class RepublishWorkflowTests(unittest.TestCase):
     def test_the_fetch_job_holds_no_secret_and_runs_only_for_a_republish(self):
         job = workflow()["jobs"]["republish-nightly-next"]
         self.assertNotIn("environment", job)
-        self.assertEqual(workflow_jobs.secret_names(job), set())
+        self.assertEqual(workflow_jobs.secret_names(workflow_jobs.job_without_ci_stable_overlay(job)), set())
         self.assertEqual(job["permissions"], {"actions": "read", "contents": "read"})
         for clause in ("needs.decide.outputs.republish_run != ''", "needs.decide.outputs.track == 'nightly-next'",
                        "needs.decide.outputs.should_publish == 'true'", "needs.decide.outputs.no_publish != 'true'"):

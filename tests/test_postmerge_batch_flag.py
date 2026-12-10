@@ -26,6 +26,12 @@ def jobs(name: str) -> dict:
     return yaml.load((WF / name).read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
 
 
+def preflight_step(job: dict) -> dict:
+    """push-head-preflight's head step, the one that reads the batch verdict; other steps (the Swift tip
+    admission check) may come before it."""
+    return next(s for s in job["steps"] if "POSTMERGE_BATCH_RUN" in (s.get("env") or {}))
+
+
 class Gate(unittest.TestCase):
     def check_gate(self, name: str, key: str) -> dict:
         j = jobs(name)
@@ -47,7 +53,7 @@ class Gate(unittest.TestCase):
         # needs.postmerge-batch.result is never read, so a skipped gate runs it.
         self.assertIn("!cancelled()", pre["if"])
         self.assertNotIn("needs.postmerge-batch.result", pre["if"])
-        step = pre["steps"][0]
+        step = preflight_step(pre)
         self.assertEqual(step["env"]["POSTMERGE_BATCH_RUN"], "${{ needs.postmerge-batch.outputs.run }}")
 
     def test_cmux_next_batches_unless_off_and_the_channel_only_when_on(self) -> None:
@@ -73,7 +79,7 @@ class PreflightStep(unittest.TestCase):
     """Runs push-head-preflight's script with the remote head equal to this push (no supersede)."""
 
     def run_step(self, batch_run: str) -> str:
-        script = jobs("cmux-next.yml")["push-head-preflight"]["steps"][0]["run"]
+        script = preflight_step(jobs("cmux-next.yml")["push-head-preflight"])["run"]
         with tempfile.TemporaryDirectory() as d:
             fake = Path(d) / "git"
             fake.write_text("#!/bin/sh\necho 'aaaa\trefs/heads/feat-cmux-next'\n")
