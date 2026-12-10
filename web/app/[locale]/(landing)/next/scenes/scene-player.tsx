@@ -11,6 +11,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { WallpaperPicker } from "./wallpaper";
 
 export type SceneStep<T> = {
   id: string;
@@ -266,6 +267,7 @@ export function Macro3DStage({
         <div className="macro-plane">{children}</div>
       </div>
 
+      <WallpaperPicker className="macro-wall-picker" />
       <button
         type="button"
         className="macro-pause-btn"

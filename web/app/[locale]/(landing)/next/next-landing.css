@@ -1,3 +1,10 @@
+/* The painting behind the hero and every demo stage; WallpaperPicker
+   (scenes/wallpaper.tsx) swaps it page-wide. */
+:root {
+  --next-wall: url("/next/live/bierstadt-storm-rockies.avif");
+  --next-wall-pos: center 54%;
+}
+
 /* Editorial architectural frame & scenic hero backdrop for /next. */
 
 .next-page {
@@ -461,8 +468,9 @@
   width: min(104rem, 100vw);
   transform: translateX(-50%);
   z-index: 0;
-  background: url("/next/live/bierstadt-storm-rockies.avif") center 54% / cover no-repeat;
+  background: var(--next-wall) var(--next-wall-pos) / cover no-repeat;
   opacity: 0.9;
+  transition: background-image 300ms ease-out;
   /* Soft 4-edge atmospheric dissolve: zero hard box corners or container edges */
   -webkit-mask-image:
     linear-gradient(

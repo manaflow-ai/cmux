@@ -6,6 +6,7 @@ import { MODEL_CATALOG, type ChatMessage } from "../live-demo/interactive-data";
 import { CmuxKiteCursor } from "./cmux-ui-kit";
 import { AgentDrivingBadge, CmuxSiteDocs, CmuxSiteHome, SITE_DOCS_LINK } from "./cmux-site-pages";
 import { Macro3DStage, useScenePlayer, type MacroCamera, type SceneSpec } from "./scene-player";
+import { SceneSidebar } from "./scene-sidebar";
 
 type Page = "loading" | "home" | "docs";
 
@@ -51,7 +52,7 @@ const DOCS_LINK = SITE_DOCS_LINK;
 export const BROWSER_USE_SCENE_SPEC: SceneSpec<BrowserRealFrame> = {
   id: "browser-use",
   title: "Browser Use",
-  width: 1140,
+  width: 1340,
   height: 500,
   staticStepIndex: 4,
   steps: [
@@ -149,7 +150,8 @@ export function BrowserUseScene({ label, onEnd }: { label: string; onEnd?: () =>
       onTogglePause={player.togglePause}
     >
       <div className="cmux-demo mc-real-host mc-browser-real-host" data-ready="1" inert>
-        <div className="cm-window mc-real-win mc-browser-real-win">
+        <div className="cm-window mc-real-win has-sidebar mc-browser-real-win">
+          <SceneSidebar id="bu-docs" title="Opening cmux.com docs" />
           <div className="mc-real-chat-col">
             <ChatPane
               tabTitle="Opening cmux.com docs in browser"

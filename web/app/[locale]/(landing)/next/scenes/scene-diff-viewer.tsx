@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { ClaudeMark } from "../live-demo/brand-marks";
 import { Macro3DStage, useScenePlayer, type MacroCamera, type SceneSpec } from "./scene-player";
+import { SceneSidebar } from "./scene-sidebar";
 
 /**
  * The agent chat and its Changes view as cmux NEXT draws them (the team's
@@ -87,7 +88,7 @@ const shot = (focusX: number, focusY: number, scale: number, turn = 0): MacroCam
 export const DIFF_VIEWER_SCENE_SPEC: SceneSpec<DiffFrame> = {
   id: "diff-viewer",
   title: "Diff viewer",
-  width: 1000,
+  width: 1230,
   height: 560,
   staticStepIndex: 1,
   steps: [
@@ -230,7 +231,8 @@ export function DiffViewerScene({ label }: { label: string }) {
       onTogglePause={player.togglePause}
     >
       <div className="cmux-demo mc-real-host mc-dvr-host" data-ready="1" inert>
-        <div className="cm-window mc-real-win mc-dvr-win">
+        <div className="cm-window mc-real-win has-sidebar mc-dvr-win">
+          <SceneSidebar id="dv-rate" title="Atomic rate limiter" status="dot" />
           {/* The agent chat, in the live window's own markup and styles. */}
           <section className="cm-pane cm-chat-pane mc-dvr-chat">
             <div className="cm-tabbar">

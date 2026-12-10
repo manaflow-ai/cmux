@@ -2420,12 +2420,6 @@
 
 /* Light page: the dark scenes sit on a painted desktop instead of a black
    slab, with a lighter vignette. */
-:root:not(.dark) .macro-viewport.is-dark {
-  background:
-    linear-gradient(rgba(8, 10, 14, 0.18), rgba(8, 10, 14, 0.18)),
-    url("/next/live/dahl-cloud-study.avif") center 45% / cover no-repeat;
-  box-shadow: 0 30px 70px -34px rgba(0, 0, 0, 0.45);
-}
 
 :root:not(.dark) .macro-viewport.is-dark .macro-vignette {
   background: radial-gradient(
@@ -2433,4 +2427,111 @@
     rgba(5, 6, 8, 0) 55%,
     rgba(5, 6, 8, 0.22) 100%
   );
+}
+
+/* ---------- One wallpaper for the whole page ----------
+   Every stage sits on the same painting as the hero (--next-wall, set by
+   WallpaperPicker), lightly dimmed so the windows on it stay the focus. */
+.macro-viewport.is-dark,
+:root:not(.dark) .macro-viewport.is-dark {
+  background:
+    linear-gradient(rgba(6, 7, 9, 0.22), rgba(6, 7, 9, 0.34)),
+    var(--next-wall) var(--next-wall-pos) / cover no-repeat;
+  box-shadow: 0 30px 70px -34px rgba(0, 0, 0, 0.55);
+}
+
+.macro-viewport.is-dark .macro-vignette {
+  background: radial-gradient(
+    ellipse 74% 76% at var(--macro-focus, 50% 50%),
+    rgba(5, 6, 8, 0) 55%,
+    rgba(5, 6, 8, 0.24) 100%
+  );
+}
+
+/* Wallpaper swatches, bottom-right beside the pause button. */
+.macro-wall-picker {
+  position: absolute;
+  right: 52px;
+  bottom: 14px;
+  z-index: 31;
+}
+
+.next-wall-picker {
+  display: flex;
+  gap: 5px;
+  padding: 4px;
+  border-radius: 999px;
+  background: rgba(12, 13, 16, 0.42);
+  backdrop-filter: blur(14px) saturate(1.4);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  opacity: 0.72;
+  transition: opacity 160ms ease-out;
+}
+
+.macro-viewport:hover .next-wall-picker,
+.next-wall-picker:focus-within {
+  opacity: 1;
+}
+
+.next-wall-picker button {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background-size: cover;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25);
+  cursor: pointer;
+  transition: transform 140ms ease-out, box-shadow 140ms ease-out;
+}
+
+.next-wall-picker button:hover {
+  transform: scale(1.12);
+}
+
+.next-wall-picker button.is-active {
+  box-shadow:
+    0 0 0 1.5px rgba(12, 13, 16, 0.9),
+    0 0 0 3px #fff;
+}
+
+.next-wall-picker button:focus {
+  outline: none;
+}
+
+.next-wall-picker button:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+}
+
+/* ---------- Scene windows with the real sidebar (scene-sidebar.tsx) ----------
+   Each window grows by the sidebar's 227px; the canvases grow with it. */
+.cmux-demo .cm-window.has-sidebar .mc-real-chat-col {
+  border-radius: 0;
+}
+
+.cmux-demo.mc-cu-real-host {
+  left: 48px;
+}
+
+.cmux-demo.mc-cu-real-host .cm-window.mc-cu-real-win {
+  width: 927px;
+  opacity: 1;
+}
+
+.mc-cu-calc-lift {
+  right: 90px;
+}
+
+.cmux-demo.mc-browser-real-host .cm-window.mc-browser-real-win {
+  width: 1283px;
+}
+
+.cmux-demo.mc-dvr-host .cm-window.mc-dvr-win {
+  width: 1167px;
+}
+
+.cmux-demo.mc-linked-real-host .cm-window.mc-linked-real-win {
+  width: 1283px;
 }

@@ -4,6 +4,7 @@ import { ChatPane } from "../live-demo/chat-pane";
 import { MODEL_CATALOG, type ChatMessage } from "../live-demo/interactive-data";
 import { CmuxMacCalculator } from "./cmux-ui-kit";
 import { Macro3DStage, useScenePlayer, type MacroCamera, type SceneSpec } from "./scene-player";
+import { SceneSidebar } from "./scene-sidebar";
 
 type CalcMacroFrame = {
   /** Where the macro camera looks during this step. */
@@ -51,7 +52,7 @@ const idle = { targetBtnId: "9", expr: "", display: "0", hovering: false, pressi
 export const COMPUTER_USE_SCENE_SPEC: SceneSpec<CalcMacroFrame> = {
   id: "computer-use",
   title: "Computer Use",
-  width: 1140,
+  width: 1340,
   height: 500,
   staticStepIndex: 11,
   steps: [
@@ -113,7 +114,8 @@ export function ComputerUseScene({ label, onEnd }: { label: string; onEnd?: () =
     >
       <div className="mc-cu-stage" inert>
         <div className="cmux-demo mc-real-host mc-cu-real-host" data-ready="1">
-          <div className="cm-window mc-real-win mc-cu-real-win">
+          <div className="cm-window mc-real-win has-sidebar mc-cu-real-win">
+          <SceneSidebar id="cu-calc" title="Calculator: 9 + 10 result" />
             <ChatPane
               tabTitle={frame.sec > 1 ? "Calculator: 9 + 10 result" : "@computer-use open my calculator"}
               messages={messages}

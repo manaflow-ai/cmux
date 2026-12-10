@@ -3,6 +3,7 @@
 import { ChatPane } from "../live-demo/chat-pane";
 import { MODEL_CATALOG, type ChatMessage } from "../live-demo/interactive-data";
 import { Macro3DStage, useScenePlayer, type SceneSpec } from "./scene-player";
+import { SceneSidebar } from "./scene-sidebar";
 
 type LinkedRealFrame = {
   leftMessages: ChatMessage[];
@@ -89,7 +90,7 @@ const working = (id: string, label: string, activity: string): ChatMessage => ({
 export const LINKED_CHATS_SCENE_SPEC: SceneSpec<LinkedRealFrame> = {
   id: "linked-chats",
   title: "Chats that talk to each other",
-  width: 1160,
+  width: 1360,
   height: 480,
   staticStepIndex: 5,
   steps: [
@@ -182,7 +183,8 @@ export function LinkedChatsScene({ label }: { label: string }) {
       onTogglePause={player.togglePause}
     >
       <div className="cmux-demo mc-real-host mc-linked-real-host" data-ready="1" inert>
-        <div className="cm-window mc-real-win mc-linked-real-win">
+        <div className="cm-window mc-real-win has-sidebar mc-linked-real-win">
+          <SceneSidebar id="lc-migration" title="Draft migration" />
           <div className={`mc-real-half${frame.sending === "right" ? " is-linked-peer" : ""}`}>
             <ChatPane
               tabTitle={LEFT}
