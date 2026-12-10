@@ -3812,6 +3812,7 @@ jobs:
             ${CMUX_TUI_DARWIN_X86_64:+--machine-target x86_64-apple-darwin} \
             ${CMUX_TUI_DARWIN_ONLY---machine-target x86_64-unknown-linux-musl} \
             ${CMUX_TUI_DARWIN_ONLY---machine-target aarch64-unknown-linux-musl} \
+            ${CMUX_TUI_DARWIN_ONLY+--darwin-only} \
             --artifact-directory assets/chatmux-relay
 
       # The attestation is the only GitHub API write on the publish path, and it
@@ -4335,6 +4336,7 @@ jobs:
             ${CMUX_TUI_DARWIN_X86_64:+--machine-target x86_64-apple-darwin} \
             ${CMUX_TUI_DARWIN_ONLY---machine-target x86_64-unknown-linux-musl} \
             ${CMUX_TUI_DARWIN_ONLY---machine-target aarch64-unknown-linux-musl} \
+            ${CMUX_TUI_DARWIN_ONLY+--darwin-only} \
             --artifact-base-url "https://files.cmux.com/chatmux-relay/$GITHUB_SHA"
 
       # Not again in the Windows pass: latest has no Windows file, and a newer
@@ -4531,6 +4533,7 @@ jobs:
             ${CMUX_TUI_DARWIN_X86_64:+--machine-target x86_64-apple-darwin} \
             ${CMUX_TUI_DARWIN_ONLY---machine-target x86_64-unknown-linux-musl} \
             ${CMUX_TUI_DARWIN_ONLY---machine-target aarch64-unknown-linux-musl} \
+            ${CMUX_TUI_DARWIN_ONLY+--darwin-only} \
             --artifact-directory assets/chatmux-relay
 
       # The Cloud VM image roll (cloud-vm-image-roll.yml) for this build, as soon as the immutable,
@@ -4620,6 +4623,7 @@ jobs:
             ${CMUX_TUI_DARWIN_X86_64:+--machine-target x86_64-apple-darwin} \
             ${CMUX_TUI_DARWIN_ONLY---machine-target x86_64-unknown-linux-musl} \
             ${CMUX_TUI_DARWIN_ONLY---machine-target aarch64-unknown-linux-musl} \
+            ${CMUX_TUI_DARWIN_ONLY+--darwin-only} \
             --artifact-base-url "https://files.cmux.com/chatmux-relay/$GITHUB_SHA"
           if [ "$GITHUB_REF" = "refs/heads/main" ]; then
             verify python3 cmux-tui/scripts/verify_published_manifest.py \

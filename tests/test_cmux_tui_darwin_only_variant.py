@@ -145,3 +145,17 @@ def test_a_full_tree_still_requires_every_companion_and_carries_no_variant(tmp_p
 
 def test_the_darwin_companion_list_has_no_linux_name() -> None:
     assert all("-linux-" not in n for n in publisher.COMPANION_NAMES if n in publisher.COMPANION_NAMES[:3])
+
+
+def test_the_manifest_verifier_leaves_out_linux_only_for_a_darwin_only_variant() -> None:
+    verifier = _load("verify_published_manifest_variant", "cmux-tui/scripts/verify_published_manifest.py")
+    named = ["aarch64-apple-darwin"]
+    assert verifier._machine_targets(named, True) == ("aarch64-apple-darwin",)
+    for args in ((named, False), (["x86_64-apple-darwin"], True)):
+        try:
+            verifier._machine_targets(*args)
+        except verifier.ManifestError:
+            continue
+        raise AssertionError("a full tree may not leave out Linux, and a variant may not leave out Apple Silicon")
+    for line in re.findall(r"^ *\$\{CMUX_TUI_DARWIN_ONLY---machine-target aarch64-unknown-linux-musl\} \\\n( *)(.*)$", WORKFLOW, re.M):
+        assert line[1].startswith("${CMUX_TUI_DARWIN_ONLY+--darwin-only}"), "every verify with the Linux targets left out says so"
