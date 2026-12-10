@@ -226,9 +226,8 @@ final class ChiefBenchRecorder {
         var loadingSince: CFTimeInterval?
         var frameIndex = 0
         var openSeen = false
-        /// The rows on screen (and their tops) in the first frame that showed the transcript
-        /// at the top of what is loaded, no finger down.
-        var topRest: [String: CGFloat]?
+        /// The rows a scroll to the top of what is loaded left on screen (`ChiefBenchTopRest`).
+        var topRest = ChiefBenchTopRest()
     }
 
     var isRecording: Bool { open != nil }
@@ -528,23 +527,14 @@ final class ChiefBenchRecorder {
             if jump > 0.5 { open.phase.flightJumpFrames += 1 }
         }
         open.coast = [open.coast[1], step]
-        if let rest = open.topRest {
-            if !touched, !scripted {
-                open.phase.topRestFrames += 1
-                var furthest: CGFloat?
-                for (id, top) in rest {
-                    guard let now = tops[id] else { continue }
-                    furthest = max(furthest ?? 0, abs(now - top))
-                }
-                if let furthest {
-                    open.phase.topRestShiftMax = max(open.phase.topRestShiftMax, Double(furthest))
-                } else {
-                    open.phase.topRestLostFrames += 1
-                }
+        let away = !frame.isPinnedToBottom && frame.hasPositioned && frame.gapToBottom > 4
+        if case let .held(furthest) = open.topRest.frame(tops: tops, topGap: frame.topGap, away: away, steady: !touched && !scripted) {
+            open.phase.topRestFrames += 1
+            if let furthest {
+                open.phase.topRestShiftMax = max(open.phase.topRestShiftMax, Double(furthest))
+            } else {
+                open.phase.topRestLostFrames += 1
             }
-        } else if !touched, !scripted, !frame.isPinnedToBottom, frame.hasPositioned, !tops.isEmpty,
-                  frame.topGap <= 0.5, frame.gapToBottom > 4 {
-            open.topRest = tops
         }
         open.previous = tops
         // The response ends with the first frame that shows something moved: in a phase that
