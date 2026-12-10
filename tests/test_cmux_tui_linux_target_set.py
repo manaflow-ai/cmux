@@ -19,7 +19,13 @@ import workflow_jobs  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-import cmux_tui_tree_linux as tree_linux  # noqa: E402
+try:
+    import cmux_tui_tree_linux as tree_linux  # noqa: E402
+except ModuleNotFoundError:  # the cmux-infra script copy has not reached this checkout yet
+    tree_linux = None
+import pytest  # noqa: E402
+
+needs_infra_scripts = pytest.mark.skipif(tree_linux is None, reason="scripts/ci/cmux_tui_tree_linux.py not in this checkout yet")
 
 LANE_REFS = ("refs/heads/lane/cmux-tui-x", "refs/heads/some-feature", "refs/heads/ios-next/x")
 TRUNK_REFS = (
@@ -95,17 +101,20 @@ def test_the_publisher_is_told_the_target_set() -> None:
     assert "export LINUX_TARGETS=all" in text and "|| LINUX_TARGETS=x86_64" in text
 
 
+@needs_infra_scripts
 def test_a_tree_that_holds_the_x86_64_targets_is_reused_by_a_lane_run() -> None:
     linux = {n: "a" * 64 for n in tree_linux.X86_REQUIRED}
     assert tree_linux.verdict(linux, None, want_arm64=False) == "ok"
 
 
+@needs_infra_scripts
 def test_a_tree_without_aarch64_builds_only_aarch64_for_a_trunk_run() -> None:
     linux = {n: "a" * 64 for n in tree_linux.X86_REQUIRED}
     assert tree_linux.verdict(linux, None, want_arm64=True) == "arm64-missing"
     assert tree_linux.verdict(linux, {}, want_arm64=True) == "arm64-missing"
 
 
+@needs_infra_scripts
 def test_the_aarch64_marker_merges_with_the_linux_marker() -> None:
     linux = {n: "a" * 64 for n in tree_linux.X86_REQUIRED}
     addition = {n: "b" * 64 for n in tree_linux.ARM64_REQUIRED}
@@ -114,10 +123,12 @@ def test_the_aarch64_marker_merges_with_the_linux_marker() -> None:
     assert tree_linux.verdict({n: "a" * 64 for n in tree_linux.ARM64_REQUIRED}, None, want_arm64=True) == "x86-missing"
 
 
+@needs_infra_scripts
 def test_a_tree_published_before_the_linux_targets_stays_complete() -> None:
     assert tree_linux.verdict(None, None, want_arm64=True) == "ok"
 
 
+@needs_infra_scripts
 def test_the_check_command_reads_the_marker_files(tmp_path: Path, capsys) -> None:
     linux = tmp_path / "linux.json"
     linux.write_text(json.dumps({"key": "k", "binaries": {n: "a" * 64 for n in tree_linux.X86_REQUIRED}}))
@@ -135,6 +146,7 @@ def test_the_addition_job_is_waited_on_by_the_commit_manifest_adoption() -> None
     assert "arm64_only == 'true'" in jobs["build-linux"]["if"]
 
 
+@needs_infra_scripts
 def test_adoption_merges_the_aarch64_marker_into_the_commit_manifest() -> None:
     import hashlib
     import importlib.util

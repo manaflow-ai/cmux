@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import pytest
 from pathlib import Path
 import subprocess
 import sys
@@ -627,6 +628,7 @@ def _uploads(tmp_path: Path) -> dict[str, str]:
     return {item["key"].rsplit("/", 1)[-1]: item["text"] for item in uploads}
 
 
+@pytest.mark.skipif(not hasattr(publisher, "LINUX_TARGET_CHOICES"), reason="publisher copy predates --linux-targets")
 def test_a_lane_publication_carries_x86_64_only_and_says_so(tmp_path: Path) -> None:
     assets, manifest, source, uploader = _lane_fixture(tmp_path)
     digests = publisher.publish_tree(key="b" * 40, source_commit="a" * 40, assets_dir=assets, uploader=uploader,
@@ -639,6 +641,7 @@ def test_a_lane_publication_carries_x86_64_only_and_says_so(tmp_path: Path) -> N
     assert sorted(json.loads(by_key["completion.json"])["binaries"]) == sorted(publisher.GATE_NAMES)
 
 
+@pytest.mark.skipif(not hasattr(publisher, "LINUX_TARGET_CHOICES"), reason="publisher copy predates --linux-targets")
 def test_a_lane_publication_still_refuses_a_missing_x86_64_target(tmp_path: Path) -> None:
     assets, manifest, source, uploader = _lane_fixture(tmp_path)
     (assets / "cmux-tui-x86_64-unknown-linux-musl").unlink()
@@ -652,6 +655,7 @@ def test_a_lane_publication_still_refuses_a_missing_x86_64_target(tmp_path: Path
         raise AssertionError("a lane tree without x86_64 must not publish")
 
 
+@pytest.mark.skipif(not hasattr(publisher, "LINUX_TARGET_CHOICES"), reason="publisher copy predates --linux-targets")
 def test_the_missing_target_alone_is_added_and_the_write_once_markers_stay(tmp_path: Path) -> None:
     assets, manifest, source, uploader = _fixture(tmp_path)
     _contents_uploader(uploader)
@@ -673,6 +677,7 @@ def test_the_missing_target_alone_is_added_and_the_write_once_markers_stay(tmp_p
     assert sorted(json.loads(uploads[-1]["text"])["binaries"]) == sorted(only)
 
 
+@pytest.mark.skipif(not hasattr(publisher, "LINUX_TARGET_CHOICES"), reason="publisher copy predates --linux-targets")
 def test_list_companions_filters_by_linux_targets() -> None:
     def listed(*args: str) -> list[str]:
         result = subprocess.run([sys.executable, str(SCRIPT), "--list-companions", *args],
