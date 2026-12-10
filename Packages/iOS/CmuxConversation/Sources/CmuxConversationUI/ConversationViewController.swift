@@ -2601,7 +2601,8 @@ extension ConversationViewController: UICollectionViewDataSource, UICollectionVi
             return -spacing
         case .belowLeading:
             let overhang = layoutCache.layout(for: previous, width: collectionView.bounds.width, margins: transcriptMargins).tailOverhang
-            return -spacing - overhang + ConversationTheme.ungroupedSpacing + ConversationReplyThread.lineWidth / 2
+            // 11 pt under their bubble: 1 pt under where this row's bubble starts (simulator Messages, iOS 27.2).
+            return -spacing - overhang + ConversationTheme.ungroupedSpacing + 1
         }
     }
 

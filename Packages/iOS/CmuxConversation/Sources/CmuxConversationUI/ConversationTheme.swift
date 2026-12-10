@@ -241,6 +241,9 @@ enum ConversationTheme {
     /// body and 20 pt in from its trailing edge.
     static var footerFont: UIFont { font(11, .semibold, style: .caption2) }
     static var footerDetailFont: UIFont { font(11, style: .caption2) }
+    /// "N Replies" under a quote: caption 2 medium (Messages' label reads
+    /// `.SFUI-Medium 11`; simulator Messages, iOS 27.2), as tall as the footer.
+    static var quoteRepliesFont: UIFont { font(11, .medium, style: .caption2) }
     static var footerHeight: CGFloat { MessageCellLayout.pixelCeil(footerFont.lineHeight) }
     /// Body to "Delivered" (`smallTranscriptSpace`, 8.33 pt at XL).
     static var footerGap: CGFloat { transcriptSpace(ConversationTranscriptMetrics.smallSpace) }

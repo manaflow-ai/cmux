@@ -120,7 +120,7 @@ final class MessageCell: UICollectionViewCell {
         editedLabel.textColor = .systemBlue
         repliesLabel.font = ConversationTheme.footerFont
         repliesLabel.textColor = .systemBlue
-        quoteRepliesLabel.font = ConversationTheme.footerFont
+        quoteRepliesLabel.font = ConversationTheme.quoteRepliesFont
         quoteRepliesLabel.textColor = .systemBlue
         failedBadge.tintColor = ConversationTheme.notDelivered
         failedBadge.contentMode = .scaleAspectFit

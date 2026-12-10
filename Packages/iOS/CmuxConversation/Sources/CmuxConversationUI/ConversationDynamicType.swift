@@ -13,7 +13,7 @@ extension MessageCell {
         editedLabel.font = t.editedFont
         // "N Replies" is semibold like "Delivered" (simulator Messages 27.0).
         repliesLabel.font = t.footerFont
-        quoteRepliesLabel.font = t.footerFont
+        quoteRepliesLabel.font = t.quoteRepliesFont
         timeLabel.font = t.timestampDrawerFont
     }
 }
