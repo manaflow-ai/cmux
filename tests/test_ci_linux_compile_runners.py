@@ -152,7 +152,7 @@ CMUX_LINUX_TAIL = "|| 'cmux-linux' }}"
 CMUX_LINUX_TAILS = (
     CMUX_LINUX_TAIL,
     """|| fromJSON('["cmux-linux","cmux-has-netem"]') }}""",
-    """|| fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }}""",
+    """|| fromJSON('["cmux-need-m","cmux-has-netem"]') }}""",
 )
 
 # `vars.LINUX_RUNNER` exactly; `vars.LINUX_RUNNER_DARWIN_CROSS` is its own knob.
@@ -313,7 +313,7 @@ FROZEN_LITERAL = {
     (workflow, job_id, where)
     for workflow, job_id, where, _label in EXPECTED
     if "vars." not in selector(load(workflow)["jobs"][job_id], where)
-    # A literal label set (fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]'), an owned-pool-unfit pin) is frozen too.
+    # A literal label set (fromJSON('["cmux-need-m","cmux-has-netem"]'), an owned-pool-unfit pin) is frozen too.
     and re.search(r"\|\| ('[a-z0-9-]+'|fromJSON\('\[[^]]*\]'\)) \}\}$", selector(load(workflow)["jobs"][job_id], where))
 } - CMUX_LINUX
 
@@ -398,7 +398,7 @@ class LinuxCompileRunners(unittest.TestCase):
     def test_every_listed_label_is_known_to_actionlint(self) -> None:
         config = yaml.safe_load((ROOT / ".github" / "actionlint.yaml").read_text(encoding="utf-8"))
         known = set(config["self-hosted-runner"]["labels"])
-        self.assertLessEqual({label for _, _, _, label in EXPECTED} | set(OTHER.values()) | {"cmux-fleet-linux-x64"}, known)
+        self.assertLessEqual({label for _, _, _, label in EXPECTED} | set(OTHER.values()) | {"cmux-need-m"}, known)
 
 
 if __name__ == "__main__":

@@ -77,7 +77,7 @@ class VerdictTests(unittest.TestCase):
                 self.assertTrue(testing([job("queued", minutes_ago=5, labels=(label,))], pool=pools))
                 # The 20-minute cutoff still holds on either label.
                 self.assertFalse(testing([job("queued", minutes_ago=25, labels=(label,))], pool=pools))
-        self.assertFalse(testing([job("queued", minutes_ago=5, labels=("cmux-fleet-linux-x64",))], pool=pools))
+        self.assertFalse(testing([job("queued", minutes_ago=5, labels=("cmux-need-m",))], pool=pools))
 
     def test_an_api_failure_tests_here(self):
         publisher_jobs = publisher.jobs

@@ -1339,7 +1339,7 @@ def control_route_failures(doc):
                 break
             # Every attempt takes the nightly-only pool: its minis run only nightly.yml from nightly-next or main
             # (glaeda-nightly-only-admit), so a credentialed control never shares a mini with PR code.
-            for pool in ('', '{}', '{"linux":"blacksmith-16vcpu-ubuntu-2404"}', '{"linux":"cmux-fleet-linux-x64"}'):
+            for pool in ('', '{}', '{"linux":"blacksmith-16vcpu-ubuntu-2404"}', '{"linux":"cmux-need-m"}'):
                 for attempt in (1, 2, 3):
                     for variable in ('', NIGHTLY_ONLY):
                         got = control_select(doc, job, pool, attempt, variable=variable, runs_on=runs_on)

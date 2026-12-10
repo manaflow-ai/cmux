@@ -1,5 +1,5 @@
 """The cmux-tui build jobs that timed out on lane-host runners ask for a pool VM (docs/ci/cmux-next-workflow-notes/
-2026-11-29-lane-host-heavy.md): bare `cmux-fleet-linux-x64` also starts on fs-agent-lane lhr runners, which starve a long build
+2026-11-29-lane-host-heavy.md): bare `cmux-need-m` also starts on fs-agent-lane lhr runners, which starve a long build
 to its timeout. A job that runs docker asks for one too: an lhr runner is a container with no docker (2026-11-29
 backend.yml deploy-development, "Unable to locate executable file: docker", runs 46261470087, 46264312851, 46270327448)."""
 import glob
@@ -12,8 +12,8 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 HEAVY = {"cloud-journey-pr.yml": ("journey", "seed"), "cloudflare-relay.yml": ("cloudflare-relay",),
          "migrate-journey-pr.yml": ("migrate",)}
-POOL_ASK = """fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]')"""
-BARE = re.compile(r"'cmux-fleet-linux-x64' }}|^cmux-fleet-linux-x64$")
+POOL_ASK = """fromJSON('["cmux-need-m","cmux-has-netem"]')"""
+BARE = re.compile(r"'cmux-need-m' }}|^cmux-need-m$")
 DOCKER_RUN = re.compile(r"(^|[\s;&|(])docker\s+(build|run|buildx|compose|push|pull|login|load|image)")
 
 
@@ -29,8 +29,8 @@ class LaneHostHeavyJobs(unittest.TestCase):
             for job_id in ids:
                 with self.subTest(f"{name}#{job_id}"):
                     runs_on = str(jobs[job_id]["runs-on"])
-                    self.assertIn("""fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]')""", runs_on)
-                    self.assertNotRegex(runs_on, r"'cmux-fleet-linux-x64' }}")
+                    self.assertIn("""fromJSON('["cmux-need-m","cmux-has-netem"]')""", runs_on)
+                    self.assertNotRegex(runs_on, r"'cmux-need-m' }}")
 
     def test_no_docker_job_runs_on_the_bare_fleet_label(self):
         seen = 0
@@ -42,7 +42,7 @@ class LaneHostHeavyJobs(unittest.TestCase):
                 seen += 1
                 with self.subTest(f"{Path(path).name}#{job_id}"):
                     self.assertIsNone(BARE.search(str(job.get("runs-on", ""))),
-                                      f"runs docker on bare cmux-fleet-linux-x64; ask for {POOL_ASK}")
+                                      f"runs docker on bare cmux-need-m; ask for {POOL_ASK}")
         self.assertGreater(seen, 5, "the docker-step scan found the deploy jobs")
 
 

@@ -3,7 +3,7 @@
 
 A persistent runner keeps its disk between jobs, so a job that holds a write token, is marked
 `ephemeral-required`, or runs a fork pull request's code must never land on one. Every persistent
-cmux-runner-pool- runner carries the owned GCP label (cmux-fleet-linux-x64), and main's
+cmux-runner-pool- runner carries the owned GCP label (cmux-need-m), and main's
 runner_pools.py may put that label first in any pool not marked `ephemeral_only` (#48881, review
 6004679006). So these jobs read a pool marked `ephemeral_only` in .github/runners.json, whose members
 only one-job machines serve.

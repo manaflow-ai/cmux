@@ -2099,7 +2099,7 @@ class FastTierBuildsLibghosttyVt(unittest.TestCase):
         cargo_size = sizes["linux_sizes"]["jobs"]["cmux-next.yml#fast-tier-cargo"]
         self.assertEqual(cargo_size.get("size"), 16)
         self.assertNotIn("failover", cargo_size)
-        # It asks for a label only our own hosts serve, so no fsr-* runner (which registers cmux-fleet-linux-x64 too)
+        # It asks for a label only our own hosts serve, so no fsr-* runner (which registers cmux-need-m too)
         # can start it: 255 of 387 fsr runs timed out on 2026-11-27 (note-206). Not cmux-has-netem: only a few jailed
         # Netem guests carry it now, and the job queued for hours on it (cmux#76218).
         self.assertIn("|| 'cmux-owned-build-x64' }}", runs_on)
@@ -5223,7 +5223,7 @@ class SwiftPmFetchesStepAroundADeadProxy(unittest.TestCase):
 
 class NetemJobsAskForTheNetemCap(unittest.TestCase):
     """A job on our Linux labels whose steps need tc netem asks for `cmux-has-netem`: cmux-linux and
-    cmux-fleet-linux-x64 also start on Freestyle fsr-* VMs, whose kernel has no sch_netem (note-206). The
+    cmux-need-m also start on Freestyle fsr-* VMs, whose kernel has no sch_netem (note-206). The
     screen-share drop gate asked for bare cmux-linux and failed on every fsr-* start (runs 46199228282,
     46208978674: `tc qdisc replace ... netem` exit 2) while its pool runs passed. A step that applies netem
     only when the kernel has it (`if sudo tc qdisc ...`, `|| true`) does not need the cap."""

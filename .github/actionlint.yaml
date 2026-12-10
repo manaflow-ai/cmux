@@ -37,7 +37,7 @@ self-hosted-runner:
     - blacksmith-16vcpu-ubuntu-2404
     - blacksmith-4vcpu-windows-2025
     - blacksmith-32vcpu-ubuntu-2404
-    - cmux-fleet-linux-x64
+    - cmux-need-m
     # Literal runner labels for the PR control and CI repair JIT pools.
     - cmux-need-gate-control
     # The one owned Linux label (runners.json `owned`, scripts/ci/one_linux_label.py). Most jobs reach it

@@ -35,7 +35,7 @@ pool = importlib.import_module("pr_runner_pool")
 # The census reader checks freshness against the real clock, so the documents are dated from it.
 NOW = dt.datetime.now(dt.timezone.utc)
 LINUX = "cmux-fleet-linux"
-FLEET = "cmux-fleet-linux-x64"
+FLEET = "cmux-need-m"
 LINUX_LABELS = ["self-hosted", "Linux", "X64", FLEET]
 MINI = {"id": 10, "name": "cmux-mini-1-glaeda", "os": "macOS", "status": "online", "busy": False,
         "labels": [{"name": "glaeda-std-xcode-26.6"}]}

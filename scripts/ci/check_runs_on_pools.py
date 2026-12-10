@@ -84,7 +84,7 @@ COMPARED = re.compile(r"^\s*(?:==|!=)")
 
 # The CI_TRUSTED_RUNNER selector's last term: a one-job Blacksmith VM. Its jobs hold write tokens or parse untrusted
 # input (`# ephemeral-required`), so they never read RUNNER_POOLS, whose x64 pools lead with the persistent
-# cmux-fleet-linux-x64 pool (#47803); tests/test_ci_fork_runner_routing.py pins the exact selector.
+# cmux-need-m pool (#47803); tests/test_ci_fork_runner_routing.py pins the exact selector.
 TRUSTED_FALLBACK = re.compile(r"vars\.CI_TRUSTED_RUNNER\)\s*&&\s*vars\.CI_TRUSTED_RUNNER\s*\|\|\s*$")
 TRUSTED_FALLBACK_LABELS = ("blacksmith-2vcpu-ubuntu-2404", "blacksmith-4vcpu-ubuntu-2404")
 

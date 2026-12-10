@@ -138,7 +138,7 @@ def blacksmith_linux_term(term: str, pools: dict[str, list[str]] | None = None,
 
 
 # The owned Linux label a declared x64 pool may lead with (.github/runners.json, #47803).
-POOL_FLEET_MEMBERS = ("cmux-fleet-linux-x64",)
+POOL_FLEET_MEMBERS = ("cmux-need-m",)
 
 
 # Nightlies never run on Blacksmith (user, 2026-10-30): a nightly route's overflow is our own

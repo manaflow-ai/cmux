@@ -78,7 +78,7 @@ class FatLegsNeverOneShot(unittest.TestCase):
         # Blacksmith while the pool writer said our fleet had room, and the fat legs queued there.
         for job in OWNED_FIRST_CALLERS:
             with self.subTest(job=job):
-                self.assertEqual(caller_fat_runner(job, "cmux-fleet-linux-x64", "blacksmith-32vcpu-ubuntu-2404"),
+                self.assertEqual(caller_fat_runner(job, "cmux-need-m", "blacksmith-32vcpu-ubuntu-2404"),
                                  BUILD_JIT)
 
     def test_a_full_fleet_leaves_the_legs_to_the_variable(self) -> None:
@@ -88,7 +88,7 @@ class FatLegsNeverOneShot(unittest.TestCase):
                                  "blacksmith-32vcpu-ubuntu-2404")
 
     def test_the_retry_leaves_the_owned_pool_it_may_have_failed_on(self) -> None:
-        self.assertEqual(caller_fat_runner("build-linux-retry", "cmux-fleet-linux-x64", "blacksmith-32vcpu-ubuntu-2404"),
+        self.assertEqual(caller_fat_runner("build-linux-retry", "cmux-need-m", "blacksmith-32vcpu-ubuntu-2404"),
                          "blacksmith-32vcpu-ubuntu-2404")
 
     def test_no_attempt_one_tree_leg_names_the_one_shot_label(self) -> None:

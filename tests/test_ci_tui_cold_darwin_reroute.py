@@ -60,7 +60,7 @@ class ColdDarwinReroute(unittest.TestCase):
 
     def test_a_cold_fallback_takes_the_warm_route_and_any_other_keeps_the_owned_order(self) -> None:
         given = load(ARTIFACTS)["jobs"]["build-darwin-fallback"]["with"]["linux_fat_runner"]
-        context = {"vars.CMUX_TUI_FAT_RUNNER": WARM, "vars.RUNNER_POOLS.linux_32": "cmux-fleet-linux-x64"}
+        context = {"vars.CMUX_TUI_FAT_RUNNER": WARM, "vars.RUNNER_POOLS.linux_32": "cmux-need-m"}
         self.assertEqual(route(given, {**context, "needs.darwin-fallback-plan.outputs.cold": "true"}), WARM)
         self.assertEqual(route(given, {**context, "needs.darwin-fallback-plan.outputs.cold": "false"}),
                          "cmux-owned-build-x64")

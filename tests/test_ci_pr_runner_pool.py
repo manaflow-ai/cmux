@@ -787,7 +787,7 @@ class OwnedPools(unittest.TestCase):
         # group, so the live admission picker can prove that it is registered
         # and idle instead of trusting a repository variable or stale snapshot.
         fleet = [{"id": 40, "status": "online", "busy": False, "os": "Linux",
-                  "labels": [{"name": "cmux-fleet-linux-x64"}]}]
+                  "labels": [{"name": "cmux-need-m"}]}]
         client, calls = self.fake_api({
             self.REPO_RUNNERS: {"runners": []},
             self.GROUPS: {"runner_groups": [{"id": 23, "name": pool.RUNNER_GROUP},
@@ -799,8 +799,8 @@ class OwnedPools(unittest.TestCase):
         self.assertEqual([runner["id"] for runner in runners], [40])
         self.assertEqual(calls, [self.REPO_RUNNERS, self.GROUPS,
                                  self.GROUP_RUNNERS, self.FLEET_GROUP_RUNNERS])
-        self.assertEqual(pool.live_owned_free(runners, ("cmux-fleet-linux-x64",)),
-                         {"cmux-fleet-linux-x64": 1})
+        self.assertEqual(pool.live_owned_free(runners, ("cmux-need-m",)),
+                         {"cmux-need-m": 1})
 
     def test_org_only_census_keeps_repository_visibility_and_approved_groups(self):
         mini = {"id": 10, "status": "online", "busy": False, "labels": [{"name": MINI}]}
@@ -5014,7 +5014,7 @@ class SharedRunnerStateTests(unittest.TestCase):
         doc["runner_groups"][pool.RUNNER_GROUP] = []
         doc["runner_groups"]["cmux-fleet-linux"] = [{"id": 102, "name": "synthetic-linux",
             "os": "Linux", "status": "online", "busy": False,
-            "labels": [{"name": "cmux-fleet-linux-x64"}]}]
+            "labels": [{"name": "cmux-need-m"}]}]
         return doc
 
     def test_document_groups_cannot_expand_the_existing_trusted_groups(self):
@@ -5140,7 +5140,7 @@ class RunnerListingPages(unittest.TestCase):
 
     def listing(self, total: int, *, with_total: bool = True):
         rows = [{"id": index + 1, "name": f"fleet-{index + 1}", "status": "online" if index >= total - 3 else "offline",
-                 "busy": False, "labels": [{"name": "cmux-fleet-linux-x64"}]} for index in range(total)]
+                 "busy": False, "labels": [{"name": "cmux-need-m"}]} for index in range(total)]
         calls = []
 
         def get_api(path):

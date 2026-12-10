@@ -305,7 +305,7 @@ class LinuxRunsOnReadsTheOverflowSwitch(unittest.TestCase):
         for runs_on in (f"${{{{ {OWNER} || {FORK} || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}}}",
                         f"${{{{ {OWNER} || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}}}",
                         f"${{{{ {OWNER} || 'cmux-linux' }}}} # frozen-label: credentialed job",
-                        f"${{{{ {OWNER} || 'cmux-fleet-linux-x64' }}}}",
+                        f"${{{{ {OWNER} || 'cmux-need-m' }}}}",
                         "macos-26",
                         "cmux-linux-arm"):
             with self.subTest(runs_on=runs_on):

@@ -34,7 +34,7 @@ class FastTierCargoReplayTests(unittest.TestCase):
                 "GITHUB_REF": "refs/pull/123/merge",
                 "GITHUB_RUN_ID": "456",
                 "GITHUB_JOB": "fast-tier-cargo",
-                "RUNNER_NAME": "cmux-fleet-linux-x64",
+                "RUNNER_NAME": "cmux-need-m",
             }
             completed = subprocess.run(["bash", str(HELPER)], cwd=ROOT, env=environment,
                                        text=True, capture_output=True, check=False)

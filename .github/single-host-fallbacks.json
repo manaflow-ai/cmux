@@ -505,7 +505,7 @@
       "served_by": "Kept in the maintainers' notes.",
       "note": "Kept in the maintainers' notes."
     },
-    "cmux-fleet-linux-x64": {
+    "cmux-need-m": {
       "fallback": "another runner pool",
       "after_minutes": 10,
       "served_by": "Kept in the maintainers' notes.",

@@ -338,7 +338,7 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                 cells = workflow_jobs.runs_on_cells(job or {})
                 self.assertIsNotNone(cells, f"{name}: runs-on has a matrix value nothing resolves")
                 for runs_on in cells:
-                    self.assertNotIn("cmux-fleet-linux-x64", runs_on)
+                    self.assertNotIn("cmux-need-m", runs_on)
 
     def test_no_new_nightly_job_rides_blacksmith_linux_alone(self) -> None:
         """No pins: a nightly job needs a fleet route ahead of its Blacksmith Linux label.

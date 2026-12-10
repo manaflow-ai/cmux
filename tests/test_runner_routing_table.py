@@ -142,7 +142,7 @@ class RoutingTableTests(unittest.TestCase):
         self.assertEqual(table.portable_order(expression, nightly=True), "")
         # Nightlies never run on Blacksmith: a Blacksmith overflow is refused.
         for changed in (expression.replace("'ubuntu-24.04' }}", "'blacksmith-16vcpu-ubuntu-2404' }}"),
-                        expression.replace(picked, picked + " || 'cmux-fleet-linux-x64'"),
+                        expression.replace(picked, picked + " || 'cmux-need-m'"),
                         expression.replace("${{ ", "${{ 'ubuntu-24.04' || "),
                         expression.replace(attempt, "github.run_attempt == 1"),
                         expression.replace(gate, "needs.decide.outputs.track != 'nightly-next'")):

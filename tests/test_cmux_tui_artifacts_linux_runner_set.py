@@ -68,7 +68,7 @@ NIGHTLY = "cmux-need-xl"
 # tests/test_cmux_next_push_roots_on_nightly_jit.py).
 NIGHTLY_JIT = "cmux-need-secret-nightly"
 # Every x64 pool leads with our own one-job fleet label (#47803); its Blacksmith members follow in size order.
-FLEET = "cmux-fleet-linux-x64"
+FLEET = "cmux-need-m"
 LANE_BUILD = "cmux-need-l"
 LINUX_LABEL_JOBS = {"tree-preflight", "tree-owner-wait", "darwin-fallback-plan", "cmux-next-daemon-tests"}
 # The one-label tail scripts/ci/one_linux_label.py writes (Leo, 2026-11-20: "Just send it somewhere"): after its fork

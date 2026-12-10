@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A cargo compile in a job that can land on a memory-capped runner sources scripts/ci/cargo-mem-env.sh first.
 
-A cmux-linux pool slot is 8 threads under a cgroup memory.max of 14 GiB, and a cmux-fleet-linux-x64 slot sees 96
+A cmux-linux pool slot is 8 threads under a cgroup memory.max of 14 GiB, and a cmux-need-m slot sees 96
 threads under 24 GiB. cargo there starts one rustc per thread, and the acpmux, cmux_tui and cmux_tui_core rustc each
 peak past 4 GiB, so the kernel SIGKILLs them: seven-language live conformance (run 46181076635, job 141091452357,
 "Build exact headless cmux-tui") lost both acpmux and cmux-tui-core that way. #65402 added cargo-mem-env.sh (one job
@@ -43,7 +43,7 @@ import shell_invocations  # noqa: E402
 import workflow_jobs  # noqa: E402
 
 # The self-hosted Linux labels whose slots run under a cgroup memory.max (scripts/ci/cargo-mem-jobs.sh).
-CAPPED = frozenset({"cmux-linux", "cmux-fleet-linux-x64"})
+CAPPED = frozenset({"cmux-linux", "cmux-need-m"})
 SCRIPT = "scripts/ci/cargo-mem-env.sh"
 FIX = f'source "$GITHUB_WORKSPACE/{SCRIPT}"'
 # cargo subcommands that compile the workspace (or a tool) at -j<threads>.
@@ -363,7 +363,7 @@ def self_test() -> None:
         (root / ".github" / "workflows" / "fixture.yml").write_text(workflow, encoding="utf-8")
         (root / ".github" / "actions" / "build-it" / "action.yml").write_text(action, encoding="utf-8")
         (root / ".github" / "runners.json").write_text(
-            '{"pools": {"linux_32": {"members": ["cmux-fleet-linux-x64", "blacksmith-32vcpu-ubuntu-2404"]}}}',
+            '{"pools": {"linux_32": {"members": ["cmux-need-m", "blacksmith-32vcpu-ubuntu-2404"]}}}',
             encoding="utf-8")
         got = problems(root)
     assert len(got) == 3, got

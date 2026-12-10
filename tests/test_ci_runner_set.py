@@ -92,7 +92,7 @@ class RunnerSetTests(unittest.TestCase):
                                  r" != github\.repository && 'blacksmith-\d+vcpu-ubuntu-2404' \|\| (fromJSON\(vars\.RUNNER_POOLS\)\.[a-z0-9_]+)\)", r"\1", runs_on)
                 self.assertNotIn(hosted, runs_on)
                 self.assertTrue(runs_on.rstrip().endswith(tail), runs_on)
-                self.assertNotIn("cmux-fleet-linux-x64", runs_on)
+                self.assertNotIn("cmux-need-m", runs_on)
 
     def test_no_light_job_takes_hosted_ubuntu_on_attempt_one(self) -> None:
         # On 2026-11-18 jobs that finished on GitHub-hosted had waited a median 10,768 s, so every pull request's
@@ -124,7 +124,7 @@ class RunnerSetTests(unittest.TestCase):
                         # one_linux_label.py keeps a credentialed job on the ephemeral vendor pool.
                         # Frozen to its ephemeral literal (cmux#54437): no variable moves it.
                         # #68244 retired the Blacksmith re-run fallback for the fleet pool.
-                        self.assertTrue(runs_on.endswith("github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-fleet-linux-x64' }}"), runs_on)
+                        self.assertTrue(runs_on.endswith("github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-need-m' }}"), runs_on)
                         self.assertNotIn("vars.", runs_on)
                     else:
                         self.assertTrue(POOL in runs_on or runs_on.endswith(f"|| {POOL_NETEM} }}}}"), runs_on)
@@ -147,7 +147,7 @@ class RunnerSetTests(unittest.TestCase):
         # CI_TRUSTED_RUNNER's picker is frozen to the label it resolved to (cmux-need-secret since #68244).
         self.assertTrue(runs_on.endswith("'cmux-need-secret' }}"), runs_on)
         self.assertNotIn("vars.", runs_on)
-        for persistent in ("RUNNER_POOLS", "cmux-linux", "cmux-fleet-linux-x64"):
+        for persistent in ("RUNNER_POOLS", "cmux-linux", "cmux-need-m"):
             self.assertNotIn(persistent, runs_on)
         self.assertEqual(job["permissions"]["pull-requests"], "write")
 
@@ -159,7 +159,7 @@ class RunnerSetTests(unittest.TestCase):
         # CI_TRUSTED_RUNNER's picker is frozen to the label it resolved to.
         self.assertTrue(runs_on.endswith("'cmux-need-secret' }}"), runs_on)
         self.assertNotIn("vars.", runs_on)
-        for persistent in ("RUNNER_POOLS", "cmux-linux", "cmux-fleet-linux-x64"):
+        for persistent in ("RUNNER_POOLS", "cmux-linux", "cmux-need-m"):
             self.assertNotIn(persistent, runs_on)
 
     def test_gallery_health_reads_the_live_16_vcpu_pool(self) -> None:

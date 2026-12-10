@@ -3,7 +3,7 @@
 
 On 2026-11-21 the controller feed showed 47,907 jobs / 93,045 runner-minutes in 24 hours on
 blacksmith-2vcpu and blacksmith-8vcpu while the owned persistent Linux pool (label `cmux-linux`, which every
-cmux-runner-pool-* runner carries with cmux-fleet-linux-x64) sat idle. feat-cmux-next's workflows read
+cmux-runner-pool-* runner carries with cmux-need-m) sat idle. feat-cmux-next's workflows read
 `fromJSON(vars.RUNNER_POOLS).linux|linux_2|linux_8|linux_16|linux_32`, and main's runner_pools.py writes that
 variable from main's .github/runners.json, whose Linux pools are Blacksmith-only, so every one of those jobs
 went to Blacksmith on attempt 1. Main moved its own jobs in #47956 ("let this thing run, we can clean up at some

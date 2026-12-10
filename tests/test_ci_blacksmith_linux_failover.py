@@ -97,7 +97,7 @@ def covered(value: str) -> bool:
     # Blacksmith reservation. The workflow defaults to fleet and accepts these labels only
     # when the broker explicitly supplies one after a stalled attempt.
     if "contains(fromJSON(" in value and "inputs.runner) && inputs.runner" in value \
-            and "cmux-fleet-linux-x64" in value:
+            and "cmux-need-m" in value:
         return True
     if "vars.CI_TRUSTED_RUNNER" in value:
         # The switch points CI_TRUSTED_RUNNER at another Blacksmith size; the labels in its

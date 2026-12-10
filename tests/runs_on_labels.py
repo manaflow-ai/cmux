@@ -49,7 +49,7 @@ OVERFLOW_HOSTED_LINUX = "ubuntu-24.04"
 # #64599 sends the PR linux job and the cmux_next_ daemon tests' save. Never a GitHub-hosted label.
 OVERFLOW_LINUX_VALUES = frozenset({"blacksmith-16vcpu-ubuntu-2404", "blacksmith-32vcpu-ubuntu-2404"})
 
-GCP_FLEET_LINUX = "cmux-fleet-linux-x64"
+GCP_FLEET_LINUX = "cmux-need-m"
 GCP_LANE_BUILD_LINUX = "cmux-need-l"
 GCP_NIGHTLY_LINUX = "cmux-need-xl"
 # The nightly lane's one-job JIT VMs (tests/test_ci_nightly_labels_reserved.py RESERVED): #65532 moved the

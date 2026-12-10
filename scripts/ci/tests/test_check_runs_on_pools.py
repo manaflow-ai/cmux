@@ -142,7 +142,7 @@ class HostedLabelTests(unittest.TestCase):
         self.assertEqual(hosted.hosted_labels(text), ["ubuntu-24.04"])
 
     def test_owned_labels_fork_branches_and_comparisons_pass(self):
-        for text in (f"${{{{ {FORK_REPO} || 'cmux-need-secret-nightly' }}}}", "cmux-fleet-linux-x64",
+        for text in (f"${{{{ {FORK_REPO} || 'cmux-need-secret-nightly' }}}}", "cmux-need-m",
                      "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_26 }}",
                      "${{ vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04' && 'cmux-need-secret-nightly' || 'x' }}",
                      "blacksmith-6vcpu-macos-26 # macos-26 named in a comment"):

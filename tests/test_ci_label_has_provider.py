@@ -3,7 +3,7 @@
 
 2026-11-19, twice in one day, jobs were routed to a label nobody served. First HQ's RUNNER_POOLS was hand-set to
 cmux-need-hq-m while no runner carried it. Then, at feat-cmux-next ae733ab0, 168 jobs waited on
-cmux-fleet-linux-x64 from 05:27Z with "no runner carries this label". The one thing that boots that label's runners,
+cmux-need-m from 05:27Z with "no runner carries this label". The one thing that boots that label's runners,
 HQ's gha-runners reconciler, ran on the starved blacksmith-2vcpu-ubuntu-2404 pool, so the repair waited on the pool it
 repairs (cmuxterm-hq docs/handbook/repair-path-on-the-pool-it-repairs.md).
 
@@ -222,12 +222,12 @@ class LabelHasProvider(unittest.TestCase):
 
     def test_the_scan_reads_each_source(self):
         # The labels of 2026-11-19 and one of each source, so a scan that silently reads nothing fails here.
-        for label, source in (("cmux-fleet-linux-x64", "scripts/ci/"), ("cmux-need-l", "runs-on"),
+        for label, source in (("cmux-need-m", "scripts/ci/"), ("cmux-need-l", "runs-on"),
                               ("blacksmith-4vcpu-ubuntu-2404", ".github/runners.json"),
                               ("glaeda-side-std-xcode-26.6", "runs-on")):
             self.assertIn(label, self.labels)
             self.assertTrue(any(source in s for s in self.labels[label]), (label, self.labels[label]))
-        self.assertEqual(providers_of("cmux-fleet-linux-x64", self.data["providers"]), ["gha-runners"])
+        self.assertEqual(providers_of("cmux-need-m", self.data["providers"]), ["gha-runners"])
 
     def test_an_unserved_label_fails(self):
         labels = {**self.labels, "cmux-need-hq-m": {"fixture.yml job runs-on"}}
@@ -246,12 +246,12 @@ class LabelHasProvider(unittest.TestCase):
         self.assertTrue(provider_problems(data(runs_on=["the build controller"], blacksmith_exempt="moving")))
 
     def test_constants_are_read_from_python_and_shell(self):
-        py = python_constants('FLEET_LINUX = "cmux-fleet-linux-x64"\nRUNNER_PREFIX = "glaeda-runner-"\n'
+        py = python_constants('FLEET_LINUX = "cmux-need-m"\nRUNNER_PREFIX = "glaeda-runner-"\n'
                               'LABELS = ("glaeda-a-xcode", "hold")\nISSUE_LABEL = "ci-runner-starved"\n', "f.py")
-        self.assertEqual(set(py), {"cmux-fleet-linux-x64", "glaeda-a-xcode"})
-        sh = shell_constants('FLEET_LINUX=cmux-fleet-linux-x64\nexport MAC_RUNNER="glaeda-std-xcode-26.6"\n'
+        self.assertEqual(set(py), {"cmux-need-m", "glaeda-a-xcode"})
+        sh = shell_constants('FLEET_LINUX=cmux-need-m\nexport MAC_RUNNER="glaeda-std-xcode-26.6"\n'
                              'OTHER=cmux-x\n', "f.sh")
-        self.assertEqual(set(sh), {"cmux-fleet-linux-x64", "glaeda-std-xcode-26.6"})
+        self.assertEqual(set(sh), {"cmux-need-m", "glaeda-std-xcode-26.6"})
 
 
 if __name__ == "__main__":

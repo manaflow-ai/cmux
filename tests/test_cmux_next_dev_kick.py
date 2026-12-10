@@ -45,7 +45,7 @@ check(len(tick_steps) == 1 and "!cancelled()" in str(tick_steps[0].get("if", "")
       "a failed DEV dispatch still wakes the tick")
 
 check("vars." not in text.split("runs-on:", 1)[1].split("\n", 1)[0] and "32vcpu" not in text and
-      "|| 'cmux-need-secret' }}" in text and "'ubuntu-24.04'" in text and "cmux-fleet-linux-x64" not in text,
+      "|| 'cmux-need-secret' }}" in text and "'ubuntu-24.04'" in text and "cmux-need-m" not in text,
       "DEV kick holds a write token, so it keeps a one-job runner (cmux-need-secret since Blacksmith's #68244 "
       "retirement), never the persistent fleet pool, named literally")
 

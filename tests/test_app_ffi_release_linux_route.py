@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The app FFI release's Linux control jobs take the nightly lane's reserved label first, never the bulk route alone.
 
-2026-11-19: runs 44600407530 and 44612287186 sat in "place the build" on vars.LINUX_RUNNER (cmux-fleet-linux-x64,
+2026-11-19: runs 44600407530 and 44612287186 sat in "place the build" on vars.LINUX_RUNNER (cmux-need-m,
 2,600 PR jobs queued, 0 idle runners) for hours; no FFI release published and the pin guard went 30 h stale. The
 placement, rescue, publish and re-pin jobs now ask for cmux-need-xl on attempts 1 and 2 (one-job JIT VMs
 the HQ booter starts ahead of the PR lanes), by literal (the CI_RELEASE_PIN_SLOT switch was frozen on, cmux#53974).

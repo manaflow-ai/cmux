@@ -218,7 +218,7 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub(
             "", fork + """vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-linux","cmux-has-netem"]') }}""")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub(
-            "", fork + """vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }}""")))
+            "", fork + """vars.CI_OVERFLOW_LINUX || fromJSON('["cmux-need-m","cmux-has-netem"]') }}""")))
         self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub(
             "", fork + """vars.LINUX_RUNNER || fromJSON('["cmux-linux","cmux-has-netem"]') }}""")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub(

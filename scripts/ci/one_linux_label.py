@@ -53,7 +53,7 @@ PICKER = re.compile(
     r"|vars\.LINUX_RUNNER(?![A-Z_])"
     r"|blacksmith-\d+vcpu-ubuntu-2404(?!-)"
     r"|CI_CLOUD_OVERFLOW_SAVED"
-    r"|cmux-fleet-linux-x64"
+    r"|cmux-need-m"
     r"|CI_TRUSTED_RUNNER"
     r"|CI_LINUX_GATE_OWNED_RUNNER"
     r"|head\.repo\.full_name != github\.repository"
@@ -62,7 +62,7 @@ PICKER = re.compile(
 # What makes a line worth reading at all (the fork test alone is not a picker).
 TRIGGER = re.compile(
     r"RUNNER_POOLS\)\.linux(?!_arm)|vars\.LINUX_RUNNER(?![A-Z_])|blacksmith-\d+vcpu-ubuntu-2404(?!-)"
-    r"|CI_CLOUD_OVERFLOW_SAVED|cmux-fleet-linux-x64|CI_TRUSTED_RUNNER|CI_LINUX_GATE_OWNED_RUNNER"
+    r"|CI_CLOUD_OVERFLOW_SAVED|cmux-need-m|CI_TRUSTED_RUNNER|CI_LINUX_GATE_OWNED_RUNNER"
 )
 # A branch that pins a run to a named owned host or lane; it keeps its place.
 PIN = re.compile(
@@ -261,7 +261,7 @@ def rewrite_mixed(expr: str) -> str:
 # event arms, and no variable (cmuxterm-hq goals/linux-pickers-gone.md: no runs-on reads a variable). A variable
 # missing here stays, and the line is reported, so a picker is never guessed away.
 TODAY_VARS = {
-    "LINUX_RUNNER": "cmux-fleet-linux-x64",
+    "LINUX_RUNNER": "cmux-need-m",
     "CI_TRUSTED_RUNNER": "blacksmith-4vcpu-ubuntu-2404",
     "CI_CLOUD_OVERFLOW_SAVED": "",
     "CI_REPAIR_SKIP_FLEET": "1",
@@ -269,9 +269,9 @@ TODAY_VARS = {
     "CI_PR_CONTROL_SKIP_FLEET": "1",
 }
 TODAY_POOLS = {
-    "linux_2": "cmux-fleet-linux-x64",
+    "linux_2": "cmux-need-m",
     "linux_4": "blacksmith-4vcpu-ubuntu-2404",
-    "linux_8": "cmux-fleet-linux-x64",
+    "linux_8": "cmux-need-m",
     "provenance": "ubuntu-latest",
 }
 # Lines this pass freezes: the ones reading a size pool, the fleet variable or the overflow switch's saved state.
