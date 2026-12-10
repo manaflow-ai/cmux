@@ -21,7 +21,7 @@ extension ChatsFeed {
         }
         // An acpmux peer that connects later in the launch gets the app's build too.
         let turns = AgentTurnStateFeed.shared ?? AgentTurnStateFeed(socketPath: environment.socketPath, lanes: services.agentLanes,
-                                                                   peerSessionChanged: { [updates = services.daemonUpdates] in updates.peerSessionChanged($0, stale: $1) })
+                                                                   peerSessionChanged: { [updates = services.daemonUpdates] in updates.peerSessionChanged($0, stale: $1) }, arrived: { [weak services] in _ = services?.registry.perform("agent.openSessionWorkspace", invocation: .init(arguments: ["session": .string($0)], origin: .remote)) })
         AgentTurnStateFeed.shared = turns
         // A peer that connects, drops or is added reads Settings > Devices' list again: Move to… lists
         // the acpmux peers from it (``CloudMoveTargets``). Reads are spaced; the Labs Hosts section hears it too.
