@@ -78,9 +78,11 @@ class SigningOnCmux15Test(unittest.TestCase):
         # Ten since #57000 moved post-feed deltas into their own signing job; nine since #62030 moved
         # keep-published-dsyms off the signer to the one-job JIT VM;
         # ten again since #63757 added nightly-next-hedge; seven since #78425 moved generate-nightly-deltas,
-        # republish-nightly-deltas and nightly-next-deltas off the signers to the shared Mac nightly pool.
-        self.assertEqual(len(JOBS), 7)
+        # republish-nightly-deltas and nightly-next-deltas off the signers to the shared Mac nightly pool;
+        # six since #78479, when the hedge left the signers.
+        self.assertEqual(len(JOBS), 6)
         self.assertNotIn(REPUBLISH, JOBS)
+        self.assertNotIn("nightly-next-hedge", JOBS)
         rng = random.Random(15)
         for name in JOBS:
             source = manaflow_route(name)
