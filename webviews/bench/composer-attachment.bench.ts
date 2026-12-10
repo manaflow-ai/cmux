@@ -18,10 +18,10 @@ const root = args.find((arg) => !arg.startsWith("--")) ?? path.resolve(import.me
 const withDuress = args.includes("--duress") || process.env.CMUX_ATTACHMENT_DURESS === "1";
 type IntakeCase = { gesture: "drop" | "paste"; nativePath: boolean; ext: string };
 const cases: IntakeCase[] = [
+  { gesture: "paste", nativePath: false, ext: "png" },
   { gesture: "drop", nativePath: true, ext: "zip" },
   { gesture: "drop", nativePath: true, ext: "png" },
   { gesture: "paste", nativePath: true, ext: "png" },
-  { gesture: "paste", nativePath: false, ext: "png" },
 ];
 const dir = mkdtempSync(path.join(tmpdir(), "cmux-composer-attachment-"));
 const out = path.join(dir, "pane");
@@ -71,6 +71,9 @@ declare global {
 }
 
 async function trial(page: Page, url: string, file: string, click: boolean, { gesture, nativePath }: IntakeCase) {
+  const errors: string[] = [];
+  const onError = (error: Error) => errors.push(error.message);
+  page.on("pageerror", onError);
   await page.goto(url);
   await page.waitForFunction(() => typeof window.cmuxAcpmuxActions?.["chat.send"] === "function");
   await page.locator(".acpmux-composer-prompt").waitFor();
@@ -84,6 +87,12 @@ async function trial(page: Page, url: string, file: string, click: boolean, { ge
     document.body.append(input);
   });
   await page.locator("#bench-file").setInputFiles(file);
+  if (!nativePath)
+    await page.evaluate(async () => {
+      const file = (document.querySelector("#bench-file") as HTMLInputElement).files![0]!;
+      const image = await createImageBitmap(file);
+      image.close();
+    });
   await page.evaluate(
     ({ click, gesture, nativePath }) => {
       const host = window;
@@ -95,7 +104,8 @@ async function trial(page: Page, url: string, file: string, click: boolean, { ge
         if (
           !nativePath &&
           !params.attachments.some(
-            (block) => block.type === "image" && typeof block.data === "string" && block.data.length > 0,
+            (attachment) =>
+              attachment.kind === "image" && typeof attachment.data === "string" && attachment.data.length > 0,
           )
         )
           throw new Error("sent without image preview");
@@ -139,19 +149,44 @@ async function trial(page: Page, url: string, file: string, click: boolean, { ge
     },
     { click, gesture, nativePath },
   );
-  await page.waitForFunction(
-    (click) => {
-      const sample = window.attachmentSample;
-      return click
-        ? sample.dispatchMs !== undefined
-        : sample.chipMs !== undefined && sample.sendEnabledMs !== undefined;
-    },
-    click,
-    { timeout: 30_000 },
-  );
+  await page
+    .waitForFunction(
+      (click) => {
+        const sample = window.attachmentSample;
+        return click
+          ? sample.dispatchMs !== undefined
+          : sample.chipMs !== undefined && sample.sendEnabledMs !== undefined;
+      },
+      click,
+      { timeout: 30_000 },
+    )
+    .catch(async (error: unknown) => {
+      const state = await page.evaluate(() => ({
+        sample: window.attachmentSample,
+        settled: window.attachmentUploadSettled,
+        attachments: window.cmuxAcpmuxBridge
+          ?.composerState?.()
+          ?.attachments.map(({ name, mimeType, bytes, source }) => ({ name, mimeType, bytes, source })),
+        chips: Array.from(
+          document.querySelectorAll(".acpmux-composer [data-state], .acpmux-composer .acpmux-attachment"),
+          (chip) => ({
+            class: chip.className,
+            state: chip.getAttribute("data-state"),
+            busy: chip.getAttribute("aria-busy"),
+          }),
+        ),
+      }));
+      throw new Error("attachment readiness failed: " + JSON.stringify({ gesture, nativePath, click, state, errors }), {
+        cause: error,
+      });
+    })
+    .finally(() => page.off("pageerror", onError));
   // Sending a preview cancels its unfinished original. Wait for that cancellation or the original's
   // completion before inspecting/resetting host counts, without adding it to the readiness timing.
-  if (!nativePath) await page.waitForFunction(() => window.attachmentUploadSettled, undefined, { timeout: 30_000 });
+  if (!nativePath)
+    await page.waitForFunction(() => window.attachmentUploadSettled, undefined, {
+      timeout: 30_000,
+    });
   return page.evaluate(() => window.attachmentSample);
 }
 
@@ -212,7 +247,9 @@ try {
           case "chat.attach.dropped":
             if (params.kind !== intakeCase.gesture) throw new Error("wrong attachment gesture " + params.kind);
             nativeLookups++;
-            return Response.json({ items: intakeCase.nativePath ? [{ path: fixture, folder: false }] : [] });
+            return Response.json({
+              items: intakeCase.nativePath ? [{ path: fixture, folder: false }] : [],
+            });
           case "chat.upload.begin":
             staged = openSync(stagedPath, "w");
             return Response.json({ token: "attachment", size: params.size, chunkSize: 512 * 1024 });
@@ -308,10 +345,25 @@ try {
             if (wrongPath)
               throw new Error(
                 "wrong attachment byte path: " +
-                  JSON.stringify({ nativePath, click, chunks, size, bytes, uploadFinished, uploadCancelled }),
+                  JSON.stringify({
+                    nativePath,
+                    click,
+                    chunks,
+                    size,
+                    bytes,
+                    uploadFinished,
+                    uploadCancelled,
+                  }),
               );
             if (round > 0)
-              rows.push({ ...sample, click, chunks, base64Chars, stagedBytes: size, cancelled: uploadCancelled });
+              rows.push({
+                ...sample,
+                click,
+                chunks,
+                base64Chars,
+                stagedBytes: size,
+                cancelled: uploadCancelled,
+              });
           }
         await page.close();
         const median = (metric: keyof Sample, click: boolean) => {
