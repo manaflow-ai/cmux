@@ -3057,7 +3057,9 @@ class LaunchFailureTest(unittest.TestCase):
             side.dir.return_value = root
             gave_up = {"error": {"code": "unavailable", "message": "settings are not available"},
                        "attempts": 57, "waited_s": 60.4, "daemon": "debug.daemon: method_not_found"}
-            with unittest.mock.patch.object(hv, "rpc", return_value={"result": {}}), \
+            # A release build (the published NIGHTLY): no debug.appearance either, so the give-up fails the look.
+            release = {"error": {"code": "method_not_found", "message": "debug.appearance"}}
+            with unittest.mock.patch.object(hv, "rpc", return_value=release), \
                     unittest.mock.patch.object(hv.control_settings, "settings_set", return_value=gave_up):
                 with self.assertRaises(hv.LookError) as caught:
                     hv.set_theme("/tmp/look.sock", "light", side, os.getpid())
