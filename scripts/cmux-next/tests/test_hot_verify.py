@@ -2078,6 +2078,67 @@ class GoldenCopyTest(unittest.TestCase):
                 (tree / "webviews/page.ts").write_text("one\n")
                 self.assertIsNone(hv.head_web_key(tree))
 
+    def test_an_unshipped_edit_reads_the_last_bundle_input_commits_key(self):
+        """team-dev-build-swap probe run 48491866490, 2026-12-10: a webviews benchmark fixture edited on the Nightly's
+        commit (which changed no bundle input, so CI wrote no head pointer for it) hashed the tree, found no manifest
+        and cold-started a dev server: apply 18.5 s. The newest first-parent commit that changed a bundle input is
+        read instead, when the tree differs from it only in tests, benchmarks and their fixtures."""
+        tree = self.root / "unshipped"
+        (tree / "scripts/cmux-next").mkdir(parents=True)
+        (tree / ".github/workflows").mkdir(parents=True)
+        counter = self.root / "unshipped-runs"
+        (tree / "scripts/cmux-next/web-bundle-key.py").write_text(
+            f"with open({str(counter)!r}, 'a') as f: f.write('x')\nprint('{'e' * 64}')\n")
+        (tree / hv.WEB_PUBLISH_WORKFLOW).write_text(
+            "on:\n  push:\n    branches: [feat-cmux-next]\n    paths:\n      - \"webviews/**\"\n"
+            "      # a comment\n\n      - \"schemas/settings/**\"\n  workflow_dispatch:\n")
+        (tree / "webviews/bench").mkdir(parents=True)
+        (tree / "webviews/page.ts").write_text("one\n")
+        (tree / "webviews/bench/fixture.json").write_text("{}\n")
+        (tree / "README.md").write_text("one\n")
+        git_fixture_env.init_repo(tree)
+
+        def commit(message):
+            subprocess.run(["git", "-C", str(tree), "add", "-A"], check=True)
+            subprocess.run(["git", "-C", str(tree), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm",
+                            message], check=True)
+            return subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True, text=True,
+                                  check=True).stdout.strip()
+        base = commit("web")
+        (tree / "README.md").write_text("two\n")
+        head = commit("not web")
+        runs = lambda: len(counter.read_text()) if counter.exists() else 0
+        asked = []
+
+        def published(url, timeout=60):
+            asked.append(url)
+            if url.endswith(f"/head/{base}.json"):
+                return {"schema": 1, "head": base, "key": "f" * 64}
+            return None
+        with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(self.root / "cache")}), \
+                unittest.mock.patch.object(hv, "fetch_json", side_effect=published):
+            self.assertEqual(hv.tree_web_key(tree), "f" * 64, "a clean commit that changed no bundle input")
+            self.assertEqual(runs(), 0)
+            self.assertIn(f"{hv.WEB_BASE}/head/{head}.json", asked)
+            (tree / "webviews/bench/fixture.json").write_text('{"marker": 1}\n')
+            (tree / "webviews/bench/new.json").write_text("{}\n")
+            (tree / "webviews/page.test.ts").write_text("test\n")
+            self.assertEqual(hv.tree_web_key(tree), "f" * 64, "benchmark and test edits ship nothing")
+            self.assertEqual(runs(), 0)
+            (tree / "webviews/page.ts").write_text("two\n")
+            self.assertIsNone(hv.tree_web_key(tree), "a shipped edit takes the hashed key")
+            self.assertEqual(runs(), 1)
+            (tree / "webviews/page.ts").write_text("one\n")
+            (tree / "webviews/shipped.ts").write_text("new\n")
+            self.assertIsNone(hv.unshipped_edit_key(tree), "an untracked shipped file")
+            (tree / "webviews/shipped.ts").unlink()
+            with unittest.mock.patch.dict(os.environ, {"CMUX_WEB_BUN_VERSION": "9.9.9"}):
+                self.assertIsNone(hv.unshipped_edit_key(tree))
+            (tree / hv.WEB_PUBLISH_WORKFLOW).write_text(
+                "on:\n  push:\n    paths:\n      - \"webviews/**\"\n      - \"!webviews/x/**\"\n")
+            commit("a negation")
+            self.assertIsNone(hv.unshipped_edit_key(tree), "a path list this reader does not know trusts nothing")
+
     def test_a_squash_merged_commit_with_no_head_pointer_reads_its_pr_layer(self):
         """team-dev-build-swap 23:40Z 2026-12-09: 0a84d075c9db (#78374) landed before head/<sha>.json existed, so
         its re-try hashed the tree (about 5 s of a 7.2 s apply). Its PR's merged layer, pr/78374/latest.json, names
