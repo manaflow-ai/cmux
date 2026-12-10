@@ -196,11 +196,9 @@ class NightlyNextOneJobTests(unittest.TestCase):
         checkout = index(lambda s: s.get("name") == "Checkout build ref")
         self.assertLess(checkout, bare, "the bare scripts/ path needs the build ref checked out first")
         self.assertIn("self-hosted", str(steps[bare].get("if")))
-        self.assertIn("!=", str(steps[bare].get("if")), "that claim is for hosted runners only")
-        owned = index(lambda s: str(s.get("run") or "").strip() == "bash .publish-tooling/scripts/ci/signing-runner-claim.sh")
-        tooling = index(lambda s: s.get("name") == "Checkout publication tooling at the workflow commit")
-        self.assertLess(tooling, owned, "an owned Mac claims from the publication tooling, after it is brought")
-        self.assertIn("== 'self-hosted'", str(steps[owned].get("if")))
+        self.assertIn("!= 'self-hosted'", str(steps[bare].get("if")), "that claim is for hosted runners only")
+        # An owned Mac is held by the first step (Hold the whole Mac before any credential), which needs no checkout.
+        self.assertEqual(steps[0].get("id"), "claim-gate")
 
     def test_it_keeps_the_split_paths_checks(self) -> None:
         names = [str(s.get("name") or "") for s in self.job.get("steps") or []]
