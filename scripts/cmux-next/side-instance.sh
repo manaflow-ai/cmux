@@ -171,11 +171,27 @@ pid_of() { [[ -f "$dir/pid" ]] && cat "$dir/pid" || true; }
 # chat: no acpmux daemon at /tmp/acpmux-501/<hash>.sock"). cmux#66509 fixed that one script; every copy needs it.
 FOREIGN_CLI_KEYS=(ACPMUX_HOME ACPMUX_SOCKET ACPMUX_SESSION_ID CMUX_CI_SIGNIN_FILE)
 socket_of() { sed -n 's/^socket=//p' "$marker"; }
+# The app's acpmux home when this shell's HOME is not the account's and the copy is not --fresh (a fleet step: its HOME
+# is its work folder, which `open` hands the app). Swift keeps the app's acpmux under the account's home, while the
+# copy's session daemon and its CLI derive theirs from HOME, so their agent-message pump and `cmux agent inbox` looked
+# for an acpmux socket nobody listens on and every `chat send` stayed queued (cloud-move-matrix run 48451245315: "no
+# acpmux daemon at /tmp/acpmux-502/...sock", the reply to a send never came). Empty otherwise.
+step_acpmux_home() {
+  local bundle="$1" account home
+  [[ -n "$bundle" ]] || return 0
+  if grep -qx 'fresh=1' "$marker" 2>/dev/null; then return 0; fi
+  account="$(python3 -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')" || return 0
+  home="$(cd "$HOME" 2>/dev/null && pwd -P)" || return 0
+  if [[ -z "$account" || "$home" == "$(cd "$account" 2>/dev/null && pwd -P)" ]]; then return 0; fi
+  printf '%s\n' "$account/.acpmux/builds/$bundle"
+}
 cli_env() {
-  local copy sock bundle
+  local copy sock bundle step_home
   copy="$(app_of)"; sock="$(socket_of)"
   bundle="$("$buddy" -c "Print :CFBundleIdentifier" "$copy/Contents/Info.plist" 2>/dev/null || true)"
   printf 'unset %s\n' "${FOREIGN_CLI_KEYS[*]}"
+  step_home="$(step_acpmux_home "$bundle")"
+  if [[ -n "$step_home" ]]; then printf 'export ACPMUX_HOME=%q\n' "$step_home"; fi
   [[ -n "$bundle" ]] && printf 'export CMUX_BUNDLE_ID=%q\n' "$bundle"
   [[ -n "$sock" ]] && printf 'export CMUX_SOCKET_PATH=%q\n' "$sock"
   # The copy's build key, so its CLI derives the copy's ~/.acpmux/builds home.
@@ -781,6 +797,9 @@ PY
       # (measured: the copy ran with the account's HOME and this shell's PATH); --env wins over both.
       open_args+=(--env HOME="$dir/home" --env PATH="$(fresh_path)")
     fi
+    # The app's acpmux home for its session daemon, which derives it from HOME (step_acpmux_home).
+    launch_acpmux_home="$(step_acpmux_home "$("$buddy" -c "Print :CFBundleIdentifier" "$app/Contents/Info.plist" 2>/dev/null || true)")"
+    if [[ -n "$launch_acpmux_home" ]]; then open_args+=(--env ACPMUX_HOME="$launch_acpmux_home"); fi
     [[ "$placement" == front ]] || open_args+=(-g)
     if [[ "$placement" == parked ]]; then
       # The app never activates and no window of it becomes key; every window opens on the park display's screen
