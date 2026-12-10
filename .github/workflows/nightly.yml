@@ -303,8 +303,10 @@ jobs:
           set -euo pipefail
           export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=0
           ref=refs/heads/ci-infra/stable how=ci-infra/stable
+          # vars.CI_INFRA_PIN names a cmux-infra commit, which cmux.git never holds: the step lays the public branch only
+          # when its .cmux-infra-sha stamp is that commit, and otherwise fails naming both (never three blind fetches).
           if [ -n "${CI_INFRA_PIN:-}" ]; then
-            if [[ "$CI_INFRA_PIN" =~ ^[0-9a-f]{40}$ ]]; then ref=$CI_INFRA_PIN how="frozen by vars.CI_INFRA_PIN"
+            if [[ "$CI_INFRA_PIN" =~ ^[0-9a-f]{40}$ ]]; then how="frozen by vars.CI_INFRA_PIN"
             else echo "::error::vars.CI_INFRA_PIN is not a full commit sha"; exit 1; fi
           fi
           fail() { echo "::error::$1"; exit 1; }
@@ -322,15 +324,34 @@ jobs:
           g() { git -C "$t" -c http.extraheader= -c http.lowSpeedLimit=1 -c http.lowSpeedTime=40 "$@"; }
           git init -q "$t" && g remote add origin https://github.com/manaflow-ai/cmux.git \
             && g sparse-checkout set --no-cone /scripts/ci/ /.cmux-infra-sha || fail "no room for the cmux-infra tree"
-          # Three tries, each cut at 50 s: one proxy reset killed nightly-next preflight (run 48300974528).
-          for try in 1 2 3; do
-            perl -e 'alarm 50; exec @ARGV' git -C "$t" -c http.extraheader= fetch -q --no-tags --depth=1 \
-              --filter=blob:none origin "$ref" && break
-            [ "$try" = 3 ] && fail "fetching cmux ci-infra $ref failed"
-            sleep 5
+          # Three tries, each cut at 50 s: one proxy reset killed nightly-next preflight (run 48300974528). Every call is
+          # also cut at what is left of one deadline under the step's 3 min, and checkout (which downloads a blobless
+          # clone's blobs) is capped and retried the same way: run 48474465067 stalled there ("curl 28 Operation too slow").
+          deadline=$((SECONDS + ${CI_INFRA_OVERLAY_BUDGET_S:-150}))
+          capped() {  # capped CAP CMD...: CMD for at most CAP s, never past the deadline
+            local c=$1 left=$((deadline - SECONDS)); shift
+            [ "$left" -lt "$c" ] && c=$left
+            [ "$c" -gt 0 ] || { echo "cmux-infra overlay: no time left under the step's deadline" >&2; return 124; }
+            perl -e '$t = shift; alarm $t; exec @ARGV or exit 127' "$c" "$@"
+          }
+          for op in tree blobs; do
+            for try in 1 2 3; do
+              rm -f "$t/.git/index.lock" "$t/.git/shallow.lock"
+              if [ "$op" = tree ]; then
+                capped 50 git -C "$t" -c http.extraheader= -c http.lowSpeedLimit=1 -c http.lowSpeedTime=40 fetch -q \
+                  --no-tags --depth=1 --filter=blob:none origin "$ref" && break
+              else
+                capped 60 git -C "$t" -c http.extraheader= -c http.lowSpeedLimit=1 -c http.lowSpeedTime=40 checkout -q \
+                  --detach FETCH_HEAD && break
+              fi
+              [ "$try" = 3 ] && fail "cmux ci-infra/stable $op download failed (3 tries, ${CI_INFRA_OVERLAY_BUDGET_S:-150} s budget)"
+              sleep 5
+            done
           done
-          g checkout -q --detach FETCH_HEAD && src="$t/scripts/ci" && [ -d "$src" ] || fail "ci-infra/stable has no scripts/ci"
+          src="$t/scripts/ci" && [ -d "$src" ] || fail "ci-infra/stable has no scripts/ci"
           sha=$(cat "$t/.cmux-infra-sha") && [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || fail "ci-infra/stable has no .cmux-infra-sha"
+          [ -z "${CI_INFRA_PIN:-}" ] || [ "$sha" = "$CI_INFRA_PIN" ] \
+            || fail "vars.CI_INFRA_PIN=$CI_INFRA_PIN but cmux's public ci-infra/stable is cmux-infra $sha: unset the pin or wait until ci-infra/stable publishes it"
           echo "CI_INFRA_SHA=$sha" >> "$GITHUB_ENV"
           echo "cmux-infra scripts/ci: [${sha:0:12}](https://github.com/manaflow-ai/cmux-infra/commit/$sha) ($how)" >> "$GITHUB_STEP_SUMMARY"
           n=0

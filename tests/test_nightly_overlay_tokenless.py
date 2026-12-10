@@ -52,6 +52,22 @@ class OverlayTokenless(unittest.TestCase):
         self.assertLess(run.index("GIT_TERMINAL_PROMPT=0"), run.index("git "))
         self.assertIn("alarm", run)
 
+    def test_every_network_call_is_capped_under_one_deadline(self) -> None:
+        # Run 48474465067 stalled in an uncapped blob download at checkout ("curl 28 Operation too slow").
+        run = overlay_step()["run"]
+        self.assertIn("deadline=$((SECONDS + ", run)
+        git_calls = [l for l in run.splitlines() if l.strip().startswith(("git ", "g ", "perl ")) or " git -C " in l]
+        for line in git_calls:
+            if " fetch " in line or " checkout " in line:
+                self.assertIn("capped ", line)
+        self.assertNotIn("g checkout", run)
+
+    def test_a_pin_fails_by_name_unless_the_stamp_matches(self) -> None:
+        # vars.CI_INFRA_PIN is a cmux-infra sha that cmux.git never holds: never fetch it, compare the stamp.
+        run = overlay_step()["run"]
+        self.assertNotIn("ref=$CI_INFRA_PIN", run)
+        self.assertIn('[ "$sha" = "$CI_INFRA_PIN" ]', run)
+
     def test_the_step_lays_the_public_tree_over_each_checkout(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
