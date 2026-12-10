@@ -466,6 +466,21 @@ public final class ConversationViewController: UIViewController {
     /// its menu, its modes and its actions wherever it is placed.
     public var headerTrailingControl: UIButton { header.trailingButton }
 
+    /// How far the header (and the transcript under it) rises above this controller's top safe
+    /// area: a host whose navigation bar shows over the header's row
+    /// (``ConversationHeaderPresentation/systemBar``) gives the bar's height, so the avatar sits on
+    /// the bar's row as it sat between the header's own circles. A negative top
+    /// `additionalSafeAreaInsets` does not do it: UIKit never takes a child's safe area below its
+    /// parent's.
+    public var headerLift: CGFloat {
+        get { header.topLift }
+        set {
+            guard header.topLift != newValue else { return }
+            header.topLift = newValue
+            if isViewLoaded { view.setNeedsLayout() }
+        }
+    }
+
     /// The avatar's and name's action (the details, or ``onHeaderInfo``), for a host's bar.
     public func openHeaderInfo() { openInfo() }
 
