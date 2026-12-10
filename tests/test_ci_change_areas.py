@@ -4942,7 +4942,9 @@ def product_route(restated: str) -> str:
     """CMUX_PRODUCT_RUNNER read as the runs-on it restates: each array it indexes with [0], whole."""
     return (restated.replace(WARM_ADMISSION_FIRST, WARM_ADMISSION)
             .replace(OVERFLOW_ADMISSION_FIRST, OVERFLOW_ADMISSION)
-            .replace(SIDE_LANE_LABELS + "[0]", SIDE_LANE_LABELS))
+            .replace(SIDE_LANE_LABELS + "[0]", SIDE_LANE_LABELS)
+            # #75170 deleted admission-placement: the admission label array is indexed outside OVERFLOW_ADMISSION too.
+            .replace("fromJSON(inputs.pr_admission_runner)[0]", "fromJSON(inputs.pr_admission_runner)"))
 
 
 def admission_route(runs_on: str) -> str:
