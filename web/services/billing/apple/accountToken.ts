@@ -1,4 +1,7 @@
+import { cloudDb } from "../../../db/client";
 import { isGoPlanEnabled } from "../goPlanFlag";
+import { activeNextPlanForUser } from "../nextPlanBilling";
+import type { NextPlanId } from "../nextPlans";
 import {
   resolveProPlanStatus,
   stripeBillingStatusForUser,
@@ -62,6 +65,8 @@ export type AppleAccountTokenDependencies = {
   readonly store: Pick<AppleIapStore, "accountTokenForUser">;
   readonly goPlanEnabled: (userId: string) => Promise<boolean>;
   readonly hasActiveStripeSubscription: (userId: string) => Promise<boolean>;
+  /** The user's active Stripe cmux NEXT subscription, which an App Store NEXT purchase would duplicate, or null. */
+  readonly activeStripeNextPlan: (userId: string) => Promise<NextPlanId | null>;
   readonly billedThroughTeam: (user: AppleAccountUser) => Promise<boolean>;
   readonly planStatus: typeof resolveProPlanStatus;
   /** Deployment config for the Sandbox entitlement policy; defaults to the process environment. */
@@ -75,6 +80,7 @@ const defaultDependencies = (): AppleAccountTokenDependencies => ({
     const status = await stripeBillingStatusForUser(userId);
     return status.hasActiveSubscription || status.hasRecurringSubscription === true;
   },
+  activeStripeNextPlan: (userId) => activeNextPlanForUser(cloudDb(), userId),
   billedThroughTeam: async (user) => {
     const team = await resolveBillingTeam(user);
     return team ? (await teamPlanStatusForTeam(team)).planId === "team" : false;
@@ -137,22 +143,27 @@ export async function appleAccountTokenResponse(
   app: AppleAccountTokenApp,
   deps: AppleAccountTokenDependencies = defaultDependencies(),
 ): Promise<AppleAccountTokenResponse> {
-  const [appAccountToken, stripeActive, teamBilled, status, goEnabled] = await Promise.all([
+  const { bundleId } = app;
+  // The cmux-next apps sell NEXT plans, so a Stripe NEXT subscription also
+  // stops them; the classic app sells classic plans, which a person may hold
+  // next to a NEXT plan.
+  const sellsNext = bundleId !== null && !isClassicAppleBundleId(bundleId);
+  const [appAccountToken, stripeClassicActive, stripeNextPlan, teamBilled, status, goEnabled] = await Promise.all([
     deps.store.accountTokenForUser(user.id),
     deps.hasActiveStripeSubscription(user.id),
+    sellsNext ? deps.activeStripeNextPlan(user.id) : Promise.resolve(null),
     deps.billedThroughTeam(user),
     deps.planStatus(user),
     deps.goPlanEnabled(user.id),
   ]);
   const reason = ineligibleReason({
-    stripeActive,
+    stripeActive: stripeClassicActive || stripeNextPlan !== null,
     teamBilled,
     purchasesGrant: purchasesGrant(app, user.primaryEmailVerified ? user.primaryEmail : null, deps.env ?? process.env),
   });
-  const { bundleId } = app;
   // The classic app sells the classic plans; the cmux-next apps sell only the
   // NEXT plans, each product granting its own NEXT plan (RFD 0037a).
-  const plans: readonly ApplePlanId[] = bundleId && !isClassicAppleBundleId(bundleId)
+  const plans: readonly ApplePlanId[] = sellsNext
     ? ["next_plus", "next_pro", "next_max"]
     : goEnabled ? ["go", "pro", "max"] : ["pro", "max"];
   return {

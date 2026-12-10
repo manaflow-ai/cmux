@@ -5,6 +5,7 @@ import { routing } from "./i18n/routing";
 import { isAgentPageVariantPath } from "./app/lib/agent-page-paths";
 import { isDocsPathname, isDocsZoneDeployment } from "./app/lib/docs-channel";
 import { docsLinkFallback } from "./app/lib/docs-link-fallbacks";
+import { nextEditionRoute } from "./app/lib/next-edition";
 import {
   fallbackContentRequestForPathname,
   featureWorkflowContentLocales,
@@ -30,7 +31,17 @@ import {
 const localeSet = new Set<string>(routing.locales);
 
 export default function middleware(incomingRequest: NextRequest) {
-  return responseWithInternalRewrite(routeRequest(incomingRequest), incomingRequest);
+  const response = responseWithInternalRewrite(routeRequest(incomingRequest), incomingRequest);
+  // The cmux NEXT copy of the site stays out of search results until it ships.
+  const edition = nextEditionRoute(
+    incomingRequest.nextUrl.pathname,
+    routing.locales,
+    routing.defaultLocale,
+  );
+  if (edition.kind !== "redirect" && edition.noindex) {
+    response.headers.set("X-Robots-Tag", "noindex");
+  }
+  return response;
 }
 
 function routeRequest(incomingRequest: NextRequest) {
@@ -57,6 +68,9 @@ function routeRequest(incomingRequest: NextRequest) {
   }
 
   let response = handleHostAndMachineRoutes(request, host, pathname);
+  if (response) return response;
+
+  response = handleNextEditionRoutes(request, pathname);
   if (response) return response;
 
   response = handlePageRoutes(request, pathname);
@@ -116,6 +130,45 @@ function routeRequest(incomingRequest: NextRequest) {
     : response;
 }
 
+/**
+ * The cmux NEXT copy of the site (app/lib/next-edition.ts): /next/<path> serves
+ * the shared page at <path> until launch, and after launch /next URLs redirect
+ * and the root serves cmux NEXT's own pages.
+ */
+function handleNextEditionRoutes(
+  request: NextRequest,
+  pathname: string,
+): NextResponse | undefined {
+  const edition = nextEditionRoute(pathname, routing.locales, routing.defaultLocale);
+  if (edition.kind === "redirect") {
+    // A plain URL: NextURL would put back the request's trailing slash.
+    const url = new URL(request.url);
+    url.pathname = edition.pathname;
+    return NextResponse.redirect(url, 308);
+  }
+  if (edition.kind === "rewrite") {
+    const url = request.nextUrl.clone();
+    url.pathname = edition.pathname;
+    const requestHeaders = new Headers(request.headers);
+    requestHeaders.set("x-next-intl-locale", edition.pathname.split("/")[1]);
+    return NextResponse.rewrite(url, { request: { headers: requestHeaders } });
+  }
+  return undefined;
+}
+
+/**
+ * Whether the public site hands this docs path to the release/nightly docs
+ * origin. After cmux NEXT launches, its own docs serve from this deployment
+ * (handleNextEditionRoutes) instead.
+ */
+function servesFromReleaseDocsZone(pathname: string): boolean {
+  return (
+    !isDocsZoneDeployment() &&
+    isDocsPathname(pathname) &&
+    nextEditionRoute(pathname, routing.locales, routing.defaultLocale).kind !== "rewrite"
+  );
+}
+
 function handleHostAndMachineRoutes(
   request: NextRequest,
   host: string,
@@ -172,7 +225,7 @@ function handleHostAndMachineRoutes(
   // The public site only routes docs traffic to the release/nightly origins.
   // Locale handling belongs to those origins; rewriting it here first causes
   // the origin to normalize the path back through the router in a loop.
-  if (!isDocsZoneDeployment() && isDocsPathname(pathname)) {
+  if (servesFromReleaseDocsZone(pathname)) {
     // A docs link that shipped in What's New but has no page goes to the
     // nearest live page (docs-link-fallbacks.ts says why it never shadows one).
     const fallback = docsLinkFallback(pathname);

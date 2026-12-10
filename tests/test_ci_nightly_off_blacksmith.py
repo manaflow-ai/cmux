@@ -17,6 +17,7 @@ canary off the owned-Mac pickers. A single-host label is refused instead
 
 from __future__ import annotations
 
+import json
 import re
 import unittest
 from pathlib import Path
@@ -93,6 +94,9 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                     if bool(result) == (node[0] == "or"):
                         return result
                 return result
+            # fromJSON of a literal list: a runs-on label set (runner vocabulary, RFD 0185).
+            if node[0] == "call" and node[1] == "fromJSON" and len(node[2]) == 1 and node[2][0][0] == "literal":
+                return json.loads(node[2][0][1].strip("'"))
             return evaluate_runner_condition(node, context)
 
         for attempt in ("1", "2"):
@@ -107,14 +111,14 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                                           "vars.CI_CLASSIC_NIGHTLY_MINI": ""})
                     # 2026-11-25: main's keyless decide runs on the owned Linux JIT pool on every
                     # attempt, never a Mac (a busy mini held the cutover) and never Blacksmith.
-                    self.assertEqual(label, "cmux-gcp-nightly-jit-x64")
+                    self.assertEqual(label, "cmux-need-secret-nightly")
         # Main uses the shared nightly slot; its admission hook does not
         # accept RC or branch dogfood refs. They take the one-job JIT nightly
         # VM on a first attempt (no vendor queue, 2026-11-20) and keep their
         # one-job secret JIT VM on re-runs (Blacksmith retired, Leo 2026-11-29).
         for ref in ("refs/heads/rc/1.0", "refs/heads/lane/dogfood"):
             for event in ("push", "workflow_dispatch"):
-                for attempt, expected in (("1", "cmux-gcp-nightly-jit-x64"), ("2", "cmux-gcp-secret-jit-x64")):
+                for attempt, expected in (("1", "cmux-need-secret-nightly"), ("2", "cmux-need-secret")):
                     with self.subTest(ref=ref, event=event, attempt=attempt):
                         self.assertEqual(select(node, {"github.repository_owner": "manaflow-ai",
                                                       "github.run_attempt": attempt,
@@ -136,9 +140,10 @@ class NightlyPooledRoutingTests(unittest.TestCase):
                                           # One-mini mode off (tests/test_classic_nightly_one_mini.py).
                                           "vars.CI_CLASSIC_NIGHTLY_MINI": ""})
                     if attempt == "1":
-                        self.assertEqual(label, "mac-nightly")
+                        # RFD 0185 vocabulary: an owned Mac, small class (mac-nightly retired).
+                        self.assertEqual(label, ["cmux-mac", "cmux-s"])
                     else:
-                        self.assertEqual(label, "cmux-gcp-secret-jit-x64")
+                        self.assertEqual(label, "cmux-need-secret")
         self.assertNotIn("secrets.", body)
         self.assertNotRegex(body, r"(?m)^    environment:")
 
@@ -244,9 +249,11 @@ class NightlyPooledRoutingTests(unittest.TestCase):
         """The request and unstick jobs mint the cmux-bot token, so no variable picks a machine
         outside the nightly and secret JIT VMs they name."""
         jobs = yaml.safe_load((WORKFLOWS / "nightly-next-tick.yml").read_text(encoding="utf-8"))["jobs"]
+        # Leo, 2026-12-08: "why cant we just use more blacksmith and namepsace to unstuck these NOW": the owned
+        # JIT VM first, Blacksmith on a re-run (not the secret JIT VM, which starves with it), both literal.
         expected = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-                    "github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || "
-                    "'cmux-gcp-secret-jit-x64' }}")
+                    "github.run_attempt == 1 && 'cmux-need-secret-nightly' || "
+                    "'blacksmith-2vcpu-ubuntu-2404' }}")
         for job in ("request", "unstick"):
             with self.subTest(job=job):
                 self.assertEqual(jobs[job]["runs-on"], expected)

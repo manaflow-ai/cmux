@@ -81,6 +81,17 @@ class PlanFollowsTheWorkflow(unittest.TestCase):
         self.assertLessEqual(set(run_ci_guards.PORTABLE_SUBSTITUTES), names)
         self.assertLessEqual(run_ci_guards.EVENT_CONDITION_STEPS, names)
 
+    def test_guard_steps_run_git_without_detached_maintenance(self) -> None:
+        # cmux#78692: a commit's detached auto maintenance raced a guard test's `cp -a` of its temp repo.
+        env = run_ci_guards.without_auto_maintenance({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "a.b",
+                                                     "GIT_CONFIG_VALUE_0": "c"})
+        self.assertEqual((env["GIT_CONFIG_COUNT"], env["GIT_CONFIG_KEY_1"], env["GIT_CONFIG_VALUE_1"]),
+                         ("2", "maintenance.auto", "false"))
+        self.assertEqual(run_ci_guards.without_auto_maintenance(env), env)
+        got = subprocess.run(["git", "config", "maintenance.auto"], cwd=ROOT, capture_output=True, text=True,
+                             env=run_ci_guards.without_auto_maintenance({"PATH": os.environ.get("PATH", "")}))
+        self.assertEqual(got.stdout.strip(), "false")
+
     def test_a_local_run_is_not_a_manual_dispatch(self) -> None:
         history = [u for u in self.units if u.job == "workflow-guard-history"]
         self.assertTrue(history)
@@ -151,6 +162,21 @@ class PlanRefusesWhatItCannotRun(unittest.TestCase):
 
 
 class StepsFinish(unittest.TestCase):
+    def test_every_guard_step_that_runs_apt_get_bounds_its_fetches(self) -> None:
+        # apt-get has no network timeout of its own: the OCR step's unbounded update held
+        # CI fast guards to its 10-minute job timeout (run 48247644543).
+        workflow = run_ci_guards.load_yaml(run_ci_guards.WORKFLOW)
+        apt_steps = [raw for job in workflow["jobs"].values() for raw in job.get("steps", [])
+                     if "apt-get" in str(raw.get("run", ""))]
+        self.assertTrue(apt_steps)
+        for raw in apt_steps:
+            with self.subTest(step=raw.get("name")):
+                run = raw["run"]
+                for option in ("Acquire::http::Timeout=", "Acquire::https::Timeout=", "Acquire::Retries="):
+                    self.assertIn(option, run)
+                self.assertRegex(run, r"timeout \d+ ")
+                self.assertIn("timeout-minutes", raw)
+
     def test_a_leaked_background_child_does_not_hang_the_runner(self) -> None:
         step = run_ci_guards.Step(
             name="leaks a child",
@@ -171,6 +197,36 @@ class StepsFinish(unittest.TestCase):
             code, output = run_ci_guards.run_step(step, Path(temp), {"PATH": "/usr/bin:/bin"}, Path(temp) / "log")
         self.assertEqual(code, 3)
         self.assertIn("nope", output)
+
+    def test_a_step_past_its_timeout_minutes_fails_by_name(self) -> None:
+        # Run 48247644543: the OCR step (timeout-minutes: 6) hung, and with no per-step bound
+        # CI fast guards ran out its 10-minute job timeout with 242 of 244 steps done at 86 s.
+        step = run_ci_guards.Step(name="hangs", run="echo before; sleep 600", env={},
+                                  working_directory=None, timeout_minutes=0.02)
+        with tempfile.TemporaryDirectory() as temp, concurrent.futures.ThreadPoolExecutor(1) as pool:
+            future = pool.submit(run_ci_guards.run_step, step, Path(temp), {"PATH": "/usr/bin:/bin"}, Path(temp) / "log")
+            code, output = future.result(timeout=60)
+        self.assertEqual(code, run_ci_guards.STEP_TIMED_OUT)
+        self.assertIn("before", output)
+        self.assertIn("timed out after 0.02 minutes", output)
+
+    def test_the_plan_keeps_each_steps_timeout_minutes(self) -> None:
+        workflow = run_ci_guards.load_yaml(run_ci_guards.WORKFLOW)
+        declared = {}
+        for job in workflow["jobs"].values():
+            for raw in job.get("steps", []):
+                if "run" in raw and isinstance(raw.get("timeout-minutes"), (int, float)):
+                    declared[str(raw.get("name"))] = float(raw["timeout-minutes"])
+        self.assertIn("Validate the media publishing gate with real OCR", declared)
+        planned = {step.name: step.timeout_minutes
+                   for unit in run_ci_guards.plan(workflow, "base", "head") for step in unit.steps}
+        for name, minutes in declared.items():
+            if name in planned:
+                with self.subTest(step=name):
+                    self.assertEqual(planned[name], minutes)
+        self.assertEqual(run_ci_guards.step_timeout_minutes("${{ inputs.unknown }}", {}), None)
+        self.assertEqual(run_ci_guards.step_timeout_minutes(None, {}), None)
+        self.assertEqual(run_ci_guards.step_timeout_minutes(6, {}), 6.0)
 
 
 class PortableSubstitutes(unittest.TestCase):

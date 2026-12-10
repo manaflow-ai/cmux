@@ -169,17 +169,18 @@ export type NextPlanOffer = {
 /**
  * The NEXT plans in the order they are offered: the launch plans (RFD 0081,
  * 2026-11-23: three times the 2026-11-17 pools) aligned to the 2026-12-01 final
- * launch limits. Every plan includes 4,500 machine minutes per dollar of its
- * price. The numbers are the Cloud service's own limits (cmux-platform Plan.ts
+ * launch limits. Pro and Max include 4,500 machine minutes per dollar of their
+ * price; Plus is the $10 entry plan with 9,000 (37.5 hours of the standard
+ * machine). The numbers are the Cloud service's own limits (cmux-platform Plan.ts
  * PAID_PLAN_LIMITS and NEXT_*_INCLUDED_MACHINE_MINUTES, Margin.ts
  * NEXT_PLAN_PRICES); keep them in step.
  */
 export const NEXT_PLAN_OFFERS: readonly NextPlanOffer[] = [
   {
     id: NEXT_PLUS_PLAN_ID,
-    priceUsdPerMonth: 20,
-    includedMachineMinutes: 90_000,
-    includedUsageUsd: 154.5,
+    priceUsdPerMonth: 10,
+    includedMachineMinutes: 9_000,
+    includedUsageUsd: 15.45,
     maxRunningMachines: 8,
     maxKeptMachines: 32,
     maxSnapshots: 32,

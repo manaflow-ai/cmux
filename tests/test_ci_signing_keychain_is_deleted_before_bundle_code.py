@@ -87,7 +87,12 @@ BUNDLE_CODE = [
     re.compile(r"verify-diff-sidecar-artifact\.sh(?!.*--static-only)"),
 ]
 LUT = re.compile(r"set-keychain-settings\s+-lut\s+(\d+)")
-SECRET_OR_TOKEN = re.compile(r"secrets\.|secrets\[|github\.token")
+# CI_READ_POOL_TOKENS deliberately lives at job scope so the API-call-log
+# BASH_ENV is present for every step. It is a read-only pool credential, not
+# signing material or the job token this guard keeps away from bundle code.
+SECRET_OR_TOKEN = re.compile(
+    r"secrets\.(?!CI_READ_POOL_TOKEN(?:S|_[0-9]+)\b)|secrets\[|github\.token"
+)
 # Rule 6 covers signing, notarization and release-publishing material, and
 # the protected environments that hold it. Build jobs that hold only a CI cache
 # or symbol-upload credential are out of scope.

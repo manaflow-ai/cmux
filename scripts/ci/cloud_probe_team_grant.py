@@ -23,6 +23,13 @@ This touches exactly these teams and refuses everything else, before any write:
 - every member of the team must be such a test account.
 Only `cmuxVmPlan` changes; the team's other metadata is kept. The grant is read back. Rerunning is harmless.
 
+The probe team's members (the production probe account, CLOUD_PROBE_PRODUCTION_STACK_EMAIL in cmuxterm-hq) get the
+same grant on their own Stack user record, when it holds no `cmuxVmPlan` yet (grant_members). A cmux NEXT Cloud start
+on the account's personal team reads the plan from its owner's user record, not from any team record (cloud-ts
+server/control features/plans.ts subjectOf: `personal_of` -> `{kind: "user"}`), so without it every Personal row of
+cmuxterm-hq's start-matrix-production answered cloud_plan_required. A user record that
+already holds a `cmuxVmPlan` value, a restriction included, is left as it is.
+
 Stack's response bodies are never echoed (they hold account data), only status codes and the fields named here.
 Runs in .github/workflows/cloud-probe-team-grant.yml (environment cloud-vm-canary: production Stack keys, main only).
 Standard library only.
@@ -169,6 +176,32 @@ def grant(stack, log=print, target=None):
     return before
 
 
+def grant_members(stack, log=print, target=None):
+    """Give each probe member of TARGET's team (default the probe's) the grant on its own user record when the record
+    holds no `cmuxVmPlan`; read it back. Returns the number written."""
+    label = (target or targets()[0])[0]
+    team = find_team(stack, target)
+    members = stack.items(f"/users?team_id={urllib.parse.quote(team['id'])}&limit=100")
+    if not members or not all(is_probe(m) and isinstance(m.get("id"), str) for m in members):
+        raise GrantError(f"the team {label!r} has a member that is not a probe test account; refusing")
+    written = 0
+    for member in members:
+        path = f"/users/{urllib.parse.quote(member['id'])}"
+        metadata = stack.server("GET", path).get("client_read_only_metadata")
+        metadata = dict(metadata) if isinstance(metadata, dict) else {}
+        before = metadata.get(PLAN_KEY)
+        if before is None:
+            metadata[PLAN_KEY] = PLAN
+            stack.server("PATCH", path, {"client_read_only_metadata": metadata})
+            after = stack.server("GET", path).get("client_read_only_metadata")
+            if not isinstance(after, dict) or after.get(PLAN_KEY) != PLAN:
+                raise GrantError(f"a {label!r} member's {PLAN_KEY} did not read back as {PLAN!r}")
+            written += 1
+        log(f"team {label} member user record: {PLAN_KEY} was {before!r}, "
+            + (f"reads back {PLAN!r}" if before is None else "kept (already set)"))
+    return written
+
+
 def main():
     """Each team on its own: one team's refusal never skips the other's grant; any refusal fails the run."""
     try:
@@ -183,6 +216,11 @@ def main():
         except GrantError as error:
             print(f"::error::probe team grant ({target[0]}): {error}", flush=True)
             failed = 1
+    try:
+        grant_members(stack)
+    except GrantError as error:
+        print(f"::error::probe member grant: {error}", flush=True)
+        failed = 1
     return failed
 
 

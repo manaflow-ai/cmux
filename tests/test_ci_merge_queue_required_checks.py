@@ -24,6 +24,7 @@ from pathlib import Path
 
 import yaml
 
+from test_ci_required_checks_are_bounded import workflow_job_routes
 from test_web_complexity_trusted_workflow import REQUIRED_CHECK, validate_metadata_routing
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -165,22 +166,26 @@ def excludes(condition: str, other: str) -> bool:
 
 def merge_group_check_names() -> dict[str, list[str]]:
     """Collect check names that can be emitted for merge-group runs."""
+    workflows = {}
+    for path in sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")]):
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+        if isinstance(document, dict):
+            workflows[path] = document
     names: dict[str, list[str]] = {}
     # (workflow, check name) -> the `if` of each job already counted for it.
     seen: dict[tuple[str, str], list[str]] = {}
-    for path in sorted([*WORKFLOWS.glob("*.yml"), *WORKFLOWS.glob("*.yaml")]):
-        document = yaml.safe_load(path.read_text(encoding="utf-8"))
-        if not isinstance(document, dict) or "merge_group" not in triggers(document):
+    for path, document in workflows.items():
+        if "merge_group" not in triggers(document):
             continue
-        for job_id, job in (document.get("jobs") or {}).items():
-            if not isinstance(job, dict):
+        for route in workflow_job_routes(path, workflows):
+            conditions = [str(job.get("if", "")) for _, _, job in route]
+            if any("merge_group" in condition and "!=" in condition for condition in conditions):
                 continue
-            # A job that excludes merge_group in its `if` never reports there.
-            condition = str(job.get("if", ""))
-            if "merge_group" in condition and "!=" in condition:
-                continue
-            name = merge_group_name(str(job.get("name", job_id)))
-            if path.name == "web-complexity-trusted.yml" and job_id == "complexity":
+            condition = conditions[-1]
+            name = " / ".join(
+                merge_group_name(str(job.get("name", job_id))) for _, job_id, job in route
+            )
+            if path.name == "web-complexity-trusted.yml" and route[-1][1] == "complexity":
                 # The required workflow must publish its literal verdict on
                 # every event, including metadata edits and merge groups.
                 try:
@@ -301,6 +306,14 @@ class MergeGroupCheckNamesTests(unittest.TestCase):
         self.assertTrue(excludes(f"always() && !({split})", f"${{{{ !cancelled() && {split} }}}}"))
         self.assertFalse(excludes("always()", f"${{{{ !cancelled() && {split} }}}}"))
         self.assertFalse(excludes(f"always() && !({split})", "${{ !cancelled() }}"))
+
+    def test_required_web_status_is_published_by_the_ci_caller(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            workflows = Path(temporary)
+            for name in ("ci.yml", "ci-web.yml"):
+                (workflows / name).write_bytes((WORKFLOWS / name).read_bytes())
+            with patch.dict(merge_group_check_names.__globals__, WORKFLOWS=workflows):
+                self.assertEqual(merge_group_check_names().get("web / Web status"), ["ci.yml"])
 
 
 if __name__ == "__main__":
