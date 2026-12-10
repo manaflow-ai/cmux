@@ -160,6 +160,40 @@ test("a scrolled-up chat reports where it rests and reopens there, not at the la
   }
 });
 
+test("unmounting during the settle window reports the current place", async () => {
+  const rows = turnView(turns, new Set());
+  const anchors: Anchor[] = [];
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const scroller = () => dom.window.document.querySelector<HTMLElement>(".acpmux-scroll")!;
+  jest.useFakeTimers();
+  try {
+    await act(async () =>
+      root.render(
+        <VirtualTranscript
+          rows={rows}
+          onAnchor={(anchor) => anchors.push(anchor)}
+          onToggleActivity={() => {}}
+          expanded={new Set()}
+        />,
+      ),
+    );
+    const resting = Math.round(scroller().scrollTop / 3);
+    await act(
+      async () =>
+        void scroller().dispatchEvent(new dom.window.KeyboardEvent("keydown", { key: "PageUp", bubbles: true })),
+    );
+    scroller().scrollTop = resting;
+    await act(async () => void scroller().dispatchEvent(new dom.window.Event("scroll")));
+    expect(anchors).toEqual([]);
+
+    await act(async () => root.unmount());
+    expect(anchors).toHaveLength(1);
+    expect(anchors[0]).toEqual({ rowId: expect.any(String), offset: expect.any(Number) });
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 // Toggle Terminal and Chat reads whether the chat is at its latest message on the next key, so
 // following stopping reaches the host at once, naming the row in view (the key that stops it comes
 // before the scroll leaves the latest message); the settled report still waits for the rest.
