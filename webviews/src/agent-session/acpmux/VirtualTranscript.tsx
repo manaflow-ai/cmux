@@ -140,7 +140,6 @@ import { clipEnteringAbove } from "./conversation/enteringAbove";
 import { useT } from "./i18n";
 import { TRAY_GHOST } from "./subagents/trayMotionModel";
 import { noteReaderScroll, readerScroll } from "./summary/heldWhileScrolling";
-import { keepTabOnScreen } from "../../ui/tabReach";
 import { type TrailingTimer, trailingTimer } from "../../ui/trailingTimer";
 import { useRowRepositories } from "./conversation/useRowRepositories";
 import {
@@ -3006,8 +3005,9 @@ function TranscriptView({
     },
     [],
   );
-  /// Whether the row a held line sits in is drawn at a height not yet measured (its observer reports
-  /// after layout, under load long after the click). One row, one read.
+  /// Whether the row a held line sits in is drawn at a height the transcript has not measured yet (its
+  /// observer reports it after the browser lays it out, which under load comes long after the click).
+  /// One row, one read.
   const heldRowUnplaced = (line: HTMLElement): boolean => {
     const row = line.closest<HTMLElement>(".acpmux-row");
     if (!row) return false;
