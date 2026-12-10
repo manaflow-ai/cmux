@@ -14,7 +14,8 @@ ex=next(s for s in steps if s.get("name")=="Add the rest of the source key's inp
 open(sys.argv[2]+"/patterns","w").write(co["with"]["sparse-checkout"])
 open(sys.argv[2]+"/expand.sh","w").write(ex["run"])
 PY
-git clone -q --no-checkout --filter=blob:none "file://$src" "$tmp/r"
+# --shared borrows this repository's objects (no copy; a file:// --filter clone of a partial clone copied it all).
+git clone -q --shared --no-checkout "$src" "$tmp/r"
 cd "$tmp/r"
 git config core.sparseCheckout true
 grep -v '^\s*#' "$tmp/patterns" > "$(git rev-parse --git-path info/sparse-checkout)"
