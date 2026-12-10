@@ -442,7 +442,12 @@ jobs:
     # A bot's re-run past attempt 2 (the owned-pool rescue's move) leaves the slot for the routes below, so the
     # rescue cannot loop on the minis (tests/test_seed_derived_data.py); a person's re-run keeps it.
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || inputs.rescue == 'blacksmith' && needs.placement.outputs.placed_attempt == format('{0}', github.run_attempt) && contains(needs.placement.outputs.blacksmith_12_jobs, ' app-ffi-build ') && fromJSON(vars.RUNNER_POOLS).macos_26_large || inputs.rescue == 'blacksmith' && needs.placement.outputs.placed_attempt == format('{0}', github.run_attempt) && contains(needs.placement.outputs.blacksmith_6_jobs, ' app-ffi-build ') && fromJSON(vars.RUNNER_POOLS).macos_26 || inputs.rescue != '' && inputs.rescue_pool == 'side' && vars.CI_SIDE_LANE_RUNNER || (github.run_attempt <= 2 || !contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor)) && 'mac-nightly' || needs.placement.outputs.placed_attempt == format('{0}', github.run_attempt) && needs.placement.outputs.promote_runner != '' && needs.placement.outputs.promote_runner || vars.CI_SIDE_LANE_RUNNER || needs.placement.outputs.placed_attempt == format('{0}', github.run_attempt) && contains(needs.placement.outputs.blacksmith_12_jobs, ' app-ffi-build ') && (vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26_large) || needs.placement.outputs.placed_attempt == format('{0}', github.run_attempt) && contains(needs.placement.outputs.blacksmith_6_jobs, ' app-ffi-build ') && (vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26) || vars.MACOS_RUNNER_26 || vars.CI_SIDE_LANE_RUNNER || fromJSON(vars.RUNNER_POOLS).macos_26 }}
-    timeout-minutes: 45
+    # 70, not 45 (2026-12-09): the universal build (UNIVERSAL above) made the step itself about 24 min
+    # (23.6 in job 148722519024); the treeless github.com checkout takes 6.5 to 12 min, workflow-delta 1.5
+    # to 3.6, Rust setup 0.5 to 1.5. Job 148765584672 (f88ab645, run 48432464967) spent 17 min before the
+    # build step and was cancelled at 45 min mid-build; no later FFI push came for 2 h 25 min, so the
+    # ffi-pin lag passed its 120 min bound (hq goals/fix-running-ffi-pin.md).
+    timeout-minutes: 70
     # A newer push or dispatch on the same ref waits for this build, never
     # cancels it; a still newer one replaces it while it waits. A build that has
     # not started on a runner is cancelled by a newer run's placement instead
