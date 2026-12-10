@@ -2772,6 +2772,18 @@
      "constraints": [
       "True when a request without limit, from a connection that declared list-workspaces-snapshot-v1, would answer a whole tree past the frame cap: workspaces is empty; read the list as snapshot pages."
      ]
+    },
+    "digests": {
+     "type": {
+      "kind": "scalar",
+      "name": "string"
+     },
+     "presence": "optional",
+     "nullable": false,
+     "capability": "list-workspaces-digest-v1",
+     "constraints": [
+      "To a connection that declared list-workspaces-digest-v1, with limit: base64 (no padding) of one 6-byte digest for each row, in the order of workspaces (a page), of changed (a delta) or of order (since_stale)."
+     ]
     }
    },
    "additional_properties": false
@@ -13808,6 +13820,22 @@
       "capability": "list-workspaces-snapshot-v1",
       "constraints": [
        "With limit: true takes a snapshot for this page and the later ones; on every later page, the snapshot id the first page named. Each page of one snapshot is cut from one copy of the tree, so pages join with no gap and no repeat. A page naming a snapshot the connection does not hold answers snapshot_expired."
+      ]
+     },
+     "rows": {
+      "type": {
+       "kind": "array",
+       "items": {
+        "kind": "ref",
+        "name": "Id"
+       }
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "list-workspaces-digest-v1",
+      "constraints": [
+       "With limit, from a connection that declared list-workspaces-digest-v1: the rows of the workspaces with these ids as they are now, in the order asked, up to 64 KiB of rows; next is how many of the ids the page covers when not all. An id that names no workspace is left out."
       ]
      }
     },

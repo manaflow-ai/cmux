@@ -49,6 +49,8 @@ public final class WorkspaceSync {
     /// A consumer may draw them where it draws nothing for this Mac, so a long list shows its
     /// first screen after one page instead of after every page.
     @ObservationIgnored public var onFirstRows: (@MainActor (DaemonTree) -> Void)?
+    /// How far the catch-up of a kept list is (rows read of the rows to read); nil once it ended.
+    @ObservationIgnored var onListProgress: (@MainActor (KeptList.Progress?) -> Void)?
     /// Metadata-only changes; consumers can update just these workspace rows.
     @ObservationIgnored public var onRows: (@MainActor (DaemonTree, Set<String>, Bool) -> Void)?
     /// A notification was posted on the Mac (terminal agents, `cmux notify`).
@@ -456,7 +458,7 @@ public final class WorkspaceSync {
             return
         }
         let prepared = await Self.prepare(channel, deviceID: deviceID, deviceName: deviceName, pages: Self.listsFirstPage(macID),
-                                          known: Self.pagedBefore(macID))
+                                          known: Self.pagedBefore(macID), since: KeptList.cursor(macID))
         guard connectionSerial == serial, !Task.isCancelled else {
             prepared.replies.cancel()
             await prepared.client.close()
@@ -473,6 +475,8 @@ public final class WorkspaceSync {
         let replies: Task<[Result<DaemonClient.ReceivedLine, any Error>], Never>
         /// The setup asked for the list's first page (`prepare`'s `pages`), not the whole tree.
         var paged = false
+        /// The setup asked what changed since the kept list's cursor (`prepare`'s `since`), not a page.
+        var since = false
         /// What the setup declared the phone as: the list's own channel declares the same.
         var deviceID = ""
         var deviceName = ""
@@ -509,7 +513,9 @@ public final class WorkspaceSync {
                              Self.omitEmptyCapability, Self.slimRowsCapability,
                              // Reads a long list as snapshot pages: a whole-tree reply past the
                              // frame cap comes as `too_large` (`WholeListPages.isTooLarge`).
-                             Self.snapshotCapability],
+                             Self.snapshotCapability,
+                             // Keeps its list: a digest comes with each row (`KeptList`).
+                             KeptList.capability],
         ]
     }
 
@@ -525,6 +531,7 @@ public final class WorkspaceSync {
     /// the rest are read (`firstList`). A tree that fits the page comes whole, as before.
     public nonisolated static func prepare(
         _ channel: any LinkChannel, deviceID: String, deviceName: String, pages: Bool = false, known: Bool? = nil,
+        since: KeptList.Cursor? = nil,
         authorizationTimeout: Duration = LinkPairing.authorizationTimeout,
         replyTimeout: Duration = DaemonClient.defaultDeadline
     ) async -> Prepared {
@@ -532,13 +539,20 @@ public final class WorkspaceSync {
         let client = DaemonClient(channel: channel, orderedEvents: true, compressed: true)
         await client.start()
         let startedAt = ContinuousClock.now
+        // A Mac whose list the phone kept (`KeptList`) is asked only for what changed since.
+        let cursor: KeptList.Cursor? = pages ? since : nil
+        let kept: Bool = cursor != nil
+        let list: [String: Any] = cursor.map(KeptList.setupParams(cursor:))
+            ?? (pages ? Self.firstPageParams(known: known ?? true) : [:])
+        let listParams: Data = KeptList.json(list)
         let replies = Task.detached { () -> [Result<DaemonClient.ReceivedLine, any Error>] in
+            let list: [String: Any] = (try? JSONSerialization.jsonObject(with: listParams)) as? [String: Any] ?? [:]
             let replies = await client.requestsOrdered([
                 ("set-client-info", Self.clientInfo(deviceID: deviceID, deviceName: deviceName)),
                 ("identify", [:]),
                 ("subscribe", ["tree_events": "deltas"]),
                 ("list-agents", [:]),
-                ("list-workspaces", pages ? Self.firstPageParams(known: known ?? true) : [:]),
+                ("list-workspaces", list),
             ], deadline: authorizationTimeout + replyTimeout)
             // This eager batch can be held behind auth's human approval. Only
             // setup gets that grace; subsequent daemon reads keep their normal bound.
@@ -549,7 +563,7 @@ public final class WorkspaceSync {
             _ = await replies.value
             return ContinuousClock.now - startedAt
         }
-        return Prepared(client: client, replies: replies, paged: pages, deviceID: deviceID, deviceName: deviceName,
+        return Prepared(client: client, replies: replies, paged: pages, since: kept, deviceID: deviceID, deviceName: deviceName,
                         startedAt: startedAt, answered: answered)
     }
 
@@ -680,7 +694,12 @@ public final class WorkspaceSync {
             // A whole tree past the frame cap came as `too_large` (a Mac that makes snapshots): read as pages.
             let tooLarge: Bool = !prepared.paged && Self.isTooLarge(listed)
             let listAsked = ContinuousClock.now
-            let snapshot = prepared.paged || tooLarge ? try await firstList(listed, pages: setup.pages || tooLarge, from: client) : listed
+            let snapshot: Data
+            if prepared.since {
+                snapshot = try await caughtUpList(listed, pages: setup.pages, from: client)
+            } else {
+                snapshot = prepared.paged || tooLarge ? try await firstList(listed, pages: setup.pages || tooLarge, from: client) : listed
+            }
             Self.listLog.notice("workspaces bind: whole list ms=\(Self.milliseconds(since: listAsked), privacy: .public) bytes=\(snapshot.count, privacy: .public) since_setup_ms=\(Self.milliseconds(since: prepared.startedAt), privacy: .public)")
             guard self.client === client, !Task.isCancelled else {
                 await closeFailedClient(client)
@@ -1306,15 +1325,17 @@ public final class WorkspaceSync {
     private func saveResume(_ resume: WholeListResume?, from client: DaemonClient) {
         guard self.client === client else { return }
         listResume = resume
+        // A paged read says how far it is: rows read of the rows the Mac has.
+        onListProgress?(resume.map { KeptList.Progress(read: $0.rows.count, total: Page($0.start)?.total ?? 0, changed: false) })
     }
 
     /// The line's first list when its setup asked for the first page (`Prepared.paged`): the pages
     /// after `first`, each part handed on as it comes (`onFirstRows`), joined into the whole tree.
-    private func firstList(_ first: Data, pages: Bool, from client: DaemonClient) async throws -> Data {
+    private func firstList(_ first: Data?, pages: Bool, from client: DaemonClient) async throws -> Data {
         // The Mac does not page (an older build runs there): a whole tree it answered anyway (it
         // ignored the `limit`) is the list; a refusal of the field is read again as one reply.
         guard pages else {
-            if let whole = Page(first), whole.next == nil { return first }
+            if let first, let whole = Page(first), whole.next == nil { return first }
             return try await client.requestReceiving("list-workspaces").data
         }
         // Typed one by one: the one-expression form crashed the compiler's type checker on iOS
@@ -1332,16 +1353,75 @@ public final class WorkspaceSync {
         let firstRows: (@Sendable (Data) async -> Void)? = firstRowsHandler(for: client)
         // The pages are read on the list's own channel, off the stream the chat and terminals share.
         let reader = listPages(for: client)
+        // What the replies say for the list to be kept (`KeptList`).
+        let recorder = KeptList.Recorder()
+        if let first { recorder.note(first) }
         do {
             let whole: Data = try await Self.wholeList(params: params, pages: true, snapshots: snapshots, first: first,
                                                        resume: resume, macID: macID, window: Self.listWindow, saved: saved,
-                                                       firstRows: firstRows, request: reader.page)
+                                                       firstRows: firstRows, request: recorder.noting(reader.page))
             await endListPages(reader.lane)
+            keep(whole, read: recorder)
             return whole
         } catch {
             await endListPages(reader.lane)
             throw error
         }
+    }
+
+    // MARK: The kept list (`KeptList`)
+
+    /// Keeps `whole` (a list just read whole) with its cursor and row digests for the next bind.
+    private func keep(_ whole: Data, read recorder: KeptList.Recorder) {
+        let macID: String = macID
+        Task.detached(priority: .utility) {
+            guard let kept = recorder.kept(whole, macID: macID) else { return }
+            kept.save()
+        }
+    }
+
+    /// The line's first list when its setup asked what changed since the kept list (`Prepared.since`):
+    /// the kept list brought to the Mac's list now (``KeptList/catchUp(_:first:request:progress:)``),
+    /// or, when that cannot be (no kept list after all, a Mac that says no digests, most rows
+    /// differ), the list read as pages as before. Nothing is shown until the Mac's list is whole:
+    /// the rows on screen meanwhile are the cache's, marked last-known.
+    private func caughtUpList(_ first: Data, pages: Bool, from client: DaemonClient) async throws -> Data {
+        let macID: String = macID
+        let asked = ContinuousClock.now
+        let kept: KeptList? = await Task.detached { KeptList.load(macID) }.value
+        let reader = listPages(for: client)
+        var caught: KeptList.CaughtUp?
+        do {
+            if let kept {
+                caught = try await KeptList.catchUp(kept, first: first, request: reader.page, progress: listProgress(for: client))
+            }
+            await endListPages(reader.lane)
+        } catch {
+            await endListPages(reader.lane)
+            throw error
+        }
+        onListProgress?(nil)
+        guard let caught else {
+            Self.listLog.notice("workspaces bind: kept list not used (held=\(kept != nil, privacy: .public)); reading the pages")
+            KeptList.forget(macID)
+            return try await firstList(nil, pages: pages, from: client)
+        }
+        Self.listLog.notice("workspaces bind: kept list caught up ms=\(Self.milliseconds(since: asked), privacy: .public) path=\(caught.path, privacy: .public) requests=\(caught.requests, privacy: .public) bytes=\(caught.bytes, privacy: .public) rows_read=\(caught.rows, privacy: .public) unchanged=\(caught.unchanged, privacy: .public)")
+        if !caught.unchanged {
+            let list: KeptList = caught.kept
+            Task.detached(priority: .utility) { list.save() }
+        }
+        return caught.kept.tree
+    }
+
+    /// Says how far a kept list's catch-up is (`onListProgress`), while `client` is the line.
+    private func listProgress(for client: DaemonClient) -> @Sendable (KeptList.Progress) async -> Void {
+        { [weak self] progress in await self?.noteListProgress(progress, from: client) }
+    }
+
+    private func noteListProgress(_ progress: KeptList.Progress, from client: DaemonClient) {
+        guard self.client === client else { return }
+        onListProgress?(progress)
     }
 
     /// The Macs whose daemon paged `list-workspaces` at their last setup (`list-workspaces-page-v1`
@@ -1361,6 +1441,7 @@ public final class WorkspaceSync {
     nonisolated static func forgetAllPages() {
         UserDefaults.standard.removeObject(forKey: pagedMacsKey)
         UserDefaults.standard.removeObject(forKey: unpagedMacsKey)
+        KeptList.forgetAll()
     }
 
     /// Whether the next setup with `macID` asks for the list's first page: unless its daemon did
@@ -1507,11 +1588,13 @@ public final class WorkspaceSync {
                     // Pages cut from one snapshot when the Mac says it makes them (`snapshotList`).
                     let snapshots: Bool = daemonCapabilities?.contains(Self.snapshotCapability) == true
                     let reply: Data
+                    let recorder = KeptList.Recorder()
                     do {
                         reply = try await Self.wholeList(params: params, pages: listsPages, snapshots: snapshots, resume: resume,
                                                          macID: macID, window: Self.listWindow, saved: saved,
-                                                         firstRows: firstRows, request: reader.page)
+                                                         firstRows: firstRows, request: recorder.noting(reader.page))
                         await endListPages(reader.lane)
+                        keep(reply, read: recorder)
                     } catch {
                         await endListPages(reader.lane)
                         throw error

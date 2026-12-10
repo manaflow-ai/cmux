@@ -527,6 +527,10 @@ fn the_volatility_matrix_is_zero_on_the_snapshot_path() {
 /// on the daemon's real socket at `CMUX_LIST_BENCH_SOCKET`, until the file `CMUX_LIST_BENCH_STOP`
 /// exists. The iPhone link bench reads its list over a shaped link
 /// (cmux-next-ios `link_list_bench --daemon-sock`).
+///
+/// `CMUX_LIST_BENCH_ROW_BYTES` makes each workspace's name that long, so a row weighs what a
+/// real Mac's does (a workspace of the rig has no tabs: its row is a quarter of a real one,
+/// which is about 960 bytes slim, 68 to a 64 KiB page on Aziz's Mac, 2026-12-09).
 #[test]
 #[ignore = "a rig for link_list_bench: serves until its stop file exists"]
 fn list_bench_serves_a_mac_on_a_socket() {
@@ -537,9 +541,24 @@ fn list_bench_serves_a_mac_on_a_socket() {
         .and_then(|count| count.parse().ok())
         .unwrap_or(3000);
     let mac = mac("list-bench", count);
+    if let Some(bytes) = std::env::var("CMUX_LIST_BENCH_ROW_BYTES")
+        .ok()
+        .and_then(|bytes| bytes.parse::<usize>().ok())
+        .filter(|bytes| *bytes > 0)
+    {
+        for (index, id) in ids_now(&mac.mux).into_iter().enumerate() {
+            let name = format!("{index} {}", "workspace name filler ".repeat(bytes / 22 + 1));
+            let name = name.chars().take(bytes).collect::<String>();
+            assert!(mac.mux.rename_workspace(id, name));
+        }
+    }
     let path = serve(Arc::clone(&mac.mux), Some(socket.into())).unwrap();
     println!("LIST-BENCH serving {count} workspaces at {}", path.display());
     while !std::path::Path::new(&stop).exists() {
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
 }
+
+/// The cells of a phone that kept its list and asks only for what changed since.
+#[path = "list_workspaces_kept_list_tests.rs"]
+mod list_workspaces_kept_list_tests;

@@ -69,6 +69,7 @@ impl Wire {
                 after: None,
                 since: None,
                 snapshot: None,
+                rows: None,
             },
             &self.writer,
         )

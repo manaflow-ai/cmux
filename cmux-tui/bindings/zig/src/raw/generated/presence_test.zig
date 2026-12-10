@@ -361,6 +361,7 @@ test "every generated optional non-null field rejects explicit null" {
     try expectExplicitNullRejected(protocol.TerminalPlacement, "workspace_id");
     try expectExplicitNullRejected(protocol.Tree, "changed");
     try expectExplicitNullRejected(protocol.Tree, "delta");
+    try expectExplicitNullRejected(protocol.Tree, "digests");
     try expectExplicitNullRejected(protocol.Tree, "epoch");
     try expectExplicitNullRejected(protocol.Tree, "generation");
     try expectExplicitNullRejected(protocol.Tree, "groups");

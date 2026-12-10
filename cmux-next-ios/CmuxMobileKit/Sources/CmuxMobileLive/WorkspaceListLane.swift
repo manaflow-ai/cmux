@@ -51,7 +51,9 @@ actor WorkspaceListLane {
     /// (`known` with a revision) is most often answered `unchanged` in a few hundred bytes, on the
     /// bound channel: no channel is opened for it.
     nonisolated static func isPage(_ params: [String: Any]) -> Bool {
-        if params["after"] != nil || params["snapshot"] is String { return true }
+        // The rows a kept list lacks (`KeptList`: `rows`), and the pages of what changed since it
+        // (`since` with `after`): a list being read, as a snapshot's pages are.
+        if params["after"] != nil || params["snapshot"] is String || params["rows"] != nil { return true }
         guard params["snapshot"] as? Bool == true else { return false }
         return (params["known"] as? [String: Any])?.isEmpty ?? true
     }

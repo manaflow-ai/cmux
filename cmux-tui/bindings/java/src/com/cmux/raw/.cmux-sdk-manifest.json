@@ -827,8 +827,8 @@
     },
     {
       "path": "Commands.java",
-      "sha256": "eef07b6eded443eed51da20095ee399227c06982e47918fa889816b6eab26d4c",
-      "size": 89714
+      "sha256": "abea3ea26e716659bb62d104ad10e8b8ed0702e72087056569e0d87a2fc3cd6c",
+      "size": 89762
     },
     {
       "path": "ComputerUseApprovalsRequest.java",
@@ -1942,8 +1942,8 @@
     },
     {
       "path": "ListWorkspacesRequest.java",
-      "sha256": "ab27d22d690d3bb77519424edf814629045d030c51b43b47e8b7a291bffb10a1",
-      "size": 4540
+      "sha256": "bc87ac202f18957a151739ffc490dd7c15a501157cef24798bedb9f6f0feb121",
+      "size": 5251
     },
     {
       "path": "ListWorkspacesSince.java",
@@ -2392,7 +2392,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "234b13c0b0cba24d14ed09ff74c9728c74ab4962cd8105bfb0fbfcfe57db725c",
+      "sha256": "f45a60ceda7dce841b53ff007ff8167b5713d56cf59006cf763d5b278d53d64b",
       "size": 8753
     },
     {
@@ -3742,8 +3742,8 @@
     },
     {
       "path": "Tree.java",
-      "sha256": "66f87dc7eb43ed6527310cee0a4262a45f81a94795b452105afd3dc6b6104a04",
-      "size": 16941
+      "sha256": "f7fde6b0506e5b14fbc3c06df11392b244e2aebc4ec287166fa8b5a2d1de6cac",
+      "size": 17541
     },
     {
       "path": "TreeChangedEvent.java",
@@ -4002,7 +4002,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b",
+  "ir_sha256": "ca4f01020313eec01be90cb63ff3d72afbebd94d82929d196de2273939e3878a",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

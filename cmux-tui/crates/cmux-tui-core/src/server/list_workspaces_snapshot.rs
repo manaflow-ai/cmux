@@ -30,9 +30,11 @@
 //! carries the sidebar order as it is then, and only when it is not the order the pages had
 //! ([`catch_up_order`]). A client that sorted its pages by the ring's `order` held the Mac's rows
 //! in the wrong order after any add, close or move, and missed a move the document alone made
-//! (a group move). The order a snapshot's pages had is kept by the cursor it gave
-//! ([`PAGE_ORDERS`] of them), whichever connection asks the catch-up: the pages may have been
-//! read on another.
+//! (a group move). The order a cursor holds is noted with the delta ring
+//! (`WorkspaceDeltaRing::note_sidebar`: the digest of the sidebar order and the seq it was first
+//! seen at), so a catch-up says the order exactly when it is not the one its cursor holds,
+//! whichever connection asks and however long after: a phone that kept its list and asks only
+//! for what changed since (hours later, on a new connection) gets no order when none moved.
 
 use super::*;
 use crate::TreeDecorations;
@@ -107,14 +109,7 @@ impl ListSnapshot {
 struct Held {
     snapshots: Vec<Arc<ListSnapshot>>,
     sweeping: bool,
-    /// The delta cursor each of the last [`PAGE_ORDERS`] snapshots gave, its mux, and the digest
-    /// of the ids its pages have, in their order: what the catch-up from that cursor compares
-    /// the order now with. Kept past the snapshot (the catch-up comes after its last page).
-    orders: std::collections::VecDeque<(usize, DeltaCursor, u64)>,
 }
-
-/// How many snapshots' page orders are remembered for their catch-ups.
-const PAGE_ORDERS: usize = 16;
 
 static HELD: LazyLock<Mutex<Held>> = LazyLock::new(Mutex::default);
 
@@ -237,54 +232,46 @@ impl ListSnapshots {
     }
 }
 
-fn order_digest(ids: &[WorkspaceId]) -> u64 {
+pub(in crate::server) fn order_digest(ids: &[WorkspaceId]) -> u64 {
     use std::hash::{Hash as _, Hasher as _};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     ids.hash(&mut hasher);
     hasher.finish()
 }
 
-/// Makes the `order` of a catch-up (`list-workspaces {since, limit}`, a `delta` reply) the order
-/// the pages have: the sidebar order now, and only when it is not the order the pages of the
-/// snapshot that gave `since` had. The ring's own `order` (the session order of the whole tree,
-/// set when that order changed) never goes out here. A cursor no remembered snapshot gave gets
-/// the order every time.
-///
-/// The order is read after the tree the delta was cut from, so it may name a workspace made
-/// since (the client holds no such row and skips it) or miss one closed since (the client keeps
-/// that row after the ordered ones): the reply's `tree_revision` was read before both, so the
-/// client's next list reads again.
-pub(in crate::server) fn catch_up_order(
-    mux: &Mux,
-    _snapshots: &ListSnapshots,
-    since: &DeltaCursor,
-    reply: &mut Value,
-) -> anyhow::Result<()> {
-    let Some(fields) =
-        reply.as_object_mut().filter(|fields| fields.get("delta") == Some(&json!(true)))
-    else {
-        return Ok(());
-    };
+/// The ids of every workspace in sidebar order, as it is now: the order pages have.
+pub(in crate::server) fn sidebar_ids(mux: &Mux) -> anyhow::Result<Vec<WorkspaceId>> {
     let order = SidebarOrder::read(mux)?;
-    let ids = mux.with_state(|state| {
+    Ok(mux.with_state(|state| {
         let (indices, _) = order.page(state, 0, usize::MAX, None);
         indices
             .into_iter()
             .filter_map(|index| state.workspaces.get(index).map(|workspace| workspace.id))
             .collect::<Vec<_>>()
-    });
-    let digest_now = order_digest(&ids);
-    let of_mux = std::ptr::from_ref(mux) as usize;
-    let as_paged =
-        HELD.lock().recover_poison().orders.iter().rev().any(|(held_mux, cursor, digest)| {
-            *held_mux == of_mux && cursor == since && *digest == digest_now
-        });
-    if as_paged {
-        fields.remove("order");
-    } else {
+    }))
+}
+
+/// Makes the `order` of a catch-up (`list-workspaces {since, limit}`, a `delta` reply) the order
+/// the pages have: the sidebar order (`ids`, read just before the delta), and only when it
+/// `moved` from the order the cursor holds (`WorkspaceDeltaRing::note_sidebar`). The ring's own
+/// `order` (the session order of the whole tree, set when that order changed) never goes out
+/// here.
+///
+/// The order is read before the tree the delta was cut from, so it may miss a workspace made
+/// since (the client keeps that row after the ordered ones) or name one closed since (the
+/// client holds no such row and skips it): the reply's `tree_revision` was read before both, so
+/// the client's next list reads again, and its next catch-up finds the order moved.
+pub(in crate::server) fn catch_up_order(reply: &mut Value, ids: Vec<WorkspaceId>, moved: bool) {
+    let Some(fields) =
+        reply.as_object_mut().filter(|fields| fields.get("delta") == Some(&json!(true)))
+    else {
+        return;
+    };
+    if moved {
         fields.insert("order".into(), json!(ids));
+    } else {
+        fields.remove("order");
     }
-    Ok(())
 }
 
 /// `{"snapshot_expired": true}`: the daemon holds no snapshot by that id (it expired, its last
@@ -382,14 +369,9 @@ pub(in crate::server) fn list_workspaces_snapshot_page(
             drop(before.and_then(|id| release(&id)));
             let taken = Arc::new(ListSnapshot::take(mux, now)?);
             *snapshots.taken.lock().recover_poison() = Some(taken.id.clone());
-            let digest = order_digest(&taken.ids_in_order());
-            {
-                let mut held = HELD.lock().recover_poison();
-                if held.orders.len() >= PAGE_ORDERS {
-                    held.orders.pop_front();
-                }
-                held.orders.push_back((taken.mux, taken.cursor.clone(), digest));
-            }
+            // After the cursor was read: pages in another order than the one noted with the ring
+            // move its seq past the cursor, and the catch-up says the order.
+            mux.workspace_delta.note_sidebar(order_digest(&taken.ids_in_order()));
             hold(Arc::clone(&taken));
             (taken, true)
         }

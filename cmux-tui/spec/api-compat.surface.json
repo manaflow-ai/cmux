@@ -16157,6 +16157,13 @@
         "ty": "uint64",
         "nullable": true
       },
+      "/rows": {
+        "ty": "array",
+        "nullable": true
+      },
+      "/rows/*": {
+        "ty": "uint64"
+      },
       "/since": {
         "ty": "object",
         "nullable": true
@@ -25673,6 +25680,9 @@
       },
       "/data/delta": {
         "ty": "boolean"
+      },
+      "/data/digests": {
+        "ty": "string"
       },
       "/data/epoch": {
         "ty": "string"

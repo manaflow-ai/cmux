@@ -141,21 +141,36 @@ pub(super) fn list_workspaces_delta(
     lines_written: Option<u64>,
     since: &super::list_workspaces_delta::DeltaCursor,
     limit: bool,
+    after: Option<u64>,
     shape: super::tree_json::RowShape,
-    snapshots: &super::list_workspaces_snapshot::ListSnapshots,
 ) -> anyhow::Result<Value> {
     let mut reply = super::incognito_remote::list_with_one_view(mux, client, |view| match view {
         Some(_) => list_workspaces_reply(mux),
-        None => {
-            let mut reply = super::list_workspaces_delta::list_workspaces_reply_delta(
-                mux, since, limit, shape,
+        None if limit => {
+            // The catch-up of a client that reads pages: its order is the pages' (sidebar) order.
+            // The revision first: the order and the tree are then at least that new.
+            let revision = mux.tree_revision();
+            let order = super::list_workspaces_snapshot::sidebar_ids(mux)?;
+            let digest = super::list_workspaces_snapshot::order_digest(&order);
+            let (mut reply, moved) = super::list_workspaces_delta::list_workspaces_reply_delta(
+                mux,
+                since,
+                true,
+                after,
+                shape,
+                Some((revision, digest)),
             )?;
-            if limit {
-                // The catch-up after a snapshot's pages: its order is the pages' (sidebar) order.
-                super::list_workspaces_snapshot::catch_up_order(mux, snapshots, since, &mut reply)?;
-            }
+            super::list_workspaces_snapshot::catch_up_order(
+                &mut reply,
+                order,
+                moved && after.unwrap_or(0) == 0,
+            );
             Ok(reply)
         }
+        None => Ok(super::list_workspaces_delta::list_workspaces_reply_delta(
+            mux, since, false, None, shape, None,
+        )?
+        .0),
     })?;
     if let Some(lines) = lines_written {
         reply.set("lines_written_before_read", json!(lines));

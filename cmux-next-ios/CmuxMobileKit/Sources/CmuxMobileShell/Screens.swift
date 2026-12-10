@@ -230,7 +230,9 @@ struct WorkspacesScreen: View {
     /// "Offline", pairing), which wins over "Updating…", which says only that the rows are being
     /// read again.
     private var banner: ConnectionBannerState? {
-        closeNotice?.bannerState ?? shell.banner ?? (listUpdating ? ConnectionBannerState.updating(id: "workspaces.updating") : nil)
+        closeNotice?.bannerState ?? shell.banner
+            ?? (listUpdating ? ConnectionBannerState.updating(id: "workspaces.updating",
+                                                              detail: MacListProgress.shown(shell.store.macListProgress)?.text) : nil)
     }
 
     /// The list, as both containers show it; `selected` is the workspace open beside it.
