@@ -1179,6 +1179,7 @@ export function LiveDemo({ label }: { label: string }) {
     fastMode,
     permissionMode,
     modelPickerPaneId,
+    tourPlaying: tourLocked,
     tourNewTabInput,
     tourOmnibarOpen,
     tourOmnibarInput,

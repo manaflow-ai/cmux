@@ -36,6 +36,8 @@ type Props = {
   onOpenNewTab: () => void;
   onSplitTerminal?: () => void;
   onSplitBrowser?: () => void;
+  /** The demo tour is playing: the model picker leaves focus alone. */
+  tourPlaying?: boolean;
 };
 
 function ProviderInlineMark({ provider }: { provider: ModelOption["provider"] }) {
@@ -189,8 +191,10 @@ export function ChatPane({
   onOpenNewTab,
   onSplitTerminal,
   onSplitBrowser,
+  tourPlaying = false,
 }: Props) {
   const [draft, setDraft] = useState("");
+  const modelButtonRef = useRef<HTMLButtonElement>(null);
   const [expandedTurns, setExpandedTurns] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -523,6 +527,7 @@ export function ChatPane({
             <ContextRingHover />
             <div className="cm-mp-anchor">
               <button
+                ref={modelButtonRef}
                 type="button"
                 className={`cm-foot-model${modelPickerOpen ? " active" : ""}`}
                 onClick={onToggleModelPicker}
@@ -538,6 +543,8 @@ export function ChatPane({
                 reasoning={reasoning}
                 fastMode={fastMode}
                 placement="above"
+                tourPlaying={tourPlaying}
+                triggerRef={modelButtonRef}
                 onSelectModel={onSelectModel}
                 onSelectReasoning={onSelectReasoning}
                 onToggleFast={onToggleFast}

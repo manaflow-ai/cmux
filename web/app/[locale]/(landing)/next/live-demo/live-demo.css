@@ -2109,6 +2109,12 @@
   outline: none;
 }
 
+/* Empty and focused, the amber caret stands in for the native one (typing-focus.ts). */
+.cmux-demo .cm-nt-input:placeholder-shown,
+.cmux-demo .mp-search-input:placeholder-shown {
+  caret-color: transparent;
+}
+
 .cmux-demo .cm-nt-input::placeholder {
   color: #868991;
 }
