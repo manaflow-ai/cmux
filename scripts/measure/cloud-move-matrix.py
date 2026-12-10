@@ -32,6 +32,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -367,6 +368,11 @@ class Scenario:
             # What the chat shows when its turn never ended (run 48251194150: no request reached the stub after a
             # Bring Back): its own transcript, kept beside the send's answer.
             self.cli(["chat", "read", self.session, "--json"], 60, "read-after-failed-send")
+            # Where the sent message waits (runs 48298783972, 48315826475: receipt sent:true, no session/prompt in
+            # the acpmux log, the chat log without it): the daemon's delivery state for this chat, and how acpmux
+            # answers for the session (the pump hands a message over only to a session `_acpmux/info` names).
+            self.cli(["agent", "inbox", f"acp:{self.session}", "--limit", "5", "--json"], 60, "inbox-after-failed-send")
+            self.cli(["acp", "--json", "session", "info", self.session], 60, "acp-info-after-failed-send")
             if on == "here":
                 self.hang_evidence(label or "send-here")
         return {"ok": ok, "reply": reply}
@@ -487,7 +493,9 @@ def laps(s, n: int) -> None:
     move (upload_folder, apply_folder). No turn runs in Cloud: the stub answers on this Mac only.
     A failed lap is counted and the next one runs (the table's n and failed, Leo's rows), while the chat is still
     here to move: a refused move leaves it here, and a reply that never ended is interrupted by the next move."""
-    stuck = False
+    # One reply before any move: tells a send that never works on this rig from one a Bring Back breaks (runs
+    # 48298783972, 48315826475: every reply after a Bring Back hung 90 s). Not a lap row: the tables count moves.
+    stuck = not s.send("here", label="first reply here before any move", wait_s=LAP_SEND_S)["ok"]
     for k in range(1, n + 1):
         went = s.move(s.machine, *(["--interrupt"] if stuck else []), label=f"move to cloud #{k}")
         if not went["ok"]:
@@ -826,7 +834,7 @@ def main() -> int:
     if unknown:
         print(f"unknown scenario {unknown}; --list names them", file=sys.stderr)
         return 3
-    work = Path(args.work or f"/tmp/cloud-move-matrix-{time.strftime('%Y%m%dT%H%M%S')}")
+    work = Path(args.work or tempfile.mkdtemp(prefix=f"cloud-move-matrix-{time.strftime('%Y%m%dT%H%M%S')}-"))
     out = Path(args.out) if args.out else work / "out"
     out.mkdir(parents=True, exist_ok=True)
     if not args.app:
