@@ -2,6 +2,9 @@ import CmuxConversationCore
 import Foundation
 import Observation
 import Testing
+#if canImport(UIKit)
+import UIKit
+#endif
 @testable import CmuxMobileChief
 
 /// The conversations list sits under an open Chief conversation, and SwiftUI draws it again for
@@ -66,7 +69,6 @@ import Testing
         defer { session.store.stop() }
         session.listPublishDelay = .seconds(600)
         session.listPublishInterval = .seconds(600)
-        session.keepSeenDelay = .seconds(600)
         session.isVisible = true
         try await waitUntil("initial history") { session.store.hasLoadedNewest }
         let id = try #require(session.conversationID)
@@ -85,7 +87,34 @@ import Testing
         #expect(writes.count > before)
     }
 
-    @Test func theSeenMarkerIsWrittenDownAMomentAfterTheLastMessage() async throws {
+    /// The write used to follow the last message by a second, with the conversation still
+    /// open: one redraw of the whole app under it after every reply (the bench's late frame at
+    /// the end of a reply, 2026-12-10).
+    @Test func nothingIsWrittenDownWhileTheConversationStaysOpen() async throws {
+        let suite = "chief-seen-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = ChiefPreferences(defaults: defaults)
+        let writes = DefaultsWrites(defaults)
+        let backend = LiveReplyBackend()
+        let session = ChiefSession(backend: backend, preferences: preferences)
+        defer { session.store.stop() }
+        session.isVisible = true
+        try await waitUntil("initial history") { session.store.hasLoadedNewest }
+        let id = try #require(session.conversationID)
+        let before = writes.count
+        backend.continuation.yield(.message(message(1), eventSeq: 1))
+        try await waitUntil("the message in the transcript") { session.store.messages.last?.id == "m1" }
+        // Longer than the write ever waited after a message.
+        try await Task.sleep(for: .milliseconds(1_200))
+        #expect(writes.count == before, "a reply seen in the open conversation writes nothing to the defaults")
+        #expect(preferences.seenMessageID(id) == nil)
+    }
+
+    #if canImport(UIKit)
+    /// The conversation stays open and the app is left (the app switcher, the lock button, a
+    /// swipe away): a relaunch must still know the message was seen.
+    @Test func theSeenMarkerIsWrittenDownWhenTheAppStopsBeingActive() async throws {
         let suite = "chief-seen-\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -93,14 +122,16 @@ import Testing
         let backend = LiveReplyBackend()
         let session = ChiefSession(backend: backend, preferences: preferences)
         defer { session.store.stop() }
-        session.keepSeenDelay = .milliseconds(5)
         session.isVisible = true
         try await waitUntil("initial history") { session.store.hasLoadedNewest }
         let id = try #require(session.conversationID)
         backend.continuation.yield(.message(message(1), eventSeq: 1))
-        // The conversation stays open: a relaunch must still know this message was seen.
+        try await waitUntil("the message in the transcript") { session.store.messages.last?.id == "m1" }
+        #expect(preferences.seenMessageID(id) == nil)
+        NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: nil)
         try await waitUntil("the seen marker in the defaults") { preferences.seenMessageID(id) == "m1" }
     }
+    #endif
 
     @Test func theOpenConversationTellsTheListAMomentLater() async throws {
         let backend = LiveReplyBackend()
