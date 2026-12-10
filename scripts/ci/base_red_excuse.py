@@ -10024,6 +10024,50 @@ def own_file_finding(repo: str, base: str, sha: str, name: str, view: "FailedVie
             f"({findings[mine[0]][:300]}); a finding in a changed file is never a base red")
 
 
+# --- Web complexity's refusal of a trusted policy file: the gate's own design, not a red to compare ---------------
+# web/scripts/check-complexity.mjs runs from the base and, before it scans anything, refuses any merge whose copy of one
+# of its trusted policy files (.github/workflows/web-complexity-trusted.yml, scripts/ci/scope-web-complexity.py, ...)
+# differs from the base's: `complexity gate: PATH is a trusted policy file and must be changed in a separate reviewed
+# update`, exit 2. A PR that changes that file is that separate update, so the job is red on every head of it, and it
+# never runs red on a base push. The classifier compared it with base and could never answer: cmux#74407 (2026-12-10,
+# the guard's -el- runner fix) stopped red_not_excused on "base has no verdict yet", and with a base pass it would
+# stop own_red, a red no push can clear; #74352 and #73285 changed the same file and merged by hand past the same red.
+# The refusal is excused only when it is the job's one gate line, it names a file this PR changes, and the PR changes
+# nothing under web/: the gate stopped before scanning, so a web change beside the policy would go unjudged.
+# Detector: tests/test_base_red_excuse_trusted_policy.py.
+WEB_COMPLEXITY_JOB = "Web complexity"
+TRUSTED_POLICY_REFUSAL = re.compile(r"complexity gate: (\S+) is a trusted policy file and must be changed in a "
+                                    r"separate reviewed update$")
+COMPLEXITY_GATE_LINE = "complexity gate: "
+
+
+def trusted_policy_refusal(log: str) -> str | None:
+    """The trusted policy file Web complexity's log LOG refused, when that refusal is its one `complexity gate:` error
+    line (check-complexity.mjs's fail() exits on the first), else None."""
+    gate = [line.split(COMPLEXITY_GATE_LINE, 1)[1] for line in lines_of(log) if COMPLEXITY_GATE_LINE in line]
+    gate = [COMPLEXITY_GATE_LINE + said for said in gate]
+    if len(gate) != 1 or not (found := TRUSTED_POLICY_REFUSAL.fullmatch(gate[0])):
+        return None
+    return found.group(1)
+
+
+def trusted_policy_verdict(repo: str, base: str, sha: str, name: str, policy: str, github,
+                           run_reads: dict | None) -> str:
+    """The audit line excusing Web complexity's refusal of trusted policy file POLICY at SHA, or Refused: no PR to
+    read, POLICY not among its changes, or a change under web/ the gate never scanned."""
+    number, changed = pr_paths_once(repo, base, sha, github, run_reads)
+    if not touched_by(policy, changed):
+        raise Refused(f"'{name}' refused trusted policy file {policy}, which #{number} does not change: a stale or "
+                      "broken merge, not this PR's policy update; merge the base and re-run it")
+    web = sorted(path for path in changed if path.startswith("web/"))
+    if web:
+        raise Refused(f"'{name}' refused trusted policy file {policy} before scanning, and #{number} also changes "
+                      f"{', '.join(web)[:300]}, which no complexity verdict judged: land the policy change on its own")
+    return (f"excused '{name}': its one red is the gate's refusal of trusted policy file {policy}, which #{number} "
+            "changes on purpose (a separate policy update, red on every head of it by design); the PR changes "
+            "nothing under web/, so no complexity verdict was skipped")
+
+
 def read_head(repo: str, base: str, sha: str, name: str, job: dict, github, run_reads: dict,
               evidence: "Evidence") -> Head:
     """The one reader of red head JOB's raw log for judge(), which reads only its failed_view. Raw, it is read only
@@ -10069,6 +10113,8 @@ def read_head(repo: str, base: str, sha: str, name: str, job: dict, github, run_
             raise Refused(f"'{name}' gave no compile verdict ({said[:300]}) and nothing else compiled {sha}: "
                           "a no-verdict compile is never a base red; re-run it once the fleet answers")
         return Head(f"ignored '{name}': it gave no compile verdict, but {proof} compiled {sha} and passed")
+    if name == WEB_COMPLEXITY_JOB and (policy := trusted_policy_refusal(head_log)) is not None:
+        return Head(trusted_policy_verdict(repo, base, sha, name, policy, github, run_reads))
     if name == FLEET_COMPILE_JOB and any(FLEET_COMPILE_FAIL.match(text) for text in lines_of(head_log)):
         # A pull-request-only job: the fleet's receipts at the merge-base are its base verdict. When they do not
         # excuse it, the job is compared with base runs, as before.

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Put the "Run cmux-infra's CI scripts" step after every step of a cmux workflow that puts cmux's tree (and so its
 copy of scripts/ci) in the workspace. Adjacent checkout and publication-tooling restore steps can share the overlay
-after the restore. Idempotent: a workflow that already overlays each tree is left as is.
+after the restore. Consecutive copies of the same overlay in one job share the first step. A checkout can use the
+previously overlaid scripts to replace the tree, so overlays separated by such a step are both needed.
 
 Leo, 2026-12-09, on CI fixes that reach NIGHTLY only once the pin bump lands: "man ok i want us to not need ot rely on
 this tho". The step body is STEP (one anchor, aliased after the first). Usage: live_ref_steps.py WORKFLOW.yml...
 
---check writes nothing and exits 1 naming each workflow that lacks a step it would add. cmux's nightly.yml lacked the step
+--check writes nothing and exits 1 naming each workflow with a missing or repeated step. cmux's nightly.yml lacked the step
 after warm-checkout.sh hours after this generator learned it (#3394): nightly-next-one ran cmux's app-build-release.sh
 without cmux-infra's --prepare-app-ffi and stopped on "CCmuxAppFFI has changed checksum" (run 48388771012).
 """
@@ -175,9 +176,16 @@ def apply(text: str, script: str) -> tuple[str, int]:
     found = steps(lines)
     restores = {start for start, end, _, _ in found if restores_publish_tooling(lines[start:end])}
     inserts: list[tuple[int, int]] = []
+    duplicates: list[int] = []
+    previous_overlay_job = None
+    overlay_alias = f"*{ANCHOR}"
+    overlay_heads = {f"&{ANCHOR}", overlay_alias}
     for index, (start, end, dash, steps_start) in enumerate(found):
         body = "".join(lines[start:end])
         head = lines[start].strip()[2:].strip()
+        if head == overlay_alias and previous_overlay_job == steps_start:
+            duplicates.append(start)
+        previous_overlay_job = steps_start if head in overlay_heads else None
         alias = re.fullmatch(r"\*([\w-]+)", head)
         anchor = re.match(r"&([\w-]+)", head)
         if alias:
@@ -204,10 +212,12 @@ def apply(text: str, script: str) -> tuple[str, int]:
             inserts.append((end, dash))
     has_def = f"- &{ANCHOR}" in text
     out = list(lines)
+    for index in duplicates:
+        out[index] = ""
     for k, (at, dash) in enumerate(sorted(inserts, reverse=True)):
         first = not has_def and k == len(inserts) - 1
         out[at:at] = step_text(dash, script, first)
-    return "".join(out), len(inserts)
+    return "".join(out), len(inserts) + len(duplicates)
 
 
 def main(argv: list[str]) -> int:
@@ -225,12 +235,12 @@ def main(argv: list[str]) -> int:
         if check:
             if n:
                 missing += n
-                print(f"::error file={name}::{n} cmux tree step(s) lack the live-ref step after them; "
+                print(f"::error file={name}::{n} live-ref step(s) missing or repeated consecutively; "
                       f"run cmux-infra cmux/scripts/ci/live_ref_steps.py {name}")
             continue
         if n:
             p.write_text(new)
-        print(f"{name}: {n} step(s) added")
+        print(f"{name}: {n} step(s) added or removed")
     return 1 if missing else 0
 
 

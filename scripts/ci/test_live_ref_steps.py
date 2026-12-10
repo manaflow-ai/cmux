@@ -86,6 +86,19 @@ class Codemod(unittest.TestCase):
         self.assertEqual(n, 0)
         self.assertEqual(once, twice)
 
+    def test_consecutive_overlays_collapse_without_removing_checkout_coverage(self):
+        # The mirror checkout overlays .publish-tooling before the warm checkout runs a script from it.
+        once, _ = M["apply"](WF, SCRIPT)
+        alias = "      - *ci-infra-scripts\n"
+        retained_comment = "      # The warm checkout uses the current publication tooling.\n"
+        once = once.replace("      - name: Checkout build ref (warm nightly-next builder)\n",
+                            retained_comment + "      - name: Checkout build ref (warm nightly-next builder)\n")
+        definition = "".join(M["step_text"](6, SCRIPT, True))
+        repeated = once.replace(definition, definition + alias, 1)
+        repeated = repeated.replace(alias + retained_comment, alias + retained_comment + alias, 1)
+        self.assertEqual(M["apply"](repeated, SCRIPT), (once, 2))
+        self.assertEqual(M["apply"](once, SCRIPT), (once, 0))
+
     def test_yaml_parses_with_aliases(self):
         try:
             import yaml  # noqa: PLC0415
