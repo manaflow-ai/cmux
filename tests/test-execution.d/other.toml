@@ -1626,6 +1626,10 @@ lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_warm_verdict_worker.py"
 
 [[test]]
+path = "tests/test_web_bundle_key_inputs.sh"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_webviews_batch_half.py"
 lane = "linux-guard"
 
