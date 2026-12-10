@@ -6,7 +6,7 @@
  * no-restricted-imports) lets only src/upstream/, src/proofs/ and the
  * composition root src/index.ts import this module.
  */
-import { Effect, Layer, Redacted, Schema } from "effect";
+import { Effect, Exit, Fiber, Layer, Option, Redacted, Schema } from "effect";
 import { makeUpstreamHttp } from "./live-http.ts";
 import { makeHttpsProxies } from "./live-https-proxies.ts";
 import { makePublicEgress } from "./live-public-egress.ts";
@@ -80,6 +80,10 @@ export interface UpstreamConfig {
   readonly backgroundOutageMs?: number;
   /** How often a disk grow re-reads a VM that is still starting (GROW_START_POLLS times); tests set 1. */
   readonly startPollMs?: number;
+  /** How long a person's start waits on the provider's answer before it reads the VM (START_HEDGE_MS); tests set it lower. */
+  readonly startHedgeMs?: number;
+  /** The first wait between those reads (START_HEDGE_POLL_MS; doubling to START_HEDGE_POLL_MAX_MS); tests set 1. */
+  readonly startHedgePollMs?: number;
   /** The environment's provider create queue (limits/create-admission.ts); none sends every create at once. */
   readonly createAdmission?: CreateAdmissionClient;
   /**
@@ -92,6 +96,25 @@ export interface UpstreamConfig {
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 /** Booting, snapshotting and shutting down can take longer than a read. */
 const SLOW_TIMEOUT_MS = 120_000;
+/**
+ * A person's start (not a background one) waits this long on the provider's answer, then reads the VM instead of
+ * holding the person for the call's whole SLOW_TIMEOUT_MS: a start the provider held open for that bound, then
+ * failed, held a resume that long before the platform's own retry. A normal start call answers well under a second,
+ * so a call still open after 1 s is in the tail; the read it costs is one GET. The read decides: `running` answers
+ * with that VM at once, `starting` is read again until it runs, and `paused` or `stopped` (the start never reached
+ * the VM) sends the start once more, with the first still in flight; whichever answers or reads running first wins.
+ *
+ * A second start cannot make a second VM: it names an existing VM id. The provider's start (upstream/openapi.json,
+ * POST /v5/vms/{id}/start) answers 200 "The starting VM" and lists 409 only for an ephemeral VM deleted at shutdown or
+ * no capacity, not for a VM already starting or running. What a resend can cost is one more place in the provider's
+ * start queue while that queue is the slow part: so it is one resend, only to a VM that still reads paused or
+ * stopped, and never for a background start (a warm spare, a prewarm), which has no person waiting.
+ */
+export const START_HEDGE_MS = 1_000;
+export const START_HEDGE_POLL_MS = 250;
+const START_HEDGE_POLL_MAX_MS = 2_000;
+/** The states that show the start has not reached the VM yet (src/api.ts VmState): the only ones resent. */
+const START_NOT_REACHED: ReadonlySet<string> = new Set(["paused", "stopped"]);
 /** File transfers stream; this bounds a stuck one. */
 const TRANSFER_TIMEOUT_MS = 15 * 60_000;
 const DEFAULT_EXEC_TIMEOUT_MS = 30_000;
@@ -202,6 +225,40 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
       Effect.flatMap(json(operation, UpstreamVm)),
     );
 
+  /**
+   * A person's start (START_HEDGE_MS). Before the bound the first call's answer, success or failure, is the start's,
+   * unchanged. Past it the VM is read: running answers at once, paused or stopped sends one more start, anything else is
+   * read again (START_HEDGE_POLL_MS, doubling) until a call answers or a read shows it running. A call's failure ends the
+   * start only when no other call is still open. Both calls end by SLOW_TIMEOUT_MS, so the start does too. A call still
+   * open when the start answers runs on in its own fiber; the provider carries out a start whose caller has gone.
+   */
+  const hedgedStart = (id: UpstreamId): Effect.Effect<UpstreamVm, UpstreamError> => Effect.gen(function* () {
+    const hedgeMs = config.startHedgeMs ?? START_HEDGE_MS;
+    const first = yield* Effect.forkDaemon(vmAction("startVm", id, "start"));
+    const early = yield* Fiber.await(first).pipe(Effect.timeoutOption(hedgeMs));
+    if (Option.isSome(early)) return yield* early.value;
+    let resent: Fiber.RuntimeFiber<UpstreamVm, UpstreamError> | null = null;
+    let pollMs = config.startHedgePollMs ?? START_HEDGE_POLL_MS;
+    for (;;) {
+      const read = yield* getVmById("startVm", id).pipe(Effect.option);
+      if (Option.isSome(read) && read.value.state === "running") return read.value;
+      if (resent === null && Option.isSome(read) && START_NOT_REACHED.has(read.value.state)) {
+        yield* Effect.logWarning("cmux-vm start resent: the first start is unanswered and the VM has not started");
+        resent = yield* Effect.forkDaemon(vmAction("startVm", id, "start"));
+      }
+      const calls = resent === null ? [first] : [first, resent];
+      yield* Effect.raceAll([Effect.sleep(pollMs), ...calls.map((call) => Effect.asVoid(Fiber.await(call)))]);
+      pollMs = Math.min(pollMs * 2, START_HEDGE_POLL_MAX_MS);
+      const exits = yield* Effect.forEach(calls, (call) => Fiber.poll(call));
+      const answered = exits.find((exit) => Option.isSome(exit) && Exit.isSuccess(exit.value));
+      if (answered !== undefined && Option.isSome(answered)) return yield* answered.value;
+      if (exits.every(Option.isSome)) {
+        const firstExit = exits[0];
+        if (firstExit !== undefined && Option.isSome(firstExit)) return yield* firstExit.value;
+      }
+    }
+  });
+
   const deleteById = (operation: string, path: string): Effect.Effect<"deleted" | "gone", UpstreamError> =>
     send(operation, path, { method: "DELETE", timeoutMs: SLOW_TIMEOUT_MS }).pipe(
       Effect.flatMap(drain),
@@ -269,7 +326,8 @@ export function makeUpstreamClient(config: UpstreamConfig): UpstreamClientServic
       // The slot goes back after the answer (waitUntil), not before it: the release was a second round trip to the
       // environment's one queue object on every start's response path (cmuxterm-hq goals/cloud-resume-gap.md). A
       // slot held a few ms longer only delays the next waiter by as much; its lease still bounds a lost release.
-      return yield* vmAction("startVm", id, "start").pipe(Effect.ensuring(afterResponse(release())));
+      const start = priority?.background === true ? vmAction("startVm", id, "start") : hedgedStart(id);
+      return yield* start.pipe(Effect.ensuring(afterResponse(release())));
     }),
 
     pauseVm: (_vm, { owns }) => Effect.flatMap(idOf(owns), (id) => vmAction("pauseVm", id, "pause")),
