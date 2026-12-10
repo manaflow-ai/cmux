@@ -1069,14 +1069,16 @@ python3() {
             return {}
 
         with mock.patch.object(u, "api", api), contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(u.post_record("o/r", 7, "rec", ["pool", "bot"]), (True, ""))
+            self.assertEqual(u.post_record("o/r", 7, "rec", ["pool", "bot"]), (True, "", None))
             self.assertEqual(calls, [("repos/o/r/issues/7/comments", "pool", "POST"),
                                      ("repos/o/r/issues/7/comments", "bot", "POST")])
-            ok, why = u.post_record("o/r", 7, "rec", ["pool"])
+            ok, why, _reset = u.post_record("o/r", 7, "rec", ["pool"])
             self.assertFalse(ok)
             self.assertIn("Resource not accessible by integration", why)
 
-    def test_refused_record_post_is_a_failure_not_a_silent_pending(self) -> None:
+    def test_refused_record_post_is_a_named_pending_the_sweep_reposts(self) -> None:
+        # The refused post is GitHub's, not the proof's: post-record says so in a named pending and a warning, and the
+        # sweep reposts after the rate-limit reset (cmux-infra cmux/tests/test_ui_proof_post_refused.py has the rest).
         posts = []
         with tempfile.TemporaryDirectory() as d:
             f = Path(d) / "proof-record.md"
@@ -1084,16 +1086,17 @@ python3() {
             env = {"REPO": "o/r", "SHA": HEAD, "POST_TOKENS": "pool", "TOKENS": "gh"}
             out = io.StringIO()
             with mock.patch.dict(os.environ, env), \
-                    mock.patch.object(u, "post_record", return_value=(False, "HTTPError: addComment refused")), \
+                    mock.patch.object(u, "post_record", return_value=(False, "HTTPError: addComment refused", None)), \
                     mock.patch.object(u, "current_status", return_value=None), \
                     mock.patch.object(u, "post_status", lambda *a: posts.append(a) or True), \
                     contextlib.redirect_stdout(out):
                 rc = u.main(["post-record", "--file", str(f), "--pr", "7"])
-        self.assertEqual(rc, 1)
-        self.assertIn("::error", out.getvalue())
+        self.assertEqual(rc, 0)
+        self.assertIn("::warning title=cmux/ui-proof::" + u.POST_REFUSED, out.getvalue())
         state, desc, repo, sha, tokens = posts[0][:5]
-        self.assertEqual((state, repo, sha, tokens), ("failure", "o/r", HEAD, ["gh"]))
+        self.assertEqual((state, repo, sha, tokens), ("pending", "o/r", HEAD, ["gh"]))
         self.assertTrue(desc.startswith(u.POST_REFUSED + ": HTTPError"))
+        self.assertIn("the sweep reposts after", desc)
 
     def test_workflow_posts_the_record_on_trusted_apps_in_turn(self) -> None:
         import yaml

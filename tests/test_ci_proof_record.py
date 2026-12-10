@@ -485,9 +485,19 @@ class Plan(unittest.TestCase):
                             self.assertEqual(pairs[0]["worker"], workers[0] if workers else None)
 
     def test_never_on_leos_gui_macs(self):
-        for bad in ("cosmic-gray", "air-blue.local"):
-            with self.assertRaises(SystemExit):
-                ios_verify.workers_from(f"cmux23,{bad}")
+        # FORBIDDEN_WORKERS is the fleet registry's owner=leo hosts (fleet_config.personal_hosts). A CI runner has no
+        # registry, so the test names its own: with none it read an empty set and cosmic-gray passed (cmux#79266).
+        import fleet_config
+        with tempfile.TemporaryDirectory() as tmp:
+            reg = pathlib.Path(tmp) / "registry.json"
+            reg.write_text(json.dumps({"machines": {"cosmic-gray": {"owner": "leo"}, "air-blue": {"owner": "leo"},
+                                                    "cmux23": {"owner": "fleet"}}}))
+            forbidden = set(fleet_config.personal_hosts({"FLEET_REGISTRY": str(reg), "HOME": tmp}))
+        with mock.patch.object(ios_verify, "FORBIDDEN_WORKERS", forbidden):
+            self.assertEqual(ios_verify.workers_from("cmux23"), ["cmux23"])
+            for bad in ("cosmic-gray", "air-blue.local"):
+                with self.assertRaises(SystemExit):
+                    ios_verify.workers_from(f"cmux23,{bad}")
 
     def test_swift_is_named_as_delegated(self):
         got = ios_verify.delegated(self.selection(swift=[{"package": "P", "filter": "F"}]))
