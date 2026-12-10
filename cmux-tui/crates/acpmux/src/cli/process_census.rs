@@ -28,9 +28,9 @@ use anyhow::Result;
 use serde_json::{Value, json};
 
 use crate::agent_host::{self, HostRecord, Liveness, tree};
-use crate::cli::output::print_json;
-use crate::cli::process_owner::{self, Owned, Verdict};
 use crate::client::Client;
+use crate::output::print_json;
+use crate::process_owner::{self, Owned, Verdict};
 use crate::rpc::method;
 
 /// Reads a JSON pointer without indexing: a missing key reads `null`.

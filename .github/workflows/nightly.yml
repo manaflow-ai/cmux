@@ -241,6 +241,9 @@ jobs:
         run: |
           # Why: docs/ci/nightly-workflow-notes/2026-11-28-mac-git-token-header.md
           set -euo pipefail
+          # Why: docs/ci/nightly-workflow-notes/2026-12-10-mac-source-from-local-mirror.md
+          m=/Users/Shared/cmux-build-fleet/git/cmux.git
+          ! git --git-dir=$m cat-file -e "${GITHUB_SHA:-}^{commit}" 2>/dev/null || echo CMUX_SRC_LOCAL=1 >>"$GITHUB_ENV"
           [ -n "${FETCH_TOKEN:-}" ] || exit 0
           header=$(printf 'x-access-token:%s' "$FETCH_TOKEN" | base64 | tr -d '\n')
           echo "::add-mask::$header"
@@ -266,7 +269,7 @@ jobs:
           ci=scripts/ci # fetched, not run here: the job has no checkout yet
           files=("$ci/nightly_runner_preflight.py" "$ci/deadline_http.py" .gitmodules .github/macos-vm-pool.json scripts/fuzz/macos-matrix/images.json)
           m="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
-          if [ -f "$m/glaeda-verified" ] && [ ! -e "$m/glaeda-repair-pending" ] && git --git-dir="$m" cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null; then
+          if [ -f "$m/glaeda-verified" ] && [ ! -e "$m/glaeda-repair-pending" ] && git --git-dir="$m" cat-file -e "${GITHUB_SHA:-}^{commit}" 2>/dev/null; then
             git --git-dir="$m" archive "$GITHUB_SHA" "${files[@]}" | tar -x -C "$GITHUB_WORKSPACE"; from="the host's git mirror"
           else
             for f in "${files[@]}"; do mkdir -p "$(dirname "$f")"; curl -fsS --retry 2 --max-time 20 -o "$f" -H "Authorization: Bearer $GH_TOKEN" \
@@ -1120,7 +1123,7 @@ jobs:
         name: Download the build source
         id: nightly-source-get-first
         # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-name-is-the-one-the-upload-used-pass-l1120.md
-        if: env.PREPARE_REUSED != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.source_artifact != ''
+        if: env.PREPARE_REUSED != 'true' && env.CMUX_SRC_LOCAL != '1' && needs.resolve-nightly-cmux-tui-client.outputs.source_artifact != ''
         continue-on-error: true
         timeout-minutes: 5
         uses: &a-download actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -2652,6 +2655,7 @@ jobs:
           CMUX_TUI_TREE_MAX_AGE_HOURS: "24"
           CMUX_TUI_TREE_SAME_PATHS: .github/workflows/nightly.yml Native/OptChat/optchat-chief/Cargo.lock scripts/ci/nightly-steps
           TRACK: ${{ needs.decide.outputs.track }}
+          NIGHTLY_COMPILE_ARCHS: ${{ needs.decide.outputs.compile_archs }}
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci/nightly-steps/resolve-cmux-tui-client-commit.sh
 
@@ -3773,7 +3777,7 @@ jobs:
 
 
       - name: Upload the signed unnotarized app
-        if: "!cancelled() && steps.signed-app-checks.outcome == 'success' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.import_paused != 'true'"
+        if: "!cancelled() && steps.signed-app-checks.outcome == 'success' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_test != 'true' && needs.decide.outputs.import_paused != 'true' && (steps.notarize-nightly.outcome != 'success' || steps.notarize-nightly.outputs.submission_pending == 'true')"
         continue-on-error: true
         uses: *a-upload
         with:
@@ -5235,6 +5239,10 @@ jobs:
     steps:
       - *hold-the-whole-mac
       - *clean-owned-workdir
+      # .publish-tooling must exist before Select the build to publish runs its script (rc run 48234434265 attempt 2).
+      - *github-token-for-git
+      - *checkout-publication-tooling-a
+      - *ci-infra-scripts
 
       - name: Select the build to publish
         id: source
@@ -5280,7 +5288,9 @@ jobs:
           SOURCE: ${{ steps.source.outputs.source }}
         run: '[ "$CHECKED" = "$SOURCE" ] || { echo "::error title=nightly-next macOS matrix::the matrix checked the ${CHECKED:-no} build, and this job would publish the $SOURCE one"; exit 1; }'
 
-      - *github-token-for-git
+      # actions/checkout empties a workspace with no .git, so the early .publish-tooling waits outside it.
+      - name: Hold .publish-tooling outside the workspace during the publish-ref checkout
+        run: rm -rf "$RUNNER_TEMP/publish-tooling" && mv "$GITHUB_WORKSPACE/.publish-tooling" "$RUNNER_TEMP/publish-tooling"
       - name: Checkout publish ref
         uses: *a-checkout
         with:
@@ -5292,9 +5302,9 @@ jobs:
             !/cmux-next-ios/verify/
           sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
 
+      - name: Put .publish-tooling back
+        run: rm -rf "$GITHUB_WORKSPACE/.publish-tooling" && mv "$RUNNER_TEMP/publish-tooling" "$GITHUB_WORKSPACE/.publish-tooling"
       # Why: docs/ci/nightly-workflow-notes.md#note-45
-      - *ci-infra-scripts
-      - *checkout-publication-tooling-a
       - *ci-infra-scripts
 
       - &claim-publication-mac
@@ -5835,7 +5845,7 @@ jobs:
           set -euo pipefail
           for m in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
             { [ -e "$m/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$m/glaeda-verified" ] && [ ! -e "$m/glaeda-repair-pending" ]; } || continue
-            git --git-dir="$m" cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null || continue
+            git --git-dir="$m" cat-file -e "${GITHUB_SHA:-}^{commit}" 2>/dev/null || continue
             d="$GITHUB_WORKSPACE/${SCRIPTS_DIR:-}" && mkdir -p "$d"
             git --git-dir="$m" archive "$GITHUB_SHA" scripts/ci scripts/prune_nightly_release_assets.py | tar -x -C "$d"
             echo "github.com git fetches this job: 0 (scripts/ci from the host's git mirror)"; echo "ok=true" >> "$GITHUB_OUTPUT"
@@ -6824,7 +6834,7 @@ jobs:
     needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source, pick-nightly-next-signer, nightly-next-build]
     if: "!cancelled() && needs.decide.result == 'success' && needs.decide.outputs.one_job == 'true' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true' && (needs.admit-nightly-next-source.result == 'skipped' || needs.admit-nightly-next-source.result == 'success' && needs.admit-nightly-next-source.outputs.published != 'true')"
     environment: ${{ needs.decide.outputs.environment }}
-    # The push slot, one per signer Mac, never cancelled. Why: docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-one-push-per-host.md
+    # Why: docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-one-push-per-host.md
     concurrency:
       group: ${{ github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || inputs.nightly_next_loop_retry != '') && ((vars.NIGHTLY_NEXT_SLOTS == '2' || vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') && true && format('nightly-next-one-push-{0}', needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && needs.pick-nightly-next-signer.outputs.host || github.run_id) || 'nightly-next-one-push') || format('nightly-next-one-{0}', github.run_id) }}
       cancel-in-progress: false
@@ -7442,7 +7452,7 @@ jobs:
         run: |
           # Why: docs/ci/nightly-workflow-notes/2026-12-10-ran-beside-the-smoke-and-the-delta-wait-l7424.md
           [ "${BUDGET_RESULT:-}" != failed ] || { echo "::error::the bundle size budget failed (its log is in the delta wait step)"; exit 1; }
-      # Not the rolling-name DMG (note-32). Fed: no DMG, R2 has it. Why: docs/ci/nightly-workflow-notes/2026-11-27-variant-from-r2.md
+      # Why: docs/ci/nightly-workflow-notes/2026-11-27-variant-from-r2.md
       - name: Upload nightly variant artifacts
         if: ${{ !env.LEFT_SLOT }}
         id: one-up-variant
@@ -7484,7 +7494,7 @@ jobs:
       - *x49
       - *x41
       - *x50
-      # The .pkg here, from the local DMG: no second whole-Mac hold. Why: docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md
+      # Why: docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md
       - name: Refuse stray processes before the notary key
         id: one-pkg-fence
         if: "!cancelled() && steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING && vars.NIGHTLY_NEXT_PKG != 'off' && vars.NIGHTLY_NEXT_PKG_IN_ONE != 'off'"
@@ -7755,7 +7765,7 @@ jobs:
         with: {name: cmux-nightly-variant-arm64, path: variant/, if-no-files-found: error, retention-days: 3, compression-level: 0, overwrite: true}  # retention-class: report
 
   # Why: docs/ci/nightly-workflow-notes/2026-12-03-nightly-next-hedge.md
-  # A failed or stalled primary may hedge on another signer. Why: docs/ci/nightly-workflow-notes/2026-12-04-nightly-next-hedge-placed.md
+  # Why: docs/ci/nightly-workflow-notes/2026-12-04-nightly-next-hedge-placed.md
   place-nightly-next-hedge:
     needs: [decide, resolve-nightly-cmux-tui-client, pick-nightly-next-signer]
     if: "!cancelled() && vars.NIGHTLY_NEXT_HEDGE != 'off' && needs.pick-nightly-next-signer.result == 'success' && needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && needs.pick-nightly-next-signer.outputs.hedge_pin != '' && needs.decide.outputs.track == 'nightly-next' && needs.resolve-nightly-cmux-tui-client.result == 'success' && needs.resolve-nightly-cmux-tui-client.outputs.already_published != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'"

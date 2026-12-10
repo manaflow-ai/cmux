@@ -29,8 +29,8 @@ use anyhow::{Result, anyhow};
 use serde_json::{Value, json};
 
 use crate::agent_host::{self, Liveness, tree};
-use crate::cli::output::print_json;
 use crate::client::Client;
+use crate::output::print_json;
 use crate::rpc::method;
 
 /// The environment names the owner is read from.
