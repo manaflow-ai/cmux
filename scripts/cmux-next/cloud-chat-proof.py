@@ -772,6 +772,37 @@ def v2_exec(machine: str, command: str, timeout: int = 120) -> tuple[int, str, s
     return (status if isinstance(status, int) else 1), stdout, clean(stderr[-600:])
 
 
+def v2_chat_failure(thread: str | None) -> str:
+    """The backend's own reason a chat failed: its last `error` events and `status: error` details (protocol
+    ChatEvent), newest last. Run 48245883477 (staging claude) failed its stub start 27 s in with the chat in error and
+    an empty stderr, so the red said "made no machine" and not why."""
+    if not thread:
+        return ""
+    code, out, err = bridge("events", thread, "--raw", "--json", timeout=60)
+    if code != 0:
+        return f"chat events unread: {failure_text(err, out) or f'exit {code}'}"
+    said = []
+    for event in parsed(out).get("events") or []:
+        if not isinstance(event, dict):
+            continue
+        if event.get("t") == "error":
+            said.append(f"{event.get('code') or 'error'}: {event.get('message') or ''}".strip())
+        elif event.get("t") == "status" and event.get("status") == "error":
+            said.append(f"status error: {event.get('detail') or 'no detail'}")
+    return clean("; ".join(said[-3:]), 600) if said else "the chat holds no error event"
+
+
+def v2_machine_state(machine: str) -> str:
+    """The machine's state as `cloud machines list` shows it, or that the list does not hold it (deleted)."""
+    code, out, err = bridge("machines", "list", "--json", timeout=60)
+    if code != 0:
+        return f"machine list unread: {failure_text(err, out) or f'exit {code}'}"
+    for row in parsed(out).get("machines") or []:
+        if isinstance(row, dict) and row.get("machine_id") == machine:
+            return f"listed, state {row.get('state')}"
+    return "not in the machine list (deleted)"
+
+
 def v2_run_machines(title: str) -> tuple[int, list[str]]:
     """The machines of the chats titled TITLE (a start's `--title` names its chat; the machine keeps the backend's
     name): (exit of `cloud chats`, machine ids)."""
@@ -1507,14 +1538,58 @@ if args.model_stub:
             return "failed" if state.get("status") == "error" or state.get("state") == "failed" else None
         found = poll(600, 5, machine_of_chat)
         machine = found if found and found != "failed" else v2_machine_by_title(args.tag)
+    chat_reason = "" if machine else v2_chat_failure(thread_for_machine)
     record("cloud start-chat (machine for the model stub)", 0 if machine else (code or 1), "",
-           "" if machine else failure_text(err, out_text), machine_id=clean(machine or "") or None,
+           "" if machine else "; ".join(x for x in (failure_text(err, out_text), chat_reason) if x),
+           machine_id=clean(machine or "") or None,
            thread_id=clean(holder.get("thread_id") or "") or None,
            elapsed_ms=round((time.monotonic() - stub_started) * 1000))
     if not machine:
         finish("fail: Cloud v2 made no machine for the model stub")
-    home_code, home_out, home_err = poll(900, 10, lambda: (lambda r: r if r[0] == 0 and r[1].startswith("/") else None)(
-        v2_exec(machine, 'printf %s "$HOME"', timeout=120))) or (1, "", "the machine ran no command in 900 s")
+    # The last refusal is kept: run 48195994091 (staging codex) recorded only "ran no command in 900 s", so
+    # whether exec was refused, timed out or ran a failing shell could not be told from its evidence.
+    exec_tries: list[tuple[int, str, str]] = []
+
+    # Run 48245890635 (staging codex) asked 80 times in 900 s and was answered machine.not_found every time: the
+    # machine the chat named had left the list. Six not-founds in a row (about a minute) end the wait, and the red
+    # names the machine's listed state and the chat's own error instead of a quarter hour of the same refusal.
+    # A chat placed on a pool spare names the spare at once; when the spare's making then fails, the backend deletes
+    # it and the chat makes a machine of its own (control.ts startThread, NotMade), so a not-found asks the chat which
+    # machine it holds now and follows it.
+    gone_after = 6
+    stub_thread = thread_for_machine or (holder.get("thread_id") if isinstance(holder.get("thread_id"), str) else None)
+    machines_followed = [machine]
+
+    def home_answer():
+        current = machines_followed[-1]
+        answer = v2_exec(current, 'printf %s "$HOME"', timeout=120)
+        exec_tries.append(answer)
+        if answer[0] == 0 and answer[1].startswith("/"):
+            return answer
+        if answer[0] == 5 and stub_thread:
+            s_code, s_out, _s_err = bridge("status", stub_thread, "--json", timeout=60)
+            now_on = parsed(s_out).get("machine_id") if s_code == 0 else None
+            if isinstance(now_on, str) and now_on and now_on != current:
+                machines_followed.append(now_on)
+                return None
+        if len(exec_tries) >= gone_after and all(t[0] == 5 for t in exec_tries[-gone_after:]):
+            return "gone"
+        return None
+
+    exec_started = time.monotonic()
+    found_home = poll(900, 10, home_answer)
+    if machines_followed[-1] != machine:
+        record("model stub machine moved", 0, "", "", machines=[clean(m) for m in machines_followed])
+        machine = machines_followed[-1]
+    if found_home and found_home != "gone":
+        home_code, home_out, home_err = found_home
+    else:
+        last_code, last_out, last_err = exec_tries[-1] if exec_tries else (1, "", "no exec was tried")
+        home_code, home_out = 1, ""
+        waited = round(time.monotonic() - exec_started)
+        home_err = (f"the machine ran no command in {waited} s ({len(exec_tries)} tries; the last: exit {last_code}: "
+                    f"{clean(last_err or last_out, 400) or 'no output'}); machine: {v2_machine_state(machine)}; "
+                    f"chat: {v2_chat_failure(stub_thread)}")
     record("machine answers exec (model stub)", home_code, home_out, home_err)
     if home_code != 0:
         v2_delete_titled(machine, args.tag)

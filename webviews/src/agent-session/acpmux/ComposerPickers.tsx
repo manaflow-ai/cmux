@@ -1278,7 +1278,9 @@ export function ComposerPickers({
   // Before a session, Claude Code's chats offer Ultracode on a model that runs Extra High (its harness's
   // kind, as the menu's other models list it).
   const heldUltracode = pickerEntries.some(
-    (entry) => entry.kind === CLAUDE_STDIO_KIND && (entry.id === chipHarness || entry.acpmuxHarness === chipHarness),
+    (entry) =>
+      entry.kind === CLAUDE_STDIO_KIND &&
+      (entry.id === chipHarness || ("acpmuxHarness" in entry && entry.acpmuxHarness === chipHarness)),
   );
   const baseHeldLevels =
     !reported && effortAwaited
