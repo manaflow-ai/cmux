@@ -282,6 +282,34 @@ if (canReadReleaseMarker) {
   }
 }
 
+// The nightly-next feed is written before the release tail moves the tag and
+// rewrites the release body. Read its source marker here so a tail failure
+// cannot leave decide two months behind the build users actually receive.
+// A feed read failure keeps the release marker fallback, while a valid feed
+// marker always wins because it is the publication itself.
+if (isNextRef && channelIdentity.feedBase && feeds.length &&
+    typeof exec !== 'undefined' && typeof exec.getExecOutput === 'function') {
+  const feedUrl = `${channelIdentity.feedBase.replace(/\/$/, '')}/${feeds[0]}`;
+  try {
+    const feedSource = await exec.getExecOutput(
+      'python3',
+      ['scripts/ci/nightly_version.py', 'published-source', '--feed', feedUrl],
+      { silent: true },
+    );
+    const source = feedSource.exitCode === 0 ? feedSource.stdout.trim() : '';
+    if (/^[0-9a-f]{40}$/.test(source)) {
+      if (publishedSha && publishedSha !== source) {
+        core.notice(`The live nightly-next feed serves ${source}; using it instead of the release marker ${publishedSha}`);
+      }
+      publishedSha = source;
+    } else if (feedSource.exitCode !== 0) {
+      core.warning(`Could not read the published nightly-next source from ${feedUrl}; using the release marker`);
+    }
+  } catch (error) {
+    core.warning(`Could not read the published nightly-next source from ${feedUrl}; using the release marker: ${error.message}`);
+  }
+}
+
 // A nightly-next continuation run builds nothing of its own; it
 // only publishes an earlier build Apple has since accepted. A
 // republish builds and submits nothing either: continue_only skips
