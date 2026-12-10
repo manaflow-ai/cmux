@@ -58,9 +58,17 @@ def from_git(rng: str) -> list[dict]:
                          capture_output=True, text=True).stdout
     commits = []
     for line in out.splitlines():
-        sha, name, email, parents = line.split("\0")
-        commits.append({"sha": sha, "name": name, "email": email, "merge": len(parents.split()) > 1})
+        sha, name, email, _ = line.split("\0")
+        commits.append({"sha": sha, "name": name, "email": email, "merge": parent_count(sha) > 1})
     return commits
+
+
+def parent_count(sha: str) -> int:
+    """The parents the commit object names. %P reads none for a commit at a shallow clone's boundary, so the depth-2
+    checkout's PR head, the lander's merge of the base, read as a bot's own commit (cmux#79529, run 48643143791, when
+    the commits API was rate-limited); the raw object keeps its parent lines."""
+    raw = subprocess.run(["git", "cat-file", "commit", sha], check=True, capture_output=True, text=True).stdout
+    return sum(1 for line in raw.split("\n\n", 1)[0].splitlines() if line.startswith("parent "))
 
 
 def main(argv=None) -> int:
