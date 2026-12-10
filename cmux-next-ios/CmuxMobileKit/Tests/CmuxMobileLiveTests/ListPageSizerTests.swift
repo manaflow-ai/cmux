@@ -23,8 +23,9 @@ import Testing
         private let lock = NSLock()
         private var asked: [[String: Any]] = []
         var onPage: (@Sendable () -> Void)?
-        /// False: the Mac cuts every page at its own 64 KiB whatever size was asked.
-        var honorsSize = true
+        /// Requests that start before this row get 64 KiB of rows whatever size they asked (the
+        /// Mac's byte bound ended the page early: its rows were larger than the first page's).
+        var cutsShortBefore = 0
         init(count: Int, perPage: Int) {
             daemon = Daemon(count: count, perPage: 100_000)
             self.perPage = perPage
@@ -37,7 +38,7 @@ import Testing
                 guard params["since"] == nil, let limit = params["limit"] as? Int else { return daemon.answer(json) }
                 let bytes = min(max(params["page_bytes"] as? Int ?? ListPageSizer.floorBytes, ListPageSizer.floorBytes),
                                 ListPageSizer.ceilingBytes)
-                params["limit"] = min(limit, honorsSize ? perPage * bytes / ListPageSizer.floorBytes : perPage)
+                params["limit"] = min(limit, (params["after"] as? Int ?? 0) < cutsShortBefore ? perPage : perPage * bytes / ListPageSizer.floorBytes)
                 params.removeValue(forKey: "page_bytes")
                 onPage?()
                 return daemon.answer(try! JSONSerialization.data(withJSONObject: params))
@@ -96,7 +97,7 @@ import Testing
     /// A Mac that gives less than the size asked (its own bound) is asked for the rows it left out.
     @Test func aPageCutShortIsFollowedByItsRest() async throws {
         let daemon = SizedDaemon(count: 900, perPage: 10)
-        daemon.honorsSize = false
+        daemon.cutsShortBefore = 500
         let time = Time()
         daemon.onPage = { time.advance(.milliseconds(1)) }
         let reply = try await WorkspaceSync.wholeList(
@@ -105,5 +106,6 @@ import Testing
         ) { daemon.answer($0) }
         #expect(WholeListSnapshotTests.ids(reply) == Array(0..<900))
         #expect(daemon.requests.contains { ($0["page_bytes"] as? Int ?? 0) > ListPageSizer.floorBytes })
+        #expect(daemon.requests.filter { $0["snapshot"] as? Bool == true }.count == 1, "one snapshot: the read never started over")
     }
 }
