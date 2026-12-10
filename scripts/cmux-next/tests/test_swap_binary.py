@@ -205,6 +205,45 @@ class SwapBinaryTests(unittest.TestCase):
         self.assertNotIn("removed Contents/Resources/CmuxNext_CmuxNextApp.bundle/agent-pane/index.html", diff)
         self.assertFalse(any("web/" in line or "Info.plist" in line for line in diff))
 
+    def test_place_replaces_a_framework_built_from_the_commits_packages(self):
+        # cmux#78469's look (2026-12-10): the app's code is CmuxNextApp.framework and the executable a stub that loads it.
+        # place kept the nightly's framework, so the head's copy ran NIGHTLY's Swift: no debug.* method on a bench
+        # build, settings.set and the tab strip as NIGHTLY's. One build lists in own-frameworks.txt is the commit's.
+        app = self.nightly()
+        (app / "Contents/Frameworks/CmuxNextApp.framework").mkdir(parents=True)
+        (app / "Contents/Frameworks/CmuxNextApp.framework/CmuxNextApp").write_text("nightly swift")
+        (app / "Contents/Frameworks/CmuxNextApp.framework/stale").write_text("nightly only")
+        copy = self.tmp / "copy/cmux NIGHTLY.app"
+        shutil.copytree(app, copy)
+        out = self.overlay()
+        (out / "app/Contents/Frameworks/CmuxNextApp.framework").mkdir()
+        (out / "app/Contents/Frameworks/CmuxNextApp.framework/CmuxNextApp").write_text("head swift")
+        (out / "own-frameworks.txt").write_text("CmuxNextApp.framework\n")
+        r = self.run_tool("place", copy, out)
+        fw = copy / "Contents/Frameworks/CmuxNextApp.framework"
+        self.assertEqual((fw / "CmuxNextApp").read_text(), "head swift")
+        self.assertFalse((fw / "stale").exists())  # replaced whole, never merged over the nightly's
+        self.assertEqual((copy / "Contents/Frameworks/Sentry.framework/Sentry").read_text(), "nightly sentry")
+        self.assertIn("Frameworks/CmuxNextApp.framework", r.stdout.split("replaced=")[1].split(" added=")[0])
+        self.assertEqual((app / "Contents/Frameworks/CmuxNextApp.framework/CmuxNextApp").read_text(), "nightly swift")
+
+    def test_place_keeps_the_nightlys_framework_when_the_build_names_none_its_own(self):
+        # An overlay from before own-frameworks.txt (or a tarball without it) keeps the old rule: the nightly's stays.
+        app = self.nightly()
+        (app / "Contents/Frameworks/CmuxNextApp.framework").mkdir(parents=True)
+        (app / "Contents/Frameworks/CmuxNextApp.framework/CmuxNextApp").write_text("nightly swift")
+        copy = self.tmp / "copy/cmux NIGHTLY.app"
+        shutil.copytree(app, copy)
+        out = self.overlay()
+        (out / "app/Contents/Frameworks/CmuxNextApp.framework").mkdir()
+        (out / "app/Contents/Frameworks/CmuxNextApp.framework/CmuxNextApp").write_text("head swift")
+        self.run_tool("place", copy, out)
+        self.assertEqual((copy / "Contents/Frameworks/CmuxNextApp.framework/CmuxNextApp").read_text(), "nightly swift")
+
+    def test_build_names_package_frameworks_as_its_own(self):
+        text = TOOL.read_text()
+        self.assertIn('[[ "$b" != "$products/PackageFrameworks/"* ]] || echo "$fw" >> "$out/own-frameworks.txt"', text)
+
     def folding_locale(self):
         """A UTF-8 locale whose bash globs fold case (cmux-symbols.bin before CmuxNext_*), or None."""
         probe = self.tmp / "collate-probe"

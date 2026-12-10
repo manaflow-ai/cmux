@@ -44,11 +44,11 @@ pub struct ServiceConfig {
     /// service writes a file that has no workspace folder, one folder per
     /// link session.
     pub uploads_dir: PathBuf,
-    /// The Chief's conversation owner socket (the `chief` service):
+    /// The Chief's conversation owner (the `chief` service): its socket,
     /// `CMUX_MOBILE_CHIEF_SOCKET`, else `<tui_socket_dir>/<CMUX_MOBILE_CHIEF_SESSION>.sock`,
     /// else the session of `~/.cmux/chief/<CMUX_NEXT_CHIEF_ACCOUNT or default>`
     /// (`ChiefHome` in the Mac app). None turns the service off.
-    pub chief_socket: Option<PathBuf>,
+    pub chief_socket: Option<ChiefSocket>,
     /// The `browser` service: who starts browser hosts, and the running ones.
     pub browser: crate::browser::BrowserConfig,
     /// The `surface` service: who starts simulator surface sources, and the running hosts.
@@ -62,6 +62,22 @@ impl ServiceConfig {
             .clone()
             .unwrap_or_else(|| self.tui_socket_dir.join(format!("{}.sock", self.default_session)))
     }
+}
+
+/// Where the Chief's conversation owner listens ([`ServiceConfig::chief_socket`]).
+#[derive(Debug, Clone)]
+pub struct ChiefSocket {
+    pub path: PathBuf,
+    /// `CMUX_MOBILE_APP_ACPMUX_SOCKET`: the socket of the app's acpmux, which holds the phone
+    /// records. The owner runs a phone's Chief agent verbs on the acpmux it dials itself (its
+    /// build's, cmux-tui `acp::daemon_socket_path`), whatever acpmux the Chief's brain uses, and
+    /// says which (`data.acpmux_socket`): hostd marks a phone's Chief lane the phone's (T45) only
+    /// when that is this socket, so acpmux serves the verbs by the phone's Full access
+    /// (`lane_mark::Lane::Chief`). Another acpmux has no record of the phone and would hold it as
+    /// pending; there, or with none, or an owner older than the check, the lane is not marked, and
+    /// hostd judges each agent verb by the phone's record it reads here (`lane_guard`): Full access
+    /// on goes on; unset, or not answering, they are refused.
+    pub app_acpmux: Option<PathBuf>,
 }
 
 /// `ChiefHome.sessionName`: `cmux-chief-` and the FNV-1a 32 hash of the
@@ -417,6 +433,7 @@ impl HostConfig {
                 std::sync::Arc::new(|event| crate::control::emit(&event)),
             )
             .with_identity(supplied.identity.clone())
+            .with_asking(supplied.asking.clone())
             .with_push_keys(std::sync::Arc::new(crate::push_keys::PushKeys::load(
                 default_state_dir().join("push-keys.json"),
             )))
@@ -483,11 +500,14 @@ impl HostConfig {
             exclude_cgnat: env("CMUX_MOBILE_EXCLUDE_CGNAT").is_some_and(|v| v == "1"),
             session_exposure: supplied.map(|value| value.session_exposure),
             services: ServiceConfig {
-                chief_socket: Some(chief_socket(
-                    &env("CMUX_MOBILE_TUI_SOCKET_DIR")
-                        .map(PathBuf::from)
-                        .unwrap_or_else(default_tui_socket_dir),
-                )),
+                chief_socket: Some(ChiefSocket {
+                    path: chief_socket(
+                        &env("CMUX_MOBILE_TUI_SOCKET_DIR")
+                            .map(PathBuf::from)
+                            .unwrap_or_else(default_tui_socket_dir),
+                    ),
+                    app_acpmux: env("CMUX_MOBILE_APP_ACPMUX_SOCKET").map(PathBuf::from),
+                }),
                 tui_socket_dir: env("CMUX_MOBILE_TUI_SOCKET_DIR")
                     .map(PathBuf::from)
                     .unwrap_or_else(default_tui_socket_dir),
