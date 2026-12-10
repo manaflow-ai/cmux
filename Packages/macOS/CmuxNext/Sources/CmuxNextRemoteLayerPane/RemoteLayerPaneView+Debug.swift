@@ -1,0 +1,216 @@
+#if DEBUG
+import AppKit
+
+/// Input for checks (`debug.remote_layer` in DEV builds): each event goes through the pane view's own event methods,
+/// as AppKit calls them for the person's pointer, trackpad and keyboard, so a check needs no real input device and
+/// never moves the person's pointer or focus.
+extension RemoteLayerPaneView {
+    /// One input event through this view's own event methods (`debug.remote_layer` `input`; RemoteLayerControl.swift
+    /// lists the events). Nil, or why it could not.
+    public func debugInput(_ params: [String: Any]) -> String? {
+        let view = self
+        guard let window = view.window else { return "the pane is not in a window" }
+        func number(_ name: String, _ fallback: Double = 0) -> Double { (params[name] as? NSNumber)?.doubleValue ?? fallback }
+        func int(_ name: String) -> Int? { (params[name] as? NSNumber)?.intValue }
+        func string(_ name: String) -> String? { params[name] as? String }
+        func bool(_ name: String) -> Bool? { (params[name] as? NSNumber)?.boolValue }
+        func point(_ xName: String = "x", _ yName: String = "y") -> NSPoint {
+            view.convert(NSPoint(x: number(xName), y: view.bounds.height - number(yName)), to: nil)
+        }
+        func mouse(_ type: NSEvent.EventType, at location: NSPoint, count: Int = 1) -> NSEvent? {
+            NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                               windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: count,
+                               pressure: type == .leftMouseDown || type == .leftMouseDragged ? 1 : 0)
+        }
+        switch string("event") {
+        case "click":
+            let at = point(), count = int("count") ?? 1
+            switch string("button") {
+            case "right":
+                guard let down = mouse(.rightMouseDown, at: at, count: count), let up = mouse(.rightMouseUp, at: at, count: count) else { return "no event" }
+                view.rightMouseDown(with: down)
+                view.rightMouseUp(with: up)
+            default:
+                guard let down = mouse(.leftMouseDown, at: at, count: count), let up = mouse(.leftMouseUp, at: at, count: count) else { return "no event" }
+                view.mouseDown(with: down)
+                view.mouseUp(with: up)
+            }
+        case "drag":
+            let from = point(), to = point("to_x", "to_y")
+            guard let down = mouse(.leftMouseDown, at: from) else { return "no event" }
+            view.mouseDown(with: down)
+            for step in 1...8 {
+                let t = Double(step) / 8
+                if let drag = mouse(.leftMouseDragged, at: NSPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t)) {
+                    view.mouseDragged(with: drag)
+                }
+            }
+            if let up = mouse(.leftMouseUp, at: to) { view.mouseUp(with: up) }
+        case "move":
+            guard let event = mouse(.mouseMoved, at: point(), count: 0) else { return "no event" }
+            view.mouseMoved(with: event)
+        case "exit":
+            guard let event = mouse(.mouseMoved, at: .zero, count: 0) else { return "no event" }
+            view.mouseExited(with: event)
+        case "scroll":
+            let precise = bool("precise") != false
+            guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: precise ? .pixel : .line, wheelCount: 2,
+                                   wheel1: Int32(number("dy")), wheel2: Int32(number("dx")), wheel3: 0) else { return "no event" }
+            cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: precise ? 1 : 0)
+            cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Int64(int("phase") ?? (precise ? 2 : 0)))
+            guard let base = NSEvent(cgEvent: cg) else { return "no event" }
+            view.scrollWheel(with: DebugLocatedEvent(base: base, type: .scrollWheel, location: point(), window: window))
+        case "magnify", "rotate", "swipe", "smart_magnify", "pressure":
+            let event = DebugGestureEvent(kind: string("event") ?? "", location: point(), window: window,
+                                          amount: number("amount"), degrees: number("degrees"), dx: number("dx"), dy: number("dy"),
+                                          pressure: number("pressure"), stage: int("stage") ?? 1)
+            switch event.type {
+            case .magnify: view.magnify(with: event)
+            case .rotate: view.rotate(with: event)
+            case .swipe: view.swipe(with: event)
+            case .smartMagnify: view.smartMagnify(with: event)
+            default: view.pressureChange(with: event)
+            }
+        case "key":
+            let chars = string("chars") ?? ""
+            let mods = NSEvent.ModifierFlags(rawValue: UInt(int("mods") ?? 0))
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
+                                                   windowNumber: window.windowNumber, context: nil, characters: chars,
+                                                   charactersIgnoringModifiers: chars, isARepeat: false,
+                                                   keyCode: UInt16(int("code") ?? 0)) else { return "no event" }
+                if type == .keyDown, mods.contains(.command) || mods.contains(.control) {
+                    _ = view.performKeyEquivalent(with: event)
+                } else if type == .keyDown {
+                    view.keyDown(with: event)
+                } else {
+                    view.keyUp(with: event)
+                }
+            }
+        case "text":
+            view.insertText(string("text") ?? "", replacementRange: NSRange(location: NSNotFound, length: 0))
+        case "compose":
+            let marked = string("marked") ?? ""
+            view.setMarkedText(marked, selectedRange: NSRange(location: (marked as NSString).length, length: 0),
+                               replacementRange: NSRange(location: NSNotFound, length: 0))
+            if let text = string("text") {
+                view.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
+            }
+        case "edit":
+            view.sendEdit(string("action") ?? "copy:")
+        case "drop":
+            let info = DebugDragInfo(location: point(), window: window, text: string("text"),
+                                     file: string("file").map { URL(fileURLWithPath: $0) })
+            _ = view.draggingEntered(info)
+            _ = view.draggingUpdated(info)
+            _ = view.performDragOperation(info)
+        default:
+            return "unknown event \(string("event") ?? "")"
+        }
+        return nil
+    }
+}
+
+}
+
+/// A scroll event at a point of the window (one made from a CGEvent has none).
+private final class DebugLocatedEvent: NSEvent {
+    private let base: NSEvent
+    private let kind: NSEvent.EventType
+    private let location: NSPoint
+    private let number: Int
+
+    init(base: NSEvent, type: NSEvent.EventType, location: NSPoint, window: NSWindow) {
+        self.base = base
+        kind = type
+        self.location = location
+        number = window.windowNumber
+        super.init()
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    override var type: NSEvent.EventType { kind }
+    override var locationInWindow: NSPoint { location }
+    override var windowNumber: Int { number }
+    override var modifierFlags: NSEvent.ModifierFlags { [] }
+    override var scrollingDeltaX: CGFloat { base.scrollingDeltaX }
+    override var scrollingDeltaY: CGFloat { base.scrollingDeltaY }
+    override var hasPreciseScrollingDeltas: Bool { base.hasPreciseScrollingDeltas }
+    override var phase: NSEvent.Phase { base.phase }
+    override var momentumPhase: NSEvent.Phase { [] }
+}
+
+/// A trackpad gesture event (AppKit has no public initializer for them).
+private final class DebugGestureEvent: NSEvent {
+    private let kind: String
+    private let location: NSPoint
+    private let number: Int
+    private let amount, degrees, dx, dy, force: Double
+    private let level: Int
+
+    init(kind: String, location: NSPoint, window: NSWindow, amount: Double, degrees: Double, dx: Double, dy: Double, pressure: Double, stage: Int) {
+        self.kind = kind
+        self.location = location
+        number = window.windowNumber
+        self.amount = amount
+        self.degrees = degrees
+        self.dx = dx
+        self.dy = dy
+        force = pressure
+        level = stage
+        super.init()
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+    override var type: NSEvent.EventType {
+        switch kind {
+        case "magnify": .magnify
+        case "rotate": .rotate
+        case "swipe": .swipe
+        case "smart_magnify": .smartMagnify
+        default: .pressure
+        }
+    }
+    override var locationInWindow: NSPoint { location }
+    override var windowNumber: Int { number }
+    override var modifierFlags: NSEvent.ModifierFlags { [] }
+    override var phase: NSEvent.Phase { .changed }
+    override var magnification: CGFloat { amount }
+    override var rotation: Float { Float(degrees) }
+    override var deltaX: CGFloat { dx }
+    override var deltaY: CGFloat { dy }
+    override var pressure: Float { Float(force) }
+    override var stage: Int { level }
+}
+
+/// A drag of text or a file over the pane.
+@MainActor
+private final class DebugDragInfo: NSObject, @preconcurrency NSDraggingInfo {
+    let draggingPasteboard = NSPasteboard(name: NSPasteboard.Name("cmux.debug.remote-layer-drag"))
+    let draggingLocation: NSPoint
+    private weak var target: NSWindow?
+    var draggingFormation: NSDraggingFormation = .default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    let springLoadingHighlight: NSSpringLoadingHighlight = .none
+
+    init(location: NSPoint, window: NSWindow, text: String?, file: URL?) {
+        draggingLocation = location
+        target = window
+        draggingPasteboard.clearContents()
+        if let file { draggingPasteboard.writeObjects([file as NSURL]) } else { draggingPasteboard.setString(text ?? "", forType: .string) }
+    }
+
+    var draggingDestinationWindow: NSWindow? { target }
+    var draggingSourceOperationMask: NSDragOperation { [.copy, .generic] }
+    var draggedImageLocation: NSPoint { draggingLocation }
+    var draggedImage: NSImage? { nil }
+    var draggingSource: Any? { nil }
+    var draggingSequenceNumber: Int { 0 }
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    func enumerateDraggingItems(options enumOpts: NSDraggingItemEnumerationOptions = [], for view: NSView?, classes classArray: [AnyClass],
+                                searchOptions: [NSPasteboard.ReadingOptionKey: Any] = [:],
+                                using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+    func resetSpringLoading() {}
+}
+#endif

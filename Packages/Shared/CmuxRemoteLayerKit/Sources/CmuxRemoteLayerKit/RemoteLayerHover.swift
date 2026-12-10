@@ -1,0 +1,170 @@
+import AppKit
+import CmuxRemoteLayerWire
+
+/// Hover in the helper's window, driven by cmux's pointer instead of the window server's (which never enters the
+/// helper's window): the tracking areas under the pointer get `mouseEntered`, `mouseMoved` and `mouseExited`, and the
+/// cursor the view under it asks for (`cursorUpdate`, its cursor rects, or a text view's I-beam) goes to cmux.
+@MainActor
+final class RemoteLayerHover {
+    private let window: NSWindow
+    /// Tracking areas the pointer is inside now, by identity, with their view.
+    private var inside: [ObjectIdentifier: (area: NSTrackingArea, view: NSView)] = [:]
+    private var lastPoint: NSPoint?
+    /// The cursor the pane shows now; set by the views (`NSCursor.set()` is caught in ``RemoteLayerCursorCapture``).
+    var onCursor: ((RemoteLayerMessage.Cursor) -> Void)?
+
+    init(window: NSWindow) {
+        self.window = window
+    }
+
+    func moved(to point: NSPoint, flags: NSEvent.ModifierFlags, timestamp: TimeInterval) {
+        lastPoint = point
+        let cursorBefore = RemoteLayerCursorCapture.serial
+        guard let content = window.contentView else { return }
+        var now: [ObjectIdentifier: (area: NSTrackingArea, view: NSView)] = [:]
+        Self.collect(in: content, at: point, into: &now)
+        for (id, entry) in inside where now[id] == nil {
+            send(.mouseExited, to: entry, at: point, flags: flags, timestamp: timestamp)
+        }
+        for (id, entry) in now where inside[id] == nil {
+            send(.mouseEntered, to: entry, at: point, flags: flags, timestamp: timestamp)
+            if entry.area.options.contains(.cursorUpdate) { send(.cursorUpdate, to: entry, at: point, flags: flags, timestamp: timestamp) }
+        }
+        inside = now
+        if let event = Self.event(.mouseMoved, at: point, flags: flags, timestamp: timestamp, window: window) {
+            // mouseMoved: the view under the pointer, as AppKit sends it to the first responder chain of a key window.
+            let target = content.hitTest(content.superview?.convert(point, from: nil) ?? point) ?? content
+            if now.values.contains(where: { $0.area.options.contains(.mouseMoved) }) || window.acceptsMouseMovedEvents {
+                target.mouseMoved(with: event)
+            }
+        }
+        updateCursor(at: point, setSince: RemoteLayerCursorCapture.serial != cursorBefore)
+    }
+
+    func exited(flags: NSEvent.ModifierFlags, timestamp: TimeInterval) {
+        let point = lastPoint ?? .zero
+        for entry in inside.values { send(.mouseExited, to: entry, at: point, flags: flags, timestamp: timestamp) }
+        inside = [:]
+        lastPoint = nil
+    }
+
+    /// The pointer's view asked for a cursor (from `cursorUpdate`), else its cursor rects', else the arrow.
+    private func updateCursor(at point: NSPoint, setSince: Bool) {
+        // Inside an area that sets its cursor on entry, the cursor it set stands until the pointer leaves it.
+        if !setSince, inside.values.contains(where: { $0.area.options.contains(.cursorUpdate) }) { return }
+        guard let content = window.contentView else { return }
+        let view = content.hitTest(content.superview?.convert(point, from: nil) ?? point)
+        var cursor: NSCursor?
+        if let view {
+            // A view that tracks cursor updates sets its own (above). Text views set the I-beam that way too.
+            if setSince { cursor = RemoteLayerCursorCapture.last }
+            if cursor == nil, view is NSTextView || (view as? NSTextField)?.isEditable == true { cursor = .iBeam }
+            if cursor == nil, let control = view as? NSControl, control.isEnabled, view is NSButton { cursor = .arrow }
+        }
+        report(cursor ?? .arrow)
+    }
+
+    private var lastReported: String?
+
+    func report(_ cursor: NSCursor) {
+        let message = RemoteLayerCursorCapture.message(for: cursor)
+        guard message.name != lastReported || message.name == RemoteLayerCursorName.custom.rawValue else { return }
+        lastReported = message.name
+        onCursor?(message)
+    }
+
+    private func send(_ type: NSEvent.EventType, to entry: (area: NSTrackingArea, view: NSView), at point: NSPoint,
+                      flags: NSEvent.ModifierFlags, timestamp: TimeInterval) {
+        guard let event = NSEvent.enterExitEvent(with: type, location: point, modifierFlags: flags, timestamp: timestamp,
+                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                                 trackingNumber: 0, userData: nil) else { return }
+        let owner = (entry.area.owner as? NSResponder) ?? entry.view
+        switch type {
+        case .mouseEntered: owner.mouseEntered(with: TrackingEvent(event, area: entry.area))
+        case .mouseExited: owner.mouseExited(with: TrackingEvent(event, area: entry.area))
+        case .cursorUpdate: owner.cursorUpdate(with: TrackingEvent(event, area: entry.area))
+        default: break
+        }
+    }
+
+    private static func event(_ type: NSEvent.EventType, at point: NSPoint, flags: NSEvent.ModifierFlags, timestamp: TimeInterval,
+                              window: NSWindow) -> NSEvent? {
+        NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags, timestamp: timestamp, windowNumber: window.windowNumber,
+                           context: nil, eventNumber: 0, clickCount: 0, pressure: 0)
+    }
+
+    /// The tracking areas of `view` and its visible subviews that contain `point` (window coordinates).
+    private static func collect(in view: NSView, at point: NSPoint, into result: inout [ObjectIdentifier: (area: NSTrackingArea, view: NSView)]) {
+        guard !view.isHiddenOrHasHiddenAncestor else { return }
+        let local = view.convert(point, from: nil)
+        for area in view.trackingAreas {
+            let rect = area.options.contains(.inVisibleRect) ? view.visibleRect : area.rect
+            if rect.contains(local) { result[ObjectIdentifier(area)] = (area, view) }
+        }
+        for subview in view.subviews { collect(in: subview, at: point, into: &result) }
+    }
+}
+
+/// An enter, exit or cursor-update event naming the tracking area it is for (`NSEvent.trackingArea`).
+private final class TrackingEvent: NSEvent {
+    private let base: NSEvent
+    private let area: NSTrackingArea
+
+    init(_ base: NSEvent, area: NSTrackingArea) {
+        self.base = base
+        self.area = area
+        super.init()
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var type: NSEvent.EventType { base.type }
+    override var trackingArea: NSTrackingArea? { area }
+    override var userData: UnsafeMutableRawPointer? { nil }
+    override var locationInWindow: NSPoint { base.locationInWindow }
+    override var window: NSWindow? { base.window }
+    override var windowNumber: Int { base.windowNumber }
+    override var modifierFlags: NSEvent.ModifierFlags { base.modifierFlags }
+    override var timestamp: TimeInterval { base.timestamp }
+}
+
+/// Which cursor the helper's views set last: `NSCursor.set()` is swizzled once to record it, since the helper's window
+/// is never under the real pointer and a set cursor would otherwise change nothing anyone sees.
+@MainActor
+enum RemoteLayerCursorCapture {
+    static weak var last: NSCursor?
+    /// Counts `set()` calls, so a hover can tell whether its events set a cursor.
+    static var serial = 0
+    static var onSet: ((NSCursor) -> Void)?
+    private static var installed = false
+
+    static func install() {
+        guard !installed, let original = class_getInstanceMethod(NSCursor.self, #selector(NSCursor.set)) else { return }
+        installed = true
+        typealias SetFunction = @convention(c) (NSCursor, Selector) -> Void
+        let originalImplementation = unsafeBitCast(method_getImplementation(original), to: SetFunction.self)
+        let block: @convention(block) (NSCursor) -> Void = { cursor in
+            originalImplementation(cursor, #selector(NSCursor.set))
+            MainActor.assumeIsolated {
+                last = cursor
+                serial &+= 1
+                onSet?(cursor)
+            }
+        }
+        method_setImplementation(original, imp_implementationWithBlock(block))
+    }
+
+    private static let named: [(NSCursor, RemoteLayerCursorName)] = [
+        (.arrow, .arrow), (.iBeam, .iBeam), (.pointingHand, .pointingHand), (.openHand, .openHand), (.closedHand, .closedHand),
+        (.crosshair, .crosshair), (.resizeLeftRight, .resizeLeftRight), (.resizeUpDown, .resizeUpDown),
+        (.operationNotAllowed, .operationNotAllowed), (.dragCopy, .dragCopy), (.dragLink, .dragLink),
+        (.contextualMenu, .contextualMenu), (.iBeamCursorForVerticalLayout, .iBeamVertical), (.disappearingItem, .disappearingItem),
+    ]
+
+    static func message(for cursor: NSCursor) -> RemoteLayerMessage.Cursor {
+        if let name = named.first(where: { $0.0 == cursor })?.1 { return .init(name: name.rawValue) }
+        guard let tiff = cursor.image.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+        else { return .init(name: RemoteLayerCursorName.arrow.rawValue) }
+        return .init(name: RemoteLayerCursorName.custom.rawValue, png: png.base64EncodedString(), hotX: cursor.hotSpot.x, hotY: cursor.hotSpot.y)
+    }
+}

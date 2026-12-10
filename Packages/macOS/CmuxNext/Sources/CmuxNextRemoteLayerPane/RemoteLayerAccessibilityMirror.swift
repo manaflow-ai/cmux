@@ -1,0 +1,83 @@
+import AppKit
+import CmuxRemoteLayerWire
+
+/// The helper's accessibility tree as the pane's accessibility children: VoiceOver and other assistive apps read the
+/// helper's controls in cmux's window, and their actions go back to the helper (``RemoteLayerMessage/AccessibilityAction``).
+@MainActor
+final class RemoteLayerAccessibilityMirror {
+    private var nodes: [RemoteLayerMessage.AccessibilityNode] = []
+    private var elements: [Int: RemoteLayerAccessibilityElement] = [:]
+    var count: Int { nodes.count }
+
+    /// The helper's tree changed (or the helper is gone: `[]`).
+    func update(_ nodes: [RemoteLayerMessage.AccessibilityNode], in pane: RemoteLayerPaneView) {
+        guard nodes != self.nodes else { return }
+        self.nodes = nodes
+        var elements: [Int: RemoteLayerAccessibilityElement] = [:]
+        for node in nodes {
+            let element = self.elements[node.id] ?? RemoteLayerAccessibilityElement()
+            element.node = node
+            element.pane = pane
+            elements[node.id] = element
+        }
+        for node in nodes {
+            let parent: Any = node.parent >= 0 ? (elements[node.parent] as Any? ?? pane) : pane
+            elements[node.id]?.setAccessibilityParent(parent)
+            elements[node.id]?.childIDs = nodes.filter { $0.parent == node.id }.map(\.id)
+        }
+        self.elements = elements
+        NSAccessibility.post(element: pane, notification: .layoutChanged)
+    }
+
+    /// The top-level elements (the helper's content view's children: its own node is the pane).
+    func children(of pane: RemoteLayerPaneView) -> [Any] {
+        let top = nodes.filter { $0.parent == -1 }.map(\.id)
+        // The helper's content view is node 0: its children stand for the pane's.
+        let ids = top.count == 1 ? nodes.filter { $0.parent == top[0] }.map(\.id) : top
+        return ids.compactMap { elements[$0] }
+    }
+
+    func element(_ id: Int) -> RemoteLayerAccessibilityElement? { elements[id] }
+}
+
+/// One of the helper's accessible elements, in cmux's tree.
+final class RemoteLayerAccessibilityElement: NSAccessibilityElement {
+    var node = RemoteLayerMessage.AccessibilityNode(id: 0, parent: -1, role: "AXUnknown", x: 0, y: 0, width: 0, height: 0)
+    weak var pane: RemoteLayerPaneView?
+    var childIDs: [Int] = []
+
+    override func accessibilityRole() -> NSAccessibility.Role? { NSAccessibility.Role(rawValue: node.role) }
+    override func accessibilitySubrole() -> NSAccessibility.Subrole? { node.subrole.isEmpty ? nil : NSAccessibility.Subrole(rawValue: node.subrole) }
+    override func accessibilityLabel() -> String? { node.label.isEmpty ? nil : node.label }
+    override func accessibilityValue() -> Any? { node.value.isEmpty ? nil : node.value }
+    override func accessibilityHelp() -> String? { node.help.isEmpty ? nil : node.help }
+    override func isAccessibilityEnabled() -> Bool { node.enabled }
+    override func isAccessibilityFocused() -> Bool { node.focused }
+    override func isAccessibilityElement() -> Bool { true }
+
+    override func accessibilityChildren() -> [Any]? {
+        MainActor.assumeIsolated { childIDs.compactMap { pane?.accessibility.element($0) } }
+    }
+
+    /// The node's frame (points from the pane's top left) on screen.
+    override func accessibilityFrame() -> NSRect {
+        MainActor.assumeIsolated {
+            guard let pane, let window = pane.window else { return .zero }
+            let local = NSRect(x: node.x, y: pane.bounds.height - node.y - node.height, width: node.width, height: node.height)
+            return window.convertToScreen(pane.convert(local, to: nil))
+        }
+    }
+
+    private func perform(_ verb: RemoteLayerMessage.AccessibilityVerb) -> Bool {
+        guard node.actions.contains(verb) else { return false }
+        let id = node.id
+        return MainActor.assumeIsolated { pane?.session?.send { .accessibilityAction(.init(seq: $0, id: id, verb: verb)) } ?? false }
+    }
+
+    override func accessibilityPerformPress() -> Bool { perform(.press) }
+    override func accessibilityPerformIncrement() -> Bool { perform(.increment) }
+    override func accessibilityPerformDecrement() -> Bool { perform(.decrement) }
+    override func setAccessibilityFocused(_ focused: Bool) {
+        if focused { _ = perform(.focus) }
+    }
+}

@@ -1,0 +1,359 @@
+import AppKit
+import CmuxRemoteLayerKit
+
+// The sample any-content pane: every kind of input a pane forwards lands on a control here and is listed in the event
+// log, so a screenshot shows what arrived. It also misbehaves on request, for the pane's crash and hang states:
+//   --start-delay SECONDS   wait before connecting (the pane's loading state)
+//   Crash / Hang buttons    end the process with a signal / block its main thread
+
+let arguments = CommandLine.arguments
+func argument(_ name: String) -> String? {
+    arguments.firstIndex(of: name).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
+}
+if let delay = argument("--start-delay").flatMap(Double.init) { Thread.sleep(forTimeInterval: delay) }
+
+MainActor.assumeIsolated {
+    let view = SampleView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
+    let helper = RemoteLayerHelper(name: "Sample Helper", view: view)
+    helper.onTheme = { view.apply($0) }
+    helper.onFocus = { view.log($0 ? "focus: pane has the keyboard" : "focus: keyboard left the pane") }
+    helper.onResize = { view.log("resize: \(Int($0.width))x\(Int($0.height)) @\(view.window?.backingScaleFactor ?? 0)x") }
+    helper.onConnection = { view.log($0 ? "connected to cmux" : "pane closed") }
+    view.onTitle = { helper.setTitle($0) }
+    helper.run()
+}
+
+@MainActor
+final class SampleView: NSView, NSTextFieldDelegate {
+    var onTitle: ((String) -> Void)?
+    private let header = NSTextField(labelWithString: "Sample Helper")
+    private let subtitle = NSTextField(labelWithString: "A separate process, drawn in this pane")
+    private let field = NSTextField(string: "")
+    private let button = NSButton(title: "Press Me", target: nil, action: nil)
+    private let checkbox = NSButton(checkboxWithTitle: "Checkbox", target: nil, action: nil)
+    private let slider = NSSlider(value: 0.5, minValue: 0, maxValue: 1, target: nil, action: nil)
+    private let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let canvas = GestureCanvas()
+    private let dropZone = DropZone()
+    private let hoverZone = HoverZone()
+    private let crash = NSButton(title: "Crash Helper", target: nil, action: nil)
+    private let hang = NSButton(title: "Hang Helper", target: nil, action: nil)
+    private let logView = NSTextView()
+    private let logScroll = NSScrollView()
+    private let textScroll = NSScrollView()
+    private let textView = NSTextView()
+    private var presses = 0
+    private var lines: [String] = []
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        header.font = .systemFont(ofSize: 20, weight: .semibold)
+        subtitle.textColor = .secondaryLabelColor
+        field.placeholderString = "Type here (IME works)"
+        field.delegate = self
+        field.setAccessibilityLabel("Sample text field")
+        button.bezelStyle = .push
+        button.target = self
+        button.action = #selector(pressed)
+        checkbox.target = self
+        checkbox.action = #selector(toggled)
+        slider.target = self
+        slider.action = #selector(slid)
+        slider.setAccessibilityLabel("Sample slider")
+        popup.addItems(withTitles: ["Alpha", "Beta", "Gamma"])
+        popup.target = self
+        popup.action = #selector(picked)
+        crash.target = self
+        crash.action = #selector(crashNow)
+        crash.contentTintColor = .systemRed
+        hang.target = self
+        hang.action = #selector(hangNow)
+        canvas.log = { [weak self] in self?.log($0) }
+        dropZone.log = { [weak self] in self?.log($0) }
+        hoverZone.log = { [weak self] in self?.log($0) }
+        textView.isRichText = false
+        textView.font = .monospacedSystemFont(ofSize: 12, weight: .regular)
+        textView.string = (1...60).map { "Line \($0): scroll me with the trackpad or a wheel" }.joined(separator: "\n")
+        textView.isVerticallyResizable = true
+        textView.autoresizingMask = [.width]
+        textScroll.documentView = textView
+        textScroll.hasVerticalScroller = true
+        textScroll.borderType = .lineBorder
+        logView.isEditable = false
+        logView.font = .monospacedSystemFont(ofSize: 11, weight: .regular)
+        logView.isVerticallyResizable = true
+        logView.autoresizingMask = [.width]
+        logView.setAccessibilityLabel("Event log")
+        logScroll.documentView = logView
+        logScroll.hasVerticalScroller = true
+        logScroll.borderType = .lineBorder
+        for view in [header, subtitle, field, button, checkbox, slider, popup, canvas, dropZone, hoverZone, crash, hang, textScroll, logScroll] as [NSView] {
+            addSubview(view)
+        }
+        log("sample helper pid \(getpid())")
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { false }
+
+    /// A plain layout by hand: two columns over the log, so every control stays visible from about 480 x 360 up.
+    override func layout() {
+        super.layout()
+        let w = bounds.width, pad: CGFloat = 16
+        let column = (w - pad * 3) / 2
+        header.frame = NSRect(x: pad, y: 12, width: w - pad * 2, height: 26)
+        subtitle.frame = NSRect(x: pad, y: 38, width: w - pad * 2, height: 18)
+        field.frame = NSRect(x: pad, y: 64, width: column, height: 24)
+        button.frame = NSRect(x: pad * 2 + column, y: 61, width: 120, height: 30)
+        checkbox.frame = NSRect(x: pad * 2 + column + 130, y: 64, width: max(column - 130, 60), height: 24)
+        slider.frame = NSRect(x: pad, y: 98, width: column, height: 24)
+        popup.frame = NSRect(x: pad * 2 + column, y: 96, width: 120, height: 28)
+        crash.frame = NSRect(x: pad * 2 + column + 130, y: 96, width: 110, height: 28)
+        hang.frame = NSRect(x: pad * 2 + column + 245, y: 96, width: 110, height: 28)
+        let row = (bounds.height - 140) * 0.42
+        canvas.frame = NSRect(x: pad, y: 134, width: column, height: max(row, 60))
+        let half = (max(row, 60) - 8) / 2
+        dropZone.frame = NSRect(x: pad * 2 + column, y: 134, width: column, height: half)
+        hoverZone.frame = NSRect(x: pad * 2 + column, y: 142 + half, width: column, height: half)
+        let lower = 142 + max(row, 60)
+        let rest = max(bounds.height - lower - pad, 60)
+        textScroll.frame = NSRect(x: pad, y: lower, width: column, height: rest)
+        logScroll.frame = NSRect(x: pad * 2 + column, y: lower, width: column, height: rest)
+    }
+
+    func apply(_ theme: RemoteLayerHelper.Theme) {
+        layer?.backgroundColor = theme.background.cgColor
+        header.textColor = theme.foreground
+        canvas.accent = theme.accentColor
+        log("theme: \(theme.isDark ? "dark" : "light")")
+    }
+
+    func log(_ line: String) {
+        let stamp = String(format: "%.3f", ProcessInfo.processInfo.systemUptime.truncatingRemainder(dividingBy: 1000))
+        lines.append("\(stamp) \(line)")
+        if lines.count > 300 { lines.removeFirst(lines.count - 300) }
+        logView.string = lines.joined(separator: "\n")
+        logView.scrollToEndOfDocument(nil)
+    }
+
+    @objc private func pressed() {
+        presses += 1
+        button.title = "Pressed \(presses)"
+        log("button: pressed (\(presses))")
+        onTitle?("Sample Helper · \(presses)")
+    }
+
+    @objc private func toggled() { log("checkbox: \(checkbox.state == .on ? "on" : "off")") }
+    @objc private func slid() { log(String(format: "slider: %.2f", slider.doubleValue)) }
+    @objc private func picked() { log("popup: \(popup.titleOfSelectedItem ?? "")") }
+
+    @objc private func crashNow() {
+        log("crash: raising SIGSEGV")
+        // A real crash, as a buggy helper would have: cmux must show the error state and keep running.
+        raise(SIGSEGV)
+    }
+
+    @objc private func hangNow() {
+        log("hang: main thread blocked")
+        // Never returns: cmux sees its input go unacknowledged and shows the not-responding state.
+        while true { sleep(1) }
+    }
+
+    func controlTextDidChange(_ notification: Notification) { log("text: \(field.stringValue)") }
+
+    @objc func copy(_ sender: Any?) { log("edit: copy") }
+}
+
+/// Logs every pointer and trackpad event it gets, and draws the last pinch and rotation.
+final class GestureCanvas: NSView {
+    var log: ((String) -> Void)?
+    var accent: NSColor = .controlAccentColor { didSet { needsDisplay = true } }
+    private var scale: CGFloat = 1
+    private var angle: CGFloat = 0
+    private var dot: NSPoint?
+    private var pressure: Float = 0
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.quaternaryLabelColor.setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
+        let center = NSPoint(x: bounds.midX, y: bounds.midY)
+        let side = min(bounds.width, bounds.height) * 0.35 * scale
+        let transform = NSAffineTransform()
+        transform.translateX(by: center.x, yBy: center.y)
+        transform.rotate(byDegrees: angle)
+        let square = NSBezierPath(rect: NSRect(x: -side / 2, y: -side / 2, width: side, height: side))
+        square.transform(using: transform as AffineTransform)
+        accent.withAlphaComponent(0.4 + CGFloat(pressure) * 0.6).setFill()
+        square.fill()
+        if let dot {
+            NSColor.systemPink.setFill()
+            NSBezierPath(ovalIn: NSRect(x: dot.x - 5, y: dot.y - 5, width: 10, height: 10)).fill()
+        }
+        ("Gestures: click, drag, pinch, rotate, swipe, force click" as NSString)
+            .draw(at: NSPoint(x: 8, y: 6), withAttributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.secondaryLabelColor])
+    }
+
+    private func point(_ event: NSEvent) -> NSPoint { convert(event.locationInWindow, from: nil) }
+
+    override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
+        dot = point(event)
+        log?("mouse: down \(Int(dot!.x)),\(Int(dot!.y)) clicks \(event.clickCount)")
+        needsDisplay = true
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        dot = point(event)
+        log?("mouse: drag \(Int(dot!.x)),\(Int(dot!.y))")
+        needsDisplay = true
+    }
+
+    override func mouseUp(with event: NSEvent) { log?("mouse: up") }
+    override func rightMouseDown(with event: NSEvent) { log?("mouse: right down") ; super.rightMouseDown(with: event) }
+    override func otherMouseDown(with event: NSEvent) { log?("mouse: other down (button \(event.buttonNumber))") }
+
+    override func magnify(with event: NSEvent) {
+        scale = min(max(scale * (1 + event.magnification), 0.3), 2.5)
+        log?(String(format: "pinch: %+.2f -> %.2fx", event.magnification, scale))
+        needsDisplay = true
+    }
+
+    override func rotate(with event: NSEvent) {
+        angle += CGFloat(event.rotation)
+        log?(String(format: "rotate: %+.1f deg", event.rotation))
+        needsDisplay = true
+    }
+
+    override func swipe(with event: NSEvent) {
+        log?("swipe: \(event.deltaX > 0 ? "left" : event.deltaX < 0 ? "right" : event.deltaY > 0 ? "up" : "down")")
+    }
+
+    override func smartMagnify(with event: NSEvent) {
+        scale = scale > 1 ? 1 : 2
+        log?("smart magnify: \(scale)x")
+        needsDisplay = true
+    }
+
+    override func pressureChange(with event: NSEvent) {
+        pressure = event.pressure
+        log?(String(format: "force touch: stage %d pressure %.2f", event.stage, event.pressure))
+        needsDisplay = true
+    }
+
+    override func keyDown(with event: NSEvent) {
+        log?("key: down \(event.keyCode) \"\(event.characters ?? "")\" mods \(event.modifierFlags.intersection(.deviceIndependentFlagsMask).rawValue)")
+    }
+
+    override func keyUp(with event: NSEvent) { log?("key: up \(event.keyCode)") }
+
+    override func scrollWheel(with event: NSEvent) {
+        log?(String(format: "scroll: %.1f,%.1f precise %@ phase %lu", event.scrollingDeltaX, event.scrollingDeltaY,
+                    event.hasPreciseScrollingDeltas ? "yes" : "no", event.phase.rawValue))
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu(title: "Canvas")
+        menu.addItem(withTitle: "Reset", action: #selector(reset), keyEquivalent: "").target = self
+        return menu
+    }
+
+    @objc private func reset() {
+        scale = 1
+        angle = 0
+        log?("menu: reset")
+        needsDisplay = true
+    }
+}
+
+/// Takes dropped text, files and images.
+final class DropZone: NSView {
+    var log: ((String) -> Void)?
+    private var over = false { didSet { needsDisplay = true } }
+    private var last = "Drop text or files here"
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        registerForDraggedTypes([.string, .fileURL, .URL, .png, .tiff])
+        setAccessibilityLabel("Drop zone")
+        setAccessibilityRole(.group)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        (over ? NSColor.controlAccentColor.withAlphaComponent(0.25) : NSColor.quaternaryLabelColor).setFill()
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 8, yRadius: 8)
+        path.fill()
+        NSColor.secondaryLabelColor.setStroke()
+        path.setLineDash([4, 3], count: 2, phase: 0)
+        path.stroke()
+        (last as NSString).draw(in: bounds.insetBy(dx: 10, dy: 8), withAttributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.labelColor])
+    }
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        over = true
+        log?("drag: entered (\(sender.draggingPasteboard.types?.map(\.rawValue).joined(separator: ", ") ?? ""))")
+        return .copy
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation { .copy }
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        over = false
+        log?("drag: exited")
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        over = false
+        let board = sender.draggingPasteboard
+        if let urls = board.readObjects(forClasses: [NSURL.self]) as? [URL], let url = urls.first {
+            last = "Dropped: \(url.isFileURL ? url.lastPathComponent : url.absoluteString)"
+        } else if let text = board.string(forType: .string) {
+            last = "Dropped: \(text)"
+        } else if board.data(forType: .png) != nil || board.data(forType: .tiff) != nil {
+            last = "Dropped: an image"
+        }
+        log?("drop: \(last)")
+        needsDisplay = true
+        return true
+    }
+}
+
+/// Lights up under the pointer and shows the pointing hand: hover and cursor forwarding.
+final class HoverZone: NSView {
+    var log: ((String) -> Void)?
+    private var hovering = false { didSet { needsDisplay = true } }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .cursorUpdate, .activeAlways, .inVisibleRect],
+                                       owner: self, userInfo: nil))
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        (hovering ? NSColor.systemGreen.withAlphaComponent(0.35) : NSColor.quaternaryLabelColor).setFill()
+        NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 8, yRadius: 8).fill()
+        ((hovering ? "Hovering (pointing hand)" : "Hover here") as NSString)
+            .draw(in: bounds.insetBy(dx: 10, dy: 8), withAttributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.labelColor])
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        hovering = true
+        log?("hover: entered")
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        hovering = false
+        log?("hover: exited")
+    }
+
+    override func cursorUpdate(with event: NSEvent) {
+        NSCursor.pointingHand.set()
+    }
+}

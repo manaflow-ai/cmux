@@ -1,0 +1,274 @@
+import AppKit
+import CmuxRemoteLayerWire
+
+/// Replays cmux's input on the helper's window, as AppKit would have delivered it had the person used the helper's own
+/// window. Which route each kind takes, and why (each was checked against AppKit on macOS 26 and 27):
+///
+/// - Clicks and drags are posted to the application's event queue: AppKit routes them to the window by number, and a
+///   control's own tracking loop (`NSButton`, `NSSlider`, a text selection drag) pulls the drags and the up from that
+///   queue while the down is still being handled.
+/// - Keys go to the window directly: the window server never made it key, so `NSApp.keyWindow` is nil and a posted
+///   key event would be dropped. Text from cmux's input method goes to the first responder's `NSTextInputClient`.
+/// - Scrolls and gestures go to the view under the point (`hitTest`) and up its responder chain, as AppKit sends them.
+/// - Hover is computed here (``RemoteLayerHover``): AppKit drives tracking areas from the window server's pointer,
+///   which never enters this window.
+@MainActor
+final class RemoteLayerInput {
+    let window: RemoteLayerWindow
+    let hover: RemoteLayerHover
+    private var eventNumber = 0
+    /// Buttons down now, NSEvent's bit order (1 left, 2 right, 4 other).
+    private var pressedButtons = 0
+
+    init(window: RemoteLayerWindow) {
+        self.window = window
+        hover = RemoteLayerHover(window: window)
+    }
+
+    private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    // MARK: Mouse
+
+    func mouse(_ m: RemoteLayerMessage.Mouse) {
+        let point = window.windowPoint(x: m.x, y: m.y)
+        let flags = NSEvent.ModifierFlags(rawValue: m.modifiers)
+        switch m.kind {
+        case .moved:
+            hover.moved(to: point, flags: flags, timestamp: now)
+            return
+        case .entered:
+            hover.moved(to: point, flags: flags, timestamp: now)
+            return
+        case .exited:
+            hover.exited(flags: flags, timestamp: now)
+            return
+        case .down, .up, .dragged:
+            break
+        }
+        let type: NSEvent.EventType
+        let bit = m.button == 0 ? 1 : (m.button == 1 ? 2 : 4)
+        switch (m.kind, m.button) {
+        case (.down, 0): type = .leftMouseDown
+        case (.down, 1): type = .rightMouseDown
+        case (.down, _): type = .otherMouseDown
+        case (.up, 0): type = .leftMouseUp
+        case (.up, 1): type = .rightMouseUp
+        case (.up, _): type = .otherMouseUp
+        case (_, 0): type = .leftMouseDragged
+        case (_, 1): type = .rightMouseDragged
+        default: type = .otherMouseDragged
+        }
+        if m.kind == .down { pressedButtons |= bit }
+        if m.kind == .up { pressedButtons &= ~bit }
+        eventNumber += 1
+        guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: flags, timestamp: now,
+                                             windowNumber: window.windowNumber, context: nil, eventNumber: eventNumber,
+                                             clickCount: max(m.clicks, m.kind == .dragged ? 0 : 1),
+                                             pressure: Float(m.kind == .up ? 0 : max(m.pressure, m.kind == .down ? 1 : 0)))
+        else { return }
+        NSApp.postEvent(event, atStart: false)
+    }
+
+    // MARK: Scroll
+
+    /// NSEvent's phase bits as Core Graphics' scroll phase (they differ: NSEvent changed is 4, CGScrollPhase's 2).
+    static func cgScrollPhase(_ phase: NSEvent.Phase) -> Int64 {
+        if phase.contains(.began) { return 1 }
+        if phase.contains(.changed) || phase.contains(.stationary) { return 2 }
+        if phase.contains(.ended) { return 4 }
+        if phase.contains(.cancelled) { return 8 }
+        if phase.contains(.mayBegin) { return 128 }
+        return 0
+    }
+
+    static func cgMomentumPhase(_ phase: NSEvent.Phase) -> Int64 {
+        if phase.contains(.began) { return 1 }
+        if phase.contains(.changed) || phase.contains(.stationary) { return 2 }
+        if phase.contains(.ended) || phase.contains(.cancelled) { return 3 }
+        return 0
+    }
+
+    func scroll(_ s: RemoteLayerMessage.Scroll) {
+        let point = window.windowPoint(x: s.x, y: s.y)
+        guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: s.precise ? .pixel : .line, wheelCount: 2,
+                               wheel1: Int32(s.dy.rounded()), wheel2: Int32(s.dx.rounded()), wheel3: 0) else { return }
+        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: s.precise ? 1 : 0)
+        // Fractional deltas: the fixed-point and point fields carry what the integer wheel fields round away.
+        cg.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: s.dy)
+        cg.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis2, value: s.dx)
+        cg.setDoubleValueField(.scrollWheelEventPointDeltaAxis1, value: s.dy)
+        cg.setDoubleValueField(.scrollWheelEventPointDeltaAxis2, value: s.dx)
+        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: Self.cgScrollPhase(NSEvent.Phase(rawValue: s.phase)))
+        cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: Self.cgMomentumPhase(NSEvent.Phase(rawValue: s.momentum)))
+        cg.flags = CGEventFlags(rawValue: UInt64(s.modifiers))
+        guard let event = NSEvent(cgEvent: cg) else { return }
+        target(at: point)?.scrollWheel(with: RemoteLayerLocatedEvent(event, at: point, in: window, number: window.windowNumber))
+    }
+
+    // MARK: Gestures
+
+    func gesture(_ g: RemoteLayerMessage.Gesture) {
+        let point = window.windowPoint(x: g.x, y: g.y)
+        let event = RemoteLayerGestureEvent(g, at: point, in: window, number: window.windowNumber, timestamp: now)
+        guard let view = target(at: point) else { return }
+        switch g.kind {
+        case .magnify: view.magnify(with: event)
+        case .rotate: view.rotate(with: event)
+        case .swipe: view.swipe(with: event)
+        case .smartMagnify: view.smartMagnify(with: event)
+        case .pressure: view.pressureChange(with: event)
+        }
+    }
+
+    /// The view a located event goes to: the deepest view under `point`, else the content view.
+    func target(at point: NSPoint) -> NSView? {
+        guard let content = window.contentView else { return nil }
+        return content.hitTest(content.superview?.convert(point, from: nil) ?? point) ?? content
+    }
+
+    // MARK: Keys and text
+
+    func key(_ k: RemoteLayerMessage.Key) {
+        let type: NSEvent.EventType = switch k.kind {
+        case .down: .keyDown
+        case .up: .keyUp
+        case .flagsChanged: .flagsChanged
+        }
+        let flags = NSEvent.ModifierFlags(rawValue: k.modifiers)
+        guard let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags, timestamp: now,
+                                           windowNumber: window.windowNumber, context: nil,
+                                           characters: k.kind == .flagsChanged ? "" : k.characters,
+                                           charactersIgnoringModifiers: k.kind == .flagsChanged ? "" : k.charactersIgnoringModifiers,
+                                           isARepeat: k.isRepeat, keyCode: k.keyCode) else { return }
+        // A shortcut cmux did not take: the helper's views and menu get it as a key equivalent first, as in an app.
+        if type == .keyDown, flags.contains(.command) || flags.contains(.control) {
+            if window.performKeyEquivalent(with: event) { return }
+            if NSApp.mainMenu?.performKeyEquivalent(with: event) == true { return }
+        }
+        window.sendEvent(event)
+    }
+
+    /// The first responder when it takes text, else nil.
+    var textClient: (any NSTextInputClient & NSResponder)? {
+        window.firstResponder as? (any NSTextInputClient & NSResponder)
+    }
+
+    func text(_ t: RemoteLayerMessage.TextInput) {
+        let replacement = NSRange(location: t.replacementLocation, length: t.replacementLength)
+        if t.op == .command {
+            let selector = NSSelectorFromString(t.command)
+            if let client = textClient { client.doCommand(by: selector) } else { _ = window.firstResponder?.tryToPerform(selector, with: nil) }
+            return
+        }
+        guard let client = textClient else { return }
+        switch t.op {
+        case .insert: client.insertText(t.text, replacementRange: replacement)
+        case .mark: client.setMarkedText(t.text, selectedRange: NSRange(location: t.selectedLocation, length: t.selectedLength),
+                                         replacementRange: replacement)
+        case .unmark: client.unmarkText()
+        case .command: break
+        }
+    }
+
+    /// The text state cmux needs to run its input method for the helper: does the first responder take text, and
+    /// where is its caret (points from the pane's top left).
+    func textState() -> RemoteLayerMessage.TextState {
+        guard let client = textClient, let content = window.contentView else { return .init(accepts: false) }
+        let selected = client.selectedRange()
+        var actual = NSRange(location: NSNotFound, length: 0)
+        let screenRect = selected.location == NSNotFound ? .zero : client.firstRect(forCharacterRange: selected, actualRange: &actual)
+        let local = screenRect == .zero ? .zero : content.convert(window.convertFromScreen(screenRect), from: nil)
+        return .init(accepts: true, hasMarkedText: client.hasMarkedText(), caretX: local.minX,
+                     caretY: content.bounds.height - local.maxY, caretWidth: local.width, caretHeight: local.height)
+    }
+
+    func edit(_ e: RemoteLayerMessage.Edit) {
+        let action = e.action.hasSuffix(":") ? e.action : e.action + ":"
+        let selector = NSSelectorFromString(action)
+        // The responder chain from the first responder up to the window, as NSApp.sendAction walks it for a key window.
+        if window.firstResponder?.tryToPerform(selector, with: nil) == true { return }
+        _ = (window.delegate as? NSResponder)?.tryToPerform(selector, with: nil)
+    }
+}
+
+/// A scroll event that reports the helper window's point: one made from a CGEvent has no window.
+final class RemoteLayerLocatedEvent: NSEvent {
+    private let base: NSEvent
+    private let point: NSPoint
+    private weak var target: NSWindow?
+
+    private let number: Int
+
+    init(_ base: NSEvent, at point: NSPoint, in window: NSWindow, number: Int) {
+        self.base = base
+        self.number = number
+        self.point = point
+        target = window
+        super.init()
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var type: NSEvent.EventType { base.type }
+    override var locationInWindow: NSPoint { point }
+    override var window: NSWindow? { target }
+    override var windowNumber: Int { number }
+    override var modifierFlags: NSEvent.ModifierFlags { base.modifierFlags }
+    override var timestamp: TimeInterval { base.timestamp }
+    override var scrollingDeltaX: CGFloat { base.scrollingDeltaX }
+    override var scrollingDeltaY: CGFloat { base.scrollingDeltaY }
+    override var deltaX: CGFloat { base.deltaX }
+    override var deltaY: CGFloat { base.deltaY }
+    override var hasPreciseScrollingDeltas: Bool { base.hasPreciseScrollingDeltas }
+    override var phase: NSEvent.Phase { base.phase }
+    override var momentumPhase: NSEvent.Phase { base.momentumPhase }
+    override var isDirectionInvertedFromDevice: Bool { base.isDirectionInvertedFromDevice }
+    override var cgEvent: CGEvent? { base.cgEvent }
+}
+
+/// A trackpad gesture event: AppKit has no public initializer for magnify, rotate, swipe, smart magnify or pressure
+/// events, so the helper's views get this subclass carrying cmux's values.
+final class RemoteLayerGestureEvent: NSEvent {
+    private let gesture: RemoteLayerMessage.Gesture
+    private let point: NSPoint
+    private let time: TimeInterval
+    private weak var target: NSWindow?
+
+    private let number: Int
+
+    init(_ gesture: RemoteLayerMessage.Gesture, at point: NSPoint, in window: NSWindow, number: Int, timestamp: TimeInterval) {
+        self.gesture = gesture
+        self.number = number
+        self.point = point
+        time = timestamp
+        target = window
+        super.init()
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var type: NSEvent.EventType {
+        switch gesture.kind {
+        case .magnify: .magnify
+        case .rotate: .rotate
+        case .swipe: .swipe
+        case .smartMagnify: .smartMagnify
+        case .pressure: .pressure
+        }
+    }
+
+    override var locationInWindow: NSPoint { point }
+    override var window: NSWindow? { target }
+    override var windowNumber: Int { number }
+    override var modifierFlags: NSEvent.ModifierFlags { NSEvent.ModifierFlags(rawValue: gesture.modifiers) }
+    override var timestamp: TimeInterval { time }
+    override var phase: NSEvent.Phase { NSEvent.Phase(rawValue: gesture.phase) }
+    override var magnification: CGFloat { gesture.magnification }
+    override var rotation: Float { Float(gesture.rotation) }
+    override var deltaX: CGFloat { gesture.dx }
+    override var deltaY: CGFloat { gesture.dy }
+    override var pressure: Float { Float(gesture.pressure) }
+    override var stage: Int { gesture.stage }
+    override var stageTransition: CGFloat { 0 }
+    override var pressureBehavior: NSEvent.PressureBehavior { .primaryDefault }
+}
