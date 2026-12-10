@@ -997,7 +997,7 @@ jobs:
     if: ${{ (always() && !cancelled() && inputs.same_tree_sha == '') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) && !(vars.CI_CONTROLLER_PR_GATES == '1' && (vars.CI_LAND_TIER || '1') != '0' && (vars.CI_HEAVY_AT_LAND || '1') != '0' && (vars.CI_DRAFT_CHEAP_TIER || '1') != '0' && github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && github.event.pull_request.head.repo.full_name == github.repository && github.event.action != 'labeled' && github.event.action != 'unlabeled' && !contains(github.event.pull_request.labels.*.name, 'full-ci') && !contains(github.event.pull_request.labels.*.name, 'dev-build') && !contains(github.event.pull_request.labels.*.name, 'ready-to-land')) }}
     name: cmux-next path routing
     # Why: note-358
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # frozen-label: holds a secret, the CI owner keeps it on our runners
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-fleet-linux-x64-light' }} # frozen-label: holds a secret, the CI owner keeps it on our runners
     # Why: 2026-11-26-path-route-git-stall.md
     env:
       GH_HTTP_DEADLINE_S: "660"  # head_tier.py reads through gh_http: give up inside timeout-minutes
@@ -4100,7 +4100,10 @@ jobs:
         env:
           CMUX_METRICS_WEB_CACHE_OUTCOME: ${{ steps.web-bundle-cache.outcome }}
           CMUX_METRICS_WEB_CACHE_HIT: ${{ steps.web-bundle-r2.outputs.cache-hit == 'true' && 'true' || steps.web-bundle-cache.outputs.cache-hit }}
-        run: bash ../../../scripts/ci/github-egress-run.sh python3 ../../../scripts/ci/swiftpm_build_metrics.py --role swift-test --output-dir "$RUNNER_TEMP/cmux-next-build-metrics" -- swift build --build-tests
+        run: |
+          # Why: stale explicit-module PCMs in a kept .build (see the daemon-test step)
+          rm -rf .build/out/Intermediates.noindex/SwiftExplicitPrecompiledModules .build/*/Intermediates.noindex/SwiftExplicitPrecompiledModules
+          bash ../../../scripts/ci/github-egress-run.sh python3 ../../../scripts/ci/swiftpm_build_metrics.py --role swift-test --output-dir "$RUNNER_TEMP/cmux-next-build-metrics" -- swift build --build-tests
 
       - name: Upload the test build measurement and log
         continue-on-error: true
@@ -4621,6 +4624,9 @@ jobs:
             python3 ../../../scripts/ci/fleet-test-products.py Packages/macOS/CmuxNext && exit 0
             echo "::warning title=Fleet test products::none for this commit; building them on this Mac"
           fi
+          # Why: a runner's kept .build held an explicit-module PCM older than a regenerated FFI header ("has been modified
+          # since the module file ... was built", run 48130948910); drop those PCMs as scripts/run-tests-v2.sh does.
+          rm -rf .build/out/Intermediates.noindex/SwiftExplicitPrecompiledModules .build/*/Intermediates.noindex/SwiftExplicitPrecompiledModules
           bash ../../../scripts/ci/github-egress-run.sh python3 ../../../scripts/ci/swiftpm_build_metrics.py --role daemon-test --output-dir "$RUNNER_TEMP/cmux-next-build-metrics" -- swift build --build-tests
 
       - name: Upload the test build measurement and log

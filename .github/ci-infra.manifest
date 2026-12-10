@@ -711,7 +711,7 @@ d5c4bdc485ad2c27f1e489a6f01e87a458783e96df8be536f801c4ab93692b20  scripts/ci/nig
 8853312423c36dc766e28a8eba656939bd243c5a2df791da9fbc8bdbc35d72fd  scripts/ci/nightly-steps/app-build-release.sh
 fa43861013243169f95d13c79eb2cba9f7e9d2b8539991b5540bc8549c0d56eb  scripts/ci/nightly-steps/app-build-web-bundles.sh
 944fd911d543acda38596200a353a37ddc618395593e953454303b046a605ea5  scripts/ci/nightly-steps/app-bundle-chief-and-mobile-host.sh
-40d9068c4679eda93f00c701029c95cf0ff5e6d6d9d64adbf63a96d8efca1f4e  scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh
+9117d7a454fc918906be56e7f38a246c594ebbf3e4d5670dd1d543dcffbf2e96  scripts/ci/nightly-steps/app-bundle-cmux-tui-client.sh
 dc342313360ed9a166061d1dde5aa4e54170e0cfaf2ec056d157e472d2d8b5c0  scripts/ci/nightly-steps/app-bundle-fast-cmux-tui-client.sh
 550fb55c32cda1279f05823a79ec7bfcb2c6441e5a7830b1ab43ba9837f01cda  scripts/ci/nightly-steps/app-compilation-cache-key.sh
 b662b14b88617ae1539bd266eb8b8a974aa25f25414270cf45b6840a71dab151  scripts/ci/nightly-steps/app-drop-iroh-stub.sh
