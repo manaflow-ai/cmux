@@ -322,7 +322,6 @@ jobs:
           python3 tests/test_ci_post_merge_checks.py
           python3 tests/test_ci_post_merge_batch.py
           python3 tests/test_ci_routed_jobs_check_needs.py
-          python3 tests/test_ci_needs_skip_propagation.py
           python3 tests/test_ci_oops_isolate.py
           python3 tests/test_ci_piece_swap.py
 

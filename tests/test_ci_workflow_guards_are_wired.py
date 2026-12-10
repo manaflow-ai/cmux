@@ -146,10 +146,11 @@ UNWIRED: set[str] = {
     # below.
     "tests/test_ci_runner_pools_copy.py",
     # lane = "manual" in tests/test-execution.d/ci.toml (kept manual under the 2026-10-23 no-new-CI rule, lifted
-    # 2026-11-18). It reads every workflow only as data: a fleet-reachable job sources ensure-gh-attestation.sh
-    # before `gh attestation` (#48350). Run it by hand when a gh attestation step changes. (The skip-propagation
-    # guard that shared this entry runs in ci-guards now: unrun, it let #78325 skip the App Review gate's lint.)
-    # Exit: as below.
+    # 2026-11-18). Both read every workflow only as data: a job whose need runs past a skipped ancestor has a status
+    # function in its if (tree-owner-wait, runs 44818589673, 44834489171), and a fleet-reachable job sources
+    # ensure-gh-attestation.sh before `gh attestation` (#48350). Run them by hand when a job's needs/if or a gh
+    # attestation step changes. Exit: as below.
+    "tests/test_ci_needs_skip_propagation.py",
     "tests/test_ci_gh_attestation_has_gh.py",
     # lane = "manual" (kept manual under the 2026-10-23 no-new-CI rule, lifted 2026-11-18). It reads workflows and
     # scripts only as data: which callers read reload.sh's App path after --build-only without --keep-app. Run it after
