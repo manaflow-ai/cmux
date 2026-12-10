@@ -22,7 +22,7 @@ export type LocalGitHubAccount = {
 };
 
 export type GitHubCloudSetupState = {
-  /** Persisted `cloud.githubAuthMode` setting (`undefined` when not reported by an older host). */
+  /** Persisted `cloud.githubAuthMode` setting (`undefined` only before a host status has been read). */
   githubAuthMode?: CloudGitHubAuthMode;
   /** Whether `cloud.useMyGitHubLogin` is explicitly enabled. */
   useMyGitHubLogin: boolean;
@@ -68,9 +68,12 @@ export function shouldShowGitHubCloudSetup(state: GitHubCloudSetupState): boolea
 export function githubCloudSetupStateFromStatus(
   status: Pick<GitHubStatus, "state" | "ownLogin" | "githubAuthMode" | "useMyGitHubLogin" | "localAccount"> | undefined,
 ): GitHubCloudSetupState {
+  // An older host may omit the setting entirely. Once a status exists, that omission means the
+  // first-use default, while an absent status still means the picker has not loaded yet.
+  const githubAuthMode = status ? (status.githubAuthMode ?? "unset") : undefined;
   const appConnected = status?.state === "ready" && status.ownLogin !== true;
   return {
-    ...(status?.githubAuthMode ? { githubAuthMode: status.githubAuthMode } : {}),
+    ...(githubAuthMode ? { githubAuthMode } : {}),
     useMyGitHubLogin: status?.useMyGitHubLogin === true,
     appConnected,
     ...(status?.localAccount ? { localAccount: status.localAccount } : {}),
