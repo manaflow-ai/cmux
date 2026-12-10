@@ -73,7 +73,11 @@ extension MotionGate {
         // (its blur animation, added with the copy) is in flight, the title shows and it lies where the copy lies.
         let rolling = text.animation(forKey: Self.blurPath) != nil
         let shows = !text.isHidden && text.opacity > 0
-        for out in host.sublayers?.filter({ $0.name == Self.rollOutName }) ?? [] where !shows || !rolling || out.frame != text.frame {
+        // Where a layer lies is its position and bounds, not its frame: the copy's model transform already holds the
+        // rise it rolls out to (`rollTitle`), so its frame sits a rise above the title's from the start, and a frame
+        // test removed the copy at the first layout after every rename, a title left in place too.
+        for out in host.sublayers?.filter({ $0.name == Self.rollOutName }) ?? []
+        where !shows || !rolling || out.position != text.position || out.bounds != text.bounds {
             out.removeFromSuperlayer()
         }
     }
