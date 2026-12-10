@@ -15,7 +15,9 @@ name: RC Intel dry run
 #   dispatch: move the ref (the job token moves it, so no push run starts) and dispatch cmux-tui artifacts on it,
 #             which publishes the commit's universal cmux-tui tree (RC refs build its x86_64 slice).
 #   build:    when that finishes green on rc-dry/**, dispatch nightly.yml on the same ref.
-# A push of any rc-dry/<name> branch runs the same chain from build onward (cmux-tui artifacts runs on push).
+# Another rc-dry/<name> branch takes the same chain: push it, then dispatch cmux-tui artifacts on it. A push run alone
+# builds no tree (a branch's tree is built on request: cmux_tui_superseded_push.py) yet ends green, so build follows
+# dispatched cmux-tui runs only.
 #
 # dispatch refuses unless the commit's decide.cjs and the overlay's (ci-infra/stable, or vars.CI_INFRA_PIN) know
 # rc-dry/, and the commit's nightly.yml and cmux-tui-artifacts.yml do too: an older decide would read the ref as a
@@ -176,6 +178,7 @@ jobs:
     if: >-
       github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_run'
       && github.event.workflow_run.name == 'cmux-tui artifacts' && github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.event == 'workflow_dispatch'
       && startsWith(github.event.workflow_run.head_branch, 'rc-dry/')
     permissions:
       actions: write # dispatch nightly.yml
