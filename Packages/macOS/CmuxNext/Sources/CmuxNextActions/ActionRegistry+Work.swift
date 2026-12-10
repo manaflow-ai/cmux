@@ -47,6 +47,15 @@ extension ActionRegistry {
         capturedResults?.append(task)
     }
 
+    /// Runs `body` (an act run again later, from its own task) and returns its work, with a refusal it made at once as
+    /// one more failed task: the caller that answers the work answers that refusal, never success with nothing made.
+    public func capturingRerun(_ body: () -> Void) -> [ActionWork] {
+        var refusal: String?
+        let work = capturingWork { refusal = capturingRefusal(body) }
+        // Shown already where a person sees refusals (the observer): a caller that shows failures stays quiet about it.
+        return work + (refusal.map { reason in [Task { () -> ActionWorkFailure? in var failure = ActionWorkFailure(reason); failure.shown = true; return failure }] } ?? [])
+    }
+
     /// Runs `body` (a synchronous `perform`) and returns the tasks its
     /// handlers reported.
     public func capturingWork(_ body: () -> Void) -> [ActionWork] {
