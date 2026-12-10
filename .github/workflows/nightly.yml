@@ -5199,6 +5199,7 @@ jobs:
             /*
             !/cmux-next-ios/verify/
           sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
+      - *ci-infra-scripts
 
       - name: Put .publish-tooling back
         run: rm -rf "$GITHUB_WORKSPACE/.publish-tooling" && mv "$RUNNER_TEMP/publish-tooling" "$GITHUB_WORKSPACE/.publish-tooling"
