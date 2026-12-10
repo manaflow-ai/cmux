@@ -6,6 +6,9 @@ import path from "node:path";
 import type { Browser, Page } from "playwright";
 import type { PluginOption } from "vite";
 import { installPaintedFrames } from "./paintedFrames";
+
+/** How long a pane waits for its chat's first row before it fails, naming what the page showed. */
+const FIRST_ROW_MS = 120_000;
 import { warmViteServer } from "./warmDevServer";
 
 export const PAPERCUT_CHAT = "0190a000-0000-7000-8000-00000000fc01";
@@ -373,7 +376,24 @@ export async function papercutPane(
     prepare?: (page: Page) => Promise<void>,
   ): Promise<Page> => {
     const { scale, colorScheme, ...size } = viewport;
-    const page = await browser().newPage({ viewport: size, deviceScaleFactor: scale, colorScheme });
+    // PAPERCUT_VIDEO_DIR: each page is filmed there (a webm per page, written when it closes), for a
+    // before/after of a flow.
+    const videoDir = process.env.PAPERCUT_VIDEO_DIR;
+    const page = await browser().newPage({
+      viewport: size,
+      deviceScaleFactor: scale,
+      colorScheme,
+      ...(videoDir ? { recordVideo: { dir: videoDir, size } } : {}),
+    });
+    // What the page said while it opened: named when its first row never arrives.
+    const said: string[] = [];
+    const hear = (line: string) => said.length < 40 && said.push(line.slice(0, 240));
+    page.on("pageerror", (error) => hear(`pageerror ${error.message}`));
+    page.on("console", (message) => {
+      if (message.type() === "error" || message.type() === "warning") hear(`${message.type()} ${message.text()}`);
+    });
+    page.on("crash", () => hear("crash"));
+    page.on("requestfailed", (request) => hear(`requestfailed ${request.url()} ${request.failure()?.errorText ?? ""}`));
     await installPaintedFrames(page);
     await prepare?.(page);
     const port = pagePort;
@@ -384,15 +404,29 @@ export async function papercutPane(
     // The chat is up once its last seeded answer is in the DOM. Attached, not visible: a chat that
     // grew past one window below it shelves that row (content-visibility: hidden, #58987
     // conversation/shelvedRows.ts), which Playwright reads as hidden though the chat drew.
-    if (options.ready)
-      await (options.readyNewest
-        ? page.locator(options.ready).last().waitFor({ state: "attached", timeout: 120_000 })
-        : page.locator(options.ready).first().waitFor({ timeout: 120_000 }));
-    else
-      await page
-        .getByText(`Answer ${options.turns}:`, { exact: false })
-        .first()
-        .waitFor({ state: "attached", timeout: 120_000 });
+    const firstRow = options.ready ?? `text "Answer ${options.turns}:"`;
+    try {
+      if (options.ready)
+        await (options.readyNewest
+          ? page.locator(options.ready).last().waitFor({ state: "attached", timeout: FIRST_ROW_MS })
+          : page.locator(options.ready).first().waitFor({ timeout: FIRST_ROW_MS }));
+      else
+        await page
+          .getByText(`Answer ${options.turns}:`, { exact: false })
+          .first()
+          .waitFor({ state: "attached", timeout: FIRST_ROW_MS });
+    } catch (error) {
+      const shown = await page
+        .evaluate(() => ({
+          rows: document.querySelectorAll(".acpmux-row[data-row-id]").length,
+          scroller: document.querySelector(".acpmux-scroll") !== null,
+          text: document.body.innerText.slice(0, 300),
+        }))
+        .catch((reason: unknown) => String(reason));
+      throw new Error(
+        `papercut pane: the chat's first row (${firstRow}) never arrived in ${FIRST_ROW_MS / 1000} s; the page showed ${JSON.stringify(shown)}; it said:\n  ${said.join("\n  ") || "(nothing)"}\n${String(error).slice(0, 300)}`,
+      );
+    }
     // Rows place by their drawn heights a frame after they mount: wait until no animation runs and
     // the transcript has held its scroll position over three painted frames.
     await page.evaluate(async () => {
