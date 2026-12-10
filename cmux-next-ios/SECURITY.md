@@ -223,7 +223,7 @@ every resource operation, on any of the person's machines and sessions.
   `agent_session.not_trusted` without opening its own link instead. With Full
   access off, a folder trust answer is refused at once with acpmux's reason
   (`agent_session.refused`, `data.reason` `trust.remote`; the phone says the
-  folder isn't trusted), a start in an untrusted folder gets the trust
+  Mac didn't record Trust Folder and to trust the folder on the Mac), a start in an untrusted folder gets the trust
   question (`agent_session.untrusted_folder`), and a start outside the Web
   roots is refused with `remote.cwd_outside_roots` (the phone says a chat
   can't start in that folder). A change

@@ -299,13 +299,12 @@ import Testing
     }
 
     /// A phone whose Full access is off on the Mac: the Mac takes no trust answer from it
-    /// (acpmux `trust.remote`). The message comes back saying the folder isn't trusted, as for
-    /// Not Now, never "try again", and the start is not asked again.
-    @Test func aTrustAnswerTheMacKeepsToItselfSaysTheFolderIsNotTrusted() async throws {
+    /// (acpmux `trust.remote`), which the trust hook (``LiveWorkspaceCreationBackend/trustAppTabFolder(_:tabID:macID:homeConfirmed:)``)
+    /// says in the person's words, as for anyone: the message comes back with them, never "try
+    /// again", and the start is not asked again.
+    @Test func aTrustAnswerTheMacKeepsToItselfSaysItWasntRecorded() async throws {
         let mac = Mac([.success(.untrusted(cwd: "/Users/me/app"))])
-        mac.trustRefusal = AcpmuxConnection.RPCError(
-            code: -32602, message: "trust.remote: the folder's trust is answered only in the app or over the local unix socket",
-            reason: "trust.remote")
+        mac.trustRefusal = Self.trustKeptOnMac
         let source = StartOnSendAgentSource(summary: SessionSink.summaryValue, macName: "MacBook Pro", supported: true,
                                             hooks: mac.trustingHooks())
         let (store, task) = store(source)
@@ -316,10 +315,14 @@ import Testing
         store.respond(to: ask, option: ask.options.first)
         try await waitUntil { store.returnedDraft != nil }
         #expect(store.returnedDraft?.text == "hello")
-        #expect(store.clientError == AgentStartCopy.notTrusted("app"))
+        #expect(store.clientError == AgentStartCopy.failed(AgentStartCopy.trustNotRecorded("MacBook Pro")))
         #expect(mac.trusted.isEmpty)
         #expect(mac.starts == 1)
     }
+
+    /// What the trust hook throws for acpmux's `trust.remote` (Full access off on the Mac), on
+    /// either route (``LiveWorkspaceCreationBackend/trustRefused(_:folder:)``).
+    static let trustKeptOnMac = WorkspaceCreationError(AgentStartCopy.trustNotRecorded("MacBook Pro"), isForPerson: true)
 
     /// A folder outside the Mac's Web roots (a phone whose Full access is off there): the start's
     /// refusal reads as the Mac's words for a folder a chat can't start in; with no folder known,
@@ -490,15 +493,13 @@ import Testing
     }
 
     /// The two together (T45 over #75803): Trust Folder the Mac keeps to itself (`trust.remote`,
-    /// this phone's Full access off there) says the folder isn't trusted, and leaves the folder
+    /// this phone's Full access off there) says it wasn't recorded, and leaves the folder
     /// unanswered. Once Full access is back on, the next message asks again, and Trust Folder
     /// records it (with the home confirmation as said) and starts the chat.
     @Test func aTrustAnswerTheMacKeptToItselfAsksAgainOnceItTakesIt() async throws {
         let mac = Mac([.success(.untrusted(cwd: "/Users/me/app")), .success(.untrusted(cwd: "/Users/me/app")),
                        .success(.bound(session: "sess-10"))])
-        mac.trustRefusal = AcpmuxConnection.RPCError(
-            code: -32602, message: "trust.remote: the folder's trust is answered only in the app or over the local unix socket",
-            reason: "trust.remote")
+        mac.trustRefusal = Self.trustKeptOnMac
         let source = StartOnSendAgentSource(summary: SessionSink.summaryValue, macName: "MacBook Pro", supported: true,
                                             hooks: mac.trustingHooks())
         let (store, task) = store(source)
@@ -508,7 +509,7 @@ import Testing
         let first = try #require(store.pendingPermission?.request)
         store.respond(to: first, option: first.options.first)
         try await waitUntil { store.returnedDraft != nil }
-        #expect(store.clientError == AgentStartCopy.notTrusted("app"))
+        #expect(store.clientError == AgentStartCopy.failed(AgentStartCopy.trustNotRecorded("MacBook Pro")))
         #expect(mac.trusted.isEmpty)
         mac.trustRefusal = nil
         source.send(prompt("hello again", "p2"))
