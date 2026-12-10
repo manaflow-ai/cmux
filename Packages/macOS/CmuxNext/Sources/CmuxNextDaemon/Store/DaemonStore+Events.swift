@@ -296,7 +296,6 @@ extension DaemonStore {
         case .treeChanged, .layoutChanged:
             return .resync
         case .personalChanged(let delta):
-            // Its rows applied in place (`personal-delta`): no `list-personal` refetch.
             return applyPersonalDelta(delta) ? .none : .personal
         case .overflow:
             clearPresence()
