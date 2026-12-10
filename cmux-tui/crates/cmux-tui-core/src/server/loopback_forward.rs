@@ -47,7 +47,7 @@ use crate::{mux::Mux, panic_free::RecoverPoison};
 #[path = "loopback_forward_egress.rs"]
 mod egress;
 pub use egress::REMOTE_EGRESS_CAPABILITY;
-pub(crate) use egress::{classify_egress_host, egress_ip_allowed};
+pub(super) use egress::{classify_egress_host, egress_ip_allowed};
 
 pub const LOOPBACK_FORWARD_CAPABILITY: &str = "loopback-forward-v1";
 
