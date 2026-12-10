@@ -110,7 +110,8 @@ class Load:
         elif self.kind == "mem":
             avail = meminfo("MemAvailable")
             swap = meminfo("SwapTotal")
-            hold = max(0, avail - self.mem_headroom_mb * 1024 * 1024)
+            share = own_memory_share(avail)
+            hold = max(0, share - self.mem_headroom_mb * 1024 * 1024)
             # The hog touches every page it holds, then sleeps holding them. It asks to be the kernel's first
             # OOM victim: a bench that outgrows the headroom (Chrome in the webview part) then loses the hog,
             # not the CI runner's worker, whose kill ends the job as "the runner has received a shutdown signal"
@@ -126,7 +127,8 @@ class Load:
                                  stdout=subprocess.PIPE, text=True)
             p.stdout.readline()
             self.procs.append(p)
-            self.detail.update({"heldBytes": hold, "availableBefore": avail, "swapTotal": swap, "ownScope": bool(scope)})
+            self.detail.update({"heldBytes": hold, "availableBefore": avail, "ownShare": share, "swapTotal": swap,
+                                "ownScope": bool(scope)})
         if self.kind == "cpu":
             self.detail["nice"] = LOAD_NICE
         if self.procs and self.kind == "cpu":
@@ -154,6 +156,43 @@ class Load:
                 pass
             p.wait()
         self.procs.clear()
+
+
+def own_memory_share(avail: int, cgroup_root: Path = Path("/sys/fs/cgroup"), cpus: int | None = None,
+                     pinned: int | None = None) -> int:
+    """The bytes of MemAvailable this job may press on: its own, never its neighbours'.
+
+    On a runner VM the machine is the job's, so the hog took all but --mem-headroom of MemAvailable. On a shared owned
+    host the job is one systemd unit among dozens, pinned to its AllowedCPUs, often with no MemoryMax: there the same
+    rule held the host's memory. 2026-12-10: two nightly `--load mem` cells on a 128-core, 1 TiB shared host held
+    545 GB and 339 GB for 14-27 min; the host read 33 GiB available at load 386 and every other job on it slowed.
+    So the share is the least of MemAvailable, the job's own cgroup room (memory.max - memory.current, when set), and
+    MemAvailable scaled by the CPUs the job is pinned to over the CPUs the machine has (1 on a VM). Detector:
+    test_lab.MemHogShare."""
+    share = avail
+    try:
+        rel = next(line.split(":", 2)[2] for line in Path("/proc/self/cgroup").read_text().splitlines()
+                   if line.startswith("0::")).strip().lstrip("/")
+        group = cgroup_root / rel
+        while True:
+            limit = (group / "memory.max").read_text().strip() if (group / "memory.max").is_file() else "max"
+            if limit != "max":
+                used = int((group / "memory.current").read_text().strip())
+                share = min(share, max(0, int(limit) - used))
+            if group == cgroup_root or group.parent == group:
+                break
+            group = group.parent
+    except (OSError, StopIteration, ValueError):
+        pass
+    cpus = cpus if cpus is not None else (os.cpu_count() or 1)
+    if pinned is None:
+        try:
+            pinned = len(os.sched_getaffinity(0))
+        except (AttributeError, OSError):
+            pinned = cpus
+    if 0 < pinned < cpus:
+        share = min(share, avail * pinned // cpus)
+    return share
 
 
 def hog_scope() -> list[str]:

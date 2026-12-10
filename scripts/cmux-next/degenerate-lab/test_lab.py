@@ -326,5 +326,19 @@ class PrivateTmp(unittest.TestCase):
             got.rmdir()
 
 
+
+class MemHogShare(unittest.TestCase):
+    """2026-12-10: the `mem` load held 545 GB of a shared 1 TiB host. The hog presses on the job's own share only."""
+
+    def test_a_vm_job_keeps_the_whole_machine(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(lab.own_memory_share(64 << 30, Path(tmp), cpus=8, pinned=8), 64 << 30)
+
+    def test_a_pinned_job_on_a_shared_host_takes_its_cpu_share(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(lab.own_memory_share(800 << 30, Path(tmp), cpus=128, pinned=8), 50 << 30)
+
+
 if __name__ == "__main__":
     unittest.main()
+
