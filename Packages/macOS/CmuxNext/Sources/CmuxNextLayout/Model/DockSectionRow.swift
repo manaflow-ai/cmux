@@ -1,17 +1,19 @@
-import CmuxNextLayout
-
 /// One docked column of the shown screen in the Dock section (a value snapshot).
-nonisolated struct DockSectionRow: Identifiable, Hashable, Sendable {
+public nonisolated struct DockSectionRow: Identifiable, Hashable, Sendable {
     /// The column's id (`column.undock`'s target).
-    let id: String
-    let edge: DockEdge
+    public let id: String
+    public let edge: DockEdge
     /// The column's first pane (the row's click focuses it).
-    let pane: String
+    public let pane: String
     /// Its selected tab's title.
-    let title: String
+    public let title: String
+
+    public init(id: String, edge: DockEdge, pane: String, title: String) {
+        (self.id, self.edge, self.pane, self.title) = (id, edge, pane, title)
+    }
 
     /// The edge's SF Symbol.
-    var symbol: String {
+    public var symbol: String {
         switch edge {
         case .left: "sidebar.left"
         case .right: "sidebar.right"

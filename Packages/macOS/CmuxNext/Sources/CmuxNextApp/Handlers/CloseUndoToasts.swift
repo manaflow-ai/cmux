@@ -4,7 +4,9 @@ import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextCompat
 import CmuxNextDaemon
+import CmuxNextDaemonService
 import CmuxNextDesign
+import CmuxNextLayout
 import CmuxNextTabs
 import CmuxNextWindowRules
 import Observation
@@ -134,13 +136,22 @@ final class CloseUndoToasts {
         let user = isUserClose, services = first.services, daemon = first.daemon
         // The kind is chosen once, over every pane of the workspace: its last tabs close the workspace, at once, through
         // Close Workspace's one path (`WorkspaceCloseFlow`, as the row's close button runs it), so nothing in it moves.
+        // A docked workspace is a dock, not a row: it stays with its empty screen, or hides when that is what closes (`WindowDocks.lastTabClose`).
+        var keepDock: (@MainActor (_ close: @escaping @MainActor () -> Void) -> Void)?
         if let workspace = first.workspace?.workspace, parts.allSatisfy({ $0.pane.workspace?.workspace === workspace }), TabCloseKind(panes: workspace.screens.flatMap(\.panes).map { model in
             let closing = parts.filter { $0.pane.pane === model }.flatMap(\.ids)
             return (!closing.isEmpty, services.paneController(for: model).map { TabCloseGuard.empties($0, closing: closing) } ?? model.tabs.isEmpty)
         }, home: workspace.isAnyHome) == .workspace {
-            var run = user ? ActionInvocation(closingRow: workspace.id) : ActionInvocation(target: .init(kind: .workspace, id: workspace.id), origin: ActionRunScope.current?.origin ?? .cli).confirmed()
-            run.closesRowOnly = true
-            _ = services.registry.perform("closeWorkspace", invocation: run.onMachine(daemon.machineID)); return
+            let window = services.windowController(showing: first), titles = TabTitleResolver(services: services)
+            switch window?.state.docks.lastTabClose(of: workspace.id, onlyComposers: parts.allSatisfy { part in part.ids.allSatisfy { part.pane.tab($0).map(titles.isNewTabPage) == true } }) ?? .closeWorkspace {
+            case .hideDock(let edge): window?.toggleDock(edge, cwd: nil); return
+            case .keepAsIs: return
+            case .keepWithComposer: keepDock = { [weak first] close in if let first { NewTabPage.open(in: first, seed: nil) { _ in close() } } }
+            case .closeWorkspace:
+                var run = user ? ActionInvocation(closingRow: workspace.id) : ActionInvocation(target: .init(kind: .workspace, id: workspace.id), origin: ActionRunScope.current?.origin ?? .cli).confirmed()
+                run.closesRowOnly = true
+                _ = services.registry.perform("closeWorkspace", invocation: run.onMachine(daemon.machineID)); return
+            }
         }
         let tabs = parts.flatMap { part in part.ids.compactMap(part.pane.tab) }
         let panes = parts.map { part in (pane: { @MainActor [weak pane = part.pane] in pane }, ids: part.ids) }
@@ -176,6 +187,8 @@ final class CloseUndoToasts {
             undo?.expectGroup(closing, costly: costly)
             PaneController.close(closing)
         }
+        // A dock kept with its empty screen: the page opens after any question (a cancelled close opens none), the tabs close once it exists.
+        let closeTabs: @MainActor (CloseUndoToasts?, Bool) -> Void = keepDock.map { open in { undo, costly in open { closeAll(undo, costly) } } } ?? closeAll
         TabCloseGuard.close(tabs, on: daemon, services: services, window: first.view.window, leaving: parts, keeping: selecting) { [weak services] _, hidden in
             hidden?.lift()
             defer {
@@ -184,8 +197,8 @@ final class CloseUndoToasts {
                     if workspace.layoutModel.withdrawUnadoptedPaneClose(pane.layoutPaneID) { workspace.applyCurrent() }
                 }
             }
-            guard user, let undo = services?.closedTabs?.undoToasts else { return closeAll(nil, false) }
-            closeAll(undo, undo.isCostly(tabs))
+            guard user, let undo = services?.closedTabs?.undoToasts else { return closeTabs(nil, false) }
+            closeTabs(undo, undo.isCostly(tabs))
         }
     }
 
