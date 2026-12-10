@@ -113,7 +113,8 @@ extension LiveCoordinator {
             if session.showsFirstRows {
                 // A read that failed midway starts again at its first page: the list never loses
                 // rows it shows to a shorter part.
-                guard part.workspaces.count > held else { return }
+                // (A progressive read's parts are live: one may hold fewer rows, a workspace closed.)
+                guard part.workspaces.count > held || session.workspaces.progressiveLive else { return }
             } else {
                 guard held == 0 else { return }
                 session.showsFirstRows = true
