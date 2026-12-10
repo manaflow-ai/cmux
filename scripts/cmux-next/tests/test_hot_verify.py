@@ -3256,6 +3256,7 @@ class GithubRefsSeedTest(unittest.TestCase):
                 calls.append(("manifest", manifest, manifest.read_text()))
                 if fail:
                     return subprocess.CompletedProcess(cmd, 101, "", "error: could not compile")
+                calls.append(("target", Path(kw["env"]["CARGO_TARGET_DIR"]), manifest.parent))
                 wasm = Path(kw["env"]["CARGO_TARGET_DIR"]) / "wasm32-unknown-unknown/release/cmux_github_refs.wasm"
                 wasm.parent.mkdir(parents=True, exist_ok=True)
                 wasm.write_bytes(b"\0asm")
@@ -3288,6 +3289,8 @@ class GithubRefsSeedTest(unittest.TestCase):
             self.assertNotIn("workspace = true", text)
             self.assertNotIn(".workspace", text)
             self.assertFalse(manifest.parent.exists(), "the look's own scratch folder is removed")
+            _, target, scratch = next(call for call in calls if call[0] == "target")
+            self.assertTrue(target.is_relative_to(scratch), "a shared target lets another look's build swap the wasm")
 
     def test_a_standalone_generator_head_builds_its_own(self):
         with tempfile.TemporaryDirectory() as tmp:

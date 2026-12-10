@@ -2107,7 +2107,7 @@ def seed_github_refs_wasm(tree: Path, run=subprocess.run) -> None:
         root = (tui / "Cargo.toml").read_text() if (tui / "Cargo.toml").is_file() else ""
         edition = (re.search(r'(?m)^edition\s*=\s*"([^"]+)"', root) or [None, "2024"])[1]
         rust = (re.search(r'(?m)^rust-version\s*=\s*"([^"]+)"', root) or [None, "1.91"])[1]
-        # Its own folder per look: two looks at once must not wipe each other's (cargo locks the shared target).
+        # Its own folder per look: two looks at once must not wipe or overwrite each other's.
         cache_dir().mkdir(parents=True, exist_ok=True)
         scratch = Path(tempfile.mkdtemp(prefix="github-refs-", dir=cache_dir()))
         shutil.copytree(crate / "src", scratch / "src")
@@ -2116,7 +2116,9 @@ def seed_github_refs_wasm(tree: Path, run=subprocess.run) -> None:
         (scratch / "Cargo.toml").write_text(
             f'[package]\nname = "cmux-github-refs"\nversion = "0.1.0"\nedition = "{edition}"\n'
             f'rust-version = "{rust}"\npublish = false\n\n[lib]\ncrate-type = ["rlib", "cdylib"]\n\n[workspace]\n')
-        target = cache_dir() / "github-refs-target"
+        # Its own target as well: in a shared one, another look's build of another head could replace the wasm
+        # between this build and its read (a no-dependency crate: a fresh build takes seconds).
+        target = scratch / "target"
         env = {**os.environ, **GITHUB_REFS_PROFILE, "CARGO_TARGET_DIR": str(target)}
         triple = "wasm32-unknown-unknown"
         if shutil.which("rustup"):
