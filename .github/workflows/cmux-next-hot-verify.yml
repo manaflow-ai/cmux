@@ -1081,7 +1081,10 @@ jobs:
           echo "out=$out" >> "$GITHUB_OUTPUT"
           rc=0
           python3 scripts/cmux-next/hot-verify-ci.py stage "$out" --pr "$PR" --head "$HEAD_SHA" \
-            --stage "$RUNNER_TEMP/hv/media" --text "$RUNNER_TEMP/hv/text/hv-text.txt" > "$RUNNER_TEMP/stage.out" || rc=$?
+            --stage "$RUNNER_TEMP/hv/media" --text "$RUNNER_TEMP/hv/text/hv-text.txt" > "$RUNNER_TEMP/stage.out" 2> "$RUNNER_TEMP/stage.err" || rc=$?
+          cat "$RUNNER_TEMP/stage.err" >&2
+          # The cause a failed stage names (the worker's stop), for the status's reason (ui_proof_verdict.py look_reason).
+          [[ "$rc" == 0 ]] || echo "stop=$(grep -m1 -E 'stopped|refused|Refused' "$RUNNER_TEMP/stage.err" | tr -d '\r' | cut -c1-400)" >> "$GITHUB_OUTPUT"
           # Exit 3: the tar has no receipt (the worker stopped first, e.g. its GitHub read ran out of quota, run
           # 44455465520). The look never judged the change: once, look again (the dispatch step below).
           if [[ "$rc" == 3 && "${ATTEMPT:-}" != 1 ]]; then
@@ -1323,6 +1326,7 @@ jobs:
           TAR: ${{ steps.result.outputs.tar }}
           STAGE_OUTCOME: ${{ steps.stage.outcome }}
           NO_RECEIPT: ${{ steps.stage.outputs.again }}
+          STOP: ${{ steps.stage.outputs.stop }}
           NOTHING: ${{ steps.stage.outputs.nothing }}
           NEEDS_BUILD: ${{ steps.stage.outputs.needs_build }}
           AGAIN: ${{ steps.again.outcome }}

@@ -4,12 +4,10 @@
 Leo, 2026-11-25 (ask-af0e3bf355): "cli stuff/agents being able to toggle to and from and whatever
 autocloud and such".
 
-chat-move-nightly-readback.sh makes the copy, signs it in and launches it; this starts one chat on the copy
-(`cmux chat --on here --cwd FOLDER`), then moves it L->C and C->L with Cloud v2's own command line beside `cmux`,
-`cmux-cloud-v2-bridge move --session SESSION --on cloud|local --json` (#75040). Cloud v1's `cmux chat move` and the app
-verbs `cmux move --to cloud|here` routes through went with #76577. A move is timed from the command to the point where
-a move to the place asked answers `already`. Then the chat's own agent is asked to run the same move from its shell
-(the agent half), read back the same way.
+chat-move-nightly-readback.sh makes the copy, signs it in and launches it. This starts one chat and exercises
+Local, Cloud and AutoCloud using the copy's bundled `cmux-cloud-v2-bridge move --session SESSION --on PLACE --json`.
+A physical move is timed until the same command answers `already`. Setting AutoCloud returns the policy and
+the chat's current physical location. The chat's own agent enables and clears AutoCloud from its shell while local.
 
 Prints CMV PASS/FAIL lines and `CHAT_MOVE_READBACK {json}`; exit 0 all passed, 1 a product failure, 3 rig.
 
@@ -30,9 +28,16 @@ import sys
 import time
 from pathlib import Path
 
-# `cmux chat move` and its AutoCloud place ("auto") went with Cloud v1 (#76577); a chat moves with Cloud v2's
-# `cmux-cloud-v2-bridge move --session SID --on cloud|local` (cloud-ts/apps/cmux-bridge/src/moves.ts place).
-DIRECTIONS = [("local", "cloud"), ("cloud", "local")]
+DIRECTIONS = [
+    ("local", "cloud", "person"),
+    ("cloud", "auto", "person"),
+    ("auto", "local", "person"),
+    ("local", "auto", "person"),
+    ("auto", "cloud", "person"),
+    ("cloud", "local", "person"),
+    ("local", "auto", "agent"),
+    ("auto", "local", "agent"),
+]
 ARROW = {"local": "L", "cloud": "C", "auto": "A"}
 LAND_DEADLINE_S = 600
 
@@ -155,7 +160,7 @@ def payload(answer: dict) -> dict:
     """The answer itself, under a `result`/`data` envelope or not."""
     for key in ("result", "data"):
         if isinstance(answer.get(key), dict) and ("status" in answer[key] or "chat" in answer[key]
-                                                  or "session_id" in answer[key]):
+                                                  or "session_id" in answer[key] or "reply" in answer[key]):
             return answer[key]
     return answer
 
@@ -205,7 +210,7 @@ def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict, harne
     # so NIGHTLY 4702213182301 refused `--mode bypassPermissions` on all 97 tries (run 47037385976). With no mode
     # asked the chat starts in the person's default, full access (hub/start_mode.rs), the level the shell step needs.
     words = ["chat", "--on", "here", "--cwd", folder, "--name", CHAT_NAME, "--json",
-             "--prompt", "Reply with only the word ready."]
+             "--prompt", "Reply with exactly: ready."]
     if harness:
         # The agent the .sh installed for the copy (codex on the model stub): Cloud v2 moves only a chat of an agent
         # family it runs, never Chief (run 48209129703 and later: "CMV FAIL L->C: Cloud v2 does not run chief").
@@ -296,10 +301,12 @@ def diagnose(cli: str, env: dict, out: Path) -> None:
 # (as cloud-chat-proof.py drives it since #76759), signed in as the app is, never with this runner's logins.
 BRIDGE: dict = {}
 BRIDGE_DROP = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY",
-               "CMUX_CLOUD_V2_CREDENTIALS_COMMAND", "CMUX_CLOUD_V2_TOKEN", "CMUX_CLOUD_V2_URL")
+               "CMUX_CLOUD_V2_CREDENTIALS_COMMAND", "CMUX_CLOUD_V2_TOKEN", "CMUX_CLOUD_V2_TOKEN_SEED",
+               "CMUX_CLOUD_V2_URL")
 # The names an agent's shell needs to run the same move (no secret: the token comes from the token command).
 BRIDGE_AGENT_KEYS = ("CMUX_CLOUD_V2_URL", "CMUX_CLOUD_V2_TOKEN_COMMAND", "CMUX_CLOUD_V2_GITHUB_LOGIN",
-                     "CMUX_CLOUD_V2_GIT_IDENTITY", "ACPMUX_HOME", "ACPMUX_SOCKET")
+                     "CMUX_CLOUD_V2_GIT_IDENTITY", "CMUX_SOCKET_PATH", "CMUX_BUNDLE_ID", "ACPMUX_HOME",
+                     "ACPMUX_SOCKET")
 # The bridge's refusal of --on local for a chat it never moved: the chat is here.
 NEVER_MOVED = "has not been in Cloud"
 
@@ -336,22 +343,25 @@ def bridge_of(cli: str, env: dict) -> tuple[str, dict]:
                   f"{error_of(answer, text).get('code') or 'no error code'})")
     daemon = app_acpmux(env)
     benv = {k: v for k, v in env.items() if k not in BRIDGE_DROP}
+    # The standalone bridge has no daemon pipe for model credentials. Give it the measurement's synthetic login.
+    model_login = [sys.executable, "-I", str(Path(__file__).with_name("codex-stub-home.py")), "bridge-login"]
     benv.update({"CMUX_CLOUD_V2_URL": origin.rstrip("/") + "/v1/cloud/v2",
                  "CMUX_CLOUD_V2_TOKEN_COMMAND": json.dumps([cli, "--json", "auth", "token"]),
+                 "CMUX_CLOUD_V2_CREDENTIALS_COMMAND": json.dumps(model_login),
                  "CMUX_CLOUD_V2_GITHUB_LOGIN": "off", "CMUX_CLOUD_V2_GIT_IDENTITY": "off",
                  "ACPMUX_HOME": daemon["home"], "ACPMUX_SOCKET": daemon["socket_path"]})
     return str(path), benv
 
 
 def bridge_move(sid: str, to: str, timeout: float = 660) -> tuple[int, dict, str]:
-    """`move --session SID --on cloud|local --json`: {"status": "moved"|"already", "place", ...}, or {"error": {...}}."""
+    """`move --session SID --on cloud|local|auto --json`: status, place and policy, or an error."""
     return call(BRIDGE["path"], BRIDGE["env"], ["move", "--session", sid, "--on", to, "--json"], timeout=timeout)
 
 
 def bridge_command(sid: str, to: str) -> str:
     """The same move as one shell line, for the chat's own agent."""
     names = " ".join(f"{k}={shlex.quote(BRIDGE['env'][k])}" for k in BRIDGE_AGENT_KEYS if k in BRIDGE["env"])
-    return f"env {names} {shlex.quote(BRIDGE['path'])} move --session {sid} --on {to} --json"
+    return f"env {names} {shlex.quote(BRIDGE['path'])} move --session {shlex.quote(sid)} --on {to} --json"
 
 
 def read_place(cli: str, env: dict, sid: str, place: str) -> tuple[str, dict]:
@@ -424,11 +434,26 @@ def move(cli: str, env: dict, sid: str, frm: str, to: str, out: Path, n: int, ag
     (out / f"move-{n}-{frm}-{to}.json").write_text(text + "\n")
     step = {"from": frm, "to": to, "by": "agent" if agent else "person", "answered_ms": answered_ms,
             "status": body.get("status"), "answer_from": body.get("from"), "answer_to": body.get("to"),
-            "row": body.get("autoSession"), "exit": code}
-    if code != 0 or body.get("status") not in ("moved", "moving", "already"):
+            "answer_place": body.get("place"), "policy": body.get("policy"), "row": body.get("autoSession"),
+            "exit": code}
+    accepted = ("set",) if to == "auto" else ("moved", "moving", "already")
+    if code != 0 or step["status"] not in accepted:
         step.update(ok=False, why=(body.get("why") or text)[-600:])
         if reason := rig_move_reason(body, text):
             step["rig"] = reason
+        return step
+    if to == "auto":
+        # A move to local would clear the policy we just set. The policy call returns the observed place.
+        step["ok"] = step["policy"] == "auto" and step["answer_place"] == frm
+        if not step["ok"]:
+            step["why"] = f"expected AutoCloud policy on {frm}, got {step['policy']} on {step['answer_place']}"
+        return step
+    expected_policy = "here" if to == "local" else "auto" if frm == "auto" else "cloud"
+    if step["policy"] != expected_policy:
+        step.update(ok=False, why=f"expected {expected_policy} policy on {to}, got {step['policy']}")
+        return step
+    if step["status"] in ("moved", "already") and step["answer_place"] != to:
+        step.update(ok=False, why=f"expected the chat on {to}, got {step['answer_place']}")
         return step
     polls, status, read = 0, "", {}
     while time.monotonic() - t0 < LAND_DEADLINE_S:
@@ -452,10 +477,11 @@ def turn(cli: str, env: dict, sid: str, place: str, out: Path, word: str) -> dic
     """One prompt and its reply while the chat is on PLACE: the reply must carry WORD."""
     t0 = time.monotonic()
     code, answer, text = call(cli, env, ["chat", "send", sid, "--wait", "--timeout", "300s", "--json",
-                                         f"Reply with only the word {word}."], timeout=330)
+                                         f"Reply with exactly: {word}."], timeout=330)
     (out / f"turn-{place}-{word}.json").write_text(text + "\n")
     step = {"turn": place, "word": word, "exit": code, "reply_ms": round((time.monotonic() - t0) * 1000)}
-    step["ok"] = code == 0 and word in (json.dumps(answer) if answer else text).lower()
+    reply = payload(answer).get("reply")
+    step["ok"] = code == 0 and isinstance(reply, str) and reply.strip().lower() == word
     if not step["ok"]:
         step["why"] = f"exit {code}: {text[-600:]}"
     return step
@@ -524,17 +550,21 @@ def rig_move_reason(body: dict, text: str = "") -> str:
 
 def agent_move(cli: str, env: dict, sid: str, to: str, out: Path) -> tuple[int, dict, str]:
     """The chat's own agent runs the move from its shell; its reply carries the JSON it printed."""
-    prompt = (f"Run this exact shell command once and reply with only its output, nothing else: "
+    prompt = (f"Run this exact shell command once and reply with only its output, nothing else:\n"
               f"{bridge_command(sid, to)}")
     code, answer, text = call(cli, env, ["chat", "send", sid, "--wait", "--timeout", "300s", "--json", prompt],
                               timeout=330)
-    (out / "agent-send.json").write_text(text + "\n")
-    if code == 2:
-        return code, {}, f"the agent waits on a permission (or bad arguments): {text}"
-    reply = json.dumps(answer) if answer else text
+    (out / f"agent-send-{to}.json").write_text(text + "\n")
+    if code != 0:
+        return code, {}, f"the agent command exited {code}: {text}"
+    reply = payload(answer).get("reply")
+    if not isinstance(reply, str):
+        return 2, {}, "the agent response has no reply text"
     for blob in _json_objects(reply):
-        if blob.get("status") in ("moved", "already"):
+        if blob.get("status") in ("moved", "already", "set"):
             return 0, blob, json.dumps(blob)
+        if isinstance(blob.get("error"), dict):
+            return 1, blob, json.dumps(blob)
     return 2, {}, f"the agent's reply carried no move answer: {reply[-800:]}"
 
 
@@ -618,6 +648,17 @@ def main() -> int:
                       "this Mac: this runner's user has no Claude Code or Codex for the copy, and Cloud v2 moves only a "
                       "chat of an agent it runs; nothing here can move to Cloud")
         print(f"CMV chat {sid} started here in {receipt['start_ms']} ms; {attempt_line(receipt)}")
+        if not args.local_only:
+            # Starting the chat acknowledges its seed prompt before the turn ends. A manual move requires an idle chat.
+            t0 = time.monotonic()
+            code, answer, reply_log = call(cli, env, ["chat", "wait", sid, "--timeout", "120s", "--json"], timeout=130)
+            (out / "seed-turn.json").write_text(reply_log + "\n")
+            reply = payload(answer).get("reply")
+            ready = code == 0 and isinstance(reply, str) and reply.strip().lower() == "ready"
+            receipt["seed_turn"] = {"ok": ready, "exit": code, "ms": round((time.monotonic() - t0) * 1000)}
+            if not ready:
+                print(f"CMV FAIL seed: expected ready before moving, exit {code}: {reply_log[-600:]}")
+                return finish(receipt, out, 1)
         BRIDGE["path"], BRIDGE["env"] = bridge_of(cli, env)
         sock = Path(BRIDGE["env"]["ACPMUX_SOCKET"])
         print(f"CMV bridge {BRIDGE['env']['CMUX_CLOUD_V2_URL']}; the copy's acpmux socket "
@@ -653,62 +694,31 @@ def main() -> int:
         receipt["local_only"] = True
         print("CMV PASS local-only: the chat started on the copy and reads local (no move was asked)")
         return finish(receipt, out, 0)
-    failed, paused = False, False
-    for n, (frm, to) in enumerate(DIRECTIONS, 1):
-        step = move(cli, env, sid, frm, to, out, n)
+    for n, (frm, to, by) in enumerate(DIRECTIONS, 1):
+        step = move(cli, env, sid, frm, to, out, n, agent=by == "agent")
         receipt["steps"].append(step)
+        label = f"{ARROW[frm]}->{ARROW[to]} by {by}"
         if step.get("rig"):
             receipt["rig"] = step["rig"]
-            print(f"CMV FAIL rig {ARROW[frm]}->{ARROW[to]}: {step['rig']}")
+            print(f"CMV FAIL rig {label}: {step['rig']}")
             return finish(receipt, out, 3)
-        label = f"{ARROW[frm]}->{ARROW[to]}"
-        if step["ok"]:
+        if not step["ok"]:
+            print(f"CMV FAIL {label}: {step.get('why')}")
+            return finish(receipt, out, 1)
+        if to == "auto":
+            print(f"CMV PASS {label}: policy {step['policy']}, chat on {step['answer_place']} "
+                  f"after {step['answered_ms']} ms")
+        else:
             print(f"CMV PASS {label} {step['status']} answered {step['answered_ms']} ms, reads {step['read_back']} "
                   f"at {step['landed_ms']} ms ({step['polls']} reads)")
-            if to == "auto":
-                # AutoCloud is only done when a prompt there gets its reply (autocloud-rc journey).
-                said = turn(cli, env, sid, to, out, f"pong{n}")
-                receipt["steps"].append(said)
-                if said["ok"]:
-                    print(f"CMV PASS turn on A after {label}: replied in {said['reply_ms']} ms")
-                else:
-                    failed = True
-                    print(f"CMV FAIL turn on A after {label}: {said['why']}")
-                    break
-                if not paused:
-                    # The journey pauses and resumes the first AutoCloud chat it reaches (autocloud-rc).
-                    paused = True
-                    woke, steps = pause_resume(cli, env, sid, out)
-                    receipt["steps"].extend(steps)
-                    if not woke:
-                        failed = True
-                        break
-        else:
-            failed = True
-            print(f"CMV FAIL {label}: {step.get('why')}")
-            break
-    if not failed:
-        step = move(cli, env, sid, "local", "cloud", out, 7, agent=True)
-        receipt["steps"].append(step)
-        if step.get("rig"):
-            receipt["rig"] = step["rig"]
-            print(f"CMV FAIL rig agent L->C: {step['rig']}")
-            return finish(receipt, out, 3)
-        if step["ok"]:
-            print(f"CMV PASS agent L->C {step['status']} answered {step['answered_ms']} ms (agent turn), reads "
-                  f"{step['read_back']} at {step['landed_ms']} ms")
-            back = move(cli, env, sid, "cloud", "local", out, 8)
-            receipt["steps"].append(back)
-            if back.get("rig"):
-                receipt["rig"] = back["rig"]
-                print(f"CMV FAIL rig home C->L: {back['rig']}")
-                return finish(receipt, out, 3)
-            print(f"CMV {'PASS' if back['ok'] else 'FAIL'} home C->L {back.get('landed_ms')} ms")
-            failed = failed or not back["ok"]
-        else:
-            failed = True
-            print(f"CMV FAIL agent L->C: {step.get('why')}")
-    return finish(receipt, out, 1 if failed else 0)
+        if by == "agent" and to == "auto":
+            said = turn(cli, env, sid, step["answer_place"], out, f"pong{n}")
+            receipt["steps"].append(said)
+            if not said["ok"]:
+                print(f"CMV FAIL turn after {label}: {said['why']}")
+                return finish(receipt, out, 1)
+            print(f"CMV PASS turn after {label}: replied in {said['reply_ms']} ms")
+    return finish(receipt, out, 0)
 
 
 def finish(receipt: dict, out: Path, code: int) -> int:
