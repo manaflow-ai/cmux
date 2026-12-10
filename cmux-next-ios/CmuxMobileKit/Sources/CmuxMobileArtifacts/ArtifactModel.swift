@@ -351,7 +351,7 @@ public struct ArtifactExtractor: Sendable {
     ///
     /// Linear in the list (times a reference's length squared): each whole lists its pieces once,
     /// and each reference is looked up among them. Checking every reference against every whole
-    /// took 126 s for 10,000 paths on Linux (ArtifactMemCapTests), with the list at its cap.
+    /// took 126 s for 10,000 paths in CI (ArtifactMemCapTests), with the list at its cap.
     public static func droppingFragments(_ list: [TerminalArtifact]) -> [TerminalArtifact] {
         var wholes: [String] = []
         for artifact in list where artifact.kind != .link {

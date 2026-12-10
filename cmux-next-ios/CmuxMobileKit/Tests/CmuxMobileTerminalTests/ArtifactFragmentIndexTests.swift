@@ -3,7 +3,7 @@ import Foundation
 import Testing
 
 /// `ArtifactExtractor.droppingFragments` must not check every reference against every whole: that
-/// took 126 s for 10,000 paths on Linux (ArtifactMemCapTests). Whatever it does instead, it drops
+/// took 126 s for 10,000 paths in CI (ArtifactMemCapTests). Whatever it does instead, it drops
 /// exactly what the pairwise check dropped: `pairwise` below is that check, kept as the oracle.
 @Suite struct ArtifactFragmentIndexTests {
     @Test func dropsWhatThePairwiseCheckDropped() {
