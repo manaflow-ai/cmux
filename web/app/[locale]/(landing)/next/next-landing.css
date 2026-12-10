@@ -459,8 +459,8 @@
 
 @media (min-width: 48rem) {
   .next-hero-stage {
-    /* Grow from the text column to the classic hero width, with 24px gutters. */
-    margin-inline: max(calc(48rem - 100vw), calc((100% - min(90rem, 100vw - 3rem)) / 2));
+    /* Grow from the text column to the original 72rem limit. */
+    margin-inline: max(calc(48rem - 100vw), calc((100% - min(72rem, 100vw - 3rem)) / 2));
   }
 }
 
