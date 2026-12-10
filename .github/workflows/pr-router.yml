@@ -190,8 +190,6 @@ jobs:
             scripts/cmux-next/cmux-tui-tree-inputs.txt
             ci/steps.toml
             ci/steps.d/
-            ci/test-reads.txt
-            ci/shell-guard-reads.txt
             .github/workflows/
             .github/actions/
             .github/actionlint.yaml
@@ -1220,8 +1218,6 @@ jobs:
             scripts/ci/deadline_http.py
             ci/steps.toml
             ci/steps.d/
-            ci/test-reads.txt
-            ci/shell-guard-reads.txt
             .gitmodules
           sparse-checkout-cone-mode: false
           persist-credentials: false
