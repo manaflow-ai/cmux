@@ -48,7 +48,13 @@ fn exclude_matches_names_and_prefixes_but_never_acpmux_wiring() {
     assert!(excluded("SECRET", &p));
     assert!(!excluded("SECRET_2", &p));
     assert!(!excluded("ACPMUX_SOCKET", &p));
-    assert!(!excluded(crate::agent_tools::AGENT_SESSION_ENV, &p));
+    for key in [
+        crate::agent_tools::AGENT_SESSION_ENV,
+        crate::agent_tools::AGENT_SESSION_ID_ENV,
+        crate::agent_tools::AGENT_HARNESS_ENV,
+    ] {
+        assert!(!excluded(key, &p), "{key}");
+    }
     for key in crate::person_tokens::CALLER_ENV_KEYS {
         assert!(!excluded(key, &p), "{key}");
     }

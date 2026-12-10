@@ -1428,7 +1428,9 @@ VIEWER_ARGS = {"--caps": r"[a-z0-9._-]+(,[a-z0-9._-]+)*"}
 # The third is cmux-encode's (videotoolbox.rs power_efficiency): VideoToolbox's
 # MaximizePowerEfficiency hint, 1 on, 0 off (unset: the shipping default).
 HOST_ENV = {"CMUX_RD_SCK_QUEUE_DEPTH": r"[3-8]", "CMUX_RD_MAC_MAX_REFRESH": r"[01]",
-            "CMUX_RD_VT_POWER_EFFICIENT": r"[01]"}
+            "CMUX_RD_VT_POWER_EFFICIENT": r"[01]",
+            # cmux-encode videotoolbox.rs: ultra's frame-size guard on or off, and a fixed ultra QP floor.
+            "CMUX_RD_VT_ULTRA_GUARD": r"on|off", "CMUX_RD_VT_ULTRA_MIN_QP": r"[1-9]|[1-4][0-9]|5[01]"}
 
 
 def checked_env(items):
