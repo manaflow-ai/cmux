@@ -85,11 +85,11 @@ pub(super) const NODE_KEY_MADE: &str = "machine-join.node-key-made.json";
 
 /// The node key a join in `home` redeems with, made when there is none. A key it made is marked
 /// ([`NODE_KEY_MADE`], after the key, so a stop between keeps the key); one already there is not.
-pub(super) fn node_key_for_join_at(home: &Path) -> Result<crate::cli::mesh_node_key::NodeKeypair> {
+pub(super) fn node_key_for_join_at(home: &Path) -> Result<crate::mesh_node_key::NodeKeypair> {
     let existed =
         std::fs::symlink_metadata(home.join(cmux_link::key_holder::KeyFile::Node.file_name()))
             .is_ok();
-    let key = crate::cli::mesh_node_key::load_or_create_at(home)?;
+    let key = crate::mesh_node_key::load_or_create_at(home)?;
     if !existed {
         crate::config::private_state_dir(home)?;
         recovery::write_durable(&home.join(NODE_KEY_MADE), b"{}", true)?;
@@ -102,7 +102,7 @@ pub(super) fn node_key_for_join_at(home: &Path) -> Result<crate::cli::mesh_node_
 /// the key), and, checked under it, the link did not adopt the key
 /// (`mesh_node_key::lock_to_remove`).
 fn node_key_removable(home: &Path) -> Result<Option<cmux_link::key_holder::KeyHolder>> {
-    use crate::cli::mesh_node_key::{RemoveLock, lock_to_remove};
+    use crate::mesh_node_key::{RemoveLock, lock_to_remove};
     if std::fs::symlink_metadata(cmux_link::key_holder::KeyFile::Node.path_in(home)).is_err() {
         return Ok(None);
     }
@@ -507,7 +507,7 @@ mod tests {
         let key = |home: &Path| std::fs::read(home.join("node.wg.key")).unwrap();
         // There before the join: the join redeems with it, and its leave keeps it.
         let home = tempfile::tempdir().unwrap();
-        crate::cli::mesh_node_key::load_or_create_at(home.path()).unwrap();
+        crate::mesh_node_key::load_or_create_at(home.path()).unwrap();
         let before = key(home.path());
         node_key_for_join_at(home.path()).unwrap();
         assert!(!home.path().join(NODE_KEY_MADE).exists());
@@ -536,7 +536,7 @@ mod tests {
         // whether the record is marked cloned or the caller found the copy.
         for marked in [true, false] {
             let home = tempfile::tempdir().unwrap();
-            crate::cli::mesh_node_key::load_or_create_at(home.path()).unwrap();
+            crate::mesh_node_key::load_or_create_at(home.path()).unwrap();
             record(home.path());
             if marked {
                 let mut copied = load_at(home.path()).unwrap().unwrap();

@@ -39,6 +39,7 @@ on:
       # Scripts and actions its steps run (as on push).
       - .github/actions/setup-cmux-tui-rust/action.yml
       - scripts/select-ci-xcode.sh
+      - scripts/ci/fetch-xcodegen.sh
   push:
     branches: [feat-cmux-next]
     paths:
@@ -53,6 +54,7 @@ on:
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
       - .github/actions/setup-cmux-tui-rust/action.yml
       - scripts/select-ci-xcode.sh
+      - scripts/ci/fetch-xcodegen.sh
   workflow_dispatch:
     inputs:
       ref:
@@ -114,7 +116,8 @@ jobs:
       # The pinned XcodeGen, never `brew install`: fleet Macs run CI as separate users, and a job's user may not own
       # /opt/homebrew ("Permission denied ... homebrew/locks" failed this step on such a user, 2026-12-09).
       # scripts/ci/fetch-xcodegen.sh takes the fleet tools copy or this user's cached, sha256-checked download;
-      # the pin equals scripts/ci/cmux-next-ios-sim.sh's and first-user-journey-ios.yml's.
+      # tests/test_ci_workflow_fleet_mac_brew.py keeps the pin equal to scripts/ci/cmux-next-ios-sim.sh's and
+      # first-user-journey-ios.yml's.
       - name: Install xcodegen
         env:
           GH_TOKEN: ${{ github.token }}
@@ -131,6 +134,9 @@ jobs:
       # dispatch names runtime builds to pin one (a matched before and after). A host without them,
       # or without the phone, fails here as a missing runtime, before anything is built, not later as
       # a stress run that measured nothing.
+      # --probe creates the phone once on the picked runtime and falls back to the next runtime when simctl refuses it
+      # (run 48321822344: a host listed iOS 27.2 as available, yet `simctl create` failed "runtime path not found"
+      # three times and all 24 cases measured nothing). Taken only once the picker has it (a cmux-infra pin bump).
       - name: Pick the simulator
         id: pick
         env:
@@ -138,10 +144,15 @@ jobs:
           STRESS_DEVICE: ${{ inputs.device || 'iPhone,17,Pro' }}
         run: |
           set -uo pipefail
-          if ! picked="$(xcrun simctl list -j runtimes devicetypes | python3 -I scripts/ci/ios_sim_runtime.py --device "$STRESS_DEVICE" --with-name 2>&1)"; then
+          probe=
+          if grep -q -- '"--probe"' scripts/ci/ios_sim_runtime.py; then probe=--probe; fi
+          if ! picked="$(xcrun simctl list -j runtimes devicetypes | python3 -I scripts/ci/ios_sim_runtime.py --device "$STRESS_DEVICE" --with-name $probe 2>"$RUNNER_TEMP/pick.err")"; then
+            picked="$(cat "$RUNNER_TEMP/pick.err")"
             echo "::error::PagedList stress: runtime missing on $(hostname -s): $picked"
             exit 1
           fi
+          # A runtime the picker skipped (files gone, or simctl create refused it) is named here.
+          grep -F 'skipping' "$RUNNER_TEMP/pick.err" | sed 's/^/::warning::PagedList stress: /' || true
           runtime="${picked%% *}"
           line="$(xcrun simctl list runtimes available | grep -F -- "$runtime" | head -1)"
           echo "simulator: ${picked#* * } on ${line:-$runtime}, host $(hostname -s)" | tee -a "$GITHUB_STEP_SUMMARY"
