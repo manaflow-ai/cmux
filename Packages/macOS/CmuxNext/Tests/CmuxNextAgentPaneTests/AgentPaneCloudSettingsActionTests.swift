@@ -15,7 +15,8 @@ struct AgentPaneCloudSettingsActionTests {
         var ran: [String] = []
         var arguments: [[String: String]] = []
         model.onRunAction = { id, args in ran.append(id); arguments.append(args); return .ran }
-        #expect(await model.respond(to: .runAction("openSettings"))["ok"] as? Bool == true)
+        let request = AgentPaneRequest(body: ["method": "action.run", "params": ["id": "openSettings"]])
+        #expect(await model.respond(to: request)["ok"] as? Bool == true)
         #expect(ran == ["openSettings"])
         #expect(arguments == [["route": "#/settings/cloud"]])
     }
@@ -26,7 +27,8 @@ struct AgentPaneCloudSettingsActionTests {
         model.onRunAction = { _, args in arguments.append(args); return .ran }
         for section in ["projects", "connections", "machineSize", "cloud", "#/settings/developer", "../projects"] {
             model.transport.gestures.record()
-            #expect(await model.respond(to: .runAction("openSettings", section: section))["ok"] as? Bool == true)
+            let request = AgentPaneRequest(body: ["method": "action.run", "params": ["id": "openSettings", "section": section]])
+            #expect(await model.respond(to: request)["ok"] as? Bool == true)
         }
         #expect(arguments.map { $0["route"] } == [
             "#/settings/projects", "#/settings/integrations", "#/settings/machines?focus=cloud.defaultMachineSize",
@@ -34,21 +36,27 @@ struct AgentPaneCloudSettingsActionTests {
         ])
     }
 
-    /// Cloud options > Environment variables > Open Projects & Setup: the page opens on the chat's environment. An
-    /// id that is not a plain token, or one named for another page, never reaches the route.
-    @Test func projectsOpensOnTheNamedEnvironmentOnly() async {
+    /// Projects & Setup opens on the chat's environment and team when they are valid route tokens.
+    @Test func projectsOpensOnTheNamedEnvironmentAndTeam() async {
         let model = AgentPaneModel(host: NoHost())
         var routes: [String?] = []
         model.onRunAction = { _, args in routes.append(args["route"]); return .ran }
-        for (section, environment) in [("projects", "env_01JABC-x"), ("projects", "env?focus=x"), ("projects", "../cloud"),
-                                       ("cloud", "env_01JABC"), ("projects", String(repeating: "a", count: 129))] {
+        for (section, environment, team) in [
+            ("projects", "env_01JABC-x", "team-12"),
+            ("projects", "env?focus=x", "team-12"),
+            ("projects", "../cloud", "team&focus=x"),
+            ("cloud", "env_01JABC", "team-12"),
+            ("projects", String(repeating: "a", count: 129), ""),
+        ] {
             model.transport.gestures.record()
-            #expect(await model.respond(to: .runAction("openSettings", environment: environment, section: section))["ok"] as? Bool == true)
+            let request = AgentPaneRequest(body: ["method": "action.run", "params": [
+                "id": "openSettings", "section": section, "environment": environment, "team": team,
+            ]])
+            #expect(await model.respond(to: request)["ok"] as? Bool == true)
         }
         #expect(routes == [
-            "#/settings/projects?focus=env_01JABC-x", "#/settings/projects", "#/settings/projects",
-            "#/settings/cloud", "#/settings/projects",
+            "#/settings/projects?focus=env_01JABC-x&team=team-12", "#/settings/projects?team=team-12",
+            "#/settings/projects", "#/settings/cloud", "#/settings/projects",
         ])
-        #expect(AgentPaneModel.settingsRoute("#/settings/projects", section: "projects", environment: nil) == "#/settings/projects")
     }
 }

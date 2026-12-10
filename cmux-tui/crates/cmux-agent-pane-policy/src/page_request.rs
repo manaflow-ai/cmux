@@ -523,7 +523,10 @@ fn run_action(p: &Params) -> Option<Value> {
     } else {
         p.optional("section", |_| false)?;
         p.optional("team", |_| false)?;
-        (p.optional("environment", |e| id == "newCloudMachine" && is_cloud_environment_id(e))?, None)
+        (
+            p.optional("environment", |e| id == "newCloudMachine" && is_cloud_environment_id(e))?,
+            None,
+        )
     };
     let handoff = p.optional("handoff", |h| id == "palette.newCloudChat" && is_handoff_token(h))?;
     let app = p.optional("app", |a| EDITOR_ACTIONS.contains(&id) && is_editor_id(a))?;
