@@ -35,6 +35,11 @@ import Testing
         }
     }
 
+    /// The page's words that its route is drawn, answered by the test.
+    private final class Routes {
+        var asked: [@MainActor () -> Void] = []
+    }
+
     private struct Shown {
         let window: NSWindow
         let page: PageWebView
@@ -286,6 +291,44 @@ import Testing
         #expect(shown.page.drawn.lastArrival == nil)
     }
 
+    /// Settings reopened for the first time after a launch showed its pane EMPTY for 1 or 2 refreshes wherever no
+    /// hold covered the kept page's return (10 of 10 launches of a Release build; none of the 9 later reopens): a
+    /// page shown again at the size it drew at kept its paint, so its pane showed it at once, and WebKit showed
+    /// nothing in that view until the web process drew again. The first return owes its frame; later ones do not.
+    @Test func aKeptPagesFirstReturnOwesItsFrameAndALaterReturnKeepsItsPaint() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shown = try await showPage(wide)
+        defer { shown.close() }
+        let page = shown.page
+        let frames = shown.frames
+        let host = try #require(shown.window.contentView)
+        // Its first open: painted, and a frame at the size it has there presented.
+        page.notePainted()
+        frames.answer()
+        try #require(page.hasPainted && page.drawn.has(wide), "the page holds no frame at the size it has in its window")
+
+        // Its tab closed (the page is kept, out of any window) and its keeper shows it again in the same place.
+        page.removeFromSuperview()
+        page.drawn.returns(at: nil)
+        host.addSubview(page)
+        page.drawn.cameOnScreen(in: host)
+        #expect(!page.hasPainted, "the kept page's first return counted as painted before it presented a frame there")
+        #expect(frames.sizes == [wide])
+        frames.answer()
+        #expect(page.hasPainted)
+        let arrival = try #require(page.drawn.lastArrival, "the first return's wait was not kept")
+        #expect(arrival.cause.rawValue == "returned")
+        #expect(arrival.held == wide)
+        #expect(arrival.size == wide)
+
+        page.removeFromSuperview()
+        page.drawn.returns(at: nil)
+        host.addSubview(page)
+        page.drawn.cameOnScreen(in: host)
+        #expect(page.hasPainted, "a later return at the size the page drew at was made to wait")
+        #expect(frames.asked.isEmpty)
+    }
+
     /// A page tab's view came on screen: its page is tracked from then on, also one that has not painted (a claimed
     /// spare, whose paint then waits for its frame), and a painted one holding another size's frame is unpainted again.
     @Test func aHostComingOnScreenTracksItsPageAndTakesBackAStaleFrame() async throws {
@@ -316,6 +359,105 @@ import Testing
     /// A frame that never answers (the web process gone in the wait) must not leave the page unpainted for good: every
     /// later show of it would then keep the tab before it to the hold's limit. After ``PageDrawnSize/giveUp`` it counts
     /// as painted, as it did before it was tracked, and its size stays unknown.
+    /// Settings kept after its tab closed and opened again on another section by a link: the tab showed the old
+    /// section's rows under the new selection for six refreshes (film 2026-12-08). A page asked for a route while
+    /// nobody can see it holds the old route's frame: its paint waits for the page's word that the route is drawn,
+    /// then for a frame, and its host keeps what it showed until then.
+    @Test func aPageReroutedOutOfSightIsUnpaintedUntilItDrewTheRoute() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shown = try await showPage(wide)
+        defer { shown.close() }
+        shown.page.notePainted()
+        shown.frames.answer()
+        let routes = Routes()
+        shown.page.drawn.routeWait = { routes.asked.append($0) }
+        shown.page.removeFromSuperview()
+
+        shown.page.reopen(route: "#/other")
+        #expect(!shown.page.hasPainted, "a page that holds another route's frame still counted as painted")
+        #expect(routes.asked.isEmpty && shown.frames.asked.isEmpty, "a page nobody can see was asked for a frame")
+        shown.window.contentView?.addSubview(shown.page)
+        shown.page.drawn.reconcile()
+        #expect(routes.asked.count == 1)
+        #expect(shown.frames.asked.isEmpty, "a frame was asked for before the page said its route is drawn")
+        routes.asked.removeFirst()()
+        #expect(shown.frames.sizes == [wide])
+        #expect(!shown.page.hasPainted)
+        shown.frames.answer()
+        #expect(shown.page.hasPainted)
+        let arrival = try #require(shown.page.drawn.lastArrival)
+        #expect(arrival.cause == .route)
+        #expect(arrival.size == wide)
+    }
+
+    /// A page on screen changes route in sight: its host shows it, so nothing is held.
+    @Test func aPageReroutedInSightKeepsItsPaint() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shown = try await showPage(wide)
+        defer { shown.close() }
+        shown.page.notePainted()
+        shown.frames.answer()
+        let routes = Routes()
+        shown.page.drawn.routeWait = { routes.asked.append($0) }
+
+        shown.page.reopen(route: "#/other")
+        #expect(shown.page.hasPainted, "a route change the reader watches took the page's paint back")
+        #expect(routes.asked.isEmpty)
+        #expect(shown.page.drawn.lastArrival == nil)
+    }
+
+    /// The Settings page made ahead of its first open (``KeptPage``), opened by a link to a section: it has not painted,
+    /// so its first paint stays owed as it is, and the frame that paint waits for asks the route first. Its values
+    /// were read for the section it was made on: a frame taken before the route drew would show that section.
+    @Test func aPageNotPaintedYetAskedForARouteOutOfSightDrawsItBeforeItsFirstPaintCounts() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shown = try await showPage(wide)
+        defer { shown.close() }
+        let routes = Routes()
+        shown.page.drawn.routeWait = { routes.asked.append($0) }
+        shown.page.removeFromSuperview()
+
+        shown.page.reopen(route: "#/other")
+        #expect(!shown.page.hasPainted)
+        #expect(shown.page.drawn.framePrelude == PageDrawnSize.routeDrawnScript, "the page's first frame would not ask for the route")
+        #expect(routes.asked.isEmpty && shown.frames.asked.isEmpty, "a page nobody can see was asked for a frame")
+        shown.window.contentView?.addSubview(shown.page)
+        shown.page.drawn.confirmPaint() // the document's paint probe, run once the page is where it shows
+        #expect(routes.asked.count == 1)
+        #expect(shown.frames.asked.isEmpty, "a frame was asked for before the page said its route is drawn")
+        routes.asked.removeFirst()()
+        #expect(shown.frames.sizes == [wide])
+        #expect(!shown.page.hasPainted)
+        shown.frames.answer()
+        #expect(shown.page.hasPainted)
+        #expect(shown.page.drawn.lastArrival?.cause == .document)
+        #expect(shown.page.drawn.framePrelude.isEmpty, "a painted page still asks for a route before every frame")
+    }
+
+    /// A page that never says its route is drawn counts as painted at the bound; its late word asks for nothing.
+    @Test func aRouteThatNeverAnswersCountsAfterTheBound() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let shown = try await showPage(wide)
+        defer { shown.close() }
+        shown.page.notePainted()
+        shown.frames.answer()
+        let routes = Routes()
+        shown.page.drawn.routeWait = { routes.asked.append($0) }
+        shown.page.isHidden = true
+        shown.page.reopen(route: "#/other")
+        shown.page.isHidden = false
+        shown.page.drawn.reconcile()
+        #expect(routes.asked.count == 1 && !shown.page.hasPainted)
+        try await shown.clock.waitForSleeper()
+        shown.clock.advance(by: PageDrawnSize.giveUp)
+        await until { shown.page.hasPainted }
+        #expect(shown.page.drawn.lastArrival?.gaveUp == true)
+        #expect(shown.page.drawn.lastArrival?.cause == .route)
+        let asked = shown.frames.asked.count
+        routes.asked.removeFirst()()
+        #expect(shown.frames.asked.count == asked, "a route's word after the bound asked for a frame of the old wait")
+    }
+
     @Test func aPaintWhoseFrameNeverAnswersCountsAfterTheBound() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
         let shown = try await showPage(narrow)

@@ -334,7 +334,7 @@ impl Mux {
                     now_ms(),
                 )?;
                 let mut upsert = state_upsert(RESOURCE, &id, snapshot.clone());
-                upsert["patch"] = patch.clone();
+                store::set_field(&mut upsert, "patch", patch.clone())?;
                 changes.push(upsert);
                 changes.extend(close_changes(
                     transaction,

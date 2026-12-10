@@ -31,8 +31,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 [[ ${#RUNS[@]} -gt 0 ]] || RUNS=(null null edit edit)
-OUT="${OUT:-$(mktemp -d "${TMPDIR:-/tmp}/reload-swift-edit-profile.XXXXXX")}"
-mkdir -p "$OUT"
+. "$ROOT/scripts/measure/out-dir.sh"
+# OUT is the profile this run hands back (printed last), so it stays; with no --out, out-dir.sh makes one.
+OUT="$(measure_out_dir reload-swift-edit-profile.sh "$OUT")" || exit 2
 cd "$ROOT"
 [[ -f "$FILE" ]] || { echo "error: no $FILE" >&2; exit 1; }
 git diff --quiet -- "$FILE" || { echo "error: $FILE has local changes; the edit run would revert them" >&2; exit 1; }
@@ -41,7 +42,7 @@ now() { perl -MTime::HiRes=time -e 'printf "%.2f", time'; }
 stamp() { perl -MTime::HiRes=time -ne 'BEGIN { $| = 1; $t0 = shift @ARGV } printf "%7.2f %s", time - $t0, $_' "$1"; }
 
 n=0
-for run in "${RUNS[@]}"; do
+for run in ${RUNS[@]+"${RUNS[@]}"}; do
   n=$((n + 1))
   name="$run-$n"
   if [[ "$run" == edit ]]; then

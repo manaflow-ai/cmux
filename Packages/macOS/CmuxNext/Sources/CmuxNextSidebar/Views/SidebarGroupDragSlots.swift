@@ -16,7 +16,8 @@ import CoreGraphics
 @MainActor final class SidebarGroupDragSlots {
     typealias Block = SidebarGroupDragPlan.Block
 
-    /// The list without the dragged group, laid out once at lift.
+    /// The list without the dragged group, as it was at lift: the shown layout with the group's rows taken out, or
+    /// laid out once where that cannot be done (`SidebarLayout.lifting`).
     let base: SidebarLayout
     /// Where the group's top was at lift (base coordinates).
     let groupTop: CGFloat

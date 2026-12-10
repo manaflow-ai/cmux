@@ -2,15 +2,14 @@
 # fleet Mac, a fresh profile then the same profile relaunched, with shots of every step and a video of the fresh walk.
 # Leo, 2026-11-30: "there's prob a lot more lifecycle flows we need to audit and just have down pat for everybody".
 # A step in this table needs no controller registration (`cmux-ci run --step lifecycle-accounts-walk --ref SHA`).
-# It runs only by name: a change to the walk, to the pipeline (ci_steps.PIPELINE_PATHS) or an unknown diff still routes
-# it into pr-pipeline.yml's mac job and the post-merge mac batch, where a 30 min walk of the published NIGHTLY says
-# nothing about the change, so its first line exits 0 unless `ci/run step` named it (CI_STEP_NAMED; every other mac
-# step asks scripts/ci/mac_tiers.py first, tests/test_ci_step_table.py MacJobTest).
+# It runs only by name: the walk concerns the published NIGHTLY, not a PR or a post-merge change. The table excludes
+# it from routed jobs, and the first line still requires the marker supplied by `ci/run step` (CI_STEP_NAMED).
 [step.lifecycle-accounts-walk]
 job = "mac"
+class = "named"
 timeout = 1800
 alone = true
-# A routed run's skip is no result of the walk: never store it as a pass.
+# Never reuse a walk of a potentially different published NIGHTLY.
 reuse = false
 title = "Accounts lifecycle walk (NIGHTLY, fresh and existing profile)"
 about = "scripts/lifecycle/accounts-walk.sh: steps 1 to 3 and the relaunch on a side copy of the NIGHTLY; report in .build/accounts-walk/report.tgz"

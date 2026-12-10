@@ -277,7 +277,7 @@ extension SidebarViewComponents {
         if lastState != nil, profileChanged, model.docDrag != nil { updateBands(reloadsList: false) }
         // A band's runs are cut where the list's groups sit (`SidebarBandRuns`): a group that starts or stops listing
         // rows here cuts them again, with the rows.
-        if rowsChanged, model.docDrag != nil, let blocks = list.blocks, !(state.bandOrder.isEmpty && blocks.bands.isEmpty),
+        if rowsChanged, model.docDrag != nil, let blocks = list.givenBlocks, !(state.bandOrder.isEmpty && blocks.bands.isEmpty),
            !blocks.cutIsCurrent(orders: state.bandOrder, groups: model.bandGroups) { updateBands(reloadsList: false) }
         if listChanged {
             if profileChanged {

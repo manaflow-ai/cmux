@@ -157,14 +157,14 @@ extension SidebarViewComponents {
             }
             aboveRegion.update(content(loose.filter { !$0.items.isEmpty }), width: width)
             // Only the items' looks changed (a pinned workspace's status or progress, a badge): drawn in place.
-            if list.blocks != blocks, !(reloadsList && list.patchBlocks(blocks)) {
+            if list.givenBlocks != blocks, !(reloadsList && list.patchBlocks(blocks)) {
                 list.blocks = blocks
                 // The document changed under the list (an item added, a section an agent filled): calm, not under the pointer.
                 if reloadsList { list.showModelChange(animates: true) }
             }
         } else {
             aboveRegion.update(content(shownAbove), width: width)
-            if list.blocks != nil {
+            if list.givenBlocks != nil {
                 list.blocks = nil
                 list.reload(animated: false)
             }
