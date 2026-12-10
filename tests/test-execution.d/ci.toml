@@ -1613,6 +1613,10 @@ path = "tests/test_ci_tui_lib_changed_tests.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_tui_linux_pool_warm.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_tui_rerun_leg_rereads_pool.py"
 lane = "linux-guard"
 
