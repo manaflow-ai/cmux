@@ -4,7 +4,7 @@
 // migrations and their data stay where they are, and it reaches the API Worker over the `API` service binding.
 // `bun scripts/front-config.ts` writes; `--check` exits 1 when the committed file differs (test-node/front-config.test.ts).
 import { readFileSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 type DoBinding = { name: string; class_name: string; script_name?: string }
@@ -59,7 +59,7 @@ export const frontConfig = (apiConfig: string): string => {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  const dir = fileURLToPath(new URL("..", import.meta.url))
+  const dir = join(dirname(fileURLToPath(import.meta.url)), "..")
   const want = frontConfig(readFileSync(join(dir, "wrangler.jsonc"), "utf8"))
   const path = join(dir, "wrangler.front.jsonc")
   if (process.argv.includes("--check")) {
