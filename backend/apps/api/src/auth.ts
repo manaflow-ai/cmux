@@ -15,7 +15,7 @@ import {
 } from "jose";
 import { personalTeamIdFor, userIdFor } from "./domains/user.ts"
 import type { BuildSpace, Env } from "./env.ts"
-import { LinkKeysUnreachable, linkedVerifierFor, type LinkedVerifier } from "./front-link.ts"
+import { LinkKeysUnreachable, linkedVerifierFor, type VerifyWith } from "./front-link.ts"
 
 const STACK_API = "https://api.stack-auth.com"
 export const ACCESS_TOKEN_TTL_SECONDS = 600
@@ -199,7 +199,7 @@ export const mintAccessToken = async (env: Env, c: InstallClaims) => {
  * The keys install tokens are verified with: the Worker's own public key, or on the front Worker, which holds no
  * private key (front.ts), the API Worker's public keys read over FRONT_LINK (front-link.ts).
  */
-const installKeys = (env: Env): LinkedVerifier =>
+const installKeys = (env: Env): VerifyWith =>
   !env.JWT_PRIVATE_JWK && env.FRONT_LINK ? linkedVerifierFor(env.ENVIRONMENT, env.FRONT_LINK) : (verify) => verify(createLocalJWKSet(publicJwks(env) as { keys: Array<JWK> }))
 
 const installPrincipal = async (env: Env, token: string): Promise<Principal | "unreachable" | undefined> => {
@@ -234,7 +234,7 @@ const installPrincipal = async (env: Env, token: string): Promise<Principal | "u
       ...(isDevSpace(env.BUILD_SPACE) ? { build_space: env.BUILD_SPACE } : {})
     }
   } catch (e) {
-    // The front could not read the API's keys: the token was never judged.
+    // The front could not read the API's keys: the token was never judged (front.ts forwards before this can happen).
     return e instanceof LinkKeysUnreachable ? "unreachable" : undefined
   }
 }

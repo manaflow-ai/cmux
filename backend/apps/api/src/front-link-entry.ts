@@ -17,8 +17,15 @@ export class FrontLink extends WorkerEntrypoint<RawEnv> implements FrontLinkRpc 
     return publicJwks(spacedEnv(this.env, BASE_SPACE)) as { keys: Array<JWK> }
   }
 
-  async stackUserTeams(stackUser: string): Promise<ReadonlyArray<string> | "no_stack"> {
+  async stackUserTeams(stackUser: string): Promise<ReadonlyArray<string> | "no_stack" | "unread"> {
     const stack = stackServer(spacedEnv(this.env, BASE_SPACE))
-    return stack ? [...(await stack.listUserTeams(stackUser))] : "no_stack"
+    if (!stack) return "no_stack"
+    try {
+      return [...(await stack.listUserTeams(stackUser))]
+    } catch (e) {
+      // Stack did not answer the API: the front answers what the API's own heal would (stack-team-heal.ts), not `unchecked`.
+      console.error(JSON.stringify({ msg: "stack teams unreadable", error: e instanceof Error ? e.name : typeof e }))
+      return "unread"
+    }
   }
 }

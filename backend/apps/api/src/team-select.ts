@@ -41,7 +41,7 @@ export type TeamPrincipal = Principal & { readonly user: string; readonly team: 
 
 export type TeamSelection =
   | { readonly ok: true; readonly principal: TeamPrincipal }
-  | { readonly ok: false; readonly code: "auth.forbidden" | "team.not_member" | "owner.unreachable"; readonly message: string }
+  | { readonly ok: false; readonly code: "auth.forbidden" | "team.not_member" | "owner.unreachable"; readonly message: string; readonly unchecked?: true }
 
 export const selectTeam = async (env: Env, p: TeamPrincipal, asked: string | null | undefined, heal: StackHealDeps = stackHealDeps(env)): Promise<TeamSelection> => {
   const requested = requestedTeam(env, p, asked)
@@ -60,7 +60,7 @@ export const selectTeam = async (env: Env, p: TeamPrincipal, asked: string | nul
     console.error(JSON.stringify({ msg: "team selection unreachable", error: String(e).slice(0, 200) }))
     return { ok: false, code: "owner.unreachable", message: "team membership could not be checked; retry" }
   }
-  if ("pending" in check) return { ok: false, code: "owner.unreachable", message: `team membership is not confirmed yet (${check.pending}); retry` }
+  if ("pending" in check) return { ok: false, code: "owner.unreachable", message: `team membership is not confirmed yet (${check.pending}); retry`, ...(check.unchecked ? { unchecked: true as const } : {}) }
   // Its own code (cx-5xew review): clients tell "not a member" apart from a role or op refusal inside the team.
   if (!check.role) return { ok: false, code: "team.not_member", message: "not a member of this team" }
   return { ok: true, principal: { ...p, team } }

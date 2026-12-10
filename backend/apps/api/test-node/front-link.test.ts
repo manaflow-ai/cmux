@@ -1,6 +1,6 @@
 import { exportJWK, generateKeyPair, jwtVerify, SignJWT, type JWK } from "jose"
 import { describe, expect, it } from "vitest"
-import { LINK_KEYS_COOLDOWN_MS, LINK_KEYS_MAX_AGE_MS, LinkKeysUnreachable, linkedStack, linkedVerifier, type FrontLinkRpc } from "../src/front-link.ts"
+import { forwardedUnchecked, isUnchecked, LINK_KEYS_COOLDOWN_MS, LINK_KEYS_MAX_AGE_MS, LinkKeysUnreachable, LinkUnchecked, linkedStack, linkedVerifier, markUnchecked, type FrontLinkRpc } from "../src/front-link.ts"
 
 // The front Worker's side of FRONT_LINK (src/front-link.ts): install tokens verified with the API's public keys only,
 // and the Stack heal's reads answered by the API. Node: the module imports no Worker code.
@@ -124,7 +124,57 @@ describe("the Stack heal on the front, through the API", () => {
     expect(await linkedStack(stub("no_stack").link).listUserTeams("stack-user-1")).toEqual([])
   })
 
-  it("fails as a Stack read fails when the binding fails, so the heal leaves the check pending", async () => {
-    await expect(linkedStack(stub(new Error("binding unavailable")).link).listUserTeams("stack-user-1")).rejects.toThrow("binding unavailable")
+  it("fails as LinkUnchecked when the binding fails: the API was not asked, so the front forwards (stack-team-heal.ts `unchecked`)", async () => {
+    await expect(linkedStack(stub(new Error("binding unavailable")).link).listUserTeams("stack-user-1")).rejects.toBeInstanceOf(LinkUnchecked)
+  })
+
+  it("fails as a plain Stack read failure when Stack did not answer the API: the API's own heal answers the same pending", async () => {
+    const read = linkedStack(stub("unread").link).listUserTeams("stack-user-1")
+    await expect(read).rejects.toThrow("Stack did not answer the API")
+    await expect(read).rejects.not.toBeInstanceOf(LinkUnchecked)
+  })
+})
+
+describe("the front's unchecked outcome", () => {
+  it("is unchecked while no key set is held and the API's cannot be read, and ready once one is (front.ts forwards before entry)", async () => {
+    const k = await keyPair("k1")
+    const link = fakeLink([k.pub])
+    link.down = true
+    const verify = linkedVerifier(link, clock().now)
+    expect(await verify.ready()).toBe("unchecked")
+    link.down = false
+    expect(await verify.ready()).toBe("ready")
+    // A held set stays ready through a failed read, so a verification after `ready` is always judged.
+    link.down = true
+    expect(await verify.ready()).toBe("ready")
+    await expect(verify(async (keys) => jwtVerify(await k.sign(), keys, options))).resolves.toBeDefined()
+  })
+
+  it("marks only the responses a failed link call produced", () => {
+    const refused = Response.json({ error: { code: "owner.unreachable" } }, { status: 503 })
+    expect(isUnchecked(refused)).toBe(false)
+    expect(isUnchecked(markUnchecked(refused))).toBe(true)
+    expect(isUnchecked(Response.json({ error: { code: "owner.unreachable" } }, { status: 503 }))).toBe(false)
+  })
+
+  const socket = (protocols?: string, authorization?: string) =>
+    new Request("https://api.example/v1/wire/team", { headers: { upgrade: "websocket", ...(protocols ? { "sec-websocket-protocol": protocols } : {}), ...(authorization ? { authorization } : {}) } })
+
+  it("forwards a header-authenticated socket unchanged, issuing no ticket", async () => {
+    let issued = 0
+    const request = socket("cmux.wire.v1, team.t1", "Bearer abc")
+    const forwarded = await forwardedUnchecked(request, async () => (issued++, "fresh"))
+    expect(forwarded).toBe(request)
+    expect(issued).toBe(0)
+  })
+
+  it("forwards a ticket socket with a fresh ticket in place of the spent one, the other subprotocols kept", async () => {
+    const forwarded = await forwardedUnchecked(socket("cmux.wire.v1, ticket.spent, team.t1"), async () => "fresh")
+    expect(forwarded?.headers.get("sec-websocket-protocol")).toBe("cmux.wire.v1, ticket.fresh, team.t1")
+    expect(forwarded?.headers.get("upgrade")).toBe("websocket")
+  })
+
+  it("forwards nothing when a ticket was spent and none could be issued (the front's own answer stands)", async () => {
+    expect(await forwardedUnchecked(socket("cmux.wire.v1, ticket.spent"), async () => undefined)).toBeUndefined()
   })
 })
