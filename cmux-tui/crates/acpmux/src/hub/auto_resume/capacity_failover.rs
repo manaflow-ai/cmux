@@ -24,12 +24,14 @@
 //!   its next capacity attempt fires, instead of staying on the fallback for good, and before
 //!   any other prompt goes in ([`Hub::restore_capacity_fallback_if_off`], called from
 //!   `turns/prompt_entry.rs` `prompt_with`): nobody runs a turn on a model they did not pick.
-//! - A capacity error that asks for another model (Codex's "Selected model is at capacity.
-//!   Please try a different model.", [`model_catalog::asks_for_another_model`]) switches at its
-//!   first attempt, whatever `capacityFallbackAfter` says: the provider itself says this model
-//!   has no room (acp-chief-issues 2026-11-25: Codex chats on gpt-6.2-sol retried the same full
-//!   model for hours). It goes to [`model_catalog::asked_fallback`] (`gpt-6.2-sol` ->
-//!   `gpt-6.1-sol`). That fallback follows retries of the cut prompt. It is removed when the
+//! - No model switch the person did not set up (Leo, 2026-12-10, of a Sol-to-Astra capacity fallback: "uh. should we even do that tho? it feels a bit opinionated."). A capacity error, including
+//!   Codex's "Selected model is at capacity. Please try a different model.", retries the chat's
+//!   own model with backoff and draws `<model> at capacity, retrying` (`capacity_retry`). A switch
+//!   happens only from `capacityFallbackAfter` on, or when `capacityFallbackModels` names models
+//!   (then to the first that is not the chat's own), or when the person picks another model.
+//!   Before 2026-12-10 an error that asked for another model switched at once, one version back
+//!   (`gpt-6.2-sol` -> `gpt-6.1-sol`). A provider-requested fallback (`asked`) follows retries
+//!   of the cut prompt. It is removed when the
 //!   retry finishes or when an independent prompt claims the chat, including after a restart.
 //! - One line says each switch, in the daemon's log and as a notice row in the transcript:
 //!   `capacity_failover` `{from, to, attempt, promptId, text}` and `capacity_restored`
@@ -52,10 +54,17 @@ pub(in crate::hub) const RESTORED_RECORD: &str = "capacity_restored";
 /// The longest the way back waits for the completed turn to let go of the chat.
 const IDLE_DEADLINE: Duration = Duration::from_secs(10);
 
-/// The attempt a capacity cut switches at: `after` as configured (0: never), but the first for an
-/// error that asks for another model (`asked`).
-pub(super) fn switch_after(after: usize, asked: bool) -> usize {
-    if asked { 1 } else { after }
+/// The attempt a capacity cut switches at: `after` as configured (0: never), whatever the error
+/// says (an error that asks for another model no longer switches by itself), and from the first
+/// when the person named fallback models (`listed`) but no attempt.
+pub(super) fn switch_after(after: usize, listed: bool) -> usize {
+    if listed && after == 0 { 1 } else { after }
+}
+
+/// The notice a capacity wait draws: the model the turn ran on, and when it retries.
+pub(super) fn retry_text(model: &str, delay_ms: u64) -> String {
+    let secs = delay_ms.div_ceil(1000);
+    format!("{model} at capacity, retrying in {secs}s")
 }
 
 /// Whether capacity attempt `attempt` runs on the fallback model when it is set to switch from
@@ -123,6 +132,15 @@ impl Hub {
             return None;
         }
         let running = Self::running_model(session)?;
+        // The person's own list first: the first model that is not the one running.
+        let listed = self.config.read().await.capacity_fallback_models.clone();
+        if !listed.is_empty() {
+            let entry = self.failover_entry(session, &running, asked).await;
+            let to = listed
+                .into_iter()
+                .find(|m| !model_catalog::same_model(entry.as_ref(), &running, m))?;
+            return Some((running, to));
+        }
         let entry = self.failover_entry(session, &running, asked).await?;
         let to = if asked {
             model_catalog::asked_fallback(&entry, &running)?
@@ -143,9 +161,12 @@ impl Hub {
         attempt: usize,
         error: &str,
     ) {
-        let configured = self.config.read().await.capacity_fallback_after;
+        let (configured, listed) = {
+            let config = self.config.read().await;
+            (config.capacity_fallback_after, !config.capacity_fallback_models.is_empty())
+        };
         let asked = model_catalog::asks_for_another_model(error);
-        let after = switch_after(super::settings::capacity_fallback_after(configured), asked);
+        let after = switch_after(super::settings::capacity_fallback_after(configured), listed);
         if !fails_over_at(attempt, after) {
             // Switching is off, or not yet due: a chat a past switch left on its fallback goes
             // back to its own model before this attempt, instead of waiting for a turn that ends
@@ -194,8 +215,11 @@ impl Hub {
         if session.read_meta(|m| m.capacity_fallback.as_ref().is_none_or(|f| f.asked)) {
             return;
         }
-        let configured = self.config.read().await.capacity_fallback_after;
-        if super::settings::capacity_fallback_after(configured) != 0 {
+        let (configured, listed) = {
+            let config = self.config.read().await;
+            (config.capacity_fallback_after, !config.capacity_fallback_models.is_empty())
+        };
+        if switch_after(super::settings::capacity_fallback_after(configured), listed) != 0 {
             return;
         }
         let fallback =

@@ -174,6 +174,22 @@ pub(in crate::hub) fn configured_attempts(delays: Option<&Vec<u64>>) -> usize {
 /// continuation never runs out of attempts: past the configured waits it waits this long.
 pub const CAPACITY_MAX_WAIT_MS: u64 = 300_000;
 
+/// A capacity cut's own waits when `autoResumeDelaysMs` is not set: it retries the same model
+/// soon, then every [`CAPACITY_STEADY_WAIT_MS`] until capacity is back (no model switch:
+/// Leo, 2026-12-10, of a Sol-to-Astra capacity fallback: "uh. should we even do that tho? it feels a bit opinionated.").
+pub const CAPACITY_DELAYS_MS: [u64; 3] = [5_000, 15_000, 45_000];
+/// A capacity cut's wait past [`CAPACITY_DELAYS_MS`], unless `autoResumeDelaysMs` is set.
+pub const CAPACITY_STEADY_WAIT_MS: u64 = 60_000;
+/// The notice row a capacity wait leaves: `{model, attempt, delayMs, promptId, text}`.
+pub(in crate::hub) const CAPACITY_RETRY_RECORD: &str = "capacity_retry";
+
+/// The wait before capacity attempt `index` (from 0) with the default waits: 5 s, 15 s, 45 s,
+/// then 60 s each, jittered like [`capacity_wait`].
+pub(super) fn default_capacity_wait(index: usize, session_id: &str) -> u64 {
+    let wait = CAPACITY_DELAYS_MS.get(index).copied().unwrap_or(CAPACITY_STEADY_WAIT_MS);
+    staggered(wait, &format!("{session_id}#{index}"))
+}
+
 /// Whether a continuation for `reason` never runs out of attempts: a capacity outage (the
 /// provider's 529, the SR2 gateway's 503 "no non-exhausted accounts ... next account frees up in
 /// Nm") and an account's rate limit (HTTP 429) both end by themselves, so the chat waits them out
@@ -978,7 +994,10 @@ impl Hub {
         // Off the turn's path: the turn lock is still held here.
         tokio::spawn(async move {
             let configured = hub.config.read().await.auto_resume_delays_ms.clone();
-            let delays = super::goal_watch::once_capped(once, effective_delays(configured));
+            let effective = effective_delays(configured);
+            // Neither config.json nor Settings changed the waits: a capacity cut takes its own.
+            let configured_none = effective == DEFAULT_DELAYS_MS;
+            let delays = super::goal_watch::once_capped(once, effective);
             // A chat past its context window goes on only once compacted, and at once.
             let context = reason == RetryReason::Context;
             if context && !hub.can_compact(&session).await {
@@ -995,7 +1014,9 @@ impl Hub {
             // out, however long it lasts: never used up ([`waits_it_out`]).
             let index = done.saturating_sub(moves);
             let unbounded = waits_it_out(reason, &error, &delays);
-            let delay = if unbounded {
+            let delay = if unbounded && reason == RetryReason::Capacity && configured_none {
+                Some(default_capacity_wait(index, &session.id))
+            } else if unbounded {
                 Some(capacity_wait(index, &delays, &session.id))
             } else {
                 delays.get(index).map(|&d| staggered(d, &session.id))
@@ -1051,6 +1072,22 @@ impl Hub {
             }
             if unbounded {
                 msg.set("untilCapacity", json!(true));
+            }
+            // A capacity wait says so in the chat, naming the model the turn ran on (no switch
+            // unless the person set one up: `capacity_failover.rs`).
+            if reason == RetryReason::Capacity {
+                let model = super::model_options::current_model(&session.meta())
+                    .or_else(|| {
+                        session.applied.lock().unwrap_or_else(|e| e.into_inner()).model.clone()
+                    })
+                    .unwrap_or_else(|| "the model".to_owned());
+                let text = capacity_failover::retry_text(&model, delay);
+                msg.set("model", json!(model));
+                hub.append_retry(
+                    &session,
+                    CAPACITY_RETRY_RECORD,
+                    json!({"model": model, "attempt": attempt, "delayMs": delay, "promptId": root, "text": text}),
+                );
             }
             // The next daemon resends the same command (`restore.rs`).
             if let Some(slash) = &slash {

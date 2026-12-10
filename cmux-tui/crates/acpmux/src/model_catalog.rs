@@ -508,7 +508,9 @@ pub fn model_named_in(error: &str) -> Option<String> {
 // the id is the catalog's newest model of that family, so a new Sonnet needs no code change.
 
 /// The family a sustained overload moves a chat to, by the family it runs: Opus and Fable go to
-/// Sonnet. Sonnet and Haiku are already the small ones: no move.
+/// Sonnet. Sonnet and Haiku are already the small ones: no move. Used only when the person turned
+/// switching on (`capacityFallbackAfter`) without naming their own fallback models
+/// (`capacityFallbackModels`); Codex models have no built-in fallback (Leo, 2026-12-10, of a Sol-to-Astra capacity fallback: \"uh. should we even do that tho? it feels a bit opinionated.\").
 const CAPACITY_FALLBACK: [(&str, &str); 2] = [("opus", "sonnet"), ("fable", "sonnet")];
 
 /// The catalog id `name` is in `entry`: an id or alias as written, else the one id it folds to.
@@ -558,28 +560,11 @@ pub fn asks_for_another_model(error: &str) -> bool {
 }
 
 /// The model a chat running `running` moves to when its provider's error asks for another
-/// ([`asks_for_another_model`]): its [`capacity_fallback`] when its family has one, else the
-/// newest catalog model of the same head and family words at a lower version (`gpt-6.2-sol` ->
-/// `gpt-6.1-sol`), which the provider serves from other capacity; with `running`'s suffix. None
-/// when the catalog does not know `running` or lists no such model.
+/// ([`asks_for_another_model`]): its [`capacity_fallback`], nothing else. It used to step one
+/// version back in the same family (`gpt-6.2-sol` -> `gpt-6.1-sol`), a switch nobody asked for
+/// onto a model that was out of capacity too; Leo, 2026-12-10, of a Sol-to-Astra capacity fallback: "uh. should we even do that tho? it feels a bit opinionated."
 pub fn asked_fallback(entry: &crate::catalog::CatalogHarness, running: &str) -> Option<String> {
-    if let Some(to) = capacity_fallback(entry, running) {
-        return Some(to);
-    }
-    let (base, suffix) = split_suffix(running.trim());
-    let id = catalog_id(entry, base)?;
-    let parts = id_parts(split_suffix(&id).0)?;
-    let older = entry
-        .models
-        .iter()
-        .filter_map(|m| {
-            let p = id_parts(&m.id)?;
-            (p.head == parts.head && p.words == parts.words && p.version < parts.version)
-                .then_some((p.version, m.id.as_str()))
-        })
-        .max_by(|a, b| a.0.cmp(&b.0))?
-        .1;
-    Some(format!("{older}{suffix}"))
+    capacity_fallback(entry, running)
 }
 
 /// Whether `a` and `b` name the same model in `entry` (each read as its catalog id), so a chat
