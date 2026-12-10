@@ -86,9 +86,22 @@ extension AgentLaneStore {
     /// the library, ``swiftTabSession(_:host:localHost:)`` decides as before.
     public func tabSession(_ session: String, host: String?, localHost: String?, chiefHost: String? = nil) throws(AgentSessionOpenRefusal) -> (session: String, host: String?) {
         let facts = SessionTargetFacts(session: session, host: host, localHost: localHost, chiefHost: chiefHost, lanesLive: live,
-                                       lanes: lanes.values.map { SessionTargetFacts.Lane($0) }, peers: [])
+                                       lanes: factLanes(), peers: [])
         guard let reply = Self.sessionTarget(facts) else { return try swiftTabSession(session, host: host, localHost: localHost) }
         return try reply.binding()
+    }
+
+    /// One fact lane per machine a chat is live on: ``lanes`` keeps one lane per id, ``peerCopies`` the other peers that
+    /// run the same id, so an id live on two peers reaches the library as two lanes.
+    func factLanes() -> [SessionTargetFacts.Lane] {
+        lanes.values.flatMap { lane -> [SessionTargetFacts.Lane] in
+            let others = (peerCopies[lane.id] ?? []).subtracting([lane.peer].compactMap(\.self)).sorted()
+            return [SessionTargetFacts.Lane(lane)] + others.map { peer in
+                var copy = SessionTargetFacts.Lane(lane)
+                copy.peer = peer
+                return copy
+            }
+        }
     }
 
     /// The library's answer for `facts`; nil when it does not answer.

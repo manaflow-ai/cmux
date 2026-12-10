@@ -94,4 +94,21 @@ struct AgentSessionTargetTests {
         let target = try AgentLaneStore().tabSession("01a99999", host: "peer-d", localHost: "this-mac")
         #expect(target.session == "peer-d/01a99999" && target.host == nil)
     }
+
+    /// The watch writes a chat live on two peers under one id, once per peer (the second write replaces the first lane):
+    /// the open still sees both machines. Before, only the last peer's lane was left and the open went to it.
+    @Test func anIdTheWatchWroteFromTwoPeersIsRefusedWithBoth() {
+        let store = AgentLaneStore()
+        store.live = true
+        for peer in ["peerone", "peertwo"] {
+            store.set("01a25d66", AgentActivityLane(id: "01a25d66", name: "\(peer)/dup", title: "Dup", peer: peer, parent: nil,
+                                                    state: .idle, since: nil, error: nil))
+        }
+        #expect(Self.refusal("01a25d66", host: nil, store: store)?.contains("peerone") == true)
+        #expect(Self.refusal("01a25d66", host: nil, store: store)?.contains("peertwo") == true)
+        let chosen = try? store.tabSession("01a25d66", host: "peertwo", localHost: "this-mac")
+        #expect(chosen?.session == "peertwo/01a25d66")
+        store.set("01a25d66", nil)
+        #expect(store.peerCopies["01a25d66"] == nil)
+    }
 }
