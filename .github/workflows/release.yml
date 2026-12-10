@@ -771,6 +771,11 @@ jobs:
           echo "CLI binary architectures: $CLI_ARCHS"
           echo "Ghostty helper architectures: $HELPER_ARCHS"
           echo "App SDK version: $SDK_VERSION"
+          EXPECTED_SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+          EXPECTED_SDK_MAJOR="${EXPECTED_SDK_VERSION%%.*}"
+          ACTUAL_SDK_MAJOR="${SDK_VERSION%%.*}"
+          echo "Selected macOS SDK version: $EXPECTED_SDK_VERSION"
+          [[ "$ACTUAL_SDK_MAJOR" == "$EXPECTED_SDK_MAJOR" ]]
           [[ "$APP_ARCHS" == *arm64* && "$APP_ARCHS" == *x86_64* ]]
           [[ "$CLI_ARCHS" == *arm64* && ( "$CLI_ARCHS" == *x86_64* || -n "${CMUX_TUI_ARM64_ONLY:-}" ) ]]
           [[ "$HELPER_ARCHS" == *arm64* && "$HELPER_ARCHS" == *x86_64* ]]
@@ -791,7 +796,6 @@ jobs:
               echo "bin/$alias is not a symlink to cmux" >&2; exit 1; }
           done
           ./scripts/verify-diff-sidecar-artifact.sh "$DIFF_SIDECAR"
-          [[ "$SDK_VERSION" == 26.* ]]
 
       - name: Verify bundled Ghostty theme picker helper
         if: steps.guard_release_assets.outputs.skip_all != 'true'

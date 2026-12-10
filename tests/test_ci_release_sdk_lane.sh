@@ -67,8 +67,11 @@ for workflow in "$CI_FILE" "$RELEASE_FILE"; do
     exit 1
   fi
 
-  if ! grep -Fq '[[ "$SDK_VERSION" == 26.* ]]' "$workflow"; then
-    echo "FAIL: $(basename "$workflow") must verify the app binary was built with a macOS 26 SDK" >&2
+  if ! grep -Fq 'EXPECTED_SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"' "$workflow" || \
+     ! grep -Fq 'EXPECTED_SDK_MAJOR="${EXPECTED_SDK_VERSION%%.*}"' "$workflow" || \
+     ! grep -Fq 'ACTUAL_SDK_MAJOR="${SDK_VERSION%%.*}"' "$workflow" || \
+     ! grep -Fq '[[ "$ACTUAL_SDK_MAJOR" == "$EXPECTED_SDK_MAJOR" ]]' "$workflow"; then
+    echo "FAIL: $(basename "$workflow") must compare the app SDK major with the selected Xcode SDK major" >&2
     exit 1
   fi
 done
