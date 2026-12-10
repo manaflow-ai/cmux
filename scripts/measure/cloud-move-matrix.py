@@ -37,6 +37,7 @@ import time
 from pathlib import Path
 
 # Variables that make the CLI act as an agent session (or another app's copy); the person's shell has none of them.
+# The default work directory is mktemp-backed so concurrent runs cannot share a timestamped /tmp path.
 FOREIGN_KEYS = ("CMUX_CI_SIGNIN_FILE", "CMUX_AGENT_SESSION", "CMUX_SESSION_ID", "CMUX_WORKSPACE_ID", "CMUX_SURFACE_ID")
 FOREIGN_PREFIXES = ("ACPMUX_",)
 
