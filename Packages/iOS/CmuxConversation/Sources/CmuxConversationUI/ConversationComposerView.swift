@@ -116,7 +116,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         guard let self else { return }
         self.fieldSurface.touch(at: point)
         // Only the system glass grows (the drawn surface is behind the views over it, not under them).
-        if self.fieldGlass.effect != nil { self.glassFollow.start() }
+        if self.fieldGlass.effect != nil { self.glassFollow.start(held: point != nil) }
     }
     /// The placeholder, microphone and send button lie over the field's glass, not in it (they blend
     /// as Messages' do, `applyInkCompositing()`), so the interactive glass's grow under a finger moves
@@ -614,23 +614,28 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
     }
 
     /// Moves the placeholder, microphone and send button with the field glass's own grow under a finger:
-    /// the placeholder with the glass content's leading and top edge (as the text it stands for), the
-    /// microphone and send button with its trailing and bottom one. A keyboard, line, shelf or audio-stage
-    /// animation moves the glass's content and `fieldLayoutFrame` alike, so the content's in-flight edges less
-    /// `fieldLayoutFrame`'s are the grow alone; each view's own layout animation plays on under it. At rest every
-    /// view is exactly where `layoutRow()` lays it. Returns whether the glass still stands out.
+    /// the placeholder with the glass content's leading and top edge (where the text it stands for goes),
+    /// the microphone and send button with the field's trailing and bottom edge, the outermost of the
+    /// content's and the glass's own (its layer's bounds may grow while the content keeps its size and
+    /// moves with the glass's origin). A keyboard, line, shelf or audio-stage animation moves them and
+    /// `fieldLayoutFrame` alike, so their in-flight edges less `fieldLayoutFrame`'s are the grow alone; each
+    /// view's own layout animation plays on under it. At rest every view is exactly where `layoutRow()`
+    /// lays it. Returns whether the glass still stands out.
     @discardableResult
     func followGlassEdges() -> Bool {
         let content = fieldGlass.contentView
         var grow = ComposerOverGlassGrow()
         // Without the presentations (not on screen, nothing committed yet) there is no grow to read: the
         // views stay at rest.
-        if let root = layer.presentation(), let moving = content.layer.presentation(), let laid = fieldLayoutFrame.layer.presentation() {
-            let glass = ComposerGlassFollow.Edges(model: content.convert(content.bounds, to: self),
-                                                  shown: moving.convert(moving.bounds, to: root))
+        if let root = layer.presentation(), let moving = content.layer.presentation(),
+           let glass = fieldGlass.layer.presentation(), let laid = fieldLayoutFrame.layer.presentation() {
             let layout = ComposerGlassFollow.Edges(model: fieldLayoutFrame.frame, shown: laid.convert(laid.bounds, to: root))
-            let leading = CGVector(dx: glass.leading - layout.leading, dy: glass.top - layout.top)
-            let trailing = CGVector(dx: glass.trailing - layout.trailing, dy: glass.bottom - layout.bottom)
+            let text = ComposerGlassFollow.Edges(model: content.convert(content.bounds, to: self),
+                                                 shown: moving.convert(moving.bounds, to: root))
+            let field = ComposerGlassFollow.Edges(model: fieldGlass.frame, shown: glass.convert(glass.bounds, to: root))
+            let leading = CGVector(dx: text.leading - layout.leading, dy: text.top - layout.top)
+            let trailing = CGVector(dx: max(text.trailing, field.trailing) - layout.trailing,
+                                    dy: max(text.bottom, field.bottom) - layout.bottom)
             grow = ComposerOverGlassGrow(placeholder: leading, mic: trailing, send: trailing).snapped
         }
         overGlassGrow = grow
@@ -1350,8 +1355,11 @@ final class ComposerGlassFollow {
 
     private let step: @MainActor () -> Bool
     private var link: CADisplayLink?
-    /// Frames in a row at rest; it stops after a few, as the glass's settle can pause on its way back.
+    /// Frames in a row at rest since the finger lifted; it stops after a few, as the glass's settle can
+    /// pause on its way back.
     private var quiet = 0
+    /// A finger is on the field: the glass may yet grow under it (a held finger sends no new touches).
+    private var held = false
 
     init(step: @escaping @MainActor () -> Bool) {
         self.step = step
@@ -1359,8 +1367,10 @@ final class ComposerGlassFollow {
 
     var isRunning: Bool { link != nil }
 
-    /// From a touch on the field: follow the glass until it is back at rest.
-    func start() {
+    /// From a touch on the field (`held` while the finger is down, false as it lifts): follow the glass
+    /// while the finger is down and until the glass is back at rest after.
+    func start(held: Bool) {
+        self.held = held
         quiet = 0
         guard link == nil else { return }
         let link = CADisplayLink(target: Target(self), selector: #selector(Target.tick))
@@ -1370,7 +1380,7 @@ final class ComposerGlassFollow {
     }
 
     fileprivate func tick() {
-        if step() {
+        if step() || held {
             quiet = 0
         } else {
             quiet += 1
@@ -1381,6 +1391,7 @@ final class ComposerGlassFollow {
     func stop() {
         link?.invalidate()
         link = nil
+        held = false
     }
 
     /// The display link holds its target: this one holds the follower weakly, so a composer that goes

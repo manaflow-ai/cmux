@@ -141,9 +141,10 @@ final class ComposerTouchLightUITests: XCTestCase {
         let frame = field.frame
         let glass = CGRect(x: frame.minX - 16, y: frame.minY, width: frame.width + 32, height: frame.height)
         // Chief's empty field shows its placeholder ("Message Chief") from the text view's leading edge;
-        // New Message's shows none.
+        // New Message's shows none. The field itself ends the send button's width and 10 pt past the
+        // text view (`ComposerBarGeometry.sendSize`), its microphone glyph 21 pt in from there.
         try press(app, surface: surface, look: look, glass: glass, darkBacking: appearance == .dark,
-                  placeholderStart: newMessage ? nil : frame.minX)
+                  placeholderStart: newMessage ? nil : frame.minX, fieldTrailing: frame.maxX + 38 + 10)
     }
 
     // MARK: The press
@@ -177,12 +178,12 @@ final class ComposerTouchLightUITests: XCTestCase {
     /// mode), where on iOS 26 it draws its own surface (`ComposerFieldLook.current`).
     @MainActor
     private func press(_ app: XCUIApplication, surface: String, look: String, glass: CGRect, darkBacking: Bool,
-                       placeholderStart: CGFloat? = nil) throws {
+                       placeholderStart: CGFloat? = nil, fieldTrailing: CGFloat? = nil) throws {
         let window = app.windows.firstMatch.frame
         // Right of the placeholder and the caret, left of the send button.
         let finger = CGPoint(x: glass.minX + glass.width * 0.62, y: glass.midY)
         let name = "touch-\(surface)-\(look)"
-        guard let rest = shoot(name, "0-rest", t: 0, window: window, glass: glass, finger: finger, placeholderStart: placeholderStart, reference: nil) else {
+        guard let rest = shoot(name, "0-rest", t: 0, window: window, glass: glass, finger: finger, placeholderStart: placeholderStart, fieldTrailing: fieldTrailing, reference: nil) else {
             XCTFail("\(name): no frame before the touch"); return
         }
         var frames: [Frame] = [rest.frame]
@@ -194,7 +195,7 @@ final class ComposerTouchLightUITests: XCTestCase {
         while !hold.isDone, Date().timeIntervalSince(sent) < 8 {
             let t = Date().timeIntervalSince(sent)
             if let shot = shoot(name, String(format: "1-held-%04.0f", t * 1000), t: t, window: window, glass: glass,
-                                finger: finger, placeholderStart: placeholderStart, reference: rest.pixels) {
+                                finger: finger, placeholderStart: placeholderStart, fieldTrailing: fieldTrailing, reference: rest.pixels) {
                 frames.append(shot.frame)
             }
         }
@@ -202,12 +203,12 @@ final class ComposerTouchLightUITests: XCTestCase {
         let lifted = Date().timeIntervalSince(sent)
         Thread.sleep(forTimeInterval: 0.1)
         if let shot = shoot(name, "2-lifting", t: Date().timeIntervalSince(sent), window: window, glass: glass,
-                            finger: finger, placeholderStart: placeholderStart, reference: rest.pixels) {
+                            finger: finger, placeholderStart: placeholderStart, fieldTrailing: fieldTrailing, reference: rest.pixels) {
             frames.append(shot.frame)
         }
         Thread.sleep(forTimeInterval: 0.9)
         let after = shoot(name, "3-after", t: Date().timeIntervalSince(sent), window: window, glass: glass,
-                          finger: finger, placeholderStart: placeholderStart, reference: rest.pixels)
+                          finger: finger, placeholderStart: placeholderStart, fieldTrailing: fieldTrailing, reference: rest.pixels)
         if let after { frames.append(after.frame) }
         // A drawn surface (iOS 26 over a dark backing) must show the light itself beside the finger, and
         // grow unless Reduce Motion is on: the grow alone would pass with no light drawn. Where the field
@@ -270,7 +271,9 @@ final class ComposerTouchLightUITests: XCTestCase {
                                             "\(name): the field's glass does not grow under the finger: edge out \(String(format: "%.2f", grow)) pt (\(summary))")
             }
             // The microphone, laid over the glass as the placeholder is, goes out with its trailing edge.
-            if !reduceMotion, ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27, trailingGrow >= Self.minGrow {
+            if fieldTrailing != nil, !reduceMotion, ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 {
+                XCTAssertGreaterThanOrEqual(trailingGrow, Self.minGrow,
+                                            "\(name): the field's right edge does not go out under the finger: \(String(format: "%.2f", trailingGrow)) pt (\(summary))")
                 XCTAssertGreaterThanOrEqual(micShift, Self.minPlaceholderShift,
                                             "\(name): the field's right edge went out \(String(format: "%.2f", trailingGrow)) pt under the finger but its microphone moved \(String(format: "%.2f", micShift)) pt (\(summary))")
             }
@@ -297,7 +300,7 @@ final class ComposerTouchLightUITests: XCTestCase {
     /// A frame of the screen now, attached as `NAME-PHASE`, and its reading.
     @MainActor
     private func shoot(_ name: String, _ phase: String, t: Double, window: CGRect, glass: CGRect, finger: CGPoint,
-                       placeholderStart: CGFloat? = nil, reference: TouchPixels?) -> (frame: Frame, pixels: TouchPixels)? {
+                       placeholderStart: CGFloat? = nil, fieldTrailing: CGFloat? = nil, reference: TouchPixels?) -> (frame: Frame, pixels: TouchPixels)? {
         let screen = XCUIScreen.main.screenshot()
         let shot = XCTAttachment(screenshot: screen)
         shot.name = "\(name)-\(phase)"
@@ -324,11 +327,15 @@ final class ComposerTouchLightUITests: XCTestCase {
             let value = abs(luma(glass.minX + offset + step, glass.midY) - luma(glass.minX + offset - step, glass.midY))
             if value > steepest { steepest = value; edge = offset }
         }
+        // The field's right edge (where it ends, not the text view): the steepest change from 4 pt in to
+        // 10 pt out, past a 7.8 pt grow.
         var trailing: CGFloat = 0
-        steepest = -1
-        for offset in stride(from: CGFloat(-4), through: 6, by: step) {
-            let value = abs(luma(glass.maxX + offset + step, glass.midY) - luma(glass.maxX + offset - step, glass.midY))
-            if value > steepest { steepest = value; trailing = offset }
+        if let fieldTrailing {
+            steepest = -1
+            for offset in stride(from: CGFloat(-4), through: 10, by: step) {
+                let value = abs(luma(fieldTrailing + offset + step, glass.midY) - luma(fieldTrailing + offset - step, glass.midY))
+                if value > steepest { steepest = value; trailing = offset }
+            }
         }
         var diff = 0.0, samples = 0.0
         if let reference {
@@ -346,11 +353,13 @@ final class ComposerTouchLightUITests: XCTestCase {
                 TouchPixels.textShift(from: $0, to: pixels, x: placeholderStart, y: glass.midY, scale: CGFloat(scale))
             } ?? 0
         }
-        // The microphone glyph sits 21 pt in from the field's end: its last 40 pt, clear of the rim, out to 12 pt.
-        let micShift = reference.map {
-            TouchPixels.textShift(from: $0, to: pixels, x: glass.maxX - 40, y: glass.midY, scale: CGFloat(scale),
-                                  span: 34, search: -4 ... 12)
-        } ?? 0
+        // The microphone glyph, centered 21 pt in from the field's end: 36 to 6 pt in, clear of the rim,
+        // found from 4 pt in to 10 pt out.
+        var micShift = 0.0
+        if let fieldTrailing, let reference {
+            micShift = TouchPixels.textShift(from: reference, to: pixels, x: fieldTrailing - 36, y: glass.midY, scale: CGFloat(scale),
+                                             span: 30, search: -4 ... 10)
+        }
         return (Frame(phase: phase, t: t, nearFinger: sum / count, edge: Double(edge), fieldDiff: samples > 0 ? diff / samples : 0,
                       placeholderShift: placeholderShift, trailingEdge: Double(trailing), micShift: micShift), pixels)
     }

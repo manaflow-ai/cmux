@@ -179,11 +179,16 @@ struct ChiefComposerFieldSurfaceTests {
         composer.setNeedsLayout()
         composer.layoutIfNeeded()
         #expect(composer.placeholder.frame == placeholder)
-        composer.glassFollow.start()
+        // A held finger keeps it following (the glass may grow late in a still hold); after the lift it
+        // stops once the glass has been at rest for 30 frames (half a second at 60 Hz).
+        composer.glassFollow.start(held: true)
         defer { composer.glassFollow.stop() }
-        #expect(composer.glassFollow.isRunning)
-        composer.glassFollow.stop()
-        #expect(!composer.glassFollow.isRunning)
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        #expect(composer.glassFollow.isRunning, "the follower stopped under a held finger")
+        composer.glassFollow.start(held: false)
+        RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+        #expect(!composer.glassFollow.isRunning, "the follower runs on after the lift with the glass at rest")
+        #expect(composer.placeholder.frame == placeholder)
         window.isHidden = true
         controller.store.stop()
     }
@@ -281,6 +286,24 @@ struct ChiefComposerFieldSurfaceTests {
         expectSame(overGlass(composer), laidOut, "grown, in a layout animation")
     }
 
+    /// The glass's own layer grows (its bounds out 7.8 pt each side) while its content keeps its size and
+    /// moves with the glass's origin: the placeholder goes with the content's leading edge, where the text
+    /// goes, and the microphone and send button with the glass's trailing edge, out, not in.
+    @Test func theViewsOverTheGlassGoWithTheGlassLayersGrow() throws {
+        let (controller, window, composer) = try committedComposer()
+        defer { close(controller, window) }
+        let rest = overGlass(composer)
+        let grow = CABasicAnimation(keyPath: "bounds.size.width")
+        grow.isAdditive = true
+        grow.fromValue = 15.6
+        grow.toValue = 15.6
+        grow.duration = 100
+        composer.fieldGlass.layer.add(grow, forKey: "grow")
+        settle()
+        #expect(composer.followGlassEdges(), "a grown glass stands out")
+        expectSame(overGlass(composer), grown(rest, by: 7.8), "the glass's layer grown 7.8 pt")
+    }
+
     /// A keyboard, line or audio-stage animation moves the field and the views over its glass in one
     /// layout, together. A frame of the follower in such an animation leaves them on the frames that
     /// layout gave them, not moved a second time (the field 30 pt lower, in flight: the placeholder went
@@ -347,7 +370,7 @@ struct ChiefComposerFieldSurfaceTests {
         settle()
         grow(composer, by: 7.8)
         settle()
-        composer.glassFollow.start()
+        composer.glassFollow.start(held: true)
         #expect(composer.followGlassEdges(), "a grown glass stands out")
         composer.frame.size.height += 30
         composer.layoutIfNeeded()
