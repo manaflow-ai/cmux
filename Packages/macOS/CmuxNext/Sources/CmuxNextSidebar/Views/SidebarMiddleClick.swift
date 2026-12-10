@@ -13,6 +13,9 @@ struct SidebarPress {
     /// selected before it. A drag keeps the switch (`beginDrag`); this only says the press switched.
     var switchedOnPress: (shown: WorkspaceID?, selection: Set<WorkspaceID>)?
     var cancelled = false
+    /// The press's drag went to the App (`offerHandoff`): where the hand held its card, from the card's top-left. Set
+    /// while the App carries it, so the list can take it back over its own sidebar (`takeBackDrag`).
+    var handedOffGrab: NSPoint?
     /// An item row that switched on mouse-down (`LayoutItemRef.activatesOnPress`): its release does not run it again.
     var activatedOnPress = false
 

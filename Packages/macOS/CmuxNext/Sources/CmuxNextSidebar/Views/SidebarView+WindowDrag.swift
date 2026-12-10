@@ -19,6 +19,10 @@ public struct SidebarDragHandoff {
     /// The lifted row stands on glass (`DragLiftView.isGlass`), which `image` leaves out: the
     /// ghost puts its own glass under `image`.
     public var imageOnGlass = false
+    /// `workspaceIDs` as the App's drag names them.
+    public var itemIDs: [String] { workspaceIDs.map(\.rawValue) }
+    /// The dragged group's id, for a group; nil for workspaces.
+    public var groupID: String? { if case let .group(id) = payload { id.rawValue } else { nil } }
 }
 
 extension SidebarViewComponents {
@@ -61,6 +65,7 @@ extension SidebarListViewComponents {
             screenPoint: screenPoint, image: drag.lift.picture(), imageOnGlass: drag.lift.isGlass
         )
         guard handoff(offer) else { return false }
+        press?.handedOffGrab = NSPoint(x: drag.grabOffsetX, y: drag.grabOffsetY) // for a take-back (`takeBackDrag`)
         abandonDrag(drag)
         return true
     }
