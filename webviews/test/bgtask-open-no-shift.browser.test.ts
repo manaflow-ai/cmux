@@ -33,6 +33,7 @@ const REPORT_ONLY = process.env.BGTASK_SHIFT_REPORT_ONLY === "1";
 /// One note in a chat-wide column, a row under it, and a registry that answers when told.
 const HARNESS_SOURCE = `
 import { createElement as h } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { BackgroundTaskNote } from "/src/agent-session/acpmux/conversation/BackgroundTaskNote.tsx";
 import { BackgroundTaskOutputContext } from "/src/agent-session/acpmux/conversation/backgroundTaskOutput.ts";
@@ -73,14 +74,15 @@ window.__bg = {
       summary: 'Background command "until ssh host grep -q done /tmp/log; do sleep 15; done; ssh host tail -40 /tmp/log" failed with exit code 2',
       ...(exitKnown ? { exitCode: 2 } : {}),
     };
-    view.render(
+    // Committed before show() returns, so the click that follows finds this run's note.
+    flushSync(() => view.render(
       h("div", { className: "acpmux-scroll", style: { overflow: "visible" } },
         h("div", { key: id, className: "cv-turn" },
           h(BackgroundTaskOutputContext.Provider, { value: reader }, h(BackgroundTaskNote, { task })),
           h("p", { className: "next-row", style: { margin: "8px 0", height: "40px" } }, "The reply under the call."),
         ),
       ),
-    );
+    ));
   },
   answer() {
     answer?.();
