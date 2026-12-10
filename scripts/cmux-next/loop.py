@@ -105,6 +105,7 @@ MODES = {"swift-live": "live", "rust-swap": "live", "web-live": "live", "rebuild
 WEB_LIVE_PREFIX = "webviews/src/"
 KEEP_WARM_OWNER = "keep-warm"
 BASE_BRANCH = "feat-cmux-next"
+START_BELOW_RATIO = 0.5
 
 
 def log(msg: str) -> None:
@@ -282,6 +283,8 @@ def all_slots(hosts: list[str]) -> list[dict]:
             for s in out["slots"]:
                 s["host"] = host
                 s["load"] = out.get("load")
+                s["capacity"] = out.get("capacity")
+                s["disk"] = out.get("disk")
                 slots.append(s)
         else:
             slots.append({"host": host, "slot": None, "error": out.get("error") if isinstance(out, dict) else str(out)})
@@ -332,7 +335,12 @@ def choose(slots: list[dict], branch: str | None) -> dict | None:
     if not ready:
         return None
     def key(s):
-        return (slot_phase(s)[0] == "busy", s.get("branch") != branch, (s.get("load") or [99])[0])
+        capacity = s.get("capacity") or {}
+        cpu = capacity.get("cpu") or {}
+        ratio = cpu.get("load_ratio")
+        if ratio is None:
+            ratio = (s.get("load") or [99])[0]
+        return (slot_phase(s)[0] == "busy", s.get("branch") != branch, ratio)
     return sorted(ready, key=key)[0]
 
 
@@ -459,9 +467,17 @@ def cmd_status(args) -> int:
         phase, detail = slot_phase(s)
         word = {"free": "free", "down": "free (app down)"}.get(phase, phase.upper())
         verdict = f"{word} {detail}".strip() if phase not in ("free", "down") else (f"{word} ({detail})" if detail else word)
+        capacity = s.get("capacity") or {}
+        cpu = capacity.get("cpu") or {}
+        ram = capacity.get("ram") or {}
+        ratio = cpu.get("load_ratio")
+        ratio_text = f"{ratio:.2f}x" if isinstance(ratio, (int, float)) else "?"
+        ram_text = f"{ram.get('available_gb')} / {ram.get('total_gb')} GiB" if ram.get("total_gb") else "?"
         print(f"{s['host']}/{s['slot']}  {verdict}  "
               f"{s.get('branch')} @ {str(s.get('sha'))[:12]} (built {str(s.get('built_sha'))[:12]})  "
-              f"last: {last.get('rung')} {last.get('total_s')} s  load {s.get('load')}")
+              f"last: {last.get('rung')} {last.get('total_s')} s  "
+              f"cpu {cpu.get('load', s.get('load'))} ({ratio_text}, start < {cpu.get('start_below_ratio', START_BELOW_RATIO):.2f}x)  "
+              f"RAM {ram_text}")
     return 0
 
 
@@ -695,6 +711,43 @@ def cargo_out(p) -> Path:
     return p["cargo"] / ("debug" if profile == "dev" else profile)
 
 
+def host_capacity() -> dict:
+    """Return measured CPU and RAM headroom for status and build admission."""
+    load = list(os.getloadavg())
+    cores = os.cpu_count() or 1
+    load_ratio = load[0] / cores
+
+    def sysconf_positive(name: str) -> int | None:
+        try:
+            value = os.sysconf(name)
+        except (AttributeError, OSError, ValueError):
+            return None
+        return value if isinstance(value, int) and value > 0 else None
+
+    page_size = sysconf_positive("SC_PAGE_SIZE")
+    total_pages = sysconf_positive("SC_PHYS_PAGES")
+    available_pages = sysconf_positive("SC_AVPHYS_PAGES")
+
+    def gib(pages: int | None) -> float | None:
+        if pages is None or page_size is None:
+            return None
+        return round(page_size * pages / (1024 ** 3), 2)
+
+    return {
+        "cpu": {
+            "load": load,
+            "cores": cores,
+            "load_ratio": round(load_ratio, 3),
+            "start_below_ratio": START_BELOW_RATIO,
+            "startable": load_ratio < START_BELOW_RATIO,
+        },
+        "ram": {
+            "total_gb": gib(total_pages),
+            "available_gb": gib(available_pages),
+        },
+    }
+
+
 def host_idle(state) -> bool:
     """Nobody else is building here: the 1-minute load is under half the cores. Then a push takes every core at
     normal priority; otherwise it is niced and capped at the slot's --cores (RFD 0106)."""
@@ -702,7 +755,7 @@ def host_idle(state) -> bool:
         return False
     if os.environ.get("LOOP_PRIORITY") == "full":
         return True
-    return os.getloadavg()[0] < (os.cpu_count() or 8) * 0.5
+    return host_capacity()["cpu"]["startable"]
 
 
 def jobs(state) -> int:
@@ -2359,8 +2412,10 @@ def remote_status(args) -> int:
         stamp = (state.get("last") or {}).get("ts") or (state.get("setup") or {}).get("ts")
         state["updated_at"] = stamp
         slots.append(state)
+    capacity = host_capacity()
     free = free_gb()
-    out = {"host": os.uname().nodename, "load": list(os.getloadavg()), "cores": os.cpu_count(), "slots": slots,
+    out = {"host": os.uname().nodename, "load": capacity["cpu"]["load"], "cores": capacity["cpu"]["cores"],
+           "capacity": capacity, "slots": slots,
            "disk": {"free_gb": round(free, 1), "floor_gb": DISK_FLOOR_GB, "low": free < DISK_FLOOR_GB}}
     print(json.dumps(out) if args.json else json.dumps(out, indent=2))
     return 0
