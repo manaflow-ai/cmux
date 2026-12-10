@@ -409,12 +409,9 @@ class Wiring(unittest.TestCase):
         # The failure incident, and (cmux#78538) contents: read for the preflight file it reads by the contents API.
         self.assertEqual(job["permissions"].get("issues"), "write")
         self.assertLessEqual(set(job["permissions"].items()), {("issues", "write"), ("contents", "read")})
-        # 10 minutes: generous budget so slow disk I/O never fake-cancels the preflight.
-        self.assertEqual(job["timeout-minutes"], "${{ 10 }}")
-        # Zero-network local overlay only (no git fetch / ls-remote / codeload) and no secret.
-        overlay = [s for s in job["steps"] if s.get("name", "").startswith("Use local cmux-infra scripts/ci")]
-        self.assertEqual(len(overlay), 1)
-        self.assertNotRegex(overlay[0]["run"], r"\bgit\b.*\b(fetch|ls-remote)\b|codeload\.github\.com|\bcurl\b")
+        # 6 minutes (#75070 folded the one-mini mode out of the expression; the bound grew to 6 since).
+        self.assertEqual(job["timeout-minutes"], "${{ 6 }}")
+        # This dispatchable job runs the checked-in scripts/ci tree and needs no environment.
         text = json.dumps(job)
         self.assertNotIn("secrets.", text)
         self.assertNotRegex(text, r"cancel|gh run|actions/runs")
