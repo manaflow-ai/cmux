@@ -1772,6 +1772,16 @@ class HostEnv(unittest.TestCase):
         with self.assertRaises(ValueError):
             vs.checked_env(["CMUX_RD_TIMING_LOG=/tmp/x"])
 
+    def test_ultra_max_qp_speed_and_quality_are_allowed(self):
+        for ok in ("CMUX_RD_VT_ULTRA_MAX_QP=8", "CMUX_RD_VT_ULTRA_SPEED=0", "CMUX_RD_VT_ULTRA_QUALITY=1.0",
+                   "CMUX_RD_VT_ULTRA_QUALITY=0.75"):
+            k, v = ok.split("=")
+            self.assertEqual(vs.checked_env([ok]), {k: v})
+        for bad in ("CMUX_RD_VT_ULTRA_MAX_QP=0", "CMUX_RD_VT_ULTRA_SPEED=2", "CMUX_RD_VT_ULTRA_QUALITY=1.5",
+                    "CMUX_RD_VT_ULTRA_QUALITY=x"):
+            with self.assertRaises(ValueError):
+                vs.checked_env([bad])
+
     def test_ultra_guard_and_min_qp_are_allowed(self):
         self.assertEqual(vs.checked_env(["CMUX_RD_VT_ULTRA_GUARD=off"]), {"CMUX_RD_VT_ULTRA_GUARD": "off"})
         self.assertEqual(vs.checked_env(["CMUX_RD_VT_ULTRA_MIN_QP=51"]), {"CMUX_RD_VT_ULTRA_MIN_QP": "51"})
