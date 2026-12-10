@@ -48,7 +48,7 @@ jobs:
     with:
       name: screen-share-drop-gate
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   drop-gate:
     name: screen share recovers after 10 s and 60 s drops

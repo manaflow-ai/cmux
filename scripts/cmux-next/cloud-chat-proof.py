@@ -1641,27 +1641,34 @@ code, out, err = bridge("start-chat", "--prompt", BROWSER_PROOF_PROMPT, "--agent
                         *(("--machine", machine) if machine else ()), "--title", args.tag,
                         *(("--no-model-login",) if args.model_stub else ()), "--no-github-login",
                         "--wait", "--timeout", "600", "--json", timeout=900)
-# A start that ran and whose turn failed answers its chat on stdout with a non-zero exit (cli-cloud.ts: state
-# "failed", exit 1). Run 48498010951 (staging codex) dropped that answer, so it had no chat to read events from and
-# recorded only the folder line: "no chat in the start result".
+# A failed turn answers too: its turn view (`state: failed`, `error`, `thread_id`) on stdout with exit 1 (ops.ts
+# TurnView). Run 48337228119 (prod codex) dropped it: the step kept stderr's last line (the projection's stats), no
+# thread meant no events were read, and the red blamed the model stub's route for a chat whose turn never ran.
 answer = parsed(out)
-reply = answer.get("reply") if code == 0 else None
+turn_failed = code != 0 and isinstance(answer.get("state"), str) and isinstance(answer.get("error"), str)
+if code != 0 and not turn_failed:
+    answer = {}
+reply = answer.get("reply")
 reply_text = reply if isinstance(reply, str) else ""
 thread = answer.get("thread_id") or (error_object(err, out).get("details") or {}).get("thread_id")
+start_cause = ""
+if turn_failed:
+    said = answer["error"] + (f"; chat events: {v2_chat_failure(thread)}" if thread else "")
+    start_cause = failure_text("", json.dumps({"code": f"chat.{answer['state']}", "message": said}))
+elif code != 0:
+    start_cause = failure_text(err, out)
 machine = machine or answer.get("machine_id") or v2_machine_by_title(args.tag)
 browser_marker = has_browser_proof_reply(reply_text)
 folder_read = FOLDER_PROOF_DIR is None or f"folder={FOLDER_PROOF_WORD}" in reply_text
 reply_for_evidence = EXPECTED_REPLY if browser_marker else ("[withheld: unexpected reply]" if reply_text else None)
 folder_answer = answer.get("folder") if isinstance(answer.get("folder"), dict) else {}
-record("cloud start-chat", code, "", failure_text(err, out) if code != 0 else "", reply=reply_for_evidence,
+record("cloud start-chat", code, "", start_cause, reply=reply_for_evidence,
        browser_proof={"url": BROWSER_PROOF_URL, "marker": BROWSER_PROOF_MARKER,
                       "reply_observed": bool(reply_text), "reply_matches": browser_marker},
        **({"folder_proof": {"file": FOLDER_PROOF_FILE, "word_in_reply": folder_read,
                             "mode": folder_answer.get("mode")}} if FOLDER_PROOF_DIR else {}),
        machine_id=clean(machine or "") or None, thread_id=clean(thread or "") or None,
        stages=answer.get("stages") if isinstance(answer.get("stages"), dict) else None,
-       **({"state": clean(str(answer.get("state") or "")) or None, "chat_failure": v2_chat_failure(thread) or None}
-          if code != 0 else {}),
        elapsed_ms=round((time.monotonic() - chat_started) * 1000))
 
 # 4. The reply's marker is not browser evidence: the chat's own events must hold a browser tool call with the URL
@@ -1690,10 +1697,13 @@ if args.model_stub:
 killed = v2_delete_titled(machine, args.tag) if machine else False
 evidence["machine_cleanup"] = ("killed" if killed else "failed") if machine else "none"
 
+if not stub_ok and code != 0 and not stub_summary.get("requests"):
+    # The start failed and no request reached the stub: the start's cause is the red, not the stub's route.
+    finish(f"fail: cloud start-chat: {start_cause or f'exit {code}'} (the model stub logged no request)")
 if not stub_ok:
     finish(f"fail: model stub route: {stub_cause}")
 if not (code == 0 and reply_text):
-    finish("fail: cloud start-chat gave no reply")
+    finish("fail: cloud start-chat gave no reply" + (f": {start_cause}" if start_cause else ""))
 if empty_proof is not None and empty_proof["projected_said"] != "true":
     finish("fail: the agent did not say its empty folder is projected (this_folder)")
 if empty_proof is not None and not empty_proof["word_matches"]:
