@@ -75,8 +75,11 @@ public nonisolated struct GhosttyBellSettings: Equatable, Sendable {
         return effects
     }
 
-    /// Performs the effects of one BEL. A sound file is read and played on `sounds` (#79699).
-    @MainActor public func ring(sounds: SoundQueue = SoundQueue()) {
+    /// Performs the effects of one BEL.
+    @MainActor public func ring() { ring(sounds: SoundQueue()) }
+
+    /// ``ring()`` with its sound file read and played on `sounds`, off the main thread (#79699).
+    @MainActor func ring(sounds: SoundQueue) {
         for effect in effects(appIsActive: NSApp?.isActive ?? true) {
             switch effect {
             case .systemBeep:

@@ -250,7 +250,7 @@ nonisolated struct AgentPanePrimaryRoot: Equatable, Sendable {
     func resolve() -> String? {
         if answered { return candidates.first }
         let agentHome = agentHome ?? AgentHome.standard
-        let canonicalHome = canonicalHome ?? home.flatMap(AcpmuxPathPolicy.canonical)
+        let canonicalHome = self.canonicalHome ?? home.flatMap(AcpmuxPathPolicy.canonical)
         return candidates.first { candidate in
             if let canonicalHome, AgentHome.isHomeOrAbove(candidate, home: canonicalHome) { return false }
             return !AgentHome.isHomeOrAbove(candidate, home: home) && agentHome?.contains(candidate) != true

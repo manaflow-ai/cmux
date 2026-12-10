@@ -77,6 +77,6 @@ public final class AgentPaneFinishSound {
         lastPlayed = now
         lastKind = kind
         // The system switch is two preference-domain reads: asked on the sound queue, not here.
-        sounds.play(named: kind.soundName.rawValue, volume: Self.volume, if: { Self.systemAllowsUISounds })
+        sounds.play(named: kind.soundName, volume: Self.volume, if: { Self.systemAllowsUISounds })
     }
 }
