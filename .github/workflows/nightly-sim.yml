@@ -92,7 +92,8 @@ jobs:
         timeout-minutes: 2
         run: python3 scripts/nightly-sim/test_expr.py
 
-      - name: Lint rules (script-before-checkout)
+      - name: Test nightly lint rules
+        timeout-minutes: 2
         run: python3 scripts/nightly-sim/test_lint.py
 
       - name: Lint nightly.yml (needs, outputs, step ids, scripts it starts)
