@@ -72,6 +72,9 @@
 #             Each row records host_env; host=nightly runs the NIGHTLY's helper, which may not read either.
 # vt-power-efficient=0|1  CMUX_RD_VT_POWER_EFFICIENT=0|1 on the host's serve: VideoToolbox's MaximizePowerEfficiency
 #             hint off or on (cmux-encode videotoolbox.rs; unset: the shipping default). The label gains `-pw0`/`-pw1`.
+# ultra-guard=on|off  CMUX_RD_VT_ULTRA_GUARD on the host's serve: ultra's frame-size guard (frame_guard.rs) on or off
+#             (unset: the shipping default, on). The label gains `-guardon`/`-guardoff`.
+# ultra-min-qp=N  CMUX_RD_VT_ULTRA_MIN_QP=N (1-51) on the host's serve: a fixed ultra QP floor. The label gains `-mqpN`.
 # timing-log=1  keep the host's CMUX_RD_TIMING_LOG frame lines of every key attempt (idr_reason, target_kbps,
 #             the frame's times) as host-timing.jsonl in report.tgz (screen-share-vs.py --keep-timing).
 # partner=self  host and viewer both on this Mac over 127.0.0.1 (--via local): no ssh, no LAN, no second Mac; the
@@ -82,7 +85,7 @@
 # Exit: 0 measured, 1 the run failed, 2 bad arguments, 3 the partner is unreachable or the tools did not build.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
-mode="" partner="" partner_ip="" loss=0 profile= source=screen fps_trials=3 trials=10 inputs=key samples=30 host=commit role=host peer_token="" hold_s=3600 host_ip_kind=lan queue_depth="" max_refresh=0 max_fps=60 scene="" stats_ms="" marker_log=0 vt_power="" timing_log=0 vdisplay_hz="" suffix_vd=""
+mode="" partner="" partner_ip="" loss=0 profile= source=screen fps_trials=3 trials=10 inputs=key samples=30 host=commit role=host peer_token="" hold_s=3600 host_ip_kind=lan queue_depth="" max_refresh=0 max_fps=60 scene="" stats_ms="" marker_log=0 vt_power="" ultra_guard="" ultra_min_qp="" timing_log=0 vdisplay_hz="" suffix_vd=""
 for arg in "$@"; do
   case "$arg" in
     mode=probe|mode=run|mode=encode-ab) mode="${arg#mode=}" ;;
@@ -108,6 +111,8 @@ for arg in "$@"; do
     stats-ms=*) stats_ms="${arg#stats-ms=}" ;;
     marker-log=0|marker-log=1) marker_log="${arg#marker-log=}" ;;
     vt-power-efficient=0|vt-power-efficient=1) vt_power="${arg#vt-power-efficient=}" ;;
+    ultra-guard=on|ultra-guard=off) ultra_guard="${arg#ultra-guard=}" ;;
+    ultra-min-qp=[1-9]|ultra-min-qp=[1-4][0-9]|ultra-min-qp=5[01]) ultra_min_qp="${arg#ultra-min-qp=}" ;;
     timing-log=0|timing-log=1) timing_log="${arg#timing-log=}" ;;
     *) echo "screen-share-vs-pair.sh: unknown argument: $arg" >&2; exit 2 ;;
   esac
@@ -221,6 +226,12 @@ if [[ -n "$peer_token" ]]; then
   # Each cmux-ci step has its own HOME, so the two halves share no home-relative --root: both use one
   # absolute path, named from the token so both halves agree on it, and each removes it when done.
   rig_root="/tmp/ssvp-rd-$(printf '%s' "$peer_token" | shasum -a 256 | cut -c1-12)"
+elif [[ "$partner" == self ]]; then
+  # partner=self: host and viewer share this step's HOME, which on a fleet worker sits under
+  # "/Library/Application Support/...": the home-relative default root had a space, and every unquoted
+  # `python3 ROOT/screen-share-vs.py clock-serve` died at its argv (2026-12-09: "clock-serve
+  # did not start: None" three times). A fresh space-free root instead, removed on exit like the peer one.
+  rig_root=$(mktemp -d /tmp/ssvp-rd.XXXXXX)
 fi
 # The rig root screen-share-vs.py uses on both Macs. Over peer-serve the two steps run in different homes (a
 # worker's step home, the bench account's), so its home-relative default fails "different homes". Absolute, the
@@ -364,7 +375,8 @@ viewer_ip="$partner_ip"
 [[ "$partner" == self ]] && viewer_ip=127.0.0.1
 [[ -n "$peer_token" || "$partner" == self ]] || viewer_ip=$(ssh -o BatchMode=yes "$target" 'ipconfig getifaddr en0 || ipconfig getifaddr en1' 2>/dev/null | tail -1)
 echo "SSVP pair host $self ${self_ip:-?} -> viewer $target ${viewer_ip:-?}" | tee -a "$work/probe.txt"
-[[ -n "$self_ip" ]] || { echo "SSVP no LAN address on $self" | tee -a "$work/probe.txt"; pack; exit 3; }
+# partner=self dials 127.0.0.1 and needs no LAN address (a Mac with none exited 3 here: 2026-12-09).
+[[ -n "$self_ip" || "$partner" == self ]] || { echo "SSVP no LAN address on $self" | tee -a "$work/probe.txt"; pack; exit 3; }
 dial_ip="$self_ip"
 [[ "$partner" == self ]] && dial_ip=127.0.0.1
 if [[ "$host_ip_kind" == tailnet ]]; then
@@ -434,6 +446,8 @@ env_args=() rate_args=()
 [[ "$max_refresh" == 1 ]] && { env_args+=(--host-env CMUX_RD_MAC_MAX_REFRESH=1); suffix+="-maxhz"; }
 suffix+="$suffix_vd"
 [[ -n "$vt_power" ]] && { env_args+=(--host-env "CMUX_RD_VT_POWER_EFFICIENT=$vt_power"); suffix+="-pw$vt_power"; }
+[[ -n "$ultra_guard" ]] && { env_args+=(--host-env "CMUX_RD_VT_ULTRA_GUARD=$ultra_guard"); suffix+="-guard$ultra_guard"; }
+[[ -n "$ultra_min_qp" ]] && { env_args+=(--host-env "CMUX_RD_VT_ULTRA_MIN_QP=$ultra_min_qp"); suffix+="-mqp$ultra_min_qp"; }
 [[ "$timing_log" == 1 ]] && rate_args+=(--keep-timing "$work/host-timing.jsonl")
 [[ "$max_fps" != 60 ]] && suffix+="-fps$max_fps"
 if [[ "$loss" != 0 ]]; then
