@@ -64,7 +64,7 @@ impl Consent {
             Settings::Missing => false,
             Settings::Unreadable(_) => true,
         };
-        Self::from_status(enabled, &crate::cli::cloud_join::consent_status_for(&Value::Null))
+        Self::from_status(enabled, &crate::cloud_join::consent_status_for(&Value::Null))
     }
 
     /// The consent in a `_acpmux/machine_consent_get` answer. An answer that does not say
