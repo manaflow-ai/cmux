@@ -14,7 +14,8 @@ final class WorkspaceComposePillUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore"]
+        // A Mac's folders allowed afresh, so Browse Folders… is offered whatever an earlier test chose.
+        app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore", "-cmux-mobile-reset-folder-access"]
         app.launch()
         app.passFirstRunSetup()
         let new = app.buttons.matching(identifier: "workspaces.new").firstMatch
@@ -24,8 +25,16 @@ final class WorkspaceComposePillUITests: XCTestCase {
         let browse = app.buttons.matching(identifier: "workspaces.browseFolders").firstMatch
         XCTAssertTrue(primary.waitForExistence(timeout: 5), "the compose panel opened\n\(app.debugDescription)")
         XCTAssertTrue(browse.waitForExistence(timeout: 5), "the panel's options\n\(app.debugDescription)")
-        // The open animation ends within half a second.
-        Thread.sleep(forTimeInterval: 1.5)
+        // The open animation ends within half a second: wait until the pill's frame holds still.
+        var last = primary.frame
+        var still = 0
+        let deadline = Date().addingTimeInterval(5)
+        while still < 3 && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.1)
+            let now = primary.frame
+            still = now == last ? still + 1 : 0
+            last = now
+        }
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = "compose-panel-open"
         shot.lifetime = .keepAlways
