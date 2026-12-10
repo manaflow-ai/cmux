@@ -70,6 +70,9 @@ import UIKit
     @Test(.enabled(if: ProcessInfo.processInfo.environment["CMUX_KIT_MEASURED_ALONE"] == "1",
                    "times drawings on the wall clock: runs alone, CMUX_KIT_MEASURED_ALONE=1"))
     func aTabBesideTheOneOnScreenWhoseTitleKeepsChangingIsDrawnLessAndLessOften() async throws {
+        // The kept wait is behind the developer switch `tabs.hiddenPause` (off by default).
+        UserDefaults.standard.set(TabsKitDevSwitch.on, forKey: TabsKitDevSwitch.hiddenPauseKey)
+        defer { UserDefaults.standard.removeObject(forKey: TabsKitDevSwitch.hiddenPauseKey) }
         let store = QuickSlidePreviewStore()
         let onScreen = TabsKitTab(id: "reading", kind: "agent", title: "Reading", address: .placeholder("Reading"))
         var streaming = TabsKitTab(id: "streaming", kind: "agent", title: "Chat", address: .placeholder("Chat"))
