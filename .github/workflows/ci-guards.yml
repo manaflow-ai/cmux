@@ -265,6 +265,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_overflow_switch_routes.py
 
+      - name: Validate small overflow reads ask the gate label first
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_overflow_gate_first.py
+
       - name: Validate the runner pools and their reconciler
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_runner_pools.py
@@ -1257,6 +1261,10 @@ jobs:
       - name: Validate that no workflow names a Blacksmith Linux, ARM or Windows label
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_no_blacksmith_labels.py
+
+      - name: Validate that every workflow DMG download retries a reset and is bounded
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_feed_dmg_download_retries.py
 
       - name: Validate the trusted web complexity workflow
         if: ${{ matrix.group == 'ci' }}
