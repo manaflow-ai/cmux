@@ -79,7 +79,7 @@ async function mount(payload: ImmersivePayload) {
 
 test("StepDots dynamically toggles gated onboarding stages on and off via featureFlags", async () => {
   const offPayload = makePayload({
-      featureFlags: { pricingWall: false, mobileQR: false },
+    featureFlags: { pricingWall: false, mobileQR: false },
   });
   const { root, push } = await mount(offPayload);
   expect(root.querySelectorAll(".imm-dot-btn").length).toBe(7);
@@ -131,7 +131,6 @@ test("renders MobileQR and PricingWall stages and sends expected actions", async
         (c.params as { plan?: string })?.plan === "next_plus",
     ),
   ).toBe(true);
-
 });
 
 test("does not offer GitHub Copilot in the Agents stage", async () => {
