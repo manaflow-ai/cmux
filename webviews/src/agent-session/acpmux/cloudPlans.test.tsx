@@ -304,6 +304,8 @@ test("the pricing dialog offers the plans a refusal names: cmux NEXT's own by de
     disk: 64,
     maxActive: 1,
   });
+  expect(CLOUD_PLANS.next_pro.maxActive).toBe(32);
+  expect(CLOUD_PLANS.next_max.maxActive).toBe(64);
   expect(CLOUD_RECOMMENDED_PLAN).toBe("next_pro");
   expect(primaryCloudPlan(CLOUD_PLAN_IDS)).toBe("next_pro");
   expect(primaryCloudPlan(["pro", "max"])).toBe("pro");
