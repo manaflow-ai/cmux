@@ -44,6 +44,9 @@ extension HomeChiefProfileView {
         column.spacing = 0
         column.translatesAutoresizingMaskIntoConstraints = false
         column.addArrangedSubview(settings)
+        column.addArrangedSubview(computerPane)
+        computerPane.translatesAutoresizingMaskIntoConstraints = false
+        computerPane.widthAnchor.constraint(equalToConstant: Self.columnWidth).isActive = true
 
         let document = FlippedView()
         document.translatesAutoresizingMaskIntoConstraints = false

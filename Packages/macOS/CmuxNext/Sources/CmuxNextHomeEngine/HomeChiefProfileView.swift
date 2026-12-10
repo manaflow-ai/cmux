@@ -226,7 +226,7 @@ public final class HomeChiefProfileView: NSView {
     public var selectedTab: HomeChiefProfileTab { tabs.selected }
 
     /// Shows `tab` (a gesture elsewhere asked for it: the computer popup asks for Computer).
-    /// The Computer screen is removed from the Chief settings popover, so popover calls always show Controls.
+    /// The popover keeps its Settings card, with an eligible computer's screen below it.
     public func select(_ tab: HomeChiefProfileTab) {
         let target: HomeChiefProfileTab = settings != nil ? .settings : tab
         guard tabs.shown.contains(target) else { return }
@@ -296,7 +296,7 @@ public final class HomeChiefProfileView: NSView {
         guard open != isOpen else { return }
         isOpen = open
         if open {
-            if settings == nil { computer.open() }
+            computer.open()
             settings?.connections.open()
             settings?.refresh()
         } else {
@@ -308,7 +308,7 @@ public final class HomeChiefProfileView: NSView {
         refresh()
     }
 
-    /// Keeps the settings body visible in the popover (Computer screen was removed).
+    /// Keeps the settings body visible beside the popover's computer preview.
     func syncSettingsVisibility() {
         guard let settings else { return }
         if settings.isHidden { settings.isHidden = false }
@@ -320,18 +320,21 @@ public final class HomeChiefProfileView: NSView {
         placeLabel.stringValue = place()
         if let settings {
             details.isHidden = true
-            computerPane.isHidden = true
-            computer.watchesScreen = false
+            // The existing computer model requires a paid plan, prior use and a current computer.
+            // Keep Settings visible and omit the preview entirely when that model is absent.
+            computerPane.isHidden = computer.shown == nil
+            computer.watchesScreen = !computerPane.isHidden
             gateBox.isHidden = true
             controlBar.isHidden = true
             shownGate = nil
             planRetry.succeeded()
             settings.showSection(.settings)
             syncSettingsVisibility()
-            let shape = "popover-controls \(settings.isHidden)"
+            let shape = "popover-controls \(settings.isHidden) \(computerPane.isHidden)"
             if shape != shownShape {
                 shownShape = shape
                 onResize()
+                onTab()
             }
             return
         }
