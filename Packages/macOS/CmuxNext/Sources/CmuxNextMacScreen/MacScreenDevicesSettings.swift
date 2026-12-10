@@ -119,9 +119,11 @@ public final class MacScreenDevicesSettings {
             var removeConfirm: Confirm
             /// What kind of device it is (`macbook`, `iphone`), as its hub record says; null when it never said.
             var kind: String?
+            /// Unlocalized hub platform (`macos`, `ios`, `linux`, `windows`), or null when absent.
+            var platformKey: String?
 
             enum CodingKeys: String, CodingKey {
-                case id, name, platform, fingerprint, fingerprintFull, online, presence, thisDevice, sharesText, access, screenAction, removeConfirm, kind
+                case id, name, platform, fingerprint, fingerprintFull, online, presence, thisDevice, sharesText, access, screenAction, removeConfirm, kind, platformKey
             }
 
             /// The page reads null for an absent value, never a missing key.
@@ -140,6 +142,7 @@ public final class MacScreenDevicesSettings {
                 try c.encode(screenAction, forKey: .screenAction)
                 try c.encode(removeConfirm, forKey: .removeConfirm)
                 try c.encode(kind, forKey: .kind)
+                try c.encode(platformKey, forKey: .platformKey)
             }
         }
 
@@ -261,8 +264,9 @@ public final class MacScreenDevicesSettings {
                          thisDevice: nil, others: [], sharing: nil, relays: [], history: [])
         }
         let me = hub.identity.id
+        let otherHubDevices = hub.otherDevices.filter { !$0.isCloudDevice }
         // Other Devices with no row: "sign in on your other Macs" only after a list read succeeded (ask-6a79af928f).
-        switch DeviceDiscovery.of(hub, shown: hub.otherDevices.count) {
+        switch DeviceDiscovery.of(hub, shown: otherHubDevices.count) {
         case .list, .noDevices: break
         case .finding: labels.noOthers = L.t("macScreen.home.devicesLoading", "Loading your devices…")
         case let .failed(reason, detail): labels.noOthers = reason.words(detail: detail)
@@ -285,7 +289,7 @@ public final class MacScreenDevicesSettings {
                         checking: checking.contains(relay.id), check: checks[relay.id])
         }
         return State(available: true, status: quietStatus(hub), signIn: nil, error: error ?? hubHost.lastError, labels: labels,
-                     thisDevice: this, others: hub.otherDevices.map { device(for: $0, hub: hub, me: me) }, sharing: sharing,
+                     thisDevice: this, others: otherHubDevices.map { device(for: $0, hub: hub, me: me) }, sharing: sharing,
                      relays: relays, history: Self.historyRows(hub.audit, names: names))
     }
 
@@ -348,7 +352,8 @@ public final class MacScreenDevicesSettings {
             access: isMe ? nil : hub.scope(host: me, viewer: device.id).rawValue,
             screenAction: row?.screen.map { .init(kind: $0.kind, title: $0.title.string, disabled: $0.disabled) },
             removeConfirm: .init(title: confirm["title"]?.string ?? "", body: confirm["body"]?.string ?? "", confirm: confirm["confirm"]?.string ?? ""),
-            kind: device.kind ?? (device.platform == .ios ? "iphone" : nil))
+            kind: device.kind ?? (device.platform == .ios ? "iphone" : nil),
+            platformKey: device.platform?.rawValue)
     }
 
     /// The `rd_devices_*` answers this card reads: a device row (its words, screen button and Remove
@@ -576,91 +581,5 @@ public final class MacScreenDevicesSettings {
         }
         let check = MacScreenRules.rdDevices("rd_devices_check_result", ["outcome": name], as: Wire.Check.self)
         return State.Check(tone: check?.tone ?? "danger", text: check?.text.string ?? "")
-    }
-}
-
-extension MacScreenDevicesSettings {
-    /// Every static text of the card, localized here.
-    nonisolated struct Labels: Encodable, Equatable, Sendable {
-        struct Option: Encodable, Equatable, Sendable {
-            var value: String
-            var title: String
-        }
-
-        struct Columns: Encodable, Equatable, Sendable {
-            var time, event, device, host, scope, detail, duration: String
-        }
-
-        var thisDeviceSection, thisDeviceBadge, othersSection, noOthers: String
-        var fingerprint, rename, renameTitle, nameField, save, cancel, remove: String
-        var access: String
-        var accessOptions: [Option]
-        var sharingSection, sharingToggle, sharingDetail, openSettings, allowed: String
-        var agentsToggle, agentsDetail: String
-        var relaysSection, relaysEmpty, relaysHelp, addRelay, editRelay, deleteRelay: String
-        var deleteRelayTitle, deleteRelayBody, checkRelay, relayOff: String
-        var relayName, relayURLs, relayURLsHelp, relayMode: String
-        var modeOptions: [Option]
-        var relaySecret, relaySecretKeep, relayUsername, relayPassword: String
-        var relayEnabled, relayPriority, relayPriorityHelp: String
-        var historySection, historyEmpty: String
-        var historyColumns: Columns
-        var refresh: String
-        var copy: String
-
-        static var current: Labels {
-            Labels(
-                thisDeviceSection: L.t("devices.section.this", "This Mac"),
-                thisDeviceBadge: L.t("devices.thisBadge", "This Mac"),
-                othersSection: L.t("devices.section.others", "Other Devices"),
-                noOthers: L.t("devices.noOthers", "Sign in to cmux on your other Macs to see them here."),
-                fingerprint: L.t("devices.fingerprint", "Key fingerprint"),
-                rename: L.t("devices.rename", "Rename…"),
-                renameTitle: L.t("devices.renameTitle", "Rename Device"),
-                nameField: L.t("devices.nameField", "Name"),
-                save: L.t("devices.save", "Save"),
-                cancel: L.t("devices.cancel", "Cancel"),
-                remove: L.t("devices.remove", "Remove…"),
-                access: L.t("devices.access", "Mac Screen access to this Mac"),
-                accessOptions: MacScreenAccess.all.map { Option(value: $0.value, title: $0.title) },
-                sharingSection: L.t("devices.section.sharing", "Mac Screen on This Mac"),
-                sharingToggle: L.t("macScreen.home.allowToggle", "Allow Mac Screen on this Mac"),
-                sharingDetail: L.t("macScreen.home.shareThisMacOn", "Your devices on this account can connect."),
-                openSettings: L.t("macScreen.home.openSettings", "Open System Settings"),
-                allowed: L.t("macScreen.home.granted", "Allowed"),
-                agentsToggle: CmuxRemoteAgentStrings.settingsToggle,
-                agentsDetail: CmuxRemoteAgentStrings.settingsDetail,
-                relaysSection: L.t("devices.section.relays", "Relays"),
-                relaysEmpty: L.t("devices.relays.empty", "No relays. Sessions connect directly when they can."),
-                relaysHelp: L.t("devices.relays.help", "Your own TURN relays for when your Macs can’t reach each other directly. Their secrets are sealed to each of your devices; the device hub never sees them."),
-                addRelay: L.t("devices.relays.add", "Add Relay…"),
-                editRelay: L.t("devices.relays.edit", "Edit…"),
-                deleteRelay: L.t("devices.relays.delete", "Delete"),
-                deleteRelayTitle: L.t("devices.relays.deleteTitle", "Delete this relay?"),
-                deleteRelayBody: L.t("devices.relays.deleteBody", "Your devices stop using it. Its secret is removed from them."),
-                checkRelay: L.t("devices.relays.check", "Check Relay"),
-                relayOff: L.t("devices.relays.off", "Off"),
-                relayName: L.t("devices.relays.name", "Name"),
-                relayURLs: L.t("devices.relays.urls", "TURN URLs"),
-                relayURLsHelp: L.t("devices.relays.urlsHelp", "One per line, like turns:turn.example.com:5349."),
-                relayMode: L.t("devices.relays.mode", "Authentication"),
-                modeOptions: [Option(value: RelayAuthMode.sharedSecret.rawValue, title: modeText(.sharedSecret)),
-                              Option(value: RelayAuthMode.static.rawValue, title: modeText(.static))],
-                relaySecret: L.t("devices.relays.secret", "Shared secret"),
-                relaySecretKeep: L.t("devices.relays.secretKeep", "Leave empty to keep the saved secret."),
-                relayUsername: L.t("devices.relays.username", "Username"),
-                relayPassword: L.t("devices.relays.password", "Password"),
-                relayEnabled: L.t("devices.relays.enabled", "Use this relay"),
-                relayPriority: L.t("devices.relays.priority", "Priority"),
-                relayPriorityHelp: L.t("devices.relays.priorityHelp", "Lower numbers are tried first."),
-                historySection: L.t("devices.section.history", "History"),
-                historyEmpty: L.t("devices.history.empty", "No activity yet."),
-                historyColumns: Columns(time: L.t("devices.history.time", "Time"), event: L.t("devices.history.event", "Event"),
-                                        device: L.t("devices.history.device", "Viewer"), host: L.t("devices.history.host", "Host"),
-                                        scope: L.t("devices.history.scope", "Scope"), detail: L.t("devices.history.detail", "Detail"),
-                                        duration: L.t("devices.history.duration", "Duration")),
-                refresh: L.t("devices.refresh", "Refresh"),
-                copy: L.t("devices.copy", "Copy"))
-        }
     }
 }

@@ -1926,6 +1926,8 @@ export type DevicesDevice = {
   removeConfirm: { title: string; body: string; confirm: string };
   /** Device kind (`macbook`, `mac-mini`, `iphone`: cmux-device-kind) from its hub record; null or absent draws the generic glyph. */
   kind?: string | null;
+  /** Unlocalized hub platform (`macos`, `ios`, `linux`, `windows`), or null/absent from older hosts. */
+  platformKey?: "macos" | "ios" | "linux" | "windows" | null;
 };
 export type DevicesRelayMode = "shared_secret" | "static";
 export type DevicesRelay = {

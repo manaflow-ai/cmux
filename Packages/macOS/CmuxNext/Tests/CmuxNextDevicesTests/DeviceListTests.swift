@@ -60,4 +60,24 @@ import Testing
         #expect(list.others.map(\.id) == ["mini-nightly"])
         #expect(list.others.first?.ids == ["mini-nightly", "mini-dev"])
     }
+
+    @Test func cloudDevicesAndLegacyLeaseVMsAreDetectedWhilePersonalDevicesRemain() {
+        let personalMac = HubDevice(id: "mac-1", name: "MacBook Pro (171)", platform: .macos, kind: "macbook")
+        let personalLinux = HubDevice(id: "linux-1", name: "home-ubuntu", platform: .linux, kind: "linux-desktop")
+        let personalNamedLikeCloud = HubDevice(id: "linux-2", name: "cloud-dev", platform: .linux, kind: "linux-server")
+        let personalNamedLikeLease = HubDevice(id: "linux-3", name: "lease-server", platform: .linux, kind: nil)
+        let cloudByKind = HubDevice(id: "cloud-1", name: "auto-demo", platform: .linux, kind: "cloud", online: true)
+        let cloudChats = HubDevice(id: "cloud-2", name: "cloud-chats-7", platform: .linux, kind: "cloud", online: true)
+        let legacyLease = HubDevice(id: "lease-1", name: "lease-lease_18a_b166cc4a", platform: .linux, kind: nil)
+        let legacyLeaseDesktopKind = HubDevice(id: "lease-2", name: "lease-lease_18g_77cf0b4c", platform: .linux, kind: "linux-desktop")
+
+        #expect(!personalMac.isCloudDevice)
+        #expect(!personalLinux.isCloudDevice)
+        #expect(!personalNamedLikeCloud.isCloudDevice)
+        #expect(!personalNamedLikeLease.isCloudDevice)
+        #expect(cloudByKind.isCloudDevice)
+        #expect(cloudChats.isCloudDevice)
+        #expect(legacyLease.isCloudDevice)
+        #expect(legacyLeaseDesktopKind.isCloudDevice)
+    }
 }

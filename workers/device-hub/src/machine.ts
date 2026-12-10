@@ -61,6 +61,17 @@ export interface VerifiedMachine {
   teamId: string;
   /** When the credential expires (ms). */
   expiresAt: number;
+  /** Whether cmux-platform identifies this joined machine as a managed cmux Cloud VM. */
+  cloud: boolean;
+}
+
+/** Whether a `/v1/machines/credentials/self` body identifies a managed cmux Cloud VM. */
+function isCloudMachineBody(body: Record<string, unknown>): boolean {
+  if (body.cloud === true) return true;
+  if (typeof body.kind === "string" && body.kind.trim().toLowerCase() === "cloud") return true;
+  // cmux-platform MeshEnroll.ts stamps every Cloud machine's join token label as `cloud:<machine id>`.
+  if (typeof body.label === "string" && body.label.startsWith("cloud:")) return true;
+  return false;
 }
 
 /** The person and machine cmux-platform says `credential` belongs to; 401 when no configured platform accepts it. */
@@ -87,7 +98,14 @@ export async function verifyMachineCredential(credential: string, env: Env, now:
     }
     const expiresAt = Date.parse(String(body.expiresAt));
     if (!Number.isFinite(expiresAt) || expiresAt <= now) throw unauthorized("machine credential expired");
-    return { projectId, platformUserId: body.userId, machineId: body.machineId, teamId: body.teamId, expiresAt };
+    return {
+      projectId,
+      platformUserId: body.userId,
+      machineId: body.machineId,
+      teamId: body.teamId,
+      expiresAt,
+      cloud: isCloudMachineBody(body),
+    };
   }
   throw unauthorized("machine credential not accepted");
 }

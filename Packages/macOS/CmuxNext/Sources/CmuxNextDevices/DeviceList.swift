@@ -25,20 +25,20 @@ public struct DeviceList: Sendable, Equatable {
         struct This: Encodable { var id: String, name: String, platform: String, machineId: String? }
         struct Record: Encodable {
             var id: String, name: String, platform: String?, online: Bool, macScreenShared: Bool
-            var lastSeenAt: Double?, createdAt: Double?, machineId: String?
+            var lastSeenAt: Double?, createdAt: Double?, machineId: String?, kind: String?
         }
         struct Request: Encodable { var this: This, devices: [Record] }
         struct Reply: Decodable { var thisDevice: [String], others: [Machine] }
         let request = Request(this: This(id: thisID, name: thisName, platform: platform.rawValue, machineId: thisMachineID), devices: devices.map {
             Record(id: $0.id, name: $0.name, platform: $0.platform?.rawValue, online: $0.online,
                    macScreenShared: $0.macScreenShared, lastSeenAt: $0.lastSeenAt?.timeIntervalSince1970,
-                   createdAt: $0.createdAt?.timeIntervalSince1970, machineId: $0.machineId)
+                   createdAt: $0.createdAt?.timeIntervalSince1970, machineId: $0.machineId, kind: $0.kind)
         })
         if let data = try? JSONEncoder().encode(request), let answer = AppRules.call("cloud_identity_device_list", data),
            let reply = try? JSONDecoder().decode(Reply.self, from: answer) {
             return DeviceList(thisDevice: reply.thisDevice, others: reply.others)
         }
         return DeviceList(thisDevice: [thisID],
-                          others: devices.filter { $0.id != thisID }.map { Machine(id: $0.id, ids: [$0.id]) })
+                          others: devices.filter { $0.id != thisID && !$0.isCloudDevice }.map { Machine(id: $0.id, ids: [$0.id]) })
     }
 }

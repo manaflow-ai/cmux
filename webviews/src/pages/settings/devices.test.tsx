@@ -5,7 +5,9 @@
 import { act } from "react";
 import { afterAll, expect, test } from "bun:test";
 import { installDom } from "./testDom";
+import type { CloudMachine } from "../cloud/ops";
 import { mockDevicesState } from "./mockProvider";
+import { cloudMachinesQuery } from "./sectionQueries";
 
 const restore = installDom();
 afterAll(() => restore());
@@ -285,5 +287,190 @@ test("each device draws its Settings outline glyph and dims when offline", async
   expect(glyphHost("dev-new")!.getAttribute("data-device")).toBe("generic");
   expect(glyphHost("dev-macbook")!.hasAttribute("data-offline")).toBe(true);
   expect(glyphHost("dev-iphone")!.hasAttribute("data-offline")).toBe(false);
+  page.unmount();
+});
+
+function mockCloudMachine(id: string, name: string, status: CloudMachine["status"]): CloudMachine {
+  return {
+    id,
+    team: "team_test",
+    creator: "user_test",
+    name,
+    size: { cpu: 4, memory_mb: 8192, disk_mb: 32768 },
+    status,
+    image: { id: "cmux-ubuntu-latest", daemon_version: null },
+    host: null,
+    classic: false,
+    created_at: 1_700_000_000_000,
+    last_active_at: null,
+    idle_policy: { idle_seconds: 1800 },
+    error: null,
+    revision: "1",
+  };
+}
+
+test("Other Devices excludes cmux Cloud VMs by kind, cloud machine metadata, and legacy lease records while keeping personal devices", async () => {
+  const page = await open();
+  const state = mockDevicesState();
+  await act(async () => {
+    page.store.queryClient.setQueryData(cloudMachinesQuery(page.store).queryKey, [
+      mockCloudMachine("vm_chats_7", "cloud-chats-7", "running"),
+      mockCloudMachine("vm_chats_8", "cloud-chats-8", "paused"),
+      mockCloudMachine("vm_auto_demo", "auto-demo", "paused"),
+    ]);
+    page.provider.setDevices({
+      ...state,
+      others: [
+        {
+          ...state.others[1]!,
+          id: "dev-mbp-171",
+          name: "MacBook Pro (171)",
+          platform: "Mac",
+          platformKey: "macos",
+          kind: "macbook",
+        },
+        // Personal Mac that happens to share a name with a Cloud VM stays visible.
+        {
+          ...state.others[1]!,
+          id: "dev-personal-mac-named-auto-demo",
+          name: "auto-demo",
+          platform: "Mac",
+          platformKey: "macos",
+          kind: "macbook",
+        },
+        // User's own Linux / Tailscale devices stay visible (even with cloud/lease-like names).
+        {
+          ...state.others[1]!,
+          id: "dev-home-linux",
+          name: "home-ubuntu",
+          platform: "Linux",
+          platformKey: "linux",
+          kind: "linux-desktop",
+          online: true,
+          presence: "Online",
+        },
+        {
+          ...state.others[1]!,
+          id: "dev-tailscale-cloud-dev",
+          name: "cloud-dev",
+          platform: "Linux",
+          platformKey: "linux",
+          kind: "linux-server",
+        },
+        {
+          ...state.others[1]!,
+          id: "dev-lease-server",
+          name: "lease-server",
+          platform: "Linux",
+          platformKey: "linux",
+          kind: null,
+        },
+        // cmux Cloud VM stamped with kind="cloud".
+        {
+          ...state.others[1]!,
+          id: "cloud-kind-vm",
+          name: "my-custom-sandbox",
+          platform: "Linux",
+          platformKey: "linux",
+          kind: "cloud",
+          online: true,
+          presence: "Online",
+        },
+        // Legacy cmux Cloud VMs registered before kind="cloud" was stamped (matched via cloud.machine.list).
+        {
+          ...state.others[1]!,
+          id: "hub-cloud-chats-7",
+          name: "cloud-chats-7",
+          platform: "Linux",
+          platformKey: "linux",
+          kind: null,
+          online: true,
+          presence: "Online",
+        },
+        {
+          ...state.others[1]!,
+          id: "hub-cloud-chats-8",
+          name: "cloud-chats-8",
+          platform: "Linux",
+          platformKey: "linux",
+          kind: "linux-desktop",
+          online: false,
+        },
+        {
+          ...state.others[1]!,
+          id: "hub-auto-demo",
+          name: "auto-demo",
+          platform: "Linux",
+          platformKey: "linux",
+          kind: null,
+          online: false,
+        },
+        // Deleted legacy ephemeral lease VMs (no longer in cloud.machine.list).
+        {
+          ...state.others[1]!,
+          id: "hub-lease-18a",
+          name: "lease-lease_18a_b166cc4a",
+          platform: "Linux",
+          platformKey: "linux",
+          kind: null,
+          online: false,
+        },
+        {
+          ...state.others[1]!,
+          id: "hub-lease-18g",
+          name: "lease-lease_18g_77cf0b4c",
+          platform: "Linux",
+          platformKey: "linux",
+          kind: "linux-desktop",
+          online: false,
+        },
+      ],
+    });
+  });
+  await settle();
+  const others = card(page.container).querySelector<HTMLElement>('[data-devices-group="others"]')!;
+  const renderedIds = [...others.querySelectorAll<HTMLElement>(".devices-device[data-device]")].map((row) =>
+    row.getAttribute("data-device"),
+  );
+  expect(renderedIds).toEqual([
+    "dev-mbp-171",
+    "dev-personal-mac-named-auto-demo",
+    "dev-home-linux",
+    "dev-tailscale-cloud-dev",
+    "dev-lease-server",
+  ]);
+  page.unmount();
+});
+
+test("Other Devices shows the empty callout when only cmux Cloud VMs are present", async () => {
+  const page = await open();
+  const state = mockDevicesState();
+  await act(async () => {
+    page.provider.setDevices({
+      ...state,
+      others: [
+        {
+          ...state.others[1]!,
+          id: "cloud-only-1",
+          name: "cloud-chats-7",
+          platform: "Linux",
+          platformKey: "linux",
+          kind: "cloud",
+        },
+        {
+          ...state.others[1]!,
+          id: "cloud-only-lease",
+          name: "lease-lease_18m_31e50a0a",
+          platform: "Linux",
+          platformKey: "linux",
+          kind: null,
+        },
+      ],
+    });
+  });
+  await settle();
+  const others = card(page.container).querySelector<HTMLElement>('[data-devices-group="others"]')!;
+  expect(others.querySelectorAll("[data-device]").length).toBe(0);
+  expect(others.querySelector('[data-devices-empty="others"]')).not.toBeNull();
   page.unmount();
 });

@@ -106,8 +106,8 @@ public final class DeviceHub {
 
     public var identity: DeviceIdentity { client.identity }
     public var thisDevice: HubDevice? { devices.first { $0.id == identity.id } }
-    /// The user's other devices.
-    public var otherDevices: [HubDevice] { devices.filter { $0.id != identity.id } }
+    /// The user's other personal devices (excluding managed cmux Cloud VMs).
+    public var otherDevices: [HubDevice] { devices.filter { $0.id != identity.id && !$0.isCloudDevice } }
 
     /// What `viewer` may do on `host`'s screen; `full` when no permission is stored (the hub's default
     /// for the account's own devices, PROTOCOL.md).

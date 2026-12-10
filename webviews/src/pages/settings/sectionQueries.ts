@@ -365,6 +365,10 @@ export function sectionReads(store: SettingsStore, section: string): SectionRead
     reads.push({ options: cloudPlanQuery(store), revalidate: true, paintWhileLoading: true });
     reads.push({ options: cloudMachinesQuery(store), revalidate: true, paintWhileLoading: true });
     reads.push({ options: cloudSnapshotsQuery(store), revalidate: true, paintWhileLoading: true });
+  } else if (cards.has("devices")) {
+    // Prefetch the authoritative Cloud VM list so Settings > Devices can filter legacy Cloud VMs
+    // registered on the device hub before `kind: "cloud"` was stamped.
+    reads.push({ options: cloudMachinesQuery(store), revalidate: true, paintWhileLoading: true });
   }
   if (cards.has("agentHarnesses")) reads.push({ options: agentsQuery(store), revalidate: true });
   if (cards.has("sharedLinks")) reads.push({ options: sharesQuery(store), revalidate: true });

@@ -35,10 +35,18 @@ export function deviceKindsFromStatus(status: unknown): Known {
   const peers: Record<string, DeviceKind> = {};
   if (Array.isArray(reply.peers)) {
     for (const peer of reply.peers) {
-      const row = (peer ?? {}) as { name?: unknown; transport?: unknown; url?: unknown; health?: { device?: unknown } };
-      // A `ws://`/`wss://` peer is a Cloud machine by its source (as `cmux device list` and the
-      // native sidebar decide): it stays the cloud, whatever its VM reports.
+      const row = (peer ?? {}) as {
+        name?: unknown;
+        transport?: unknown;
+        url?: unknown;
+        where?: unknown;
+        health?: { device?: unknown };
+      };
+      // A `ws://`/`wss://` peer or a mesh-hub peer stamped `where: "cloud"` is a Cloud machine by
+      // its source (as `cmux device list` and the native sidebar decide): it stays the cloud,
+      // whatever its VM reports.
       const cloud =
+        row.where === "cloud" ||
         row.transport === "ws" ||
         row.transport === "wss" ||
         (typeof row.url === "string" && /^wss?:\/\//.test(row.url));

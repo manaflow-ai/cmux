@@ -8,8 +8,47 @@ use crate::b64;
 use crate::identity::{Device, Signer};
 use crate::net::{self, Url, WebSocket};
 use serde_json::{Value, json};
-use std::sync::Mutex;
+use std::path::Path;
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// The folder the cmux Cloud image keeps its markers in (mirrors `acpmux::cloud_host`).
+const CLOUD_ETC: &str = "/etc/cmux";
+/// Any one of these in [`CLOUD_ETC`] marks a cmux Cloud VM.
+const CLOUD_MARKS: [&str; 3] = ["image-stamp", "bake-instance-id", "vm-kind"];
+const CMUX_VM_ID_VAR: &str = "CMUX_VM_ID";
+
+/// The device kind this host registers with (`POST /v1/devices` `kind`): `"cloud"` when running
+/// on a cmux Cloud VM, else the locally detected hardware kind (`macbook`, `linux-desktop`, …).
+pub(crate) fn registered_kind() -> &'static str {
+    static KIND: OnceLock<&'static str> = OnceLock::new();
+    KIND.get_or_init(|| {
+        let vm_id = std::env::var(CMUX_VM_ID_VAR).ok();
+        registered_kind_in(
+            Path::new(CLOUD_ETC),
+            vm_id.as_deref(),
+            cmux_device_kind::this_device().kind,
+        )
+    })
+}
+
+/// [`registered_kind`] for a given `/etc/cmux` directory, `CMUX_VM_ID` value, and detected kind.
+pub(crate) fn registered_kind_in(
+    etc: &Path,
+    vm_id: Option<&str>,
+    detected: cmux_device_kind::DeviceKind,
+) -> &'static str {
+    if is_cloud_vm_in(etc, vm_id) {
+        cmux_device_kind::DeviceKind::Cloud.as_str()
+    } else {
+        detected.as_str()
+    }
+}
+
+fn is_cloud_vm_in(etc: &Path, vm_id: Option<&str>) -> bool {
+    vm_id.is_some_and(|id| !id.trim().is_empty())
+        || CLOUD_MARKS.iter().any(|mark| std::fs::symlink_metadata(etc.join(mark)).is_ok())
+}
 
 /// Renew the account session when less than this is left (ms).
 const RENEW_BEFORE_MS: u64 = 5 * 60 * 1000;
@@ -284,7 +323,7 @@ impl Hub {
     }
 
     /// `POST /v1/devices`: registers this device as `platform` (`linux`, `macos`), with
-    /// its locally detected hardware kind for the device glyph.
+    /// `"cloud"` on a cmux Cloud VM or its locally detected hardware kind otherwise.
     pub fn register(&self, platform: &str) -> Res<Value> {
         self.register_with(platform, serde_json::Map::new())
     }
@@ -300,7 +339,7 @@ impl Hub {
         body.insert("id".into(), json!(self.device.id));
         body.insert("name".into(), json!(self.device.name));
         body.insert("platform".into(), json!(platform));
-        body.insert("kind".into(), json!(cmux_device_kind::this_device().kind.as_str()));
+        body.insert("kind".into(), json!(registered_kind()));
         body.insert("signingKey".into(), json!(self.signer.public_key()));
         body.insert("agreementKey".into(), json!(self.device.agreement_key()?));
         self.call("POST", "/v1/devices", Some(&Value::Object(body)))

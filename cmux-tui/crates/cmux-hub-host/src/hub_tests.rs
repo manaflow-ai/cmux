@@ -125,7 +125,7 @@ fn a_joined_machine_renews_with_its_credential_and_learns_its_person() {
     // Then the call itself, with the machine session and the device's signature.
     assert_eq!(received[1].line, "POST /v1/devices HTTP/1.1");
     assert_eq!(received[1].body["platform"], "macos");
-    assert_eq!(received[1].body["kind"], json!(cmux_device_kind::this_device().kind.as_str()));
+    assert_eq!(received[1].body["kind"], json!(registered_kind()));
     assert_eq!(received[1].body["shareByJoin"], true);
     assert_eq!(received[1].body["id"], json!(id));
     assert_eq!(received[1].header("authorization"), Some("Bearer sess-1"));
@@ -148,7 +148,7 @@ fn an_anchored_device_renews_with_its_signed_user_id() {
     assert_eq!(received[0].body, json!({"userId": "p:u"}));
     assert!(received[0].header("x-device-sig").is_some());
     assert_eq!(received[1].body["platform"], "linux");
-    assert_eq!(received[1].body["kind"], json!(cmux_device_kind::this_device().kind.as_str()));
+    assert_eq!(received[1].body["kind"], json!(registered_kind()));
     assert_eq!(received[1].header("authorization"), Some("Bearer sess-2"));
 }
 
@@ -157,6 +157,34 @@ fn the_machine_credential_is_never_printed() {
     let renewal = Renewal::Machine { credential: "cmm_secret".into() };
     assert!(!format!("{renewal:?}").contains("cmm_secret"));
     assert_eq!(format!("{:?}", Renewal::DeviceAnchor), "DeviceAnchor");
+}
+
+#[test]
+fn cloud_vm_registers_with_cloud_kind_while_personal_machines_keep_detected_kind() {
+    use cmux_device_kind::DeviceKind;
+    let empty = std::env::temp_dir().join(format!("cmux-hub-host-kind-empty-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&empty);
+    std::fs::create_dir_all(&empty).unwrap();
+
+    // Personal machines with no cloud markers keep their hardware kind.
+    assert_eq!(registered_kind_in(&empty, None, DeviceKind::LinuxDesktop), "linux-desktop");
+    assert_eq!(registered_kind_in(&empty, Some("   "), DeviceKind::LinuxServer), "linux-server");
+    assert_eq!(registered_kind_in(&empty, None, DeviceKind::MacBook), "macbook");
+
+    // CMUX_VM_ID marks a cmux Cloud VM regardless of detected Linux desktop/server kind.
+    assert_eq!(registered_kind_in(&empty, Some("vm_123"), DeviceKind::LinuxDesktop), "cloud");
+
+    // Any /etc/cmux cloud image marker stamps "cloud".
+    for mark in ["image-stamp", "bake-instance-id", "vm-kind"] {
+        let dir = std::env::temp_dir()
+            .join(format!("cmux-hub-host-kind-{mark}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(mark), "owner\n").unwrap();
+        assert_eq!(registered_kind_in(&dir, None, DeviceKind::LinuxDesktop), "cloud", "{mark}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    let _ = std::fs::remove_dir_all(&empty);
 }
 
 #[test]

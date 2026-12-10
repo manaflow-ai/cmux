@@ -152,11 +152,11 @@ public final class DeviceHub {
     public var identity: DeviceIdentity { client.identity }
     public var thisDevice: HubDevice? { devices.first { $0.id == identity.id } }
 
-    /// The user's other devices, one per physical device (``DeviceList``): this Mac's other builds and
-    /// a Mac's stale records are not listed again (Leo, 2026-11-16: the same Mac listed two and three times).
+    /// The user's other personal devices, one per physical device (``DeviceList``): this Mac's
+    /// other builds, a Mac's stale records, and managed cmux Cloud VMs are not listed here.
     public var otherDevices: [HubDevice] {
         let byID = Dictionary(devices.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        return deviceList.others.compactMap { byID[$0.id] }
+        return deviceList.others.compactMap { byID[$0.id] }.filter { !$0.isCloudDevice }
     }
 
     /// Every hub record of the device `id` lists as (``otherDevices``), `id` first; just `id` when unknown.

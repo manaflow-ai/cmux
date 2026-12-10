@@ -136,7 +136,6 @@ export function EnvironmentPicker({
   unavailableExpanded = false,
   card,
   otherDevices = false,
-  cloudDevices = false,
   cloudLastSeenAt,
   lastSeenLook,
 }: {
@@ -189,8 +188,6 @@ export function EnvironmentPicker({
   unavailableExpanded?: boolean;
   /// `combined`, new chat that can still choose where it runs: Other devices after Cloud, opening the person's own non-Cloud machines in place, then Add Machine… (Austin, 2026-11-12). Needs `onConnect`; a started chat gets its move instead.
   otherDevices?: boolean;
-  /// Other devices also lists Cloud machines, so the Where control alone picks a machine (the user, 2026-11-24: three pickers, "folder, (local, cloud or autocloud or machine), environment"); no machine chip.
-  cloudDevices?: boolean;
   /// When the server last answered for the shown Cloud machines, while they are the list kept from the last launch (cloudMachines.ts `lastSeenAt`); absent once a fresh list lands.
   cloudLastSeenAt?: number;
   /// How those rows read meanwhile (LastSeenLook); default `dimmed-header`.
@@ -355,37 +352,29 @@ export function EnvironmentPicker({
   );
   // Only the machine list searches, and only when long (Leo, 2026-10-31): a few machines read at a glance.
   const machineList = list === "machines" || list === "devices" || listRows === "machines";
-  // Other devices: the person's own machines (neither This Mac nor Cloud; the machine control's `ownOnly`), in list order. Third row in Where; in combined only where a machine can be added.
+  // Other devices: the person's own non-Cloud machines (neither This Mac nor cmux Cloud VMs), in list order. Third row in Where; in combined only where a machine can be added.
   const offersDevices = otherDevices && (listRows === "where" || (listRows === "combined" && onConnect !== undefined));
   const devices = useMemo(
     () =>
       offersDevices
         ? orderEnvironments(environments).filter(
-            (environment) =>
-              sections.get(environment.id) !== "local" &&
-              (cloudDevices || (environment.kind !== "cloud" && !isCloudMachineRow(environment))),
+            (environment) => sections.get(environment.id) !== "local" && !isCloudDevice(environment),
           )
         : [],
-    [offersDevices, cloudDevices, environments, sections],
+    [offersDevices, environments, sections],
   );
-  // Its row's count: machines a chat can start on now, including ones still dialing.
-  const ownReady = devices.filter(
-    (environment) => !isCloudDevice(environment) && environmentPickable(environment),
-  ).length;
-  const devicesReady = ownReady || devices.filter((environment) => environmentPickable(environment)).length;
-  // Other devices keeps own machines in its list; only agent machines (acpmux `group: agent`, or a numbered pool by name: environmentSections) sit behind one row opening to the side. Main list stays This Mac, AutoCloud, Cloud, Other devices (Leo 2026-11-27: "just bring it back to this mac / autocloud / cloud / remote or whatever it was before").
-  // The person's own Cloud machines (live or kept, last seen) are theirs, not agent machines: environmentSections files
-  // them as "fleet" for its section order, but Other devices lists them inline (`cloudDevices`, the user 2026-11-24;
-  // Leo 2026-11-26: "Only the 47 agent machines cascade").
-  const isAgentMachine = (environment: Environment) =>
-    sections.get(environment.id) === "fleet" && environment.kind !== "cloud" && !isCloudMachineRow(environment);
+  // Other devices keeps own machines in its list; only agent/fleet machines (acpmux `group: agent`, or a numbered pool by name: environmentSections) sit behind one row opening to the side. Main list stays This Mac, AutoCloud, Cloud, Other devices (Leo 2026-11-27: "just bring it back to this mac / autocloud / cloud / remote or whatever it was before").
+  const isAgentMachine = (environment: Environment) => sections.get(environment.id) === "fleet";
   const ownDevices = useMemo(
     () => devices.filter((environment) => !isAgentMachine(environment)),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- isAgentMachine reads only sections
     [devices, sections],
   );
+  // Its row's count: the person's own devices a chat can start on now, including ones still dialing (never Cloud VMs or agent/fleet machines).
+  const devicesReady = ownDevices.filter((environment) => environmentPickable(environment)).length;
   const agentMachines = useMemo(
     () => devices.filter((environment) => isAgentMachine(environment)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- isAgentMachine reads only sections
     [devices, sections],
   );
   const agentsReady = agentMachines.filter((environment) => environmentPickable(environment)).length;
@@ -646,8 +635,7 @@ export function EnvironmentPicker({
   // Where: This Mac, Auto, Cloud, Other devices (checked for any other machine or saved
   // environment). The cloud toggle: This Mac and Cloud. A Cloud machine pick is Cloud's.
   const checkedKind = ordered.find((environment) => environment.id === checkedRow)?.kind;
-  // With Cloud machines under Other devices, a specific one checks that row, not Cloud.
-  const cloudChecked = clouded || (listRows === "where" && checkedKind === "cloud" && !cloudDevices);
+  const cloudChecked = clouded || (listRows === "where" && checkedKind === "cloud");
   // A saved environment on this Mac is This Mac's row in the Where list.
   const savedLocal =
     listRows === "where" &&
@@ -679,38 +667,15 @@ export function EnvironmentPicker({
   // Other devices' list: ready first, the rest greyed with their state (long-down ones under
   // Unavailable), as the search keeps them; Add Machine… last.
   const shownIds = useMemo(() => new Set(shown.map((environment) => environment.id)), [shown]);
-  // With no search, agent machines sit behind their row, whose list opens to the side.
-  // The person's own devices (their Macs, SSH machines) lead; Cloud machines (a Cloud chat's VM, kept or live) follow
-  // as their own category under a heading, never mixed in as if they were devices (Austin, 2026-12-07: "these are
-  // not my other devices these are all the cloud machines ... prioritize the other devices that the user has first").
+  // With no search, agent/fleet machines sit behind their row, whose list opens to the side.
+  // cmux Cloud VMs are excluded from Other devices altogether (#77146).
   const deviceRows = (words.length === 0 ? ownDevices : devices).filter((environment) => shownIds.has(environment.id));
   const devicesGrouped = grouped(
-    [
-      ...readyFirst(deviceRows.filter((environment) => !isCloudDevice(environment))),
-      ...readyFirst(deviceRows.filter(isCloudDevice)),
-    ].map((environment) => environment.id),
+    readyFirst(deviceRows).map((environment) => environment.id),
     words.length === 0
       ? [...(agentMachines.length > 0 ? [AGENTS_MENU] : []), ...(addMachine ? [addMachine.value] : [])]
       : [],
   );
-  // Each category's heading sits on its first row as shown. Your devices is headed only when Cloud machines follow it.
-  const deviceSections = useMemo(() => {
-    const heads = new Map<string, string>();
-    if (list !== "devices") return heads;
-    const firstCloud = devicesGrouped.rows.find((value) => {
-      const environment = positions.get(value)?.environment;
-      return environment !== undefined && isCloudDevice(environment);
-    });
-    const firstOwn = devicesGrouped.rows.find((value) => {
-      const environment = positions.get(value)?.environment;
-      return environment !== undefined && !isCloudDevice(environment);
-    });
-    if (firstCloud !== undefined) {
-      if (firstOwn !== undefined) heads.set(firstOwn, t("composer.yourDevices"));
-      heads.set(firstCloud, t("composer.cloudMachines"));
-    }
-    return heads;
-  }, [list, devicesGrouped.rows, positions]);
   // The agent machines' list: ready first, the rest greyed with their state, kept by its own search
   // (name and how each connects).
   const agentRows = readyFirst(
@@ -1168,9 +1133,7 @@ export function EnvironmentPicker({
             data-last-seen={kept}
             {...(kept === "dimmed-header" && value === firstKeptRow && lastSeenWhen !== undefined
               ? { "data-section": t("composer.envLastSeenCaption", { when: lastSeenWhen }) }
-              : look === "devices" && deviceSections.has(value)
-                ? { "data-section": deviceSections.get(value) }
-                : {})}
+              : {})}
             data-current={environment.id === checkedRow || (savedLocal && isLocal(environment)) ? "" : undefined}
             data-ready={greyed ? "false" : undefined}
             aria-disabled={greyed ? true : undefined}
@@ -1190,9 +1153,8 @@ export function EnvironmentPicker({
                   {autoCloudCapLabels(environment).join(" · ")}
                 </span>
               )}
-              {/* Other devices' rows say how each connects, in the words the search matches. A Cloud machine's
-              heading already says Cloud. */}
-              {look === "devices" && !isCloudDevice(environment) && (
+              {/* Other devices' rows say how each connects, in the words the search matches. */}
+              {look === "devices" && (
                 <span className="acpmux-menu-description">{t(KIND_LABELS[environment.kind])}</span>
               )}
             </span>
@@ -1486,7 +1448,7 @@ export function EnvironmentPicker({
   );
 }
 
-/// A Cloud machine (a Cloud chat's VM, listed by acpmux or by the account): its own category in Other devices.
+/// A cmux Cloud machine (a Cloud chat's VM, listed by acpmux or by the account): excluded from Other devices.
 function isCloudDevice(environment: Environment): boolean {
   return environment.kind === "cloud" || isCloudMachineRow(environment);
 }

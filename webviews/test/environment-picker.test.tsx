@@ -426,11 +426,11 @@ test("Machines…: every machine, This Mac first, numbered ⌥⌘1–9, defaulti
   ]);
   // This Mac's row says "This Mac"; this Mac's own name shows on the row's hover card.
   expect(await factsCardText(shown[0]!.querySelector(".acpmux-env-row")!)).toBe("cosmic-gray");
-  // The machine that is not connected takes no shortcut.
+  // Cloud VMs and disconnected machines take no ⌥⌘ shortcut: ⌥⌘1–9 are reserved for This Mac and the person's own devices (#77146).
   expect(shown.map((row) => row.querySelector(".acpmux-env-key")?.textContent)).toEqual([
     "⌥⌘1",
     "⌥⌘2",
-    "⌥⌘3",
+    undefined,
     undefined,
   ]);
   expect(shown.map((row) => row.querySelector(".acpmux-env-row")!.hasAttribute("data-current"))).toEqual([
@@ -518,9 +518,13 @@ const longList = {
 test("a long list's search field filters by name and section, keeping each machine's shortcut", async () => {
   await mount(true, longList);
   await openMachines();
+  await type("gpu");
+  // The person's own machine keeps its full-list shortcut (⌥⌘8 after This Mac and atlas..fern).
+  expect(machineRows().map((row) => rowText(row))).toEqual([`gpu-box${t("composer.envConnected")}⌥⌘8`]);
   await type("cloud");
   const shown = machineRows();
-  expect(shown.map((row) => rowText(row))).toEqual(["build-cloud⌥⌘9", `cloud-1${t("composer.envNotConnected")}`]);
+  // Cloud VMs stay searchable in Machines…, with no ⌥⌘ shortcut.
+  expect(shown.map((row) => rowText(row))).toEqual(["build-cloud", `cloud-1${t("composer.envNotConnected")}`]);
   // Cloud is the main list's row, never the machine list's.
   expect(newRows()).toHaveLength(0);
 });
@@ -1081,10 +1085,9 @@ test("the daemon's host list maps to sections, connected first, in number order,
     ["agent-vm-6", "fleet", "degraded"],
   ]);
   expect(ordered.filter((machine) => !environmentReady(machine))).toHaveLength(5);
+  // Only the person's own connected devices get ⌥⌘ shortcuts; fleet pools and Cloud VMs never steal ⌥⌘2–⌥⌘9 (#77146).
   const numbered = numberedEnvironments(machines).map((machine) => machine.label);
-  expect(numbered.join(" ")).toBe(
-    "build-mini-2 desk-mac home-linux agent-vm-1 agent-vm-2 ci-vm-01 ci-vm-02 ci-vm-03 ci-vm-04",
-  );
+  expect(numbered.join(" ")).toBe("build-mini-2 desk-mac home-linux");
 });
 
 test("a peer's link state reads the same from the relayed reply and the daemon's own; an older daemon's none", async () => {
@@ -1534,36 +1537,24 @@ test("Leo's menu: Cloud picks a new machine for the new chat, never one of the l
   expect(connects).toEqual([]);
 });
 
-test("three pickers: Other devices counts and opens the person's machines and Cloud machines in place; a pick is Where's", async () => {
+test("three pickers: Other devices counts and opens only the person's own devices (no Cloud machines); a pick is Where's", async () => {
   const calls = await mount(true, shipped);
   expect(machineButton()).toBeUndefined();
   await openPicker();
   const devices = popoverRows("where").find((row) => row.querySelector('[data-action="otherDevices"]'))!;
-  // gpu-box is the person's one ready device: Cloud machines are counted only when there are none of those
-  // (Austin, 2026-12-07: "these are not my other devices these are all the cloud machines").
+  // gpu-box is the person's one ready device; Cloud machines (build-cloud, cloud-1) are excluded (#77146).
   expect(devices.querySelector(".acpmux-env-count")?.textContent).toBe("1");
   expect(devices.querySelector(".acpmux-env-more-chevron")).not.toBeNull();
   await act(async () => devices.click());
-  // Opening picks nothing: the list is the person's own machines, Cloud ones included, ready first,
-  // Add Machine… last; no This Mac, no Cloud row, no section.
+  // Opening picks nothing: the list is only the person's own non-Cloud devices, ready first,
+  // Add Machine… last; no This Mac, no Cloud VMs, no section headers.
   expect(calls).toEqual([]);
   expect(machineButton()).toBeUndefined();
   expect(doc().querySelector(".acpmux-env-popover.acpmux-env-devices .acpmux-env-heading")?.textContent).toBe(
     t("composer.otherDevices"),
   );
-  // The person's own machines first, then Cloud machines (build-cloud) under their own heading; the long-down one
-  // under Unavailable (Austin, 2026-12-07: "potentially we want another category for this").
-  expect(popoverLabels("where")).toEqual([
-    "gpu-box",
-    "build-cloud",
-    t("composer.envUnavailableGroup", { n: 1 }),
-    t("composer.addMachine"),
-  ]);
-  expect(
-    [...doc().querySelectorAll(".acpmux-env-popover.acpmux-env-devices [data-section]")].map((row) =>
-      row.getAttribute("data-section"),
-    ),
-  ).toEqual([t("composer.yourDevices"), t("composer.cloudMachines")]);
+  expect(popoverLabels("where")).toEqual(["gpu-box", t("composer.addMachine")]);
+  expect(doc().querySelectorAll(".acpmux-env-popover.acpmux-env-devices [data-section]")).toHaveLength(0);
   await act(async () =>
     popoverRows("where")
       .find((row) => row.textContent?.startsWith("gpu-box"))!

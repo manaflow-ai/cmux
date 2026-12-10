@@ -292,9 +292,15 @@ export function orderEnvironments<T extends Environment>(environments: readonly 
   });
 }
 
-/// The machines ⌥⌘1–9 number: the listed ones a chat can start on.
+/// The machines ⌥⌘1–9 number: This Mac and the person's own ready devices (never Cloud VMs or agent/fleet pools).
 export function numberedEnvironments(environments: readonly Environment[]): Environment[] {
-  return orderEnvironments(environments).filter(environmentReady).slice(0, 9);
+  const sections = environmentSections(environments);
+  return orderEnvironments(environments)
+    .filter(
+      (environment) =>
+        environmentReady(environment) && environment.kind !== "cloud" && sections.get(environment.id) !== "fleet",
+    )
+    .slice(0, 9);
 }
 
 /// The environment ⌥⌘`digit` picks. The digit counts the full list, never a filtered one, so a

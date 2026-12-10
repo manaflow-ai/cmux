@@ -83,5 +83,7 @@ export const SCOPE_HEADER = "x-hub-scope";
 export const SESSION_DEVICE_HEADER = "x-hub-session-device";
 /** A host-scoped session's cmux relay entitlement, recorded at the last anchor (`1` or `0`). */
 export const HOST_RELAY_HEADER = "x-hub-host-relay";
+/** Whether a machine-scoped session belongs to a managed cmux Cloud VM (`1` or `0`). */
+export const DEVICE_CLOUD_HEADER = "x-hub-device-cloud";
 /** The request's build space (src/buildSpace.ts), "" for the default space: the User DO hands it to its Session DOs. */
 export const SPACE_HEADER = "x-hub-build-space";

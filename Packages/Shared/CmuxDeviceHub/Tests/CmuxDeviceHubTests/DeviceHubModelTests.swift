@@ -36,6 +36,18 @@ import Testing
         #expect(hub.otherDevices.map(\.id) == [phone.id])
     }
 
+    @Test func otherDevicesExcludesCmuxCloudDevices() async {
+        let me = self.me, phone = self.phone
+        let body = #"{"devices":[{"id":"\#(me.id)","name":"Studio","platform":"macos","online":true},{"id":"\#(phone.id)","name":"Phone","platform":"ios","kind":"iphone","online":true},{"id":"linux-home","name":"devbox","platform":"linux","kind":"linux-desktop","online":true},{"id":"cloud-1","name":"cloud-chats-7","platform":"linux","kind":"cloud","online":true},{"id":"lease-1","name":"lease-lease_18a_b166cc4a","platform":"linux","online":false}]}"#
+        let stub = StubHub { request in
+            if request.url.path == "/v1/auth/stack" { return (200, #"{"session":"hub-session","userId":"u","expiresAt":1800003600000}"#) }
+            return (200, body)
+        }
+        let hub = makeHub(stub)
+        await hub.refreshDevices()
+        #expect(hub.otherDevices.map(\.id) == [phone.id, "linux-home"])
+    }
+
     @Test func aPermissionsPushRefetchesThatHost() async {
         let stub = StubHub.routes(["GET /v1/permissions": (200, #"{"permissions":[{"viewerId":"v1","scope":"full"}]}"#)])
         let hub = makeHub(stub)

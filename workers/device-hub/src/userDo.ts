@@ -3,6 +3,7 @@ import { base64Decode, isValidDeviceKey, keyFingerprint, lowSHex, sha256Hex } fr
 import { DEVICE_ID, REPLAY_WINDOW_MS, checkDeviceSignature, readDeviceHeaders } from "./deviceAuth";
 import { relayEntitlement } from "./billing";
 import {
+  DEVICE_CLOUD_HEADER,
   HOST_RELAY_HEADER,
   ORIGIN_HEADER,
   SCOPE_HEADER,
@@ -608,6 +609,7 @@ export class UserDO extends DurableObject<Env> {
       const header = request.headers.get(SCOPE_HEADER);
       const scope = header === "host" || header === "machine" ? header : "full";
       const hostRelay = request.headers.get(HOST_RELAY_HEADER) === "1";
+      const deviceCloud = request.headers.get(DEVICE_CLOUD_HEADER) === "1";
       const body = new Uint8Array(await request.arrayBuffer());
       const now = Date.now();
       const h = readDeviceHeaders(request.headers, now);
@@ -618,7 +620,7 @@ export class UserDO extends DurableObject<Env> {
       if (request.method === "POST" && url.pathname === "/v1/devices") {
         // A host session updates its own registration, never makes a device.
         if (scope === "host" && !this.device(h.id)) throw new ApiError(403, "host_scope", "a host session cannot register a new device");
-        const registered = await this.register(request, url, body, h, now, scope);
+        const registered = await this.register(request, url, body, h, now, scope, deviceCloud);
         if (scope === "machine") this.dropMachineAnchor(h.id);
         return registered;
       }
@@ -655,7 +657,7 @@ export class UserDO extends DurableObject<Env> {
     throw badRequest("body must be a JSON object");
   }
 
-  private async register(request: Request, url: URL, raw: Uint8Array, h: { id: string; ts: string; sig: string }, now: number, scope: CallContext["scope"]): Promise<Response> {
+  private async register(request: Request, url: URL, raw: Uint8Array, h: { id: string; ts: string; sig: string }, now: number, scope: CallContext["scope"], deviceCloud: boolean): Promise<Response> {
     const body = this.parse(raw);
     if (body.id !== h.id) throw badRequest("id must equal X-Device-Id");
     if (body.shareByJoin !== undefined && typeof body.shareByJoin !== "boolean") throw badRequest("shareByJoin must be a boolean");
@@ -663,7 +665,9 @@ export class UserDO extends DurableObject<Env> {
     if (!isDevicePlatform(body.platform)) {
       throw badRequest("platform must be macos, ios, linux or windows");
     }
-    const kind = deviceKind(body.kind);
+    // A managed cmux Cloud VM authenticated by cmux-platform is always stamped kind="cloud",
+    // regardless of what hardware kind the guest reports.
+    const kind = scope === "machine" && deviceCloud ? "cloud" : deviceKind(body.kind);
     if (!(await isValidDeviceKey(body.signingKey))) throw badRequest("signingKey must be a base64 X9.63 P-256 key");
     if (!(await isValidDeviceKey(body.agreementKey))) throw badRequest("agreementKey must be a base64 X9.63 P-256 key");
     const signingKey = body.signingKey as string;
