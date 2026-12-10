@@ -341,10 +341,18 @@ jobs:
           done
           if [ -z "$got" ]; then
             echo "both git tries of $what failed; trying codeload.github.com"
-            code=$(curl -sS -L --max-time 60 --speed-limit 1 --speed-time 30 -o "$work/stable.tgz" -w '%{http_code}' \
-              "https://codeload.github.com/manaflow-ai/cmux/tar.gz/$ref") || code=000
+            # A stall (under 4 KB/s for 30 s) ends it, not a total clock: run 48569763423 cut a moving download
+            # at 60 s with 8.7 of 9.6 MB received. 600 s still bounds a slow runner (16 KB/s finishes).
+            # curl reports 200 for a download it cut (the headers arrived), so its exit status decides.
+            rc=0
+            out=$(curl -sS -L --max-time 600 --speed-limit 4096 --speed-time 30 -o "$work/stable.tgz" \
+              -w '%{http_code} %{size_download} %{time_total}' \
+              "https://codeload.github.com/manaflow-ai/cmux/tar.gz/$ref") || rc=$?
+            set -- $out
+            code=${1:-000} bytes=${2:-0} secs=${3:-?}
             [ "$code" = 404 ] && fail "$missing (codeload HTTP 404)"
-            [ "$code" = 200 ] || fail "fetching $what failed: git twice (stalled or refused), then codeload HTTP $code"
+            { [ "$rc" = 0 ] && [ "$code" = 200 ]; } \
+              || fail "fetching $what failed: git twice (stalled or refused), then codeload HTTP $code, curl exit $rc, $bytes bytes in $secs s"
             rm -rf "$t" && mkdir -p "$t" && tar -xzf "$work/stable.tgz" -C "$t" --strip-components=1 \
               || fail "codeload's tarball of $what did not unpack"
             got=codeload

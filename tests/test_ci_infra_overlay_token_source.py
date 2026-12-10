@@ -36,7 +36,8 @@ class OverlayTokenSource(unittest.TestCase):
 
     def test_overlay_network_calls_send_no_header(self) -> None:
         step = overlay_step()
-        calls = [l for l in step.splitlines() if " fetch " in l or "g() {" in l]
+        # Comments name fetches too ("a missed fetch never fails the job"); only commands count.
+        calls = [l for l in step.splitlines() if (" fetch " in l or "g() {" in l) and not l.lstrip().startswith("#")]
         self.assertGreaterEqual(len(calls), 2)
         for line in calls:
             self.assertIn("-c http.extraheader= ", line)
