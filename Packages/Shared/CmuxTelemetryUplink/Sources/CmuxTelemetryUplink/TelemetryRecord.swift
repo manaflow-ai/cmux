@@ -25,6 +25,8 @@ public struct TelemetryRecord: Sendable, Equatable, Codable {
         case launch
         /// One raw connectivity step worth keeping on its own (every failure; successes sampled).
         case linkEvent = "link_event"
+        /// One step of the verbose session timeline (``SessionTimeline``): verified manaflow.ai accounts only.
+        case timelineEvent = "timeline_event"
     }
 
     /// A field value: a fixed word, a number, a flag or a histogram. No free text.

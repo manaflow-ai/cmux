@@ -5,6 +5,7 @@ import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxMobileWorkspaces
 import CmuxMobileTerminal
+import CmuxTelemetryUplink
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -178,6 +179,7 @@ struct WorkspacesScreen: View {
                     SidebarToolbarItem(sidebar: shell.sidebar)
                 }
                 .cmuxMobileBanner(banner, retry: bannerAction, onDismiss: closeNoticeDismiss)
+                .onChange(of: banner?.kindCode, initial: true) { _, kind in Self.bannerOnTimeline(kind) }
         }
     }
 
@@ -195,6 +197,7 @@ struct WorkspacesScreen: View {
                 // a second one beside it.
                 .toolbar(removing: .sidebarToggle)
                 .cmuxMobileBanner(banner, retry: bannerAction, onDismiss: closeNoticeDismiss)
+                .onChange(of: banner?.kindCode, initial: true) { _, kind in Self.bannerOnTimeline(kind) }
         } detail: {
             if let open {
                 NavigationStack {
@@ -231,6 +234,12 @@ struct WorkspacesScreen: View {
     /// read again.
     private var banner: ConnectionBannerState? {
         closeNotice?.bannerState ?? shell.banner ?? (listUpdating ? ConnectionBannerState.updating(id: "workspaces.updating") : nil)
+    }
+
+    /// The Workspaces toast on the session timeline: `banner_shown` with which one (a fixed word, never its
+    /// text) and why, `banner_hidden` with how long it was up.
+    static func bannerOnTimeline(_ kind: String?) {
+        SessionTimeline.shared.setShown("banner", state: kind.map(TimelineWord.id))
     }
 
     /// The list, as both containers show it; `selected` is the workspace open beside it.

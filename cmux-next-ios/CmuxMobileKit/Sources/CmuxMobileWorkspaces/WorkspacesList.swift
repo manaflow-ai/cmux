@@ -5,6 +5,7 @@ import CmuxMobileAgentChat
 import CmuxMobileDesign
 import CmuxMobileModel
 import CmuxSpinner
+import CmuxTelemetryUplink
 import SwiftUI
 
 private let theme = CmuxMobileTheme.standard
@@ -215,6 +216,14 @@ public struct WorkspacesList: View {
     var updatesOverRows: Bool {
         guard isRefreshing, launchState.allowsUpdatingNotice, startingWait == nil else { return false }
         return !Self.listShowsPlaceholder(inbox)
+    }
+
+    /// Which read keeps the list refreshing, as the session timeline's word (the first that applies).
+    var updatingRule: TimelineWord {
+        if store.teamDataState == .loading { return "team_loading" }
+        if showsPartialList { return "mac_list_partial" }
+        if macs.contains(where: { store.macListReading.contains($0.id) }) { return "mac_list_reading" }
+        return inbox.isUpdating ? "inbox_updating" : "none"
     }
 
     /// A Mac shows only part of its list while the rest is read: "Updating…" shows at once (the
@@ -1546,7 +1555,11 @@ struct WorkspacesRefreshWatch: View {
 
     var body: some View {
         Color.clear
-            .onChange(of: host.updatesOverRows, initial: true) { _, on in gate.update(down: on) }
+            .onChange(of: host.updatesOverRows, initial: true) { _, on in
+                // Why "Updating…" would show, for the session timeline: what is still being read.
+                if on, SessionTimeline.shared.isOn { SessionTimeline.shared.setCause("banner", ["trigger": "list_refresh", "rule": host.updatingRule]) }
+                gate.update(down: on)
+            }
             .onChange(of: WorkspacesList.showsUpdating(gateShown: gate.isShown, updatesOverRows: host.updatesOverRows,
                                                        partial: host.showsPartialList), initial: true) { _, shown in
                 if let shows, shows.wrappedValue != shown { shows.wrappedValue = shown }
