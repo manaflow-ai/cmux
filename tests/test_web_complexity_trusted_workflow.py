@@ -1063,6 +1063,10 @@ def main() -> int:
             "and retain full history only for main pushes"
         )
         return 1
+    if trusted_checkout.get("with", {}).get("filter") != "${{ github.event_name == 'push' && 'blob:none' || '' }}":
+        print("FAIL: a main push's full-history trusted checkout must be blobless (filter: blob:none), or it "
+              "outlives the job's timeout and main gets no Web complexity verdict")
+        return 1
     steps = job["steps"]
     checks = [step for step in steps if "check-complexity.mjs" in str(step.get("run", "")) and "bun " in step["run"]]
     if checks != EXPECTED_CHECKS:
