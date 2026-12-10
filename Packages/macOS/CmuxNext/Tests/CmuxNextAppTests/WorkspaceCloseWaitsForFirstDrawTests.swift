@@ -110,4 +110,36 @@ import Testing
         #expect(next.alphaValue == 1 && closed.isHidden && root.paintHold.kept == nil && Waits.cover(in: root) == nil,
                 "the close's wait went past its bound")
     }
+
+    /// The same through the window's own route (`WindowController.showWorkspace`, which says which workspaces its swap
+    /// replaces): with or without the press, the swap waits for b's first draw, and the closed workspace's teardown runs
+    /// when b drew.
+    @Test(arguments: [true, false]) func throughTheWindowsOwnRouteACloseWaitsAsASwitchDoes(closes: Bool) async throws {
+        let fixture = try await AttentionRingTimingTests.open(active: false, bRings: false)
+        defer { fixture.close() }
+        let controller = fixture.controller, root = controller.root
+        controller.showWorkspace(requested: fixture.b.id)
+        try await PinnedPageTests.until({ controller.content?.workspace === fixture.b && root.paintHold.kept == nil }, report: { "workspace b never showed" })
+        let b = try #require(controller.content)
+        controller.showWorkspace(requested: fixture.a.id)
+        try await PinnedPageTests.until({ controller.content?.workspace === fixture.a && root.paintHold.kept == nil }, report: { "workspace a never showed again" })
+        let a = try #require(controller.content)
+        // A page in b that has not painted and has no picture of itself: a chat not shown since launch.
+        let page = Blank.UnpaintedPage(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+        page.hasPicture = false
+        b.contentView.addSubview(page)
+        let clock = ManualClock()
+        root.paintHold.clock = clock
+        root.paintHold.displayFramesPerSecond = { _ in 60 }
+        root.paintHold.firstDrawLimit = Waits.bound
+        let answered = closes ? Self.press(closing: fixture.a.id) : {}
+        controller.showWorkspace(requested: fixture.b.id)
+        answered()
+        #expect(root.paintHold.kept === a.contentView, "the window did not keep a while b's page paints")
+        try await Waits.passUsualLimit(clock)
+        try await clock.waitForSleeper()
+        #expect(root.paintHold.kept === a.contentView && Waits.cover(in: root) != nil, "a \(closes ? "close" : "switch") showed a workspace that had drawn nothing")
+        page.paint() // the window shows b after its layout pass
+        try await PinnedPageTests.until({ root.paintHold.kept == nil }, report: { "b's page painted and the window still kept a" })
+    }
 }
