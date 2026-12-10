@@ -184,8 +184,7 @@ export function CloudLimitActions({
     if (appAsks) askApp();
     else openPage();
     // Once, for the limit this card was drawn with.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [appAsks, askApp, openPage]);
   useEffect(
     () => () => {
       const claim = pageClaim.current;
