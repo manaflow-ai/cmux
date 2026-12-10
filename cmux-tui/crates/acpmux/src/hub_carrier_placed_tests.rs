@@ -14,10 +14,10 @@ fn placed(relays: &[&str]) -> Vec<PlacedTicket> {
 
 #[test]
 fn a_hold_whose_relay_is_no_longer_placed_moves_to_the_nearest_placed_now() {
-    // A relay on this machine's own host measures nearest from here; the platform then stops
+    // A relay on this very machine measures nearest from here; the platform then stops
     // placing it (it does not answer from outside).
     let nearest = Nearest::default();
-    nearest.record("relay+wss://own-host.example", Some(Duration::from_millis(9)));
+    nearest.record("relay+wss://local.example", Some(Duration::from_millis(9)));
     nearest.record("relay+wss://other.example", Some(Duration::from_millis(12)));
     let now = placed(&["relay+wss://other.example"]);
     assert_eq!(replan(&nearest, &now), Some(vec!["relay+wss://other.example".to_owned()]));

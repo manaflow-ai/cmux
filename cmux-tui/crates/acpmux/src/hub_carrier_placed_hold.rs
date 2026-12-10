@@ -23,7 +23,7 @@ impl HubCarrier {
     /// relay (`CredentialUnavailable`: the platform stopped placing it, as MESH_PLACED_RELAYS
     /// does for a relay that does not answer from outside) is dropped, and the hold asks for a
     /// fresh answer and registers on the nearest relay placed now ([`placed::replan`]).
-    /// Before, a machine that measured its own host's relay nearest kept retrying it after the
+    /// Before, a machine that measured the relay on its local machine nearest kept retrying it after the
     /// platform stopped placing it, while every other machine dialled a different placed relay,
     /// missed there, and fell back to the platform's relay: the long way on every dial.
     pub(super) fn hold_placed(
