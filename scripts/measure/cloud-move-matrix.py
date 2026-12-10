@@ -189,6 +189,44 @@ def parsed(text: str) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def cloud_sign_in(cli: Cli, out: Path, backend: str | None) -> dict:
+    """Read the side copy's auth state and exercise the same token mint as a Cloud move."""
+    deadline = time.monotonic() + 30
+    while True:
+        status = socket_call(cli.socket, "auth.status", {}, timeout=3) if cli.socket else None
+        if not cli.socket or (status and status.get("signed_in")) or time.monotonic() >= deadline:
+            break
+        time.sleep(1)
+
+    # No tag here: the CLI answer contains a credential. Only the result below goes into the receipt.
+    code, answer, _ = cli(["--json", "auth", "token"], 35)
+    minted = code == 0 and bool(answer.get("access_token"))
+    failure = answer.get("error")
+    refusal = failure.get("code") if isinstance(failure, dict) else None
+    if refusal not in ("not_signed_in", "no_team", "method_not_found", "app.transport",
+                       "app.unreachable", "credential.mint_failed"):
+        refusal = None
+    origin = answer.get("api_origin")
+    evidence = {
+        "auth_status_answered": status is not None,
+        "signed_in": (status or {}).get("signed_in") is True,
+        "restoring": (status or {}).get("restoring") is True,
+        "minted": minted,
+        "mint_exit": code,
+        "refusal": refusal,
+        "mint_matches_backend": origin.rstrip("/") == backend.rstrip("/")
+        if minted and isinstance(origin, str) and isinstance(backend, str) else None,
+    }
+    path_file = out / "token-store-path"
+    if path_file.is_file():
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ci"))
+        from cmux_next_pair_e2e import mac_session_refreshed
+
+        # A keychain-backed session can sign in without writing an access token into this file.
+        evidence["file_session_refreshed"] = mac_session_refreshed(path_file.read_text().strip())
+    return evidence
+
+
 def why(answer: dict, text: str) -> str:
     err = answer.get("error") if isinstance(answer.get("error"), dict) else error_of(text)
     return ((err or {}).get("message") or text or "")[-600:].strip()
@@ -857,6 +895,13 @@ def main() -> int:
     if isinstance(receipt["backend"], str) and receipt["backend"]:
         cli.cloud_url = receipt["backend"].rstrip("/") + "/v1/cloud/v2"
     print(f"CMM app {receipt['build']} {receipt['commit']} backend {receipt['backend']} work {work}", flush=True)
+    receipt["sign_in"] = cloud_sign_in(cli, out, receipt["backend"])
+    print(f"CMM sign-in: {json.dumps(receipt['sign_in'])}", flush=True)
+    if not receipt["sign_in"]["minted"]:
+        receipt["rig"] = "the side copy could not mint a Cloud token"
+        (out / "matrix.json").write_text(json.dumps(receipt, indent=2) + "\n")
+        print(f"CMM FAIL rig: {receipt['rig']}", flush=True)
+        return 3
     made = ""
     tui = str(cli.bin.parent / "cmux-tui")
     if args.projection != "as-is":
