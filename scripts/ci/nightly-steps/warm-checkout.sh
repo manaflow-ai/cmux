@@ -188,3 +188,6 @@ if [ "$packs" -gt 40 ]; then
 fi
 test "$(git rev-parse HEAD)" = "$BUILD_SHA"
 git status --short | head -20
+# The checkout put the build sha's pinned scripts/ci back over cmux-infra's (run 48388771012): lay it again.
+relay="$(dirname "${BASH_SOURCE[0]}")/relay-infra-overlay.sh"
+if [ -f "$relay" ]; then bash "$relay"; else echo "::warning title=infra overlay lost::relay-infra-overlay.sh is missing beside the warm checkout"; fi
