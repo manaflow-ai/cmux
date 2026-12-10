@@ -144,8 +144,14 @@ public final class LiveFeed: FeedActions {
         var reason = reason.trimmingCharacters(in: .whitespacesAndNewlines)
         while reason.hasSuffix(".") { reason.removeLast() }
         if reason.isEmpty { reason = "the Mac didn't send it" }
-        return "Couldn't load the question: \(reason). " + (retrying ? "Retrying." : "Pull to refresh to try again.")
+        return "Couldn't load the question: \(reason). " + (retrying ? "Retrying." : unreadAsksQuietLine)
     }
+
+    /// The row's last line once the hub's retries are spent. The person is never asked to retry
+    /// (check-retry-prompts): the hub reads the asks again on its own, after each of its delays
+    /// and on every new connection, and tapping the row opens the chat, where the ask can be
+    /// answered.
+    static let unreadAsksQuietLine = "Open the chat to answer it."
 
     /// A waiting chat whose open asks could not be read keeps a Needs you row that says so, in
     /// the place its card takes once they are read, instead of "Needs you" with no card. It
