@@ -402,14 +402,19 @@ def bundle_id(app):
         return None
 
 
+def _control_socket_locations(state_name, temp_name):
+    """Control socket names under the app account's state, the temp link, and the caller's state."""
+    paths = [os.path.join(account_home(), ".local/state/cmux", state_name), os.path.join("/tmp", temp_name)]
+    home = os.environ.get("HOME")
+    if home and os.path.join(home, ".local/state/cmux", state_name) not in paths:
+        paths.append(os.path.join(home, ".local/state/cmux", state_name))
+    return paths
+
+
 def socket_candidates(tag):
     """Where a tagged DEV build's control socket can be, most likely first (ControlSocketPath.swift)."""
     name = f"cmux-debug-{tag}.sock"
-    paths = [os.path.join(account_home(), ".local/state/cmux", name), f"/tmp/{name}"]
-    home = os.environ.get("HOME")
-    if home and os.path.join(home, ".local/state/cmux", name) not in paths:
-        paths.append(os.path.join(home, ".local/state/cmux", name))
-    return paths
+    return _control_socket_locations(name, name)
 
 
 def rpc_at(path, method, params=None, timeout=60):
@@ -463,10 +468,9 @@ def control_socket_for_pid(pid, named=None, *, named_authoritative=False):
     found = probe(explicit)
     if found:
         return found
-    candidates = set(glob.glob("/tmp/cmux-*.sock"))
-    for home in dict.fromkeys([account_home(), os.path.expanduser("~")]):
-        candidates.update(glob.glob(os.path.join(home, ".local/state/cmux/*.sock")))
-    candidates.update(glob.glob(os.path.join(os.environ.get("TMPDIR") or "/tmp", "cmux-side-*.sock")))
+    patterns = _control_socket_locations("*.sock", "cmux-*.sock")
+    patterns.append(os.path.join(os.environ.get("TMPDIR") or "/tmp", "cmux-side-*.sock"))
+    candidates = {path for pattern in patterns for path in glob.glob(pattern)}
     return probe(sorted(candidates))
 
 
