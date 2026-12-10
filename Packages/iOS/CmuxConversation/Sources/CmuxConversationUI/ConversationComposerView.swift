@@ -615,26 +615,36 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
     @discardableResult
     func followGlassEdges() -> Bool {
         let content = fieldGlass.contentView
-        let model = content.convert(content.bounds, to: self)
-        var shown = model
+        var grow = ComposerOverGlassGrow()
+        // Without the composer's and the content's presentation (not on screen, nothing committed yet)
+        // there is no grow to read: the views stay at rest.
         if let moving = content.layer.presentation(), let root = layer.presentation() {
-            shown = moving.convert(moving.bounds, to: root)
+            let edges = ComposerGlassFollow.Edges(model: content.convert(content.bounds, to: self),
+                                                  shown: moving.convert(moving.bounds, to: root))
+            func inFlight(_ view: UIView) -> (shown: CGPoint, model: CGPoint) {
+                (view.layer.presentation()?.position ?? view.layer.position, view.layer.position)
+            }
+            let label = inFlight(placeholder), mic = inFlight(micButton), send = inFlight(sendButton)
+            grow = ComposerOverGlassGrow(
+                placeholder: ComposerGlassFollow.growOffset(content: CGVector(dx: edges.leading, dy: edges.top), shown: label.shown, model: label.model),
+                mic: ComposerGlassFollow.growOffset(content: CGVector(dx: edges.trailing, dy: edges.bottom), shown: mic.shown, model: mic.model),
+                send: ComposerGlassFollow.growOffset(content: CGVector(dx: edges.trailing, dy: edges.bottom), shown: send.shown, model: send.model)
+            ).snapped
         }
-        let edges = ComposerGlassFollow.Edges(model: model, shown: shown)
-        func inFlight(_ view: UIView) -> (shown: CGPoint, model: CGPoint) {
-            (view.layer.presentation()?.position ?? view.layer.position, view.layer.position)
-        }
-        let label = inFlight(placeholder), mic = inFlight(micButton), send = inFlight(sendButton)
-        let grow = ComposerOverGlassGrow(
-            placeholder: ComposerGlassFollow.growOffset(content: CGVector(dx: edges.leading, dy: edges.top), shown: label.shown, model: label.model),
-            mic: ComposerGlassFollow.growOffset(content: CGVector(dx: edges.trailing, dy: edges.bottom), shown: mic.shown, model: mic.model),
-            send: ComposerGlassFollow.growOffset(content: CGVector(dx: edges.trailing, dy: edges.bottom), shown: send.shown, model: send.model)
-        ).snapped
         overGlassGrow = grow
         placeholder.frame = overGlassRest.placeholder.offsetBy(dx: grow.placeholder.dx, dy: grow.placeholder.dy)
         micButton.frame = overGlassRest.mic.offsetBy(dx: grow.mic.dx, dy: grow.mic.dy)
         sendButton.center = CGPoint(x: overGlassRest.send.x + grow.send.dx, y: overGlassRest.send.y + grow.send.dy)
         return !grow.isZero
+    }
+
+    /// Off screen the glass is at rest: the follower stops and the views over it go back to their places.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window == nil else { return }
+        glassFollow.stop()
+        overGlassGrow = ComposerOverGlassGrow()
+        setNeedsLayout()
     }
 
     /// The recorded field's taller glass reaches above the row: its stop,

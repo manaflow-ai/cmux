@@ -230,7 +230,54 @@ struct ChiefComposerFieldSurfaceTests {
         #expect(abs(shownTop - modelTop) > 20, "the field shows where it was while the animation runs (\(shownTop) vs \(modelTop))")
         _ = composer.followGlassEdges()
         #expect(overGlass(composer) == laidOut, "in flight, a frame of the follower moved the views over the glass: \(overGlass(composer)) from \(laidOut)")
-        composer.layer.removeAllAnimations()
+        removeAnimations(composer)
+        window.isHidden = true
+        controller.store.stop()
+    }
+
+    /// Ends every animation in the composer, its subviews' too.
+    @MainActor
+    private func removeAnimations(_ view: UIView) {
+        view.layer.removeAllAnimations()
+        view.subviews.forEach(removeAnimations)
+    }
+
+    /// The glass's content 7.8 pt out to the leading side (as iOS 27.2's interactive glass under a finger),
+    /// in an additive animation as the system's grow.
+    @MainActor
+    private func grow(_ composer: ConversationComposerView, by dx: CGFloat) {
+        let grow = CABasicAnimation(keyPath: "position.x")
+        grow.isAdditive = true
+        grow.fromValue = dx
+        grow.toValue = dx
+        grow.duration = 100
+        composer.fieldGlass.contentView.layer.add(grow, forKey: "grow")
+    }
+
+    /// The views over the glass go with its grow: the placeholder with the content's leading edge, the
+    /// microphone and send button with its trailing one; and in a layout animation as well, by the grow alone.
+    @Test func theViewsOverTheGlassGoWithItsGrow() {
+        let (controller, window, composer) = committedComposer()
+        let rest = overGlass(composer)
+        grow(composer, by: -7.8)
+        CATransaction.flush()
+        #expect(composer.followGlassEdges(), "a grown glass stands out")
+        let grown = overGlass(composer)
+        for (view, (now, before)) in zip(["placeholder", "microphone", "send"], zip(grown, rest)) {
+            #expect(Self.same(now, before.offsetBy(dx: -7.8, dy: 0)), "the \(view) is at \(now), want \(before) 7.8 pt to the leading side")
+        }
+
+        UIView.animate(withDuration: 100) {
+            composer.frame.size.height += 30
+            composer.layoutIfNeeded()
+        }
+        let laidOut = overGlass(composer)
+        CATransaction.flush()
+        _ = composer.followGlassEdges()
+        for (view, (now, target)) in zip(["placeholder", "microphone", "send"], zip(overGlass(composer), laidOut)) {
+            #expect(Self.same(now, target), "in a layout animation the \(view) is at \(now), want \(target) (the new layout, still 7.8 pt out)")
+        }
+        removeAnimations(composer)
         window.isHidden = true
         controller.store.stop()
     }

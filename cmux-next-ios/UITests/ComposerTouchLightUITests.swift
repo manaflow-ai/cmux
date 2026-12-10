@@ -251,6 +251,12 @@ final class ComposerTouchLightUITests: XCTestCase {
         } else {
             // The glass moves its own content (the text view, its caret) as it grows; the placeholder,
             // laid over the glass, has to go with it.
+            // iOS 27's interactive glass grows under the finger (about 7.8 pt out on 27.2): a reading
+            // that misses it would skip the placeholder's check, so it fails instead.
+            if placeholderShift != nil, !reduceMotion, ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 27 {
+                XCTAssertGreaterThanOrEqual(grow, Self.minGrow,
+                                            "\(name): the field's glass does not grow under the finger: edge out \(String(format: "%.2f", grow)) pt (\(summary))")
+            }
             if let placeholderShift, grow >= Self.minGrow {
                 XCTAssertLessThanOrEqual(placeholderShift, -Self.minPlaceholderShift,
                                          "\(name): the field grew \(String(format: "%.2f", grow)) pt under the finger but its placeholder moved \(String(format: "%.2f", placeholderShift)) pt: it stays behind the text it stands for (\(summary))")
