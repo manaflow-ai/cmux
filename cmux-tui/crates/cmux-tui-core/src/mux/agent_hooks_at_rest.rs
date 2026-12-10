@@ -818,7 +818,7 @@ impl Mux {
         }
         let native_event =
             ingress.payload.get("native_event").and_then(Value::as_str).unwrap_or_default();
-        if crate::agent_hooks::is_tool_completion(native_event)
+        if crate::agent_hooks::is_post_tool_event(&crate::agent_hooks::semantic_key(native_event))
             && self.tool_completion_may_resume_agent(&facts.terminal)
         {
             return None;
