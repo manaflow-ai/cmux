@@ -504,6 +504,7 @@ def check_binaries_key(graph: Graph, job: Job) -> list[str]:
 # A script or local action a job's steps run: an input of the job that its crates do not name.
 JOB_REFERENCE = re.compile(r"(?<![\w/.-])(?:\./)?((?:scripts|\.github/actions|\.github/scripts|tests)/[A-Za-z0-9_./-]*[A-Za-z0-9_])")
 STEP_START = re.compile(r"(?m)(?=^      - )")
+STEP_NAME = re.compile(r"(?m)^(?:      - |        )name:[^\n]*")
 DOWNLOAD_ARTIFACT = re.compile(r"(?m)^(?:      - |        )uses: actions/download-artifact@")
 DOWNLOAD_PATH = re.compile(r"(?m)^          path:[^\n]*")
 ROUTED_IF = "outputs.{key} != 'false'"
@@ -658,7 +659,7 @@ def job_references(block: str) -> set[str]:
         if DOWNLOAD_ARTIFACT.search(step):
             # A download writes its destination. Commands in later steps still read their script inputs.
             step = DOWNLOAD_PATH.sub("", step)
-        references.update(JOB_REFERENCE.findall(step))
+        references.update(JOB_REFERENCE.findall(STEP_NAME.sub("", step)))
     return references
 
 

@@ -261,11 +261,13 @@ class Routes(unittest.TestCase):
 
     def test_download_destination_is_not_a_job_input(self):
         block = """    steps:
-      - name: Lay scripts
+      - name: Lay ci-stable scripts/ci (RFD 0284)
         uses: actions/download-artifact@v7
         with:
           path: scripts/ci
       - run: bash scripts/ci/apt-retry.sh
+      - name: Show scripts/display-only.sh progress
+        run: echo done
       - uses: actions/upload-artifact@v7
         with:
           path: scripts/output.txt
