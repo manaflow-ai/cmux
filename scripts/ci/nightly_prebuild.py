@@ -78,6 +78,14 @@ RUN_WAIT_SECONDS = 25 * 60
 # The shared downloader gives mandatory artifacts much longer retries. This optional transfer normally takes seconds
 # (see download-run-artifact.py) and must leave time for the signer to compile if it stalls.
 DOWNLOAD_WAIT_SECONDS = 120
+# When the signer may not compile (the off-signer build, Leo 2026-12-08), a timed-out download fails the nightly, so
+# there is no compile to leave time for: the download gets the mandatory artifacts' budget. Run 48486480319's
+# nightly-next-one failed at 120 s on an archive its prebuild took 146 s to upload.
+SIGN_ONLY_DOWNLOAD_WAIT_SECONDS = 15 * 60
+# Within that budget a sign-only take downloads again after a download that failed outright (the downloader exited,
+# say "range(s) failed after retries" or a refused redirect), since there is no compile to fall back on; a try that
+# timed out has spent the budget. In run 48486480319, 3 of the download's 16 ranges were reset at 06:56:00, the
+# downloader's range retry needed a fresh blob URL, and one failed try ended the run with a good app in its artifacts.
 POLL_SECONDS = 15
 # A failed API read (a 5xx, a spent token bucket's 403, a timeout) is asked again until reads have failed this long
 # in a row; only then does nightly-next-one compile itself. One failed read used to end the wait at once: run
@@ -464,6 +472,35 @@ def stage_archive(run_id: str, workdir: Path, timeout: float) -> None:
         reuse.unpack(Path(download) / ARCHIVE_NAME, STAGING)
 
 
+def download_until_verified(run_id: str, workdir: Path) -> tuple[str, str]:
+    """A sign-only take: each try gets what is left of SIGN_ONLY_DOWNLOAD_WAIT_SECONDS. A try that failed outright is
+    tried again; one that timed out spent the budget; a hand-off that fails verification (Miss) is never tried again."""
+    import nightly_release_product_reuse as reuse
+
+    end = time.monotonic() + SIGN_ONLY_DOWNLOAD_WAIT_SECONDS
+    attempt = 0
+    while True:
+        attempt += 1
+        timeout = SIGN_ONLY_DOWNLOAD_WAIT_SECONDS if attempt == 1 else end - time.monotonic()
+        if timeout <= 0:
+            return "compile", f"{why}; {attempt - 1} tries used the {SIGN_ONLY_DOWNLOAD_WAIT_SECONDS}s download budget"
+        shutil.rmtree(STAGING, ignore_errors=True)  # a try that died while unpacking leaves no half app behind
+        try:
+            stage_archive(run_id, workdir, timeout)
+            return "ready", ""
+        except subprocess.TimeoutExpired:
+            return "compile", f"downloading the archive timed out after {timeout:.0f}s"
+        except reuse.reuse.Miss as miss:
+            return "compile", str(miss)
+        except subprocess.CalledProcessError as error:
+            why = f"downloading the archive exited {error.returncode}"
+        except OSError as error:
+            why = str(error)
+        print(f"::warning title=nightly prebuild::download try {attempt}: {why}; the signer does not compile, so it "
+              f"downloads again in {POLL_SECONDS}s", file=sys.stderr)
+        time.sleep(POLL_SECONDS)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="nightly_prebuild.py")
     parser.add_argument("command", choices=("gate", "pack", "take", "install"))
@@ -496,13 +533,19 @@ def main(argv: list[str] | None = None) -> int:
         emit("source_sha", manifest["source_sha"])
         return 0
     shutil.rmtree(STAGING, ignore_errors=True)  # a cancelled run's leftover would make install's rename fail
-    deadline = time.monotonic() + RUN_WAIT_SECONDS
     verdict, why = take_wait(api_fetch, repo, run_id)
+    signer_only = None
     if verdict == "ready":
-        timeout = min(DOWNLOAD_WAIT_SECONDS, deadline - time.monotonic())
+        signer_only = sign_only(api_fetch, repo, run_id)
+        if signer_only:
+            verdict, why = download_until_verified(run_id, Path(args.workdir))
+    if verdict == "ready" and not signer_only:
+        # A ready archive always gets the whole download budget, even when its prebuild finished at the end of the
+        # wait: RUN_WAIT_SECONDS bounds the wait for the prebuild, not the download, and compiling here costs about
+        # 30 min where the download costs seconds. Run 48510828754 (2026-12-10): the prebuild uploaded its app 24.5 min
+        # into the wait, the download was given the 43 s left of it, timed out, and nightly-next-one compiled for 31 min.
+        timeout = DOWNLOAD_WAIT_SECONDS
         try:
-            if timeout <= 0:
-                raise reuse.reuse.Miss("the handoff wait ended before downloading the archive")
             stage_archive(run_id, Path(args.workdir), timeout)
         except subprocess.TimeoutExpired:
             verdict, why = "compile", f"downloading the archive timed out after {timeout:.0f}s"
@@ -515,7 +558,7 @@ def main(argv: list[str] | None = None) -> int:
         emit("hit", "true")
         with open(os.environ["GITHUB_ENV"], "a") as handle:
             handle.write("CMUX_PREBUILT_APP=1\n")
-    elif sign_only(api_fetch, repo, run_id):
+    elif signer_only if signer_only is not None else sign_only(api_fetch, repo, run_id):
         # Leo, 2026-12-08: signer Macs do nothing but sign. vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER=off brings back the
         # signer compile.
         print(f"::error title=nightly prebuild::no verified app from {BUILD_JOB} ({why}); the signer does not compile. "
