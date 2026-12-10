@@ -548,6 +548,30 @@ class EvaluateTests(unittest.TestCase):
         host, _, why = pick_mod.evaluate(env(), api, now=NOW)
         self.assertEqual(host, preferred, why)
 
+    def test_a_host_whose_workspace_was_corrupt_is_quarantined(self):
+        """2026-12-10: ten nightly-next-one runs on one signer Mac failed at scripts/ci on a workspace with only .git.
+        A failure at the corrupt-workspace step leaves the host out (not just last) for the quarantine window."""
+        corrupt_step = ((pick_mod.CORRUPT_WORKSPACE_STEP, "completed", "failure"),)
+        a, b = f"{SIGNER_A}-{POOL}", f"{SIGNER_B}-{POOL}"
+        def corrupt(runner_name, minutes_ago=5):
+            done = (NOW - dt.timedelta(minutes=minutes_ago)).isoformat().replace("+00:00", "Z")
+            return dict(one("completed", runner_name, steps=corrupt_step), conclusion="failure", completed_at=done)
+        runs = [loop_run(7, status="completed"), loop_run(6, status="completed")]
+        # The primary signer goes first normally; quarantined, the pick takes the secondary.
+        host, _, why = pick_mod.evaluate(env(), Api(runs, {7: [corrupt(a)]}), now=NOW)
+        self.assertEqual(host, SIGNER_B, why)
+        # Past the window the host comes back (as a sick host, after the healthy ones).
+        old = corrupt(a, minutes_ago=pick_mod.CORRUPT_WORKSPACE_QUARANTINE_SECONDS // 60 + 5)
+        self.assertEqual(pick_mod.corrupt_workspace_hosts([old], [a], NOW), {})
+        self.assertEqual(pick_mod.corrupt_workspace_hosts([corrupt(a)], [a], NOW), {SIGNER_A: a})
+        # A later green build on the host clears it.
+        green = dict(one("completed", a), conclusion="success")
+        self.assertEqual(pick_mod.corrupt_workspace_hosts([green, corrupt(a)], [a], NOW), {})
+        # Every signer quarantined: the pick keeps them all rather than no signer.
+        host, pin, why = pick_mod.evaluate(env(), Api(runs, {7: [corrupt(a), corrupt(b)]}), now=NOW)
+        self.assertIn(host, (SIGNER_A, SIGNER_B), why)
+        self.assertNotIn("pick failed", why)
+
     def test_the_only_free_signer_is_picked_even_when_its_last_build_failed(self):
         runners = fleet(primary_pool=runner(f"{SIGNER_A}-{POOL}", status="offline"),
                         primary_pool_1=runner(f"{SIGNER_A}-{POOL}-1", status="offline"))
