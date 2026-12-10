@@ -105,6 +105,7 @@ class Take(unittest.TestCase):
                     patch.object(pb, "STAGING", stage),
                     patch.object(pb, "take_wait", return_value=("ready", "")),
                     patch.object(pb, "sign_only", return_value=False),
+                    patch.object(pb, "archive_size", return_value=None),
                     patch.object(pb.time, "monotonic", return_value=waited),
                     patch.object(pb.subprocess, "run", side_effect=stall) as run,
                     contextlib.redirect_stdout(log),
@@ -133,6 +134,7 @@ class Take(unittest.TestCase):
                 patch.object(pb, "STAGING", root / "staging"),
                 patch.object(pb, "take_wait", return_value=("ready", "")),
                 patch.object(pb, "sign_only", return_value=True),
+                patch.object(pb, "archive_size", return_value=None),
                 patch.object(pb.subprocess, "run", side_effect=stall),
                 contextlib.redirect_stdout(io.StringIO()) as log,
             ):
@@ -179,7 +181,7 @@ class SignOnlyDownload(unittest.TestCase):
     it, 3 of 16 ranges were reset, and one failed try ended the run. A sign-only take has no compile to fall back on, so a
     download that fails outright is tried again within the sign-only budget."""
 
-    def run_take(self, tries, spend=60):
+    def run_take(self, tries, spend=60, size=None):
         clock = {"t": 0.0}
         seen = []
 
@@ -205,6 +207,7 @@ class SignOnlyDownload(unittest.TestCase):
                 patch.object(pb, "STAGING", root / "staging"),
                 patch.object(pb, "take_wait", return_value=("ready", "")),
                 patch.object(pb, "sign_only", return_value=True),
+                patch.object(pb, "archive_size", return_value=size),
                 patch.object(pb, "check_handoff", return_value={"sha256": "x", "source_sha": "y"}),
                 patch.object(pb, "source_sha", return_value="y"),
                 patch("nightly_release_product_reuse.unpack"),
@@ -233,6 +236,41 @@ class SignOnlyDownload(unittest.TestCase):
         self.assertIn("the signer does not compile", log)
         self.assertGreater(len(seen), 1)
         self.assertLessEqual(spent, pb.SIGN_ONLY_DOWNLOAD_WAIT_SECONDS + pb.POLL_SECONDS + 60)
+
+    def test_a_big_archive_gets_a_scaled_budget_and_the_failure_says_what_it_got(self):
+        # Detector (run 48486480319; CI review: scale the bound with the archive, log bytes and time on a failure).
+        size = 4 * 712_104_879
+        code, _, log, seen, _ = self.run_take(["timeout"], size=size)
+        self.assertEqual(code, 1)
+        self.assertEqual(seen, [pb.download_bound(size)])
+        self.assertGreater(seen[0], pb.SIGN_ONLY_DOWNLOAD_WAIT_SECONDS)
+        self.assertRegex(log, r"timed out after \d+s \(\d+ of 2848 MB received in \d+s, [\d.]+ MB/s\)")
+
+    def test_download_bound_scales_with_the_archive(self):
+        self.assertEqual(pb.download_bound(None), pb.DOWNLOAD_WAIT_SECONDS)
+        self.assertEqual(pb.download_bound(1_000_000), pb.DOWNLOAD_WAIT_SECONDS)
+        big = 712_104_879
+        self.assertEqual(pb.download_bound(big), pb.DOWNLOAD_SLACK_SECONDS + big / pb.DOWNLOAD_MIN_BYTES_PER_SECOND)
+        self.assertGreater(pb.download_bound(big), 300)
+
+    def test_archive_size_reads_the_service_first_and_survives_failed_reads(self):
+        name = pb.artifact_name(RUN)
+
+        class Own:
+            class api:
+                @staticmethod
+                def listed():
+                    return {name: 712}
+
+        def no_rest(path):
+            raise AssertionError("the service answered; no REST read")
+        self.assertEqual(pb.archive_size(Own, no_rest, REPO, RUN), 712)
+        listing = {"artifacts": [{"name": name, "size_in_bytes": 9, "expired": False}]}
+        self.assertEqual(pb.archive_size(None, lambda path: listing, REPO, RUN), 9)
+
+        def refused(path):
+            raise OSError("HTTP 403")
+        self.assertIsNone(pb.archive_size(None, refused, REPO, RUN))
 
     def test_a_timed_out_try_spent_the_budget_and_is_not_repeated(self):
         code, _, log, seen, _ = self.run_take(["timeout"])

@@ -133,6 +133,18 @@ class PublishedSourceTest(unittest.TestCase):
         self.assertIn("LEFT_SLOT=1", Path(self.env["GITHUB_ENV"]).read_text())
         self.assertIn("superseded=false", self.step("resolve-leave-build-slot.sh", IN_SLOT="1", BUILD_SHA=""))
 
+    def test_slot_leaves_a_source_the_feed_already_passed(self):
+        # The feed write refuses a source older than the live one, so the signer slot leaves before building it.
+        flags = {"IN_SLOT": "1", "BUILD_SHA": SOURCE_SHA, "GH_TOKEN": "t"}
+        self.write_feed(ARM64, item(2, TIP_SHA))
+        self.fake_compare("behind")
+        self.assertIn("superseded=true", self.step("resolve-leave-build-slot.sh", **flags))
+        self.assertIn("LEFT_SLOT=1", Path(self.env["GITHUB_ENV"]).read_text())
+        for status, ahead in (("diverged", 2), ("ahead", 2)):
+            with self.subTest(status=status):
+                self.fake_compare(status, ahead_by=ahead)
+                self.assertNotIn("superseded=true", self.step("resolve-leave-build-slot.sh", **flags))
+
 
 if __name__ == "__main__":
     unittest.main()

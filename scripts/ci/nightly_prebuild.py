@@ -95,6 +95,11 @@ DOWNLOAD_WAIT_SECONDS = 120
 # there is no compile to leave time for: the download gets the mandatory artifacts' budget. Run 48486480319's
 # nightly-next-one failed at 120 s on an archive its prebuild took 146 s to upload.
 SIGN_ONLY_DOWNLOAD_WAIT_SECONDS = 15 * 60
+# Both budgets also scale with the archive (CI review, 2026-12-10: "scale the download timeout with the archive's size,
+# not a fixed 120 s", and log the bytes and time on a failure): the slack plus the size at the slowest rate still worth
+# waiting for, never under the fixed floor. A 712 MB app (run 48486480319) needs 6 MB/s to land in 120 s.
+DOWNLOAD_MIN_BYTES_PER_SECOND = float(os.environ.get("NIGHTLY_PREBUILD_MIN_BYTES_PER_SECOND", str(2 * 1024 * 1024)))
+DOWNLOAD_SLACK_SECONDS = 60
 # Within that budget a sign-only take downloads again after a download that failed outright (the downloader exited,
 # say "range(s) failed after retries" or a refused redirect), since there is no compile to fall back on; a try that
 # timed out has spent the budget. In run 48486480319, 3 of the download's 16 ranges were reset at 06:56:00, the
@@ -600,6 +605,54 @@ def emit(name: str, value: str) -> None:
     print(f"{name}={value}")
 
 
+def download_bound(size: int | None) -> float:
+    """Seconds the archive's download may take: DOWNLOAD_WAIT_SECONDS for an unknown size, else scaled with it."""
+    if not size:
+        return float(DOWNLOAD_WAIT_SECONDS)
+    return max(float(DOWNLOAD_WAIT_SECONDS), DOWNLOAD_SLACK_SECONDS + size / DOWNLOAD_MIN_BYTES_PER_SECOND)
+
+
+def archive_size(own: "OwnRun | None", fetch: Fetch, repo: str, run_id: str) -> int | None:
+    """The hand-off archive's size: the artifact service's listing (no REST read), else one REST read, else None (the
+    bounds fall to their floors). Never waits for a spent hour."""
+    name = artifact_name(run_id)
+    if own is not None:
+        try:
+            size = int(own.api.listed().get(name, 0))
+            if size > 0:
+                return size
+        except Exception:  # noqa: BLE001 - the REST read below, or the floor
+            pass
+    try:
+        data = fetch(f"/repos/{repo}/actions/runs/{run_id}/artifacts?name={name}")
+    except Exception:  # noqa: BLE001 - a refused or failed read keeps the floor bound
+        return None
+    sizes = [int(a.get("size_in_bytes") or 0) for a in data.get("artifacts", []) if a.get("name") == name
+             and not a.get("expired")]
+    return max(sizes) if sizes and max(sizes) > 0 else None
+
+
+def received_bytes(path: Path) -> int:
+    """Bytes a killed download wrote under path. The ranged downloaders preallocate a sparse file, so this counts
+    allocated blocks, not the file's length."""
+    total = 0
+    for item in path.rglob("*"):
+        try:
+            if item.is_file():
+                total += item.stat().st_blocks * 512
+        except OSError:
+            continue
+    return total
+
+
+def got(error, size: int | None) -> str:
+    """What a failed try received: bytes, of how many, in how long, at what rate."""
+    mb = getattr(error, "received", 0) / 1e6
+    of = f" of {size / 1e6:.0f}" if size else ""
+    secs = getattr(error, "elapsed", 0.0)
+    return f"{mb:.0f}{of} MB received in {secs:.0f}s, {mb / secs if secs else 0:.1f} MB/s"
+
+
 def service_download(run_id: str, download: Path, timeout: float) -> bool:
     """Download the hand-off from the artifact service on the runtime token (fetch_run_artifact.py: ranged, digest
     checked, no REST read); False when there is no runtime token or it failed, and download-run-artifact.py (REST)
@@ -626,18 +679,24 @@ def stage_archive(run_id: str, workdir: Path, timeout: float) -> None:
     # Own the downloader's temporary files too so a killed downloader cannot leave a partial archive on the signer.
     with tempfile.TemporaryDirectory(dir=workdir.resolve()) as download:
         started = time.monotonic()
-        if not service_download(run_id, Path(download), timeout):
-            if os.environ.get("ACTIONS_RUNTIME_TOKEN"):
-                timeout = timeout - (time.monotonic() - started)  # the service's try came out of the same budget
-                shutil.rmtree(download, ignore_errors=True)
-                Path(download).mkdir()
-                if timeout <= 0:
-                    raise subprocess.TimeoutExpired("fetch_run_artifact.py", 0)
-            subprocess.run(
-                [sys.executable, str(Path(__file__).with_name("download-run-artifact.py")),
-                 "--name", artifact_name(run_id), "--out", download],
-                check=True, timeout=timeout, env={**os.environ, "TMPDIR": download},
-            )
+        try:
+            if not service_download(run_id, Path(download), timeout):
+                if os.environ.get("ACTIONS_RUNTIME_TOKEN"):
+                    timeout = timeout - (time.monotonic() - started)  # the service's try came out of the same budget
+                    shutil.rmtree(download, ignore_errors=True)
+                    Path(download).mkdir()
+                    if timeout <= 0:
+                        raise subprocess.TimeoutExpired("fetch_run_artifact.py", 0)
+                subprocess.run(
+                    [sys.executable, str(Path(__file__).with_name("download-run-artifact.py")),
+                     "--name", artifact_name(run_id), "--out", download],
+                    check=True, timeout=timeout, env={**os.environ, "TMPDIR": download},
+                )
+        except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
+            # What the failed transfer got, before the directory goes: the bytes and the time say slow link or stall.
+            error.received = received_bytes(Path(download))  # type: ignore[attr-defined]
+            error.elapsed = time.monotonic() - started  # type: ignore[attr-defined]
+            raise
         manifest = check_handoff(Path(download), run_id, source_sha(), os.environ.get("PREBUILT_APP_SHA256", "").strip())
         print(f"::notice title=nightly prebuild::hand-off verified: sha256 {manifest['sha256']}, source "
               f"{manifest['source_sha']}, built by {manifest.get('producer_job')} on {manifest.get('producer_runner')} "
@@ -645,28 +704,29 @@ def stage_archive(run_id: str, workdir: Path, timeout: float) -> None:
         reuse.unpack(Path(download) / ARCHIVE_NAME, STAGING)
 
 
-def download_until_verified(run_id: str, workdir: Path) -> tuple[str, str]:
+def download_until_verified(run_id: str, workdir: Path, size: int | None = None) -> tuple[str, str]:
     """A sign-only take: each try gets what is left of SIGN_ONLY_DOWNLOAD_WAIT_SECONDS. A try that failed outright is
     tried again; one that timed out spent the budget; a hand-off that fails verification (Miss) is never tried again."""
     import nightly_release_product_reuse as reuse
 
-    end = time.monotonic() + SIGN_ONLY_DOWNLOAD_WAIT_SECONDS
+    budget = max(float(SIGN_ONLY_DOWNLOAD_WAIT_SECONDS), download_bound(size))
+    end = time.monotonic() + budget
     attempt = 0
     while True:
         attempt += 1
-        timeout = SIGN_ONLY_DOWNLOAD_WAIT_SECONDS if attempt == 1 else end - time.monotonic()
+        timeout = budget if attempt == 1 else end - time.monotonic()
         if timeout <= 0:
-            return "compile", f"{why}; {attempt - 1} tries used the {SIGN_ONLY_DOWNLOAD_WAIT_SECONDS}s download budget"
+            return "compile", f"{why}; {attempt - 1} tries used the {budget:.0f}s download budget"
         shutil.rmtree(STAGING, ignore_errors=True)  # a try that died while unpacking leaves no half app behind
         try:
             stage_archive(run_id, workdir, timeout)
             return "ready", ""
-        except subprocess.TimeoutExpired:
-            return "compile", f"downloading the archive timed out after {timeout:.0f}s"
+        except subprocess.TimeoutExpired as error:
+            return "compile", f"downloading the archive timed out after {timeout:.0f}s ({got(error, size)})"
         except reuse.reuse.Miss as miss:
             return "compile", str(miss)
         except subprocess.CalledProcessError as error:
-            why = f"downloading the archive exited {error.returncode}"
+            why = f"downloading the archive exited {error.returncode} ({got(error, size)})"
         except OSError as error:
             why = str(error)
         print(f"::warning title=nightly prebuild::download try {attempt}: {why}; the signer does not compile, so it "
@@ -719,20 +779,23 @@ def main(argv: list[str] | None = None) -> int:
     signer_only = None
     if verdict == "ready":
         signer_only = sign_only(fetch, repo, run_id)
+        size = archive_size(own, api_fetch, repo, run_id)
+        print(f"::notice title=nightly prebuild::the hand-off archive is {size or 'an unknown number of'} bytes; "
+              f"download bound {download_bound(size):.0f}s ({DOWNLOAD_MIN_BYTES_PER_SECOND / 1e6:.1f} MB/s floor)")
         if signer_only:
-            verdict, why = download_until_verified(run_id, Path(args.workdir))
+            verdict, why = download_until_verified(run_id, Path(args.workdir), size)
     if verdict == "ready" and not signer_only:
         # A ready archive always gets the whole download budget, even when its prebuild finished at the end of the
         # wait: RUN_WAIT_SECONDS bounds the wait for the prebuild, not the download, and compiling here costs about
         # 30 min where the download costs seconds. Run 48510828754 (2026-12-10): the prebuild uploaded its app 24.5 min
         # into the wait, the download was given the 43 s left of it, timed out, and nightly-next-one compiled for 31 min.
-        timeout = DOWNLOAD_WAIT_SECONDS
+        timeout = download_bound(size)
         try:
             stage_archive(run_id, Path(args.workdir), timeout)
-        except subprocess.TimeoutExpired:
-            verdict, why = "compile", f"downloading the archive timed out after {timeout:.0f}s"
+        except subprocess.TimeoutExpired as error:
+            verdict, why = "compile", f"downloading the archive timed out after {timeout:.0f}s ({got(error, size)})"
         except subprocess.CalledProcessError as error:
-            verdict, why = "compile", f"downloading the archive exited {error.returncode}"
+            verdict, why = "compile", f"downloading the archive exited {error.returncode} ({got(error, size)})"
         except (OSError, reuse.reuse.Miss) as miss:
             verdict, why = "compile", str(miss)
     if verdict == "ready":
