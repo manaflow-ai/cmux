@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48469106991",
+  "recorded_at": "2026-12-10T04:14:07Z",
+  "reason": "cmux-tui 5623e96fa763 changes the image's cmux-tui (pinned 0ba5ec716ff3)",
+  "dry_run": false,
+  "cmux_tui": "5623e96fa7631c6ef656bee6be2139ac2bf732ec",
+  "fixes": [
+    {
+      "sha": "e60a4df4aa1feb4fe3d027a58a049da4dde08df9",
+      "mergedAt": "2026-12-10T03:21:32Z",
+      "subject": "git-cache: a fill cut by its bound gets a longer bound and a longer wait next time (#78976)"
+    },
+    {
+      "sha": "9bd0e1f9e245a2654d23ad4679c37c9f6425618b",
+      "mergedAt": "2026-12-10T03:18:20Z",
+      "subject": "acpmux: with no GUI login, start the daemon as a user/<uid> Background job (#78262)"
+    },
+    {
+      "sha": "130d608c671b99356072bcbfa61b93b7b233f8cc",
+      "mergedAt": "2026-12-10T03:14:41Z",
+      "subject": "fix(next keys): restore Cmd bracket surface switching (#78904)"
+    },
+    {
+      "sha": "c396f7a930a35a5d333651d1c5d484eebc99e4b6",
+      "mergedAt": "2026-12-10T03:11:49Z",
+      "subject": "acpmux: a GitHub call never replaces a stalled daemon (#75575)"
+    },
+    {
+      "sha": "6a75c5c7eedeadc9e98491066af24e29b2a3ee5a",
+      "mergedAt": "2026-12-10T03:06:11Z",
+      "subject": "computer use: instructions say tool names are short (saves a refused first turn) (#73582)"
+    },
+    {
+      "sha": "e29bd22c2f6bc93fa4f1b203c146d5c252f29971",
+      "mergedAt": "2026-12-09T19:02:38-08:00",
+      "subject": "acpmux: a read of an expired fleet hold says on: false (#78928)"
+    },
+    {
+      "sha": "8b9d8f5da87a5b6ad0a66ee11c99888b44dcbe8e",
+      "mergedAt": "2026-12-10T03:01:18Z",
+      "subject": "acpmux: a placed relay hold follows the platform placement (#78939)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T04:14:07Z",
+    "snapshot_id": "sh-277a46398e094842818d23002aaada72",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48469106991): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "4cc9b1812f718199c97b73b3dc042467891fd7bf",
+    "image": "cloud-native-auto-5623e96f-48469106991-1",
+    "revision": "ci-48469106991-1",
+    "at": "2026-12-10T04:14:07Z"
+  },
+  "rolled_back": false
+}
