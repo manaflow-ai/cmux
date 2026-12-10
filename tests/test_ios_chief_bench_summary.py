@@ -157,6 +157,14 @@ class LateFrameDetail(unittest.TestCase):
         self.assertIn("  18 ms  f > g > makeCell", text)
         self.assertIn("   4 ms  a > b > layout", text)
 
+    def test_the_functions_most_often_on_its_stack_come_first(self):
+        result = {"scenario": "top", "phases": [{"name": "top-tap", "lateFrames": [
+            {"t": 1.5, "ms": 48.0, "intervalMs": 80.9, "response": False, "on": ["cellForItemAt (App) 30", "-[CALayer display] (QuartzCore) 12"],
+             "stacks": ["a;b 1"]}]}]}
+        lines = bench.late_frames_detail([result]).split("\n")
+        self.assertEqual(lines[2], "      on the stack (ms): 30 cellForItemAt (App); 12 -[CALayer display] (QuartzCore)")
+        self.assertIn("2 ms  a > b", lines[3])
+
     def test_phases_without_late_frames_print_nothing(self):
         self.assertNotIn("deep-rest", bench.late_frames_detail([self.RESULT]))
         self.assertEqual(bench.late_frames_detail([{"scenario": "open", "phases": [{"name": "open-cold"}]}]), "")

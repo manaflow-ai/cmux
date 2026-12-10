@@ -85,11 +85,16 @@ public struct ChiefBenchPhase: Codable, Sendable {
         /// innermost `lateStackDepth` functions, outermost first, then the sample count (2 ms
         /// each). Kept for the phase's first `lateStacksKept` late frames.
         public var stacks: [String]?
+        /// And the functions most often on its stack during the frame, each with its time
+        /// (`name ms`, most first; `lateFunctionsPerFrame` of them): what the frame was doing
+        /// when no two samples share a stack.
+        public var on: [String]?
     }
 
     public static let lateStacksKept = 12
     public static let lateStackDepth = 16
     public static let lateStacksPerFrame = 4
+    public static let lateFunctionsPerFrame = 18
 
     // Transcript updates (`ConversationViewController.apply`).
     public var updates = 0
@@ -264,6 +269,10 @@ final class ChiefBenchRecorder {
         for (index, samples) in open.lateSamples.enumerated() where index < phase.lateFrames.count && !samples.isEmpty {
             let folded = ChiefBenchStackSampler.folded(samples, innermost: ChiefBenchPhase.lateStackDepth, top: ChiefBenchPhase.lateStacksPerFrame)
             phase.lateFrames[index].stacks = folded.split(separator: "\n").map { Self.shortStack(String($0)) }
+            let sampleMs = Double(ChiefBenchStackSampler.intervalMicroseconds) / 1000
+            phase.lateFrames[index].on = ChiefBenchStackSampler.inclusive(samples, top: ChiefBenchPhase.lateFunctionsPerFrame).map {
+                "\(Self.shortName($0.name)) \(Int(Double($0.samples) * sampleMs))"
+            }
         }
         phase.sectionsMs = sectionSeconds.mapValues { Self.round($0 * 1000) }
         phase.sectionCalls = sectionCalls
@@ -383,6 +392,13 @@ final class ChiefBenchRecorder {
 
     /// A folded stack line (`a;b;c 3`) with each function's name cut to `limit` characters: a
     /// late frame's stacks go into the phase's result, and generic names run long.
+    /// A function's name cut to `limit` characters, its image kept.
+    static func shortName(_ name: String, limit: Int = 96) -> String {
+        guard name.count > limit else { return name }
+        let image = name.lastIndex(of: "(").map { String(name[$0...]) } ?? ""
+        return String(name.prefix(limit)) + "… " + image
+    }
+
     static func shortStack(_ line: String, limit: Int = 72) -> String {
         guard let space = line.lastIndex(of: " ") else { return line }
         let names = line[..<space].split(separator: ";", omittingEmptySubsequences: false)

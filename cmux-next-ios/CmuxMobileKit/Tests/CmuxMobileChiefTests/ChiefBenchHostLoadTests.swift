@@ -89,6 +89,31 @@ import Testing
         #expect(ChiefBenchStackSampler.folded([]).isEmpty)
     }
 
+    /// The functions most often on the stack: each counted once a sample, however often it is on
+    /// that sample's stack, and the frames under all main-thread work left out.
+    @Test func theFunctionsMostOftenOnTheStackAreCountedOnceASample() {
+        // Addresses with no symbol are all "?": three samples, each five deep.
+        let one: [UInt] = [5, 1, 2, 3, 4, 5]
+        let found = ChiefBenchStackSampler.inclusive(one + one + one, top: 4)
+        #expect(found.count == 1)
+        #expect(found.first?.name == "?")
+        #expect(found.first?.samples == 3)
+        #expect(ChiefBenchStackSampler.inclusive(one, top: 0).isEmpty)
+        #expect(ChiefBenchStackSampler.inclusive([], top: 4).isEmpty)
+        #expect(ChiefBenchStackSampler.isPlumbing("__CFRunLoopDoSource1 (CoreFoundation)"))
+        #expect(ChiefBenchStackSampler.isPlumbing("_ZN2UC10DriverCore18continueProcessingEv (UpdateCycle)"))
+        #expect(!ChiefBenchStackSampler.isPlumbing("CmuxConversationUI.MessageCell.configure(model:) (CmuxMobileApp)"))
+        #expect(!ChiefBenchStackSampler.isPlumbing("-[UICollectionView layoutSubviews] (UIKitCore)"))
+    }
+
+    @Test func aLongFunctionNameIsCutAndKeepsItsImage() {
+        #expect(ChiefBenchRecorder.shortName("short (UIKitCore)") == "short (UIKitCore)")
+        let long = String(repeating: "a", count: 120) + " (CmuxMobileApp)"
+        let cut = ChiefBenchRecorder.shortName(long)
+        #expect(cut.hasPrefix(String(repeating: "a", count: 96) + "…"))
+        #expect(cut.hasSuffix("(CmuxMobileApp)"))
+    }
+
     /// A phase's result carries its late frames, and reads back.
     @Test func aLateFrameRoundTripsInAResult() throws {
         var phase = ChiefBenchPhase(name: "deep-older", still: false)

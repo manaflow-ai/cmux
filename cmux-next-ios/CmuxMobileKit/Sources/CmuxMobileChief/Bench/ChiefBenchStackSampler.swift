@@ -270,6 +270,46 @@ final class ChiefBenchStackSampler: @unchecked Sendable {
             .joined(separator: "\n")
     }
 
+    /// The functions most often on the stack in `samples`, as `(name, samples)`, most first:
+    /// where a frame's time went when no two of its samples share a whole stack (a frame that
+    /// builds a screenful of cells is in a different leaf every 2 ms). The frames every sample
+    /// of a main thread passes through (the run loop, the display's update cycle) are left out.
+    static func inclusive(_ samples: [UInt], top: Int) -> [(name: String, samples: Int)] {
+        var names: [UInt: String] = [:]
+        var counts: [String: Int] = [:]
+        var index = 0
+        while index < samples.count {
+            let count = Int(samples[index])
+            let start = index + 1
+            index = start + count
+            guard count > 0, index <= samples.count else { break }
+            var seen = Set<String>()
+            for offset in 0 ..< count {
+                let lookup = offset == 0 ? samples[start] : samples[start + offset] &- 1
+                let found = names[lookup] ?? symbol(lookup)
+                names[lookup] = found
+                if offset == 0, isWaiting(found) { seen.removeAll(); break }
+                seen.insert(found)
+            }
+            for name in seen where !isPlumbing(name) { counts[name, default: 0] += 1 }
+        }
+        return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
+            .prefix(top).map { (name: $0.key, samples: $0.value) }
+    }
+
+    /// A frame under every piece of main-thread work: it says nothing about which work.
+    static func isPlumbing(_ name: String) -> Bool {
+        plumbing.contains { name.contains($0) }
+    }
+
+    private static let plumbing = [
+        "CFRunLoop", "__CFRUNLOOP_IS_", "__CFMachPortPerform", "UIApplicationMain", "GSEventRun", "(dyld)", "main (",
+        "UpdateCycle", "schedulerStep", "_UIUpdateSequence", "__setupUpdateSequence", "runUIKitApp", "static CmuxMobileApp",
+        "static (extension in SwiftUI):SwiftUI.App.main", "SwiftUI.runApp", "KitRendererCommon", "block_destroy_helper",
+        "__swift_closure_destructor", "CA11Transaction", "CA7Context18commit_transaction", "_UIApplicationFlushCATransaction",
+        "? (", "partial apply", "reabstraction thunk",
+    ]
+
     /// The time (ms) of the folded stacks that pass through a function whose name contains
     /// `name`: their samples, each one sampling interval long.
     static func milliseconds(in folded: String, under name: String) -> Double {

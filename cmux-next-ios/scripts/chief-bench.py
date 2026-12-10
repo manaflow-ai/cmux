@@ -328,6 +328,10 @@ def late_frames_detail(results: list[dict], stack_frames: int = 6) -> str:
                     f"  t={frame.get('t', 0):.3f} s  {frame.get('ms', 0):.1f} ms of main thread in a {frame.get('intervalMs', 0):.1f} ms interval ({what})"
                     + ("" if wait is None else f"; waited {wait:.1f} ms for a core")
                     + ("" if share is None else f"; {100 * share:.0f}% on performance cores"))
+                on = frame.get("on") or []
+                if on:
+                    lines.append("      on the stack (ms): " + "; ".join(
+                        f"{ms} {name}" for name, _, ms in (entry.rpartition(" ") for entry in on)))
                 for stack in frame.get("stacks") or []:
                     names, _, count = stack.rpartition(" ")
                     inner = names.split(";")[-stack_frames:]
