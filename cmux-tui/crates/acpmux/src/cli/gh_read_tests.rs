@@ -102,3 +102,49 @@ fn append_log_adds_one_line_each_time_and_drops_it_under_a_held_lock() {
     append_log(&file, &json!({"n": 3}));
     assert_eq!(std::fs::read_to_string(&file).expect("read"), text, "held alone: dropped");
 }
+
+#[test]
+fn a_read_has_a_deadline_shorter_than_any_caller_waits() {
+    // the fleet caller waits 10 s; a read past twice that has no reader.
+    assert!(READ_DEADLINE >= Duration::from_secs(10));
+    assert!(READ_DEADLINE <= Duration::from_secs(30));
+}
+
+/// A read stalled on a real child (`sleep 60`, standing in for a daemon that never answers) ends
+/// at its deadline with a refusal, and the child it waited on is gone with it. Unix only: it
+/// reaps and probes the child's pid with waitpid and kill, which windows-gnu's libc lacks.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_read_stalled_on_a_real_child_ends_at_its_deadline_and_takes_the_child() {
+    let mut child = tokio::process::Command::new("sleep")
+        .arg("60")
+        .kill_on_drop(true)
+        .spawn()
+        .expect("spawn sleep");
+    let pid = i32::try_from(child.id().expect("a running child")).expect("a pid");
+    let started = std::time::Instant::now();
+    let got: Result<()> = within(Duration::from_millis(300), async move {
+        child.wait().await?;
+        Ok(())
+    })
+    .await;
+    let took = started.elapsed();
+    let err = got.expect_err("a stalled read is no answer");
+    assert!(err.to_string().contains("no answer within"), "{err}");
+    assert!(took >= Duration::from_millis(300), "ended before its deadline: {took:?}");
+    assert!(took < Duration::from_secs(5), "outlived its deadline: {took:?}");
+    let gone = std::time::Instant::now() + Duration::from_secs(5);
+    let mut alive = true;
+    while std::time::Instant::now() < gone {
+        let mut status = 0;
+        // SAFETY: waitpid on our own child pid with a valid status pointer.
+        let reaped = unsafe { libc::waitpid(pid, &raw mut status, libc::WNOHANG) };
+        // SAFETY: kill with signal 0 only probes.
+        if reaped == pid || unsafe { libc::kill(pid, 0) } != 0 {
+            alive = false;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!alive, "the stalled child outlived the read's deadline");
+}

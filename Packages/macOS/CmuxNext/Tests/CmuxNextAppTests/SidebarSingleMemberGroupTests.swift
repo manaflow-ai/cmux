@@ -120,17 +120,19 @@ import Testing
         #expect(layout.row(for: .group(GroupID("g-coord"))) != nil)
     }
 
-    /// A collapsed group of one same-named member draws as on base: its header alone, unless the member is kept shown
-    /// in it (the active workspace), and then that member's one row.
-    @Test func aCollapsedSameNameGroupFoldsAsBefore() throws {
+    /// A collapsed group of one same-named member draws its header alone, whether or not that member is the active
+    /// workspace: a collapsed group hides every member (user, 2026-12-08: "no exceptions, not even the active
+    /// workspace"), so the member's row never takes the header's place there.
+    @Test func aCollapsedSameNameGroupDrawsItsHeaderAlone() throws {
         let group = SidebarGroup(id: GroupID("g-coord"), name: "release-coord", isCollapsed: true, workspaces: [ws("w-coord", "release-coord")])
         #expect(layout([.group(group)]).rows.map(\.key) == [.group(GroupID("g-coord"))], "folded: the header alone")
         var options = SidebarLayoutOptions()
         options.activeWorkspaceID = WorkspaceID("w-coord")
-        let kept = layout([.group(group)], options: options)
-        #expect(kept.row(for: .group(GroupID("g-coord"))) == nil)
-        let row = try #require(kept.row(for: .workspace(WorkspaceID("w-coord"))))
-        #expect(row.standsForGroup)
+        let active = layout([.group(group)], options: options)
+        #expect(active.rows.map(\.key) == [.group(GroupID("g-coord"))], "folded with its member active: the header alone")
+        let header = try #require(active.row(for: .group(GroupID("g-coord"))))
+        #expect(header.isCollapsed)
+        #expect(!header.standsForGroup)
     }
 
     /// Astra review: with Done folding on, a same-named member marked Done goes into the group's "Done (1)" row, exactly
@@ -268,7 +270,7 @@ import Testing
             default: nil
             }
         }, section: { _ in "sec" }, begin: { _ in [:] }, drop: { _, _ in })
-        let (geometry, rows) = doc.geometry(layout, width: 240, acceptance: [:])
+        let geometry = doc.geometry(layout, width: 240, acceptance: [:])
         let one = try #require(layout.row(for: .workspace(WorkspaceID("w-coord"))))
         let span = one.height
         func target(_ fraction: CGFloat) -> SidebarDocTarget? { geometry.hit(CGPoint(x: 100, y: one.y + span * fraction))?.target }
@@ -276,7 +278,7 @@ import Testing
         #expect(target(0.5) == SidebarDocTarget(section: "sec", parent: "g_g-coord"), "middle: into the group")
         #expect(target(0.9) == SidebarDocTarget(section: "sec", after: "g_g-coord"), "bottom band: after the group")
         let hit = try #require(geometry.hit(CGPoint(x: 100, y: one.y + span / 2)))
-        #expect(rows[hit.slot.key].map { SidebarDocDrag.display(hit, row: $0) } == .intoGroup(group.id), "the drop look fills the group")
+        #expect(geometry.row(for: hit.slot).map { SidebarDocDrag.display(hit, row: $0) } == .intoGroup(group.id), "the drop look fills the group")
     }
 
     /// Sol review: opening a folded same-named single-member group draws its one row, as a full layout does (the
