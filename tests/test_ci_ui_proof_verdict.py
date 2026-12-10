@@ -739,7 +739,7 @@ class InfraLookTest(unittest.TestCase):
     def test_infra_reasons_are_the_fleets_not_the_changes(self) -> None:
         for why in (self.SHOT, "could not create image from display",
                     "window screenshot exit 1: The window server gave no image of the window",
-                    "Screen Recording is not granted for cmux NIGHTLY", "computer-use: screen_capture denied",
+                    "computer-use: screen_capture denied",
                     self.DOWN, "hot-verify: controller answered HTTP 503", "the controller is restarting"):
             with self.subTest(why=why):
                 self.assertTrue(u.infra_reason(why))
@@ -748,7 +748,9 @@ class InfraLookTest(unittest.TestCase):
                     "missing after/light.png (after/ has: none)", LookFailedTest.CANCELLED, "",
                     "step settings: SettingsWindowController never showed: waitFor timed out",
                     "AbortController aborted: TimeoutError", "ViewController redrew after 5030 ms",
-                    "controller state 'restarting'", "step share: text 'Screen Recording off' not found"):
+                    "controller state 'restarting'", "step share: text 'Screen Recording off' not found",
+                    "step share: text 'Screen Recording denied' not found",
+                    "step grant: text 'Screen Recording is not granted' not found"):
             with self.subTest(why=why):
                 self.assertEqual(u.infra_reason(why), "")
 
@@ -775,6 +777,58 @@ class InfraLookTest(unittest.TestCase):
                 self.assertIn("infra", desc)
                 self.assertIn(u.LOOK_CMD.format(pr=78138), desc)
                 self.assertLessEqual(len(desc), 140)
+
+    def receipt(self, receipt: dict) -> dict:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            (out / "after").mkdir()
+            (out / "receipt.json").write_text(json.dumps({"plan": {"layers": ["web"]}, **receipt}))
+            return u.build_record(out, repo="o/r", pr=7, head=HEAD)
+
+    def test_a_capture_refused_before_or_inside_a_flow_is_infra(self) -> None:
+        # hot-verify adds "its steps never ran" when the capture failed before the flow, and a shot step that
+        # screencapture refused records ok false with the error in its answer: both are the fleet's.
+        answer = json.dumps({"error": self.SHOT})
+        for receipt in ({"errors": [self.SHOT, "flow: flow share: its steps never ran on the copy with the change in"]},
+                        {"errors": [f"flow: flow share step 1 (shot): {answer}", "flow: flow share: 1 of 3 steps ran"],
+                         "steps": [{"name": "open", "ok": True}, {"name": "shot", "ok": False, "answer": answer}]}):
+            with self.subTest(receipt=receipt):
+                rec = self.receipt(receipt)
+                self.assertEqual(proof_record.problems(rec), [])
+                self.assertTrue(u.record_infra([rec]))
+                self.assertEqual(self.gate(rec)[0], "pending")
+        # A product step's failure beside the refused shot is still the change's.
+        rec = self.receipt({"errors": [], "steps": [{"name": "shot", "ok": False, "answer": answer},
+                                                    {"name": "open", "ok": False, "answer": "text 'Agents' not found"}]})
+        self.assertEqual(self.gate(rec)[0], "failure")
+        self.assertEqual(self.gate(self.receipt({"errors": ["flow: flow share: its steps never ran on the copy"]}))[0],
+                         "failure")
+
+    def test_an_infra_record_is_no_answer_to_the_sweep(self) -> None:
+        # A newer infra record must not make the sweep rerun the gate: that reposts the pending and restarts the
+        # 6 h clock on every look the fleet cannot run.
+        def comment(rec, at):
+            return {"author_association": "MEMBER", "body": proof_record.render(rec, u.summary(rec)),
+                    "created_at": at, "html_url": f"https://x/{at}"}
+        infra = self.look([self.SHOT])
+        for comments, want in (([comment(infra, "2026-12-10T09:00:00Z")], ""),
+                               ([comment(record(suite="web-flows"), "2026-12-10T08:00:00Z"),
+                                 comment(infra, "2026-12-10T09:00:00Z")], "2026-12-10T08:00:00Z")):
+            with self.subTest(want=want), mock.patch.object(u.proof_record, "pr_comments", return_value=comments), \
+                    mock.patch.object(u.proof_record, "writer_check", return_value=lambda login: True):
+                self.assertEqual(u.record_at("o/r", 7, HEAD, "t", []), want)
+
+    def test_look_failed_for_infra_keeps_a_posted_failure(self) -> None:
+        swept = {"context": u.STATUS_CONTEXT, "state": "failure",
+                 "description": u.look_failed("no look result within 6 h of the pending post", 7)[1]}
+        for status, posted in ((swept, 0), (None, 1), ({"state": "pending", "description": u.NO_LOOK}, 1)):
+            with self.subTest(status=status), mock.patch.object(u, "current_status", return_value=status), \
+                    mock.patch.object(u, "pr_body", return_value=""), \
+                    mock.patch.object(u, "post_status", return_value=True) as post, \
+                    mock.patch.dict(os.environ, {"TOKENS": "t", "REPO": "r", "SHA": HEAD}), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(u.main(["look-failed", "--pr", "7", "--reason", self.DOWN]), 0)
+            self.assertEqual(post.call_count, posted)
 
     def test_a_product_error_beside_an_infra_one_still_fails(self) -> None:
         rec = self.look([self.SHOT, "boom"])
