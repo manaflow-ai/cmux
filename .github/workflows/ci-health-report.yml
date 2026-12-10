@@ -52,8 +52,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ci-health-report
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   report:
     permissions:

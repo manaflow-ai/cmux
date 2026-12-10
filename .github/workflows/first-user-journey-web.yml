@@ -38,8 +38,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: first-user-journey-web
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   journey:
     if: github.repository == 'manaflow-ai/cmux'

@@ -31,8 +31,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: test-feed-reply-providers
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   full-text:
     if: ${{ inputs.full_text_only }}

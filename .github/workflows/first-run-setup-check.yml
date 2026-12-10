@@ -49,8 +49,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: first-run-setup-check
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   # The gateway runner's hook takes only job ids ending in -fleet (nightly-pr-build.yml, run 45799805163).
   walk-fleet:

@@ -36,8 +36,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: nightly-next-feed-watch
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   watch:
     if: github.repository_owner == 'manaflow-ai'

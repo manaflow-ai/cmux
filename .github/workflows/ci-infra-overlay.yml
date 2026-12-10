@@ -18,6 +18,13 @@ on:
         description: Kept for callers that pass it; a pull request's fetch takes the hosted gate switch, every other event the gate label on attempt 1.
         type: boolean
         default: false
+      public:
+        description: >-
+          Fetch cmux's public ci-infra/stable copy on every event, with no key. A workflow anyone with write access can
+          dispatch passes this and no CI_INFRA_DEPLOY_KEY: a dispatchable job that receives a secret must name an
+          environment (tests/test_supplychain_security.py), and the public copy needs none.
+        type: boolean
+        default: false
     secrets:
       CI_INFRA_DEPLOY_KEY:
         required: false
@@ -34,7 +41,8 @@ jobs:
   # owned labels (cmux-linux, then cmux-need-gate) its few seconds of work sat behind many minutes of queue (2026-12-10).
   fetch-public:
     name: cmux-infra scripts/ci at ci-infra/stable (public)
-    if: ${{ github.event_name == 'pull_request' }}
+    # A dispatchable caller (inputs.public) takes it on every event: it passes no key.
+    if: ${{ github.event_name == 'pull_request' || inputs.public }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions: {}
@@ -75,8 +83,9 @@ jobs:
 
   fetch:
     name: cmux-infra scripts/ci at ci-stable
-    # Every other event (push, schedule, dispatch, NIGHTLY's callers) keeps the token read on owned runners.
-    if: ${{ github.event_name != 'pull_request' }}
+    # Every other event of a caller that is not dispatchable (push, schedule, NIGHTLY's callers) keeps the key read on
+    # owned runners.
+    if: ${{ github.event_name != 'pull_request' && !inputs.public }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-gate' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 5
     permissions: {}

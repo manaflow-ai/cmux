@@ -44,8 +44,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: stale-agent-prs
-    secrets:
-      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+      public: true
 
   stale-agent-prs:
     if: github.repository == 'manaflow-ai/cmux'
