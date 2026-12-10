@@ -4,7 +4,7 @@
 Leo, 2026-12-08: "whats the deal with me not being able to load in subagents in gui?"; asked what he sees: "only
 parent chat". A click on a subagent opened its tab, and the tab showed the parent chat.
 
-One seeded acpmux chat (chat_open_agent.py `subagents: N`: each subagent "Auditor k" thinks "Reading area k first."
+One seeded acpmux chat (chat_open_agent.py `subagents running: N`, left running so each chip is a button that opens: each subagent "Auditor k" thinks "Reading area k first."
 and writes its own rows) in a workspace of its own, on a fresh app. Each case is a real click on the chat's page
 (`debug.agent_pane {action: "click"}`, the person's gesture), then the subagent pane's page is read:
 
@@ -73,7 +73,7 @@ def seed(root):
         session = peer.new_chat("turn: 0")
         if not session:
             raise SystemExit("subagent-open-proof: the seeding daemon made no chat")
-        sent = peer.acpmux("send", session, f"subagents: {SUBAGENTS}", timeout=180)
+        sent = peer.acpmux("send", session, f"subagents running: {SUBAGENTS}", timeout=180)
         if sent.returncode != 0:
             raise SystemExit(f"subagent-open-proof: send: {(sent.stdout + sent.stderr).strip()[-2000:]}")
         template = peer.read_chat(session)
