@@ -500,7 +500,7 @@ fn a_chats_marks_are_its_own_whatever_the_list_says() {
         ("CMUX_WORKSPACE_ID", "ws"),
     ]));
     assert_eq!(split.server, env(&[("CODEX_HOME", "/h/.codex")]));
-    for mark in crate::daemon::STARTER_SESSION_MARKS {
+    for mark in crate::starter_session_marks::STARTER_SESSION_MARKS {
         assert!(chats_own(mark) && split.thread.contains_key(mark), "{mark}");
     }
     assert_eq!(split.thread.get("CMUX_WORKSPACE_ID").map(String::as_str), Some("ws"));
