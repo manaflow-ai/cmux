@@ -14,7 +14,9 @@ import itertools
 import json
 import os
 import plistlib
+import socket
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -210,7 +212,7 @@ class StartChat(unittest.TestCase):
 class StartPlace(unittest.TestCase):
     """Run 46523868758: with cloud.autoCloud on the new chat starts on AutoCloud; the start read moved it to local."""
 
-    def run_main(self, reads, start=None):
+    def run_main(self, reads, start=None, seed=(0, {"reply": "ready"}, "ready")):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -227,8 +229,14 @@ class StartPlace(unittest.TestCase):
             moves.append((frm, to))
             return {"ok": False, "why": "stop here"}
 
+        def fake_call(cli, env, words, **kwargs):
+            if words[:2] == ["chat", "wait"]:
+                self.assertEqual(words, ["chat", "wait", "s1", "--timeout", "120s", "--json"])
+                return seed
+            return 0, {}, "cmux 1.0"
+
         argv = ["x", "--app", str(app), "--folder", str(root), "--out", str(out)]
-        with mock.patch.object(cmv, "call", lambda *a, **k: (0, {}, "cmux 1.0")), \
+        with mock.patch.object(cmv, "call", fake_call), \
                 mock.patch.object(cmv, "start_chat", start or (lambda *a: "s1")), \
                 mock.patch.object(cmv, "bridge_of", lambda *a: ("/b", {"CMUX_CLOUD_V2_URL": "u", "ACPMUX_SOCKET": "/s"})), \
                 mock.patch.object(cmv, "read_place", lambda *a: next(answers)), \
@@ -248,8 +256,16 @@ class StartPlace(unittest.TestCase):
 
     def test_a_chat_that_starts_local_reads_already(self):
         _, receipt, moves = self.run_main([("already", {"status": "already", "from": "local", "to": "local"})])
+        self.assertTrue(receipt["seed_turn"]["ok"])
         self.assertEqual(receipt["start_place"], "local")
         self.assertEqual(moves, [("local", "cloud")])
+
+    def test_a_seed_turn_that_does_not_finish_stops_before_moving(self):
+        code, receipt, moves = self.run_main([], seed=(3, {}, "the turn is still running"))
+        self.assertEqual(code, 1)
+        self.assertFalse(receipt["seed_turn"]["ok"])
+        self.assertEqual(receipt["seed_turn"]["exit"], 3)
+        self.assertEqual(moves, [])
 
     def test_a_chat_started_on_clouds_own_harness_is_the_rigs(self):
         # Run 48209129703: a runner user with no Claude Code or Codex; the copy's default harness was cloud-v2.
@@ -325,7 +341,9 @@ class Bridge(unittest.TestCase):
     def bridge(self, answer=None, code=0):
         token = {"access_token": "SECRET", "api_origin": "https://api.example/"}
         env = {"HOME": "/h", "CMUX_BUNDLE_ID": "com.x.side", "OPENAI_API_KEY": "k", "CMUX_CLOUD_V2_URL": "stale"}
-        with mock.patch.object(cmv, "call", lambda *a, **k: (code, token if answer is None else answer, "SECRET")):
+        daemon = {"home": "/h/.acpmux/builds/com.x.side", "socket_path": "/h/.acpmux/builds/com.x.side/acpmux.sock"}
+        with mock.patch.object(cmv, "app_acpmux", return_value=daemon), \
+                mock.patch.object(cmv, "call", lambda *a, **k: (code, token if answer is None else answer, "SECRET")):
             return cmv.bridge_of(self.cli, env)
 
     def test_bridge_env_names_v2_the_token_command_and_the_copys_acpmux(self):
@@ -337,14 +355,39 @@ class Bridge(unittest.TestCase):
         self.assertNotIn("OPENAI_API_KEY", env)
         self.assertNotIn("SECRET", json.dumps(env))
 
-    def test_a_long_home_gets_acpmuxs_short_socket(self):
-        home = Path("/Volumes/ephemeral0/cmux-ci/fleet-worker/steps/" + "b" * 24
-                    + "/home/acpmux-builds/com.cmuxterm.app.nightly.side-chatmove-6585fd")
-        sock = cmv.acpmux_socket(home, uid=501)
-        self.assertTrue(sock.startswith("/tmp/acpmux-501/") and sock.endswith(".sock"), sock)
-        self.assertLessEqual(len(sock.encode()), 103)
-        self.assertEqual(sock, "/tmp/acpmux-501/b5f5a8da8ed338c7.sock")  # cmux-agent-pane-policy tests/socket_alias.rs pins the same path
-        self.assertEqual(cmv.acpmux_socket(Path("/h"), uid=501), "/h/acpmux.sock")
+    def test_bridge_uses_the_apps_daemon_even_when_job_home_differs(self):
+        # The daemon may use its account home, a short socket alias, or a build-specific override.
+        for daemon_socket in ("/account/build/acpmux.sock", "/tmp/acpmux-501/alias.sock"):
+            with self.subTest(socket=daemon_socket), tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+                control = str(Path(tmp) / "app.sock")
+                daemon = {"home": "/account/build", "socket_path": daemon_socket}
+                requests = []
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
+                    server.bind(control)
+                    server.listen(1)
+                    server.settimeout(5)
+
+                    def serve():
+                        conn, _ = server.accept()
+                        with conn, conn.makefile("rb") as stream:
+                            requests.append(json.loads(stream.readline()))
+                            conn.sendall(json.dumps({"id": 1, "ok": True, "result": daemon}).encode() + b"\n")
+
+                    worker = threading.Thread(target=serve, daemon=True)
+                    worker.start()
+                    env = {"HOME": "/job/" + "x" * 150, "CMUX_SOCKET_PATH": control,
+                           "CMUX_BUNDLE_ID": "com.x.side"}
+                    with mock.patch.object(cmv, "call", return_value=(0, {"api_origin": "https://api.example"}, "")):
+                        _, bridged = cmv.bridge_of(self.cli, env)
+                    worker.join(timeout=5)
+                self.assertFalse(worker.is_alive())
+                self.assertEqual(requests, [{"id": 1, "method": "agent.acpmux", "params": {}}])
+                self.assertEqual(bridged["ACPMUX_HOME"], daemon["home"])
+                self.assertEqual(bridged["ACPMUX_SOCKET"], daemon_socket)
+
+    def test_unreachable_app_is_a_rig_failure_instead_of_a_guessed_daemon(self):
+        with self.assertRaisesRegex(cmv.Rig, "cannot locate the copy's agent daemon"):
+            cmv.app_acpmux({"CMUX_SOCKET_PATH": str(Path(self.tmp.name) / "missing.sock")})
 
     def test_no_api_origin_is_the_rigs_and_never_prints_the_token(self):
         with self.assertRaises(cmv.Rig) as caught:
@@ -382,6 +425,21 @@ class Bridge(unittest.TestCase):
     def test_moved_body_keeps_the_old_shape(self):
         self.assertEqual(cmv.moved_body({"status": "moved", "place": "cloud"}, 0, "local", "cloud")["from"], "local")
         self.assertEqual(cmv.moved_body({"error": {"message": "why"}}, 1, "local", "cloud")["why"], "why")
+
+    def test_codex_team_route_refusal_is_rig(self):
+        body = {"error": {"code": "team-unreachable", "message": "no team model route reaches this machine"}}
+        self.assertIn("team model route", cmv.rig_move_reason(body))
+
+    def test_generic_move_refusal_is_still_product(self):
+        self.assertEqual(cmv.rig_move_reason({"error": {"code": "move.failed", "message": "nope"}}), "")
+
+    def test_team_route_failure_marks_the_move_as_rig(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
+                cmv, "bridge_move",
+                return_value=(1, {"error": {"code": "team-unreachable", "message": "no team route"}}, "")):
+            step = cmv.move("cli", {}, "s1", "local", "cloud", Path(tmp), 1)
+        self.assertFalse(step["ok"])
+        self.assertEqual(step["rig"], "no team route")
 
     def test_the_agent_runs_the_same_move(self):
         cmv.BRIDGE.update(path="/A b/cmux-cloud-v2-bridge", env={"CMUX_CLOUD_V2_URL": "u", "ACPMUX_SOCKET": "/s"})
