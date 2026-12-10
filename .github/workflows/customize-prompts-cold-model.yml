@@ -59,6 +59,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .gh-budget-tooling
           sparse-checkout: |
+            /.gitmodules
             scripts/ci/gh_budget_wait.sh
             scripts/ci/gh_budget_wait.cjs
           sparse-checkout-cone-mode: false

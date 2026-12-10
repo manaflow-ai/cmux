@@ -4909,6 +4909,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: |
+            /.gitmodules
             scripts/ci/macos_matrix_gate.py
             scripts/ci/github_refusal.py
           sparse-checkout-cone-mode: false
@@ -5038,6 +5039,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: |
+            /.gitmodules
             scripts/ci/macos_matrix_gate.py
             scripts/ci/github_refusal.py
           sparse-checkout-cone-mode: false
@@ -5078,6 +5080,7 @@ jobs:
           ref: ${{ github.sha }}
           path: .publish-tooling
           sparse-checkout: |
+            /.gitmodules
             scripts/ci/macos_matrix_gate.py
             scripts/ci/github_refusal.py
             scripts/fuzz/macos-matrix/images.json
