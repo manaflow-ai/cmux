@@ -2,6 +2,7 @@ import CmuxNextActions
 import CmuxNextAppCore
 import CmuxNextBookmarks
 import CmuxNextBridge
+import CmuxNextBrowser
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextSettings
@@ -55,7 +56,7 @@ extension SidebarDocument {
         // table, which its icon questions read too (`AppServices.siteFaviconAddress`); started here or by the first of them.
         let openTabs = services.openTabFaviconTable
         SidebarDocMachines.followFavicons(store, revision: { [weak services] in services?.favicons.revision },
-                                          byOrigin: { openTabs.byOrigin }, faviconKey: BookmarkURL.faviconKey(for:))
+                                          byOrigin: { openTabs.byOrigin }, faviconKey: PageInfoSite.origin(of:))
         docMachines.follow(store, connected: { local.connection != nil }, serves: serves, connectedRemotes: {
             Set(machines.remoteDaemons.filter { $0.connection != nil }.compactMap(\.store.registryID))
         }, shown: { [weak self] shown in if layout.docLayout != shown { layout.docLayout = shown }; if let shown { SidebarStrayHome.cleanIfReady(shown, active: self?.isActive == true, machines: machines) { _ = try self?.sendLayout($0, over: shown, title: "", undoable: false) } } })

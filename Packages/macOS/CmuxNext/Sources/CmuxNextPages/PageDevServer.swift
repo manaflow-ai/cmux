@@ -30,6 +30,7 @@ public nonisolated struct PageDevServer: Sendable, Equatable {
         "cmux.add-device",
         "cmux.apps",
         "cmux.artifacts",
+        "cmux.bookmark-edit",
         "cmux.bookmarks",
         "cmux.changelog",
         "cmux.chief-inspector",

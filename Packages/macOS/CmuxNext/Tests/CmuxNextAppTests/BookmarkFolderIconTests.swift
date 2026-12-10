@@ -1,7 +1,7 @@
 import AppKit
 import CmuxNextActions
 @testable import CmuxNextApp
-import CmuxNextBookmarks
+@testable import CmuxNextBookmarks
 import CmuxNextDaemon
 import CmuxNextPages
 import CmuxNextSettings
@@ -17,21 +17,16 @@ import Testing
 struct BookmarkFolderIconTests {
     static let asset = "svg:sha256-" + String(repeating: "e", count: 64)
 
-    /// A `list-bookmarks` folder row, with `icon` when given.
-    static func record(icon: String?) throws -> BookmarkRecord {
-        let field = icon.map { #","icon":"\#($0)""# } ?? ""
-        let json = #"{"id":"bm_00000000000000000000000000000f01","browser_profile_id":"default","parent":"bar","kind":"folder","index":0,"title":"Work","created_ms":1\#(field)}"#
-        return try JSONDecoder().decode(BookmarkRecord.self, from: Data(json.utf8))
-    }
-
-    /// The folder as the app's tree holds it, mapped from the daemon's record.
+    /// A `bookmarks.*` folder row, with `icon` when given.
     static func folder(_ icon: String?) throws -> BookmarkNode {
-        BookmarkService.node(from: try record(icon: icon))
+        let field = icon.map { #","icon":"\#($0)""# } ?? ""
+        let json = #"{"id":"bm_folder","browser_profile_id":"default","parent":"bar","kind":"folder","index":0,"title":"Work","created_ms":1\#(field)}"#
+        return try JSONDecoder().decode(BookmarkNode.self, from: Data(json.utf8))
     }
 
-    /// The node as the bookmark file stores it.
-    static func stored(_ node: BookmarkNode) throws -> [String: Any] {
-        try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(node)) as? [String: Any])
+    /// The op's JSON as the daemon gets it.
+    static func sent(_ op: BookmarkRoutedClient.Op) throws -> [String: Any] {
+        try #require(op.json.foundationObject as? [String: Any])
     }
 
     static func services() -> AppServices {
@@ -39,85 +34,42 @@ struct BookmarkFolderIconTests {
         return AppServices(environment: AppEnvironment.current([:]))
     }
 
-    // MARK: The record
+    // MARK: The row and the op
 
-    @Test func aFolderRecordCarriesItsIconIntoTheAppsTree() throws {
-        #expect(try Self.stored(Self.folder("🚀"))["icon"] as? String == "🚀")
-        #expect(try Self.stored(Self.folder(Self.asset))["icon"] as? String == Self.asset)
-        // An older daemon sends no icon: the record still decodes, with none.
-        #expect(try Self.stored(Self.folder(nil))["icon"] == nil)
+    @Test func aFolderRowCarriesItsIcon() throws {
+        #expect(try Self.folder("🚀").icon == "🚀")
+        #expect(try Self.folder(Self.asset).icon == Self.asset)
+        // An older daemon sends no icon: the row still decodes, with none.
+        #expect(try Self.folder(nil).icon == nil)
     }
 
-    // MARK: The request
-
-    /// `update-bookmark` sends `icon` only when it changes: a string sets it, null removes it.
-    @Test func updateBookmarkSendsTheIconOnlyWhenItChanges() throws {
-        func sent(_ icon: FieldUpdate<String>) throws -> [String: Any] {
-            let data = try JSONEncoder().encode(UpdateBookmarkRequest(bookmark: "bm_00000000000000000000000000000f01", icon: icon, mutation: nil))
-            return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        }
-        #expect(try sent(.set("🚀"))["icon"] as? String == "🚀")
-        #expect(try sent(.clear)["icon"] is NSNull)
-        #expect(try sent(.unchanged)["icon"] == nil)
-    }
-
-    /// The edit the app applies and sends follows the daemon's rule: a folder takes an icon, a
-    /// URL bookmark refuses one (a removal too).
-    @Test func onlyAFolderTakesAnIcon() throws {
-        var tree = BookmarkTree()
-        try tree.apply(.create(.folder("Work", in: BookmarkRoot.bar.rawValue, id: "bm_00000000000000000000000000000f01"), index: nil))
-        let url = try #require(URL(string: "https://example.com"))
-        try tree.apply(.create(.bookmark("Example", url: url, in: "bm_00000000000000000000000000000f01", id: "bm_00000000000000000000000000000a01"), index: nil))
-        try tree.apply(.update(id: "bm_00000000000000000000000000000f01", icon: .set("🚀")))
-        #expect(tree.node("bm_00000000000000000000000000000f01")?.icon == "🚀")
-        #expect(throws: BookmarkError.self) { try tree.apply(.update(id: "bm_00000000000000000000000000000a01", icon: .set("🚀"))) }
-        #expect(throws: BookmarkError.self) { try tree.apply(.update(id: "bm_00000000000000000000000000000a01", icon: .clear)) }
-        try tree.apply(.update(id: "bm_00000000000000000000000000000f01", icon: .clear))
-        #expect(tree.node("bm_00000000000000000000000000000f01")?.icon == nil)
-    }
-
-    /// A batch is one `bookmarks_apply` call: its ops apply in order (a later one sees an
-    /// earlier one's node), with one result each, and a refused op changes nothing.
-    @Test func aBatchAppliesInOrderWithOneResultPerOperation() throws {
-        var tree = BookmarkTree()
-        let folder = "bm_00000000000000000000000000000f01", bookmark = "bm_00000000000000000000000000000a01"
-        let url = try #require(URL(string: "https://example.com"))
-        let results = try tree.apply([
-            .create(.folder("Work", in: BookmarkRoot.bar.rawValue, id: folder), index: nil),
-            .create(.bookmark("Example", url: url, in: folder, id: bookmark), index: nil),
-            .update(id: bookmark, icon: .set("🚀")),
-            .update(id: folder, icon: .set("🚀")),
-        ])
-        #expect(results.count == 4)
-        #expect((try? results[0].get()) != nil && (try? results[1].get()) != nil && (try? results[3].get()) != nil)
-        #expect((try? results[2].get()) == nil)
-        #expect(tree.node(bookmark)?.parent == folder)
-        #expect(tree.node(bookmark)?.icon == nil)
-        #expect(tree.node(folder)?.icon == "🚀")
-        #expect(try tree.apply([]).isEmpty)
-    }
-
-    /// Every refusal shows its own localized line, never a raw Swift description.
-    @Test func aRefusalShowsItsOwnLineWithoutTheRawReason() {
-        let invalid = BookmarkAppStrings.failure(BookmarkError.invalid("bad id bm_x"))
-        let unavailable = BookmarkAppStrings.failure(BookmarkError.unavailable)
-        #expect(!invalid.contains("bm_x") && !invalid.contains("invalid("))
-        #expect(!unavailable.contains("unavailable"))
-        #expect(invalid != unavailable)
+    /// The `update` op sends `icon` only when it changes: a string sets it, null removes it. The
+    /// daemon's rule (a folder takes an icon, a URL bookmark refuses one) is cmux-bookmarks-core's.
+    @Test func theUpdateOpSendsTheIconOnlyWhenItChanges() throws {
+        #expect(try Self.sent(.update(id: "bm_folder", icon: .string("🚀")))["icon"] as? String == "🚀")
+        #expect(try Self.sent(.update(id: "bm_folder", icon: .null))["icon"] is NSNull)
+        #expect(try Self.sent(.update(id: "bm_folder", title: "Work"))["icon"] == nil)
+        #expect(try Self.sent(.update(id: "bm_folder", title: "Work"))["bookmark"] as? String == "bm_folder")
     }
 
     // MARK: Drawing
 
-    @Test func theBarDrawsAFoldersOwnIconAndTheFolderSymbolWithout() throws {
+    /// A bar folder menu's subfolder row draws the folder's own icon, else the folder symbol.
+    @Test func theBarsFolderMenuDrawsAFoldersOwnIconAndTheFolderSymbolWithout() throws {
         let services = Self.services()
-        let bar = BookmarksBarHostSource(host: services, tabKey: "bookmark-folder-icon-test")
-        let plain = try #require(bar.favicon(for: try Self.folder(nil))?.tiffRepresentation)
+        func image(_ icon: String?) throws -> Data? {
+            let row = BookmarksBarMenu.Row.folder(try Self.folder(icon), [])
+            let menu = BookmarksBarMenu(host: services, profile: "default", tabKey: "bookmark-folder-icon-test", rows: [row], title: "Work")
+            menu.menuNeedsUpdate(menu.menu)
+            return menu.menu.items.first?.image?.tiffRepresentation
+        }
+        let plain = try #require(try image(nil))
         for icon in ["🚀", "star.fill"] {
-            let drawn = try #require(bar.favicon(for: try Self.folder(icon))?.tiffRepresentation)
-            #expect(drawn != plain, "a folder with icon \(icon) still draws the folder symbol on the bar")
+            let drawn = try #require(try image(icon))
+            #expect(drawn != plain, "a folder with icon \(icon) still draws the folder symbol in the bar's menu")
         }
         // A stored asset not read yet (no home daemon here): the folder symbol stands in.
-        #expect(bar.favicon(for: try Self.folder(Self.asset))?.tiffRepresentation == plain)
+        #expect(try image(Self.asset) == plain)
     }
 
     /// The manager page's rows get these images (`cmux.bookmarkPage.icons`).
@@ -130,23 +82,16 @@ struct BookmarkFolderIconTests {
 
     /// The React page asks the host for the icons of the rows on screen: an emoji folder gets its
     /// image, a folder without an icon and an unknown id get none, and the state names the profile.
+    /// The app's page host names the profile and hands the manager page a folder's own icon.
     @Test func theManagerPageGetsAFoldersIconFromItsHost() async throws {
         let services = Self.services()
-        var tree = BookmarkTree()
-        try tree.apply(.create(.folder("Work", in: BookmarkRoot.bar.rawValue, id: "bm_00000000000000000000000000000e01"), index: nil))
-        try tree.apply(.create(.folder("Plain", in: BookmarkRoot.bar.rawValue, id: "bm_00000000000000000000000000000b01"), index: nil))
-        try tree.apply(.update(id: "bm_00000000000000000000000000000e01", icon: .set("🚀")))
-        services.bookmarks.trees["default"] = tree
         let host = BookmarkPageHostProvider(host: services, tabKey: "bookmark-page-host-test")
         let context = PageCallContext(page: PageDescriptor.bookmarks.id)
         let state = try await host.call("cmux.bookmarkPage.state", params: .object([:]), context: context)
         #expect(state["browser_profile_id"]?.stringValue == "default")
-        let ids: [CmuxNextSettings.JSONValue] = [.string("bm_00000000000000000000000000000e01"), .string("bm_00000000000000000000000000000b01"), .string("bm_gone")]
-        let reply = try await host.call("cmux.bookmarkPage.icons", params: .object(["ids": .array(ids)]), context: context)
-        let icons = reply["icons"]?.objectValue ?? [:]
-        #expect(icons["bm_00000000000000000000000000000e01"]?.stringValue?.hasPrefix("data:image/png;base64,") == true)
-        #expect(icons["bm_00000000000000000000000000000b01"] == nil && icons["bm_gone"] == nil)
-        #expect(reply["masks"]?.arrayValue == [], "an emoji draws in its own colors, not as a mask")
+        let emoji = try #require(services.bookmarkFolderIcon(try Self.folder("🚀"), side: 32))
+        #expect(!emoji.isTemplate, "an emoji draws in its own colors, not as a mask")
+        #expect(services.bookmarkFolderIcon(try Self.folder(nil), side: 32) == nil)
     }
 
     // MARK: Actions
@@ -161,25 +106,53 @@ struct BookmarkFolderIconTests {
         #expect(set.arguments.contains { $0.name == "icon" }, "the CLI and MCP name the icon")
     }
 
-    /// The CLI names a folder by its title even when a bookmark inside it matches the same words
-    /// first, and the palette (which has no folder to act on) leaves both actions out.
-    @Test func theCLINamesAFolderByTitleAheadOfAMatchingBookmark() throws {
+    /// The palette (which has no folder to act on) leaves both actions out. A bar's right-click acts
+    /// on the row the bar drew at once, with no daemon read; a name from the CLI or MCP (a folder's
+    /// title ahead of a bookmark matching the same words) resolves on the daemon's tree
+    /// (`bookmarks.resolve`, cmux-bookmarks-ops `lookup`), never on a copy in the app.
+    @Test func aBarMenuRowActsOnTheFolderTheBarDrew() throws {
         for id in ["bookmark.setIcon", "bookmark.clearIcon"] {
             let descriptor = try #require(ActionCatalog.all.first { $0.id.rawValue == id })
             #expect(!descriptor.surfaces.contains(.palette), "\(id) has no folder to act on from the palette")
         }
         let services = Self.services()
-        var tree = BookmarkTree()
-        try tree.apply(.create(.folder("Work", in: BookmarkRoot.bar.rawValue, id: "bm_00000000000000000000000000000f01"), index: nil))
-        let url = try #require(URL(string: "https://example.com/work"))
-        try tree.apply(.create(.bookmark("Work docs", url: url, in: "bm_00000000000000000000000000000f01", id: "bm_00000000000000000000000000000a01"), index: nil))
-        services.bookmarks.trees["default"] = tree
+        services.bookmarks.menuTarget = .init(id: "bm_folder", profile: "work", isFolder: true, icon: "🚀")
         let resolver = BookmarkResolver(services: services)
-        let named = try BookmarkIconHandlers.folder(ActionInvocation(arguments: ["bookmark": .string("work")]), resolver)
-        #expect(named.id == "bm_00000000000000000000000000000f01")
-        #expect(throws: (any Error).self) {
-            try BookmarkIconHandlers.folder(ActionInvocation(arguments: ["bookmark": .string("bm_00000000000000000000000000000a01")]), resolver)
+        var acted: [String] = []
+        let menu = ActionInvocation(target: ActionTargetRef(kind: .bookmark, id: "bm_folder"))
+        BookmarkIconHandlers.withFolder(menu, resolver) { folder, profile in
+            acted.append("\(folder.id) \(folder.icon ?? "-") \(profile)")
         }
+        #expect(acted == ["bm_folder 🚀 work"], "the same turn, on the bar's row and profile")
+        #expect(resolver.profile(menu) == "work")
+
+        // A URL bookmark's menu has no folder rows; its invocation goes to the daemon instead.
+        services.bookmarks.menuTarget = .init(id: "bm_url", profile: "work", isFolder: false, icon: nil)
+        BookmarkIconHandlers.withFolder(ActionInvocation(target: ActionTargetRef(kind: .bookmark, id: "bm_url")), resolver) { _, _ in
+            acted.append("url")
+        }
+        #expect(acted.count == 1)
+    }
+
+    /// Only an implicit name is exact: a bar's row (its id) and the focused page's URL resolve on the
+    /// daemon as an id or a link to the same page (`exact`, cmux-bookmarks-ops `find_exact`), so
+    /// Delete Bookmark on a page with no bookmark of its own never deletes another page's by a text
+    /// match. Text the person typed still matches the way the omnibar does.
+    @Test func onlyAnImplicitNameResolvesExactly() {
+        let resolver = BookmarkResolver(services: Self.services())
+        let typed = ActionInvocation(arguments: ["bookmark": .string(" docs ")])
+        #expect(resolver.name(typed) == BookmarkResolver.Name(text: "docs", exact: false))
+        let row = ActionInvocation(target: ActionTargetRef(kind: .bookmark, id: "bm_folder"))
+        #expect(resolver.name(row) == BookmarkResolver.Name(text: "bm_folder", exact: true))
+        #expect(resolver.name(ActionInvocation()) == nil, "no argument and no focused page names nothing")
+
+        let exact = BookmarkRoutedClient.resolveParams(profile: "default", bookmark: "https://example.com/", exact: true,
+                                                       foldersFirst: false, folder: nil, fallback: nil, url: nil)
+        #expect(exact["exact"] == .bool(true))
+        #expect(exact["bookmark"] == .string("https://example.com/"))
+        let loose = BookmarkRoutedClient.resolveParams(profile: "default", bookmark: "docs", exact: false,
+                                                       foldersFirst: false, folder: nil, fallback: nil, url: nil)
+        #expect(loose["exact"] == nil)
     }
 
     /// Folder icons live in the home daemon's bookmarks: without `bookmark-icon-v1` there (an
