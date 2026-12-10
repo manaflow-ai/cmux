@@ -168,7 +168,12 @@ await requireBrowserLane("agent-pane-wheel-pass-through.test.ts", async () => {
           page.evaluate(() => {
             const box = document.querySelector<HTMLElement>(".acpmux-md-field")!;
             const rect = document.querySelector(".acpmux-composer-box")!.getBoundingClientRect();
-            return { top: box.scrollTop, end: box.scrollHeight - box.clientHeight, y: rect.y, height: rect.height };
+            return {
+              top: box.scrollTop,
+              end: box.scrollHeight - box.clientHeight,
+              y: rect.y,
+              height: rect.height,
+            };
           });
         const typed = await field();
         expect(typed.end).toBeGreaterThan(100);
@@ -182,6 +187,19 @@ await requireBrowserLane("agent-pane-wheel-pass-through.test.ts", async () => {
         });
         expect(caret.above).toBeLessThanOrEqual(0);
         expect(caret.below).toBeLessThanOrEqual(0);
+
+        // Keep room in both directions: a transcript already at its end would hide downward
+        // wheel leakage from the draft. Moving history must leave the composer in place.
+        expect(await wheelOver(page, ".acpmux-scroll", -1200)).toBeLessThan(-400);
+        const history = await page.evaluate(() => {
+          const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+          return {
+            top: scroller.scrollTop,
+            below: scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop,
+          };
+        });
+        expect(history.top).toBeGreaterThan(400);
+        expect(history.below).toBeGreaterThan(400);
 
         expect(await wheelOver(page, ".acpmux-md-field", -2000)).toBe(0);
         expect((await field()).top).toBe(0);
