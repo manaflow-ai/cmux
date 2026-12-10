@@ -3,17 +3,19 @@ import { CLOUD_V2_TYPE_WAKE_EVERY_MS, CloudV2TypeWake } from "./cloudV2TypeWake"
 
 function fixture(ask?: (sessionId: string) => Promise<unknown> | undefined) {
   const asks: string[] = [];
+  const signals: string[] = [];
   const clock = { at: 1_000 };
   const wake = new CloudV2TypeWake(
     {
-      ask: (sessionId) => {
+      ask: (sessionId, signal) => {
         asks.push(sessionId);
+        signals.push(signal);
         return ask ? ask(sessionId) : Promise.resolve();
       },
     },
     () => clock.at,
   );
-  return { asks, clock, wake };
+  return { asks, signals, clock, wake };
 }
 
 test("the first key of a draft asks once; more keys within the window ask nothing", () => {
@@ -57,4 +59,22 @@ test("an ask that fails, throws or cannot be made is silent and does not ask on 
   expect(() => thrown.wake.typed("a", "s1")).not.toThrow();
   const none = fixture(() => undefined);
   expect(() => none.wake.typed("a", "s1")).not.toThrow();
+});
+
+test("focusing the prompt asks before the first key; keys in the window then ask nothing", () => {
+  const { asks, signals, clock, wake } = fixture();
+  wake.focused("s1");
+  wake.typed("h", "s1");
+  wake.focused("s1");
+  expect(asks).toEqual(["s1"]);
+  expect(signals).toEqual(["focus"]);
+  clock.at += CLOUD_V2_TYPE_WAKE_EVERY_MS;
+  wake.typed("he", "s1");
+  expect(signals).toEqual(["focus", "typing"]);
+});
+
+test("a focus with no chat asks nothing", () => {
+  const { asks, wake } = fixture();
+  wake.focused(undefined);
+  expect(asks).toEqual([]);
 });
