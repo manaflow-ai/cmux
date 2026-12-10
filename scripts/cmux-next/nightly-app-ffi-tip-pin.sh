@@ -126,9 +126,11 @@ pin_built_from_source() {
   archs="$(
     for arch in $archs; do
       case "$arch" in
-        arm64|aarch64) printf 'arm64\n' ;;
-        x86_64) printf 'x86_64\n' ;;
-        *) echo "error: unsupported architecture $arch" >&2; exit 2 ;;
+        # Leading "(" on each pattern: macOS /bin/bash 3.2 mis-parses a bare "pattern)" inside $( ) as the end of
+        # the command substitution (ultra1 and ultra2 runs at 3c9fc4bdbb5b: "syntax error near unexpected token").
+        (arm64|aarch64) printf 'arm64\n' ;;
+        (x86_64) printf 'x86_64\n' ;;
+        (*) echo "error: unsupported architecture $arch" >&2; exit 2 ;;
       esac
     done | LC_ALL=C sort -u
   )" || return 2
