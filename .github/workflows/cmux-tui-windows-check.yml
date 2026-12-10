@@ -46,6 +46,7 @@ on:
       - "scripts/ci/cargo_test_verdict.py"
       - "scripts/ci/git_tree.py"
       - "scripts/ci/affected_jobs_replay.py"
+      - "scripts/ci/apt-retry.sh"
       - "scripts/ci/tree_result.py"
       - ".github/actions/tree-result/**"
       - "tests/test_ci_tree_result.py"
@@ -246,6 +247,7 @@ jobs:
           fetch-depth: 2
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -301,6 +303,14 @@ jobs:
         if: ${{ steps.tree.outputs.hit != 'true' }}
         run: git submodule update --init --depth 1 ghostty-next
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.tree.outputs.hit != 'true'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Install Linux and MinGW build dependencies
         if: ${{ steps.tree.outputs.hit != 'true' }}
         run: |
@@ -360,11 +370,12 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "steps.tree.outputs.hit != 'true'"
+        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
           merge-multiple: true
-          path: scripts/ci
+          path: "scripts/ci"
       - name: cargo check cmux-tui-core, cmux-tui and acpmux for Windows
         if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: cmux-tui
@@ -402,6 +413,14 @@ jobs:
             fi
           done
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled() && steps.tree.outputs.hit != 'true'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       # The Windows tests Wine can run, on this Linux runner (scripts/ci/cargo-test-wine.sh): a unix-only
       # change to them shows red here after merge instead of only on a dispatched Windows runner. What
       # Wine cannot run (owner-only DACLs, job-object process reads, integrity levels) stays on cmux-tui.yml's
@@ -420,6 +439,14 @@ jobs:
             exit 1
           fi
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "!cancelled() && steps.tree.outputs.hit != 'true'"
+        timeout-minutes: 2
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: "scripts/ci"
       - name: Windows tests under Wine (platform, SDK, daemon client)
         if: ${{ !cancelled() && steps.tree.outputs.hit != 'true' }}
         working-directory: cmux-tui
