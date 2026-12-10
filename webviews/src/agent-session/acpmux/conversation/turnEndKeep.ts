@@ -21,7 +21,7 @@
 // scrolled-up reader's anchor) keeps everything in view still. The turn's "Worked for" still always
 // closes (Lucas, 2026-11-11), never under the reader's eyes.
 import type { AcpmuxRow } from "../model";
-import { drawnThoughtCounts } from "../drawnRows";
+import { drawnThoughtCounts, drawnTurnRows } from "../drawnRows";
 import { isQuietThought, isThought, mergeThoughts } from "./thoughts";
 import { isRunning } from "./toolGroups";
 import { CLOSED_TURN_FOLD, isStopped, WORKED } from "./turns";
@@ -56,6 +56,21 @@ export function liveCallRows(rows: readonly AcpmuxRow[]): Set<string> {
       ids.add(row.id);
   }
   return ids;
+}
+
+/// Takes out of `drawn` the running turn's activity rows the transcript's last draw (`last`,
+/// drawnRows.ts `drawnTurnRows`) no longer drew. The walk stops at the turn's prompt.
+export function forgetUndrawn(
+  drawn: Set<string>,
+  rows: readonly AcpmuxRow[],
+  last: ReadonlySet<string> | undefined,
+): void {
+  if (!last) return;
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index]!;
+    if (row.kind === "user") break;
+    if (row.kind === "activity" && !last.has(row.id)) drawn.delete(row.id);
+  }
 }
 
 /// The last turn's footer (its `turnSummary`), if it came: the walk stops at the turn's prompt.
@@ -287,6 +302,11 @@ export class TurnEndKeep {
       this.ended = true;
       this.footerDue = true;
       if (onScreen) for (const id of onScreen) this.drawn.add(id);
+      // A row the turn drew once and no more is not one the reader sees: at Normal a thought drew as
+      // its own row (32 px) before its call came out, the call took the row into the live line, and
+      // the end drew it back under the reader (Leo, 2026-12-09: "we need to prevent layout shifts on
+      // all manner of completions"). It is held as the live turn last drew it, as no row.
+      forgetUndrawn(this.drawn, rows, drawnTurnRows());
       // A live row keeps its thought only where the reader saw it drawn: at Normal the live line
       // named the thought and no row drew it, so the end draws none either.
       const seenLive = this.drawn.size > 0 ? new Set([...this.live].filter((id) => this.drawn.has(id))) : this.live;
@@ -313,7 +333,13 @@ export class TurnEndKeep {
       // without it: drawing it now opened the row under the reader (Thinking, 32 to 84 px on a DEV
       // build) (Leo, 2026-12-09: "we need to prevent layout shifts on all manner of completions").
       if (this.drawn.size > 0) {
-        const late = lateThoughtRows(rows, this.liveThoughts, this.drawn);
+        // The last working draw is what the reader saw: a turn's last working pass shapes before the
+        // transcript draws it, so its counts are read again here (drawnRows.ts `drawnThoughtCounts`).
+        const drew = drawnThoughtCounts();
+        const counts = new Map(
+          [...this.liveThoughts].map(([id, count]) => [id, Math.min(count, drew.get(id) ?? count)]),
+        );
+        const late = lateThoughtRows(rows, counts, this.drawn);
         if (late.size > 0) {
           this.late = new Map([...this.late, ...late]);
           this.watched = new Set([...this.watched, ...seen]);

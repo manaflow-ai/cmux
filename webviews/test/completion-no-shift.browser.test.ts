@@ -353,7 +353,8 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
       ...(read && { readAtOpen: 1 }),
     });
 
-  const KINDS: Record<string, { live: Row[]; end: Row[] }> = {
+  /// `between`: the pass that ended the turn before its footer row came (working off, no summary yet).
+  const KINDS: Record<string, { live: Row[]; end: Row[]; between?: Row[] }> = {
     text: {
       live: [prompt, reply(REPLY, true)],
       end: [prompt, reply(REPLY, false), summary("completed")],
@@ -373,6 +374,14 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
       end: [prompt, daemonThought, daemonCall, reply(REPLY, false), summary("completed")],
     },
     // The thought lands with the end: the live turn drew its row as the call alone.
+    // As a DEV build drew it (2 of 20 Thinking runs): the chat stopped working a frame before the
+    // turn's footer row came. That frame drew the turn with no "Worked for" and no live line, 72 px
+    // less, and the next drew both back.
+    "end-before-footer": {
+      live: [prompt, lateRow(1, [lateThought, lateCall]), reply(REPLY, true)],
+      between: [prompt, lateRow(1, [lateThought, lateCall]), reply(REPLY, false)],
+      end: [prompt, lateRow(1, [lateThought, lateCall]), reply(REPLY, false), summary("completed")],
+    },
     "thinking-late": {
       live: [prompt, lateRow(1, [lateCall]), reply(REPLY, true)],
       end: [prompt, lateRow(2, [lateThought, lateCall]), reply(REPLY, false), summary("completed")],
@@ -657,7 +666,7 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
 
   for (const [name] of engines)
     for (const detail of ["normal", "thinking"])
-      for (const [kind, { live, end }] of Object.entries(KINDS))
+      for (const [kind, { live, end, between }] of Object.entries(KINDS))
         test(`${name} ${detail}: a ${kind} completion moves nothing on screen, in any frame`, async () => {
           const page = await open(name, detail);
           const past = history(TURNS);
@@ -672,6 +681,10 @@ await requireBrowserLane("completion-no-shift.browser.test.ts", async () => {
           expect(Object.keys(before.boxes).filter((key) => key.startsWith("row:")).length).toBeGreaterThan(2);
 
           await record(page);
+          if (between) {
+            await show(page, [...past, ...between], false, false);
+            await frames(page, 2);
+          }
           await show(page, [...past, ...end], false, false);
           await frames(page, 4);
           await settle(page);

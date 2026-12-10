@@ -123,6 +123,42 @@ test("a turn's end alone draws the fold its result draws", async () => {
   }
 });
 
+test("acpmux closing the turn before its end record draws the end at once, no frame without it", async () => {
+  // acpmux clears the summary's `turn` before it logs `turn_end` (hostTurnState.ts): the pane stops
+  // working a frame before the end record. Live, that frame drew the turn with no "Working for" and
+  // no "Worked for", and the rows above moved 72 px (Leo, 2026-12-09: "we need to prevent layout
+  // shifts on all manner of completions").
+  const { daemon, view, until, id, settled, close } = await pane();
+  try {
+    const turnId = "t-host-first";
+    const prompt = "End before the record";
+    daemon.touch(id, { status: "running", turn: { turnId } });
+    daemon.emit(id, { mux: "user_message", msg: { text: prompt, promptId: `p-${turnId}` } });
+    daemon.emit(id, { mux: "turn_started", msg: { turnId, promptId: `p-${turnId}` } });
+    daemon.emit(id, {
+      update: { sessionUpdate: "tool_call", toolCallId: "c9", kind: "execute", title: "ls", status: "completed" },
+    });
+    daemon.emit(id, {
+      update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Listed." } },
+    });
+    await until(() => view.shown.isWorking);
+    await settled();
+    daemon.touch(id, { status: "running", turn: null });
+    await settled();
+    expect(view.shown.isWorking).toBe(false);
+    const between = drawn(view.shown, prompt);
+    expect(between.some((row) => row.endsWith(`@${WORKED}`))).toBe(true);
+    daemon.emit(id, { mux: "turn_end", msg: { stopReason: "end_turn", turnId } });
+    daemon.emit(id, { mux: "turn_result", msg: { status: "completed", turnId, promptId: `p-${turnId}` } });
+    daemon.touch(id, { status: "ready" });
+    await settled();
+    expect(drawn(view.shown, prompt)).toEqual(between);
+    expect(summariesOf(view.shown, prompt).map((row) => [row.id, row.version])).toEqual([[`summary-${turnId}`, 2]]);
+  } finally {
+    close();
+  }
+});
+
 test("an end with no turn named still waits for its result to fold", async () => {
   const { daemon, view, id, settled, close } = await pane();
   try {
