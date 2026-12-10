@@ -679,9 +679,16 @@ def stable_click_leg(app, path, to_item):
 
 
 def click_start_item(items, from_item, to_item):
-    if len(items) <= 2:
-        return None
-    return next(item for item in items if item["build"] not in (to_item["build"], from_item["build"]))
+    target = int(to_item["build"])
+    other = next(
+        (item for item in items if item["build"] != from_item["build"] and int(item["build"]) < target),
+        None,
+    )
+    if other is not None:
+        return other
+    if int(from_item["build"]) < target:
+        return from_item
+    raise ValueError(f"no older build available for the one-click update to {target}")
 
 
 def main():
