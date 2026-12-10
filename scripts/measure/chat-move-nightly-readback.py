@@ -205,7 +205,7 @@ def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict, harne
     # so NIGHTLY 4702213182301 refused `--mode bypassPermissions` on all 97 tries (run 47037385976). With no mode
     # asked the chat starts in the person's default, full access (hub/start_mode.rs), the level the shell step needs.
     words = ["chat", "--on", "here", "--cwd", folder, "--name", CHAT_NAME, "--json",
-             "--prompt", "Reply with only the word ready."]
+             "--prompt", "Reply with exactly: ready."]
     if harness:
         # The agent the .sh installed for the copy (codex on the model stub): Cloud v2 moves only a chat of an agent
         # family it runs, never Chief (run 48209129703 and later: "CMV FAIL L->C: Cloud v2 does not run chief").
@@ -618,6 +618,17 @@ def main() -> int:
                       "this Mac: this runner's user has no Claude Code or Codex for the copy, and Cloud v2 moves only a "
                       "chat of an agent it runs; nothing here can move to Cloud")
         print(f"CMV chat {sid} started here in {receipt['start_ms']} ms; {attempt_line(receipt)}")
+        if not args.local_only:
+            # Starting the chat acknowledges its seed prompt before the turn ends. A manual move requires an idle chat.
+            t0 = time.monotonic()
+            code, answer, reply_log = call(cli, env, ["chat", "wait", sid, "--timeout", "120s", "--json"], timeout=130)
+            (out / "seed-turn.json").write_text(reply_log + "\n")
+            reply = payload(answer).get("reply")
+            ready = code == 0 and isinstance(reply, str) and reply.strip().lower() == "ready"
+            receipt["seed_turn"] = {"ok": ready, "exit": code, "ms": round((time.monotonic() - t0) * 1000)}
+            if not ready:
+                print(f"CMV FAIL seed: expected ready before moving, exit {code}: {reply_log[-600:]}")
+                return finish(receipt, out, 1)
         BRIDGE["path"], BRIDGE["env"] = bridge_of(cli, env)
         sock = Path(BRIDGE["env"]["ACPMUX_SOCKET"])
         print(f"CMV bridge {BRIDGE['env']['CMUX_CLOUD_V2_URL']}; the copy's acpmux socket "
