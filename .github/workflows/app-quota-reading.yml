@@ -1,8 +1,8 @@
 name: App quota reading
 
 # Leo, 2026-12-10: "we need to route our tokens better. we have like 30k+ so like we need that to be useing all our
-# apps". The fleet's broker reads every App it holds a key for; the Apps whose keys live only here (cmux-bot and the
-# pool Apps behind CI_POOL_TOKEN_1/2 and CI_READ_POOL_TOKEN_1) have no reading anywhere else. This job reads each one's
+# apps". The fleet's broker reads every App it holds a key for; the Apps whose keys live only here (the pool Apps
+# behind CI_POOL_TOKEN_1/2, and this job's GITHUB_TOKEN) have no reading anywhere else. This job reads each one's
 # /rate_limit (free: it does not count against the hour) and uploads the readings as the app-quota-reading artifact,
 # which `now apps` reads, so its detector sees every installation. No value leaves the job; names and counts only.
 on:
@@ -18,46 +18,34 @@ env:
 
 concurrency:
   group: app-quota-reading
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   read:
     if: github.repository == 'manaflow-ai/cmux'
-    # The cmux-bot key in a dispatchable job sits behind the ci-bot environment, as in stale-agent-prs.yml.
+    # The pool tokens in a dispatchable job sit behind the ci-bot environment, as in stale-agent-prs.yml.
     environment:
       name: ci-bot
       deployment: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 3
+    env:
+      CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
     steps:
-      # The least a token can hold: metadata read, this repository only. Only its rate-limit reading is used.
-      - name: Mint a cmux-bot metadata token
-        id: bot
-        if: vars.CMUX_BOT_APP_ID != ''
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-metadata: read
       - name: Read each App's hour
         timeout-minutes: 1
         env:
-          T_cmux_bot: ${{ steps.bot.outputs.token }}
+          T_github_token: ${{ github.token }}
           T_quota_goblin_9008: ${{ secrets.CI_POOL_TOKEN_1 }}
           T_quota_goblin_9009: ${{ secrets.CI_POOL_TOKEN_2 }}
-          T_quota_goblin_9020: ${{ secrets.CI_READ_POOL_TOKEN_1 }}
         run: |
           mkdir -p reading
           at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           {
             echo "{\"at\": \"$at\", \"run_id\": \"$GITHUB_RUN_ID\", \"apps\": ["
             sep=""
-            for var in T_cmux_bot T_quota_goblin_9008 T_quota_goblin_9009 T_quota_goblin_9020; do
-              name=${var#T_}; name=${name//_/-}; t=${!var}
+            for var in T_github_token T_quota_goblin_9008 T_quota_goblin_9009; do
+              name=${var#T_}; name=${name//_/-}; t=${!var:-}
               core='null'
               if [ -n "$t" ]; then
                 core=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null \
