@@ -22,6 +22,13 @@ let foldDrawnEmpty = false;
 /// draws nothing while its turn runs, turns.ts `withoutReadWork`). The turn's end reads it
 /// (turnEndKeep.ts `liveThoughtCounts`).
 let thoughtsDrawn: ReadonlyMap<string, number> = new Map();
+/// The running turn's rows the transcript's last draw drew, by id, or undefined when no transcript
+/// reports them. A row the turn drew once and draws no more is not one the reader sees: the turn's
+/// end reads it (turnEndKeep.ts `TurnEndKeep.keptFor`).
+let turnDrawn: ReadonlySet<string> | undefined;
+
+/// The running turn's rows the transcript's last draw drew (`turnDrawn`).
+export const drawnTurnRows = (): ReadonlySet<string> | undefined => turnDrawn;
 
 /// The thoughts each running-turn activity row drew in the transcript's last draw (`thoughtsDrawn`).
 export const drawnThoughtCounts = (): ReadonlyMap<string, number> => thoughtsDrawn;
@@ -50,6 +57,7 @@ export function drewRunningTurn(rows: readonly AcpmuxRow[] | undefined): void {
       }
     }
   thoughtsDrawn = thoughts;
+  turnDrawn = rows ? shown : undefined;
   shownUnderFold = folded ? shown : undefined;
   foldDrawnEmpty = folded && empty;
 }
