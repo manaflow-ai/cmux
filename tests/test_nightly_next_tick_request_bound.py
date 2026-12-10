@@ -99,6 +99,9 @@ class RequestWalkBoundTests(unittest.TestCase):
             subprocess.run([*git, "commit", "-q", "-m", f"c{i}"], check=True)
             self.shas.append(subprocess.run([*git, "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip())
         self.shas.reverse()  # newest first, as the walk goes
+        scan = self.repo / ".tick-tooling/scripts/ci/nightly_next_precheck_scan.py"
+        scan.parent.mkdir(parents=True)
+        scan.write_text("# An empty precheck plan visits every candidate.\n")
         self.script = self.tmp / "step.sh"
         self.script.write_text(request_step()["run"])
 
@@ -107,11 +110,12 @@ class RequestWalkBoundTests(unittest.TestCase):
             (self.behavior / sha).write_text(kind)
 
     def run_step(self, **env: str) -> tuple[subprocess.CompletedProcess, float]:
-        full = {k: str(v) for k, v in request_step().get("env", {}).items()}
-        full.update(os.environ)
+        full = os.environ.copy()
+        full.update({k: str(v) for k, v in request_step().get("env", {}).items()})
         full.update(
             PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}",
             RUNNER_TEMP=str(self.runner_temp),
+            GITHUB_OUTPUT=str(self.tmp / "github-output"),
             GITHUB_REPOSITORY="example/repo",
             BEHAVIOR=str(self.behavior),
             STATUSES=str(self.statuses),
@@ -168,9 +172,7 @@ class RequestWalkBoundTests(unittest.TestCase):
         for kind in ("golden-covered", "other-covered"):
             with self.subTest(kind=kind):
                 self.behave(kind, "request")
-                result, _ = self.run_step(
-                    PROMOTED_SHA=self.shas[-1], GITHUB_OUTPUT=str(self.tmp / "github-output")
-                )
+                result, _ = self.run_step(PROMOTED_SHA=self.shas[-1])
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn(f"requested nightly-next promotion of {self.shas[1][:12]}", result.stdout)
 
