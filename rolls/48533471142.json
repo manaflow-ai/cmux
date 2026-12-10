@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48533471142",
+  "recorded_at": "2026-12-10T11:30:10Z",
+  "reason": "cmux-tui db80039c7471 changes the image's cmux-tui (pinned 37c97f1a0b22)",
+  "dry_run": false,
+  "cmux_tui": "db80039c74711f2da356bc3b97d0e875a500fcb1",
+  "fixes": [
+    {
+      "sha": "4709a731884cbe453665b22bd1f074b626f55145",
+      "mergedAt": "2026-12-10T02:29:22-08:00",
+      "subject": "acpmux: a stalled Antigravity turn ends with the main-only stop, never its subagents (#79359)"
+    },
+    {
+      "sha": "5e95b2e350b26c72f658d4d3c0a085517d30849d",
+      "mergedAt": "2026-12-10T10:23:30Z",
+      "subject": "cmux chat move --wait waits for the chat to land (runs the app's move) (#77006)"
+    },
+    {
+      "sha": "db49e54b0ede976a11afc39c112b91ac2ce52521",
+      "mergedAt": "2026-12-10T09:49:08Z",
+      "subject": "worktree-care: one lsof per directory for lone-file open checks (#79253)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T11:30:10Z",
+    "snapshot_id": "sh-30c3be563a5a49bab469e81919b8d25e",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48533471142): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "5c6afb09006f6aaca07af21e9312022b5d58eed1",
+    "image": "cloud-native-auto-db80039c-48533471142-1",
+    "revision": "ci-48533471142-1",
+    "at": "2026-12-10T11:30:10Z"
+  },
+  "rolled_back": false
+}
