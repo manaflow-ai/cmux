@@ -784,13 +784,86 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     /// Covered by a pushed page (Chief's info): its view stays in the window
     /// through the push, and the back swipes belong to the page on top.
     private var isCovered = false
+    #if DEBUG
+    private var barTraceLink: CADisplayLink?
+    private var barTraceFrames: [String] = []
+    private var barTraceCount = 0
+    #endif
 
     public override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         isCovered = false
         restoreCarriedComposer()
         session.unsentTextSink = self
+        #if DEBUG
+        if Self.probesTabBar, root != nil { traceBarOnAppear() }
+        #endif
     }
+
+    #if DEBUG
+    /// UI tests only (`-cmux-mobile-tabbar-probe`): where the bar's "…" and the header's name are on
+    /// each frame for half a second after the root appears (a tab switch to Chief, the launch), with
+    /// the bar's frame and the stack's top safe area, in `chief.root.barTrace`. On the base the
+    /// bar's items came in a bar's height low and rose into place (Aziz, 2026-12-10).
+    private func traceBarOnAppear() {
+        barTraceLink?.invalidate()
+        barTraceFrames = []
+        let link = CADisplayLink(target: BarTraceTarget(self), selector: #selector(BarTraceTarget.tick))
+        link.add(to: .main, forMode: .common)
+        barTraceLink = link
+    }
+
+    fileprivate func sampleBar() {
+        guard let window = view.window else {
+            // Not in the window yet (the frame before a tab's view is put back): a dash.
+            barTraceFrames.append("-")
+            if barTraceFrames.count >= 40 { finishBarTrace() }
+            return
+        }
+        let bar = navigationController?.navigationBar
+        let more = bar.flatMap { Self.firstSubview(of: $0) { $0 is ChiefBarTrailing.Host } }
+        // On screen (presentation layers: an animation's frame now), and the model's "…" for contrast.
+        let windowLayer = window.layer.presentation() ?? window.layer
+        func shown(_ view: UIView?) -> Int {
+            guard let view else { return -1 }
+            let layer = view.layer.presentation() ?? view.layer
+            return Int(layer.convert(layer.bounds, to: windowLayer).minY.rounded())
+        }
+        let modelMore = more.map { Int($0.convert($0.bounds, to: nil).minY.rounded()) } ?? -1
+        let name = Int(conversation.view.convert(CGPoint(x: 0, y: conversation.headerMaxY), to: nil).y.rounded())
+        let navTop = Int(navigationController?.view.safeAreaInsets.top ?? -1)
+        let hidden = bar?.isHidden == true || navigationController?.isNavigationBarHidden == true ? "h" : ""
+        barTraceFrames.append("\(shown(more))/\(shown(bar))/\(modelMore)/\(name)/\(navTop)\(hidden)")
+        if barTraceFrames.count >= 40 { finishBarTrace() }
+    }
+
+    private func finishBarTrace() {
+        barTraceLink?.invalidate()
+        barTraceLink = nil
+        barTraceCount += 1
+        barTraceProbe.accessibilityValue = "#\(barTraceCount) " + barTraceFrames.joined(separator: " ")
+    }
+
+    private static func firstSubview(of view: UIView, where match: (UIView) -> Bool) -> UIView? {
+        for sub in view.subviews {
+            if match(sub) { return sub }
+            if let found = firstSubview(of: sub, where: match) { return found }
+        }
+        return nil
+    }
+
+    /// "moreY/barY/modelMoreY/headerBottom/stackSafeTop[h]" per frame (window points; the first two
+    /// as drawn), h when the bar is hidden.
+    private lazy var barTraceProbe: UIView = {
+        let probe = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+        probe.isUserInteractionEnabled = false
+        probe.isAccessibilityElement = true
+        probe.accessibilityIdentifier = "chief.root.barTrace"
+        probe.accessibilityLabel = "Bar trace"
+        view.addSubview(probe)
+        return probe
+    }()
+    #endif
 
     // MARK: Composer across screens and app switches
 
@@ -1245,4 +1318,13 @@ extension ChiefConversationContainer: ChiefUnsentTextSink {
         return true
     }
 }
+
+#if DEBUG
+/// The bar trace's display link target, weak to its container (a link holds its target).
+private final class BarTraceTarget: NSObject {
+    weak var container: ChiefConversationContainer?
+    init(_ container: ChiefConversationContainer) { self.container = container }
+    @MainActor @objc func tick() { container?.sampleBar() }
+}
+#endif
 #endif
