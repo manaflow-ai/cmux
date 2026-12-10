@@ -99,6 +99,67 @@ GO_FAILED = FAILED[-1]
 # that failed with no `--- FAIL:` line since the previous one (a compile error, a panic outside a test, a timeout's
 # panic) names no test, so it is unnamed (runner_unnamed) and never excused.
 GO_PACKAGE_FAILED = re.compile(r"^FAIL\t\S+(?:\t[\d.]+s| \[(?:build|setup) failed\])\s*$")
+# go test's own deadline (`-timeout`, 10m by default): the test binary panics `panic: test timed out after 12m0s`,
+# lists the tests running then, dumps its goroutines and the package line ends it, `FAIL\tPKG\t720.288s`. That panic
+# names the package and its bound, never which test is slow (whichever happened to run last), so its failure is
+# `PKG: test timed out after BOUND` (go_timeouts): a head and a base whose same package ran past the same bound fail
+# the same way, whichever test each was running. cmuxterm-hq#52075 at 7dc1612c (2026-12-09, run 48260370131) and main
+# (run 48262042137) both timed out build-fleet/cmd/controller after 12m0s, running different tests; the package line
+# named no test, so the head's red was refused as "its log reports more failing tests than it names".
+GO_TIMEOUT = re.compile(r"^panic: test timed out after (\S+)$")
+GO_PACKAGE = re.compile(r"^FAIL\t(\S+)\t[\d.]+s\s*$")
+
+
+def go_timeouts(lines) -> list[str]:
+    """`PKG: test timed out after BOUND`, once per package line a go test deadline panic (GO_TIMEOUT) ended."""
+    found: list[str] = []
+    bound = None
+    for text in lines:
+        if match := GO_TIMEOUT.match(text):
+            bound = match.group(1)
+        elif GO_PACKAGE_FAILED.match(text):
+            if bound is not None and (match := GO_PACKAGE.match(text)):
+                found.append(f"{match.group(1)}: test timed out after {bound}")
+            bound = None
+        elif text.startswith("ok  \t"):
+            bound = None
+    return found
+
+
+# go test's compile failure: `# PKG [PKG.test]` (or `# PKG`), the compiler's `FILE.go:L:C: MESSAGE` lines (a CI gate
+# may re-print each as `##[error]FILE.go:...`), and, anywhere in the log (go test prints the package verdicts in
+# order and the build output after them), `FAIL\tPKG [build failed]`. The package line names no test, so it read as
+# unnamed and was never excused, even when base failed to compile the same way: cmuxterm-hq#52519 at 78cc5e14
+# (2026-12-09, run 48314665884) and main both failed cmd/controller with `undefined: clientbundle.AgentHosts` at the
+# same two lines. Its failure is `PKG: build failed: ERRORS`, the compiler's lines sorted and joined whole (file, line,
+# column and message), so it is excused only when base printed exactly those lines for that package; a package line
+# with no compiler line under its header stays unnamed.
+GO_BUILD_HEADER = re.compile(r"^# (\S+)(?: \[\S+\])?\s*$")
+GO_COMPILE_ERROR = re.compile(r"^(?:##\[error\])?(\S+\.go:\d+(?::\d+)?: \S.*?)\s*$")
+GO_BUILD_FAILED = re.compile(r"^FAIL\t(\S+) \[build failed\]\s*$")
+
+
+def go_compile_errors(lines) -> dict[str, list[str]]:
+    """{PKG: the compiler's error lines under its `# PKG` header (GO_COMPILE_ERROR), sorted}, for each header."""
+    found: dict[str, set[str]] = {}
+    pkg = None
+    for text in lines:
+        if match := GO_BUILD_HEADER.match(text):
+            pkg = match.group(1)
+            continue
+        if pkg is not None and (match := GO_COMPILE_ERROR.match(text)):
+            found.setdefault(pkg, set()).add(match.group(1))
+            continue
+        pkg = None
+    return {name: sorted(errors) for name, errors in found.items()}
+
+
+def go_build_failures(lines) -> list[str]:
+    """`PKG: build failed: ERRORS`, once per `FAIL\tPKG [build failed]` line whose package printed compiler lines."""
+    lines = list(lines)
+    errors = go_compile_errors(lines)
+    return [f"{match.group(1)}: build failed: {'; '.join(errors[match.group(1)])}" for text in lines
+            if (match := GO_BUILD_FAILED.match(text)) and errors.get(match.group(1))]
 # Where a display-named Swift Testing failure recorded its issue: `✘ Test "name" recorded an issue [with N
 # arguments ...] at <File>.swift:<line>:<col>: <expectation text>`. A `@Test("...")` name prints with no suite,
 # and suites run interleaved (three were open at once in
@@ -168,7 +229,13 @@ STEP_ERROR = re.compile(r"^(?:##\[error\]|::error)")
 # even when another unit failed the step (2026-11-26: cmuxterm-hq#28312's Fleet tests, run 45790420707, read as "the
 # test process crashed (signal 9)" from the terminate-app unit's cleanup while the step's one red was another unit).
 # A crash needs the unit itself to end on the signal: its header then says a non-zero exit.
-UNIT_PASSED = re.compile(r"^(?:##\[group\]|::group::)ok +\S.* \(exit 0, \d+ s\)$")
+# A unit that failed on an ordinary exit status (1 to 127: its own assertion, as run_parallel prints it: `FAIL NAME (exit
+# 1, 40 s)`) did not die on a signal either; a `Killed` line in its log is a passing test's output inside it
+# (2026-12-09, hq#52466 and hq#52364, Skills tests / Tooling tests: the runner-guest test prints `Killed` for the
+# runuser it stops, in a unit that exited 1 beside the same three exit-1 units red on main, and every PR read as "the
+# test process crashed (signal 9)", never excused). A unit killed by a signal shows a negative status (-9, from
+# os.waitstatus_to_exitcode) or 128 + N.
+UNIT_PASSED = re.compile(r"^(?:##\[group\]|::group::)(?:ok|FAIL) +\S.* \(exit (?:[0-9]|[1-9][0-9]|1[01][0-9]|12[0-7]), \d+ s\)$")
 UNIT_EDGE = re.compile(r"^(?:##\[(?:group|endgroup)\]|::(?:group|endgroup)::)")
 # Actions may preserve only the shell status when a process dies after printing its test summary.
 # A 128 + signal status is still an abnormal end; a complete summary cannot excuse it as a base red.
@@ -554,6 +621,8 @@ def failed_names(lines: list[str]) -> set[str]:
             found.add(match.group(1).strip('"'))
         if match := XCRESULT_FAILED.match(text):
             found.add(f"{match.group(1)}.{match.group(2)}")
+    found.update(go_timeouts(outer_lines(lines)))
+    found.update(go_build_failures(outer_lines(lines)))
     return found
 
 
@@ -708,6 +777,8 @@ def runner_unnamed(lines: list[str]) -> list[str]:
     xc_summaries: list[str] = []
     listing = False
     cargo_listed: set | None = None  # the names under cargo's last `failures:` heading, while only names follow it
+    go_timeout = False  # a go test deadline panic since the last package line (go_timeouts)
+    compiled = go_compile_errors(outer_lines(lines))  # they name a build failure's package line (go_build_failures)
     for text in outer_lines(lines):  # a failed cargo test's own output is not the job's (cargo_captured)
         if text.startswith(TAP_MARKER):
             continue
@@ -738,11 +809,18 @@ def runner_unnamed(lines: list[str]) -> list[str]:
                 since[runner] += 1
         if GO_FAILED.search(text):
             since["go"] += 1
+        elif GO_TIMEOUT.match(text):
+            go_timeout = True  # the package line it ends is named by it (go_timeouts)
         elif GO_PACKAGE_FAILED.match(text):
             # Go prints no count, so a package line draws every name since the previous one; with none it is unnamed.
-            if not since["go"]:
+            built = GO_BUILD_FAILED.match(text)
+            if not since["go"] and not (go_timeout and GO_PACKAGE.match(text)) and \
+                    not (built and compiled.get(built.group(1))):
                 found.append(text)
             since["go"] = 0
+            go_timeout = False
+        elif text.startswith("ok  \t"):
+            go_timeout = False
         if FAILED[1].search(text) or XCRESULT_FAILED.match(text):
             xc_family += 1
         reported, runner = None, ""
@@ -818,6 +896,8 @@ def failed_tests(lines: list[str], unnamed: list | None = None, steps: list[list
             listing = True
             continue
         counted.update(failed_names([text]))
+    counted.update(go_timeouts(outer_lines(lines)))
+    counted.update(go_build_failures(outer_lines(lines)))
     bun = Result()
     read_bun(lines, bun, steps)  # STEPS: LINES split by step, so no bun state crosses one
     if unnamed is not None:
@@ -2205,7 +2285,7 @@ def classify_web_window(head_logs: list, windows, job: str = "", base: str = "th
 # its retries spent the time budget, and jobs 129249378930 and 129359593602 were cancelled) never printed its closing
 # summary or a red file's `##[group]FAIL` log: run-webviews-tests.sh keeps each red file's raw log for that summary. Its
 # live `START` / `PASS` / `FAIL` / `TIMEOUT` lines still name every file it judged. So a cancelled shard is judged per
-# file (claude-sr2-coord, 2026-11-09: "a timed-out/cancelled shard whose failing files also fail the same way on base is
+# file (the internal-router coordinator, 2026-11-09: "a timed-out/cancelled shard whose failing files also fail the same way on base is
 # classified as base red, not 'no verdict'"): the files whose last result is FAIL, and any file it started and never
 # finished (the one running at the cancel), each red on a base webview run of the window. It is never excused when it
 # names no such file (a shard cancelled while green has no failure to share), when a file timed out on its own or the
