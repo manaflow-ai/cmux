@@ -19,6 +19,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
+import { installPaintedFrames } from "./support/paintedFrames";
 import { installRenderedFrames } from "./support/renderedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
@@ -77,6 +78,9 @@ await requireBrowserLane("composer-paste-caret-follows.test.ts", async () => {
     const page = await browser!.newPage({
       viewport: { width: 900, height: 640 },
     });
+    // Frame waits and geometry capture have separate jobs: waits run after paint;
+    // immutable geometry is captured during rendering, before a later task can change it.
+    await installPaintedFrames(page);
     await installRenderedFrames(page);
     await page.addInitScript(() => {
       const state = window as ProbeWindow;
