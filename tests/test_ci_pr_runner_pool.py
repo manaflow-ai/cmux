@@ -4227,7 +4227,8 @@ class IrohReleaseGateWiring(unittest.TestCase):
     def test_the_tailscale_job_asks_for_cmux_mac_and_no_picker_runs(self):
         self.assertNotIn("runner", self.jobs)
         job = self.jobs["tailscale-version-skew"]
-        self.assertEqual(job["needs"], ["resolve-ref"])
+        # #78543 (RFD 0284 step 2): the job lays cmux-infra's ci-stable scripts/ci, so it also needs the overlay.
+        self.assertEqual(job["needs"], ["ci-infra-overlay", "resolve-ref"])
         self.assertEqual(job["if"], "${{ !cancelled() && needs.resolve-ref.result == 'success' }}")
         self.assertEqual(runs_on_of(job), "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}")
         self.assertNotIn("CMUX_CI_XCODE_APP", env_of(job))

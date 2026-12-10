@@ -118,7 +118,7 @@ jobs:
     with:
       name: cloud-journey-pr
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # Leo, 2026-11-23: "we're drowning in our own workflow". While journey-staging is red on feat-cmux-next, a pull
   # request's run of it is red too and gh-merge-green excuses that red as the base's, so it is skipped

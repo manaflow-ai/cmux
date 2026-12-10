@@ -259,7 +259,7 @@ def document(source: str | Path) -> dict[str, Any]:
 
 
 # RFD 0284 step 2: each workflow's ci-infra-overlay job (a bare call of ci-infra-overlay.yml, the one holder of
-# CI_INFRA_READ_TOKEN) and the steps that lay its upload over a checkout. tests/test_ci_infra_overlay_steps.py guards
+# CI_INFRA_DEPLOY_KEY, a read-only deploy key) and the steps that lay its upload over a checkout. tests/test_ci_infra_overlay_steps.py guards
 # both; a guard of a job's own shape or secrets reads the workflow without them.
 CI_INFRA_OVERLAY_JOB = "ci-infra-overlay"
 CI_INFRA_LAY_STEP = "Lay ci-stable scripts/ci (RFD 0284)"
