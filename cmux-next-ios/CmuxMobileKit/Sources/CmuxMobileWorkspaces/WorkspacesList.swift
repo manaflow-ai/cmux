@@ -908,6 +908,9 @@ public struct WorkspacesList: View {
             }
             add("recent", entries)
         }
+        // Under the last row that has come in, never in place of rows; and above the lines of the
+        // Macs that are away, whose rows are not the ones still loading.
+        if let more = input.loadingMore, !pages.cut { add("loadingMore", [("loadingMore", .loadingMore(more))]) }
         for fold in inbox.folds where fold.isForcedOpen || input.unfolded.contains(fold.mac.id) { rowsInAll += fold.workspaces.count }
         for fold in inbox.folds {
             guard !pages.cut else { break }
@@ -927,8 +930,6 @@ public struct WorkspacesList: View {
         // Loading with Mac lines shown: the placeholder rows go below them, never over
         // them (full verify D7, D11: an overlay drew over the lines and took their Connect taps).
         if inbox.isLoading, !inbox.folds.isEmpty, !pages.cut { add("loading", [("loading", .loading)]) }
-        // Under the last row that has come in, never in place of rows.
-        if let more = input.loadingMore, !pages.cut { add("loadingMore", [("loadingMore", .loadingMore(more))]) }
         model.pageWindow = input.pages
         model.hasMore = pages.cut
         model.pageBreaks = pages.breaks
