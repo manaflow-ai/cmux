@@ -1154,6 +1154,11 @@ def stop_locked(args, path, ident, tag, root):
     return {**off, **result, "setting": setting, "into": what, "optimized": built}
 
 
+def watch_generation(state):
+    """Inputs held by one watcher; a replacement adoption must rebuild all of them."""
+    return tuple(state.get(key) for key in ("binary", "tree", "entry", "folder", "since"))
+
+
 def watch(args):
     """While live mode is on: patch each saved CmuxNextApp file in, and once saves go quiet for
     QUIET_S, make the optimized build of the edited checkout so stop is only a restart. Stop
@@ -1170,6 +1175,7 @@ def watch(args):
         pass
     pid_file.write_text(f"{os.getpid()}\n")
     state = read_state(root)
+    generation = watch_generation(state)
     tree, entry = Path(state.get("tree") or args.tree), Path(state.get("entry") or "")
     seen = load_sources(root / "watch-baseline.json") or swift_sources(tree)
     # Files whose last patch did not compile: they wait for the stop build until a save compiles.
@@ -1194,6 +1200,12 @@ def watch(args):
         app = state.get("app")
         if state.get("mode") != "live" or not app or not Path(app).exists() or binary_id(app) != state.get("binary"):
             break
+        if watch_generation(state) != generation:
+            # adopt's new child may already have yielded to this PID. Keep that PID, but replace
+            # its event stream, compile inputs, source baseline and pending receipts together.
+            # exec also releases the old native FSEvents callbacks before a new stream starts.
+            os.execv(sys.executable, [sys.executable, str(Path(__file__).resolve()), "watch",
+                                     "--tag", tag, "--tree", str(state.get("tree") or args.tree)])
         if heard is not None:
             now_sources = swift_sources(tree, seen) if paths is None else rescanned(tree, seen, paths)
             patchable, waiting = changed_sources(seen, now_sources)
