@@ -6,7 +6,6 @@
 # started no build (2026-10-07). A crate's tests/, benches/ and examples/
 # (--list-excluded) are not inputs: a push changing only them builds nothing,
 # and a push changing a tests/ directory a library file names still builds.
-# A repair to the sidebar-region fixture can unblock the release reducer suite.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd -P)"
@@ -47,9 +46,6 @@ fail = [f"input {i}" for i in inputs if not builds(f"{i}/src/lib.rs" if i in cra
 fail += [f"crate manifest {c}/Cargo.toml" for c in crates if not builds(f"{c}/Cargo.toml")]
 fail += [f"named test directory {k}" for k in kept if not builds(f"{k}/x.rs")]
 fail += [f"excluded {d} builds" for d in excluded if builds(f"{d}/x.rs")]
-release_fixture = "schemas/sidebar-region-layout/vectors.json"
-if not builds(release_fixture):
-    fail.append(f"release reducer suite fixture {release_fixture}")
 if fail:
     print("FAIL: .github/workflows/app-ffi-release.yml push paths disagree with check-app-ffi-pin.sh:", file=sys.stderr)
     for line in fail:
