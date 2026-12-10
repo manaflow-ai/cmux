@@ -93,6 +93,7 @@ pub(super) fn probe_option(
     samples: Option<&str>,
 ) -> Result<Option<usize>, UsageError> {
     let messages = &crate::localization::catalog().app_control.perf;
+    let samples_present = samples.is_some();
     let samples = match samples {
         None => DEFAULT_PROBE_SAMPLES,
         Some(text) => text
@@ -101,7 +102,7 @@ pub(super) fn probe_option(
             .filter(|n| (1..=MAX_PROBE_SAMPLES).contains(n))
             .ok_or_else(|| UsageError::new(messages.probe_samples))?,
     };
-    Ok((probe || samples != DEFAULT_PROBE_SAMPLES).then_some(samples))
+    Ok((probe || samples_present).then_some(samples))
 }
 
 fn seconds(value: Option<&str>, default: u64, max: u64) -> Result<u64, UsageError> {
