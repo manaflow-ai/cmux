@@ -1,0 +1,27 @@
+{
+  "id": "tab-plus-always",
+  "title": "The paged strip's New Tab \"+\" stays in the strip whatever the Mac's link: reconnecting, offline, not connected, the workspace still loading or signed out, a tap on it says why in a toast (the Mac's name, what happens next) and makes no tab; connected, a tap still opens the New Tab menu and New Terminal makes a tab",
+  "source": [
+    "regression:tab-plus-always"
+  ],
+  "kit": [
+    "CmuxMobileWorkspacesTests/NewTabUnavailableTests",
+    "CmuxMobileLiveTests/NewTabBlockTests"
+  ],
+  "ui": [
+    "TabPlusAlwaysUITests"
+  ],
+  "paths": [
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/API/TabsDataSource.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/PagedTabStrip.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabsView.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/TabOverview.swift",
+    "Packages/iOS/CmuxTabsKit/Sources/CmuxTabsKit/UI/Toolbar.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+NewTabUnavailable.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/MultiMacWorkspaceBackend.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MockStripMac.swift",
+    "cmux-next-ios/UITests/TabPlusAlwaysUITests.swift"
+  ]
+}
