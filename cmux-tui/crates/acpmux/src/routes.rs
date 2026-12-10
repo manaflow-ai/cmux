@@ -1244,7 +1244,9 @@ fn move_route_file(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 fn default_accounts_root() -> Option<PathBuf> {
-    dirs::home_dir().map(|home| home.join(".cmux").join("accounts"))
+    dirs::home_dir().and_then(|home| {
+        crate::server::account_sign_in::account_home(&home, "_").parent().map(Path::to_path_buf)
+    })
 }
 
 fn cleanup_unused_account_home(dir: Option<&Path>, route: &Route, accounts_root: Option<&Path>) {
