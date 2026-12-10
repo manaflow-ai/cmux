@@ -956,6 +956,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
+      id-token: write
 
   classic-api-guard:
     name: classic API guard
