@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ClaudeMark, GeminiMark, HarnessTabIcon, OpenAIMark, OpenCodeMark, TerminalGlyph } from "./brand-marks";
-import { CmuxMentionPill } from "../scenes/cmux-ui-kit";
+import { CmuxMentionPill, ProviderMark } from "../scenes/cmux-ui-kit";
 import { Globe, Plus } from "./icons";
 import {
   type ChatMessage,
@@ -263,6 +263,16 @@ export function ChatPane({
       {/* Chat transcript */}
       <div className="cm-chat-scroll">
         {messages.map((msg) => {
+          if (msg.peer) {
+            return (
+              <div key={msg.id} className="cm-msg-peer cm-msg-reveal">
+                <ProviderMark provider={msg.peer.provider} size={13} />
+                <span className="cm-msg-peer-chip">{msg.peer.from}</span>
+                <span className="cm-msg-peer-text">{msg.text}</span>
+                <StepChevron />
+              </div>
+            );
+          }
           if (msg.role === "user") {
             return (
               <div key={msg.id} className="cm-msg-user-row">

@@ -7974,3 +7974,35 @@
     padding: 0 4px;
   }
 }
+
+/* A message from another session (cmux agent send), as the app shows it:
+   the sender's mark, a chip with its name, a one-line preview. */
+.cmux-demo .cm-msg-peer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--cm-muted, rgba(255, 255, 255, 0.6));
+  font-size: 13px;
+}
+
+.cmux-demo .cm-msg-peer-chip {
+  flex-shrink: 0;
+  max-width: 46%;
+  padding: 2px 8px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.9);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cmux-demo .cm-msg-peer-text {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

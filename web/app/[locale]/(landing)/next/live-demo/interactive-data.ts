@@ -73,11 +73,19 @@ export type ChatMention = {
   provider?: "claude" | "openai" | "gemini" | "opencode";
 };
 
+/** A message another session sent this chat (cmux agent send): the app shows
+    it inline as the sender's mark, a chip with its name and a one-line preview. */
+export type ChatPeer = {
+  from: string;
+  provider: "claude" | "openai" | "gemini" | "opencode";
+};
+
 export type ChatMessage = {
   id: string;
   role: "user" | "assistant";
   text: string;
   mention?: ChatMention;
+  peer?: ChatPeer;
   codeChip?: string;
   afterChip?: string;
   workedLabel?: string;
