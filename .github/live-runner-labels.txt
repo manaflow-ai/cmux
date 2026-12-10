@@ -4,7 +4,7 @@ cmux-fleet-linux-x64
 cmux-fleet-linux-x64-light
 cmux-need-build-l
 # owned_first_labels.json cmux-gcp-highmem-jit-x64 (on, 32 GiB): owned hosts serve it as one JIT runner per job. Scheduled
-# rfd0135-gates.yml run 48514494397 (gates: move, phone, lid-close) ran on it, ovh-3/ovh-5/cherry-chi-1 -el- runners.
+# rfd0135-gates.yml run 48514494397 ran on it, on owned elastic runners.
 cmux-need-build-highmem
 cmux-need-secret-deploy
 cmux-need-gate
