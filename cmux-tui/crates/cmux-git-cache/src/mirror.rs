@@ -912,6 +912,11 @@ impl Mirrors {
         if Self::partial_only(&dir) {
             return;
         }
+        // A filled mirror's refresh is an optimisation (clones are served from what it holds and
+        // upstream for the rest): while the machine is busy it waits for the next miss.
+        if Self::filled(&dir) && busy() {
+            return;
+        }
         let now = std::time::Instant::now();
         {
             let mut fills = self.fills.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1200,6 +1205,13 @@ impl Mirrors {
             eprintln!("git-cache: repack not started: {}", crate::room::why_not_for(dir, need));
             return;
         }
+        // A repack is housekeeping: while the machine is busy (load per core over 1) it waits for
+        // the next fill. A `repack -a -d --write-bitmap-index` ran 20+ minutes beside 16 gits on a
+        // machine at load 65 on 15 cores.
+        if busy() {
+            eprintln!("git-cache: {} repack skipped: machine busy", dir.display());
+            return;
+        }
         let before = pack_bytes(dir);
         let mut cmd = low_priority_git();
         cmd.arg("-C").arg(dir);
@@ -1233,6 +1245,36 @@ enum Consolidate {
     Geometric,
     /// One pack with a bitmap (`repack -a -d`): drops what several packs hold twice.
     Full,
+}
+
+/// Load per core above which background git (a fill of a filled mirror, a repack) waits.
+const BUSY_LOAD_PER_CORE: f64 = 1.0;
+
+/// Whether the 1-minute load average is over `BUSY_LOAD_PER_CORE` per core (false when unreadable).
+pub(crate) fn busy() -> bool {
+    let mut avg = [0f64; 1];
+    // SAFETY: getloadavg writes at most 1 f64 into the buffer it is given.
+    let n = unsafe { libc::getloadavg(avg.as_mut_ptr(), 1) };
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    n >= 1 && is_busy(avg[0], cores)
+}
+
+fn is_busy(load1: f64, cores: usize) -> bool {
+    load1 / cores.max(1) as f64 > BUSY_LOAD_PER_CORE
+}
+
+#[cfg(test)]
+mod busy_tests {
+    use super::is_busy;
+
+    #[test]
+    fn over_one_per_core_is_busy() {
+        assert!(is_busy(65.0, 15));
+        assert!(!is_busy(14.0, 15));
+        assert!(!is_busy(15.0, 15));
+        assert!(is_busy(2.5, 2));
+        assert!(!is_busy(3.0, 4));
+    }
 }
 
 /// Increment packs a mirror keeps before they are rolled up.
