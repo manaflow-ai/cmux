@@ -814,10 +814,7 @@ pub(crate) fn clone_from(
     Ok(Ok((record, source_record.id)))
 }
 
-fn load_selector(
-    connection: &rusqlite::Connection,
-    selector: &str,
-) -> anyhow::Result<Option<ChiefRecord>> {
+fn load_selector(connection: &Connection, selector: &str) -> anyhow::Result<Option<ChiefRecord>> {
     if let Some(record) = load(connection, selector)? {
         return Ok(Some(record));
     }

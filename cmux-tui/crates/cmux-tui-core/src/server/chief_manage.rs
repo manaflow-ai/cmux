@@ -220,10 +220,10 @@ fn copy_profile_fields(source: &ChiefRecord, profile: &mut Map<String, Value>) {
     }
     if let Some(engine) = source.get("engine").and_then(Value::as_object) {
         for field in ["harness", "model", "effort"] {
-            if !profile.contains_key(field) {
-                if let Some(value) = engine.get(field) {
-                    profile.insert(field.to_owned(), value.clone());
-                }
+            if !profile.contains_key(field)
+                && let Some(value) = engine.get(field)
+            {
+                profile.insert(field.to_owned(), value.clone());
             }
         }
     }
