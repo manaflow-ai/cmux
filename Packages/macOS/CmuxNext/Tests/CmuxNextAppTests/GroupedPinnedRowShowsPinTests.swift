@@ -146,6 +146,18 @@ import Testing
         return row.subviews.filter { view in view is DecorativeImageView && !view.isHidden && !known.contains { $0 === view } }
     }
 
+    /// Where `row` draws its working status, in the row's coordinates: the last glyph of its badge under the shipped
+    /// badge styles (the badge draws the status then, and the status glyph stays idle with no frame of its own), else
+    /// the status glyph (the `trailing` style). nil when neither draws.
+    static func statusMark(_ row: WorkspaceRowView) -> CGRect? {
+        if !row.rowBadge.isHidden, row.rowBadge.alphaValue > 0 {
+            row.rowBadge.layoutSubtreeIfNeeded()
+            if let glyph = row.rowBadge.glyphFrames.last, glyph.width > 0 { return row.rowBadge.convert(glyph, to: row) }
+        }
+        guard !row.activity.isHidden, row.activity.alphaValue > 0, row.activity.frame.width > 0 else { return nil }
+        return row.activity.frame
+    }
+
     /// A member pinned in its group leads with its pin and draws none in its trailing cluster: the pin's ink sits in
     /// the lead column before the title, a text-only row's title takes the text column, a row with its own icon keeps
     /// it and its status one icon column in, a shown tab's favicon gives way to the pin, and the unpinned sibling keeps
@@ -199,8 +211,10 @@ import Testing
                         "\(what): the favicon starts at \(icon.icon.frame.minX), not one column in at \(columns.text)")
                 #expect(abs((icon.title.frame.minX - icon.icon.frame.minX) - (sibling.title.frame.minX - sibling.icon.frame.minX)) <= 0.5,
                         "\(what): the title sits \(icon.title.frame.minX - icon.icon.frame.minX) after the favicon, not an icon row's spacing")
-                #expect(!icon.activity.isHidden && icon.activity.alphaValue > 0.5, "\(what): the pinned row lost its status spinner")
-                #expect(iconInk.maxX < icon.activity.frame.minX, "\(what): the pin \(iconInk) meets the spinner \(icon.activity.frame)")
+                // The spinner is read where the row draws it: its badge here, never the idle status glyph's empty frame.
+                let spinner = try #require(Self.statusMark(icon), "\(what): the pinned row lost its status spinner")
+                #expect(icon.bounds.intersects(spinner), "\(what): the spinner \(spinner) is outside the row \(icon.bounds)")
+                #expect(iconInk.maxX < spinner.minX, "\(what): the pin \(iconInk) meets the spinner \(spinner)")
                 // The unpinned sibling draws no pin and keeps its place: its icon on the lead column, its title on the text column.
                 #expect(sibling.leadingPin.mark.isHidden && sibling.leadingPin.toggle == nil, "\(what): the unpinned sibling draws a pin")
                 #expect(abs(sibling.icon.frame.minX - columns.lead) <= 0.5 && abs(sibling.title.frame.minX - columns.text) <= 0.5,
