@@ -1800,12 +1800,11 @@ jobs:
         continue-on-error: true
         env:
           REGISTRY: ${{ steps.r2-cargo-key.outputs.registry }}
-          POOL_DISK: ${{ steps.pool-warm-linux.outputs.disk }}
         shell: bash
         run: |
           set -euo pipefail
           cache_target=cmux-tui/target
-          if [[ -n "$POOL_DISK" && -L "$cache_target" ]]; then
+          if [[ -L "$cache_target" ]]; then
             # Stripping only unlinks workspace outputs. A hardlinked snapshot keeps
             # the complete persistent tree and publishes the dependency cache too.
             cache_target="$(mktemp -d "$RUNNER_TEMP/cmux-tui-r2-target.XXXXXX")"
