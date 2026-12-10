@@ -27,6 +27,7 @@ function linkedGithubText(
   quietCommits = false,
   bare = true,
   links = true,
+  messageRepository?: string,
 ): ReactNode[] {
   // A link's label: its paths and URLs are its text, inside the link's one chip.
   if (!links) return [text];
@@ -60,6 +61,7 @@ function linkedGithubText(
           href={repository ? `https://github.com/${repository}/pull/${reference.bare}` : undefined}
           text={reference.text}
           {...(reference.named !== undefined ? { repositoryName: reference.named } : {})}
+          hints={[reference.near, messageRepository]}
         />,
       );
     else
@@ -153,6 +155,7 @@ export function proseText(text: string, key: string, opts: InlineOptions): React
                       opts.commits === "quiet",
                       opts.linkBareReferences !== false,
                       !opts.insideLink,
+                      opts.messageRepository,
                     ),
                     `${current}-${at}`,
                   )
@@ -169,6 +172,7 @@ export function proseText(text: string, key: string, opts: InlineOptions): React
                 opts.commits === "quiet",
                 opts.linkBareReferences !== false,
                 !opts.insideLink,
+                opts.messageRepository,
               ),
               current,
             )

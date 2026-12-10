@@ -16,7 +16,7 @@ import { textLinks } from "../chips/paths";
 
 /** One id in prose: a pull request or issue, a commit, or a nightly build or Actions run. */
 export type ProseId =
-  | ({ kind: "reference" } & GithubReference)
+  | ({ kind: "reference"; near?: string } & GithubReference)
   | ({ kind: "commit"; quiet: boolean } & CommitReference)
   | ({ kind: "run" } & RunReference);
 
@@ -44,8 +44,21 @@ const ID_KINDS: readonly IdKind[] = [
   {
     // `owner/repo#N`, `hq#N`, `#N`: a pull request address, so the chip opens the pull request card
     // (an issue redirects there). Only `owner/repo#N` is whole in a URL's text; `?repo=cmux#3` is not.
-    find: (text, { repository }) =>
-      githubReferences(text, repository ?? NO_REPOSITORY, "pull", true).map((ref) => ({ ...ref, kind: "reference" })),
+    // A bare `#N` carries the repository of the nearest named reference before it in the same text
+    // (`near`), which BareReferenceChip asks about first (bareReferences.ts rule 7).
+    find: (text, { repository }) => {
+      let near: string | undefined;
+      return githubReferences(text, repository ?? NO_REPOSITORY, "pull", true).map((ref) => {
+        if (ref.bare === undefined) {
+          near = repositoryOf(ref);
+          return { ...ref, kind: "reference" };
+        }
+        // A glued `name#N` names its repository outright; a bare `#N` and a spaced `word #N` (which
+        // may be prose: "its follow-ups #74561") carry the hint.
+        const glued = ref.named !== undefined && !ref.text.includes(" ");
+        return { ...ref, kind: "reference", ...(near && !glued ? { near } : {}) };
+      });
+    },
     inLinks: (id) => id.kind === "reference" && !id.bare && id.text.includes("/"),
   },
   {
@@ -87,6 +100,12 @@ export function proseIds(text: string, options: ProseIdOptions = {}): ProseId[] 
     })
     .sort((a, b) => a.start - b.start)
     .filter((id, index, all) => index === 0 || id.start >= all[index - 1]!.end);
+}
+
+/** The repository a reference names; none for a bare `#N`'s stand-in. */
+function repositoryOf(reference: GithubReference): string | undefined {
+  const repo = /^https:\/\/github\.com\/([^/]+\/[^/]+)\//.exec(reference.href)?.[1];
+  return repo === NO_REPOSITORY ? undefined : repo;
 }
 
 /** The repository the last reference ending before `at` names. */
