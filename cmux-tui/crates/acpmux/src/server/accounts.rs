@@ -323,6 +323,34 @@ pub(super) fn default_families_for(dir: Option<&Path>, state: &Path, id: &str) -
     families
 }
 
+/// Re-enables `id` after a fresh sign-in so signing back into a previously disabled built-in or
+/// route makes it usable immediately.
+pub(super) fn enable_account(dir: Option<&Path>, state: &Path, id: &str) {
+    if id == CLAUDE_LOGIN_ID {
+        let _ = routes::update_bindings(state, |b| {
+            b.disabled_connections.remove(CLAUDE_LOGIN_ID);
+        });
+        return;
+    }
+    let _ = routes::edit(dir, id, |file| {
+        if file.disabled {
+            file.disabled = false;
+        }
+        Ok(())
+    });
+}
+
+/// Whether `family` currently has an enabled, signed-in default account.
+pub(super) fn has_usable_default(dir: Option<&Path>, state: &Path, family: &str) -> bool {
+    let bindings = routes::bindings(state);
+    list(dir, state, &bindings).into_iter().any(|row| {
+        row.get("family").and_then(Value::as_str) == Some(family)
+            && row.get("default").and_then(Value::as_bool) == Some(true)
+            && row.get("enabled").and_then(Value::as_bool) == Some(true)
+            && row.get("signedIn").and_then(Value::as_bool) == Some(true)
+    })
+}
+
 /// Whether the Claude Code login is on: it has no route file, so its switch is in the bindings.
 pub(super) fn claude_login_enabled(bindings: &routes::Bindings) -> bool {
     !bindings.disabled_connections.contains(CLAUDE_LOGIN_ID)
@@ -514,9 +542,32 @@ pub(crate) fn claude_login(folder: Option<&Path>) -> Login {
             .filter(|s| !s.is_empty())
             .map(str::to_owned)
     };
+    let plan_tier = |obj: Option<&Value>| -> Option<String> {
+        let tier = obj
+            .and_then(|o| {
+                o.get("planTier")
+                    .or_else(|| o.get("rateLimitTier"))
+                    .or_else(|| o.get("subscriptionType"))
+            })
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())?;
+        let lower = tier.to_ascii_lowercase();
+        if lower.contains("ultra") || lower.contains("max_20x") || lower.contains("max20x") {
+            Some("ultra".to_owned())
+        } else if lower.contains("max_5x") || lower == "max" || lower.contains("claude_max") {
+            Some("max".to_owned())
+        } else if lower == "pro" || lower.contains("claude_pro") {
+            Some("pro".to_owned())
+        } else if lower == "team" || lower == "enterprise" || lower == "free" {
+            Some(lower)
+        } else {
+            None
+        }
+    };
     Login {
         signed_in: credentials || account.is_some_and(|a| !a.is_null()),
-        plan: None,
+        plan: plan_tier(account).or_else(|| plan_tier(Some(&v))),
         email: text_at("emailAddress"),
     }
 }
