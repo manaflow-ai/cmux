@@ -1230,7 +1230,7 @@ impl ClientConnection {
     }
 
     /// Spend one redial token for `spend`, waiting for the refill when the bucket has none it
-    /// may spend ([`token_bucket::Spend`]). A network change or a person's act during the wait
+    /// may spend ([`Spend`]). A network change or a person's act during the wait
     /// makes it a woken spend, which may take the last token. A token that would arrive after
     /// `deadline` ends the wait now.
     async fn spend_redial_token(
@@ -1238,7 +1238,7 @@ impl ClientConnection {
         deadline: Option<tokio::time::Instant>,
         attempts: u32,
         close_state: &mut watch::Receiver<CloseState>,
-        mut spend: token_bucket::Spend,
+        mut spend: Spend,
         network: &mut watch::Receiver<u64>,
         actions: &mut watch::Receiver<u64>,
     ) -> Result<(), ConnectionError> {
@@ -1258,11 +1258,11 @@ impl ClientConnection {
             tokio::select! {
                 biased;
                 _ = close_state.changed() => return Err(ConnectionError::Closed),
-                _ = network.changed(), if spend == token_bucket::Spend::Timed => {
-                    spend = token_bucket::Spend::Woken;
+                _ = network.changed(), if spend == Spend::Timed => {
+                    spend = Spend::Woken;
                 }
-                _ = actions.changed(), if spend == token_bucket::Spend::Timed => {
-                    spend = token_bucket::Spend::Woken;
+                _ = actions.changed(), if spend == Spend::Timed => {
+                    spend = Spend::Woken;
                 }
                 () = tokio::time::sleep_until(next) => {}
             }
@@ -1312,8 +1312,8 @@ impl ClientConnection {
         let mut attempt = 0_u32;
         let mut in_burst = 0_u32;
         // Whether the next redial answers a network change, a person's act or a route that
-        // opened ([`token_bucket::Spend`]); timed ones keep the budget's last token for those.
-        let mut spend = token_bucket::Spend::Timed;
+        // opened ([`Spend`]); timed ones keep the budget's last token for those.
+        let mut spend = Spend::Timed;
         let mut delay = policy.initial_delay;
         let mut last_cause = None;
         // Since when nothing woke this recovery (the loss, a network change, a person's act): a
@@ -1338,7 +1338,7 @@ impl ClientConnection {
                 recovery_deadline,
                 attempt,
                 close_state,
-                std::mem::replace(&mut spend, token_bucket::Spend::Timed),
+                std::mem::replace(&mut spend, Spend::Timed),
                 &mut network,
                 &mut actions,
             )
@@ -1549,7 +1549,7 @@ impl ClientConnection {
                     if answered || network_moved || network.has_changed().unwrap_or(false) {
                         // A new network, or the old one back, starts a new burst at once.
                         network.borrow_and_update();
-                        spend = token_bucket::Spend::Woken;
+                        spend = Spend::Woken;
                         *quiet_since.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
                             tokio::time::Instant::now();
                         in_burst = 0;
@@ -1586,17 +1586,17 @@ impl ClientConnection {
                         biased;
                         _ = close_state.changed() => return Err(ConnectionError::Closed),
                         _ = network.changed() => {
-                            spend = token_bucket::Spend::Woken;
+                            spend = Spend::Woken;
                             true
                         }
                         // A person acted: the backoff is only for a link nobody waits on.
                         _ = actions.changed() => {
-                            spend = token_bucket::Spend::Woken;
+                            spend = Spend::Woken;
                             true
                         }
                         next = back => {
                             group = next;
-                            spend = token_bucket::Spend::Woken;
+                            spend = Spend::Woken;
                             true
                         }
                         () = tokio::time::sleep(wait) => false,

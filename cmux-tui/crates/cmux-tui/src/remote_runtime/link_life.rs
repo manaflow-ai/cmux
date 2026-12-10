@@ -121,7 +121,7 @@ impl Link<Lost> {
     /// the close goes on in the connection's own cleanup task if the future is dropped.
     pub(super) fn relink(self) -> (Link<Relinking>, impl Future<Output = ()>) {
         let Lost { session, published, .. } = self.state;
-        let connection = session.connection.clone();
+        let connection = session.connection;
         let closing = async move {
             let _ = connection.close().await;
         };
