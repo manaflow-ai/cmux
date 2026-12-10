@@ -348,9 +348,13 @@ cmux_claude_wrapper_target_looks_like_reexec_shim() {
                 # line) is not the boundary. The platform binary form
                 # `spawnSync(binPath, { env: { ...process.env } })` has no
                 # `process.env` right after the call's opening parenthesis and
-                # stays non-shim.
+                # stays non-shim. Whitespace is stripped before the match so a
+                # space or newline after that parenthesis cannot hide the lookup;
+                # `[^()]*` keeps the match on the call's own parenthesis, so an
+                # unrelated `log(process.env)` line does not match.
                 local env_lookup_spawn=false
-                /usr/bin/grep -Eq '(spawn|exec).*\(process\.env' <<< "$launcher_text" && env_lookup_spawn=true
+                local launcher_flat="${launcher_text//[[:space:]]/}"
+                /usr/bin/grep -Eq '(spawn|exec)[^()]*\(process\.env' <<< "$launcher_flat" && env_lookup_spawn=true
                 [[ "$launcher_text" =~ $bare_claude || "$env_lookup_spawn" == true ||
                    "$launcher_text" != *'process.platform'* ]] || return 1
                 ;;
