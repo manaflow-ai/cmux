@@ -12,6 +12,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import warnings
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/cmux-next"))
@@ -91,7 +92,10 @@ class ControlSocketTests(unittest.TestCase):
         named.touch()
         own = self.serve("cmux-old.sock", 4242)
         self.glob.side_effect = lambda pattern: [own] if pattern == "/tmp/cmux-*.sock" else []
-        self.assertEqual(bench.control_socket_for_pid(4242, str(named)), own)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", ResourceWarning)
+            self.assertEqual(bench.control_socket_for_pid(4242, str(named)), own)
+        self.assertFalse([warning for warning in caught if issubclass(warning.category, ResourceWarning)])
 
     def test_inherited_foreign_socket_does_not_select_another_app(self):
         foreign = self.serve("foreign/control.sock", 9999)
