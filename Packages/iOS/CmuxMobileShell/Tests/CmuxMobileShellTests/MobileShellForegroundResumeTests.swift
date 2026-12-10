@@ -269,7 +269,8 @@ struct MobileShellForegroundConnectionRecoveryTests {
     }
     let originalTransport = try #require(box.get())
     let originalClient = try #require(store.remoteClient)
-    let workspaceListCount = await router.count(of: "mobile.workspace.list")
+    let mobileWorkspaceListCount = await router.count(of: "mobile.workspace.list")
+    let workspaceListCount = mobileWorkspaceListCount
         + await router.count(of: "workspace.list")
     let statusCount = await router.count(of: "mobile.host.status")
 
