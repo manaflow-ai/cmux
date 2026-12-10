@@ -94,15 +94,16 @@ def browser_shell(browser_url: str) -> str:
     because agent-browser present but failing never reached Chromium, and Chromium in a machine's container takes no
     sandbox (`--no-sandbox`). The page's title only: example.com has no h1 any more (2026-12-08). With no title the
     step prints "no browser read the page" and each browser's last error lines and exits non-zero, so the proof
-    fails on it and its events say why."""
+    fails on it and its events say why. Each browser is bounded (`timeout 90` where the machine has it), so one that
+    hangs leaves the next one its turn."""
     url = shlex.quote(browser_url)
-    return (f"u={url}; t=; l=$(mktemp -d); "
+    return (f"u={url}; t=; l=$(mktemp -d); to=; command -v timeout >/dev/null 2>&1 && to='timeout 90'; "
             "if command -v agent-browser >/dev/null 2>&1; then "
-            "agent-browser open \"$u\" >\"$l/agent-browser\" 2>&1 && "
-            "t=$(agent-browser get title 2>>\"$l/agent-browser\" | head -n 1); fi; "
+            "$to agent-browser open \"$u\" >\"$l/agent-browser\" 2>&1 && "
+            "t=$($to agent-browser get title 2>>\"$l/agent-browser\" | head -n 1); fi; "
             "for c in chromium-browser chromium google-chrome; do [ -n \"$t\" ] && break; "
             "command -v \"$c\" >/dev/null 2>&1 || continue; d=$(mktemp -d); "
-            "dom=$(\"$c\" --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --user-data-dir=\"$d\" "
+            "dom=$($to \"$c\" --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --user-data-dir=\"$d\" "
             "--dump-dom \"$u\" 2>\"$l/$c\" | tr '\\n' ' '); rm -rf \"$d\"; "
             "t=$(printf '%s\\n' \"$dom\" | grep -o '<title>[^<]*' | sed 's/^<title>//' | head -n 1); done; "
             "if [ -n \"$t\" ]; then rm -rf \"$l\"; printf '%s\\n' \"$t\"; else echo 'no browser read the page'; "

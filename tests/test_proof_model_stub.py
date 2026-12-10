@@ -35,6 +35,17 @@ def chat_steps() -> list[str]:
     return [s for s in steps if re.match(r"(Staging|Prod) Cloud chat and reply", s)]
 
 
+
+def browser_env(bin_dir: str) -> dict:
+    """A PATH of BIN_DIR alone, holding the fakes and links to the few tools the browser step runs: a runner's own
+    Chromium or Chrome (Linux runners ship them) must not stand in for a fake that fails."""
+    import shutil
+    for tool in ("mktemp", "tr", "grep", "sed", "head", "tail", "rm", "timeout"):
+        found = shutil.which(tool, path="/usr/bin:/bin")
+        if found and not Path(bin_dir, tool).exists():
+            Path(bin_dir, tool).symlink_to(found)
+    return {"PATH": bin_dir, "HOME": bin_dir}
+
 class WorkflowCallsNoRealModel(unittest.TestCase):
     def test_both_chat_steps_run_the_stub(self):
         steps = chat_steps()
@@ -163,7 +174,7 @@ class StubShape(unittest.TestCase):
             fake = Path(bin_dir, "chromium-browser")
             fake.write_text("#!/bin/sh\nprintf '<html><head><title>Example Domain</title></head>\\n<body></body></html>\\n'\n")
             fake.chmod(0o755)
-            env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": bin_dir}
+            env = browser_env(bin_dir)
             done = subprocess.run(["/bin/sh", "-c", proof_model_stub.browser_shell(url)], env=env,
                                   capture_output=True, text=True, timeout=30)
             self.assertEqual((done.returncode, done.stdout), (0, "Example Domain\n"))
@@ -186,7 +197,7 @@ class StubShape(unittest.TestCase):
             fake.write_text("#!/bin/sh\ncase \"$*\" in *--no-sandbox*) ;; *) echo 'No usable sandbox' >&2; exit 1;; esac\n"
                             "printf '<html><head><title>Example Domain</title></head></html>\\n'\n")
             fake.chmod(0o755)
-            env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": bin_dir}
+            env = browser_env(bin_dir)
             run = lambda: subprocess.run(["/bin/sh", "-c", proof_model_stub.browser_shell(url)], env=env,
                                          capture_output=True, text=True, timeout=30)
             done = run()
