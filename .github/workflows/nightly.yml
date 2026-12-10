@@ -5112,7 +5112,6 @@ jobs:
       # .publish-tooling must exist before Select the build to publish runs its script (rc run 48234434265 attempt 2).
       - *github-token-for-git
       - *checkout-publication-tooling-a
-      - *ci-infra-scripts
 
       - name: Select the build to publish
         id: source
@@ -6759,7 +6758,7 @@ jobs:
           ref: ${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}
           submodules: recursive
       # Why: docs/ci/nightly-workflow-notes/2026-12-10-claim-before-the-ci-infra-bootstrap-step-l6877.md
-      - name: Claim the whole Mac for signing
+      - name: Claim the whole Mac for signing (before the publication tooling)
         shell: bash
         run: |
           if [ -f scripts/ci/signing-runner-claim.sh ]; then bash scripts/ci/signing-runner-claim.sh
@@ -6819,6 +6818,7 @@ jobs:
           WORKFLOW_SHA: ${{ github.sha }}
           FETCH_TOKEN: ${{ steps.warm-fetch-token.outputs.token || github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
+      - *ci-infra-scripts
       # Why: docs/ci/nightly-workflow-notes/2026-11-27-nightly-next-one-3.md
       - name: Leave the push slot to a newer nightly-next push
         id: one-leave
@@ -6992,7 +6992,6 @@ jobs:
         run: bash "$PUBLISH_TOOLING/ci/nightly-steps/one-job.sh" inputs
       - *init-cmux-next-notices-submodu
       - *older-tree-step-scripts
-      - *ci-infra-scripts
       - *inject-universal-ghostty-cli-he
       - *inject-nightly-ghostty-licenses
       - name: Require the cmux-tui client build-nightly-app bundled
@@ -7425,7 +7424,7 @@ jobs:
       actions: read
     env: *one-env
     steps: &prebuild-steps
-      # No live-ref step: the prebuild guests never ran the cmux-infra overlay; adding it (a CI_INFRA_READ_TOKEN use) is its own change.
+      # The overlay runs once, after the warm checkout (tests/test_nightly_overlay_after_warm_checkout.py); it reads no secret.
       - *clear-stale-git-locks-self-hos-2
       - *github-token-for-git
       - *checkout-publication-tooling-a
@@ -7438,6 +7437,7 @@ jobs:
           WORKFLOW_SHA: ${{ github.sha }}
           FETCH_TOKEN: ${{ github.token }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/warm-checkout.sh
+      - *ci-infra-scripts
       - name: Skip when nightly-next-one compiles this run itself
         env:
           GH_TOKEN: ${{ github.token }}
