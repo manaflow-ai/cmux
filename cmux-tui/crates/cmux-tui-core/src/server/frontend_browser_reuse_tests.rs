@@ -15,7 +15,7 @@ fn run(mux: &Arc<Mux>, request: Value) -> anyhow::Result<Value> {
         outbound: Arc::new(BoundedOutbound::default()),
         control: None,
     });
-    handle_command(mux, mux.local_test_client(0), command, &writer)
+    handle_command(mux, mux.frontend_test_client(0), command, &writer)
 }
 
 fn pane_of_new_workspace(mux: &Arc<Mux>) -> PaneId {

@@ -154,8 +154,48 @@ fn a_closed_browser_tab_reopens_on_its_url() {
 
 #[test]
 fn a_closed_agent_chat_tab_reopens_on_its_session() {
+    use cmux_tui_core::server::frontend_proof::{hello_proof, unhex};
     let _exclusive = exclusive_process_test();
-    let (harness, mut app, pane) = start("reopen-agent");
+    let harness = RecoveryHarness::start_unstarted("reopen-agent");
+    const ID: &str = "inst_reopen_agent";
+    const KEY: &str = "7e0d1c2b3a4958677665544332211000ffeeddccbbaa99887766554433221109";
+    let mut ensure = Command::new(bin());
+    ensure
+        .args(["server", "ensure", "--json", "--install-key-stdin", "--session", &harness.session])
+        .args(["--socket", harness.socket.to_str().unwrap()])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    private_state::use_private_state(&mut ensure, &harness.dir);
+    let mut child = ensure.spawn().unwrap();
+    child.stdin.take().unwrap().write_all(format!("cmuxik1 {ID} {KEY}\n").as_bytes()).unwrap();
+    assert!(child.wait_with_output().unwrap().status.success());
+    let stream = transport::connect(&harness.socket).unwrap();
+    let mut app = AppConnection {
+        writer: stream.try_clone_box().unwrap(),
+        reader: BufReader::new(stream),
+        next: 1,
+    };
+    let ch = app.send(serde_json::json!({"cmd":"client-hello","role":"main","install_id":ID}));
+    let proof = hello_proof(
+        &unhex::<32>(KEY).unwrap(),
+        ID,
+        &unhex::<32>(ch["nonce"].as_str().unwrap()).unwrap(),
+    );
+    assert_eq!(
+        app.send(serde_json::json!({"cmd":"client-hello","install_id":ID,"proof":proof}))["verified"],
+        true
+    );
+    app.send(serde_json::json!({"cmd":"set-client-info","name":"reopen-kinds","kind":"test",
+        "capabilities":["conversation-tabs-v1","agent-session-tabs-v1","page-tabs-v1"]}));
+    app.send(serde_json::json!({"cmd":"new-workspace","name":"kinds"}));
+    let pane = app.send(serde_json::json!({"cmd":"list-workspaces"}))["workspaces"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|w| w["name"] == "kinds")
+        .and_then(|w| w["screens"][0]["panes"][0]["id"].as_u64())
+        .unwrap();
     let source =
         serde_json::json!({"host":"install:reopen-kinds","session":"ses-reopen","harness":"codex"});
     let created = app

@@ -1,6 +1,7 @@
 //! Layout sizing, fenced resize, tab-split, and close command dispatch extracted from
 //! `command_dispatch.rs`.
 
+use super::phone_carrier::MuxPhoneCarrierExt;
 use super::*;
 use crate::Actor;
 
@@ -64,6 +65,13 @@ pub(super) fn dispatch(
             cmd_tabs::close_tab_group(mux, actor, group, end_terminals, close_sizing)
         }
         Command::CloseSurface { surface, close_sizing } => {
+            let actor = if mux.phone_carrier_client(client)
+                && mux.control_clients().started_tab(client, surface)
+            {
+                Actor::Daemon
+            } else {
+                actor
+            };
             cmd_tabs::close_surface(mux, actor, surface, close_sizing)
         }
         Command::CloseTabs {

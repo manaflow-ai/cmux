@@ -9,7 +9,7 @@ fn run(mux: &Arc<Mux>, request: Value) -> anyhow::Result<Value> {
     let command: Command = serde_json::from_value(request)?;
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound, control: None });
-    handle_command(mux, mux.local_test_client(0), command, &writer)
+    handle_command(mux, mux.frontend_test_client(0), command, &writer)
 }
 
 fn test_mux(name: &str) -> Arc<Mux> {

@@ -460,6 +460,8 @@ pub(crate) trait MuxRemoteRelayTestExt {
     /// local trust only as a registered client (an unregistered id fails
     /// closed).
     fn local_test_client(&self, client: u64) -> u64;
+    /// Like [`Self::local_test_client`], authenticated as the verified cmux app (`Actor::Frontend`).
+    fn frontend_test_client(&self, client: u64) -> u64;
 }
 
 #[cfg(test)]
@@ -477,6 +479,16 @@ impl MuxRemoteRelayTestExt for Mux {
             if let Some(record) = state.clients.remove(&id) {
                 state.clients.entry(client).or_insert(record);
             }
+        }
+        client
+    }
+
+    fn frontend_test_client(&self, client: u64) -> u64 {
+        let client = self.local_test_client(client);
+        let mut state = self.control_clients().state.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(record) = state.clients.get_mut(&client) {
+            record.origin.role = crate::request_origin::HelloRole::Main;
+            record.origin.verified_app = true;
         }
         client
     }

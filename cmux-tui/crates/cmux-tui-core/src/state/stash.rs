@@ -395,7 +395,7 @@ impl Mux {
             let closed = WorkspaceMutation::new(
                 format!("stash-restore-rollback-{}", crate::workspace_registry::new_uuid_v4()),
                 mutation.origin.clone(),
-                mutation.actor.clone(),
+                Actor::Daemon,
             )
             .and_then(|close| {
                 self.close_tabs_for(open, true, Some(CloseReason::SessionEnd), &close)

@@ -299,6 +299,46 @@ impl Mux {
         self.presentation_snapshot().conversation_tabs.get(id.as_str()).cloned()
     }
 
+    /// Whether `surface` holds a live chat (bound agent session or conversation tab).
+    pub(crate) fn is_live_chat_tab(&self, surface: &Surface) -> bool {
+        matches!(
+            self.conversation_tab_of(surface),
+            Some(
+                ConversationTabRecord::AgentSession { session: Some(_), .. }
+                    | ConversationTabRecord::Conversation { .. }
+            )
+        )
+    }
+
+    /// Only the person's UI (verified local app, paired iPhone via
+    /// `cmux-mobile-host`, paired remote Mac / Cloud VM owner bridge) or the
+    /// daemon itself may close a live chat tab.
+    pub(crate) fn ensure_live_chat_tabs_not_closed_by(
+        &self,
+        actor: &Actor,
+        surfaces: &[Arc<Surface>],
+    ) -> anyhow::Result<()> {
+        let allowed = matches!(actor, Actor::Frontend { .. } | Actor::Daemon)
+            || matches!(actor, Actor::Peer { id } if id.starts_with("link:") || id == "remote")
+            || HUMAN_BRIDGE_CLOSE.with(std::cell::Cell::get);
+        if allowed || !surfaces.iter().any(|surface| self.is_live_chat_tab(surface)) {
+            return Ok(());
+        }
+        let derived = match actor {
+            Actor::App { .. } => crate::request_origin::RequestOrigin::App,
+            _ => crate::request_origin::RequestOrigin::Agent,
+        };
+        Err(crate::request_origin::forbidden(
+            "a live chat tab can only be closed by the user in the cmux app",
+            serde_json::json!({
+                "derived": derived.wire_name(),
+                "required": crate::request_origin::RequestOrigin::User.wire_name(),
+                "reason": "live_chat_tab_needs_user",
+            }),
+        )
+        .into())
+    }
+
     /// Drop conversation contents from a `browser.list` result.
     pub(crate) fn retain_browser_pages(&self, browsers: &mut Value) {
         let presentation = self.presentation_snapshot();
@@ -357,6 +397,25 @@ impl Mux {
         );
         Ok(())
     }
+}
+
+thread_local! {
+    static HUMAN_BRIDGE_CLOSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `f` with live-chat-tab close permission for trusted human-UI Unix
+/// bridges (`cmux-mobile-host`, owner `cmux-remote` carrier streams) without
+/// widening their durable journal [`Actor`].
+pub(crate) fn with_human_bridge_close<R>(allowed: bool, f: impl FnOnce() -> R) -> R {
+    struct Reset(bool);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            HUMAN_BRIDGE_CLOSE.with(|cell| cell.set(self.0));
+        }
+    }
+    let previous = HUMAN_BRIDGE_CLOSE.with(|cell| cell.replace(allowed));
+    let _reset = Reset(previous);
+    f()
 }
 
 /// Key-less test form: acts as the daemon (P8 landing 3a).
