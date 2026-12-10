@@ -172,6 +172,10 @@ jobs:
           LID_SECS: ${{ github.event_name == 'pull_request' && '60' || inputs.lid_secs || '1800' }}
           CARGO_NET_RETRY: "10"
           CARGO_HTTP_TIMEOUT: "120"
+          # The move gate filled the runner's disk compiling cmux-tui's debug test binary (ENOSPC in rustc,
+          # nightlies 48270611310 and 48514494397): line tables only keep target/ small.
+          CARGO_PROFILE_DEV_DEBUG: line-tables-only
+          CARGO_PROFILE_TEST_DEBUG: line-tables-only
           # A one-shot build never reuses the incremental folder; it only takes slot disk.
           CARGO_INCREMENTAL: "0"
           GHOSTTY_ZIG_SOURCE: ghostty-next
