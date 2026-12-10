@@ -345,6 +345,19 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// A segment's archive that did not decode back to the segment (`write_archive`): that segment
+/// stays plain, and the move goes on to the chat's next one (`stage_cold_segments`).
+#[derive(Debug)]
+pub(crate) struct ReadBack;
+
+impl std::fmt::Display for ReadBack {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the archive does not decode back to the segment")
+    }
+}
+
+impl std::error::Error for ReadBack {}
+
 /// An injected crash ([`Step`]).
 #[derive(Debug)]
 pub(crate) struct Crash;
@@ -517,6 +530,18 @@ fn write_archive(
                 break;
             }
             hash.update(&line);
+            anyhow::ensure!(
+                line.len() as u64 <= segment_file::LINE_MAX,
+                "{} holds a {}-byte line, past the {} a cold segment takes",
+                src.display(),
+                line.len(),
+                segment_file::LINE_MAX
+            );
+            // A line that would carry the chunk past `CHUNK_RAW` starts the next one, so a long
+            // line is a chunk on its own and every chunk's first seq is a line's.
+            if !chunk.is_empty() && chunk.len() + line.len() > CHUNK_RAW {
+                flush(&mut chunk, &mut first, &mut out)?;
+            }
             if first.is_none() {
                 first = record_seq(&line);
             }
@@ -565,6 +590,7 @@ fn write_archive(
         }
         // Every chunk decoded back from the disk and checked before anything is in place.
         archive_holds(&tmp, &doc)
+            .context(ReadBack)
             .with_context(|| format!("the archive of {} does not read back", src.display()))?;
         let synced = crate::config::private_state_file(&tmp)?;
         synced.sync_all().map_err(SyncFailed)?;
