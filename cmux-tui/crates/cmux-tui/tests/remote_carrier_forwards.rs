@@ -4,21 +4,28 @@
 //! - The session daemon decides each host as `loopback-open` decides it: a host that is not
 //!   loopback rides a tunnel stream for a connection that declared `remote-egress-v1`, and is
 //!   refused for one that did not; a name longer than a host name is refused whole.
+//! - A forward nobody reads stalls alone: one of many tiny messages never resets another
+//!   forward or the terminal, and every byte arrives once its reader reads again.
 
 #![cfg(unix)]
 
-use std::net::{IpAddr, UdpSocket};
+use std::io::Write;
+use std::net::{IpAddr, TcpListener, UdpSocket};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::remote_carrier_resume::{
     Conn, Ends, Forward, LOOPBACK_CAPABILITY, MAC_WINDOW, Mode, Remote, WAIT, expected_digest,
-    find, http_server_on, link,
+    find, http_server_on, link, read_head, send_keys, terminal,
 };
 
 const EGRESS_CAPABILITY: &str = "remote-egress-v1";
+
+/// How long a stalled forward is watched for a reset before its reader reads again.
+const STALL: Duration = Duration::from_secs(10);
 
 fn forwards(remote: &Remote, capabilities: &[&str]) -> Arc<Conn> {
     let conn = Conn::connect(&remote.socket);
@@ -64,6 +71,24 @@ fn body_ok(received: &[u8], total: usize) -> bool {
     let body = find(received, b"\r\n\r\n").map_or(&[][..], |end| &received[end + 4..]);
     let digest: [u8; 32] = Sha256::digest(body).into();
     body.len() == total && digest == expected_digest(total)
+}
+
+/// The first forward that closed with an error within `limit`, while nobody reads.
+fn reset_within(conn: &Conn, limit: Duration) -> Option<(u64, String)> {
+    conn.wait(limit, |inbox| {
+        inbox.streams.iter().find_map(|(id, stream)| {
+            stream.closed.as_ref().filter(|error| !error.is_empty()).map(|e| (*id, e.clone()))
+        })
+    })
+}
+
+/// A key typed now echoes: terminal output still flows.
+fn terminal_echoes(term: &Arc<Conn>, surface: u64, key: u8) -> bool {
+    let from = term.output_count();
+    send_keys(term, surface, &[key]);
+    let echoed = term.output_with(from, &[key], WAIT).is_some();
+    send_keys(term, surface, b"\x15");
+    echoed
 }
 
 /// An address of this machine that is not loopback (the route to a documentation address;
@@ -114,4 +139,51 @@ fn forward_hosts_are_decided_as_loopback_open_decides_them() {
     forward.write(format!("GET /bytes/{total} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes());
     let received = read_to_end(&mut forward).unwrap_or_else(|error| panic!("egress: {error}"));
     assert!(body_ok(&received, total), "egress download: {} bytes", received.len());
+}
+
+/// A server that writes `count` 16-byte messages, one write each, a little apart, so each
+/// crosses the carrier as a frame of its own.
+fn tiny_message_server(count: usize) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let Some(Ok(mut socket)) = listener.incoming().next() else { return };
+        let _ = socket.set_nodelay(true);
+        read_head(&mut socket);
+        for index in 0..count {
+            if socket.write_all(format!("{index:015}\n").as_bytes()).is_err() {
+                return;
+            }
+            // Pacing the source, not waiting on anything.
+            std::thread::sleep(Duration::from_micros(40));
+        }
+    });
+    port
+}
+
+#[test]
+fn a_stalled_forward_of_tiny_messages_stalls_alone() {
+    const COUNT: usize = 100_000;
+    let server = tiny_message_server(COUNT);
+    let remote = Remote::start("tiny", "single", link(10), Ends::both(Mode::New));
+    let term = Conn::connect(&remote.socket);
+    let surface = terminal(&term);
+    let conn = forwards(&remote, &[LOOPBACK_CAPABILITY]);
+    let mut forward = open(&conn, 1, "127.0.0.1", server)
+        .unwrap_or_else(|reply| panic!("the forward was refused: {reply}"));
+    assert!(forward.tunnel, "the forward did not take a tunnel stream");
+    forward.write(b"GET / HTTP/1.1\r\nHost: x\r\n\r\n");
+
+    // Nobody reads past the app's window: its messages wait, as one stream's.
+    let started = Instant::now();
+    let reset = reset_within(&conn, STALL);
+    assert_eq!(reset, None, "the stalled forward was reset after {:?}", started.elapsed());
+    assert!(terminal_echoes(&term, surface, b'q'), "the terminal stopped with a forward stalled");
+
+    // Read again: every message once, in order.
+    let received = read_to_end(&mut forward).unwrap_or_else(|error| panic!("{error}"));
+    let expected: Vec<u8> =
+        (0..COUNT).flat_map(|index| format!("{index:015}\n").into_bytes()).collect();
+    assert_eq!(received.len(), expected.len(), "message bytes received");
+    assert!(received == expected, "the messages arrived out of order or changed");
 }

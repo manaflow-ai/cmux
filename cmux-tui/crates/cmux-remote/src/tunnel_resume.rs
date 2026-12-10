@@ -30,6 +30,18 @@ pub const STREAM_WINDOW: u64 = 2 * 1024 * 1024;
 /// A receiver returns window once it consumed this much since its last grant.
 pub const GRANT_STEP: u64 = STREAM_WINDOW / 4;
 
+/// What one data frame costs of a window at the least: the receive budget's own floor per
+/// buffered frame (`service.rs`). Counting bytes alone, a stream of tiny frames would fit
+/// thousands of frames in its window and hold far more of the shared receive budget than the
+/// window says (2 MiB of 16-byte frames is 128 Ki frames, 128 MiB of budget).
+pub const FRAME_COST_FLOOR: u64 = 1024;
+
+/// The window a data frame of `payload` bytes takes: its bytes, at least [`FRAME_COST_FLOOR`].
+/// An empty frame (a FIN) takes none.
+pub(crate) fn frame_cost(payload: u64) -> u64 {
+    if payload == 0 { 0 } else { payload.max(FRAME_COST_FLOOR) }
+}
+
 fn enabled() -> bool {
     !std::env::var(ENV).is_ok_and(|value| {
         matches!(value.trim().to_ascii_lowercase().as_str(), "0" | "off" | "false")
