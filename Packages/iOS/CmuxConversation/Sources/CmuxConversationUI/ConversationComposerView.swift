@@ -122,6 +122,9 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
     private(set) lazy var glassFollow = ComposerGlassFollow { [weak self] in self?.followGlassEdges() ?? false }
     /// Where the views over the glass rest (`layoutRow()`); `glassFollow` offsets them from here.
     private var overGlassRest = ComposerOverGlassRest()
+    /// How far the glass's own grow moves each view over it now (zero at rest): set each frame while
+    /// `glassFollow` runs, and applied again by a layout in between.
+    private(set) var overGlassGrow = ComposerOverGlassGrow()
     /// TextKit 1, so the effect overlay can read glyph geometry.
     /// (Built on an explicit stack: the `usingTextLayoutManager:` factory
     /// bypasses Swift's stored-property initialization in subclasses.)
@@ -544,19 +547,20 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         textView.frame = CGRect(x: fieldTextInset, y: textTop, width: field.width - fieldTextInset - trailing, height: field.height - textTop + lineSlack)
         overGlassRest.placeholder = CGRect(x: fieldTextInset, y: textTop + verticalPadding, width: textView.bounds.width, height: ConversationTheme.lineHeight)
             .offsetBy(dx: row.field.minX, dy: row.field.minY)
-        placeholder.frame = overGlassRest.placeholder
+        placeholder.frame = overGlassRest.placeholder.offsetBy(dx: overGlassGrow.placeholder.dx, dy: overGlassGrow.placeholder.dy)
         sendButton.bounds = CGRect(origin: .zero, size: sendSize)
         overGlassRest.send = CGPoint(x: row.field.minX + row.send.midX, y: row.field.minY + row.send.midY)
-        sendButton.center = overGlassRest.send
+        sendButton.center = CGPoint(x: overGlassRest.send.x + overGlassGrow.send.dx, y: overGlassRest.send.y + overGlassGrow.send.dy)
         // Messages centers the glyph 21 pt in from the field's end, on the
         // plus's row and the pixel grid.
         let glyph = ComposerBarGeometry.recordGlyphFrame(
             fieldBottom: row.field.minY + field.height, fieldTrailing: row.field.minX + field.width, scale: traitCollection.displayScale
         )
         overGlassRest.mic = glyph.insetBy(dx: -6, dy: -9)
-        micButton.frame = overGlassRest.mic
-        // A layout while the glass still moves keeps them with it.
-        if glassFollow.isRunning { _ = followGlassEdges() }
+        // A layout while the glass grows keeps them out by the grow last measured (`followGlassEdges()`
+        // measures only between frames, where the presentation is current); at rest that is zero, and
+        // they are exactly where this lays them.
+        micButton.frame = overGlassRest.mic.offsetBy(dx: overGlassGrow.mic.dx, dy: overGlassGrow.mic.dy)
         // A fixed 20 pt continuous corner, not a capsule: the field keeps it
         // when larger text makes it 68 pt tall (Messages, iOS 26.5 at AX3).
         // (The audio stage sets its own capsule radius below; setting this first
@@ -601,12 +605,15 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         audioFieldView?.apply(audio, stage: audioStage)
     }
 
-    /// Moves the placeholder, microphone and send button with the field glass's content as the
-    /// interactive glass grows and settles under a finger: the placeholder with its leading and top edge
-    /// (as the text it stands for), the microphone and send button with its trailing and bottom edge.
-    /// Returns whether the glass still stands out from its frame; at rest they are back where
-    /// `layoutRow()` put them, exactly.
-    private func followGlassEdges() -> Bool {
+    /// Moves the placeholder, microphone and send button with the field glass's own grow under a finger:
+    /// the placeholder with the glass content's leading and top edge (as the text it stands for), the
+    /// microphone and send button with its trailing and bottom one. A keyboard, line or audio-stage
+    /// animation moves those views with the field already, in the same layout, so each view's own
+    /// in-flight animation is taken off the content's (`ComposerGlassFollow.growOffset`): what is left
+    /// is the grow alone. At rest every view is exactly where `layoutRow()` lays it. Returns whether the
+    /// glass still stands out.
+    @discardableResult
+    func followGlassEdges() -> Bool {
         let content = fieldGlass.contentView
         let model = content.convert(content.bounds, to: self)
         var shown = model
@@ -614,10 +621,20 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
             shown = moving.convert(moving.bounds, to: root)
         }
         let edges = ComposerGlassFollow.Edges(model: model, shown: shown)
-        placeholder.frame = overGlassRest.placeholder.offsetBy(dx: edges.leading, dy: edges.top)
-        micButton.frame = overGlassRest.mic.offsetBy(dx: edges.trailing, dy: edges.bottom)
-        sendButton.center = CGPoint(x: overGlassRest.send.x + edges.trailing, y: overGlassRest.send.y + edges.bottom)
-        return !edges.isZero
+        func inFlight(_ view: UIView) -> (shown: CGPoint, model: CGPoint) {
+            (view.layer.presentation()?.position ?? view.layer.position, view.layer.position)
+        }
+        let label = inFlight(placeholder), mic = inFlight(micButton), send = inFlight(sendButton)
+        let grow = ComposerOverGlassGrow(
+            placeholder: ComposerGlassFollow.growOffset(content: CGVector(dx: edges.leading, dy: edges.top), shown: label.shown, model: label.model),
+            mic: ComposerGlassFollow.growOffset(content: CGVector(dx: edges.trailing, dy: edges.bottom), shown: mic.shown, model: mic.model),
+            send: ComposerGlassFollow.growOffset(content: CGVector(dx: edges.trailing, dy: edges.bottom), shown: send.shown, model: send.model)
+        ).snapped
+        overGlassGrow = grow
+        placeholder.frame = overGlassRest.placeholder.offsetBy(dx: grow.placeholder.dx, dy: grow.placeholder.dy)
+        micButton.frame = overGlassRest.mic.offsetBy(dx: grow.mic.dx, dy: grow.mic.dy)
+        sendButton.center = CGPoint(x: overGlassRest.send.x + grow.send.dx, y: overGlassRest.send.y + grow.send.dy)
+        return !grow.isZero
     }
 
     /// The recorded field's taller glass reaches above the row: its stop,
@@ -1280,10 +1297,27 @@ struct ComposerOverGlassRest {
     var send: CGPoint = .zero
 }
 
+/// How far the glass's grow moves each view laid over it (pt).
+struct ComposerOverGlassGrow: Equatable {
+    var placeholder: CGVector = .zero
+    var mic: CGVector = .zero
+    var send: CGVector = .zero
+
+    /// Under a hundredth of a point on every axis: at rest.
+    var isZero: Bool {
+        [placeholder, mic, send].allSatisfy { abs($0.dx) < 0.01 && abs($0.dy) < 0.01 }
+    }
+
+    /// Exactly zero when at rest, so the views land on their resting frames to the bit, not a hair off.
+    var snapped: ComposerOverGlassGrow { isZero ? ComposerOverGlassGrow() : self }
+}
+
 /// Follows the field glass's own grow under a finger, frame by frame, for the views laid over it.
 /// Interactive Liquid Glass animates its content's bounds and position in this process as it stands
 /// out under a touch and settles back (iOS 27.2: the text view's leading edge 7.8 pt out); it runs from
-/// the touch until `step` says the glass is back at rest, then stops. Nothing runs at rest.
+/// the touch until `step` says the glass is back at rest, then stops. Nothing runs at rest. At the
+/// display's full rate, as the glass's own animation is: it runs only while a finger is down and for
+/// 30 frames after.
 @MainActor
 final class ComposerGlassFollow {
     /// How far each edge of the glass's content shows from its frame (pt; out is negative leading and
@@ -1300,6 +1334,14 @@ final class ComposerGlassFollow {
 
         /// Within a hundredth of a point of rest on every side.
         var isZero: Bool { [leading, top, trailing, bottom].allSatisfy { abs($0) < 0.01 } }
+    }
+
+    /// The glass's grow alone for a view that follows one of its content's corners: the corner's offset
+    /// from its frame (`content`) less what the view's own in-flight animation moves it now (its
+    /// presentation `shown` against its `model` position). A layout's keyboard, line or audio-stage
+    /// animation moves the content and the view alike, and that part cancels.
+    static func growOffset(content: CGVector, shown: CGPoint, model: CGPoint) -> CGVector {
+        CGVector(dx: content.dx - (shown.x - model.x), dy: content.dy - (shown.y - model.y))
     }
 
     private let step: @MainActor () -> Bool

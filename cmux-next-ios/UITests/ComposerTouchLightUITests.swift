@@ -49,7 +49,7 @@ final class ComposerTouchLightUITests: XCTestCase {
     static let minHeldFrames = 2
     /// Where the field keeps the system's glass and it grows under the finger, its placeholder moves
     /// out with the text it stands for: at least this far (pt) toward the field's leading edge. The
-    /// interactive glass moves the text view (and its caret) about 6.7 pt there (iOS 27.2); a placeholder
+    /// interactive glass moves the text view (and its caret) about 7.8 pt there (iOS 27.2); a placeholder
     /// left over the glass stayed where it was (0), the caret sliding off it.
     static let minPlaceholderShift: Double = 1
     /// After the lift the placeholder is back where it was, within this (pt).

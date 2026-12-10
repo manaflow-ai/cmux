@@ -187,6 +187,94 @@ struct ChiefComposerFieldSurfaceTests {
         controller.store.stop()
     }
 
+    /// A composer laid out in a window, its first frame committed, so its layers have a presentation.
+    @MainActor
+    private func committedComposer() -> (ConversationViewController, UIWindow, ConversationComposerView) {
+        let controller = ConversationViewController(store: ConversationStore(backend: SurfaceQuietBackend()))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = controller
+        window.isHidden = false
+        controller.view.layoutIfNeeded()
+        let composer = controller.composer
+        composer.layoutIfNeeded()
+        CATransaction.flush()
+        return (controller, window, composer)
+    }
+
+    /// Where the views over the glass are: the placeholder's and microphone's frames, the send button's center.
+    @MainActor
+    private func overGlass(_ composer: ConversationComposerView) -> [CGRect] {
+        [composer.placeholder.frame, composer.micButton.frame,
+         CGRect(origin: composer.sendButton.center, size: .zero)]
+    }
+
+    /// A keyboard, line or audio-stage animation moves the field and the views over its glass in one
+    /// layout, together. The glass follower takes only the glass's own grow out of what the content shows,
+    /// so a frame of it in such an animation leaves them on the frames that layout gave them, not moved a
+    /// second time (the field 30 pt lower, in flight: the placeholder went 30 pt further up).
+    @Test func aLayoutAnimationIsNotFollowedTwice() {
+        let (controller, window, composer) = committedComposer()
+        UIView.animate(withDuration: 100) {
+            composer.frame.size.height += 30
+            composer.layoutIfNeeded()
+        }
+        let laidOut = overGlass(composer)
+        CATransaction.flush()
+        let content = composer.fieldGlass.contentView
+        guard let moving = content.layer.presentation(), let root = composer.layer.presentation() else {
+            Issue.record("the composer's layers have no presentation")
+            return
+        }
+        let shownTop = moving.convert(moving.bounds, to: root).minY
+        let modelTop = content.convert(content.bounds, to: composer).minY
+        #expect(abs(shownTop - modelTop) > 20, "the field shows where it was while the animation runs (\(shownTop) vs \(modelTop))")
+        _ = composer.followGlassEdges()
+        #expect(overGlass(composer) == laidOut, "in flight, a frame of the follower moved the views over the glass: \(overGlass(composer)) from \(laidOut)")
+        composer.layer.removeAllAnimations()
+        window.isHidden = true
+        controller.store.stop()
+    }
+
+    /// A layout while the follower runs (a new line, a paste, Dynamic Type) lays the views over the glass
+    /// on the new frames as a layout with nothing following does: their place is not read from a
+    /// presentation the layout has not committed yet.
+    @Test func aLayoutWhileFollowingKeepsTheNewFrames() {
+        let (controller, window, composer) = committedComposer()
+        composer.frame.size.height += 30
+        composer.layoutIfNeeded()
+        let taller = overGlass(composer)
+        composer.frame.size.height -= 30
+        composer.layoutIfNeeded()
+        CATransaction.flush()
+        composer.glassFollow.start()
+        composer.frame.size.height += 30
+        composer.layoutIfNeeded()
+        #expect(overGlass(composer) == taller, "a layout while following moved the views over the glass: \(overGlass(composer)) for \(taller)")
+        composer.glassFollow.stop()
+        window.isHidden = true
+        controller.store.stop()
+    }
+
+    /// The glass a hair from rest (under a hundredth of a point) is at rest: the views over it land on
+    /// their resting frames to the bit, so the resting look is the base's, not text resampled 0.004 pt off.
+    @Test func theViewsOverTheGlassLandExactlyAtRest() {
+        let (controller, window, composer) = committedComposer()
+        let rest = overGlass(composer)
+        let nudge = CABasicAnimation(keyPath: "position.x")
+        nudge.isAdditive = true
+        nudge.fromValue = -0.004
+        nudge.toValue = -0.004
+        nudge.duration = 100
+        composer.fieldGlass.contentView.layer.add(nudge, forKey: "nudge")
+        CATransaction.flush()
+        let moving = composer.followGlassEdges()
+        #expect(!moving, "0.004 pt from rest is rest")
+        #expect(overGlass(composer) == rest, "the views over the glass are a hair off rest: \(overGlass(composer)) for \(rest)")
+        composer.fieldGlass.contentView.layer.removeAnimation(forKey: "nudge")
+        window.isHidden = true
+        controller.store.stop()
+    }
+
     /// Two frames equal within a thousandth of a point (far under a 3x pixel's third).
     static func same(_ a: CGRect, _ b: CGRect) -> Bool {
         abs(a.minX - b.minX) < 0.001 && abs(a.minY - b.minY) < 0.001 && abs(a.width - b.width) < 0.001 && abs(a.height - b.height) < 0.001
