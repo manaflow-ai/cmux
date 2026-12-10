@@ -10,7 +10,7 @@ fn spend_probe() {
     const W: usize = 1920;
     const H: usize = 1080;
     const FPS: u32 = 60;
-    const KBPS: u32 = 150_000;
+    let KBPS: u32 = std::env::var("PROBE_KBPS").ok().and_then(|v| v.parse().ok()).unwrap_or(150_000);
     const FRAMES: usize = 180;
     let hash = |a: usize, b: usize| -> u64 {
         let mut x = (a as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (b as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f);
@@ -72,6 +72,8 @@ fn spend_probe() {
                 enc.set_max_qp(Some(20));
                 if mode == "mid-prepare" { enc.prepare().expect("prepare"); }
                 if mode == "mid-rate" { enc.set_bitrate(KBPS - 1000); }
+                if mode == "mid-rate2" { enc.set_bitrate(KBPS * 2); }
+                if mode == "mid-rate-half" { enc.set_bitrate(KBPS / 2); }
             }
             enc.set_changed_pixels((W * H) as u64);
             let t = Instant::now();
