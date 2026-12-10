@@ -73,7 +73,7 @@ import { OpenAppCard } from "./OpenAppCard";
 import { afterLatestFooter } from "./afterLatestFooter";
 import { setCloudPreviewContext, useCloudPreviewPorts } from "./cloudPreviewPorts";
 import { useChatCloudEnvironment } from "./chatCloudEnvironment";
-import { useChatCloudOptions } from "./cloudOptions/chatCloudOptions";
+import { projectForCloudOptions, useChatCloudOptions } from "./cloudOptions/chatCloudOptions";
 import { useDefaultCloudSize } from "./cloudOptions/defaultSize";
 import { cachedCloudEnvironmentForStart, refreshCloudEnvironments } from "./cloudOptions/envQuick";
 import { NativeError } from "./nativeError";
@@ -5121,7 +5121,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   // Tab page's project while it shows, else the composer's).
   const cloudOptions = useChatCloudOptions(
     `${snapshot.sessionId ?? ""}:${newTabGeneration}`,
-    snapshot.sessionId ? undefined : newTabProject?.page === newTabGeneration ? newTabProject.project : projectDraft,
+    snapshot.sessionId ? undefined : projectForCloudOptions(projectDraft, newTabProject, newTabGeneration),
   );
   const hostDefaultCloudSize = useDefaultCloudSize();
   /// Run mode set for this new chat by the person (`sandboxModeRows.onMode`) or an automation.
