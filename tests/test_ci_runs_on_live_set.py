@@ -8,6 +8,7 @@ never live; a new label goes in the checked-in set only with a live runner or co
 """
 from __future__ import annotations
 
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -20,6 +21,11 @@ import test_ci_label_has_provider as providers  # noqa: E402
 BASELINE = {("blacksmith-4vcpu-ubuntu-2404", "language-boundaries.yml language-boundaries runs-on"),
             ("blacksmith-2vcpu-ubuntu-2404", "language-boundaries.yml language-boundaries runs-on")}
 
+# Namespace is a live overflow pool: the re-run rung `github.run_attempt == 1 && 'OWNED' || 'nscloud-ubuntu-24.04-amd64-NxM'`
+# (scripts/ci/owned_linux_spill.py, #77009) boots a fresh VM per job and no owned runner registers it, so it is never in
+# the checked-in set. Its shape is guarded by test_ci_namespace_overflow_read.py (only that rung may name one).
+NAMESPACE_RUNG = re.compile(r"nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+")
+
 LIVE = Path(__file__).resolve().parents[1] / ".github" / "live-runner-labels.txt"
 
 
@@ -30,6 +36,8 @@ def live_set() -> set[str]:
 def dead_labels(labels: dict[str, set[str]], live: set[str]) -> dict[str, list[str]]:
     out = {}
     for l, srcs in labels.items():
+        if NAMESPACE_RUNG.fullmatch(l):
+            continue
         if l not in live or l.startswith("blacksmith-") or "probe" in l:
             left = sorted(x for x in srcs if (l, x) not in BASELINE)
             if left:
@@ -46,6 +54,11 @@ class RunsOnLiveSet(unittest.TestCase):
             self.assertIn(dead, dead_labels({dead: {"x.yml j runs-on"}}, live_set() | {"blacksmith-4vcpu-ubuntu-2404"}
                                             if dead.startswith("blacksmith-4") else live_set()))
         self.assertEqual(dead_labels({"cmux-linux": {"x"}}, live_set()), {})
+
+    def test_the_namespace_rung_is_live_but_a_blacksmith_or_unknown_label_is_not(self):
+        self.assertEqual(dead_labels({"nscloud-ubuntu-24.04-amd64-2x4": {"x.yml j runs-on"}}, live_set()), {})
+        self.assertIn("nscloud-ubuntu-24.04-amd64", dead_labels({"nscloud-ubuntu-24.04-amd64": {"x"}}, live_set()))
+        self.assertIn("blacksmith-4vcpu-ubuntu-2404", dead_labels({"blacksmith-4vcpu-ubuntu-2404": {"x"}}, live_set()))
 
 
 if __name__ == "__main__":
