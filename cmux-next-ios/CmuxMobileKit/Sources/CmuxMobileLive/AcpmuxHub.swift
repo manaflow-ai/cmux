@@ -164,8 +164,8 @@ public final class AcpmuxHub {
         }
     }
 
-    private func refreshRaces() {
-        for reader in raceReaders.values { reader.stream.yield(.refresh) }
+    fileprivate func refreshRaces(parent: String? = nil) {
+        for reader in raceReaders.values where parent == nil || reader.parent == parent { reader.stream.yield(.refresh) }
     }
 
     /// Watch-level events for the Feed: `(sessionId, notification)`.
@@ -2385,6 +2385,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         startGapFill()
         emit(.historyLoading(false))
         saveKept()
+        // The attach now owns the live subscription. Reconcile anything that changed
+        // after the reconnect's list read but before this subscription was installed.
+        hub?.refreshRaces(parent: sessionID)
         // A read made while the link was down is told now, with the link back.
         if seenOwed { markSeen() }
         return false

@@ -96,6 +96,26 @@ import Testing
         #expect(model.races.first?.state == "completed")
     }
 
+    @Test func anEqualTimestampListReconcilesAMissedCompletion() async throws {
+        let source = Source()
+        let model = AgentRaceStore(source: source)
+        model.receive(try Self.race())
+        source.listed = [try Self.race(state: "completed")]
+        await model.refresh()
+        #expect(model.races.first?.state == "completed")
+    }
+
+    @Test func anEqualTimestampLiveCompletionSurvivesAnInflightList() async throws {
+        let source = Source()
+        source.listed = [try Self.race()]
+        let model = AgentRaceStore(source: source)
+        model.receive(try Self.race())
+        let completed = try Self.race(state: "completed")
+        source.onList = { model.receive(completed) }
+        await model.refresh()
+        #expect(model.races.first?.state == "completed")
+    }
+
     @Test func errorsRemainRetryableAndFreshDataClearsThem() async throws {
         let source = Source()
         let model = AgentRaceStore(source: source)

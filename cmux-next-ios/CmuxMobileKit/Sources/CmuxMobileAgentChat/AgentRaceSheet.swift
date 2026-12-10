@@ -133,6 +133,7 @@ struct AgentRaceSheet: View {
                             dismiss()
                             Task { await open(session, candidate.target.harness, race.prompt) }
                         }
+                        .accessibilityIdentifier("chat.race.candidate.\(candidate.id)")
                     }
                 }
             }
@@ -166,7 +167,7 @@ private enum RaceText {
     static let recent = String(localized: "race.recent", defaultValue: "Recent races", bundle: .module)
     static let empty = String(localized: "race.empty", defaultValue: "Choose at least two models and a reviewer.", bundle: .module)
     static let pending = String(localized: "race.pending", defaultValue: "Pending", bundle: .module)
-    static let open = String(localized: "race.open", defaultValue: "Race models…", bundle: .module)
+    static let open = String(localized: "mobile.race.openCandidate", defaultValue: "Open chat", bundle: .module)
     static let winner = String(localized: "mobile.race.openWinner", defaultValue: "Open winning chat", bundle: .module)
     static let cancel = String(localized: "race.cancel", defaultValue: "Cancel race", bundle: .module)
     static let retry = String(localized: "mobile.race.retry", defaultValue: "Retry", bundle: .module)
