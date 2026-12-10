@@ -1231,6 +1231,11 @@ enum Command {
         /// `list-workspaces-snapshot-v1` (server/list_workspaces_snapshot.rs): with `limit`,
         /// `true` takes a snapshot for this page and the later ones, an id names it.
         snapshot: Option<list_workspaces_snapshot::SnapshotParam>,
+        /// `list-workspaces-page-bytes-v1` (server/list_workspaces_page.rs): with `limit`, this
+        /// page's budget of row bytes, kept within 64 KiB..1 MiB: the phone sizes each page to
+        /// its link's rate.
+        #[serde(default)]
+        page_bytes: Option<usize>,
     },
     GetFrontendProjection {
         frontend: String,

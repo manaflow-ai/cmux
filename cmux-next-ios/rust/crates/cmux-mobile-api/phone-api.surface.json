@@ -22536,6 +22536,10 @@
         "ty": "uint64",
         "nullable": true
       },
+      "/page_bytes": {
+        "ty": "uint64",
+        "nullable": true
+      },
       "/since": {
         "ty": "object",
         "nullable": true

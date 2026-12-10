@@ -13809,6 +13809,19 @@
       "constraints": [
        "With limit: true takes a snapshot for this page and the later ones; on every later page, the snapshot id the first page named. Each page of one snapshot is cut from one copy of the tree, so pages join with no gap and no repeat. A page naming a snapshot the connection does not hold answers snapshot_expired."
       ]
+          },
+     "page_bytes": {
+      "type": {
+       "kind": "scalar",
+       "name": "uint64"
+      },
+      "presence": "optional",
+      "nullable": true,
+      "default": null,
+      "capability": "list-workspaces-page-bytes-v1",
+      "constraints": [
+       "With limit: this page's budget of row bytes in place of 64 KiB, kept within 64 KiB and 1 MiB (at least one row). A client sizes each page to its link; pages of any sizes join to the same list."
+      ]
      }
     },
     "additional_properties": false

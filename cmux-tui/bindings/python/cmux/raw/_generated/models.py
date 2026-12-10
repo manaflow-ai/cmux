@@ -4417,6 +4417,7 @@ class ListWorkspacesRequest:
     after: Union[int, None, MissingType] = field(default=MISSING)
     known: Union[ListWorkspacesKnown, None, MissingType] = field(default=MISSING)
     limit: Union[int, None, MissingType] = field(default=MISSING)
+    page_bytes: Union[int, None, MissingType] = field(default=MISSING)
     since: Union[ListWorkspacesSince, None, MissingType] = field(default=MISSING)
     snapshot: Union[ListWorkspacesSnapshot, None, MissingType] = field(default=MISSING)
 

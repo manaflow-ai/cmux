@@ -4,7 +4,7 @@
 
 export const SDK_SCHEMA_VERSION = 2 as const;
 export const MUX_PROTOCOL_VERSION = 12 as const;
-export const SDK_IR_SHA256 = "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b" as const;
+export const SDK_IR_SHA256 = "5a2f3403f0458f7eab56d7e894064e5ac7b47b782482343a7ef17e1c86248ee2" as const;
 export const PROTOCOL = {
   "id_type": "uint64",
   "javascript_id_policy": "All protocol identifiers are uint64 JSON numbers. JavaScript and TypeScript SDKs must decode them losslessly as bigint (or validated decimal strings at their public boundary), and must not expose IEEE-754 number ids. Pairing request ids, revisions, timestamps, frame sequences, and reservation ids follow the same rule.",
@@ -1844,6 +1844,10 @@ export const COMMAND_METADATA = {
       "limit": {
         "since": 12,
         "capability": "list-workspaces-limit-v1"
+      },
+      "page_bytes": {
+        "since": null,
+        "capability": "list-workspaces-page-bytes-v1"
       },
       "since": {
         "since": null,
@@ -25574,6 +25578,19 @@ export const COMMAND_SCHEMAS: Readonly<Record<string, CommandSchema>> = {
           "nullable": true,
           "presence": "optional",
           "since": 12,
+          "type": {
+            "kind": "scalar",
+            "name": "uint64"
+          }
+        },
+        "page_bytes": {
+          "capability": "list-workspaces-page-bytes-v1",
+          "constraints": [
+            "With limit: this page's budget of row bytes in place of 64 KiB, kept within 64 KiB and 1 MiB (at least one row). A client sizes each page to its link; pages of any sizes join to the same list."
+          ],
+          "default": null,
+          "nullable": true,
+          "presence": "optional",
           "type": {
             "kind": "scalar",
             "name": "uint64"

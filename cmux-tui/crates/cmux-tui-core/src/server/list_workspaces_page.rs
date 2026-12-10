@@ -32,6 +32,23 @@ pub const LIST_WORKSPACES_PAGE_CAPABILITY: &str = "list-workspaces-page-v1";
 /// The rows one `limit` page carries at most, in bytes (at least one row): well under the
 /// 4 MiB frame cap (handbook: whole-list-reply-near-frame-cap).
 pub const LIST_WORKSPACES_PAGE_BYTES: usize = 64 * 1024;
+
+/// The daemon's capability for `page_bytes` on a `limit` page of `list-workspaces`: the client
+/// names the page's budget of row bytes, so a phone sizes each page to its link (larger pages on
+/// a fast link: fewer requests and replies; 64 KiB ones on a slow relay, where a long reply
+/// would hold what comes after it). Kept within [`LIST_WORKSPACES_PAGE_BYTES`] and
+/// [`LIST_WORKSPACES_MAX_PAGE_BYTES`]; a page without it is 64 KiB, as before.
+pub const LIST_WORKSPACES_PAGE_BYTES_CAPABILITY: &str = "list-workspaces-page-bytes-v1";
+
+/// The most a client's `page_bytes` gets: the reply stays well under the 4 MiB frame.
+pub const LIST_WORKSPACES_MAX_PAGE_BYTES: usize = 1024 * 1024;
+
+/// The row bytes of a page that asked for `page_bytes` (none: the default).
+pub(super) fn page_bytes_asked(page_bytes: Option<usize>) -> usize {
+    page_bytes.map_or(LIST_WORKSPACES_PAGE_BYTES, |bytes| {
+        bytes.clamp(LIST_WORKSPACES_PAGE_BYTES, LIST_WORKSPACES_MAX_PAGE_BYTES)
+    })
+}
 /// A client capability (`set-client-info`): this connection's `list-workspaces` rows leave out
 /// their empty fields (`tree_json::omit_empty_fields`): on a real Mac a tab's 40 fields are
 /// mostly null or false, about half its bytes. A connection that does not declare it, and every
@@ -87,9 +104,10 @@ pub(super) fn list_workspaces_reply_since(
     remote_view: Option<&incognito_remote::Hidden>,
     shape: tree_json::RowShape,
     snapshot: Option<ListSnapshotAsk<'_>>,
+    page_bytes: usize,
 ) -> anyhow::Result<Value> {
     if let Some(hidden) = remote_view {
-        return list_workspaces_reply_seen(mux, known, limit, after, hidden, shape);
+        return list_workspaces_reply_seen(mux, known, limit, after, hidden, shape, page_bytes);
     }
     // A branch switch reaches the cache from the watch of its HEAD file; a HEAD the watch can
     // miss goes to the background refresh past its lifetime (git_heads.rs), and one that moved
@@ -127,9 +145,9 @@ pub(super) fn list_workspaces_reply_since(
     if let Some(limit) = limit {
         let (mut reply, whole) = match snapshot {
             Some((snapshot, held)) => list_workspaces_snapshot::list_workspaces_snapshot_page(
-                mux, held, snapshot, limit, after, shape,
+                mux, held, snapshot, limit, after, shape, page_bytes,
             )?,
-            None => list_workspaces_reply_first(mux, limit, after, None, shape)?,
+            None => list_workspaces_reply_first(mux, limit, after, None, shape, page_bytes)?,
         };
         // A part of the tree is not a tree to hold: only a whole one gets the revision
         // a later `known` sends back.
@@ -159,19 +177,14 @@ pub(super) fn list_workspaces_reply_first(
     after: usize,
     hidden: Option<&incognito_remote::Hidden>,
     shape: tree_json::RowShape,
+    page_bytes: usize,
 ) -> anyhow::Result<(Value, bool)> {
     let order = SidebarOrder::read(mux)?;
     let notifications = mux.tree_decorations();
     let (mut reply, whole) = mux.with_state(|state| {
         let (page, total) = order.page(state, after, limit, hidden);
-        let (mut reply, taken) = tree_json::workspaces_json_at(
-            state,
-            &notifications,
-            &page,
-            total,
-            LIST_WORKSPACES_PAGE_BYTES,
-            shape,
-        );
+        let (mut reply, taken) =
+            tree_json::workspaces_json_at(state, &notifications, &page, total, page_bytes, shape);
         let next = after.saturating_add(taken);
         if next < total {
             reply.set("next", json!(next));
@@ -285,6 +298,7 @@ fn list_workspaces_reply_seen(
     after: usize,
     hidden: &incognito_remote::Hidden,
     shape: tree_json::RowShape,
+    page_bytes: usize,
 ) -> anyhow::Result<Value> {
     use std::hash::{Hash, Hasher};
     let daemon_revision = mux.tree_revision();
@@ -332,7 +346,7 @@ fn list_workspaces_reply_seen(
     }
     if let Some(limit) = limit {
         let (mut page, whole) =
-            list_workspaces_reply_first(mux, limit, after, Some(hidden), shape)?;
+            list_workspaces_reply_first(mux, limit, after, Some(hidden), shape, page_bytes)?;
         if whole && mux.tree_revision() == daemon_revision {
             page.set("tree_revision", json!(tree_revision));
         }

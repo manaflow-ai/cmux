@@ -226,6 +226,7 @@ fn value_path_reply(mux: &Arc<Mux>, connection: &Connection, id: Option<Value>) 
         None,
         tree_json::RowShape::Full,
         None,
+        LIST_WORKSPACES_PAGE_BYTES,
     )
     .unwrap();
     let response = Response {

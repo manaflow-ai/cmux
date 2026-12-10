@@ -268,7 +268,7 @@ fn dispatch_command(
         Command::ReloadConfig => cmd_server::reload_config(mux),
         Command::SetWindowTitle { title } => cmd_server::set_window_title(mux, title),
         Command::ClearWindowTitle => cmd_server::clear_window_title(mux),
-        Command::ListWorkspaces { known, limit, after, since, snapshot } => {
+        Command::ListWorkspaces { known, limit, after, since, snapshot, page_bytes } => {
             let capped = limit.is_none() && writer.whole_list_capped();
             let reply = match since {
                 Some(since) => cmd_workspaces::list_workspaces_delta(
@@ -292,6 +292,7 @@ fn dispatch_command(
                         .as_ref()
                         .filter(|snapshot| snapshot.asks())
                         .map(|snapshot| (snapshot, &writer.list_snapshots)),
+                    super::list_workspaces_page::page_bytes_asked(page_bytes),
                 ),
             };
             if capped { reply.map(cmd_workspaces::cap_whole_list_reply) } else { reply }

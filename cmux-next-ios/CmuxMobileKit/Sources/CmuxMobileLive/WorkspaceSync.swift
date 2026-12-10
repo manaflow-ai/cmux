@@ -349,6 +349,11 @@ public final class WorkspaceSync {
         await lane.close()
     }
 
+    /// A sizer for one read's pages, when the Mac takes `page_bytes` (``pageBytesCapability``).
+    private func listSizer() -> ListPageSizer? {
+        daemonCapabilities?.contains(Self.pageBytesCapability) == true ? ListPageSizer() : nil
+    }
+
     /// The reader of one list's pages: on the list's own channel where the link gives one
     /// (`WorkspaceListLane`), each page logged with its time and bytes.
     private func listPages(for client: DaemonClient) -> (lane: WorkspaceListLane, page: @Sendable (Data) async throws -> Data) {
@@ -1334,7 +1339,8 @@ public final class WorkspaceSync {
         let reader = listPages(for: client)
         do {
             let whole: Data = try await Self.wholeList(params: params, pages: true, snapshots: snapshots, first: first,
-                                                       resume: resume, macID: macID, window: Self.listWindow, saved: saved,
+                                                       resume: resume, macID: macID, window: Self.listWindow, sizer: listSizer(),
+                                                       saved: saved,
                                                        firstRows: firstRows, request: reader.page)
             await endListPages(reader.lane)
             return whole
@@ -1509,7 +1515,8 @@ public final class WorkspaceSync {
                     let reply: Data
                     do {
                         reply = try await Self.wholeList(params: params, pages: listsPages, snapshots: snapshots, resume: resume,
-                                                         macID: macID, window: Self.listWindow, saved: saved,
+                                                         macID: macID, window: Self.listWindow, sizer: listSizer(),
+                                                         saved: saved,
                                                          firstRows: firstRows, request: reader.page)
                         await endListPages(reader.lane)
                     } catch {
@@ -1645,6 +1652,8 @@ public final class WorkspaceSync {
     /// The daemon's capability for `snapshot` pages and the `since` catch-up of `list-workspaces`
     /// (`WorkspaceSync.snapshotList`). An older daemon refuses both fields, so neither is sent to it.
     nonisolated static let snapshotCapability = "list-workspaces-snapshot-v1"
+    /// The daemon's capability for `page_bytes` on a page of `list-workspaces` (``ListPageSizer``).
+    nonisolated static let pageBytesCapability = "list-workspaces-page-bytes-v1"
 
     /// `list-workspaces`' params: the held tree as `known` (`{}` before a revision) when the
     /// daemon takes it, else none. Built off the main actor so the dictionary starts in its own

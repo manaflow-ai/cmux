@@ -29747,6 +29747,11 @@ Result<Json> Codec<ListWorkspacesRequest>::encode(const ListWorkspacesRequest& v
         if (!encoded) return std::move(encoded).error();
         object.emplace("limit", std::move(encoded).value());
     }
+    if (!value.page_bytes.is_absent()) {
+        auto encoded = encode_value(value.page_bytes);
+        if (!encoded) return std::move(encoded).error();
+        object.emplace("page_bytes", std::move(encoded).value());
+    }
     if (!value.since.is_absent()) {
         auto encoded = encode_value(value.since);
         if (!encoded) return std::move(encoded).error();
@@ -29792,6 +29797,16 @@ Result<ListWorkspacesRequest> Codec<ListWorkspacesRequest>::decode(const Json& v
             auto decoded = decode_value<std::uint64_t>(*field_limit);
             if (!decoded) return std::move(decoded).error();
             result.limit = Field<std::uint64_t>(std::move(decoded).value());
+        }
+    }
+    const Json* field_page_bytes = value.find("page_bytes");
+    if (field_page_bytes) {
+        if (field_page_bytes->is_null()) {
+            result.page_bytes = Field<std::uint64_t>::null();
+        } else {
+            auto decoded = decode_value<std::uint64_t>(*field_page_bytes);
+            if (!decoded) return std::move(decoded).error();
+            result.page_bytes = Field<std::uint64_t>(std::move(decoded).value());
         }
     }
     const Json* field_since = value.find("since");
@@ -51023,10 +51038,11 @@ constexpr std::array<CommandFieldRequirement, 3> kCommand135FieldRequirements{{
     {"restore_progress", 12U, ""},
     {"revisions", 12U, ""},
 }};
-constexpr std::array<CommandFieldRequirement, 5> kCommand151FieldRequirements{{
+constexpr std::array<CommandFieldRequirement, 6> kCommand151FieldRequirements{{
     {"after", 12U, "list-workspaces-page-v1"},
     {"known", 12U, "list-workspaces-known-v1"},
     {"limit", 12U, "list-workspaces-limit-v1"},
+    {"page_bytes", 0U, "list-workspaces-page-bytes-v1"},
     {"since", 0U, "workspace-list-delta-v1"},
     {"snapshot", 0U, "list-workspaces-snapshot-v1"},
 }};
