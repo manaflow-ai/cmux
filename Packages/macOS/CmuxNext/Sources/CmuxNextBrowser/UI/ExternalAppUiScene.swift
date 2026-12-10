@@ -21,6 +21,7 @@ public struct ExternalAppUiScene {
             open("A short host, a wide pane", slack, origin: shortHost, pageWidth: 760),
             open("A short host, a narrow pane", slack, origin: shortHost, pageWidth: 380),
             open("A short host, a popup window", slack, origin: shortHost, pageWidth: 460, popup: true),
+            open("A short host, a 300 pt pane", slack, origin: shortHost, pageWidth: 300),
             open("A very long host", slack, origin: longHost, pageWidth: 760),
             open("A very long host, a narrow pane", slack, origin: longHost, pageWidth: 380),
             open("A redirect: no site, no Always allow", slack, origin: "", pageWidth: 760),
