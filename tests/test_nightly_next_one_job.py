@@ -173,7 +173,17 @@ class NightlyNextOneJobTests(unittest.TestCase):
             i for i, step in enumerate(steps)
             if step.get("id") == "claim-gate" or "signing-runner-claim.sh" in str(step.get("run") or "")
         )
-        first_secret = next(i for i, s in enumerate(steps) if "secrets." in json.dumps(s))
+        first_secret = next(
+            i for i, step in enumerate(steps)
+            if any(
+                self.SIGNING_SECRET.search(blob)
+                for blob in (
+                    str(step.get("run") or ""),
+                    json.dumps(step.get("env") or {}),
+                    json.dumps(step.get("with") or {}),
+                )
+            )
+        )
         self.assertLess(claim, first_secret, "the claim script runs before any secret is in reach")
 
     def test_it_keeps_the_split_paths_checks(self) -> None:
