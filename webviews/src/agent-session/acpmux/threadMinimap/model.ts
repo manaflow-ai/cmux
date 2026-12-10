@@ -959,13 +959,20 @@ function keptAfterHead(
 /// A rail list that is a page's items followed by the last list's from `from` on: its first `front`
 /// items are the page's, the rest `kept`'s own (by reference). Set by the page path (minimapTurns)
 /// for its turns and ticks, so the passes over them (foldIncoming, hasIncoming, the key maps) read
-/// the page alone and reuse what they read of `kept`.
+/// the page alone and reuse what they read of `kept`. The hint keeps only a weak reference so a
+/// sequence of older pages cannot retain every prior list after the render drops them.
 type Page<T> = { kept: readonly T[]; front: number; from: number };
-const pages = new WeakMap<readonly object[], Page<object>>();
+type PageHint<T> = { kept: WeakRef<readonly T[]>; front: number; from: number };
+const pages = new WeakMap<readonly object[], PageHint<object>>();
 function notePage<T extends object>(list: readonly T[], front: number, kept: readonly T[], from: number): void {
-  pages.set(list, { kept, front, from });
+  pages.set(list, { kept: new WeakRef(kept), front, from });
 }
-const pageOf = <T extends object>(list: readonly T[]) => pages.get(list) as Page<T> | undefined;
+function pageOf<T extends object>(list: readonly T[]): Page<T> | undefined {
+  const hint = pages.get(list);
+  if (!hint) return undefined;
+  const kept = hint.kept.deref();
+  return kept ? { kept: kept as readonly T[], front: hint.front, from: hint.from } : undefined;
+}
 
 /// The ticks of a page's turns (`turns`) put in front of `previous` from `first` on, as ticksOf
 /// would make them for the whole list, reading only the page: the ticks after it keep their keys and
@@ -1274,10 +1281,12 @@ function pageFoldedTurns(turns: readonly MinimapTurn[], runs: Runs): MinimapTurn
   const tickPage = page && pageOf(page.ticks);
   if (!page || !turnsPage || !tickPage || turnsPage.front !== tickPage.front || turnsPage.from !== tickPage.from)
     return undefined;
+  const beforeRuns = page.before.deref();
+  if (!beforeRuns) return undefined;
   const before =
-    page.before.ticks === tickPage.kept
+    beforeRuns.ticks === tickPage.kept
       ? turnsPage.kept
-      : foldedLists.get(turnsPage.kept)?.runs === page.before
+      : foldedLists.get(turnsPage.kept)?.runs === beforeRuns
         ? foldedLists.get(turnsPage.kept)!.folded.turns
         : undefined;
   if (!before) return undefined;
@@ -1321,7 +1330,7 @@ type Runs = {
   ranges?: [number, number][];
   page?: {
     ticks: readonly MinimapTick[];
-    before: Runs;
+    before: WeakRef<Runs>;
     ranges: [number, number][];
     end: number;
     at: number;
@@ -1397,7 +1406,7 @@ function pageRuns(ticks: readonly MinimapTick[]): Runs | undefined {
   const folded = head.concat(before.ticks.slice(at));
   if (folded.length === ticks.length) return { loadedStart: 0, ticks, ranges: [] };
   keysInFront(folded, head.length, before.ticks);
-  return { loadedStart: 0, ticks: folded, page: { ticks, before, ranges, end, at } };
+  return { loadedStart: 0, ticks: folded, page: { ticks, before: new WeakRef(before), ranges, end, at } };
 }
 
 /// Whether any of `ticks` is another chat's message (the rail menu's filter): a page counts its own.
