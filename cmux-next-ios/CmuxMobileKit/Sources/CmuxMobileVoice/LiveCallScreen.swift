@@ -44,13 +44,15 @@ public struct LiveCallScreen: View {
 
     @ViewBuilder private var screenBody: some View {
         VStack(spacing: 0) {
-            topBar
-            header
-                .padding(.top, 8)
             if session.hasEnded, let failure {
+                topChrome
                 failureView(failure)
             } else {
+                // The header is the captions' top bar, so the captions scrolling under it take the
+                // system's soft scroll edge (no mask drawn by hand at the top, Aziz 2026-12-05).
                 captions
+                    .safeAreaBar(edge: .top, spacing: 0) { topChrome }
+                    .scrollEdgeEffectStyle(.soft, for: .top)
             }
             if typing, session.isLive { composer }
             controls
@@ -70,6 +72,14 @@ public struct LiveCallScreen: View {
     }
 
     // MARK: Top
+
+    private var topChrome: some View {
+        VStack(spacing: 0) {
+            topBar
+            header
+                .padding(.top, 8)
+        }
+    }
 
     private var topBar: some View {
         HStack {
@@ -172,7 +182,9 @@ public struct LiveCallScreen: View {
             // The newest caption stays in view when the keyboard opens or closes.
             .defaultScrollAnchor(.bottom)
             .defaultScrollAnchor(.bottom, for: .sizeChanges)
-            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08),
+            // The bottom fades out above the controls (kept as drawn, Aziz 2026-12-06: only the top
+            // edge is the system's).
+            .mask(LinearGradient(stops: [.init(color: .black, location: 0),
                                          .init(color: .black, location: 0.94), .init(color: .clear, location: 1)],
                                  startPoint: .top, endPoint: .bottom))
             // A caption growing word by word stays on the bottom through the size-change

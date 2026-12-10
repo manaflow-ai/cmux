@@ -405,7 +405,7 @@ async fn a_chat_detail_of_any_size_reads_through_the_hub_in_one_round_trip() {
         info["omitted"]["fields"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
     assert!(omitted.contains(&"availableCommands"), "{omitted:?}");
     // `acpmux last`'s id: what it reads from the detail is whole.
-    assert_eq!(crate::cli::resolve::routed_id(&info).unwrap(), format!("machine-b/{session}"));
+    assert_eq!(crate::resolve::routed_id(&info).unwrap(), format!("machine-b/{session}"));
 }
 
 /// The queue an `_acpmux/info` through the hub carries is its next [`HUB_QUEUE_KEEP`] prompts
@@ -2179,7 +2179,7 @@ async fn last_reads_a_long_turns_reply_through_the_hub_in_one_round_trip() {
     let key = format!("machine-b/{session}");
 
     // Before: the pages `acpmux last` read from a daemon without `_acpmux/last`.
-    let mut pages = crate::cli::last_reply::Pages::new(1);
+    let mut pages = crate::last_reply::Pages::new(1);
     while let Some(query) = pages.next_query(&key) {
         pages.take(&call(&a, method::MUX_EVENTS, query).await);
     }
