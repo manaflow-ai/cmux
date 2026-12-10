@@ -136,7 +136,6 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "inputs.probe_teams == 0 && inputs.grant_email != '' && inputs.target != 'production' && inputs.target != 'production-team' && inputs.target != 'production-control' && inputs.target != 'production-provider' && inputs.target != 'journey-production' && inputs.target != 'platform-production' && !inputs.id_only"
-        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*

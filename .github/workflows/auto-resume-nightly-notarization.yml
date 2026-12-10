@@ -219,7 +219,6 @@ jobs:
           done
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -354,7 +353,6 @@ jobs:
             /.gitmodules
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -592,7 +590,6 @@ jobs:
           fi
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -647,7 +644,6 @@ jobs:
           test -f recovery/cmux-nightly-notarization-recovery-app.tar.gz
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -688,7 +684,6 @@ jobs:
           sparse-checkout-cone-mode: false
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "env.OUTER_STAPLED_APP != 'true'"
-        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -910,7 +905,6 @@ jobs:
           fi
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -965,7 +959,6 @@ jobs:
           test -f recovery/cmux-nightly-notarization-recovery-app.tar.gz
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1078,7 +1071,6 @@ jobs:
           path: verified
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1315,7 +1307,6 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "env.ALREADY_PUBLISHED != 'true'"
-        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1515,7 +1506,6 @@ jobs:
           merge-multiple: true
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
@@ -1609,7 +1599,6 @@ jobs:
           merge-multiple: true
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
-        timeout-minutes: 2
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
