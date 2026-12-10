@@ -33,6 +33,7 @@ OWNED_MAC = "cmux-mac"
 # Where macos-placement sends the GUI jobs when it names no GUI route: cmux#75070 folded the unset
 # vars.CI_BLACKSMITH_MACOS out of GUI_LAST_RESORT, so it is the owned GUI pool.
 GUI_LAST_RESORT = "mac-gui"
+HEAVY_LAST_RESORT = "mac-std"  # note-123: swift-test, daemon-test
 
 
 # What a job the placement put in its large slot runs on: fromJSON(vars.RUNNER_POOLS).macos_26_large, which the
@@ -1351,8 +1352,11 @@ class Rerun(unittest.TestCase):
                                                            "session_lane_runner")}}}
                     context["needs"]["macos-placement"]["outputs"]["placed_attempt"] = evaluate(
                         outputs["placed_attempt"], context)
-                    for name in ("swift-test", "daemon-test", "generated-files"):
-                        self.assertEqual(evaluate(runs_on_of(workflow["jobs"][name]), context), expected, name)
+                    # note-123: swift-test and daemon-test need no display and are heavy disk writers, so their last
+                    # resort is mac-std; only generated-files keeps the GUI last resort.
+                    heavy = HEAVY_LAST_RESORT if expected == GUI_LAST_RESORT else expected
+                    for name, want in (("swift-test", heavy), ("daemon-test", heavy), ("generated-files", expected)):
+                        self.assertEqual(evaluate(runs_on_of(workflow["jobs"][name]), context), want, name)
 
     def test_a_rerun_of_failed_jobs_never_takes_a_carried_blacksmith_reading(self):
         """Run 40398277457 (2026-10-26, #25446): the rescue re-ran the failed jobs as attempt 2 by
