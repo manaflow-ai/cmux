@@ -9,7 +9,7 @@ import CmuxNextSettingsWindow
 /// standard responder-chain items so text fields (rename, omnibox) work;
 /// the Help menu is in MainMenu+Placements.swift.
 enum MainMenu {
-    /// - Parameter customizations: App menu > Customizations (`CustomizationsMenu`), hidden under Settings….
+    /// - Parameter customizations: App menu > Customizations (`CustomizationsMenu`), hidden: off the menu as Customize… and Set Up cmux… are (palette rows, 2026-12-09); the chat's Customize button pops its submenu by identifier.
     static func make(registry: ActionRegistry, customizations: NSMenuItem? = nil) -> NSMenu {
         let mainMenu = NSMenu()
         // About (`about`: the standard panel with the build's credits) comes first, as in every Mac app.
@@ -20,12 +20,7 @@ enum MainMenu {
         let quitIDs: [ActionID] = ["quit"]
         let placedElsewhere = Set((quitIDs + [ActionID("about")]).compactMap { registry.title(for: $0) })
         app += compactMainMenuItems(for: .app, registry: registry).filter { !placedElsewhere.contains($0.title) }
-        // Customize…, Customizations and Set Up cmux… are off the cmux menu (Lucas 2026-12-09): palette rows.
-        // The Customizations item stays, hidden: the chat's Customize button pops its submenu by identifier.
-        if let customizations {
-            customizations.isHidden = true
-            app = CustomizationsMenu.inserting(customizations, into: app, after: [registry.title(for: "openSettings")])
-        }
+        if let customizations { customizations.isHidden = true; app.append(customizations) }
         app += [
             .separator(),
             NSMenuItem(title: Strings.menuHide, action: #selector(NSApplication.hide(_:)), keyEquivalent: "h"),

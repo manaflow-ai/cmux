@@ -208,11 +208,16 @@ test("Shift-click selects several elements with no comment; the last one's bubbl
     [2, ""],
   ]);
   expect(pins()).toEqual(["1", "2"]);
-  // A Shift-click on the open bubble's own new pick drops it.
+  // A Shift-click on the open bubble's own new pick drops it, its typing too: nothing reaches the chat.
   click("p");
+  type("Never mind");
+  const before = posted.length;
   shiftClick("p");
   expect(added().length).toBe(2);
   expect(bubbleOpen()).toBe(false);
+  expect(
+    posted.slice(before).some((message) => message.snapshot?.selections.some((item) => item.comment === "Never mind")),
+  ).toBe(false);
 });
 
 test("the dock stays on the screen through a pinch zoom: its layer covers the visual viewport at its scale undone", () => {

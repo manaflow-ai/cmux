@@ -2531,12 +2531,17 @@
 
   const extendSelection = (element) => {
     if (draft) {
-      const own = referenceElement(draft.reference, false) === element;
-      // A Shift-click on the open bubble's own new pick drops it; on another, the pick stays.
-      finishDraft(!own || !draft.isNew || overlay.field.value.trim().length > 0);
-      if (own && !selectedReferences.some((reference) => reference.element === element)) return snapshot();
+      // A Shift-click on the open bubble's own pick takes it out, its typing too; on another
+      // element, the open bubble's pick stays, also with no comment.
+      if (referenceElement(draft.reference, false) === element) {
+        return draft.isNew ? finishDraft(false) : removeSelectionAt(selectedReferences.indexOf(draft.reference));
+      }
+      finishDraft(true);
     }
-    const index = selectedReferences.findIndex((reference) => reference.element === element && reference.added !== false);
+    // A pick whose element the page drew again is the same pick: matched by selector too.
+    const selector = selectorsFor(element)[0];
+    const index = selectedReferences.findIndex((reference) => reference.added !== false
+      && (reference.element === element || (selector && reference.baseline?.selector === selector)));
     if (index >= 0) return removeSelectionAt(index);
     selectElement(element, true, false);
     const reference = selectedReferences[selectedReferences.length - 1];
