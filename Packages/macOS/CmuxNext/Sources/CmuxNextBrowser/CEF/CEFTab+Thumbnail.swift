@@ -7,7 +7,7 @@ public import CoreGraphics
 /// viewport PNG of a real page took 80-140 ms there (browser perf report,
 /// root cause R3), once per tab switch. A fast-mode JPEG of the same
 /// pixels takes about a quarter of that and is plenty for a thumbnail that
-/// `TabPreviewFitting` scales down anyway. A clip with a scale is slower
+/// `PreviewImageCache` scales down anyway. A clip with a scale is slower
 /// still: Chromium lays the page out again for it.
 ///
 /// A picture is asked for only while the page's browser lives and the engine is not stopping, and the app's own
@@ -48,6 +48,11 @@ enum CEFThumbnail {
 }
 
 extension CEFTab {
+    /// Chromium's `Page.captureScreenshot` JPEG-encodes on Chromium's UI thread (the app's main thread, ~20–35 ms),
+    /// stalling live tab switches, and in-tree hides can also leave a capturer open (`stay_awake`). Hover cards capture
+    /// on demand while shown (`TabContentCache.previewImage`), and window-resign / quit capture off the switch path.
+    public var picturesAtHide: Bool { false }
+
     public func snapshot() async throws -> CGImage { try await CEFThumbnail.start(self, CEFThumbnail.png, evenHidden: true).image() }
     public func thumbnail() async throws -> CGImage { try await beginThumbnail().image() }
     public func beginThumbnail() -> BrowserPictureRequest { CEFThumbnail.start(self, CEFThumbnail.params, evenHidden: false) }

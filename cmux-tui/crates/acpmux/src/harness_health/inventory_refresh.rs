@@ -15,6 +15,8 @@ pub(crate) const INVENTORY_REFRESH_FEATURE: &str = "harnessInventoryRefresh";
 // The same bounded prefix the inventory projection can expose. Requests
 // share the check lock without waiting, so a slow owner cannot queue work.
 const REGISTRY_PARALLELISM: usize = 4;
+// timeout: this is an explicit inventory refresh RPC, not a launch prerequisite; a slow
+// registry returns a retryable health error while cached rows remain available.
 const REFRESH_LIMIT: Duration = Duration::from_secs(20);
 
 fn refused(reason: &str) -> RpcError {
@@ -65,10 +67,11 @@ impl HealthService {
         // then rows, as set_auto_update uses too.
         let current_settings = self.settings.lock().unwrap_or_else(PoisonError::into_inner);
         if current_settings.cache != settings.cache
-            || !current_settings
-                .sources
-                .as_ref()
-                .is_some_and(|current| current.npm == sources.npm && current.brew == sources.brew)
+            || !current_settings.sources.as_ref().is_some_and(|current| {
+                current.npm == sources.npm
+                    && current.brew == sources.brew
+                    && current.antigravity == sources.antigravity
+            })
         {
             return Err(refused("harness_inventory.unavailable"));
         }

@@ -22,10 +22,10 @@
 #      cef-runtime.json) and the pin <out-dir>/cef-runtime.json:
 #      {schema, key, cef, chromium, shim_abi, sha256, size, url, team_id, folder};
 #   4. copies the pin to <app>/Contents/Resources/cef-runtime.json.
-# With --reuse-published, a pin already published for the key
-# (<base-url>/cef-runtime/<key>/cef-runtime.json) is used instead and no pack
-# is written (<out-dir>/reused names the key): users download the engine
-# again only when it changed.
+# With --reuse-published, a pin already published for the key is used only
+# when it is byte-identical to CMUX_CEF_RUNTIME_TRUSTED_PIN, extracted from a
+# previously signed cmux app. The remote pin alone cannot choose what the new
+# signed app downloads. No pack is written (<out-dir>/reused names the key).
 #
 # Env: CMUX_CEF_RUNTIME_REPO_ROOT overrides the repository root (tests).
 set -euo pipefail
@@ -78,6 +78,7 @@ if [[ "$(uname -s)" == Darwin ]]; then
   [[ "$(/usr/bin/tar --version 2>/dev/null || true)" == *bsdtar* ]] || die "/usr/bin/tar is not bsdtar on this Mac"
 fi
 plist() {
+  [[ -f "$1" ]] || return 0
   if (( darwin )); then
     /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null || true
   else
@@ -141,18 +142,33 @@ install_pin() {
   cp "$pin" "$app/Contents/Resources/cef-runtime.json"
 }
 
-if (( reuse )); then
+trusted_pin="${CMUX_CEF_RUNTIME_TRUSTED_PIN:-}"
+if (( reuse )) && [[ -n "$trusted_pin" && -f "$trusted_pin" ]]; then
   published="$out/.published-pin.json"
-  if curl -fsSL --retry 3 -o "$published" "$base_url/cef-runtime/$key/cef-runtime.json" 2>/dev/null; then
-    if /usr/bin/python3 - "$published" "$key" "$shim_abi" "$folder" "$team" <<'PY'
-import json, sys
-p = json.load(open(sys.argv[1]))
-key, abi, folder, team = sys.argv[2:]
-ok = p.get("key") == key and p.get("shim_abi") == abi and p.get("folder") == folder and (p.get("team_id") or "") == team
+  if curl -fsSL --retry 3 --connect-timeout 15 --max-time 60 --max-filesize 8192 \
+    -o "$published" "$base_url/cef-runtime/$key/cef-runtime.json" 2>/dev/null; then
+    if cmp -s "$published" "$trusted_pin" && \
+      /usr/bin/python3 - "$trusted_pin" "$key" "$cef_version" "$chromium_version" "$shim_abi" "$folder" "$team" \
+        "$base_url/cef-runtime/$key/cef-runtime-$key.tar.xz" <<'PY'
+import json, re, sys
+try:
+    with open(sys.argv[1]) as f:
+        pin = json.load(f)
+    key, cef, chromium, abi, folder, team, url = sys.argv[2:]
+    ok = (pin.get("schema") == 1 and pin.get("key") == key and
+          pin.get("cef") == cef and pin.get("chromium") == chromium and
+          pin.get("shim_abi") == abi and pin.get("folder") == folder and
+          (pin.get("team_id") or "") == team and pin.get("url") == url and
+          isinstance(pin.get("sha256"), str) and
+          re.fullmatch(r"[0-9a-f]{64}", pin["sha256"]) is not None and
+          type(pin.get("size")) is int and pin["size"] > 0)
+except (OSError, ValueError, TypeError):
+    ok = False
 sys.exit(0 if ok else 1)
 PY
     then
-      mv "$published" "$pin"
+      cp "$trusted_pin" "$pin"
+      rm -f "$published"
       remove_engine
       install_pin
       echo "$key" > "$out/reused"
@@ -162,6 +178,8 @@ PY
     echo "==> the published pin for $key does not match this build; packing again" >&2
   fi
   rm -f "$published"
+elif (( reuse )); then
+  echo "==> no previously signed Chromium runtime pin; packing this engine" >&2
 fi
 
 stage="$(mktemp -d "${TMPDIR:-/tmp}/cef-runtime-pack.XXXXXX")"

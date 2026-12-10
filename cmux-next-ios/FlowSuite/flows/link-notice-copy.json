@@ -1,0 +1,29 @@
+{
+  "id": "link-notice-copy",
+  "title": "A link failure said on its own (the chat's top toast, a send that came back, a toast) starts with a capital and names the Mac: \"Reconnecting to <Mac>…\", \"<Mac> is offline\"; inside another line it stays the lower-case fragment; a background command's end that acpmux queues for the agent (bg-done-<task>) is no queued message over the composer, as on the Mac",
+  "source": [
+    "regression:link-notice-copy",
+    "aziz:2026-12-05"
+  ],
+  "kit": [
+    "CmuxMobileTransportTests/LinkErrorLineTests",
+    "CmuxMobileLiveTests/ChatLinkNoticeCopyTests",
+    "CmuxMobileLiveTests/UserFacingErrorCopyTests",
+    "CmuxMobileLiveTests/ChatRowsParityLiveTests"
+  ],
+  "ui": ["LinkNoticeCopyUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/MacLink.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/Resources/Localizable.xcstrings",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LinkController.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxHub.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/AcpmuxRecords.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore+PageNotice.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileBrowserStream/StreamedBrowserModel.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/DemoDriver+LinkNotices.swift",
+    "cmux-next-ios/UITests/LinkNoticeCopyUITests.swift"
+  ]
+}

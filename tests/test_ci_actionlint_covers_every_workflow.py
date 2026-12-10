@@ -31,7 +31,13 @@ CONFIG = ROOT / ".github" / "actionlint.yaml"
 # defect, not an exemption: the reason belongs beside it in actionlint.yaml.
 # nightly.yml: only the constant `if: false` of the two retired release-surface
 # ack jobs, kept in main's shape (see actionlint.yaml).
-SUPPRESSED = {".github/workflows/nightly.yml", ".github/workflows/test-ios.yml"}
+# backend.yml: only `concurrency.queue`, which GitHub accepts and the pinned
+# actionlint's schema predates.
+SUPPRESSED = {
+    ".github/workflows/backend.yml",
+    ".github/workflows/nightly.yml",
+    ".github/workflows/test-ios.yml",
+}
 
 failures: list[str] = []
 
@@ -57,10 +63,13 @@ def main() -> int:
     step = lint_step(text)
     check(bool(step), "ci-guards.yml has a `Lint every workflow` step")
 
+    # Lines that run the linter itself. A line that only hands the binary to another program
+    # (ACTIONLINT="$RUNNER_TEMP/actionlint" python3 tests/test_ci_workflow_start_lint.py, #60110)
+    # is not this invocation; the bare run below must still take no file arguments.
     invocation = [
         line.strip()
         for line in step.splitlines()
-        if '"$RUNNER_TEMP/actionlint"' in line
+        if line.strip().startswith('"$RUNNER_TEMP/actionlint"')
     ]
     check(
         invocation == ['"$RUNNER_TEMP/actionlint"'],

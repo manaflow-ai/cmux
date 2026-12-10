@@ -56,7 +56,7 @@ enum RemoteGroupHandlers {
             guard let store = context.services.sidebarDoc.activeStore else {
                 throw ActionFailure.invalidTarget(WorkspaceVerbStrings.subgroupNeedsDocument)
             }
-            let ops = try removalOps(session: session, records: store.records)
+            let ops = try removalOps(session: session, store: store)
             do throws(SidebarDocSendRefusal) {
                 try store.sendChecked(ops: ops, title: RemoteStrings.newGroupTitle)
             } catch {
@@ -64,14 +64,16 @@ enum RemoteGroupHandlers {
             }
         })
         // Reconnect on a paired server's or a Cloud machine's header (an SSH host has remote.reconnect).
+        // A joined machine's row id (`joined:<id>`, `machine.list`) reconnects the daemon it is reached by.
         registry.bind("machine.reconnect", run: { invocation in
-            guard let machine = invocation.target?.id ?? invocation["machine"]?.stringValue else {
+            guard let given = invocation.target?.id ?? invocation["machine"]?.stringValue else {
                 throw ActionFailure.invalidTarget(WorkspaceVerbStrings.noMachine)
             }
+            let machine = JoinedMachine.linkedMachine(given, in: context.services.joinedMachines.machines)
             let machines = context.services.machines
             switch route(machine, machines) {
             case .wakeServer: machines.server(machine)?.wake()
-            case .retryCloud: machines.session(machine)?.retry()
+            case .retryCloud: throw ActionFailure.invalidTarget(WorkspaceVerbStrings.noMachine)
             case .ssh: _ = registry.perform("remote.reconnect", invocation: ActionInvocation(target: ActionTargetRef(kind: .machine, id: machine), origin: invocation.origin))
             case .none: throw ActionFailure.invalidTarget(WorkspaceVerbStrings.noMachine)
             }
@@ -89,15 +91,15 @@ enum RemoteGroupHandlers {
 
     /// The ops that turn daemon session `session`'s remote group back into rows of the one list.
     /// Throws when its machine section is not a remote group: nothing to remove is not a success.
-    static func removalOps(session: String, records: SidebarDocRecords) throws(ActionFailure) -> [[String: Any]] {
-        let ops = SidebarDocHostGroupPlan(session: session, records: records, on: false).ops
+    static func removalOps(session: String, store: SidebarDocStore) throws(ActionFailure) -> [[String: Any]] {
+        let ops = store.hostGroupRemovalOps(session: session)
         guard !ops.isEmpty else { throw ActionFailure.invalidTarget(RemoteStrings.notARemoteGroup) }
         return ops
     }
 
     private static func route(_ machine: String, _ machines: MachineRegistry) -> MachineReconnectRoute {
         MachineReconnectRoute(isLocal: machine == MachineRegistry.localID, isSSH: machines.sshSession(machine) != nil,
-                              isServer: machines.server(machine) != nil, isCloud: machines.session(machine) != nil)
+                              isServer: machines.server(machine) != nil, isCloud: false)
     }
 
     /// The daemon session of the invocation's machine (target or `machine` argument).
@@ -124,8 +126,8 @@ enum RemoteGroupHandlers {
     }
 
     /// Makes the machine section of daemon session `session` a remote group; nothing for an unnamed session.
-    /// New Remote Group, New Cloud Workspace and a new Cloud machine call it: a Cloud machine's workspaces sit in one group.
-    /// `doc`: the app's own sidebar document.
+    /// Only New Remote Group, which a person asks for, calls it: a Cloud workspace goes where any new workspace goes, in no
+    /// group of its machine's (Leo 2026-11-06). `doc`: the app's own sidebar document.
     static func mark(session: String?, name: String? = nil, doc: SidebarDocument) {
         if let session { doc.activeStore?.markHostGroup(session: session, title: RemoteStrings.newGroupTitle, name: name) }
     }

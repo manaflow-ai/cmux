@@ -51,13 +51,23 @@ import Foundation
     /// (``paneGone(_:in:)``) settles at once: waiting for a snapshot left it applying, and its
     /// provisional pane came back. A cancelled creation stays while the records hold what it
     /// made (``CancelledCreation``).
-    static func awaitsRecords(_ intent: PendingIntent, in store: DaemonStore) -> Bool {
+    static func awaitsRecords(_ intent: PendingIntent, snapshot: Bool = false, in store: DaemonStore) -> Bool {
         if intent.closeWhenCreated { return CancelledCreation.daemonHolds(intent, in: store) }
+        if intent.standInClosed {
+            // A closed stand-in's fresh tab stays hidden until its close commits (``CancelledCreation/closeStandIn(_:in:)``).
+            if CancelledCreation.freshTabHeld(intent, in: store) { return true }
+            // Not seen yet (its close never went out): the daemon's dock pane and layout can come before the fresh
+            // tab, so it is waited for, up to a snapshot, which holds everything the daemon made.
+            if intent.closeAttempts == 0, !snapshot { return true }
+        }
         switch intent.kind {
-        case .splitPane(_, _, _, let provisional), .dockTab(_, _, let provisional, _, _):
+        case .splitPane(_, _, _, let provisional), .dockTab(_, _, let provisional, _, _), .splitTab(_, _, _, _, let provisional):
             return !daemonPlaces(provisional, in: store) && !paneGone(intent, in: store)
         case .closeTabs(let surfaces):
             return TabCloseOverlay(store: store).daemonHolds(surfaces)
+        case .closeStandInPane:
+            // Stays until the records drop the daemon's pane (its close committed).
+            return CancelledCreation.closingPane(intent.kind, in: store).map { $0.handle.rawValue < ProvisionalPane.firstHandle } ?? false
         case .createWorkspace(let provisional, _):
             // Cmd-N's workspace settles only once the daemon's workspace holds a tab: before
             // that, undoing the overlay would show the window an empty workspace for a turn.
@@ -95,7 +105,8 @@ import Foundation
         for entry in store.intentLog.entries {
             switch entry.kind {
             case .splitPane(_, _, _, let provisional) where provisional.handle == handle,
-                 .dockTab(_, _, let provisional, _, _) where provisional.handle == handle: return .pane(provisional.paneID)
+                 .dockTab(_, _, let provisional, _, _) where provisional.handle == handle,
+                 .splitTab(_, _, _, _, let provisional) where provisional.handle == handle: return .pane(provisional.paneID)
             case .createWorkspace(let provisional, _) where provisional.pane == handle: return .workspace(provisional.key)
             default: continue
             }
@@ -108,7 +119,8 @@ import Foundation
         store.intentLog.entries.contains { entry in
             guard !entry.closeWhenCreated else { return false }
             switch (entry.kind, origin) {
-            case (.splitPane(_, _, _, let provisional), .pane(let paneID)), (.dockTab(_, _, let provisional, _, _), .pane(let paneID)):
+            case (.splitPane(_, _, _, let provisional), .pane(let paneID)), (.dockTab(_, _, let provisional, _, _), .pane(let paneID)),
+                 (.splitTab(_, _, _, _, let provisional), .pane(let paneID)):
                 return provisional.paneID == paneID
             case (.createWorkspace(let provisional, _), .workspace(let key)): return provisional.key == key
             default: return false
@@ -142,8 +154,9 @@ import Foundation
         store.index.panesByResource[ResourceID(rawValue: provisional.paneID)].flatMap { $0.handle != provisional.handle ? $0 : nil }
     }
 
+    /// `empty`: the provisional pane holds no tab of its own (a tab's split moves its tab in, ``ProvisionalTabSplit``).
     static func apply(target: PaneID, direction: SplitDirection, ratio: Double, provisional: ProvisionalPane,
-                      to store: DaemonStore) -> IntentUndo? {
+                      empty: Bool = false, to store: DaemonStore) -> IntentUndo? {
         let daemon = daemonPane(provisional, in: store)
         guard !daemonPlaces(provisional, in: store) else { return nil }
         let leaf = daemon?.handle ?? provisional.handle
@@ -157,24 +170,39 @@ import Foundation
         if let row = provisional.row {
             return applyRow(row, below: target, leaf: leaf, daemon: daemon, provisional: provisional, screen: screen, in: store)
         }
-        guard let layout = split(screen.layout, target, direction, ratio, leaf, provisional.splitID) else { return nil }
+        let around = provisional.around
+        let before = provisional.before
+        let equalizesEven = around == nil && provisional.sizing == .even
+        // Around a split, only the tree that holds it takes the new pane (cmux-tui `split_around`); the screen's compat
+        // tree beside its columns may not name it.
+        guard var layout = split(screen.layout, target, direction, ratio, leaf, provisional.splitID, around: around, before: before)
+            ?? (around != nil && !screen.columns.isEmpty ? screen.layout : nil) else { return nil }
+        if equalizesEven && screen.columns.isEmpty {
+            layout = ProvisionalSplitEqualizer.equalizeChain(in: layout, containing: leaf, direction: direction)
+        }
         // The target's column tree (and row tree) take the split too; a tree the split cannot
         // reach leaves the intent unapplied, as cmux-tui would refuse it.
         var reached = true
         let columns = screen.columns.map { column -> ColumnSnapshot in
             guard column.layout.paneIDs.contains(target) else { return column }
             var column = column
-            guard let tree = split(column.layout, target, direction, ratio, leaf, provisional.splitID) else {
+            guard var tree = split(column.layout, target, direction, ratio, leaf, provisional.splitID, around: around, before: before) else {
                 reached = false
                 return column
+            }
+            if equalizesEven && column.rows.isEmpty {
+                tree = ProvisionalSplitEqualizer.equalizeChain(in: tree, containing: leaf, direction: direction)
             }
             column.layout = tree
             column.rows = column.rows.map { row -> RowSnapshot in
                 guard row.layout.paneIDs.contains(target) else { return row }
                 var row = row
-                guard let rowTree = split(row.layout, target, direction, ratio, leaf, provisional.splitID) else {
+                guard var rowTree = split(row.layout, target, direction, ratio, leaf, provisional.splitID, around: around, before: before) else {
                     reached = false
                     return row
+                }
+                if equalizesEven {
+                    rowTree = ProvisionalSplitEqualizer.equalizeChain(in: rowTree, containing: leaf, direction: direction)
                 }
                 row.layout = rowTree
                 return row
@@ -188,9 +216,12 @@ import Foundation
         screen.layout = layout
         if columns != screen.columns { screen.columns = columns }
         guard daemon == nil else { return undo }
-        let pane = model(of: provisional, in: store)
-        let after = (screen.panes.firstIndex { $0.handle == target } ?? screen.panes.count - 1) + 1
-        screen.panes.insert(pane, at: min(after, screen.panes.count))
+        let pane = model(of: provisional, empty: empty, in: store)
+        // The daemon lists a screen's panes in its layout's order: a pane split before its target comes before it.
+        let at = before
+            ? (screen.panes.firstIndex { $0.handle == target } ?? screen.panes.count)
+            : (screen.panes.firstIndex { $0.handle == target } ?? screen.panes.count - 1) + 1
+        screen.panes.insert(pane, at: min(at, screen.panes.count))
         store.index.insert(pane, in: screen)
         return undo
     }
@@ -265,12 +296,12 @@ import Foundation
 
     /// The one model of `provisional` while its intent is pending: every restore shows the same
     /// object, and the daemon's pane-added takes it over (``DaemonStore/confirmedPane(_:)``).
-    private static func model(of provisional: ProvisionalPane, in store: DaemonStore) -> PaneModel {
+    private static func model(of provisional: ProvisionalPane, empty: Bool = false, in store: DaemonStore) -> PaneModel {
         if let model = store.provisionalPanes[provisional.paneID] { return model }
         let tab = provisional.tab ?? TabSnapshot(surface: provisional.surface, tabResourceID: ResourceID(rawValue: provisional.tabID),
                                                  terminalID: TerminalID(rawValue: provisional.terminalID), kind: .pty, cwd: provisional.cwd)
         let model = PaneModel(PaneSnapshot(id: provisional.handle, resourceID: ResourceID(rawValue: provisional.paneID),
-                                           tabs: [tab]))
+                                           tabs: empty ? [] : [tab]))
         store.provisionalPanes[provisional.paneID] = model
         return model
     }
@@ -292,20 +323,27 @@ import Foundation
         if screen.columns != columns { screen.columns = columns }
     }
 
-    /// `node` with the leaf `target` replaced by a split of `target` and `new`, or nil when the
-    /// leaf is not in it (or sits in a stack, which `split` turns into its own layout). The new
-    /// split has no handle until the daemon's arrives; `splitID` is its public id.
+    /// `node` with the leaf `target` replaced by a split of `target` and `new` (`new` first when
+    /// `before`, as `split {before: true}` makes it), or nil when the leaf is not in it (or sits
+    /// in a stack, which `split` turns into its own layout). The new split has no handle until
+    /// the daemon's arrives; `splitID` is its public id. With `around`, the split `around` (whose
+    /// last pane is `target`) is wrapped whole instead, `new` after it (cmux-tui `split_around`;
+    /// cmux-layout-reducer `divider_insert::split_around`).
     private static func split(_ node: LayoutNode, _ target: PaneID, _ direction: SplitDirection, _ ratio: Double,
-                              _ new: PaneID, _ splitID: String) -> LayoutNode? {
+                              _ new: PaneID, _ splitID: String, around: SplitID? = nil, before: Bool = false) -> LayoutNode? {
         switch node {
-        case .leaf(let pane) where pane == target:
+        case .leaf(let pane) where pane == target && around == nil:
             return .split(id: nil, resourceID: ResourceID(rawValue: splitID), direction: direction, ratio: ratio,
-                          a: .leaf(target), b: .leaf(new))
+                          a: .leaf(before ? new : target), b: .leaf(before ? target : new))
+        case .split(let id, _, _, _, _, _) where id != nil && id == around:
+            guard node.paneIDs.last == target else { return nil }
+            return .split(id: nil, resourceID: ResourceID(rawValue: splitID), direction: direction, ratio: ratio,
+                          a: node, b: .leaf(new))
         case .split(let id, let resourceID, let dir, let r, let a, let b):
-            if let a = split(a, target, direction, ratio, new, splitID) {
+            if let a = split(a, target, direction, ratio, new, splitID, around: around, before: before) {
                 return .split(id: id, resourceID: resourceID, direction: dir, ratio: r, a: a, b: b)
             }
-            if let b = split(b, target, direction, ratio, new, splitID) {
+            if let b = split(b, target, direction, ratio, new, splitID, around: around, before: before) {
                 return .split(id: id, resourceID: resourceID, direction: dir, ratio: r, a: a, b: b)
             }
             return nil

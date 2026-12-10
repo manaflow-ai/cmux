@@ -5,11 +5,11 @@ import CmuxNextWorkspaceRepair
 extension EmptyWorkspaceRepair {
     /// The repair of `daemon`'s workspaces: its connection creates and
     /// closes, its registry gives the cause, its store the epoch.
-    convenience init(daemon: DaemonService) {
+    convenience init(daemon: DaemonService, targetSize: (@MainActor () -> CellSize?)? = nil) {
         self.init(store: daemon.store, create: { [weak daemon] key in
             guard let daemon, let connection = daemon.connection else { throw DaemonError.notConnected }
-            let cwd = daemon.defaultCwd
-            return try await connection.createTerminal(in: key, cwd: cwd).surface
+            let cwd = NewTerminalStart.defaultFolder(on: daemon)
+            return try await connection.createTerminal(in: key, cwd: cwd, size: targetSize?()).surface
         }, close: { [weak daemon] key in
             guard let daemon, let connection = daemon.connection else { throw DaemonError.notConnected }
             // No tab is left, so no terminal to end here.

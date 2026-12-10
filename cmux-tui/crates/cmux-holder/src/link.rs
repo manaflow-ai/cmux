@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use crate::client::Spawned;
 use crate::wire::{self, In, Kind, Out};
-use crate::{ExitStatus, Listed, SpawnRequest};
+use crate::{ExitStatus, Listed, SpawnRequest, suspend};
 
 /// Where one terminal's events go. Called on the link's reader thread, in
 /// stream order; an implementation must not block on the link.
@@ -77,17 +77,22 @@ struct State {
     spawns: HashMap<u32, SyncSender<SpawnReply>>,
     /// ADOPTs waiting for the holder's [`Kind::Adopted`] (wire version 5).
     adopts: HashMap<u32, SyncSender<AdoptReply>>,
+    /// SUSPEND_NOTICEs waiting for the holder's answer (wire version 6), by nonce.
+    quiesces: HashMap<u64, SyncSender<()>>,
     open: bool,
 }
 
 /// A SPAWN that started no terminal: the holder refused it (its ERROR
 /// answer), or the link was already lost before it went out.
 #[derive(Debug)]
-struct NotStarted(String);
+struct NotStarted {
+    message: String,
+    pty_exhausted: bool,
+}
 
 impl std::fmt::Display for NotStarted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
+        f.write_str(&self.message)
     }
 }
 
@@ -100,6 +105,31 @@ impl std::error::Error for NotStarted {}
 /// to the same holder.
 pub fn spawn_may_have_started(error: &io::Error) -> bool {
     !error.get_ref().is_some_and(|inner| inner.is::<NotStarted>())
+}
+
+/// Whether a [`HolderLink::spawn`] failure reported that the system had no free PTY.
+pub fn spawn_found_no_free_pty(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<NotStarted>())
+        .is_some_and(|e| e.pty_exhausted)
+}
+
+/// Fallback classification for an older holder that outlived an upgrade and sent
+/// `SPAWN_FAILED` with an `open a PTY:` message instead of `PTY_EXHAUSTED`.
+fn legacy_pty_exhausted_message(message: &str) -> bool {
+    if !message.starts_with("open a PTY:") {
+        return false;
+    }
+    const MARKERS: [&str; 6] = [
+        "Device not configured",
+        "No such device or address",
+        "No space left on device",
+        "Too many open files",
+        "Resource temporarily unavailable",
+        "(os error 6)",
+    ];
+    MARKERS.iter().any(|marker| message.contains(marker))
 }
 
 /// A holder's answer to an ADOPT, still on its way ([`HolderLink::adopt`]):
@@ -162,7 +192,25 @@ impl HolderLink {
         on_lost: Box<dyn FnOnce(LinkEnd) + Send>,
         spawn_timeout: Duration,
     ) -> io::Result<(Arc<Self>, Vec<Listed>)> {
-        let (client, listed) = crate::client::HolderClient::connect(socket, token)?;
+        let connected = crate::client::HolderClient::connect(socket, token)?;
+        Self::from_client(connected, on_lost, spawn_timeout)
+    }
+
+    /// The link of a connect the holder answered late
+    /// ([`crate::client::PendingClient`], after its `welcomed` returned
+    /// `Ok`): as [`Self::connect`] from there on.
+    pub fn from_pending(
+        pending: crate::client::PendingClient,
+        on_lost: Box<dyn FnOnce(LinkEnd) + Send>,
+    ) -> io::Result<(Arc<Self>, Vec<Listed>)> {
+        Self::from_client(pending.into_client(), on_lost, SPAWN_TIMEOUT)
+    }
+
+    fn from_client(
+        (client, listed): (crate::client::HolderClient, Vec<Listed>),
+        on_lost: Box<dyn FnOnce(LinkEnd) + Send>,
+        spawn_timeout: Duration,
+    ) -> io::Result<(Arc<Self>, Vec<Listed>)> {
         let (stream, reader, version) = client.into_parts();
         match stream.set_read_timeout(None) {
             Ok(()) => {}
@@ -234,7 +282,7 @@ impl HolderLink {
             if !state.open {
                 return Err(io::Error::new(
                     io::ErrorKind::BrokenPipe,
-                    NotStarted("holder link lost".to_string()),
+                    NotStarted { message: "holder link lost".to_string(), pty_exhausted: false },
                 ));
             }
             state.sinks.insert(chan, sink);
@@ -384,6 +432,33 @@ impl HolderLink {
         self.send(Kind::Detach, chan, &[], None)
     }
 
+    /// Tell the holder its guest is about to be snapshotted (wire version 6,
+    /// `crate::suspend`) and wait up to the notice's deadline for its answer.
+    /// True when it answered; false when the deadline passed or the holder is
+    /// older (it is not told: it sees a long pause, which it survives). The
+    /// caller snapshots either way.
+    pub fn suspend_notice(&self, notice: suspend::SuspendNotice) -> io::Result<bool> {
+        if !suspend::carries(self.version) {
+            return Ok(false);
+        }
+        let (reply, answer) = sync_channel(1);
+        self.lock().quiesces.insert(notice.nonce, reply);
+        let sent = self.send(Kind::SuspendNotice, 0, &notice.encode(), None);
+        let quiesced = sent.as_ref().is_ok()
+            && answer.recv_timeout(Duration::from_millis(notice.deadline_ms.into())).is_ok();
+        self.lock().quiesces.remove(&notice.nonce);
+        sent.map(|()| quiesced)
+    }
+
+    /// Tell the holder its guest runs again after a restore (wire version 6);
+    /// an older holder is not told.
+    pub fn resumed(&self, resumed: &suspend::Resumed) -> io::Result<()> {
+        if !suspend::carries(self.version) {
+            return Ok(());
+        }
+        self.send(Kind::Resumed, 0, &resumed.encode(), None)
+    }
+
     pub fn write(&self, chan: u32, bytes: &[u8]) -> io::Result<()> {
         for chunk in bytes.chunks(wire::MAX_PAYLOAD) {
             self.send(Kind::Write, chan, chunk, None)?;
@@ -424,6 +499,9 @@ impl HolderLink {
         for (_, reply) in state.adopts.drain() {
             let _ = reply.try_send(Err(lost()));
         }
+        // A lost link answers no notice: dropping the waiter's sender wakes
+        // it at once with no answer (false), so it does not run out its deadline.
+        state.quiesces.clear();
     }
 }
 
@@ -515,7 +593,13 @@ fn read_loop(
                             acked.remove(&chan);
                         }
                         if let Some(waiter) = waiter {
-                            let _ = waiter.try_send(Err(io::Error::other(NotStarted(message))));
+                            let pty_exhausted = code == crate::error_code::PTY_EXHAUSTED
+                                || (code == crate::error_code::SPAWN_FAILED
+                                    && legacy_pty_exhausted_message(&message));
+                            let _ = waiter.try_send(Err(io::Error::other(NotStarted {
+                                message,
+                                pty_exhausted,
+                            })));
                         } else {
                             if let Some(adoption) = adoption {
                                 let _ = adoption.try_send(Err(io::Error::other(message.clone())));
@@ -575,6 +659,13 @@ fn read_loop(
                         && let Some(sink) = link.lock().sinks.get(&chan).cloned()
                     {
                         sink.gap(requested, oldest);
+                    }
+                }
+                Some(Kind::SuspendNotice) => {
+                    if let Ok(nonce) = suspend::decode_quiesced(&frame.payload)
+                        && let Some(waiter) = link.lock().quiesces.remove(&nonce)
+                    {
+                        let _ = waiter.try_send(());
                     }
                 }
                 Some(Kind::Exit) => {

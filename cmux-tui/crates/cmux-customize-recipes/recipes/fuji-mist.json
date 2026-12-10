@@ -1,0 +1,9 @@
+{
+  "cmuxProfile": 1,
+  "name": "fuji-mist",
+  "description": "Hokusai's Mount Fuji behind pale glass.",
+  "settings": {
+    "appearance.themeFile": "fuji-mist",
+    "markdown.font.preset": "serif"
+  }
+}

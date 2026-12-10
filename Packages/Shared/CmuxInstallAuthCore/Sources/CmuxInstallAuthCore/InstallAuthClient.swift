@@ -140,6 +140,13 @@ public actor InstallAuthClient {
         return try await task.value
     }
 
+    /// A valid install token, minted in the caller's own task, so cancelling the caller cancels
+    /// the mint's requests. For a client with one caller: nothing is shared with other callers.
+    public func installTokenInCallerTask() async throws -> String {
+        if let token, token.expiresAt.timeIntervalSince(now()) > Self.refreshMargin { return token.value }
+        return try await mintRecovering()
+    }
+
     /// The op classes the phone's install asks for (``InstallProfile/ios``).
     public static let grantClasses = InstallProfile.ios.opClasses
 
@@ -318,13 +325,16 @@ public actor InstallAuthClient {
             (status, data) = try await transport.post(path, json: body, bearer: bearer,
                                                       headers: Self.headers(clientVersion: clientVersion))
         } catch {
-            throw InstallAuthError.transport
+            throw InstallAuthError.transport(path: path, urlErrorCode: (error as? URLError)?.code.rawValue)
         }
         guard let reply = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw status == 200 ? InstallAuthError.malformedReply : InstallAuthError.refused("http_\(status)")
         }
         guard (200..<300).contains(status) else {
-            let code = reply["code"] as? String
+            // A refusal names its code at the top (`{"code": ...}`, the auth routes) or inside `error`
+            // (`{"error": {"code": ...}}`, the build-space gate production answers a dev build with): either is
+            // the refusal's name, so a log says `build_space.not_allowed`, not a bare `http_403`.
+            let code = reply["code"] as? String ?? (reply["error"] as? [String: Any])?["code"] as? String
             if code == "client.too_old" {
                 throw InstallAuthError.clientTooOld(minimumVersion: reply["minimum_version"] as? String)
             }

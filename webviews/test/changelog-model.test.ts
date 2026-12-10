@@ -2,6 +2,7 @@
 // (scripts/cmux-next/release-notes.py). The page must show the line once, not "Title  Title".
 import { expect, test } from "bun:test";
 import { releaseView } from "../src/pages/changelog/model";
+import { parseCompareMode } from "../src/pages/changelog/store";
 import type { ReleaseNotes, WhatsNewEntry } from "../src/pages/changelog/types";
 
 function entry(id: string, title: string, summary: string): WhatsNewEntry {
@@ -179,4 +180,40 @@ test("a reviewed entry keeps its words and its summary", () => {
       "Everything comes back where you left it.",
     ],
   ]);
+});
+
+// No picture, clip or before/after pair reaches the page (Lucas, 2026-12-08): not from a What's New
+// entry, a highlight file or a digest entry's highlight, today or in later notes.
+const after = { url: "data:image/png;base64,QUZURVI=", kind: "image", alt: "The sidebar now", role: "after" as const };
+const before = {
+  url: "data:image/png;base64,QkVGT1JF",
+  kind: "image",
+  alt: "The sidebar before",
+  role: "before" as const,
+};
+
+test("a release with pictures shows none of them", () => {
+  const withMedia = notes([
+    {
+      ...entry("sidebar", "A calmer sidebar", "Rows line up."),
+      media: { kind: "image", light: after.url, dark: after.url, alt: { en: after.alt } },
+    },
+    entry("tabs", "Tabs that remember", "Tabs come back."),
+  ]);
+  withMedia.highlights = [
+    { id: "tabs", title: "Tabs that remember", body: "Tabs come back.", media: [after, before] },
+    { id: "clip", title: "A new tour", body: "Watch it.", media: [{ ...after, kind: "video" }] },
+  ];
+  const view = releaseView(withMedia, "en");
+  const items = [view.hero, ...view.groups.flatMap((g) => g.items)].filter((i) => i !== undefined);
+  expect(items.length).toBeGreaterThan(0);
+  expect(view.hero).toBeUndefined();
+  expect(items.filter((i) => i.media)).toEqual([]);
+});
+
+test("the route names the compare mode; the dragged split by default", () => {
+  expect(parseCompareMode("#/?compare=side")).toBe("side");
+  expect(parseCompareMode("#/?compare=toggle")).toBe("toggle");
+  expect(parseCompareMode("#/?compare=other")).toBe("slider");
+  expect(parseCompareMode("")).toBe("slider");
 });

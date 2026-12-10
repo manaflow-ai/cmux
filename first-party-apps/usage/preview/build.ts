@@ -28,7 +28,7 @@ const files: Record<string, unknown> = {
   "source-error.json": {
     ...base,
     ops: {
-      "account.list": usageValue(now, { sources: [{ id: "subrouter", ok: true, error: null }, { id: "coderouter", ok: false, error: { code: "coderouter.unreachable", message: "unreachable" } }] }),
+      "account.list": usageValue(now, { sources: [{ id: "gateway", ok: true, error: null }, { id: "coderouter", ok: false, error: { code: "coderouter.unreachable", message: "unreachable" } }] }),
       "account.usage": historyValue(now, { claude: 0.5, codex: 1.0 })
     }
   },

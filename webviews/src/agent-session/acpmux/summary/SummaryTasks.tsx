@@ -14,8 +14,9 @@ import { useT } from "../i18n";
 import { Icon } from "../icons/Icon";
 import { rowIconSize } from "../icons/iconSize";
 import { openProcessTerminal } from "../processTerminal";
-import { arrivalKey, type BackgroundCommand, sendLabel, splitCommands } from "../session-info/processes";
-import { COMMAND_STATE, StopButton } from "../session-info/TasksSection";
+import { arrivalKey, type BackgroundCommand, sendLabel, splitCommands, stopId } from "../session-info/processes";
+import { StopButton } from "../session-info/TasksSection";
+import { COMMAND_STATE } from "../session-info/tasksSectionModel";
 import { RunningElapsed, SummaryTaskClock } from "./SummaryTaskClock";
 
 const ROW_ICON = rowIconSize(12);
@@ -78,9 +79,7 @@ export function SummaryTasks({
             )}
           </span>
         </button>
-        {live && command.processId && onStop && (
-          <StopButton id={command.processId} name={command.command} stop={onStop} />
-        )}
+        {live && stopId(command) && onStop && <StopButton id={stopId(command)!} name={command.command} stop={onStop} />}
       </li>
     );
   };

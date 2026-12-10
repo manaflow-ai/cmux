@@ -7,11 +7,11 @@ import { installDom } from "./testDom";
 
 const restore = installDom();
 afterAll(() => restore());
-const { renderPage, settle } = await import("./testing");
+const { renderCard, settle } = await import("./testing");
+const { Backdrops } = await import("./components/HostCards");
 
 async function thisWorkspace(appBackground: string, workspaceValue: string | null) {
-  const page = await renderPage({
-    path: "/settings/appearance?workspace=ws-1",
+  const page = await renderCard(<Backdrops workspace="ws-1" />, {
     mock: {
       values: { "appearance.background": appBackground },
       workspaceBackgrounds: [{ workspace: "ws-1", title: "Research", value: workspaceValue, opacity: null }],
@@ -23,6 +23,37 @@ async function thisWorkspace(appBackground: string, workspaceValue: string | nul
   await settle();
   return { page, picker, slider: () => picker.querySelector("[data-workspace-opacity]") };
 }
+
+test("the background deep link reveals the saved tile once per visit", async () => {
+  const options = {
+    mock: {
+      values: { "appearance.background": "starryNight" },
+      workspaceBackgrounds: [{ workspace: "ws-1", title: "Research", value: null }],
+    },
+  };
+  const page = await renderCard(<Backdrops focus="appearance.background" workspace="ws-1" />, options);
+  try {
+    const savedTile = () => page.container.querySelector('[aria-label="The Starry Night"]');
+    expect(savedTile()).not.toBeNull();
+    expect(document.activeElement).toBe(savedTile());
+    const scope = page.container.querySelector<HTMLInputElement>('[aria-label="This Workspace (Research)"]')!;
+    await act(async () => {
+      scope.focus();
+      scope.click();
+    });
+    expect(scope.checked).toBe(true);
+    expect(document.activeElement).toBe(scope);
+  } finally {
+    page.unmount();
+  }
+  // A fresh visit with the background focus reveals the active tile again.
+  const again = await renderCard(<Backdrops focus="appearance.background" workspace="ws-1" />, options);
+  try {
+    expect(document.activeElement).toBe(again.container.querySelector('.backdrop-tile[aria-pressed="true"]'));
+  } finally {
+    again.unmount();
+  }
+});
 
 test("the slider shows over the workspace's own picture or the one it follows", async () => {
   const own = await thisWorkspace("none", "starryNight");
@@ -62,5 +93,28 @@ test("This Workspace's Opacity over Art reaches 100%", async () => {
   const input = slider()!.querySelector<HTMLInputElement>('input[type="range"]')!;
   expect(input.min).toBe("0");
   expect(input.max).toBe("1");
+  page.unmount();
+});
+
+// https://github.com/manaflow-ai/cmux/issues/65781: a drag that starts on WebKit's thumb ends with a
+// mouseup and no pointerup. The workspace's opacity is saved then, not left waiting for a blur
+// (closing Settings before one dropped it).
+test("a drag on This Workspace's Opacity thumb saves once on its mouseup, with no pointerup", async () => {
+  const { page, slider } = await thisWorkspace("none", "starryNight");
+  const saved: (number | null)[] = [];
+  page.store.setWorkspaceOpacity = async (_workspace, opacity) => {
+    saved.push(opacity);
+    return true;
+  };
+  const input = slider()!.querySelector<HTMLInputElement>('input[type="range"]')!;
+  await act(async () => input.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, "0.4");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(saved).toEqual([]);
+  await act(async () => input.dispatchEvent(new window.MouseEvent("mouseup", { bubbles: true })));
+  await settle();
+  expect(saved).toEqual([0.4]);
   page.unmount();
 });

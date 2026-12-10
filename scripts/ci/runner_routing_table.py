@@ -9,8 +9,7 @@ ask whether the job needed macOS. This module asks.
 
 * `job_classes`: what kind of work a job does, and whether that kind of work
   needs macOS (`"needs": "macos"`), runs on Linux (`"needs": "linux"`), or
-  runs anywhere (`"needs": "any"`: fleet Linux first, then a free owned mini,
-  Blacksmith Linux last, through scripts/ci/portable_job_placement.py).
+  runs anywhere (`"needs": "any"`: it takes cmux-linux).
 * `macos_jobs`: every workflow job whose `runs-on:` can route to macOS,
   as `"<workflow file>#<job id>"`, mapped to its class.
 
@@ -31,8 +30,8 @@ ask whether the job needed macOS. This module asks.
 * a job of an `any` class does not take portable placement's fleet Linux
   output, then its mini output, then a Blacksmith label, in that order
   (portable_order()); nightly.yml's light jobs read build-nightly-app's
-  light-job placement (its fleet Linux output where it has one, then its mini
-  output, then a Blacksmith label) instead.
+  light-job placement (its mini output, then the nightly-only Mac pool) instead,
+  never fleet Linux or Blacksmith: nightlies run only on our own Mac minis.
 
 `linux_followup`, `placement_followup` and `picker_followup` exist only so the
 table can describe today's tree: an existing job that should move but has not yet. A new
@@ -51,6 +50,8 @@ Usage:
   python3 scripts/ci/runner_routing_table.py check
   python3 scripts/ci/runner_routing_table.py inventory   # print routed jobs
 """
+# guard-inputs: .github/workflows/
+# iter_jobs() walks WORKFLOWS, or a test's own fixture folder.
 
 from __future__ import annotations
 
@@ -62,6 +63,18 @@ from pathlib import Path
 from typing import Any, Iterable
 
 import yaml
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
+
+sys.path.append(str(Path(__file__).resolve().parents[2] / "tests"))
+import workflow_jobs  # noqa: E402 - tests/workflow_jobs.py, the one reader of a job's runs-on
+# The light-job credential guard moved to hosted_light_policy.py (RFD 0106 row R3); its expression helpers
+# are read from there.
+from hosted_light_policy import (  # noqa: E402,F401
+    BOOLEAN_TERM, CALL, COMPARISON, EPHEMERAL_MIRROR_TERM, EXPRESSION, FORK_PR_BLACKSMITH,
+    FORK_WRAPPED_POOL_READ, PICKER_OUTPUT, TRUSTED_SELECTOR_TAIL, _balanced, _picker_value_term,
+    _routing_environment, _split_top, _unwrap, action_expressions, hosted_light_policy, nightly_reservation,
+    referenced_secrets, value_terms)
 
 ROOT = Path(__file__).resolve().parents[2]
 MAP_PATH = ROOT / ".github" / "runners.json"
@@ -70,30 +83,38 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 # Text in a runs-on expression that means "this can be a Mac". Owned Mac pools
 # are glaeda-* labels and the repository variables that name them.
 MACOS_HINT = re.compile(
-    r"macos|glaeda-|MACOS_RUNNER|CI_SIDE_LANE_RUNNER|CI_LIGHT_LANE_RUNNER"
-    r"|CI_NEXT_[A-Z_]*POOL|CI_SEED_TRUSTED_POOL|NIGHTLY_[A-Z_]*(RUNNER|POOL)"
+    # mac-*: RFD 0185's unified Mac labels (mac-gateway, mac-gui, mac-std, mac-nightly, mac-dev; cmux#61222 renamed
+    # glaeda-gateway-xcode-26.6 and the rest to them).
+    r"macos|glaeda-|\bmac-[a-z]|MACOS_RUNNER|CI_SIDE_LANE_RUNNER|CI_LIGHT_LANE_RUNNER"
+    # inputs.nightly_runner is a boolean (cmux-tui-build-package.yml: take the nightly Linux pool), not a label.
+    # vars.CMUX_TUI_NIGHTLY_RUNNER (#75617) overrides cmux-tui-artifacts.yml's Linux nightly label, not a Mac.
+    r"|CI_NEXT_[A-Z_]*POOL|CI_SEED_TRUSTED_POOL|(?<!inputs\.)(?<!CMUX_TUI_)NIGHTLY_[A-Z_]*(RUNNER|POOL)"
     r"|pr_[a-z_]*runner|macos_runner|mini_runner|pick-nightly-build-runner\.outputs\.helper"
     r"|early_(?!(?:linux|mini)_runner)[a-z_]+_runner",
     re.IGNORECASE,
 )
-NON_MAC_HINT = re.compile(r"ubuntu|linux|windows", re.IGNORECASE)
+NON_MAC_HINT = re.compile(r"ubuntu|linux|windows|cmux-need-|cmux-need-secret-", re.IGNORECASE)  # cmux-need-*: GCP Linux VMs; cmux-need-secret-*: the owned scaler's Linux labels
 
 NEEDS = ("macos", "linux", "any")
 
 PORTABLE_LINUX = re.compile(r"needs\.portable-placement\.outputs\.linux_runner$")
 PORTABLE_MINI = re.compile(r"needs\.portable-placement\.outputs\.mini_runner$")
 # nightly.yml's light jobs: build-nightly-app's last step places them (NIGHTLY=1) on a free mini, else
-# Blacksmith; build-nightly-remote-daemon, which builds beside the app, takes the Ghostty helper's owned
+# the nightly-only Mac pool; build-nightly-remote-daemon, which builds beside the app, takes the Ghostty helper's owned
 # Mac pick (pick-nightly-build-runner's helper) instead. A nightly job never takes vars.LINUX_RUNNER as it is;
-# fleet Linux comes only from a placement output that saw an idle runner (NIGHTLY_LINUX), before the mini.
+# a fleet Linux placement output (NIGHTLY_LINUX) is refused: nightlies run only on our own Mac minis.
 NIGHTLY_MINI = re.compile(r"needs\.(?:build-nightly-app\.outputs\.light_mini_runner|decide\.outputs\.early_mini_runner"
-                          r"|pick-nightly-build-runner\.outputs\.helper)$")
+                          r"|pick-nightly-build-runner\.outputs\.helper)$"
+                          # The nightly-only Mac pool itself: its minis run only nightly work, so a nightly control
+                          # with no placement takes it directly (nightlies run only on our own minis).
+                          r"|^vars\.CI_NIGHTLY_ONLY_RUNNER$")
 # nightly.yml's first job (decide) has no job before it to place it: attempt 1 of a nightly-next push asks for
 # glaeda's nightly slot, which only nightly jobs take, and the owned-pool rescue moves it to Blacksmith when no
 # slot takes it (its picker_followup says so).
 NIGHTLY_LINUX = ("needs.build-nightly-app.outputs.light_linux_runner", "needs.decide.outputs.early_linux_runner")
 NIGHTLY_SLOT = re.compile(r"vars\.CI_NIGHTLY_NEXT_BUILD_RUNNER$")
 BLACKSMITH_LINUX = re.compile(r"^'blacksmith-\d+vcpu-ubuntu-2404'$")
+ONE_LINUX_LABEL = "'cmux-linux'"
 POOL_REFERENCE = re.compile(r"^fromJSON\(vars\.RUNNER_POOLS\)\.([A-Za-z0-9_]+)$")
 
 
@@ -117,23 +138,44 @@ def blacksmith_linux_term(term: str, pools: dict[str, list[str]] | None = None,
     if match is None or (allowed_pools is not None and match.group(1) not in allowed_pools):
         return False
     members = (pool_members() if pools is None else pools).get(match.group(1), [])
-    return bool(members) and all(re.fullmatch(r"blacksmith-\d+vcpu-ubuntu-\d+(?:-arm)?", member)
-                                  for member in members)
+    blacksmith = [member for member in members if re.fullmatch(r"blacksmith-\d+vcpu-ubuntu-\d+(?:-arm)?", member)]
+    # Every x64 Linux pool leads with our own fleet label (#47803); the variable may name it or a Blacksmith size,
+    # and the pool's Blacksmith members are the overflow it moves to. Any other member is not this overflow.
+    return bool(blacksmith) and all(member in blacksmith or member in POOL_FLEET_MEMBERS
+                                    or POOL_SIZE_TIER.fullmatch(member) for member in members)
 
 
-def nightly_reservation(term: str) -> bool:
-    """The explicit all-nightly reservation, restricted to NEXT and attempt one.
+# The owned Linux label a declared x64 pool may lead with (.github/runners.json, #47803).
+POOL_FLEET_MEMBERS = ("cmux-fleet-linux-x64",)
+# The provider-agnostic size tier beside each Blacksmith size in a pool (cmux#75953: Linux jobs ask for
+# cmux-linux-{2,4,8,16,32}vcpu): the same overflow under its vendor-free name, so it is no other route.
+POOL_SIZE_TIER = re.compile(r"cmux-linux-\d+vcpu")
 
-    This exception is not a general permission to route a variable before fleet
-    admission. The exact label is enabled only after its managed runner enrolls.
+
+# Nightlies never run on Blacksmith (user, 2026-10-30): a nightly route's overflow is our own
+# nightly-only pool, the nightly build slot, or an ephemeral hosted Ubuntu runner.
+# 'mac-nightly' is RFD 0185's version-free name for the nightly slot (cmux#61222 renamed it in nightly.yml); the
+# old Xcode-versioned slot label is gone with the 26.6 pin (Xcode 27.2 fleet-wide, 2026-11-29).
+NIGHTLY_OVERFLOW = ("'glaeda-nightly-only-m4pro'", "'mac-nightly'", "'ubuntu-24.04'")
+
+
+def nightly_overflow_term(term: str) -> bool:
+    """Whether a nightly route term is an overflow that is never Blacksmith."""
+    return term.strip() in NIGHTLY_OVERFLOW
+
+
+def nightly_only_pool(runs_on: str) -> bool:
+    """Whether a nightly route ends on the nightly-only Mac pool (its variable, then its literal).
+
+    That pool is several minis that take only nightly work (glaeda-nightly-only-admit), not one label with
+    one host, so a nightly control that ends there needs no picker in front of it.
     """
-    parts = [part.strip() for part in _split_top(term, "&&")]
-    return (len(parts) == 5 and parts[0] == "github.repository == 'manaflow-ai/cmux'"
-            and parts[1] in ("needs.decide.outputs.track == 'nightly-next'",
-                             "github.ref == 'refs/heads/nightly-next'")
-            and parts[2:] == ["github.run_attempt == 1",
-                             "vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro'",
-                             "vars.CI_NIGHTLY_ONLY_RUNNER"])
+    text = json.loads(runs_on) if runs_on.startswith('"') else runs_on
+    expressions = EXPRESSION.findall(text)
+    if len(expressions) != 1:
+        return False
+    terms = [term.strip() for term in value_terms(expressions[0])]
+    return terms[-2:] == ["vars.CI_NIGHTLY_ONLY_RUNNER", "'glaeda-nightly-only-m4pro'"]
 
 
 def has_nightly_reservation(runs_on: str) -> bool:
@@ -147,7 +189,7 @@ def portable_order(runs_on: str, nightly: bool = False, pools: dict[str, list[st
     """Why a portable job's runs-on is out of the routing order, or "".
 
     The order (Leo's rulebook, 2026-10-31): fleet Linux, then a free mini, then Blacksmith as the
-    overflow. The value terms must read portable placement's linux_runner before its mini_runner,
+    overflow. A nightly route instead ends on ``NIGHTLY_OVERFLOW``: nightlies never run on Blacksmith. The value terms must read portable placement's linux_runner before its mini_runner,
     and end on a Blacksmith Linux label.
     """
     expressions = EXPRESSION.findall(json.loads(runs_on) if runs_on.startswith('"') else runs_on)
@@ -171,21 +213,21 @@ def portable_order(runs_on: str, nightly: bool = False, pools: dict[str, list[st
         admitted_terms = value_terms(admitted)
         if len(admitted_terms) != 1 or not re.fullmatch(r"needs\.decide\.outputs\.early_[a-z_]+_runner", admitted_terms[0]):
             return "early admission must use only its verified runner output"
-        if not alternatives[-1:] or not blacksmith_linux_term(
-                alternatives[-1], pools, {"linux_16", "linux_32"}):
-            return "early admission must retain measured Linux overflow"
+        if not alternatives[-1:] or not nightly_overflow_term(value_terms(alternatives[-1])[-1]):
+            return "early admission must retain an overflow that is never Blacksmith"
         if "needs.decide.outputs.early_attempt == format('{0}', github.run_attempt)" not in admitted:
             return "early admission must consume only its own attempt"
         return ""
     if nightly:
         if has_nightly_reservation(runs_on):
-            return "" if blacksmith_linux_term(terms[-1], pools) else "the nightly reservation lost its fallback"
+            return "" if nightly_overflow_term(terms[-1]) else "the nightly reservation lost its fallback"
         mini = next((i for i, term in enumerate(terms) if NIGHTLY_MINI.search(term) or NIGHTLY_SLOT.search(term)), None)
         if mini is None:
             return "it does not read needs.build-nightly-app.outputs.light_mini_runner (or the nightly slot)"
+        # Nightlies run only on our own Mac minis (Lawrence, 2026-11-03): never fleet Linux.
+        if any(name in runs_on for name in NIGHTLY_LINUX):
+            return "it reads a fleet Linux placement; nightlies run only on our own Mac minis"
         linux = -1
-        if "needs.decide.outputs.early_mini_runner" in runs_on or NIGHTLY_LINUX[0] in runs_on:
-            linux = next((i for i, term in enumerate(terms) if term.endswith(NIGHTLY_LINUX)), None)
     else:
         linux = next((i for i, term in enumerate(terms) if PORTABLE_LINUX.search(term)), None)
         mini = next((i for i, term in enumerate(terms) if PORTABLE_MINI.search(term)), None)
@@ -193,6 +235,11 @@ def portable_order(runs_on: str, nightly: bool = False, pools: dict[str, list[st
         return "it does not read needs.portable-placement.outputs.linux_runner and mini_runner"
     if linux > mini:
         return "it takes the mini before fleet Linux"
+    if nightly:
+        return "" if nightly_overflow_term(terms[-1]) else "it does not end on an overflow that is never Blacksmith"
+    # The one Linux label (scripts/ci/one_linux_label.py) is the owned Linux overflow after the mini.
+    if terms[-1] == ONE_LINUX_LABEL:
+        return ""
     if not blacksmith_linux_term(terms[-1], pools) or not any(
             blacksmith_linux_term(term, pools) for term in terms[mini + 1:]):
         return "it does not end on a Blacksmith Linux label after the mini"
@@ -207,90 +254,7 @@ def bypasses_placement(runs_on: str) -> bool:
     return bool(OWNED_LABEL_VARIABLE.search(runs_on)) and not PLACEMENT_OUTPUT.search(runs_on)
 
 
-# What a picker gives a runs-on: a picker or placement job's output, or a label the caller of a reusable
-# workflow (or a dispatcher) chose. The capability map (`fromJSON(needs.runners.outputs.map).<key>`) is
-# not one: it names one fixed label per key, whatever that label's queue holds.
-PICKER_OUTPUT = re.compile(r"(?<![\w.])(?:needs\.[\w-]+\.outputs\.(?!map\b)[\w-]+|inputs\.[\w-]+)(?![\w-])")
-# A value term that is a boolean, not a label: a negation, a comparison or a predicate call.
-BOOLEAN_TERM = re.compile(r"^(?:!|(?:contains|startsWith|endsWith|always|success|failure|cancelled)\s*\()",
-                          re.IGNORECASE)
-COMPARISON = ("==", "!=", "<=", ">=", "<", ">")
-
-
-def _picker_value_term(term: str) -> bool:
-    """Whether a value term yields a picker's label: it reads a picker output, as itself or through an
-    index or a call (`fromJSON(needs.p.outputs.runners)['label']`), and is not a boolean."""
-    if BOOLEAN_TERM.match(term) or any(len(_split_top(term, op)) > 1 for op in COMPARISON):
-        return False
-    return PICKER_OUTPUT.search(re.sub(r"'(?:[^']|'')*'", "''", term)) is not None
 MATRIX_VALUE = re.compile(r"^matrix\.([\w-]+)$")
-EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
-CALL = re.compile(r"^([A-Za-z]\w*)\((.*)\)$", re.DOTALL)
-
-
-def _split_top(text: str, operator: str) -> list[str]:
-    """`text` split on `operator` outside parentheses, brackets and quotes."""
-    parts, depth, quoted, start, index = [], 0, False, 0, 0
-    while index < len(text):
-        char = text[index]
-        if char == "'":
-            quoted = not quoted
-        elif not quoted and char in "([":
-            depth += 1
-        elif not quoted and char in ")]":
-            depth -= 1
-        elif not quoted and depth == 0 and text.startswith(operator, index):
-            parts.append(text[start:index])
-            index += len(operator)
-            start = index
-            continue
-        index += 1
-    parts.append(text[start:])
-    return parts
-
-
-def _unwrap(text: str) -> str:
-    text = text.strip()
-    while text.startswith("(") and text.endswith(")") and len(_split_top(text[1:-1], ")")) == 1 \
-            and _balanced(text[1:-1]):
-        text = text[1:-1].strip()
-    return text
-
-
-def _balanced(text: str) -> bool:
-    depth, quoted = 0, False
-    for char in text:
-        if char == "'":
-            quoted = not quoted
-        elif not quoted and char == "(":
-            depth += 1
-        elif not quoted and char == ")":
-            depth -= 1
-            if depth < 0:
-                return False
-    return depth == 0
-
-
-def value_terms(expression: str) -> list[str]:
-    """The terms of one GitHub expression that can become its value: the last `&&` operand of each `||`
-    alternative, with groups opened and `fromJSON(...)` read through. A term used only as a condition
-    (`needs.x.outputs.ok == 'true' && 'label'`) is not one."""
-    terms = []
-    for alternative in _split_top(_unwrap(expression), "||"):
-        alternative = _unwrap(alternative)
-        if len(_split_top(alternative, "||")) > 1:
-            terms += value_terms(alternative)
-            continue
-        value = _unwrap(_split_top(alternative, "&&")[-1])
-        if len(_split_top(value, "||")) > 1 or len(_split_top(value, "&&")) > 1:
-            terms += value_terms(value)
-            continue
-        call = CALL.match(value)
-        if call and call.group(1).lower() == "fromjson":
-            terms += value_terms(call.group(2))
-        else:
-            terms.append(value)
-    return terms
 
 
 def _picked_value(value: object, strategy: dict[str, Any], seen: frozenset[str] = frozenset()) -> bool:
@@ -348,7 +312,7 @@ def picked(job: dict[str, Any]) -> bool:
     through the matrix key it reads). Otherwise every run waits on the same label: a literal, a
     repository variable or a capability-map key."""
     strategy = job.get("strategy") if isinstance(job.get("strategy"), dict) else {}
-    return _picked_value(job.get("runs-on", ""), strategy)
+    return _picked_value(workflow_jobs.runs_on_items(job), strategy)
 
 
 class RoutingTableError(RuntimeError):
@@ -399,7 +363,7 @@ MAP_CAPABILITY = re.compile(r"outputs\.map\)\.([a-z0-9_]+)")
 
 
 def routes_to_macos(job: dict[str, Any]) -> bool:
-    runs_on = json.dumps(job.get("runs-on", ""))
+    runs_on = json.dumps(workflow_jobs.runs_on(job))
     # A job wired to the capability map names its capability key.
     capabilities = MAP_CAPABILITY.findall(runs_on)
     if capabilities and runs_on.count("${{") == 1:
@@ -420,220 +384,13 @@ def iter_jobs(workflows: Path = WORKFLOWS) -> Iterable[tuple[Job, bool]]:
             # visits in the callee's own file.
             if not isinstance(job, dict) or "uses" in job:
                 continue
-            yield Job(path.name, str(job_id), json.dumps(job.get("runs-on", "")), picked(job)), routes_to_macos(job)
-
-
-
-def action_expressions(text: str) -> Iterable[str]:
-    """GitHub expressions, whose quoted strings may contain the closing token."""
-    offset = 0
-    while (start := text.find("${{", offset)) >= 0:
-        index, quoted = start + 3, False
-        while index < len(text):
-            if text[index] == "'":
-                if quoted and text[index:index + 2] == "''":
-                    index += 2
-                    continue
-                quoted = not quoted
-            elif not quoted and text[index:index + 2] == "}}":
-                yield text[start + 3:index]
-                offset = index + 2
-                break
-            index += 1
-        else:
-            raise ValueError("unterminated GitHub expression")
-
-
-def referenced_secrets(value: Any) -> set[str]:
-    """Literal secret references in expressions; reject dynamic/context-wide access."""
-    if isinstance(value, dict):
-        return set().union(*(referenced_secrets(v) for v in value.values())) if value else set()
-    if isinstance(value, list):
-        return set().union(*(referenced_secrets(v) for v in value)) if value else set()
-    if not isinstance(value, str):
-        return set()
-    names: set[str] = set()
-    for expression in action_expressions(value):
-        # Keep quoted literals whole so text that merely says secrets.NAME is
-        # not a credential access. GitHub escapes a quote by doubling it.
-        tokens = re.findall(r"'(?:[^']|'')*'|[A-Za-z_][A-Za-z0-9_]*|[^\s]", expression)
-        for index, token in enumerate(tokens):
-            if token.lower() != "secrets" or index > 0 and tokens[index - 1] == ".":
-                continue
-            tail = tokens[index + 1:]
-            if len(tail) >= 2 and tail[0] == "." and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", tail[1]):
-                names.add(tail[1].upper())
-            elif len(tail) >= 3 and tail[0] == "[" and tail[2] == "]" and re.fullmatch(r"'[A-Za-z_][A-Za-z0-9_]*'", tail[1]):
-                names.add(tail[1][1:-1].upper())
-            else:
-                raise ValueError("secret references must name one literal declared secret")
-    return names
-
-
-FORK_PR_BLACKSMITH = re.compile(
-    r"github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name != github\.repository"
-    r" && 'blacksmith-\d+vcpu-ubuntu-2404'")
-EPHEMERAL_MIRROR_TERM = re.compile(
-    r"contains\(fromJSON\('\[\"blacksmith-\d+vcpu-ubuntu-2404\"(?:,\"blacksmith-\d+vcpu-ubuntu-2404\")*\]'\), "
-    r"vars\.LINUX_RUNNER\) && vars\.LINUX_RUNNER")
-# A pool read wrapped for forks, `(<fork pull request> && '<label>' || fromJSON(vars.RUNNER_POOLS).<pool>)`: a fork's
-# run gets no variables, so it keeps the label; every other run reads the pool. Forks are outside this exception.
-FORK_WRAPPED_POOL_READ = re.compile(
-    r"\((?:" + FORK_PR_BLACKSMITH.pattern + r") \|\| (fromJSON\(vars\.RUNNER_POOLS\)\.[a-z0-9_]+)\)")
-
-
-def _routing_environment(environment: object) -> bool:
-    """No environment, `ci-routing-agent`, or one expression whose only values are those two."""
-    if environment in (None, "", "ci-routing-agent"):
-        return True
-    if not isinstance(environment, str):
-        return False
-    expressions = EXPRESSION.findall(environment)
-    if len(expressions) != 1 or EXPRESSION.sub("", environment).strip():
-        return False
-    values = value_terms(expressions[0].strip())
-    return bool(values) and all(value in ("'ci-routing-agent'", "''") for value in values)
-
-
-def hosted_light_policy(map_path: Path = MAP_PATH, workflows: Path = WORKFLOWS) -> tuple[list[str], list[str]]:
-    """Validate the central light-job exception and emit exact shell-guard lines.
-
-    Existing fork-only routes stay outside this exception. A declaration never
-    permits a release environment, signing key, hosted Mac, or arbitrary label.
-    """
-    document = json.loads(map_path.read_text())
-    declarations = document.get("hosted_light_jobs", {})
-    classes = document.get("job_classes", {})
-    if not isinstance(declarations, dict):
-        return ["hosted_light_jobs must be an object"], []
-    problems, allowed, seen = [], [], set()
-    fork = "github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04'"
-    hosted = "github.run_attempt == 1 && 'ubuntu-24.04'"
-    paid = {"'blacksmith-8vcpu-ubuntu-2404'", "'blacksmith-16vcpu-ubuntu-2404'", "'blacksmith-32vcpu-ubuntu-2404'",
-            "fromJSON(vars.RUNNER_POOLS).linux_8", "fromJSON(vars.RUNNER_POOLS).linux_16",
-            "fromJSON(vars.RUNNER_POOLS).linux_32"}
-    sensitive = re.compile(r"secrets\.(?:APPLE|SIGN|CMUX_RELEASE|NOTARY)|codesign|notarytool|signing-keychain|gh release upload|softprops/action-gh-release", re.I)
-    for path in sorted(workflows.glob("*.y*ml")):
-        source = path.read_text()
-        workflow = yaml.safe_load(source) or {}
-        for name, job in (workflow.get("jobs") or {}).items():
-            key = f"{path.name}#{name}"
-            if key not in declarations or key.startswith("$"):
-                continue
-            seen.add(key)
-            entry = declarations[key]
-            issue = ""
-            if not isinstance(entry, dict) or classes.get(entry.get("class"), {}).get("needs") != "any" or not entry.get("reason"):
-                issue = "must declare a portable class and a reason"
-            elif not isinstance(job, dict) or "uses" in job:
-                issue = "must name a runnable lightweight job"
-            elif (not _routing_environment(job.get("environment"))
-                  or sensitive.search(json.dumps([workflow.get("env", {}), job]))):
-                issue = "cannot authorize release/signing credentials or operations"
-            elif re.search(r"(?:^|[-_])(sign|signer|signing|publish|promote|release)(?:[-_]|$)", str(name)) or str(name) in {"route-visual-gate-nightly", "published-in"}:
-                issue = "cannot authorize release/signing or credentialed publication routes"
-            if issue:
-                problems.append(f"hosted_light_jobs[{key!r}] {issue}")
-                continue
-            permitted = entry.get("allowed_secrets", [])
-            if (not isinstance(permitted, list)
-                    or any(not isinstance(secret, str) or not re.fullmatch(r"[A-Z_][A-Z0-9_]*", secret)
-                           for secret in permitted)):
-                problems.append(f"hosted_light_jobs[{key!r}] allowed_secrets must list literal secret names")
-                continue
-            try:
-                used = referenced_secrets([workflow.get("env", {}), job])
-            except ValueError as error:
-                problems.append(f"hosted_light_jobs[{key!r}] {error}")
-                continue
-            if any(re.match(r"(?:APPLE|SIGN|CMUX_RELEASE|NOTARY)", secret) for secret in used):
-                problems.append(f"hosted_light_jobs[{key!r}] cannot authorize release/signing credentials")
-                continue
-            if used - set(permitted):
-                problems.append(f"hosted_light_jobs[{key!r}] references undeclared secrets: {', '.join(sorted(used - set(permitted)))}")
-                continue
-            route = job.get("runs-on", "")
-            expressions = EXPRESSION.findall(route) if isinstance(route, str) else []
-            if len(expressions) != 1:
-                problems.append(f"hosted_light_jobs[{key!r}] must use an explicit attempt-aware runner expression")
-                continue
-            unwrapped = FORK_WRAPPED_POOL_READ.sub(r"\1", expressions[0].strip())
-            alternatives = [part.strip() for part in _split_top(unwrapped, "||")]
-            if alternatives and alternatives[0] == fork:
-                alternatives = alternatives[1:]
-            # A fork pull request's Blacksmith branch is outside this exception, like the fork branch above.
-            if alternatives and FORK_PR_BLACKSMITH.fullmatch(alternatives[0]):
-                alternatives = alternatives[1:]
-            if path.name == "nightly.yml" and alternatives and nightly_reservation(alternatives[0]):
-                alternatives = alternatives[1:]
-            text = " || ".join(alternatives)
-            if re.search(r"(?<![a-z-])macos-", text):
-                problems.append(f"hosted_light_jobs[{key!r}] never permits hosted macOS")
-                continue
-            if "ubuntu-24.04'" not in text:
-                # A declaration may precede the separate workflow routing change.
-                continue
-            track_hosted = "needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && 'ubuntu-24.04'"
-            hosted_terms = [part for part in alternatives if part in (hosted, track_hosted)]
-            pool = "fromJSON(vars.RUNNER_POOLS).linux"
-            if len(hosted_terms) != 1 or alternatives[-1] not in paid and not (alternatives[-1] == pool and not used):
-                problems.append(f"hosted_light_jobs[{key!r}] must use hosted Ubuntu on attempt 1 then measured paid retries")
-                continue
-            hosted_term = hosted_terms[0]
-            # Track-gating is required when a declared resolver also runs on
-            # non-NEXT tracks; a bare hosted branch would widen the exception.
-            if hosted_term == hosted and "needs.decide.outputs.track == 'nightly-next'" in text:
-                problems.append(f"hosted_light_jobs[{key!r}] must gate hosted Ubuntu to nightly-next")
-                continue
-            position = alternatives.index(hosted_term)
-            tail = alternatives[position + 1:]
-            measured16 = ("vars.LINUX_RUNNER == 'blacksmith-16vcpu-ubuntu-2404' && "
-                          "'blacksmith-16vcpu-ubuntu-2404'")
-            measured16_pool = ("vars.LINUX_RUNNER == 'blacksmith-16vcpu-ubuntu-2404' && "
-                               "fromJSON(vars.RUNNER_POOLS).linux_16")
-            # A retry may read the ephemeral LINUX_RUNNER mirror, bounded to Blacksmith labels
-            # (tests/test_ci_runner_pool_reconcile.py), then the overflow switch's failover
-            # (tests/test_ci_blacksmith_linux_failover.py), then the retry size.
-            if tail and EPHEMERAL_MIRROR_TERM.fullmatch(tail[0]):
-                tail = tail[1:]
-            switched = (len(tail) == 2 and tail[1] in paid and tail[0].startswith("vars.CI_CLOUD_OVERFLOW_SAVED && ")
-                        and tail[0].split(" && ", 1)[1] in paid)
-            # Or, for a job that holds no secret, the reconciled Linux pool's live member.
-            pooled = tail == [pool] and not used
-            if not (len(tail) == 1 and tail[0] in paid or switched or pooled
-                    or tail == [measured16, "'blacksmith-32vcpu-ubuntu-2404'"]
-                    or tail == [measured16_pool, "fromJSON(vars.RUNNER_POOLS).linux_32"]):
-                problems.append(f"hosted_light_jobs[{key!r}] contains an undeclared retry runner")
-                continue
-            if any(not _picker_value_term(value) for part in alternatives[:position] for value in value_terms(part)):
-                problems.append(f"hosted_light_jobs[{key!r}] has an unverified label before hosted overflow")
-                continue
-            if any("needs.decide.outputs.early_attempt == format('{0}', github.run_attempt)" not in part for part in alternatives[:position]):
-                problems.append(f"hosted_light_jobs[{key!r}] must consume only current-attempt placement")
-                continue
-            if value_terms(text).count("'ubuntu-24.04'") != 1:
-                problems.append(f"hosted_light_jobs[{key!r}] contains an extra hosted Ubuntu route")
-                continue
-            # Only the exact one-line runs-on under this declared job is exempt.
-            current = None
-            for number, line in enumerate(source.splitlines(), 1):
-                match = re.fullmatch(r"  ([\w-]+):\s*", line)
-                if match:
-                    current = match[1]
-                if current == name and line.startswith("    runs-on:") and line.split("runs-on:", 1)[1].strip() == route:
-                    allowed.append(f"{path.resolve()}:{number}")
-                    break
-            else:
-                problems.append(f"hosted_light_jobs[{key!r}] requires a one-line runs-on expression")
-    for key in declarations:
-        if not key.startswith("$") and key not in seen:
-            problems.append(f"hosted_light_jobs[{key!r}] names a job that does not exist")
-    return problems, allowed
+            yield Job(path.name, str(job_id), json.dumps(workflow_jobs.runs_on(job)), picked(job)), routes_to_macos(job)
 
 
 def check(map_path: Path = MAP_PATH, workflows: Path = WORKFLOWS) -> list[str]:
     classes, table = load_table(map_path)
     pools = pool_members(map_path)
+    bootstraps = json.loads(map_path.read_text()).get("portable_light_jobs", {})
     problems, _ = hosted_light_policy(map_path, workflows)
     seen: dict[str, bool] = {}
     for job, on_macos in iter_jobs(workflows):
@@ -652,6 +409,10 @@ def check(map_path: Path = MAP_PATH, workflows: Path = WORKFLOWS) -> list[str]:
         if spec is None:
             problems.append(f"{job.key}: unknown job class {entry['class']!r}")
             continue
+        # A bootstrap cannot depend on its own placement output. Its narrow
+        # secretless hosted/overflow route is checked above instead.
+        if job.key in bootstraps:
+            continue
         bypass = bypasses_placement(job.runs_on)
         if bypass and not entry.get("placement_followup"):
             problems.append(
@@ -662,7 +423,8 @@ def check(map_path: Path = MAP_PATH, workflows: Path = WORKFLOWS) -> list[str]:
         elif entry.get("placement_followup") and not bypass:
             problems.append(f"{job.key} no longer bypasses placement; remove its placement_followup")
         # A bypass is already one pin, recorded by its placement_followup.
-        reserved = job.key.startswith("nightly.yml#") and has_nightly_reservation(job.runs_on)
+        reserved = job.key.startswith("nightly.yml#") and (has_nightly_reservation(job.runs_on)
+                                                           or nightly_only_pool(job.runs_on))
         pin = not bypass and not job.from_picker and not reserved
         if pin and not entry.get("picker_followup"):
             problems.append(
@@ -683,7 +445,7 @@ def check(map_path: Path = MAP_PATH, workflows: Path = WORKFLOWS) -> list[str]:
             problems.append(
                 f"{job.key} is class {entry['class']!r}, which runs on Linux runners: "
                 f"{spec['description']} Move the job to a Linux runner "
-                f"(fromJSON(needs.runners.outputs.map).linux, via resolve-runners.yml)."
+                f"(cmux-linux)."
             )
         elif spec["needs"] == "macos" and entry.get("linux_followup"):
             problems.append(f"{job.key}: class {entry['class']!r} needs macOS; remove its linux_followup")

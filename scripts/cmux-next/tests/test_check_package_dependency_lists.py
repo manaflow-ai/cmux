@@ -14,6 +14,14 @@ import unittest
 import unittest.mock
 from pathlib import Path
 
+# tests/git_fixture_env.py turns off git's background maintenance in temp repos.
+_git_fixture_env = importlib.util.spec_from_file_location(
+    "git_fixture_env",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "tests", "git_fixture_env.py"),
+)
+git_fixture_env = importlib.util.module_from_spec(_git_fixture_env)
+_git_fixture_env.loader.exec_module(git_fixture_env)
+
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE.parent / "check-package-dependency-lists.py"
 SPEC = importlib.util.spec_from_file_location("check_package_dependency_lists", SCRIPT)
@@ -90,6 +98,80 @@ class CheckTests(unittest.TestCase):
             self.assertEqual(path.read_text(encoding="utf-8"), manifest('"CmuxNextFeed",', '"CmuxNextTabs",'))
 
 
+class UnmarkedListTests(unittest.TestCase):
+    """Every list of more than one entry is one per line (2026-11-07: 25 conflicted base merges of Package.swift in a
+    week, each on a one-line `dependencies: [...]` that two pull requests both appended to)."""
+
+    PACKAGE = (
+        "let package = Package(\n"
+        "    targets: [\n"
+        "        .target(\n"
+        '            name: "CmuxNextHome",\n'
+        "            // Why Home needs these.\n"
+        '            dependencies: ["CmuxNextWakeups", "CmuxNextCompat", .product(name: "A", package: "A"), "CmuxNextWakeups"],\n'
+        "        ),\n"
+        "        .target(\n"
+        '            name: "CmuxNextFeed",\n'
+        "            dependencies: [\n"
+        '                "CmuxNextTabs", "CmuxNextDaemon", // the timeline\n'
+        "                // Actions' ids.\n"
+        '                "CmuxNextActions",\n'
+        "            ],\n"
+        "        ),\n"
+        "        .target(\n"
+        '            name: "CmuxNextTabs",\n'
+        '            dependencies: ["CmuxNextCompat"],\n'
+        "        ),\n"
+        '        .testTarget(name: "CmuxNextTabsTests", dependencies: ["CmuxNextTabs", "CmuxNextCompat"]),\n'
+        "    ]\n"
+        ")\n")
+
+    def problems(self, text: str) -> list[str]:
+        with unittest.mock.patch.object(lint, "REQUIRED", ()):  # the fixture has no CmuxNextAppTests
+            return lint.check(text, fix=False)[0]
+
+    def test_an_unmarked_list_of_several_entries_fails(self):
+        problems = self.problems(self.PACKAGE)
+        self.assertTrue(any(p.startswith("CmuxNextHome: its dependencies list has more than one entry") for p in problems))
+        self.assertTrue(any(p.startswith("CmuxNextFeed: its dependencies list has more than one entry") for p in problems))
+        # One entry may stay inline; a one-line target call cannot be laid out by line and is left alone.
+        self.assertFalse(any(p.startswith(("CmuxNextTabs:", "CmuxNextTabsTests:")) for p in problems), problems)
+
+    def test_fix_lays_it_out_sorted_with_its_comments_and_one_copy_of_a_duplicate(self):
+        fixed = lint.check(self.PACKAGE, fix=True)[1]
+        self.assertIn(
+            "            // Why Home needs these.\n"
+            f"            dependencies: [ {lint.MARKER}\n"
+            '                "CmuxNextCompat",\n'
+            '                "CmuxNextWakeups",\n'
+            '                .product(name: "A", package: "A"),\n'
+            "            ],\n", fixed)
+        self.assertIn(
+            f"            dependencies: [ {lint.MARKER}\n"
+            "                // Actions' ids.\n"
+            '                "CmuxNextActions",\n'
+            "                // the timeline\n"
+            '                "CmuxNextDaemon",\n'
+            '                "CmuxNextTabs",\n'
+            "            ],\n", fixed)
+        self.assertIn('            dependencies: ["CmuxNextCompat"],\n', fixed)
+        self.assertEqual(self.problems(fixed), [])
+        before = {name: declared for name, (_, declared, _) in lint.manifest_targets(self.PACKAGE).items()}
+        after = {name: declared for name, (_, declared, _) in lint.manifest_targets(fixed).items()}
+        self.assertEqual(before, after)
+
+    def test_two_additions_to_a_laid_out_list_merge_by_line(self):
+        fixed = lint.check(self.PACKAGE, fix=True)[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = [Path(tmp, name) for name in ("ours", "base", "theirs")]
+            paths[0].write_text(fixed.replace('"CmuxNextCompat",\n', '"CmuxNextBrowser",\n                "CmuxNextCompat",\n', 1))
+            paths[1].write_text(fixed)
+            paths[2].write_text(fixed.replace('"CmuxNextWakeups",\n', '"CmuxNextWakeups",\n                "CmuxNextZoom",\n', 1))
+            merged = subprocess.run(["git", "merge-file", "-p", *map(str, paths)], capture_output=True, text=True)
+        self.assertEqual(merged.returncode, 0, merged.stdout)
+        self.assertEqual(self.problems(merged.stdout), [])
+
+
 class ImportTests(unittest.TestCase):
     """A target that imports another local target declares it (2026-10-24: CmuxNextDaemonTests imported
     CmuxNextCompat undeclared, and incremental builds linked a stale object against an old Mutex symbol)."""
@@ -142,10 +224,56 @@ class ImportTests(unittest.TestCase):
                   '    """\n')
         self.assertEqual(self.problems('"CmuxNextDaemon"', source), [])
 
+    def test_a_source_naming_no_undeclared_module_is_not_masked(self):
+        # The mask of every source took the check past the pre-push gate's 120 s limit on a 2-core host: a file
+        # that names no undeclared local module cannot import one, so it is skipped unmasked.
+        with unittest.mock.patch.object(lint, "mask_swift_source", wraps=lint.mask_swift_source) as mask:
+            self.assertEqual(self.problems('"CmuxNextCompat", "CmuxNextDaemon"',
+                                           "import Foundation\n@testable import CmuxNextDaemon\n"), [])
+        self.assertEqual(mask.call_count, 0)
+        # A comment before the import still counts once masked, so a naming file is masked and judged.
+        with unittest.mock.patch.object(lint, "mask_swift_source", wraps=lint.mask_swift_source) as mask:
+            problems = self.problems('"CmuxNextDaemon"', "/* x */ import CmuxNextCompat\n@testable import CmuxNextDaemon\n")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertGreater(mask.call_count, 0)
+
     def test_a_target_named_with_target_name_is_declared(self):
         # `.target(name: "X")` tells a target from a product of the same name.
         self.assertEqual(self.problems('.target(name: "CmuxNextCompat"), "CmuxNextDaemon"',
                                        "import CmuxNextCompat\n@testable import CmuxNextDaemon\n"), [])
+
+    def product_problems(self, deps: str, source: str, daemon_deps: str = '"CmuxNextCompat"') -> list[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for folder in ("Sources/CmuxNextCompat", "Sources/CmuxNextDaemon", "Tests/CmuxNextDaemonTests"):
+                (root / folder).mkdir(parents=True)
+            (root / "Tests/CmuxNextDaemonTests/RowsTests.swift").write_text(source, encoding="utf-8")
+            text = (self.PACKAGE.replace("DEPS", deps)
+                    .replace('dependencies: []', 'dependencies: [.product(name: "CmuxVisibleRowsTesting", package: "CmuxVisibleRows")]')
+                    .replace('dependencies: ["CmuxNextCompat"]', f"dependencies: [{daemon_deps}]"))
+            with unittest.mock.patch.object(lint, "IMPORT_BASELINE", frozenset()):
+                return lint.import_problems(text, root)
+
+    def test_an_imported_product_nothing_links_fails(self):
+        # pr-pipeline-mac on feat-cmux-next after #46277: CmuxNextAgentPaneTests imported CmuxVisibleRowsTesting
+        # without linking it, and the test bundle failed with "Undefined symbols".
+        source = "import CmuxVisibleRowsTesting\n@testable import CmuxNextDaemon\n"
+        problems = self.product_problems('"CmuxNextDaemon"', source, daemon_deps="")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("CmuxNextDaemonTests: imports CmuxVisibleRowsTesting but nothing in its dependencies links it",
+                      problems[0])
+        self.assertIn('.product(name: "CmuxVisibleRowsTesting", package: "CmuxVisibleRows")', problems[0])
+
+    def test_a_product_linked_directly_or_through_a_local_target_passes(self):
+        source = "import CmuxVisibleRowsTesting\n@testable import CmuxNextDaemon\n"
+        direct = '"CmuxNextDaemon", .product(name: "CmuxVisibleRowsTesting", package: "CmuxVisibleRows")'
+        self.assertEqual(self.product_problems(direct, source, daemon_deps=""), [])
+        # CmuxNextDaemon depends on CmuxNextCompat, which links the product: the closure links it.
+        self.assertEqual(self.product_problems('"CmuxNextDaemon"', source), [])
+
+    def test_a_product_import_in_a_comment_is_no_import(self):
+        source = "// import CmuxVisibleRowsTesting\n@testable import CmuxNextDaemon\n"
+        self.assertEqual(self.product_problems('"CmuxNextDaemon"', source, daemon_deps=""), [])
 
     def test_a_baseline_line_that_is_fixed_must_go(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -490,16 +618,17 @@ class HealTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.repo = self.root / "repo"
         self.origin = self.root / "origin.git"
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.env = git_fixture_env.fixture_env({k: v for k, v in os.environ.items() if not k.startswith("GIT_")})
         self.env.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@e", GIT_COMMITTER_NAME="t",
                         GIT_COMMITTER_EMAIL="t@e", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
-        subprocess.run(["git", "init", "-q", "--bare", "-b", "feat-cmux-next", str(self.origin)], check=True,
-                       env=self.env)
+        git_fixture_env.init_repo(self.origin, "--bare", "-b", "feat-cmux-next", env=self.env)
         self.git("init", "-q", "-b", "feat-cmux-next", cwd=self.root, target=str(self.repo))
         self.git("remote", "add", "origin", str(self.origin))
         package = self.repo / heal.MANIFEST
         package.parent.mkdir(parents=True)
-        package.write_text(FIX_MANIFEST.replace("MARKER_PLACEHOLDER", lint.MARKER), encoding="utf-8")
+        # The base is green: its lists of more than one entry already one per line.
+        package.write_text(lint.check(FIX_MANIFEST.replace("MARKER_PLACEHOLDER", lint.MARKER), fix=True)[1],
+                           encoding="utf-8")
         self.write("Tests/CmuxNextHomeEngineTests/Old.swift", "import CmuxNextHomeEngine\n")
         self.write("Sources/CmuxNextCompat/A.swift", "import Foundation\n")
         self.git("add", "-A")
@@ -562,6 +691,22 @@ class HealTests(unittest.TestCase):
         changed = self.git("diff", "--name-only").split()
         self.assertEqual(changed, [heal.MANIFEST], "only Package.swift changes")
         self.assertEqual(lint.missing_imports(manifest, (self.repo / heal.MANIFEST).parent), [])
+
+    def test_an_import_added_to_a_one_entry_list_is_declared_one_per_line(self):
+        # Review of 930b45df: the entry made an inline `["CmuxNextCompat", "CmuxNextDaemon"]`, which the check after
+        # the repair refused, so no fix pull request was planned.
+        self.write("Sources/CmuxNextHome/A.swift", "import CmuxNextCompat\nimport CmuxNextDaemon\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "home: read the daemon")
+
+        result, _ = self.plan()
+
+        self.assertEqual(result["fixable"], "true", result)
+        manifest = (self.repo / heal.MANIFEST).read_text()
+        self.assertIn(f'dependencies: [ {lint.MARKER}\n                "CmuxNextCompat",\n                "CmuxNextDaemon",\n',
+                      manifest)
+        with unittest.mock.patch.object(lint, "IMPORT_BASELINE", frozenset()):
+            self.assertEqual(lint.check(manifest, fix=False)[0], [])
 
     def test_a_stale_baseline_line_beside_a_fixable_import_opens_nothing(self):
         # Review of 8e00c8ba: the check after the repair counted only "does not declare" problems, so a stale
@@ -663,6 +808,48 @@ class HealTests(unittest.TestCase):
         workflow = (HERE.parents[2] / ".github/workflows/cmux-next-package-deps-heal.yml").read_text()
         self.assertIn("if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next'",
                       workflow)
+
+    def open_step_script(self) -> str:
+        """The bash of the workflow's "Open the fix pull request" step, dedented."""
+        lines = (HERE.parents[2] / ".github/workflows/cmux-next-package-deps-heal.yml").read_text().splitlines()
+        start = lines.index("      - name: Open the fix pull request")
+        run = next(i for i in range(start, len(lines)) if lines[i].strip() == "run: |")
+        indent = len(lines[run]) - len(lines[run].lstrip()) + 2
+        body = []
+        for line in lines[run + 1:]:
+            if line.strip() and len(line) - len(line.lstrip()) < indent:
+                break
+            body.append(line[indent:])
+        return "\n".join(body) + "\n"
+
+    def run_open_step(self, has_app: str) -> subprocess.CompletedProcess:
+        temp = self.root / "runner"
+        (temp / "heal").mkdir(parents=True)
+        (temp / "heal" / "body.md").write_text("the planned fix\n")
+        env = dict(self.env, GH_TOKEN="", BRANCH="autofix/package-deps-0123456789ab", HAS_APP=has_app,
+                   MINT="failure", RUNNER_TEMP=str(temp), GITHUB_STEP_SUMMARY=str(temp / "summary.md"))
+        return subprocess.run(["bash", "-c", self.open_step_script()], cwd=self.repo, env=env, text=True,
+                              capture_output=True, check=False)
+
+    def test_a_planned_fix_whose_app_token_did_not_mint_fails_the_run(self):
+        # Runs 48041406973 to 48047386938 (2026-12-08): the plan said red=true fixable=true, "Mint the autofix
+        # token" was refused (the installation lacked the permissions) and the run still reported success,
+        # opening nothing, while every pull request into feat-cmux-next carried the red.
+        workflow = (HERE.parents[2] / ".github/workflows/cmux-next-package-deps-heal.yml").read_text()
+        self.assertIn("HAS_APP: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID != '' }}", workflow)
+        self.assertIn("MINT: ${{ steps.app-token.outcome }}", workflow)
+        failed = self.run_open_step("true")
+        self.assertEqual(failed.returncode, 1, failed.stdout + failed.stderr)
+        self.assertIn("::error title=package deps heal::the autofix App token did not mint (step outcome: failure)",
+                      failed.stdout)
+        self.assertIn("the planned fix", (self.root / "runner" / "summary.md").read_text())
+
+    def test_with_no_app_secrets_the_run_only_reports_what_it_would_open(self):
+        reported = self.run_open_step("false")
+        self.assertEqual(reported.returncode, 0, reported.stdout + reported.stderr)
+        self.assertIn("::warning title=package deps heal::no autofix App token; would open autofix/package-deps-",
+                      reported.stdout)
+        self.assertNotIn("::error", reported.stdout)
 
     def test_open_refuses_any_branch_but_an_autofix_one(self):
         self.bad_push()

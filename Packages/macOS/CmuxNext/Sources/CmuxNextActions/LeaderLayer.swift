@@ -10,32 +10,10 @@ public import AppKit
 public struct LeaderLayer {
     public nonisolated static let prefix = Shortcut("j", modifiers: [.command])
 
-    /// The second key of each default leader chord, by action
-    /// (`ActionDescriptor.defaultChord`, set by the catalog).
-    public nonisolated static let defaultChords: [(id: ActionID, key: Shortcut)] = [
-        // Ghostty's macOS default for it was Cmd-J itself.
-        ("terminal.scrollToSelection", Shortcut("j", modifiers: [])),
-        ("palette.newAgentChat", Shortcut("s", modifiers: [])),
-        // `?` on a US layout; cmux.json writes it `shift+/`.
-        ("palette.searchShortcuts", Shortcut("/", modifiers: [.shift])),
-        // Vimium's `f`: Click by Hint (a preview feature, cx-zjtn.1).
-        ("hints.show", Shortcut("f", modifiers: [])),
-    ]
-
     let registry: ActionRegistry
 
     public init(registry: ActionRegistry) {
         self.registry = registry
-    }
-
-    /// The first key of a chord a key-down arms: one whose action could run
-    /// now, else the leader when some binding sits under it, even one that
-    /// cannot run in this focus, so the overlay says what Cmd-J offers.
-    /// Reads the event's keys once.
-    public func chordPrefix(for event: NSEvent) -> Shortcut? {
-        let shortcuts = ActionRegistry.shortcuts(for: event)
-        if let first = shortcuts.first(where: registry.startsChord) { return first }
-        return shortcuts.contains(Self.prefix) && hasChords(after: Self.prefix) ? Self.prefix : nil
     }
 
     /// Every binding under `prefix` (the which-key overlay), whether or not
@@ -47,10 +25,18 @@ public struct LeaderLayer {
         }
     }
 
-    /// Whether any binding sits under `prefix`.
-    public func hasChords(after prefix: Shortcut = Self.prefix) -> Bool {
-        let index = registry.currentShortcutIndex()
-        return index.chords[prefix]?.isEmpty == false || index.chordDigitFamilies[prefix]?.isEmpty == false
+    /// Whether a key that ended an armed chord without completing it is decided as a shortcut of its own (the key
+    /// router then routes it as usual): a Command or Control chord bound to a system or navigation action, other
+    /// than the leader prefix itself (a second Cmd-J still dismisses the leader). Content shortcuts and typing keep
+    /// going to the view.
+    ///
+    /// - Parameters:
+    ///   - event: The key-down that ended the chord.
+    ///   - resolved: What the key resolves to in the current context (``ActionRegistry/resolveShortcut(for:)``).
+    ///   - qwerty: `app.shortcutLayout` is Keep QWERTY Positions (``ActionRegistry/matchesQwertyPositions``).
+    public static func decidesAfterChord(_ event: NSEvent, resolved: (id: ActionID, argument: String?, tier: ActionKeyTier)?, qwerty: Bool) -> Bool {
+        guard !event.modifierFlags.isDisjoint(with: [.command, .control]), let resolved, resolved.tier != .content else { return false }
+        return !ActionRegistry.shortcuts(for: event, qwerty: qwerty).contains(prefix)
     }
 
     /// A default chord to show as `id`'s shortcut, when no single key or
@@ -70,20 +56,5 @@ public struct LeaderLayer {
               !registry.shortcutOverrides.values.contains(.some(chord.first)),
               !registry.alternateShortcuts.values.contains(where: { $0.contains([chord.first]) }) else { return nil }
         return chord
-    }
-}
-
-extension [ActionDescriptor] {
-    /// The catalog with `defaultChord` set on the rows
-    /// `LeaderLayer.defaultChords` names.
-    nonisolated func withLeaderChords() -> [ActionDescriptor] {
-        var keys: [ActionID: Shortcut] = [:]
-        for (id, key) in LeaderLayer.defaultChords { keys[id] = key }
-        return map { descriptor in
-            guard let key = keys[descriptor.id] else { return descriptor }
-            var descriptor = descriptor
-            descriptor.defaultChord = ShortcutChord(LeaderLayer.prefix, key)
-            return descriptor
-        }
     }
 }

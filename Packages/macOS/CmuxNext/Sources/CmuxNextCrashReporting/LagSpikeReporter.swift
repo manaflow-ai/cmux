@@ -10,8 +10,11 @@ import Sentry
 /// thread when a stall ends. That call only checks the limiter (a lock over
 /// a few integers) and, for an admitted spike, reads ``contextProvider``;
 /// the event is built and sent on a detached utility task, off the main
-/// thread. Does nothing while crash reporting is off (consent, managed
-/// policy, DEV build without `CMUX_NEXT_DEV_SENTRY=1`, tests).
+/// thread. A spike with no stack and an idle main thread
+/// (``LagSpikeEvent/isUnattributed``) is only counted in the summary: it
+/// names nothing to fix and takes no token. Does nothing while crash
+/// reporting is off (consent, managed policy, DEV build without
+/// `CMUX_NEXT_DEV_SENTRY=1`, tests).
 ///
 /// ```swift
 /// let lag = LagSpikeReporter(reporter: services.crashReporting.reporter)
@@ -60,7 +63,7 @@ public final class LagSpikeReporter: Sendable {
 
     /// Sets the context read for each admitted spike (main thread).
     public func setContextProvider(_ provider: (@Sendable () -> [String: String])?) {
-        contextProvider.withLock { $0 = provider }
+        contextProvider.store(provider)
     }
 
     /// One finished main-thread stall.
@@ -71,10 +74,18 @@ public final class LagSpikeReporter: Sendable {
         let nanos = UInt64(clamping: max(Int64(0), duration.components.seconds) * 1_000_000_000
             + duration.components.attoseconds / 1_000_000_000)
         summary?.record(.stall(nanos: nanos))
+        // No stack and an idle main thread: the process was off the CPU, not our code (LagSpikeEvent.isUnattributed).
+        // Counted, never sent, and it takes no token a real spike needs. The threshold comes first so a
+        // short one is not counted twice.
+        guard nanos >= limiter.withLock({ $0.minimumNanos }) else { return false }
+        if LagSpikeEvent.isUnattributed(duration: duration, cpu: cpu, addresses: addresses) {
+            summary?.record(.spikeUnattributed)
+            return false
+        }
         let now = uptime()
         guard limiter.withLock({ $0.admit(durationNanos: nanos, nowNanos: now) }) else { return false }
         summary?.record(.spikeSent)
-        let context = contextProvider.withLock { $0 }?() ?? [:]
+        let context = contextProvider.load()?() ?? [:]
         let event = LagSpikeEvent(duration: duration, cpu: cpu, addresses: addresses, context: context)
         let sink = self.sink
         Task.detached(priority: .utility) { sink(event) }

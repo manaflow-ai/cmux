@@ -16,8 +16,11 @@ import Foundation
 /// Mac's workspaces and a live workspace of this Mac.
 extension LiveWorkspaceCreationBackend: WorkspaceGroupBackend {
     public func groups(on macID: String) -> [MacWorkspaceGroup] {
-        guard canManage(on: macID), macID == sync.macID, let registry = sync.tree?.registryID,
+        guard canManage(on: macID), macID == sync.macID, let tree = sync.tree, let registry = tree.registryID,
               let arrangement = sync.arrangement, arrangement.rows != nil else { return [] }
+        // With the Mac's sidebar document: its section's groups in its order, each at its place
+        // (`DaemonTree.groups`), so a group with no row here draws where the Mac draws it.
+        if arrangement.documentRows?[registry] != nil { return tree.groups }
         return arrangement.ownGroups(registryID: registry)
     }
 
@@ -47,6 +50,22 @@ extension LiveWorkspaceCreationBackend: WorkspaceGroupBackend {
         await settleGroups()
     }
 
+    /// New Workspace Group: `workspace_group.create {name, color, room}` in the room the Mac's
+    /// first window shows (the room a new workspace goes to), with nothing in it yet.
+    public func createGroup(named name: String, color: WorkspaceColor, on macID: String) async throws -> MacWorkspaceGroup {
+        let client = try daemonClient(macID)
+        // No workspace pins it: the first room that follows this session, else the default one.
+        let room = sync.tree?.registryID.flatMap { registry in sync.arrangement?.room(forWorkspace: "", registryID: registry) }
+            ?? SidebarArrangement.defaultRoom
+        let created = try await resource(client, "workspace_group.create", ["name": name, "color": color.rawValue, "room": room],
+                                         key: "cmux-next-ios-group-create")
+        guard let id = Self.createdGroupID(created) else {
+            throw WorkspaceCreationError("The Mac made the group but didn't say which one")
+        }
+        await settleGroups()
+        return groups(on: macID).first { $0.id == id } ?? MacWorkspaceGroup(id: id, name: name, color: color.rawValue, room: room)
+    }
+
     public func updateGroup(_ group: MacWorkspaceGroup, on macID: String, name: String?, color: WorkspaceColor?, collapsed: Bool?) async throws {
         let client = try daemonClient(macID)
         var params: [String: Any] = ["workspace_group": group.id]
@@ -54,6 +73,13 @@ extension LiveWorkspaceCreationBackend: WorkspaceGroupBackend {
         if let color { params["color"] = color.rawValue }
         if let collapsed { params["collapsed"] = collapsed }
         try await resource(client, "workspace_group.update", params, key: "cmux-next-ios-group-update")
+        await settleGroups()
+    }
+
+    public func clearGroupColor(_ group: MacWorkspaceGroup, on macID: String) async throws {
+        let client = try daemonClient(macID)
+        try await resource(client, "workspace_group.update", ["workspace_group": group.id, "color": MacWorkspaceGroup.noColor],
+                           key: "cmux-next-ios-group-update")
         await settleGroups()
     }
 
@@ -66,7 +92,7 @@ extension LiveWorkspaceCreationBackend: WorkspaceGroupBackend {
     /// `workspace.place` params: the workspace's resource id and its group (null: none).
     nonisolated static func placeParams(_ workspace: Workspace, group: String?) throws -> [String: Any] {
         guard let resource = workspace.resourceID else {
-            throw WorkspaceCreationError("This Mac's cmux doesn't group workspaces from a phone yet", isForPerson: true)
+            throw WorkspaceCreationError("This Mac's cmux can't group workspaces yet. Update cmux on the Mac.", isForPerson: true)
         }
         return ["workspace": resource, "group": group.map { $0 as Any } ?? NSNull()]
     }

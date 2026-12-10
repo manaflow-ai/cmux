@@ -1,0 +1,124 @@
+/* Settings > Cloud > Environment (EnvironmentVaultCard.tsx, cmux#76199): Variables beside Secrets, each list
+   with its add row always open under it, and the .env import that reads a paste into rows to check. */
+
+.vault-kinds {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(var(--page-size-180), 1fr));
+  gap: var(--ds-space-3);
+  align-items: start;
+}
+
+.vault-kind {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1);
+  min-width: 0;
+}
+
+.vault-kind > .row-title {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-1);
+}
+
+.vault-list-head > .row-title {
+  font-weight: 600;
+}
+
+.vault-add {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--ds-space-1);
+}
+
+.vault-add-fields {
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+
+.vault-add-fields > .vault-name,
+.vault-add-fields > .vault-hosts {
+  flex: 1 1 0;
+  min-width: 0;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+.vault-value {
+  display: inline-flex;
+  flex: 1.4 1 0;
+  align-items: center;
+  gap: var(--ds-space-1);
+  min-width: 0;
+}
+
+.vault-value > .field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.host-field > .vault-value {
+  flex: none;
+  width: var(--page-size-240);
+}
+
+.vault-hint {
+  color: var(--warning);
+}
+
+.vault-import {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--ds-space-2);
+}
+
+.vault-import-text {
+  width: 100%;
+  min-height: calc(5 * 1.5em);
+  resize: vertical;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+.vault-import-rows {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ds-space-1);
+}
+
+.vault-import-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--ds-space-2);
+}
+
+.vault-import-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--ds-space-2);
+  row-gap: var(--ds-space-1);
+  min-width: 0;
+}
+
+.vault-import-entry:not([data-included]) .vault-import-name code {
+  opacity: 0.5;
+}
+
+.vault-import-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  min-width: 0;
+}
+
+.vault-import-name code {
+  white-space: nowrap;
+}
+
+.vault-import-error {
+  grid-column: 1 / -1;
+}

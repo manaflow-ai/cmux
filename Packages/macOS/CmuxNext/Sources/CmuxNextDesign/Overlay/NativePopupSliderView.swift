@@ -18,7 +18,9 @@ final class NativePopupSliderView: NSView {
     var commit: () -> Void = {}
     var prepareCommit: (() -> (() -> Void)?)?
     var escape: () -> Void = {}
-    var preferredHeight: CGFloat { descriptor.recommendedLabel == nil ? 84 : 104 }
+    var preferredHeight: CGFloat { Self.preferredHeight(for: descriptor) }
+    /// The row's height for `descriptor`, known before its view exists (the popup's row window).
+    static func preferredHeight(for descriptor: NativePopupSlider) -> CGFloat { descriptor.recommendedLabel == nil ? 84 : 104 }
     override var isFlipped: Bool { true }
 
     init(row: NativePopupRow, descriptor: NativePopupSlider) {
@@ -104,7 +106,6 @@ final class NativePopupSliderView: NSView {
         guard descriptor.stops.indices.contains(index) else { return }
         let stop = descriptor.stops[index]
         currentLabel.stringValue = stop.label
-        currentLabel.themedToolTip = stop.description
         slider.themedToolTip = stop.description
         slider.setAccessibilityValueDescription(stop.accessibilityLabel ?? stop.label)
     }
@@ -122,18 +123,26 @@ final class NativePopupSliderView: NSView {
 
 @MainActor
 class NativePopupTrackingSlider: NSSlider {
-    var isInteracting = false
+    private var interactionDepth = 0
+    /// AppKit is tracking this slider (a drag or a key): the popup must not replace it.
+    var isInteracting: Bool { interactionDepth > 0 }
+    /// The outermost interaction ended: a popup update deferred during the drag applies now.
+    var interactionEnded: (() -> Void)?
+
+    /// Runs `body` as one interaction; nested calls (a subclass around `super`) end once.
+    func interact(_ body: () -> Void) {
+        interactionDepth += 1
+        body()
+        interactionDepth -= 1
+        if interactionDepth == 0 { interactionEnded?() }
+    }
 
     override func mouseDown(with event: NSEvent) {
-        isInteracting = true
-        defer { isInteracting = false }
-        super.mouseDown(with: event)
+        interact { super.mouseDown(with: event) }
     }
 
     override func keyDown(with event: NSEvent) {
-        isInteracting = true
-        defer { isInteracting = false }
-        super.keyDown(with: event)
+        interact { super.keyDown(with: event) }
     }
 }
 
@@ -145,24 +154,27 @@ final class NativePopupDiscreteSlider: NativePopupTrackingSlider {
 
     override func mouseDown(with event: NSEvent) {
         guard isEnabled else { return }
-        super.mouseDown(with: event)
-        commitValue(false)
+        // The release's commit is part of the drag: a deferred popup update waits for it.
+        interact {
+            super.mouseDown(with: event)
+            commitValue(false)
+        }
     }
 
     override func keyDown(with event: NSEvent) {
         guard isEnabled else { return }
-        isInteracting = true
-        defer { isInteracting = false }
-        if [125, 126].contains(event.keyCode), navigate(event.keyCode) { return }
-        switch event.keyCode {
-        case 36, 76: commitValue(true)
-        case 53: escape()
-        case 123, 125, 124, 126, 115, 119:
-            if event.keyCode == 115 { doubleValue = minValue }
-            else if event.keyCode == 119 { doubleValue = maxValue }
-            else { doubleValue = min(maxValue, max(minValue, doubleValue + ([124, 126].contains(event.keyCode) ? 1 : -1))) }
-            _ = sendAction(action, to: target)
-        default: super.keyDown(with: event)
+        interact {
+            if [125, 126].contains(event.keyCode), navigate(event.keyCode) { return }
+            switch event.keyCode {
+            case 36, 76: commitValue(true)
+            case 53: escape()
+            case 123, 125, 124, 126, 115, 119:
+                if event.keyCode == 115 { doubleValue = minValue }
+                else if event.keyCode == 119 { doubleValue = maxValue }
+                else { doubleValue = min(maxValue, max(minValue, doubleValue + ([124, 126].contains(event.keyCode) ? 1 : -1))) }
+                _ = sendAction(action, to: target)
+            default: super.keyDown(with: event)
+            }
         }
     }
 }
@@ -181,10 +193,10 @@ private final class NativePopupDiscreteSliderCell: NSSliderCell {
     private func drawTrack(_ rect: NSRect) {
         let track = NSRect(x: rect.minX, y: rect.midY - 1.5, width: rect.width, height: 3)
         Palette.textSecondary.withAlphaComponent(0.2).setFill()
-        NSBezierPath(roundedRect: track, xRadius: 1.5, yRadius: 1.5).fill()
+        NSBezierPath(roundedRect: track, xRadius: Metrics.capsuleRadius(track.size), yRadius: Metrics.capsuleRadius(track.size)).fill()
         let fraction = CGFloat((doubleValue - minValue) / max(1, maxValue - minValue))
         Palette.accentFill.withAlphaComponent(isEnabled ? (minimal ? 0.35 : 0.8) : 0.2).setFill()
-        NSBezierPath(roundedRect: NSRect(x: track.minX, y: track.minY, width: track.width * fraction, height: track.height), xRadius: 1.5, yRadius: 1.5).fill()
+        NSBezierPath(roundedRect: NSRect(x: track.minX, y: track.minY, width: track.width * fraction, height: track.height), xRadius: Metrics.capsuleRadius(track.size), yRadius: Metrics.capsuleRadius(track.size)).fill()
         for index in 0..<stopCount {
             let x = track.minX + track.width * CGFloat(index) / CGFloat(max(1, stopCount - 1))
             Palette.textSecondary.setFill()

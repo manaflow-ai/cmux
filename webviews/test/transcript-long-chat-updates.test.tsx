@@ -4,10 +4,13 @@
 // that row's drawn height, and turns shaped as a fresh look at the same rows shapes them.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import { isLineRow, isStatusRow, type AcpmuxRow } from "../src/agent-session/acpmux/model";
-import { type TurnView, turnView, turnViewFrom } from "../src/agent-session/acpmux/conversation/turns";
-import { minimapTurns } from "../src/agent-session/acpmux/threadMinimap/model";
-import { rowMark, transcriptGap } from "../src/agent-session/acpmux/transcriptGrid";
+import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
+import type { TurnView } from "../src/agent-session/acpmux/conversation/turns";
+import { teardownDom } from "./support/domTeardown";
+import { importWithDom } from "./support/importWithDom";
+
+const { installTranscriptScrollHeight } = await importWithDom(() => import("./support/transcriptScrollHeight"));
+const { resizeObservers } = await importWithDom(() => import("./support/resizeObservers"));
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",
@@ -15,8 +18,9 @@ const dom = new JSDOM("<!doctype html><div id=root></div>", {
   virtualConsole: new VirtualConsole(),
 });
 const scope = globalThis as Record<string, unknown>;
-// Each element's ResizeObserver callback, which the test fires as a redrawn row would.
-const observers = new Map<Element, (entries: { target: Element }[]) => void>();
+// Each element's ResizeObserver callback, which the test fires as a redrawn row would. Each one also
+// reports its row's first size, as the browser's does (support/resizeObservers.ts).
+const { ResizeObserver, observers } = resizeObservers();
 const replacements: Record<string, unknown> = {
   window: dom.window,
   document: dom.window.document,
@@ -31,16 +35,7 @@ const replacements: Record<string, unknown> = {
     unobserve() {}
     disconnect() {}
   },
-  ResizeObserver: class {
-    constructor(private readonly callback: (entries: { target: Element }[]) => void) {}
-    observe(target: Element) {
-      observers.set(target, this.callback);
-    }
-    unobserve(target: Element) {
-      observers.delete(target);
-    }
-    disconnect() {}
-  },
+  ResizeObserver,
   requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
   cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
   IS_REACT_ACT_ENVIRONMENT: true,
@@ -50,9 +45,14 @@ for (const key of Object.getOwnPropertyNames(dom.window))
     replacements[key] = (dom.window as unknown as Record<string, unknown>)[key];
 const saved = Object.keys(replacements).map((key) => [key, key in scope, scope[key]] as const);
 Object.assign(scope, replacements);
+const { gridMark, isLineRow, isStatusRow } = await import("../src/agent-session/acpmux/model");
+const { turnView, turnViewFrom } = await import("../src/agent-session/acpmux/conversation/turns");
+const { minimapTurns } = await import("../src/agent-session/acpmux/threadMinimap/model");
+const { transcriptGap } = await import("../src/agent-session/acpmux/transcriptGrid");
 
 const VIEWPORT = 600;
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", { configurable: true, get: () => VIEWPORT });
+installTranscriptScrollHeight(dom.window);
 Object.defineProperty(dom.window.HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 760 });
 const offsets = new WeakMap<object, number>();
 Object.defineProperty(dom.window.HTMLElement.prototype, "scrollTop", {
@@ -76,12 +76,8 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 
-afterAll(() => {
-  dom.window.close();
-  for (const [key, had, value] of saved) {
-    if (had) scope[key] = value;
-    else delete scope[key];
-  }
+afterAll(async () => {
+  await teardownDom(saved, { window: dom.window, scope });
 });
 
 let at = 0;
@@ -105,8 +101,8 @@ const finishedTurn = (index: number) => [
 const shownById = new Map<string, AcpmuxRow>();
 
 /// The mounted rows, top to bottom: each must sit below the row above it by that one's drawn height
-/// plus the one stack gap the pair takes (transcriptGrid.ts transcriptGap: turn 32 next to a prompt,
-/// block 24 otherwise). On the layout grid a row keeps no gap of its own; the gap belongs to the
+/// plus the one stack gap the pair takes (transcriptGrid.ts transcriptGap: turn 32 next to a prompt, run
+/// 16 between a step row and prose, block 24 otherwise). On the layout grid a row keeps no gap of its own; the gap belongs to the
 /// stack (leo-workspace design/grid.md Rule 5, "A gap belongs to its container", and 5.5 Vertical
 /// rhythm; #27580). `off` is how far a row sits from there. Two consecutive one-line rows keep their
 /// own pitch (#29965), not a block gap; this fixture has no such pair, and the check says so rather
@@ -133,6 +129,11 @@ function placement() {
         pair: [rows[index - 1]!.id, rows[index]!.id],
         oneLine: false,
       });
+  // Each row's mark as the layout reads it (model.ts gridMark): a closed "Worked for" is a step row
+  // on the activity rhythm (#34607), so the prose under it is a run gap away, not a block gap.
+  const shownAt = (index: number) => (index >= 0 ? shownById.get(rows[index]!.id) : undefined);
+  const markAt = (index: number) =>
+    gridMark(shownAt(index)!, rows[index - 1]?.index === rows[index]!.index - 1 ? shownAt(index - 1) : undefined);
   const pairs = rows.slice(1).flatMap((next, index) =>
     next.index === rows[index]!.index + 1
       ? [
@@ -143,7 +144,7 @@ function placement() {
                 (next.top -
                   rows[index]!.top -
                   drawnHeight(rows[index]!.id) -
-                  transcriptGap(rowMark(shownById.get(rows[index]!.id)!), rowMark(shownById.get(next.id)!))) *
+                  transcriptGap(markAt(index), markAt(index + 1))) *
                   100,
               ) / 100,
           },

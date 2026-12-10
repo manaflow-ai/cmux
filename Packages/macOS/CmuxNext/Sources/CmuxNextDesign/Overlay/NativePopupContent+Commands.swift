@@ -11,8 +11,23 @@ extension NativePopupContent {
         control.action = #selector(NativePopupControlTarget.controlChanged(_:))
     }
 
+    /// A row's side item (a model's effort column): its label and a chevron; a click opens the
+    /// row's children beside it, without picking the row.
+    func sideItem(for row: NativePopupRow) -> NSButton {
+        let button = NSButton(title: [row.sideLabel, "›"].compactMap(\.self).joined(separator: " "), target: nil, action: nil)
+        button.isBordered = false
+        button.font = Typography.body
+        button.isEnabled = row.disabled != true
+        button.setAccessibilityLabel([row.label, row.sideLabel].compactMap(\.self).joined(separator: ", "))
+        bind(button) { [weak self] _ in
+            guard let self, let view = rowView(id: row.id) else { return }
+            openSubmenu(row, view)
+        }
+        return button
+    }
+
     func activate(_ row: NativePopupRow, view: NSView) {
-        guard row.disabled != true, owns(view) else { return }
+        guard row.disabled != true, !row.isLoading, owns(view) else { return }
         if let slider = view as? NativePopupSliderView { slider.slider.commitValue(true) }
         else if row.kind == .submenu { openSubmenu(row, view) }
         else if row.kind == .toggle {
@@ -27,11 +42,10 @@ extension NativePopupContent {
     }
 
     func navigateFromSlider(_ id: String, key: UInt16) -> Bool {
-        let enabled = enabledRows
-        guard let index = enabled.firstIndex(where: { $0.0.id == id }),
-              let following = enabled.dropFirst(index + 1).first(where: { $0.0.kind == .action }) else { return false }
+        guard let index = listIndex[id],
+              let following = listRows[(index + 1)...].first(where: { $0.kind == .action }) else { return false }
         if key == 125 {
-            selected = following.0.id; selectionReason = "keyboard"
+            selected = following.id; selectionReason = "keyboard"
             paintSelection()
             window?.makeFirstResponder(self)
             emit(.highlight, selected, nil)
@@ -44,18 +58,23 @@ extension NativePopupContent {
         switch commandSelector {
         case #selector(NSResponder.moveDown(_:)): return handleKey(125)
         case #selector(NSResponder.moveUp(_:)): return handleKey(126)
+        case #selector(NSResponder.moveLeft(_:)), #selector(NSResponder.moveRight(_:)):
+            // On an empty search field Left and Right step the rail; with text they move the caret.
+            guard control === search, search?.stringValue.isEmpty == true,
+                  model?.rail?.isEmpty == false || model?.hasColumns == true else { return false }
+            return handleKey(commandSelector == #selector(NSResponder.moveLeft(_:)) ? 123 : 124)
         case #selector(NSResponder.insertTab(_:)):
             guard control === search, let search, search.isEnabled,
                   model?.search?.completeOnTab == true else { return false }
-            guard let row = enabledRows.first(where: { $0.0.id == selected && $0.0.kind == .action && $0.0.completion != nil })
-                    ?? enabledRows.first(where: { $0.0.kind == .action && $0.0.completion != nil }),
-                  let completion = row.0.completion, completion != search.stringValue else { return false }
-            emit(.complete, row.0.id, completion)
+            guard let row = listRow(selected).flatMap({ $0.kind == .action && $0.completion != nil ? $0 : nil })
+                    ?? listRows.first(where: { $0.kind == .action && $0.completion != nil }),
+                  let completion = row.completion, completion != search.stringValue else { return false }
+            emit(.complete, row.id, completion)
             return true
         case #selector(NSResponder.insertNewline(_:)):
             guard control === search, let search, search.isEnabled else { return false }
             if model?.search?.submitOnReturn == true {
-                let id = enabledRows.first(where: { $0.0.id == selected })?.0.id
+                let id = listRow(selected)?.id
                 emit(.submit, id, search.stringValue)
                 return true
             }
@@ -91,9 +110,7 @@ extension NativePopupContent {
                     if row.id == id, row.kind == .textField { row.value = value }
                     return row
                 }
-                pending.rows = pending.rows.map(preserveCommit)
-                pending.rail = pending.rail?.map(preserveCommit)
-                pending.footer = pending.footer?.map(preserveCommit)
+                pending = pending.mappingRows { $0.map(preserveCommit) }
             }
             update(pending)
         }

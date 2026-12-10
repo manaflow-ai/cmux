@@ -12,6 +12,14 @@ public nonisolated enum BrowserLoadPhase: Hashable, Sendable {
     case finished
     /// The last navigation failed.
     case failed(BrowserLoadError)
+
+    /// The load ended: finished, stopped after it committed, or failed.
+    public var hasEnded: Bool {
+        switch self {
+        case .finished, .failed: true
+        case .idle, .provisional, .committed: false
+        }
+    }
 }
 
 /// Transport security of the committed page, as shown by the address bar
@@ -66,6 +74,10 @@ public nonisolated struct BrowserTabState: Hashable, Sendable {
     /// A load ended in this tab (finished, stopped or failed): any later load is one the page or
     /// the user started, never the tab's own opening load.
     public var hasEndedLoad = false
+    /// Documents this tab committed (each main-frame commit, so each new document a load brought, its client redirects
+    /// included), counted from 0 by the tab state machine: a change of it is a new document even when several commits
+    /// land between two reads, and a URL change with none (pushState, a fragment, an address echo) keeps the document.
+    public var commits = 0
     /// Where the shown page last said its scrolling settled (``BrowserScrollReport``); nil until it scrolls.
     public var scrollReport: BrowserScrollReport?
 

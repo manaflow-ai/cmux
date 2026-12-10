@@ -1,0 +1,132 @@
+{
+  "title": "The browser toolbar's simplified profile menu on cmux's glass (debug.object_menu menu:browserProfile) with realistic profiles plus internal/lab profiles tucked into Other Profiles",
+  "steps": [
+    {
+      "title": "Launch",
+      "wait": 3,
+      "shot": false
+    },
+    {
+      "title": "End Meet Chief",
+      "rpc": {
+        "method": "debug.onboarding",
+        "params": {
+          "action": "meet_chief_end"
+        }
+      },
+      "wait": 1,
+      "shot": false,
+      "optional": "debug.onboarding is DEBUG only"
+    },
+    {
+      "title": "Profile Chief",
+      "cmux": ["browser", "profile", "create", "--name", "Chief", "--color", "blue", "--icon", "🤖"],
+      "wait": 0.4,
+      "shot": false,
+      "optional": "profile CLI"
+    },
+    {
+      "title": "Profile Second account",
+      "cmux": ["browser", "profile", "create", "--name", "Personal", "--color", "purple"],
+      "wait": 0.4,
+      "shot": false,
+      "optional": "profile CLI"
+    },
+    {
+      "title": "Profile Work",
+      "cmux": ["browser", "profile", "create", "--name", "Work", "--color", "orange", "--icon", "🔑"],
+      "wait": 0.4,
+      "shot": false,
+      "optional": "profile CLI"
+    },
+    {
+      "title": "Profile Staging",
+      "cmux": ["browser", "profile", "create", "--name", "Staging", "--color", "green"],
+      "wait": 0.4,
+      "shot": false,
+      "optional": "profile CLI"
+    },
+    {
+      "title": "Profile Design",
+      "cmux": ["browser", "profile", "create", "--name", "Design", "--color", "cyan"],
+      "wait": 0.4,
+      "shot": false,
+      "optional": "profile CLI"
+    },
+    {
+      "title": "Profile Profile 6",
+      "cmux": ["browser", "profile", "create", "--name", "Profile 6", "--color", "pink"],
+      "wait": 0.4,
+      "shot": false,
+      "optional": "profile CLI"
+    },
+    {
+      "title": "Profile slack-lab-1",
+      "cmux": ["browser", "profile", "create", "--name", "slack-lab-1", "--icon", "🧪"],
+      "wait": 0.4,
+      "shot": false,
+      "optional": "profile CLI"
+    },
+    {
+      "title": "Profile lab-fixture",
+      "cmux": ["browser", "profile", "create", "--name", "lab-fixture", "--icon", "🧪"],
+      "wait": 0.4,
+      "shot": false,
+      "optional": "profile CLI"
+    },
+    {
+      "title": "Profile e2e_probe",
+      "cmux": ["browser", "profile", "create", "--name", "e2e_probe"],
+      "wait": 0.4,
+      "shot": false,
+      "optional": "profile CLI"
+    },
+    {
+      "title": "Browser workspace",
+      "rpc": {
+        "method": "action.run",
+        "params": {
+          "action": "newBrowserWorkspace",
+          "focus": true
+        }
+      },
+      "wait": 4,
+      "shot": false
+    },
+    {
+      "title": "The profile button's menu",
+      "rpc": {
+        "method": "debug.object_menu",
+        "params": {
+          "menu": "browserProfile"
+        }
+      },
+      "wait": 2,
+      "shot": {"name": "profile-menu"}
+    },
+    {
+      "title": "Other Profiles submenu",
+      "rpc": {
+        "method": "debug.object_menu",
+        "params": {
+          "folders": ["Other Profiles"]
+        }
+      },
+      "wait": 1.5,
+      "shot": {"name": "profile-menu-other"},
+      "optional": "the Other Profiles submenu"
+    },
+    {
+      "title": "Close the menu",
+      "rpc": {
+        "method": "debug.object_menu",
+        "params": {
+          "dismiss": true
+        }
+      },
+      "wait": 1.5,
+      "shot": false,
+      "optional": "debug.object_menu is DEBUG only"
+    }
+  ]
+}

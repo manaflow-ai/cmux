@@ -1,5 +1,9 @@
 import AppKit
 @testable import CmuxNextHome
+<<<<<<< HEAD
+=======
+import CmuxNextHomeModel
+>>>>>>> origin/feat-cmux-next
 import Testing
 
 /// The Chief composer's + menu: Attach Files or Images… first, then the recent clipboard
@@ -55,8 +59,14 @@ struct HomeClipboardHistoryTests {
         #expect(HomeClipboardLog.content(of: Board(text: "x.txt", fileURLs: [URL(fileURLWithPath: "/tmp/x.txt")])) == nil)
         #expect(HomeClipboardLog.content(of: Board(text: "  \n\t ")) == nil)
         #expect(HomeClipboardLog.content(of: Board(text: String(repeating: "a", count: HomeClipboardLog.maxTextBytes + 1))) == nil)
+<<<<<<< HEAD
         let huge = Data(count: HomeClipboardLog.maxImageBytes + 1)
         #expect(HomeClipboardLog.content(of: Board(types: [.png: huge])) == nil)
+=======
+        // A picture of any size is kept (the attachment policy judges it when it is attached).
+        let huge = Data(count: 12 * 1024 * 1024)
+        #expect(HomeClipboardLog.content(of: Board(types: [.png: huge])) == .image(huge, typeIdentifier: NSPasteboard.PasteboardType.png.rawValue))
+>>>>>>> origin/feat-cmux-next
     }
 
     // MARK: The log's invariants
@@ -152,9 +162,14 @@ struct HomeClipboardHistoryTests {
         for access in [HomeClipboardAccess.noPrivacy, .alwaysAllow] {
             #expect(access.readsWithoutAsking(defaultReads: false) && access.readsWithoutAsking(defaultReads: true))
         }
+<<<<<<< HEAD
         for access in [HomeClipboardAccess.ask, .alwaysDeny] {
             #expect(!access.readsWithoutAsking(defaultReads: false) && !access.readsWithoutAsking(defaultReads: true))
         }
+=======
+        #expect(!HomeClipboardAccess.alwaysDeny.readsWithoutAsking(defaultReads: false))
+        #expect(!HomeClipboardAccess.alwaysDeny.readsWithoutAsking(defaultReads: true))
+>>>>>>> origin/feat-cmux-next
         #expect(!HomeClipboardAccess.default.readsWithoutAsking(defaultReads: false))
         #expect(HomeClipboardAccess.default.readsWithoutAsking(defaultReads: true))
         #expect(HomeTunables.clipboardReadAtDefaultAccess.defaultValue == false)

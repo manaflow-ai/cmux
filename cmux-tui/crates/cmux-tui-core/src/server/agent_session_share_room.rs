@@ -30,12 +30,15 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use zeroize::Zeroizing;
 
-use super::{GuestState, LinkShare, LinkShares, Redeem, ShareState, find, op_of};
+use super::{AccessAsk, GuestState, LinkShare, LinkShares, Redeem, ShareState, find, op_of};
 use crate::mux::Mux;
 use crate::server::RenderService;
 
 #[path = "agent_session_share_relay.rs"]
 mod relay;
+
+#[path = "agent_session_share_fork.rs"]
+mod fork;
 
 type Ws =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
@@ -101,7 +104,14 @@ pub(in crate::server) struct Bridge {
     /// Each share's guests' held prompts (share id, then guest id), kept across the share's host
     /// sockets and the guests' relays until the guest is kicked or the share ends.
     held: Mutex<HashMap<String, HashMap<String, relay::Held>>>,
+    /// This build's URL scheme when it is not the one a guest page asks by default
+    /// ([`DEFAULT_APP_SCHEME`]): a link made here names it (`?app=`), so a guest page opens this build.
+    app_scheme: Mutex<Option<String>>,
 }
+
+/// The app a guest page asks to open a link when the link names none (webviews `appLink.ts`): cmux NEXT
+/// ships as cmux NIGHTLY, which registers `cmux-nightly`.
+pub(super) const DEFAULT_APP_SCHEME: &str = "cmux-nightly";
 
 impl Drop for Bridge {
     fn drop(&mut self) {
@@ -186,7 +196,7 @@ impl Bridge {
         self.room().map(|room| room.timing).unwrap_or_default()
     }
 
-    fn runtime(&self) -> Option<&tokio::runtime::Runtime> {
+    pub(super) fn runtime(&self) -> Option<&tokio::runtime::Runtime> {
         let runtime = self.runtime.get_or_init(|| {
             let _ = rustls::crypto::ring::default_provider().install_default();
             let mut builder = tokio::runtime::Builder::new_multi_thread();
@@ -204,7 +214,7 @@ impl Bridge {
 }
 
 fn shares(mux: &Mux) -> &LinkShares {
-    &mux.control_clients.agent_sessions.link_shares
+    &mux.control_clients().agent_sessions.link_shares
 }
 
 /// Runs `change` on one share; a `true` answer is written.
@@ -343,14 +353,15 @@ enum Put {
 const MAX_ROOM_RESPONSE_BYTES: usize = 64 * 1024;
 
 /// One HTTP call to the room with `bearer`: its status and bounded JSON body.
-async fn call(
+pub(super) async fn call(
     method: reqwest::Method,
     url: &str,
     bearer: &str,
     body: Option<&Value>,
     timeout: Duration,
 ) -> Option<(u16, Value)> {
-    let client = reqwest::Client::builder()
+    let client = cmux_egress::client_builder("cmux_tui_core::server::agent_session_share_room")
+        .default_headers(cmux_build_space::headers().ok()?)
         .redirect(reqwest::redirect::Policy::none())
         .timeout(timeout)
         .user_agent(concat!("cmux-tui/", env!("CARGO_PKG_VERSION")))
@@ -449,7 +460,8 @@ pub(super) fn provision(
             }
             let secret =
                 created.get("secret").and_then(Value::as_str).unwrap_or_default().to_owned();
-            created.set("url", json!(format!("{url_base}#{secret}")));
+            let app = shares(mux).bridge.app_query();
+            created.set("url", json!(format!("{url_base}{app}#{secret}")));
             created.set("room", json!(room.url));
             host(mux, &share_id);
             Ok(created)
@@ -520,10 +532,12 @@ impl Drop for DeleteGuard {
         let shares = shares(&mux);
         shares.release_room_delete(&self.share_id);
         shares.rearm();
-        // A late PUT that found this worker in flight wrote its host token after the worker's
-        // last read: the queued `DELETE` runs now with it, not at the share's expiry.
+        // A late PUT or the expiry timer may have tried to start cleanup while this worker
+        // still held the claim. Check both after releasing it.
         if self.tokenless
-            && view(&mux, &self.share_id).is_some_and(|v| v.delete && v.host_token.is_some())
+            && view(&mux, &self.share_id).is_some_and(|v| {
+                v.delete && (v.host_token.is_some() || shares.now() >= v.expires_at)
+            })
         {
             delete(&mux, &self.share_id, None);
         }
@@ -671,7 +685,7 @@ fn delete_after(
 }
 
 /// Starts the share's host socket, or has the running one reconcile.
-fn host(mux: &Arc<Mux>, share_id: &str) {
+pub(super) fn host(mux: &Arc<Mux>, share_id: &str) {
     let bridge = &shares(mux).bridge;
     let mut hosts = bridge.hosts.lock().unwrap_or_else(|e| e.into_inner());
     if hosts.get(share_id).is_some_and(|(_, host)| host.send(Cmd::Reconcile).is_ok()) {
@@ -689,10 +703,16 @@ fn host(mux: &Arc<Mux>, share_id: &str) {
 /// socket sends `end` and its queued `DELETE` runs.
 pub(super) fn ended(shares: &LinkShares, ended: &[(String, Option<String>)]) {
     let Some(mux) = shares.mux.lock().unwrap_or_else(|e| e.into_inner()).upgrade() else { return };
+    // One reconcile per share, however many of its guests ended (forgotten guests come by the
+    // hundred, `forget_gone`).
+    let mut reconciled = std::collections::HashSet::new();
     for (share_id, guest) in ended {
         shares.bridge.forget(share_id, guest.as_deref());
         if guest.is_some() {
             // An ended share's own entry sends `end`; its kicks are moot.
+            if !reconciled.insert(share_id.as_str()) {
+                continue;
+            }
             if view(&mux, share_id).is_some_and(|v| v.state == ShareState::Active) {
                 shares.bridge.command(share_id, Cmd::Reconcile);
             }
@@ -805,11 +825,17 @@ async fn connect(url: &str, share_id: &str, token: &str, timeout: Duration) -> R
     let mut request = socket.into_client_request().map_err(|_| Refused::ForGood)?;
     let bearer = HeaderValue::from_str(&format!("Bearer {token}")).map_err(|_| Refused::ForGood)?;
     request.headers_mut().insert("authorization", bearer);
+    cmux_build_space::insert(request.headers_mut()).map_err(|_| Refused::ForGood)?;
     // `cmux.share/1` frames are at most 512 KiB: a larger one ends the socket unparsed.
     let config = tungstenite::protocol::WebSocketConfig::default()
         .max_message_size(Some(MAX_HOST_FRAME_BYTES))
         .max_frame_size(Some(MAX_HOST_FRAME_BYTES));
-    let connect = tokio_tungstenite::connect_async_with_config(request, Some(config), false);
+    let connect = cmux_egress::ws::connect_async_with_config(
+        request,
+        Some(config),
+        false,
+        "cmux_tui_core::server::agent_session_share_room",
+    );
     match tokio::time::timeout(timeout, connect).await {
         Ok(Ok((socket, _))) => Ok(socket),
         Ok(Err(tungstenite::Error::Http(reply))) => Err(match reply.status().as_u16() {
@@ -937,6 +963,7 @@ async fn session(
                     guests.retry(&mux, share_id, &guest);
                     continue;
                 }
+                Some(relay::Out::Room(frame)) => vec![frame],
                 None => continue,
             },
         };
@@ -1051,6 +1078,9 @@ impl Guests {
                 }
                 ask
             }
+            // A fork is decided here and built off this task (`agent_session_share_fork.rs`).
+            "guest_fork" => return fork::guest_fork(mux, share_id, frame, &self.out),
+            "guest_cancel" => relay::Ask::Cancel,
             "guest_typing" => relay::Ask::Typing(frame.get("on") == Some(&Value::Bool(true))),
             "older" => match frame.get("before_seq").and_then(Value::as_u64) {
                 Some(before) => relay::Ask::Older(before),
@@ -1088,7 +1118,8 @@ impl Guests {
         tries: u32,
     ) {
         self.waiting.remove(guest);
-        if !view(mux, share_id).is_some_and(|v| v.active.iter().any(|g| g == guest)) {
+        let Some(view) = view(mux, share_id) else { return };
+        if !view.active.iter().any(|g| g == guest) {
             return;
         }
         let bridge = &shares(mux).bridge;
@@ -1155,7 +1186,7 @@ fn refused(mux: &Mux, share_id: &str, guest: &str, ask: relay::Ask) -> Vec<Value
 }
 
 /// The redeem refusals the room may pass to a guest.
-const GUEST_REFUSALS: [&str; 9] = [
+const GUEST_REFUSALS: [&str; 12] = [
     "share.secret",
     "share.not_invited",
     "share.used",
@@ -1165,6 +1196,11 @@ const GUEST_REFUSALS: [&str; 9] = [
     "share.closed",
     "share.kicked",
     "share.left",
+    // An access request's: an anonymous visitor cannot ask, an invited account redeems instead,
+    // and a share holds only so many asks.
+    "share.needs_sign_in",
+    "share.invited",
+    "share.limit",
 ];
 
 /// The daemon's answer to one room frame.
@@ -1177,17 +1213,24 @@ fn answer(mux: &Mux, share_id: &str, frame: &Value, ready: &mut bool) -> Vec<Val
             *ready = true;
             reconcile(mux, share_id)
         }
-        // The room sends a redeem only after the daemon's `guests`.
+        // The room sends a redeem only after the daemon's `guests`. It is the room's own frame on
+        // the host socket (authenticated by the host token), never a guest's: a guest's browser
+        // reaches the daemon only as `guest_*` frames (`Guests::room`), which never redeem. So
+        // `account` and `avatar_url` here are the room's attestation of its verified sign-in.
         "redeem" if *ready => {
             let field =
                 |name: &str| frame.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
             let redeem = Redeem {
                 share_id: share_id.to_owned(),
-                secret: field("secret"),
+                // A null secret is no secret (an account-only accept), never an empty one to check.
+                secret: frame.get("secret").filter(|v| !v.is_null()).map(|_| field("secret")),
                 name: field("name"),
                 attempt_id: field("attempt_id"),
-                // The account the room signed in, for an invite (no secret then).
+                // The account the room signed in: an invitee's (no secret then), or a signed-in
+                // guest's who joins by the link (with the secret).
                 account: frame.get("account").and_then(Value::as_str).map(str::to_owned),
+                // That account's profile picture (`https://`, else dropped by the redeem).
+                avatar_url: frame.get("avatar_url").and_then(Value::as_str).map(str::to_owned),
             };
             let directory = mux.session_state_directory();
             let redeemed = shares(mux).redeem(directory.as_deref(), redeem);
@@ -1197,8 +1240,9 @@ fn answer(mux: &Mux, share_id: &str, frame: &Value, ready: &mut bool) -> Vec<Val
                 Ok(guest) => {
                     let mut answer = json!({"v": 1, "t": "redeemed", "request_id": request_id,
                         "guest_id": guest.get("guest_id")});
-                    // An invitee's role, so a view invitee's page has no composer; nothing else
-                    // about the account reaches the room. A link guest's answer has no role.
+                    // The guest's role (an anonymous link guest's is always `view`), so a view
+                    // guest's page has no composer; nothing else about the account reaches the
+                    // room.
                     if let Some(role) = guest.get("role") {
                         answer["role"] = role.clone();
                     }
@@ -1213,6 +1257,38 @@ fn answer(mux: &Mux, share_id: &str, frame: &Value, ready: &mut bool) -> Vec<Val
                 }
             }
         }
+        // A signed-in visitor with no access asks the owner for it. Like `redeem`, the room's own
+        // frame: `account` is its attestation of a verified sign-in (none: an anonymous visitor).
+        "request" if *ready => {
+            let field =
+                |name: &str| frame.get(name).and_then(Value::as_str).unwrap_or_default().to_owned();
+            let ask = AccessAsk {
+                share_id: share_id.to_owned(),
+                account: frame.get("account").and_then(Value::as_str).map(str::to_owned),
+                name: field("name"),
+                avatar_url: frame.get("avatar_url").and_then(Value::as_str).map(str::to_owned),
+            };
+            let directory = mux.session_state_directory();
+            let name = ask.name.clone();
+            let asked = shares(mux).ask_access(directory.as_deref(), ask);
+            if let Ok((answer, Some((session, surface)))) = &asked {
+                // The account as recorded (trimmed, lowercased), as the Share dialog lists it.
+                let account = answer["account"].as_str().unwrap_or_default();
+                tell_owner_of_request(mux, session, *surface, &name, account);
+            }
+            let request_id = frame.get("request_id").unwrap_or(&Value::Null);
+            let attempt_id = frame.get("attempt_id").unwrap_or(&Value::Null);
+            match asked {
+                Ok(_) => vec![json!({"v": 1, "t": "requested", "request_id": request_id,
+                    "attempt_id": attempt_id, "state": "requested"})],
+                Err(code) => {
+                    let code =
+                        if GUEST_REFUSALS.contains(&code) { code } else { "share.unavailable" };
+                    vec![json!({"v": 1, "t": "requested", "request_id": request_id,
+                        "attempt_id": attempt_id, "error": code})]
+                }
+            }
+        }
         "kicked" => {
             if let Some(guest) = frame.get("guest_id").and_then(Value::as_str) {
                 done(mux, share_id, &json!({"op": "kick", "guest_id": guest}));
@@ -1223,11 +1299,68 @@ fn answer(mux: &Mux, share_id: &str, frame: &Value, ready: &mut bool) -> Vec<Val
     }
 }
 
+/// Tells the owner a new access request waits on their chat, the way Google Docs mails an
+/// owner "X is requesting access": a notification (banner, sidebar mark, the ledger) on the
+/// surface showing the chat, which opens it; the Share dialog approves or declines.
+fn tell_owner_of_request(mux: &Mux, session: &str, surface: u64, name: &str, account: &str) {
+    let shown = super::chat_surface(mux, session, surface);
+    let who = if name.trim().is_empty() { account } else { name.trim() };
+    let title = format!("{who} asks to join this chat");
+    let body = if who == account {
+        "Open Share to approve or decline.".to_owned()
+    } else {
+        format!("{account} · Open Share to approve or decline.")
+    };
+    if let Err(error) = mux.post_notification_as(
+        &crate::workspace_registry::Actor::Daemon,
+        title,
+        body,
+        crate::mux::NotificationLevel::Info,
+        shown,
+        crate::mux::NotificationSource::Daemon,
+    ) {
+        eprintln!("cmux-tui: share access request notification failed: {error:#}");
+    }
+}
+
 /// Configures the room new links are provisioned in (`CMUX_SHARE_ROOM_URL`, else the build's
 /// default) and resumes every share bridged before a restart: an active share's host socket, a
 /// queued `DELETE`. A share a restart left provisioning never answered its create: it is revoked
 /// (a room it made without answering ends at the share's expiry: the owner's token, which its
 /// `DELETE` would need, is not kept).
+/// Names this build's URL scheme for the links it makes (`?app=<scheme>`), unless it is the default a guest
+/// page asks ([`DEFAULT_APP_SCHEME`]) or not a cmux build's scheme. Call before [`start_link_share_bridge`].
+impl Bridge {
+    /// `?app=<scheme>` naming the build that makes a link or invite (`set_link_share_app_scheme`), or nothing.
+    pub(super) fn app_query(&self) -> String {
+        let app = self.app_scheme.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        app.map(|scheme| format!("?app={scheme}")).unwrap_or_default()
+    }
+}
+
+/// Names the build in every `invite_url` of an answer (an invite's, and each listed share's), the way a link's
+/// `url` does, so an invite made by a DEV, tagged or RC build opens in that build.
+pub(super) fn name_app_in_invites(answer: &mut Value, app_query: &str) {
+    if app_query.is_empty() {
+        return;
+    }
+    let name = |value: &mut Value| {
+        if let Some(Value::String(url)) = value.get_mut("invite_url") {
+            url.push_str(app_query);
+        }
+    };
+    name(answer);
+    if let Some(Value::Array(shares)) = answer.get_mut("shares") {
+        shares.iter_mut().for_each(name);
+    }
+}
+
+pub fn set_link_share_app_scheme(mux: &Arc<Mux>, scheme: Option<&str>) {
+    let scheme = scheme.filter(|s| *s != DEFAULT_APP_SCHEME && super::link::is_cmux_scheme(s));
+    *shares(mux).bridge.app_scheme.lock().unwrap_or_else(|e| e.into_inner()) =
+        scheme.map(str::to_owned);
+}
+
 pub fn start_link_share_bridge(mux: &Arc<Mux>, room: Option<&str>) {
     let shares = shares(mux);
     if !shares.bridge.configure(room, Timing::default()) {
@@ -1262,4 +1395,8 @@ pub fn start_link_share_bridge(mux: &Arc<Mux>, room: Option<&str>) {
 
 #[cfg(test)]
 #[path = "agent_session_share_room_tests.rs"]
-mod tests;
+pub(super) mod tests;
+
+#[cfg(test)]
+#[path = "agent_session_share_room_seeded_tests.rs"]
+mod seeded_tests;

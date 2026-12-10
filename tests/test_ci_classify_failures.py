@@ -26,7 +26,6 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 
 import classify_failures as cf  # noqa: E402
 
-WORKFLOW = ROOT / ".github/workflows/ci-failure-attribution.yml"
 ESC = "\x1b"
 
 RESTORE_FAILED = textwrap.dedent(f"""\
@@ -404,6 +403,55 @@ class RerunDecisionTests(unittest.TestCase):
                                      {"run_attempt": 2, "status": "completed",
                                       "triggering_actor": {"login": "teamleaderleo"}})
         self.assertTrue(rerun)
+
+    # cmux#33162's run 41698414997 attempt 1 (2026-11-03): react-apps-base-check (3), job 126154996598, lost its
+    # runner, and its gate react-apps-check failed for it. As a job of its own the gate read unknown and nothing was
+    # re-run; as a gate the lost runner is the run's one failure.
+    LOST = "The self-hosted runner lost communication with the server. Verify the machine is running and has a " \
+           "healthy network connection."
+
+    def lost_report(self, attempt: int = 1, real: str = "") -> dict:
+        report = self.report([], attempt=attempt)
+        jobs = [job(126154996598, "web / react-apps-base-check (3)"), job(2, "web / react-apps-check")]
+        texts = {126154996598: ("", [self.LOST]), 2: ("##[error]Process completed with exit code 1.\n", [])}
+        if real:
+            jobs.append(job(3, "web / react-apps-check (1)"))
+            texts[3] = (real, [])
+        report["jobs"] = cf.classify_jobs(jobs, texts)
+        return report
+
+    def test_a_lost_runner_is_rerun_once(self) -> None:
+        report = self.lost_report()
+        self.assertEqual([(j["name"], j["signature"]) for j in report["jobs"]],
+                         [("web / react-apps-base-check (3)", "runner-lost")])
+        rerun, line = cf.rerun_decision(report, self.LATEST)
+        self.assertTrue(rerun, line)
+        self.assertIn("attempt 2", line)
+        # Already re-run (by this bot or a person): not asked twice for the same attempt.
+        rerun, line = cf.rerun_decision(report, {"run_attempt": 2, "status": "in_progress"})
+        self.assertFalse(rerun)
+        self.assertIn("re-run already", line)
+
+    def test_a_second_lost_runner_is_reported_not_looped(self) -> None:
+        rerun, line = cf.rerun_decision(self.lost_report(attempt=2),
+                                        {"run_attempt": 2, "status": "completed",
+                                         "triggering_actor": {"login": cf.BOT}})
+        self.assertFalse(rerun)
+        self.assertIn("lost its runner again on the automatic re-run (attempt 2); reported", line)
+        # A person's re-run that loses its runner gets its one automatic re-run.
+        rerun, _ = cf.rerun_decision(self.lost_report(attempt=2),
+                                     {"run_attempt": 2, "status": "completed",
+                                      "triggering_actor": {"login": "teamleaderleo"}})
+        self.assertTrue(rerun)
+
+    def test_a_real_test_failure_beside_a_lost_runner_is_still_a_red(self) -> None:
+        report = self.lost_report(real="##[group]Run bun test\n##[endgroup]\n(fail) a > b [1.00ms]\n"
+                                        "##[error]Process completed with exit code 1.\n")
+        verdicts = {j["name"]: j["verdict"] for j in report["jobs"]}
+        self.assertEqual(verdicts["web / react-apps-check (1)"], cf.CODE)
+        rerun, line = cf.rerun_decision(report, self.LATEST)
+        self.assertFalse(rerun)
+        self.assertIn("`web / react-apps-check (1)` is not a machine failure", line)
 
     def test_a_cancelled_run_is_reported_not_rerun(self) -> None:
         # owned_pool_rescue cancels a stuck run before its own full re-run.
@@ -1127,32 +1175,6 @@ class KnownElsewhereTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-
-    def test_follows_ci(self) -> None:
-        on = self.workflow.get("on", self.workflow.get(True))
-        self.assertEqual(on["workflow_run"]["workflows"], ["CI"])
-        # `requested` marks an older head's comment pending as soon as a new head's CI starts.
-        self.assertEqual(on["workflow_run"]["types"], ["completed", "requested"])
-        (only,) = self.workflow["jobs"].values()
-        self.assertIn("github.event.action == 'requested'", only["if"])
-        # A start must never replace a pending completed report (its machine re-run) in one group.
-        self.assertTrue(self.workflow["concurrency"]["group"].endswith(
-            "${{ github.event.action == 'requested' && '-requested' || '' }}"))
-
-    def test_runs_mains_script_and_never_checks_out_the_pull_request(self) -> None:
-        text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertNotIn("head_sha", text.split("steps:", 1)[1])
-        self.assertNotIn("ref:", text)
-        (only,) = self.workflow["jobs"].values()
-        self.assertEqual(only["permissions"]["actions"], "write")
-        self.assertFalse(self.workflow["concurrency"]["cancel-in-progress"])
-        self.assertNotIn("contents", {k for k, v in only["permissions"].items() if v == "write"})
-        # Without it the label search returns no issue (main read as green) and the seen-record cannot be kept.
-        self.assertEqual(only["permissions"]["issues"], "write")
-
     def test_every_gate_job_exists_under_the_name_the_jobs_api_reports(self) -> None:
         # The jobs API names a job by its display name, prefixed by the calling
         # job's for a reusable workflow ("macos / macOS status").

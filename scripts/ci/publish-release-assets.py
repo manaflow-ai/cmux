@@ -44,6 +44,7 @@ SECONDARY_MAX_WAIT_SECONDS = 300.0
 # so a publish never bursts into the secondary limit itself.
 WRITE_PAUSE_SECONDS = 1.0
 _sleep = time.sleep  # tests replace this, never the shared time module
+_clock = time.monotonic  # the rate-limit budget's clock, replaced the same way
 _pause = time.sleep  # the pause between writes, kept apart from the rate-limit waits
 _rate_limit_lock = threading.Lock()
 _rate_limit_deadline: float | None = None
@@ -51,7 +52,14 @@ _secondary_waits = 0
 # One job waits at most GH_BUDGET_WAIT_MAX_SECONDS (an hour) for rate limits in all: the
 # publisher and scripts/ci/gh_budget_wait.sh share this ledger of seconds already waited,
 # so the steps of one job never add up to more than the job's timeout leaves room for.
-_LEDGER = Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()) / "gh-budget-wait" / "waited"
+# The ledger is this job's alone (job_deadline.ledger_dir, gh_budget_wait.sh's ledger_dir): a self-hosted
+# runner can keep $RUNNER_TEMP across jobs, and an earlier job's seconds waited would shrink this job's hour.
+_LEDGER_RUN = os.environ.get("GITHUB_RUN_ID") or ""
+_LEDGER_JOB = os.environ.get("RUNNER_TRACKING_ID") or (
+    f"{_LEDGER_RUN}-{os.environ.get('GITHUB_RUN_ATTEMPT') or 1}-{os.environ.get('GITHUB_JOB') or ''}"
+    if _LEDGER_RUN else "")
+_LEDGER = (Path(os.environ.get("RUNNER_TEMP") or tempfile.gettempdir()) / "gh-budget-wait"
+           / (f"job-{_LEDGER_JOB}" if _LEDGER_JOB else "") / "waited")
 _waited_here = 0.0  # this process's own waits: the cap holds even if the ledger cannot be written
 _ledger_at_start: float | None = None  # the ledger when this process first waited
 
@@ -171,10 +179,12 @@ def backoff(attempt: int, error: RequestError | None = None) -> None:
         return
     global _rate_limit_deadline, _secondary_waits
     with _rate_limit_lock:
-        now = time.monotonic()
+        now = _clock()
         if _rate_limit_deadline is None:
             _rate_limit_deadline = now + RATE_LIMIT_BUDGET_SECONDS
-        left = min(_rate_limit_deadline - now, _job_wait_left())
+        # `deadline - now` can come out a rounding step above the budget it was built from (600.0000000000001),
+        # so the budget itself is the last cap: a wait never exceeds it.
+        left = min(_rate_limit_deadline - now, float(RATE_LIMIT_BUDGET_SECONDS), _job_wait_left())
         if error.wait is None:
             wanted = min(SECONDARY_FIRST_WAIT_SECONDS * 2 ** _secondary_waits, SECONDARY_MAX_WAIT_SECONDS)
             _secondary_waits += 1

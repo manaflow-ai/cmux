@@ -1,8 +1,10 @@
 import AppKit
+import CmuxNextCompat
+import CmuxNextDesign
 import Observation
 
 /// The sidebar tunables workspace rows draw from (agent mark, presence dots,
-/// row badge, stack size, quiet unnamed rows, the row name),
+/// row badge, stack size, the row name),
 /// observed once for every row. Each `WorkspaceRowView.configure` used to arm
 /// its own observation, so every status tick left one more registration
 /// behind; now a change redraws the live rows from one registration.
@@ -10,35 +12,46 @@ import Observation
 final class SidebarTunablesWatch {
     static let shared = SidebarTunablesWatch()
 
-    typealias Values = (agentMark: SidebarAgentMarkVariant, presenceDots: Bool, rowBadge: SidebarRowBadgeStyle, stackCap: SidebarRowBadgeStackCap, workspaceTitleMotion: SidebarWorkspaceTitleMotionVariant, quietUnnamedRows: Bool,
-                         rowTitle: SidebarRowTitleMode, rowTitleSingleChat: Bool)
+    typealias Values = (agentMark: SidebarAgentMarkVariant, presenceDots: Bool, driveIndicator: SidebarDriveIndicatorVariant, rowBadge: SidebarRowBadgeStyle, stackCap: SidebarRowBadgeStackCap, busyUnreadMark: SidebarBusyUnreadMark, workspaceTitleMotion: SidebarWorkspaceTitleMotionVariant,
+                         rowTitle: SidebarRowTitleMode, rowTitleSingleChat: Bool, agentSignature: Bool, agentBadges: AgentBadgesExperiment)
 
     /// Every tunable a listed row draws or lays out from, read together so one pass can tell whether any changed.
     private struct Snapshot: Equatable {
-        var agentMark: SidebarAgentMarkVariant, presenceDots: Bool, rowBadge: SidebarRowBadgeStyle, stackCap: SidebarRowBadgeStackCap
-        var workspaceTitleMotion: SidebarWorkspaceTitleMotionVariant, quietUnnamedRows: Bool
+        var agentMark: SidebarAgentMarkVariant, presenceDots: Bool, driveIndicator: SidebarDriveIndicatorVariant, rowBadge: SidebarRowBadgeStyle, stackCap: SidebarRowBadgeStackCap
+        var busyUnreadMark: SidebarBusyUnreadMark
+        var workspaceTitleMotion: SidebarWorkspaceTitleMotionVariant
         var rowTitle: SidebarRowTitleMode, rowTitleSingleChat: Bool
+        /// `appearance.agentSignature` (DesignSettings): the rows' dot glyphs.
+        var agentSignature: Bool
         /// Laid out, not configured: the hover close's spot and glyph size.
         var rowCloseSpot: SidebarRowCloseSpot
+        /// `experiments.agentBadges` (Settings > Advanced > Experiments): a row's status pill and running beam.
+        var agentBadges: AgentBadgesExperiment
 
         static func read() -> Snapshot {
             Snapshot(agentMark: SidebarTunables.agentMark.value, presenceDots: SidebarTunables.presenceDots.value,
+                     driveIndicator: SidebarTunables.driveIndicator.value,
                      rowBadge: SidebarRowBadgeStyle.tunable.value, stackCap: SidebarRowBadgeStackCap.tunable.value,
-                     workspaceTitleMotion: SidebarTunables.workspaceTitleMotion.value, quietUnnamedRows: SidebarTunables.quietUnnamedRows.value,
+                     busyUnreadMark: SidebarBusyUnreadMark.tunable.value,
+                     workspaceTitleMotion: SidebarTunables.workspaceTitleMotion.value,
                      rowTitle: SidebarTunables.rowTitle.value, rowTitleSingleChat: SidebarTunables.rowTitleSingleChat.value,
-                     rowCloseSpot: SidebarTunables.rowCloseSpot.value)
+                     agentSignature: DesignSettings.shared.agentSignature,
+                     rowCloseSpot: SidebarTunables.rowCloseSpot.value,
+                     agentBadges: DesignSettings.shared.agentBadges)
         }
 
         var values: Values {
-            (agentMark, presenceDots, rowBadge, stackCap, workspaceTitleMotion, quietUnnamedRows, rowTitle, rowTitleSingleChat)
+            (agentMark, presenceDots, driveIndicator, rowBadge, stackCap, busyUnreadMark, workspaceTitleMotion, rowTitle, rowTitleSingleChat, agentSignature, agentBadges)
         }
     }
 
     private let rows = NSHashTable<WorkspaceRowView>.weakObjects()
     /// The values the live rows drew with; nil until a row first asks.
     private var snapshot: Snapshot?
-    /// An observation is registered and has not fired yet (its hop to `fired()` is not done).
-    private var armed = false
+    /// The one registration of the values: armed again by the read after it fired. While the hop of a change was a flag
+    /// reset, two hops of one registration (a write can call a plain tracking's `onChange` twice, ``CancellableTracking``)
+    /// each armed one, and each of those two more at the next such write.
+    private var tracking: CancellableTracking.Held?
 
     /// The current values; `row` is redrawn when one changes.
     func values(for row: WorkspaceRowView) -> Values {
@@ -59,7 +72,7 @@ final class SidebarTunablesWatch {
             row.redrawLastConfiguration()
             // `sidebar.rowCloseSpot` changes no configuration: lay the controls out again (the close re-renders its glyph).
             row.needsLayout = true
-            row.closeButton.needsLayout = true
+            row.closeSlot.made?.needsLayout = true
         }
     }
 
@@ -70,23 +83,18 @@ final class SidebarTunablesWatch {
     /// Reads the values into `snapshot`, registering the one observation when none is pending.
     private func refresh() -> Snapshot {
         let now: Snapshot
-        if armed {
+        if let tracking, !tracking.registration.isEnded {
             now = Snapshot.read()
         } else {
-            armed = true
-            now = withObservationTracking {
+            let tracked = CancellableTracking.track {
                 Snapshot.read()
             } onChange: {
-                Task { @MainActor in SidebarTunablesWatch.shared.fired() }
+                Task { @MainActor in SidebarTunablesWatch.shared.changed() }
             }
+            now = tracked.value
+            tracking = tracked.registration.held
         }
         snapshot = now
         return now
-    }
-
-    /// The observation's hop: `changed()` reads the values again, which registers the next observation.
-    private func fired() {
-        armed = false
-        changed()
     }
 }

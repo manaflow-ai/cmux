@@ -31,8 +31,8 @@ public nonisolated enum DropOverlayTunables {
     public static let floatingInset = DerivedTunable<CGFloat>.number(
         "drop.overlay.floatingInset", .dropOverlay, "Floating inset", help: "Inset of the overlay inside a pane without pane chrome, and in column gaps. Default: Space 2.",
         range: 0...24, step: 0.5, unit: .points, code: "DropOverlayTunables.floatingInset") { Metrics.space2 }
-    public static let cornerRadius = number("cornerRadius", "Corner radius", help: "8 is classic cmux; -1 follows the pane (or panel) corner radius.",
-                                            8, range: -1...40, step: 0.5, unit: .points, property: "cornerRadius")
+    public static let cornerRadius = number("cornerRadius", "Corner radius", help: "-1 (default): a pane zone is concentric with its pane (the corner radius less the zone's 4 pt inset); gaps follow the panel radius. 8 is classic cmux.",
+                                            -1, range: -1...40, step: 0.5, unit: .points, property: "cornerRadius")
     public static let showLabel = toggle("showLabel", "Label", help: "Show the drop label (Split Right, Move Here).", true, property: "showLabel")
     public static let labelMinWidth = number("labelMinWidth", "Label minimum width", help: "Targets narrower than this hide the label.",
                                              90, range: 0...400, step: 1, unit: .points, property: "labelMinWidth")
@@ -93,19 +93,19 @@ public nonisolated enum DropOverlayTunables {
 public nonisolated enum LayoutTunables {
     public static let dropEdgeFraction = Tunable<CGFloat>.number(
         "drop.edgeFraction", .tabDrag, "Edge zone share", help: "Share of a pane's extent that counts as an edge (split) drop zone.",
-        default: 0.25, range: 0.05...0.5, step: 0.01, unit: .fraction, code: "LayoutTunables.dropEdgeFraction")
+        default: 1.0 / 3.0, range: 0.05...0.5, step: 0.01, unit: .fraction, code: "LayoutTunables.dropEdgeFraction")
     public static let dropEdgeMinimum = Tunable<CGFloat>.number(
-        "drop.edgeMinimum", .tabDrag, "Edge zone minimum", help: "The edge band is at least this wide (classic: 80).", default: 48, range: 4...200, step: 1,
+        "drop.edgeMinimum", .tabDrag, "Edge zone minimum", help: "The edge band is at least this wide (classic: 80).", default: 64, range: 4...200, step: 1,
         unit: .points, code: "LayoutTunables.dropEdgeMinimum")
     public static let dropEdgeMaximum = Tunable<CGFloat>.number(
         "drop.edgeMaximum", .tabDrag, "Edge zone maximum", help: "The edge band is at most this wide; 0 sets no maximum (classic, the default).", default: 0, range: 0...600, step: 1,
         unit: .points, code: "LayoutTunables.dropEdgeMaximum")
     public static let dropZoneHysteresis = Tunable<CGFloat>.number(
         "drop.zoneHysteresis", .tabDrag, "Zone hysteresis", help: "How far past a zone line the pointer goes before the preview changes zone (classic: 0).",
-        default: 12, range: 0...60, step: 1, unit: .points, code: "LayoutTunables.dropZoneHysteresis")
+        default: 6, range: 0...60, step: 1, unit: .points, code: "LayoutTunables.dropZoneHysteresis")
     public static let newColumnDropWidth = Tunable<CGFloat>.number(
         "drop.newColumnWidth", .tabDrag, "New column zone width", help: "Width of the new-column drop zone centered on each column gap.",
-        default: 36, range: 8...160, step: 1, unit: .points, code: "LayoutTunables.newColumnDropWidth")
+        default: 48, range: 8...160, step: 1, unit: .points, code: "LayoutTunables.newColumnDropWidth")
     public static let inactivePaneDimming = Tunable<CGFloat>.number(
         "panes.inactiveDimming", .panes, "Inactive pane dim", help: "Dim of unfocused panes when dimming is on (theme token ThemeTokens.inactivePaneDim).", default: 0.10, range: 0...0.8, step: 0.01,
         unit: .fraction, code: "LayoutTunables.inactivePaneDimming")
@@ -132,16 +132,8 @@ public nonisolated enum LayoutTunables {
     /// Opt-in motion prototypes; this changes presentation only and requires pane animations to be enabled.
     public static let paneMotionVariant = Tunable<PaneMotionVariant>.choice(
         "motion.pane.variant", .springs, "Pane close and expand",
-        help: "Compare current pane close/expand movement with a faster crisp preset or a small soft landing bump. Enable Pane Animations first. Content resizes live on every frame (Hold content size in pane motion keeps it at the larger size instead); Reduce Motion still snaps.",
+        help: "Compare current pane close/expand movement with a faster crisp preset. Enable Pane Animations first. Pane chrome resizes live on every frame; Reduce Motion still snaps.",
         default: .standard, code: "LayoutTunables.paneMotionVariant")
-    // @intent live resize (Lawrence 2026-10-23): on every frame of a split, close, column or zoom each
-    // terminal and page shows its content at exactly that frame's size, no frozen content, no
-    // snapshot and no resize once at landing. Off by default; on brings back Leo's 2026-10-20 hold
-    // (content keeps the larger of its starting and final size until the spring lands) to compare.
-    public static let holdsContentInMotion = Tunable<Bool>.toggle(
-        "motion.pane.holdContent", .springs, "Hold content size in pane motion",
-        help: "While a split, close or zoom springs, each pane's page or terminal keeps the larger of its starting and final size, clipped, and lays out once when the spring lands. Off (default): content resizes live on every frame.",
-        default: false, code: "LayoutTunables.holdsContentInMotion")
     public static let prototypeDockEdge = Tunable<LayoutPrototypeDockEdge>.choice(
         "layout.prototype.dockEdge", .panes, "Prototype dock edge", help: "Frame prototype: the edge the right docked column sits on.",
         default: .bottom, code: "LayoutTunables.prototypeDockEdge")
@@ -157,16 +149,17 @@ public nonisolated enum LayoutTunables {
         default: .pinned, code: "LayoutTunables.prototypeDockMode")
 
     /// Docked workspaces (plans/cmux-next/docked-workspace-DESIGN.md): a window frames whole workspaces at its edges
-    /// around the stage the sidebar switches. Off (the default): the actions refuse with this reason and no window
-    /// record gets docks.
+    /// around the stage the sidebar switches. On by default since the Chief window dock (user 2026-11-05: Chief stays
+    /// on the left while a link from it shows a workspace on the right). Off: the actions refuse with this reason and
+    /// no window record gets docks.
     public static let dockedWorkspaces = Tunable<Bool>.toggle(
-        "window.dockedWorkspaces", .sidebar, "Docked workspaces (window frame prototype)",
-        help: "Dock a whole workspace to a window edge: it stays while the sidebar switches the workspace in the middle. Palette: Dock Workspace Left, Toggle Bottom Dock, Float Docked Workspace.",
-        default: false, code: "LayoutTunables.dockedWorkspaces")
+        "window.dockedWorkspaces", .sidebar, "Window docks (docked workspaces)",
+        help: "Dock a whole workspace to a window edge: it stays while the sidebar switches the workspace in the middle. Home never docks: Dock Workspace on Home docks the Chief panel. Palette: Show/Hide Chief, Move Pane to Dock, Dock Workspace Left, Toggle Bottom Dock, Float Docked Workspace.",
+        default: true, code: "LayoutTunables.dockedWorkspaces")
 
     public static var all: [TunableDescriptor] {
         [dockedWorkspaces.descriptor, prototypeModel.descriptor, prototypeDockEdge.descriptor, prototypeOrientation.descriptor, prototypeDockMode.descriptor,
-         paneMotionVariant.descriptor, holdsContentInMotion.descriptor] + MainPaneLayout.all + DropOverlayTunables.all + [dropEdgeFraction, dropEdgeMinimum, dropEdgeMaximum, dropZoneHysteresis, newColumnDropWidth, inactivePaneDimming,
+         paneMotionVariant.descriptor] + MainPaneLayout.all + DropOverlayTunables.all + [dropEdgeFraction, dropEdgeMinimum, dropEdgeMaximum, dropZoneHysteresis, newColumnDropWidth, inactivePaneDimming,
                                    minimumContentWidth, minimumContentHeight, focusRingAlpha, focusGlowAlpha, focusGlowRadiusFactor].map(\.descriptor)
     }
 }

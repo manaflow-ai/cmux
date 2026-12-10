@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDesign
 
 /// A WebKit tab's `contentView`: the parent of the `WKWebView`, owned by
 /// the tab. The chrome pins this container with Auto Layout; the web view
@@ -36,6 +37,18 @@ final class WebKitPageContainer: NSView {
     /// Inspector shows and hides this way).
     var onSubviewsChange: (() -> Void)?
 
+    /// Its pane started a key resize (`WebKitPageContainer+PaneMotion`): the tab reads the page's color for the gap.
+    var onPaneMotion: (() -> Void)?
+
+    /// The appearance the page draws in changed (a theme, or macOS light/dark): the tab reads the page's color again,
+    /// since a page that follows `prefers-color-scheme` changes its own background with it.
+    var onAppearanceChange: (() -> Void)?
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        onAppearanceChange?()
+    }
+
     override func didAddSubview(_ subview: NSView) {
         super.didAddSubview(subview)
         onSubviewsChange?()
@@ -68,19 +81,87 @@ final class WebKitPageContainer: NSView {
         }
     }
 
+    private var isEffectivelyHidden: Bool { isHiddenOrHasHiddenAncestor || isParkedOrHasParkedAncestor }
+
     override func layout() {
+        if isEffectivelyHidden {
+            if parkedFromSize == nil { parkedFromSize = bounds.size }
+            super.layout()
+            return
+        }
+        catchUpParkedResize()
         super.layout()
         placeEmulatedPage()
     }
 
     override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)
+        if isEffectivelyHidden {
+            if parkedFromSize == nil { parkedFromSize = bounds.size }
+            return
+        }
         if emulation != nil { placeEmulatedPage() }
     }
 
     override func resizeSubviews(withOldSize oldSize: NSSize) {
+        // A hidden or parked page does no view work while invisible (O(visible) on window resize); the web view
+        // (and an attached inspector) take the container's size once when revealed.
+        if isEffectivelyHidden {
+            if parkedFromSize == nil { parkedFromSize = oldSize }
+            return
+        }
         guard emulation != nil, pageAlone else { return super.resizeSubviews(withOldSize: oldSize) }
         placeEmulatedPage()
+    }
+
+    /// The container's size when a resize first reached it while hidden or parked; nil when its subviews have its size.
+    private var parkedFromSize: NSSize?
+
+    /// Shown again: the one resize it left alone while hidden or parked runs now, in the same turn as the show.
+    override var isHidden: Bool {
+        didSet { if !isEffectivelyHidden { catchUpParkedResize() } }
+    }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        catchUpParkedResize()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil, !isEffectivelyHidden { catchUpParkedResize() }
+    }
+
+    /// The resize left alone while hidden or parked: a page alone in the container takes the container's bounds;
+    /// with an attached inspector or an emulation the container resizes its subviews from the pre-park size.
+    fileprivate func catchUpParkedResize() {
+        guard !isEffectivelyHidden, let size = parkedFromSize else { return }
+        parkedFromSize = nil
+        if emulation == nil, pageAlone, let page {
+            if page.frame != bounds { page.frame = bounds }
+        } else {
+            resizeSubviews(withOldSize: size)
+        }
+    }
+
+    fileprivate func preparePageForReveal(targetRect: CGRect) {
+        guard targetRect.width >= 1, targetRect.height >= 1 else { return }
+        let savedOldSize = parkedFromSize ?? bounds.size
+        if frame != targetRect { frame = targetRect }
+        if !pageAlone {
+            if isEffectivelyHidden {
+                parkedFromSize = savedOldSize
+            } else {
+                parkedFromSize = nil
+                super.resizeSubviews(withOldSize: savedOldSize)
+            }
+        } else if emulation == nil, let page {
+            parkedFromSize = nil
+            if page.frame != bounds { page.frame = bounds }
+        } else {
+            parkedFromSize = nil
+            placeEmulatedPage()
+        }
     }
 
     private var isScaledForEmulation = false
@@ -152,5 +233,15 @@ final class WebKitPageContainer: NSView {
         let scaled = CGSize(width: frame.width / scale, height: frame.height / scale)
         // Not flipped: the top edge is maxY.
         return (CGRect(x: ((scaled.width - size.width) / 2).rounded(.down), y: scaled.height - size.height, width: size.width, height: size.height), scale)
+    }
+}
+
+extension WebKitPageContainer: ParkingObserver, RevealPreparable {
+    func parkingDidChange() {
+        if !isHiddenOrHasHiddenAncestor, !isParkedOrHasParkedAncestor { catchUpParkedResize() }
+    }
+
+    func prepareForReveal(targetRect: CGRect, scale: CGFloat) {
+        preparePageForReveal(targetRect: targetRect)
     }
 }

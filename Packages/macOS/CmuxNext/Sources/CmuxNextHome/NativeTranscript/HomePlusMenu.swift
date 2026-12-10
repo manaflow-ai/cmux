@@ -1,4 +1,8 @@
 import AppKit
+<<<<<<< HEAD
+=======
+import CmuxNextDesign
+>>>>>>> origin/feat-cmux-next
 import UniformTypeIdentifiers
 
 /// One row of the Chief composer's + menu. The agent chat's + menu (webviews acpmux
@@ -41,6 +45,10 @@ enum HomePlusMenu {
     /// The menu for `model`; `thumbnail` gives a picture row's image (nil: a picture glyph), and
     /// `perform` runs the chosen row after the menu closes.
     static func make(_ model: HomePlusMenuModel, thumbnail: (HomeClipboardEntry) -> NSImage?,
+<<<<<<< HEAD
+=======
+                     row: ((HomePlusMenuItem, Int, Int, String) -> NSMenuItem?)? = nil,
+>>>>>>> origin/feat-cmux-next
                      perform: @escaping (HomePlusMenuItem) -> Void) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -49,7 +57,13 @@ enum HomePlusMenu {
             if section.contains(where: { if case .clipboard = $0 { true } else { false } }) {
                 menu.addItem(.sectionHeader(title: HomeStrings.plusMenuClipboard))
             }
+<<<<<<< HEAD
             for item in section { menu.addItem(row(item, thumbnail: thumbnail, perform: perform)) }
+=======
+            for (rowIndex, item) in section.enumerated() {
+                menu.addItem(Self.row(item, section: index, rowIndex: rowIndex, thumbnail: thumbnail, makeRow: row, perform: perform))
+            }
+>>>>>>> origin/feat-cmux-next
         }
         return menu
     }
@@ -57,13 +71,18 @@ enum HomePlusMenu {
     /// Opens `menu` with its bottom-left corner just above `anchor` (AppKit moves it below when
     /// there is no room above).
     static func popUp(_ menu: NSMenu, above anchor: NSView) {
+<<<<<<< HEAD
         let gap: CGFloat = 4
+=======
+        let gap = PopupPlacement.defaultGap
+>>>>>>> origin/feat-cmux-next
         let bounds = anchor.bounds
         let height = menu.size.height
         let y = anchor.isFlipped ? bounds.minY - gap - height : bounds.maxY + gap + height
         menu.popUp(positioning: nil, at: NSPoint(x: bounds.minX, y: y), in: anchor)
     }
 
+<<<<<<< HEAD
     private static func row(_ item: HomePlusMenuItem, thumbnail: (HomeClipboardEntry) -> NSImage?,
                             perform: @escaping (HomePlusMenuItem) -> Void) -> NSMenuItem {
         let row = NSMenuItem(title: "", action: #selector(HomePlusMenuTarget.run), keyEquivalent: "")
@@ -85,6 +104,34 @@ enum HomePlusMenu {
                 row.image = thumbnail(entry) ?? symbol("photo", row.title)
             }
         }
+=======
+    private static func row(_ item: HomePlusMenuItem, section: Int, rowIndex: Int,
+                            thumbnail: (HomeClipboardEntry) -> NSImage?,
+                            makeRow: ((HomePlusMenuItem, Int, Int, String) -> NSMenuItem?)?,
+                            perform: @escaping (HomePlusMenuItem) -> Void) -> NSMenuItem {
+        let title: String
+        let image: NSImage?
+        var toolTip: String?
+        switch item {
+        case .attachFiles:
+            title = HomeStrings.plusMenuAttachFiles
+            image = symbol("paperclip", title)
+        case .clipboard(let entry):
+            switch entry.content {
+            case .text(let text):
+                title = HomePlusMenuModel.snippet(text)
+                toolTip = String(text.prefix(400))
+                image = symbol("text.alignleft", title)
+            case .image(_, let type):
+                title = UTType(type)?.localizedDescription ?? HomeStrings.plusMenuImage
+                image = thumbnail(entry) ?? symbol("photo", title)
+            }
+        }
+        let row = makeRow?(item, section, rowIndex, title) ?? NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        row.title = title
+        row.image = image
+        row.toolTip = toolTip
+>>>>>>> origin/feat-cmux-next
         row.setAccessibilityLabel(row.title)
         return row
     }
@@ -94,6 +141,7 @@ enum HomePlusMenu {
     }
 }
 
+<<<<<<< HEAD
 /// A menu row's action as a closure.
 @MainActor
 final class HomePlusMenuTarget: NSObject {
@@ -108,4 +156,12 @@ extension HomeStrings {
     }
     static var plusMenuClipboard: String { String(localized: "home.plusMenu.clipboard", defaultValue: "Clipboard", bundle: .module) }
     static var plusMenuImage: String { String(localized: "home.plusMenu.image", defaultValue: "Image", bundle: .module) }
+=======
+extension HomeStrings {
+    static var plusMenuAttachFiles: String {
+        String(localized: "home.plusMenu.attachFiles", defaultValue: "Attach Files or Images…", bundle: .localizedModule)
+    }
+    static var plusMenuClipboard: String { String(localized: "home.plusMenu.clipboard", defaultValue: "Clipboard", bundle: .localizedModule) }
+    static var plusMenuImage: String { String(localized: "home.plusMenu.image", defaultValue: "Image", bundle: .localizedModule) }
+>>>>>>> origin/feat-cmux-next
 }
