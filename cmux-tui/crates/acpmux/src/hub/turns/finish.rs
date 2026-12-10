@@ -62,7 +62,9 @@ impl Hub {
         let carried_to = || {
             carried_next.map(|n| {
                 let live = session.turn().filter(|t| t.turn_id == n.next.turn_id);
-                n.record(live.map_or(n.next.control, |t| t.control))
+                let (control, device) =
+                    live.map_or((n.next.control, n.next.device.clone()), |t| (t.control, t.device));
+                n.record(control, self.recorded_device(control, device.as_deref()))
             })
         };
         session.queue_moved.notify_waiters();
