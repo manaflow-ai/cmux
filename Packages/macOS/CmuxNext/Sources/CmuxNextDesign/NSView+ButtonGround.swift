@@ -1,4 +1,4 @@
-import AppKit
+public import AppKit
 import CmuxNextDesignTokens
 
 extension NSView {
@@ -53,5 +53,17 @@ extension NSView {
         let tokens = ThemeContext.active ?? ThemeScope.app.tokens
         let ground = buttonGround(tokens)
         return CmuxDialogButtonLook.readable(tokens[keyPath: ink].composited(over: ground[0]), over: ground, minimum: minimum).nsColor
+    }
+
+    /// The look of a cmux dialog button of `role` drawn by this view where it sits (``buttonGround(_:)``: an overlay's
+    /// glass or opaque surface, a dialog card, else the window), in this view's theme scope: the default role is the
+    /// theme's solid accent fill, the others the theme's gray, every title 4.5:1. For a button outside the dialog kit
+    /// (the browser's prompt bar and error pages, `ChromeTextButton`) that draws the kit's look.
+    public func dialogButtonLook(_ role: CmuxDialogButton.Role, state: CmuxDialogButtonLook.State = .rest,
+                                 isEnabled: Bool = true) -> CmuxDialogButtonLook {
+        performWithTheme {
+            let tokens = ThemeContext.active ?? ThemeScope.app.tokens
+            return CmuxDialogButtonLook(role: role, tokens: tokens, state: state, isEnabled: isEnabled, card: buttonGround(tokens))
+        }
     }
 }
