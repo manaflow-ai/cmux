@@ -53,7 +53,9 @@ impl WorkspaceRegistry {
     /// bytes per byte returned when live pages move, 0.01 when the free
     /// pages end the file), while a free page a new row reuses costs
     /// nothing. Only whole steps, so a free list that sits at the reserve
-    /// is not trimmed a few pages a commit.
+    /// is not trimmed a few pages a commit. Only tests step without a budget; the maintenance
+    /// tick passes one (`incremental_journal_vacuum_within`).
+    #[cfg(test)]
     pub(crate) fn incremental_journal_vacuum(&self, keep_free_pages: u64) -> anyhow::Result<bool> {
         self.incremental_journal_vacuum_within(keep_free_pages, Duration::MAX)
     }
