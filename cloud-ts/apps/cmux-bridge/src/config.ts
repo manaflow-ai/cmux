@@ -134,13 +134,18 @@ export function optionsFromEnv(env: Record<string, string | undefined> = process
  * team, started as this program's `browser-proxy` with the bridge's own settings and the backend it resolved.
  * None with CMUX_CLOUD_V2_BROWSER_PROXY=own: the bridge runs its own, which ends with it.
  */
-export function sharedBrowserFromEnv(env: Record<string, string | undefined> = process.env, self = selfCommand()): { file: string; start: (file: string) => void; owner: ProxyOwner } | undefined {
+export function sharedBrowserFromEnv(env: Record<string, string | undefined> = process.env, self = selfCommand(), scopedTeam?: string): { file: string; start: (file: string) => void; owner: ProxyOwner } | undefined {
   if (env.CMUX_CLOUD_V2_BROWSER_PROXY === "own") return undefined;
   const baseUrl = controlPlaneUrl(env);
   const stateDir = env.CMUX_CLOUD_V2_STATE || join(homedir(), ".cmux", "cloud-v2");
   return {
-    file: sharedProxyFile(stateDir, { baseUrl, space: buildSpace(env), team: env.CMUX_CLOUD_V2_TEAM || undefined }),
-    start: (file) => startShared(self, file, { ...env, CMUX_CLOUD_V2_URL: baseUrl, BUN_OPTIONS: "" }),
+    file: sharedProxyFile(stateDir, { baseUrl, space: buildSpace(env), team: scopedTeam ?? (env.CMUX_CLOUD_V2_TEAM || undefined), scoped: Boolean(scopedTeam) }),
+    start: (file) => startShared(self, file, {
+      ...env,
+      CMUX_CLOUD_V2_URL: baseUrl,
+      ...(scopedTeam ? { CMUX_CLOUD_V2_SCOPED_TEAM: scopedTeam } : {}),
+      BUN_OPTIONS: "",
+    }),
     // The daemon, not the agent host this bridge runs under: the proxy outlives the idle chat.
     owner: ownerFromEnv(env),
   };

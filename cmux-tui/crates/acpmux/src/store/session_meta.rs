@@ -375,6 +375,10 @@ pub struct SessionMeta {
     /// Kept on disk, so the next daemon finds it too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub create_key: Option<String>,
+    /// Explicit Cloud v2 team chosen at create. Reused on cold and recovery starts so they
+    /// keep the original Cloud scope. Older chats have no explicit team.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud_team: Option<String>,
     /// What placed it on this machine for another machine's person: `autoCloud`
     /// ([`crate::autocloud_enroll::PLACED_BY_AUTOCLOUD`], `_meta.acpmux.placedBy` on its
     /// `session/new`). Such a chat runs below the owner's own work and gets out of the way when the

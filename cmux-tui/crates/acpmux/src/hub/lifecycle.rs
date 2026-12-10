@@ -124,6 +124,7 @@ impl Hub {
             require_asking,
             credential,
             create_key,
+            cloud_team,
             placed_by,
             priority,
         } = req;
@@ -132,6 +133,7 @@ impl Hub {
         if let Some(key) = create_key.as_deref()
             && let Some(made) = self.created_with_key(key).await
         {
+            super::check_cloud_team_replay(&made, cloud_team.as_deref())?;
             return Ok(made);
         }
         // The proven agent session that asked for this one, as it is now; never for a remote
@@ -178,6 +180,9 @@ impl Hub {
             return Err(terminal_harness_refusal(agent));
         }
         let family = crate::config::derive_family(agent, &profile);
+        if cloud_team.is_some() && family != crate::config::CLOUD_V2_PROFILE {
+            return Err(RpcError::invalid_params("cloudTeam is supported only for cloud-v2"));
+        }
         // The store an adopt reads: every Claude Code profile's is Claude's, whatever its family
         // (`claude-sr2`); the chat keeps `family` and the profile it was asked on.
         let store_family = crate::config::store_family(agent, &profile);
@@ -266,7 +271,10 @@ impl Hub {
         let env = [&defaults.env, &profile.env];
         let (recorded, fork, adopted_file, chat_store) =
             match self.adoption(adopt.as_ref(), agent, &store_family, &env, remote).await? {
-                Adoption::Existing(existing) => return Ok(existing),
+                Adoption::Existing(existing) => {
+                    super::check_cloud_team_replay(&existing, cloud_team.as_deref())?;
+                    return Ok(existing);
+                }
                 Adoption::Found { cwd, fork, file, store } => (cwd, fork, file, store),
             };
         // A fork resumes nothing as itself: it forks the adopted id into a new conversation.
@@ -317,6 +325,7 @@ impl Hub {
             policy,
             remote,
         });
+        meta.cloud_team = cloud_team;
         (meta.session_env, meta.chat_store, meta.adopted_cwd, meta.git_branch, meta.git_head) =
             (session_env, chat_store, adopted_cwd, git.branch, git.head);
         if !remote && adopt.is_none() {
@@ -382,6 +391,7 @@ impl Hub {
             ),
             // A Cloud chat's Claude auth choice keys its entry (`PrewarmShape::claude_auth`).
             (!crate::session_env::pool_shape_ok(&meta.session_env), "session_env"),
+            (meta.cloud_team.is_some(), "cloud_team"),
             (route.is_some(), "route"),
             (!meta.tools.off.is_empty(), "tools_off"),
             (!meta.additional_directories.is_empty(), "additional_directories"),
@@ -468,6 +478,7 @@ impl Hub {
             if let Some(made) =
                 create_key.as_deref().and_then(|key| super::create_key::made_in(&sessions, key))
             {
+                super::check_cloud_team_replay(&made, meta.cloud_team.as_deref())?;
                 return Ok(made);
             }
             // Checked again under the insert lock: two concurrent adopts of
@@ -476,6 +487,7 @@ impl Hub {
                 && let Some(existing) =
                     adopted_in(&sessions, &stores, &store_family, &a.agent_session_id)
             {
+                super::check_cloud_team_replay(&existing, meta.cloud_team.as_deref())?;
                 return Ok(existing);
             }
             meta.name = match name {

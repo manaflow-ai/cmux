@@ -424,6 +424,7 @@ impl Hub {
                     // A side chat never runs on its chat's Cloud credential.
                     credential: None,
                     create_key: None,
+                    cloud_team: None,
                     placed_by: None,
                     // Its chat's class (a Cloud chat the person started: `interactive`).
                     // fleet-only-ok: every user's Cloud chat hits the gateway's class split.

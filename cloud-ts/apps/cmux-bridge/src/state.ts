@@ -5,6 +5,8 @@ import type { AgentKind, Effort, MachineSize, PermissionMode, RepoRef } from "@c
 /** What the bridge keeps about one cmux chat: which Cloud v2 thread it is, and its picks. */
 export type SessionRecord = {
   threadId?: string;
+  /** Backend team selected when this chat was started. Older entries follow the app's team. */
+  cloudTeam?: string;
   agent: AgentKind;
   model?: string;
   effort?: Effort;

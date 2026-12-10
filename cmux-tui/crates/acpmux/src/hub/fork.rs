@@ -1074,6 +1074,7 @@ impl Hub {
             wait_start: false,
             throwaway: false,
             create_key: None,
+            cloud_team: parent_meta.cloud_team.clone(),
             placed_by: None,
             agent_behind_seq: None,
             hibernated_ms: 0,
@@ -1183,6 +1184,9 @@ impl Hub {
             meta.harness = t.agent.clone();
             meta.harness_argv = t.profile.argv.clone();
             meta.family = Some(t.family.clone());
+            if t.family != crate::config::CLOUD_V2_PROFILE {
+                meta.cloud_team = None;
+            }
             meta.preset = None;
             meta.model_request = if t.spawn_model { t.model.clone() } else { None };
             meta.effort_request = None;

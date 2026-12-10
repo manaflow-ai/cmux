@@ -283,6 +283,56 @@ test("a start's direct options go to the opened chat though it lists none of the
   expect(asked).toContain("cloud_folder");
 });
 
+test.each([true, false])("the first Cloud prompt requires team confirmation (%s)", async (confirmed) => {
+  const team = "team_0123456789abcdef0123";
+  const calls: string[] = [];
+  let enterConfirmation!: () => void;
+  const confirming = new Promise<void>((resolve) => {
+    enterConfirmation = resolve;
+  });
+  let replyToConfirmation!: (value: boolean) => void;
+  const confirmation = new Promise<boolean>((resolve) => {
+    replyToConfirmation = resolve;
+  });
+  const harnessSwitch = new HarnessSwitch();
+  harnessSwitch.setHandlers({
+    gesture: async (intent) =>
+      intent.method === "session/set_config_option" && intent.params.configId === "cloud_team"
+        ? "team-ticket"
+        : undefined,
+    restore: (text) => calls.push(`restore ${text}`),
+  });
+  harnessSwitch.connect({
+    ...openedPort(calls),
+    create: async (_harness, _cwd, _model, _noProject, cloudTeam) => {
+      calls.push(`create ${cloudTeam}`);
+      return "s1";
+    },
+    confirmCloudTeam: async (sessionId, cloudTeam, ticket) => {
+      calls.push(`confirm ${sessionId} ${cloudTeam} ${ticket}`);
+      enterConfirmation();
+      return confirmation;
+    },
+    discard: (sessionId) => calls.push(`discard ${sessionId}`),
+  });
+  const started = harnessSwitch.switchTo("cloud-v2", "/work", { cloudTeam: team });
+  const sent = harnessSwitch.send("fix the tests");
+  void sent?.catch(() => undefined);
+  await confirming;
+  expect(calls).toEqual([`create ${team}`, `confirm s1 ${team} team-ticket`]);
+
+  replyToConfirmation(confirmed);
+  if (confirmed) {
+    expect(await started).toBe("s1");
+    await sent;
+    expect(calls.slice(2)).toEqual(["send fix the tests"]);
+  } else {
+    expect(await started).toBeUndefined();
+    await expect(sent).rejects.toMatchObject({ handedBack: true });
+    expect(calls.slice(2)).toEqual(["discard s1", "restore fix the tests"]);
+  }
+});
+
 test("a held pick the host refuses says which option and which choice", async () => {
   // The line was the host's bare reason, "Click the choice again to apply it.", with no word of which choice:
   // a start that carried a level, a mode and a machine size left the person guessing (cloud-v2 dev build).

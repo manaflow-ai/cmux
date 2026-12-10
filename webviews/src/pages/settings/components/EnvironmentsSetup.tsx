@@ -57,13 +57,14 @@ import { orderedEnvironments, projectSetupAccess, selectedEnvironment } from "./
 import { SettingsProjectIcon } from "./SettingsProjectIcon";
 
 /** The editor's client over the Settings page's host. */
-function settingsEnvironmentClient(store: SettingsStore): EnvironmentClient {
+function settingsEnvironmentClient(store: SettingsStore, team: string | undefined): EnvironmentClient {
+  const scope = team ? { team } : {};
   return {
-    list: () => store.cloudEnvironment("cloud.environment.list"),
-    get: (id) => store.cloudEnvironment("cloud.environment.get", { id }),
-    update: (id, patch) => store.cloudEnvironment("cloud.environment.update", { id, patch }),
-    derive: (options) => store.cloudEnvironment("cloud.environment.derive", options),
-    create: (environment) => store.cloudEnvironment("cloud.environment.create", { environment }),
+    list: () => store.cloudEnvironment("cloud.environment.list", scope),
+    get: (id) => store.cloudEnvironment("cloud.environment.get", { ...scope, id }),
+    update: (id, patch) => store.cloudEnvironment("cloud.environment.update", { ...scope, id, patch }),
+    derive: (options) => store.cloudEnvironment("cloud.environment.derive", { ...scope, ...options }),
+    create: (environment) => store.cloudEnvironment("cloud.environment.create", { ...scope, environment }),
   };
 }
 
@@ -292,7 +293,15 @@ function syntheticProjectEnvironment(project: PendingProject): CloudEnvironment 
 
 /** `title`: the heading over the list; the host names it for where it is mounted. */
 /** `focus`: the environment (and optional section) the page opens on (`projects/<envId>-<part>`). */
-export function EnvironmentsSetup({ title, focus = null }: { title: string; focus?: string | null }) {
+export function EnvironmentsSetup({
+  title,
+  focus = null,
+  team,
+}: {
+  title: string;
+  focus?: string | null;
+  team?: string;
+}) {
   const store = useStore();
   const accounts = useSettingsSelector(accountsOf);
   const [accountsRead, setAccountsRead] = useState(!!accounts);
@@ -320,7 +329,9 @@ export function EnvironmentsSetup({ title, focus = null }: { title: string; focu
         </section>
       )}
       {/* Mounted only once signed in: leaving it (a sign-out) closes the editor, which drops every value typed. */}
-      {access === "open" && <Environments title={title} focus={focus} />}
+      {access === "open" && (
+        <Environments key={JSON.stringify([store.cardAccount(), team])} title={title} focus={focus} team={team} />
+      )}
     </div>
   );
 }
@@ -360,16 +371,16 @@ function SignInPrompt() {
 
 type AddMode = "repo" | "project" | null;
 
-function Environments({ title, focus }: { title: string; focus: string | null }) {
+function Environments({ title, focus, team }: { title: string; focus: string | null; team?: string }) {
   const store = useStore();
   const router = useSettingsRouter();
   const accounts = useSettingsSelector(accountsOf);
   const github = accounts?.github;
-  const [client] = useState(() => settingsEnvironmentClient(store));
+  const [client] = useState(() => settingsEnvironmentClient(store, team));
   // The list a visit before showed draws at once (names, setup scripts and plain variables; a secret
   // never carries its value). The editor opens only once this visit's own list answers, and reads its
   // environment again, so it never starts from a remembered one.
-  const [listed, setListing] = useCardMemory<Listing>("cloudEnvironments");
+  const [listed, setListing] = useCardMemory<Listing>(team ? `cloudEnvironments:${team}` : "cloudEnvironments");
   const listing = listed ?? LOADING;
   const [fresh, setFresh] = useState(false);
   const [projects, setProjects] = useState<WorktreeProject[]>([]);
@@ -627,7 +638,7 @@ function Environments({ title, focus }: { title: string; focus: string | null })
     setPicked(null);
     if (focus) {
       try {
-        router.history.replace(sectionHref("projects"));
+        router.history.replace(sectionHref("projects", null, null, { team }));
       } catch {
         // Standalone mount without route transition.
       }

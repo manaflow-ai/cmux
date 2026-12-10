@@ -34,8 +34,9 @@ import { BrowserProxy, type BrowserRoute, type Dial, type Egress } from "./brows
 export type SharedProxyState = { pid: number; port: number; secret: string };
 
 /** The state file of the proxy for one backend, space and team: tunnels are dialed as that account. */
-export function sharedProxyFile(stateDir: string, key: { baseUrl: string; space?: string; team?: string }): string {
-  const id = createHash("sha256").update(`${key.baseUrl}\n${key.space ?? ""}\n${key.team ?? ""}`).digest("hex").slice(0, 12);
+export function sharedProxyFile(stateDir: string, key: { baseUrl: string; space?: string; team?: string; scoped?: boolean }): string {
+  const scope = key.scoped ? "\nscoped" : "";
+  const id = createHash("sha256").update(`${key.baseUrl}\n${key.space ?? ""}\n${key.team ?? ""}${scope}`).digest("hex").slice(0, 12);
   return `${stateDir}/browser-proxy-${id}.json`;
 }
 

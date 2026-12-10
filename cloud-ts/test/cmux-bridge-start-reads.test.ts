@@ -2,11 +2,12 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Bridge } from "../apps/cmux-bridge/src/bridge.ts";
+import { folderStart, serveRegisteredProjections, stopProjections } from "../apps/cmux-bridge/src/folders.ts";
 import { GithubLogin } from "../apps/cmux-bridge/src/github.ts";
 import { HARNESSES_KEPT_MS, keepHarnesses, keptHarnesses } from "../apps/cmux-bridge/src/harness-cache.ts";
 import { type Json, RpcPeer } from "../apps/cmux-bridge/src/rpc.ts";
 import { timing } from "../apps/cmux-bridge/src/timing.ts";
-import type { CloudClient } from "@cloud-ts/client";
+import { CloudClient } from "@cloud-ts/client";
 import { removeDir, tempDir } from "./tmp.ts";
 
 // A Cloud v2 chat's first prompt waited on this computer before Cloud heard of it: for the plan's answer, for
@@ -20,10 +21,14 @@ const SLOW = 250;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const HARNESSES = [{ id: "claude", name: "Claude", available: true, options: { model: "m1", models: [{ id: "m1", name: "M1" }], efforts: [{ id: "medium", name: "Medium" }], modes: [] } }];
 
-type Call = { at: number; path: string; body?: Json };
+type Call = { at: number; path: string; body?: Json; authorization: string | null; team: string | null };
 let server: ReturnType<typeof Bun.serve>;
 let calls: Call[] = [];
 let sockets = 0;
+type SocketAuth = { token: string | null; team: string | null };
+const socketAuth: SocketAuth[] = [];
+const projectionRegistrations: (SocketAuth & { id: string })[] = [];
+const scopedThreads = new Map<string, Json>();
 let liveEvents: (Json | ((thread: string) => Json))[] = [];
 let admitAnswer: () => Response = () => Response.json({ ok: true });
 let harnessDelay = SLOW;
@@ -42,16 +47,19 @@ beforeAll(() => {
   writeFileSync(join(dir, "git"), `#!/bin/sh\nsleep ${SLOW / 1000}\ncase "$*" in\n  *user.name) echo Ada;;\n  *user.email) echo ada@example.test;;\n  *) exit 1;;\nesac\n`);
   chmodSync(join(dir, "gh"), 0o755);
   chmodSync(join(dir, "git"), 0o755);
-  server = Bun.serve({
+  server = Bun.serve<SocketAuth>({
     port: 0,
     async fetch(req, srv) {
       const url = new URL(req.url);
       if (url.pathname === "/v1/live") {
         sockets++;
-        return srv.upgrade(req, { data: {} }) ? undefined : new Response("no", { status: 400 });
+        const auth = { token: url.searchParams.get("token"), team: url.searchParams.get("team") };
+        socketAuth.push(auth);
+        return srv.upgrade(req, { data: auth }) ? undefined : new Response("no", { status: 400 });
       }
       const body = req.method === "GET" ? undefined : ((await req.json().catch(() => ({}))) as Json);
-      calls.push({ at: performance.now(), path: `${req.method} ${url.pathname}`, body });
+      const team = req.headers.get("x-cmux-team");
+      calls.push({ at: performance.now(), path: `${req.method} ${url.pathname}`, body, authorization: req.headers.get("authorization"), team });
       if (url.pathname === "/v1/harnesses") {
         await sleep(harnessDelay);
         harnessesAnswered++;
@@ -62,16 +70,28 @@ beforeAll(() => {
         return admitAnswer();
       }
       if (url.pathname === "/v1/threads" && req.method === "POST") {
-        const now = Date.now();
-        return Response.json({ thread: { id: `th_${calls.length}`, title: "t", machineId: null, sessionId: "s_1", agent: "claude", model: "m1", createdAt: now, lastSeq: 0, status: "starting", marks: {} } });
+        const thread = { id: `th_${calls.length}`, title: "t", machineId: team ? "vm_scoped" : null, sessionId: "s_1", agent: "claude", model: "m1", createdAt: Date.now(), lastSeq: 0, status: "starting", marks: {} };
+        if (team) scopedThreads.set(thread.id, thread);
+        return Response.json({ thread });
       }
+      const scopedRoute = /^\/v1\/threads\/([^/]+)(\/events)?$/.exec(url.pathname);
+      const thread = scopedRoute && scopedThreads.get(scopedRoute[1]!);
+      if (thread) return Response.json(scopedRoute[2] ? { events: [] } : { thread });
       return Response.json({});
     },
     websocket: {
       message(ws, raw) {
         // A subscribed thread is told what `liveEvents` holds, as the control plane sends a thread's log on.
-        const m = JSON.parse(String(raw)) as { op?: string; threadId?: string };
+        const m = JSON.parse(String(raw)) as { op?: string; type?: string; body?: { ids?: string[] }; threadId?: string };
+        if (m.op === "ext" && m.type === "serve") {
+          for (const id of m.body?.ids ?? []) projectionRegistrations.push({ ...ws.data, id });
+        }
         if (m.op !== "sub" || !m.threadId) return;
+        const thread = scopedThreads.get(m.threadId);
+        if (thread) {
+          const events = [{ seq: 1, at: Date.now(), ev: { t: "turn_end", stop: "end_turn" } }];
+          ws.send(JSON.stringify({ op: "snapshot", threadId: m.threadId, thread, events }));
+        }
         liveEvents.forEach((ev, i) => ws.send(JSON.stringify({ op: "event", threadId: m.threadId, e: { seq: i + 1, at: Date.now(), ev: typeof ev === "function" ? ev(m.threadId!) : ev } })));
       },
     },
@@ -82,7 +102,7 @@ afterAll(() => {
   removeDir(dir);
 });
 
-function bridge(name: string, o: { loginMs?: number; env?: Record<string, string> } = {}) {
+function bridge(name: string, o: { loginMs?: number; env?: Record<string, string>; tokenCommand?: string[] } = {}) {
   let cmux!: RpcPeer;
   const peer = new RpcPeer((line) => queueMicrotask(() => cmux.feed(line)));
   cmux = new RpcPeer((line) => queueMicrotask(() => peer.feed(line)));
@@ -92,7 +112,8 @@ function bridge(name: string, o: { loginMs?: number; env?: Record<string, string
   const logins: number[] = [];
   const b = new Bridge(peer, {
     baseUrl: `http://127.0.0.1:${server.port}`,
-    token: "tok",
+    token: o.tokenCommand ? undefined : "tok",
+    tokenCommand: o.tokenCommand,
     agent: "claude",
     size: "sm",
     statePath,
@@ -113,7 +134,11 @@ function bridge(name: string, o: { loginMs?: number; env?: Record<string, string
       ...o.env,
     },
   });
-  const open = async () => (await cmux.request<{ sessionId: string }>("session/new", { cwd: undefined, mcpServers: [] })).sessionId;
+  const open = async (cloudTeam?: string) => (await cmux.request<{ sessionId: string }>("session/new", {
+    cwd: undefined,
+    mcpServers: [],
+    ...(cloudTeam ? { _meta: { acpmux: { cloudTeam } } } : {}),
+  })).sessionId;
   const prompt = (sessionId: string) => cmux.request<{ stopReason: string }>("session/prompt", { sessionId, prompt: [{ type: "text", text: "hello" }] });
   return { b, cmux, open, prompt, updates, statePath, logins };
 }
@@ -126,6 +151,92 @@ const until = async (what: () => unknown, ms = 5000) => {
     await sleep(10);
   }
 };
+
+test("the selected team signs the first requests and survives resume and fork", async () => {
+  calls = [];
+  const firstSocket = socketAuth.length;
+  const team = "team_0123456789abcdef0123";
+  const otherTeam = "team_123456789abcdef01234";
+  const mint = join(dir, "mint-scoped");
+  writeFileSync(mint, `test "$*" = "--team ${team}" || exit 1\nprintf '%s\\n' '${JSON.stringify({ access_token: "scoped-token", expires_in: 600, team })}'\n`);
+  const tokenCommand = ["sh", mint];
+  const x = bridge("scoped", { tokenCommand });
+  const select = (cmux: RpcPeer, sessionId: string, value: string) => cmux.request<{ _meta: { "cmux.cloud": { team: string } } }>("session/set_config_option", { sessionId, configId: "cloud_team", value });
+  let id: string;
+  try {
+    id = await x.open(team);
+    await expect(select(x.cmux, id, otherTeam)).rejects.toThrow("Cloud did not start this chat in the selected team.");
+    expect((await select(x.cmux, id, team))._meta["cmux.cloud"].team).toBe(team);
+    expect((await x.prompt(id)).stopReason).toBe("end_turn");
+    expect(calls.map((c) => c.path)).toEqual(expect.arrayContaining(["GET /v1/harnesses", "POST /v1/plan/admit", "POST /v1/threads"]));
+    expect(socketAuth.slice(firstSocket)).toEqual([{ token: "scoped-token", team }]);
+    expect(JSON.parse(readFileSync(x.statePath, "utf8"))[id]?.cloudTeam).toBe(team);
+  } finally {
+    x.b.close();
+  }
+  const y = bridge("scoped", { tokenCommand });
+  try {
+    await y.cmux.request("session/resume", { sessionId: id });
+    const fork = await y.cmux.request<{ sessionId: string }>("session/fork", { sessionId: id });
+    expect((await select(y.cmux, fork.sessionId, team))._meta["cmux.cloud"].team).toBe(team);
+    expect(JSON.parse(readFileSync(y.statePath, "utf8"))[fork.sessionId]?.cloudTeam).toBe(team);
+    expect(calls.every((c) => c.authorization === "Bearer scoped-token" && c.team === team)).toBe(true);
+    expect(socketAuth.slice(firstSocket)).toEqual([{ token: "scoped-token", team }, { token: "scoped-token", team }]);
+  } finally {
+    y.b.close();
+    scopedThreads.clear();
+  }
+});
+
+test("the projection service restores a scoped folder after its bridge closes", async () => {
+  const team = "team_0123456789abcdef0123";
+  const other = "team_123456789abcdef01234";
+  const baseUrl = `http://127.0.0.1:${server.port}`;
+  const deployment = { baseUrl, space: "folder-serve-test" };
+  const root = join(dir, "folder-serve");
+  const statePath = join(root, "sessions.json");
+  const registry = join(root, "cloud-v2-projections.json");
+  mkdirSync(root);
+  writeFileSync(join(root, "source.txt"), "linked folder\n");
+  const command = join(root, "mint");
+  const requests = join(root, "mint-requests");
+  writeFileSync(command, `printf '%s\\n' "$*" >> "${requests}"\ntest "$*" = "--team ${team}" || exit 1\nprintf '%s\\n' '${JSON.stringify({ access_token: "projection-account", expires_in: 600, team })}'\n`);
+  const original = new CloudClient({ ...deployment, team, token: "original-bridge" });
+  const noLog = () => {};
+  const service = serveRegisteredProjections(new CloudClient({ ...deployment, token: "legacy-account" }), statePath, deployment, ["sh", command], noLog);
+  try {
+    const projected = await folderStart(original, root, noLog, {
+      statePath,
+      env: { CMUX_CLOUD_V2_PROJECTION: "always" },
+      scope: { ...deployment, team },
+    });
+    const id = projected.field.id;
+    await until(() => projectionRegistrations.some((r) => r.id === id && r.token === "original-bridge"));
+    stopProjections(original);
+    const stored = JSON.parse(readFileSync(registry, "utf8"));
+    expect(stored[id]).toMatchObject({ ...deployment, team });
+    const first = projectionRegistrations.length;
+    const legacy = { cwd: root, at: Date.now() };
+    writeFileSync(registry, JSON.stringify({
+      ...stored,
+      fd_legacy_restore: legacy,
+      fd_other_backend: { ...legacy, ...deployment, baseUrl: "https://another.example", team: other },
+      fd_other_space: { ...legacy, ...deployment, space: "another-space", team: other },
+    }));
+    await service.refresh();
+    await until(() => projectionRegistrations.slice(first).some((r) => r.id === id)
+      && projectionRegistrations.slice(first).some((r) => r.id === "fd_legacy_restore"));
+    expect(projectionRegistrations.slice(first)).toEqual(expect.arrayContaining([
+      { id, token: "projection-account", team },
+      { id: "fd_legacy_restore", token: "legacy-account", team: null },
+    ]));
+    expect(projectionRegistrations.slice(first).every((r) => r.id === id || r.id === "fd_legacy_restore")).toBe(true);
+    expect(readFileSync(requests, "utf8").trim()).toBe(`--team ${team}`);
+  } finally {
+    stopProjections(original);
+    service.close();
+  }
+});
 
 test("a start's reads run side by side: none waits for another to answer", async () => {
   calls = [];

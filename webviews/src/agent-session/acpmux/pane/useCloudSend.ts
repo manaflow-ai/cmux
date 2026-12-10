@@ -163,6 +163,7 @@ export function sendToCloudWith(
     cloudPlanHeldTurn,
     cloudPlanHeld,
     cloudStart,
+    lastCloudAttempt,
     setCloudStart,
     sendHeldForPlan,
     cloudEnvironment,
@@ -232,13 +233,20 @@ export function sendToCloudWith(
   // The Environment chip's pick (CLOUD_ENVIRONMENTS_ENABLED); Auto, and the flag off, name none.
   // A failed start's environment is part of the preserved intent. The pick resets after the first
   // send, so a same-prompt Retry uses the card's target instead of silently provisioning another.
-  const retryEnvironment =
-    cloudStart?.state === "failed" && cloudStart.task === text ? cloudStart.environment : undefined;
-  // The Cloud options' environment section, when it picked one, names the start's environment over the chip.
   const { team: optionsTeam, environment: optionsEnvironment, ...options } = cloudOptions.forSend();
-  const environment = cloudEnvironment.forSend(start.environment ?? optionsEnvironment, retryEnvironment);
+  const team = cloudSwitchTeam.forSend() ?? start.team ?? optionsTeam;
+  const retry = lastCloudAttempt.current;
+  const retryEnvironment =
+    cloudStart?.state === "failed" &&
+    cloudStart.task === text &&
+    retry?.key === cloudStart.key &&
+    retry.request.team === team
+      ? cloudStart.environment
+      : undefined;
+  const explicitEnvironment = start.environment ?? (team === optionsTeam ? optionsEnvironment : undefined);
+  const fallbackEnvironment = cloudEnvironment.forSend(explicitEnvironment, retryEnvironment);
+  const environment = team ? (explicitEnvironment ?? retryEnvironment) : fallbackEnvironment;
   const machine = cloudDraftMachineID.current;
-  const team = cloudSwitchTeam.forSend() ?? optionsTeam;
   const request: CloudStart = {
     task: text,
     attachments,

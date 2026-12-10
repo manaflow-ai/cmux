@@ -184,6 +184,13 @@ extension CloudAuth {
                                   stackProjectID: configuration.stackProjectID)
     }
 
+    /// Resolves a composer or Settings team row, which can name a Stack membership or the install's backend team.
+    public func accessTokenTeam(pickerTeam: String?) throws -> String? {
+        let backendTeam = try CloudAccessToken.team(requested: nil, activeStackTeam: pickerTeam,
+                                                    managedStackTeam: nil, stackProjectID: configuration.stackProjectID)
+        return try accessTokenTeam(requested: backendTeam)
+    }
+
     /// The bearer the platform's machine routes take (join-token mint, credentials list, revoke, rotate,
     /// doctor): a cmux access token for ``CloudAccessToken/machineRoutesTeam(activeStackTeam:managedStackTeam:stackProjectID:)``,
     /// the install's own team, where this Mac's Cloud machines are: the join, its mesh and the machines are one team.

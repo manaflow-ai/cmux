@@ -86,12 +86,18 @@ extension AgentPaneModel {
     /// is a plain token goes into the route; anything else opens the page on its Default.
     static let settingsEnvironmentSections: Set<String> = ["projects"]
 
-    /// `route` with `environment` as its focus, for a section that opens on one environment and an id that is
-    /// a plain token; else `route` as it is.
-    static func settingsRoute(_ route: String, section: String, environment: String?) -> String {
-        guard settingsEnvironmentSections.contains(section), let environment, (1...128).contains(environment.count),
-              environment.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }) else { return route }
-        return "\(route)?focus=\(environment)"
+    /// Projects can open on an environment in a particular Cloud team.
+    static func settingsRoute(_ route: String, section: String, environment: String?, team: String? = nil) -> String {
+        guard settingsEnvironmentSections.contains(section) else { return route }
+        func token(_ value: String?) -> String? {
+            guard let value, (1...128).contains(value.count),
+                  value.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") })
+            else { return nil }
+            return value
+        }
+        let query = [token(environment).map { "focus=\($0)" }, token(team).map { "team=\($0)" }]
+            .compactMap { $0 }.joined(separator: "&")
+        return query.isEmpty ? route : "\(route)?\(query)"
     }
 
     /// `action.run` from the page. Any agent tab may open the New Tab
@@ -107,7 +113,7 @@ extension AgentPaneModel {
     func runAction(_ id: String, session: String? = nil, environment: String? = nil, handoff: String? = nil, app: String? = nil,
                    repo: String? = nil, returnTo: String? = nil, org: String? = nil, mode: String? = nil,
                    queued: Int? = nil, hasDraft: Bool? = nil, sessions: [String]? = nil, priority: String? = nil,
-                   section: String? = nil) -> [String: Any] {
+                   section: String? = nil, team: String? = nil) -> [String: Any] {
         let screenShare = id == "session.screenShare"
         let supported = id == "newTab.page" || Self.paletteActions.contains(id) || Self.connectActions.contains(id)
             || Self.accessActions.contains(id) || Self.cloudStartActions.contains(id)
@@ -134,7 +140,7 @@ extension AgentPaneModel {
         }
         var arguments = Self.connectArguments[id] ?? Self.accessArguments[id] ?? Self.settingsArguments[id] ?? [:]
         if Self.settingsActions.contains(id), let section, let route = Self.settingsSections[section] {
-            arguments["route"] = Self.settingsRoute(route, section: section, environment: environment)
+            arguments["route"] = Self.settingsRoute(route, section: section, environment: environment, team: team)
         }
         if screenShare || Self.placeActions.contains(id), let session { arguments["session"] = session }
         if let mode { arguments["mode"] = mode }

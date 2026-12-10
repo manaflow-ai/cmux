@@ -461,6 +461,7 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         wait_start: false,
         throwaway: false,
         create_key: None,
+        cloud_team: None,
         placed_by: None,
         agent_behind_seq: None,
         hibernated_ms: 0,

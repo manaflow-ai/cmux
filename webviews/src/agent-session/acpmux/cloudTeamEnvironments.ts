@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { CloudEnvironment } from "../../pages/cloud/environmentModel";
 import { AUTO_ENVIRONMENT, autoEnvironment } from "./cloudEnvironmentChoice";
 import type { CloudTeamRow } from "./cloudMachines";
+import { publishCloudEnvironments } from "./cloudOptions/envQuick";
 import { postNative } from "./native";
 
 export type CloudEnvironmentSource = {
@@ -21,10 +22,15 @@ export function useTeamEnvironments(team: string | undefined, open: boolean) {
     let current = true;
     void postNative("cloud.environment.list", { team }).then(
       (result) => {
-        if (current) setList({ team, environments: Array.isArray(result) ? (result as CloudEnvironment[]) : EMPTY });
+        if (!current) return;
+        const environments = Array.isArray(result) ? (result as CloudEnvironment[]) : EMPTY;
+        publishCloudEnvironments(environments, team);
+        setList({ team, environments });
       },
       () => {
-        if (current) setList({ team, environments: EMPTY });
+        if (!current) return;
+        publishCloudEnvironments(EMPTY, team);
+        setList({ team, environments: EMPTY });
       },
     );
     return () => {

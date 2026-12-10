@@ -1282,11 +1282,14 @@ export function ComposerContext({
                           ? {
                               team: environmentTeam.id,
                               teams,
-                              current: options.value.environment ?? AUTO_ENVIRONMENT,
-                              onPick: (environment) => pickCloudOptions({ environment }),
+                              current:
+                                !options.value.team || options.value.team === environmentTeam.id
+                                  ? (options.value.environment ?? AUTO_ENVIRONMENT)
+                                  : AUTO_ENVIRONMENT,
+                              onPick: (environment) => options.onChange({ team: environmentTeam.id, environment }),
                               onPickTeam: (id) =>
                                 pickCloudOptions({
-                                  team: teams.find((team) => team.id === id)?.active ? undefined : id,
+                                  team: id,
                                   snapshot: undefined,
                                 }),
                             }

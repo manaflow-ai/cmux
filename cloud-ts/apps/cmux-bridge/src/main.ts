@@ -26,7 +26,12 @@ const peer = new RpcPeer((line) => {
 // A build whose environment names no backend takes the one its account is on (config.ts `backendEnv`).
 const env = await backendEnv();
 // The Cloud browser's proxy outlives this process (browser-shared.ts): the daemon ends an idle chat's bridge.
-new Bridge(peer, { ...optionsFromEnv(env), sharedBrowser: sharedBrowserFromEnv(env), log });
+new Bridge(peer, {
+  ...optionsFromEnv(env),
+  sharedBrowser: sharedBrowserFromEnv(env),
+  scopedBrowser: (team) => sharedBrowserFromEnv(env, undefined, team),
+  log,
+});
 
 const decoder = new TextDecoder();
 const reader = Bun.stdin.stream().getReader();

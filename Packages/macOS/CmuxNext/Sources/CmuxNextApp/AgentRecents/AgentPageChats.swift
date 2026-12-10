@@ -143,7 +143,7 @@ extension AppServices {
             platform: { [weak self] in self?.cloud.configuration.artifactsAPIBaseURL() },
             accessToken: { [weak self] requested in
                 guard let cloud = self?.cloud else { throw DaemonError.notConnected }
-                let team = try await cloud.auth.accessTokenTeam(requested: requested)
+                let team = try cloud.auth.accessTokenTeam(pickerTeam: requested)
                 return try await cloud.installIdentity.accessToken(team: team).accessToken
             }
         )

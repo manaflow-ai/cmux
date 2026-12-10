@@ -2,7 +2,7 @@ import { useContext, useEffect, useRef, useState } from "react";
 import type { CloudEnvironment } from "../../../pages/cloud/environmentModel";
 import { Menu, MenuButton, MenuItem, MenuPopup, MenuSeparator, Submenu } from "../../../ui/Menu";
 import { cloudMachinesHost, refreshCloudMachines, useCloudPlan, useCloudTeams } from "../cloudMachines";
-import { AUTO_ENVIRONMENT, environmentForStart } from "../cloudEnvironmentChoice";
+import { environmentForStart } from "../cloudEnvironmentChoice";
 import { CLOUD_PLAN_IDS, CLOUD_PLANS, cloudPlanHoldsSend, isCloudSize, type CloudPlanId } from "../cloudPlans";
 import { LockIcon } from "../GitHubIcons";
 import { useT } from "../i18n";
@@ -105,9 +105,10 @@ export function CloudOptionsMenu({
   const defaultSize = useDefaultCloudSize();
   const sizeValue = cloudSizeCompact(isCloudSize(value.size) ? value.size : defaultSize);
 
-  const selectedTeam = teams.find((team) => team.id === value.team && !team.active)?.id;
-  const activeTeam = teams.find((team) => team.active)?.id;
-  const envScopeKey = JSON.stringify([selectedTeam ?? activeTeam, value.environment, cwd, repo]);
+  const selectedTeam = teams.find((team) => team.id === value.team)?.id;
+  const team = selectedTeam ?? teams.find((team) => team.active)?.id;
+  const environment = !value.team || selectedTeam ? value.environment : undefined;
+  const envScopeKey = JSON.stringify([team, environment, cwd, repo]);
   const [envLookup, setEnvLookup] = useState<{
     key: string;
     matched: CloudEnvironment | null;
@@ -122,32 +123,41 @@ export function CloudOptionsMenu({
     if (!open || locked) return;
     const mine = ++envReadSeq.current;
     const scopeKey = envScopeKey;
-    void call("cloud.environment.list", selectedTeam ? { team: selectedTeam } : {})
+    void call("cloud.environment.list", team ? { team } : {})
       .then((list) => {
         if (mine !== envReadSeq.current) return;
         const environments = Array.isArray(list) ? (list as CloudEnvironment[]) : [];
-        if (!selectedTeam) publishCloudEnvironments(environments);
+        publishCloudEnvironments(environments, team);
         const matched = matchingFolderEnvironment(environments, cwd, repo) ?? null;
-        const active = quickEnvironment(environments, value.environment, cwd, repo) ?? null;
+        const active = quickEnvironment(environments, environment, cwd, repo) ?? null;
         setEnvLookup({ key: scopeKey, matched, active });
       })
       .catch(() => {
-        if (mine === envReadSeq.current) setEnvLookup({ key: scopeKey, matched: null, active: null });
+        if (mine !== envReadSeq.current) return;
+        if (team) publishCloudEnvironments([], team);
+        setEnvLookup({ key: scopeKey, matched: null, active: null });
       });
     return () => {
       ++envReadSeq.current;
     };
-  }, [call, cwd, envScopeKey, locked, open, repo, selectedTeam, value.environment]);
+  }, [call, cwd, environment, envScopeKey, locked, open, repo, team]);
 
   // The app's own Open Settings on the named page (`action.run` openSettings, on the person's click in the pane: a
   // pick in the popup panel counts too, AgentPaneView+Popup). A script-made `<scheme>://settings/…` link is only the
   // fallback for a page with no app (the gallery, the mock).
   // `environment`: Settings > Environments opens directly on that project's subpage and exact section (`?focus=<token>`).
-  const openSettings = (section: SettingsSection, environment?: string) => {
+  const openSettings = (section: SettingsSection, environment?: string, team?: string) => {
     setOpen(false);
-    call("action.run", { id: "openSettings", section, ...(environment ? { environment } : {}) }).catch(() =>
-      openAppLink(settingsLink(environment ? `${SETTINGS_PATHS[section]}/${environment}` : SETTINGS_PATHS[section])),
-    );
+    void call("action.run", {
+      id: "openSettings",
+      section,
+      ...(environment ? { environment } : {}),
+      ...(team ? { team } : {}),
+    }).catch(() => {
+      if (!team) {
+        openAppLink(settingsLink(environment ? `${SETTINGS_PATHS[section]}/${environment}` : SETTINGS_PATHS[section]));
+      }
+    });
   };
 
   // Opens Settings > Environments directly on the chat's selected project/folder (or Default when No folder)
@@ -158,15 +168,8 @@ export function CloudOptionsMenu({
   const openEnvironmentSetup = (part: ProjectSetupPart) => {
     setOpen(false);
     const target =
-      value.environment && value.environment !== AUTO_ENVIRONMENT
-        ? value.environment
-        : envLookup?.key === envScopeKey
-          ? (matchedEnv?.id ??
-            unconfiguredProjectFocus(cwd, repo) ??
-            activeEnv?.id ??
-            environmentForStart(value.environment))
-          : (unconfiguredProjectFocus(cwd, repo) ?? environmentForStart(value.environment));
-    openSettings("projects", projectFocusToken(target, part));
+      environmentForStart(environment) ?? matchedEnv?.id ?? unconfiguredProjectFocus(cwd, repo) ?? activeEnv?.id;
+    openSettings("projects", projectFocusToken(target, part), team);
   };
 
   const toggleNetworkAccess = (fullAccess: boolean) => {
@@ -186,7 +189,7 @@ export function CloudOptionsMenu({
     );
     setNetworkSaving(true);
     void call("cloud.environment.update", {
-      ...(selectedTeam ? { team: selectedTeam } : {}),
+      ...(team ? { team } : {}),
       id: previous.id,
       patch: { network: nextNetwork },
     })

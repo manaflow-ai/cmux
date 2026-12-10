@@ -154,8 +154,7 @@ export function sendableEnvVars(vars: readonly CloudEnvVar[] | undefined): Cloud
   return [...kept.values()];
 }
 
-/// What a Cloud send names from the options: the team only when it is not the active one (the host switches
-/// to it first), a size the plan allows (none picked: none, so the app's Default Machine Size applies), the snapshot, the environment section's pick (Auto: none; the send prefers it over the environment chip's),
+/// What a Cloud send names from the options: the explicitly chosen team, a size the plan allows (none picked: none, so the app's Default Machine Size applies), the snapshot, the environment section's pick (Auto: none; the send prefers it over the environment chip's),
 /// variables that can go, the MCP servers picked.
 export function cloudOptionsForSend(
   value: CloudOptionsState,
@@ -169,18 +168,17 @@ export function cloudOptionsForSend(
   envVars?: CloudEnvVar[];
   mcpServers?: string[];
 } {
-  const activeTeam = teams.find((row) => row.active)?.id;
-  // A team the account no longer lists (a project's remembered pick, chatCloudOptions.ts) goes as none: the active team.
-  const listed = teams.length === 0 || teams.some((row) => row.id === value.team);
-  const team = value.team && value.team !== activeTeam && listed ? value.team : undefined;
+  // A remembered pick for a team the account no longer lists also loses its environment and snapshot.
+  const listed = !value.team || teams.length === 0 || teams.some((row) => row.id === value.team);
+  const team = listed ? value.team : undefined;
   const size = allowedSize(value.size, plan);
-  const environment = environmentForStart(value.environment);
+  const environment = listed ? environmentForStart(value.environment) : undefined;
   const envVars = sendableEnvVars(value.envVars);
   const mcpServers = value.mcpServers?.filter((id) => typeof id === "string" && id.length > 0);
   return {
     ...(team ? { team } : {}),
     ...(size ? { size } : {}),
-    ...(value.snapshot ? { snapshot: value.snapshot } : {}),
+    ...(listed && value.snapshot ? { snapshot: value.snapshot } : {}),
     ...(environment ? { environment } : {}),
     ...(envVars.length > 0 ? { envVars } : {}),
     ...(mcpServers !== undefined ? { mcpServers } : {}),

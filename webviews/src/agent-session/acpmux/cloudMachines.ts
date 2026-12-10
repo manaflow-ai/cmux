@@ -239,7 +239,7 @@ function publishTeam(next: ActiveTeamTag | undefined): void {
 
 /// The account's teams as the team menu lists them (the reply's `teams`), the active one marked (the reply's `team`,
 /// by id where it names one, else by name): the composer's Cloud options pick a team from these. Kept only in memory.
-export type CloudTeamRow = { id: string; name: string; personal: boolean; active: boolean };
+export type CloudTeamRow = { id: string; backendId?: string; name: string; personal: boolean; active: boolean };
 let accountTeams: readonly CloudTeamRow[] = [];
 
 /// The reply's `teams` as rows, the active one marked; none for a reply without a list.
@@ -249,11 +249,24 @@ export function cloudTeamsFromReply(team: unknown, teams: unknown): CloudTeamRow
   const activeId = typeof active.id === "string" && active.id ? active.id : undefined;
   const activeName = typeof active.name === "string" ? active.name.trim() : undefined;
   return teams.flatMap((row) => {
-    const { id, name, personal } = (row ?? {}) as { id?: unknown; name?: unknown; personal?: unknown };
+    const { id, backendId, name, personal } = (row ?? {}) as {
+      id?: unknown;
+      backendId?: unknown;
+      name?: unknown;
+      personal?: unknown;
+    };
     if (typeof id !== "string" || !id || typeof name !== "string" || !name.trim()) return [];
     const trimmed = name.trim();
     const isActive = activeId ? id === activeId : activeName !== undefined && trimmed === activeName;
-    return [{ id, name: trimmed, personal: personal === true, active: isActive }];
+    return [
+      {
+        id,
+        ...(typeof backendId === "string" && backendId ? { backendId } : {}),
+        name: trimmed,
+        personal: personal === true,
+        active: isActive,
+      },
+    ];
   });
 }
 
@@ -596,6 +609,9 @@ export function resetPlanRereadForTest(schedule: PlanRereadSchedule = timerSched
 }
 
 const teamsSnapshot = () => accountTeams;
+export function cloudBackendTeam(id: string): string | undefined {
+  return accountTeams.find((team) => team.id === id)?.backendId ?? (/^team_[0-9a-f]{20}$/.test(id) ? id : undefined);
+}
 /// The account's teams as last read, the active one marked (the composer's Cloud options).
 export function useCloudTeams(): readonly CloudTeamRow[] {
   return useSyncExternalStore(subscribe, teamsSnapshot, teamsSnapshot);

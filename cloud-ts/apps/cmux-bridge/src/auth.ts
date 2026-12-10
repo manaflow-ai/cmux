@@ -20,6 +20,11 @@ export type Minted = {
 /** A person's own team (`team_` and 20 hex digits): the token alone names it, so no team is sent for it. */
 const PERSONAL_TEAM = /^team_[0-9a-f]{20}$/;
 
+/** The canonical backend team accepted by `cmux auth token --team`. */
+export function isBackendTeam(value: unknown): value is string {
+  return typeof value === "string" && PERSONAL_TEAM.test(value);
+}
+
 /** The team to name beside an account token: the one the token command printed, unless it is the person's own. */
 export function teamToSend(team: string | undefined): string | undefined {
   return team && !PERSONAL_TEAM.test(team) && /^[\w.:-]{1,128}$/.test(team) ? team : undefined;
@@ -110,6 +115,8 @@ export function accountAuth(
     now?: () => number;
     log?: (line: string) => void;
     retryMs?: number;
+    /** This chat's team, pinned before its first request and verified on every mint. */
+    team?: string;
     /** Each fresh account token, as it is minted (the bridge hands it to the model route: included models). */
     onToken?: (token: string) => void;
     /**
@@ -120,8 +127,13 @@ export function accountAuth(
     seed?: Minted;
   } = {},
 ): AccountAuth {
+  const team = deps.team;
+  if (team && (!isBackendTeam(team) || opts.token || !command)) {
+    throw new Error("Cloud needs a cmux account token for the selected team.");
+  }
   if (opts.token || !command) return { byCommand: false, signedOut: false, ready: async () => true, close() {} };
   const run = deps.run ?? runCommand;
+  const argv = team ? [...command, "--team", team] : command;
   const now = deps.now ?? Date.now;
   const inner = opts.fetch ?? fetch;
   let goodUntil = 0;
@@ -131,16 +143,19 @@ export function accountAuth(
   const state = { signedOut: false };
   // A team set outright (CMUX_CLOUD_V2_TEAM) stays; else the team is the one the app's token acts in, read again
   // with every token (the person switches teams in the app).
-  const fixedTeam = opts.team;
+  const fixedTeam = team ?? opts.team;
+  opts.team = fixedTeam;
 
   const mint = (): Promise<void> => {
-    minting ??= (async () => take(parseMinted(await run(command))))().finally(() => {
+    minting ??= (async () => take(parseMinted(await run(argv))))().finally(() => {
       minting = null;
     });
     return minting;
   };
 
   function take(minted: Minted | undefined) {
+    if (closed) return;
+    if (team && minted?.team !== team) minted = undefined;
     state.signedOut = !minted;
     opts.token = minted?.token;
     if (!fixedTeam) opts.team = teamToSend(minted?.team);
@@ -166,6 +181,9 @@ export function accountAuth(
 
   opts.fetch = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
     if (now() >= goodUntil) await mint();
+    if (team && !opts.token) {
+      return Response.json({ error: "cmux could not sign in to the selected Cloud team." }, { status: 401 });
+    }
     const first = await send(input, init);
     if (first.status !== 401) return first;
     // The control plane no longer takes this token (it ran out early, or cmux signed in since).
@@ -182,6 +200,7 @@ export function accountAuth(
     async ready(waitMs) {
       const until = now() + waitMs;
       for (;;) {
+        if (closed) return false;
         if (now() >= goodUntil) await mint();
         if (opts.token || closed) return Boolean(opts.token);
         const left = until - now();

@@ -157,14 +157,24 @@ export function resolveCloudEnvironmentForStart(
 let cachedEnvironments: CloudEnvironment[] = [];
 let cachedEnvironmentsAt = 0;
 let environmentsInFlight: Promise<CloudEnvironment[]> | null = null;
+const teamEnvironments = new Map<string, readonly CloudEnvironment[]>();
 
-export function publishCloudEnvironments(environments: readonly CloudEnvironment[]): void {
+export function publishCloudEnvironments(environments: readonly CloudEnvironment[], team?: string): void {
+  if (team) {
+    teamEnvironments.set(team, environments);
+    return;
+  }
   cachedEnvironments = [...environments];
   cachedEnvironmentsAt = Date.now();
 }
 
-export function cachedCloudEnvironmentForStart(cwd: string | undefined, repo?: string): string | undefined {
-  return resolveCloudEnvironmentForStart(cachedEnvironments, cwd, repo);
+export function cachedCloudEnvironmentForStart(
+  cwd: string | undefined,
+  repo?: string,
+  team?: string,
+): string | undefined {
+  const environments = team ? teamEnvironments.get(team) : cachedEnvironments;
+  return environments ? resolveCloudEnvironmentForStart(environments, cwd, repo) : undefined;
 }
 
 export function refreshCloudEnvironments(
@@ -189,6 +199,7 @@ export function refreshCloudEnvironments(
 }
 
 export function resetCloudEnvironmentCacheForTest(): void {
+  teamEnvironments.clear();
   cachedEnvironments = [];
   cachedEnvironmentsAt = 0;
   environmentsInFlight = null;

@@ -18,6 +18,7 @@ export const CLOUD_V2_OPTION = {
   move: "cloud_move",
   policy: "cloud_policy",
   github: "cloud_github",
+  team: "cloud_team",
   environment: "cloud_environment",
   snapshot: "cloud_snapshot",
   repo: "cloud_repo",
@@ -35,6 +36,7 @@ export const CLOUD_V2_OPTION = {
 } as const;
 
 const START_OPTIONS: readonly string[] = [
+  CLOUD_V2_OPTION.team,
   CLOUD_V2_OPTION.environment,
   CLOUD_V2_OPTION.snapshot,
   CLOUD_V2_OPTION.repo,
@@ -47,6 +49,7 @@ const START_OPTIONS: readonly string[] = [
 /// What the bridge says of a chat in `_meta["cmux.cloud"]`, as far as the page reads it.
 export type CloudV2Meta = {
   threadId?: string | null;
+  team?: string;
   /// The move asked for last.
   move?: {
     state: "moving" | "returning" | "done" | "failed";
