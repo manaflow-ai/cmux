@@ -39,8 +39,6 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-sidebar-bench
-    secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
 
   bench-fleet:
     name: sidebar benches with Chiefs (build fleet)

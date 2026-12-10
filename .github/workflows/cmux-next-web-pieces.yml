@@ -62,8 +62,6 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-next-web-pieces
-    secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
 
   switch:
     if: ${{ github.ref == 'refs/heads/feat-cmux-next' }}

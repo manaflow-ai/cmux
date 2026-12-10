@@ -34,8 +34,6 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: docs-only-fallback
-    secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
 
   gate:
     name: docs-only fallback gate

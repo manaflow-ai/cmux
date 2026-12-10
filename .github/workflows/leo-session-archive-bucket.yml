@@ -34,8 +34,6 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: leo-session-archive-bucket
-    secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
 
   bucket:
     if: github.ref == 'refs/heads/feat-cmux-next'

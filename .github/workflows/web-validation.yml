@@ -103,8 +103,6 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: web-validation
-    secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
 
   changes:
     if: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' }}

@@ -28,8 +28,6 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ios-streamed-validate
-    secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
 
   validate:
     # The dev bundle, dogfood login, and agent OAuth token belong only to this

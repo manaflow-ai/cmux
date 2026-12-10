@@ -59,8 +59,6 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: fast-checks
-    secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
 
   checks:
     if: github.repository == 'manaflow-ai/cmux' && inputs.setup != 'kernel-free'

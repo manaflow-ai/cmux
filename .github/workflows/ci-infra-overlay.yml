@@ -18,11 +18,8 @@ on:
         description: The caller is a gate the land waits on (pr router), so the fetch takes the gate label, not the shared cmux-linux pool.
         type: boolean
         default: false
-    secrets:
-      CI_INFRA_READ_TOKEN:
-        required: false
 
-# Nothing on GITHUB_TOKEN: the fetch uses CI_INFRA_READ_TOKEN and the upload the run's runtime token, so any
+# Nothing on GITHUB_TOKEN: the fetch reads cmux's public ci-infra/stable with no token and the upload the run's runtime token, so any
 # caller (many allow nothing) may call it.
 permissions: {}
 

@@ -38,8 +38,6 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: first-user-journey-web
-    secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
 
   journey:
     if: github.repository == 'manaflow-ai/cmux'

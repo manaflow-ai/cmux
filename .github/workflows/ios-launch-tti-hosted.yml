@@ -56,8 +56,6 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ios-launch-tti-hosted
-    secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
 
   measure:
     name: launch TTI (${{ matrix.leg }})

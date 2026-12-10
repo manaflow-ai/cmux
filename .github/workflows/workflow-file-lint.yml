@@ -38,8 +38,6 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: workflow-file-lint
-    secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
 
   lint:
     name: workflow file lint (a change that stops a workflow starting)

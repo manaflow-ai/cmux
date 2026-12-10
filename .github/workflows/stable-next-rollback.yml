@@ -57,8 +57,6 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: stable-next-rollback
-    secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
 
   rollback:
     if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/nightly-next'

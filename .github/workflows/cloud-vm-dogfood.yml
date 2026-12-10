@@ -74,8 +74,6 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cloud-vm-dogfood
-    secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
 
   # Exercise the rolling public install path in a disposable job that receives
   # no repository secret. Its binary crosses into the journey only after a

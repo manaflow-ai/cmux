@@ -79,8 +79,6 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: ios-beta-testflight
-    secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
 
   # First, before anything builds or reads a secret: who started the run, and what it builds.
   guard:

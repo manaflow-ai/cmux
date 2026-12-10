@@ -63,8 +63,6 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: mobile-worker-dev-deploy
-    secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
 
   # Applies the pending expand files of backend/db/drizzle-mysql to cmux-next-vitess development, so
   # the Worker deployed next never reads a column the database lacks. One queue with backend.yml's

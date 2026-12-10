@@ -120,10 +120,12 @@ def fetch_findings(text: str) -> list[str]:
     doc = yaml.safe_load(text)
     steps = str([step for job in (doc.get("jobs") or {}).values() for step in job.get("steps") or []
                  if isinstance(step, dict) and step.get("id") == "fetch"])
-    if "ref=ci-stable" in steps and "${{ vars.CI_INFRA_PIN }}" in steps and not re.search(
+    # cmux#79077: the tokenless route reads the public refs/heads/ci-infra/stable of cmux, the stamped mirror of
+    # ci-stable; a fixed ref like ci-stable itself, so no pull request picks it either.
+    if ("ref=ci-stable" in steps or "refs/heads/ci-infra/stable" in steps) and "${{ vars.CI_INFRA_PIN }}" in steps and not re.search(
             r"github\.(head_ref|event\.pull_request)|inputs\.", steps):
         return []
-    return [f"{REUSABLE} fetches a ref other than ci-stable or vars.CI_INFRA_PIN (a pull request could pick it)"]
+    return [f"{REUSABLE} fetches a ref other than ci-stable, its public mirror ci-infra/stable or vars.CI_INFRA_PIN (a pull request could pick it)"]
 
 
 class OverlaySteps(unittest.TestCase):

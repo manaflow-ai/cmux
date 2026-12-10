@@ -35,8 +35,6 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: mux
-    secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
 
   test:
     name: mux bun test

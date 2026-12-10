@@ -34,8 +34,6 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: pr-status
-    secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
 
   line:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: write token
