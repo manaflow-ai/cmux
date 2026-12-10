@@ -353,8 +353,11 @@ extension UpdaterService {
         let store = keptVersions, bundle = Bundle.main.bundleURL, log = log, work = work, running = identity.build
         // task-owner: a launch tidy that ends by itself; nobody waits on it.
         Task(priority: WorkPriority.bestEffort.taskPriority) { [weak self] in
-            let tidied = (try? await work.run(.bestEffort, mayBlock: .files) {
-                RollbackSwap.recover(current: bundle, store: store) + store.sweep() + store.sealPending(runningBuild: running).map { "sealed \($0)" }
+            let tidied: [String] = (try? await work.run(.bestEffort, mayBlock: .files) { () -> [String] in
+                var tidied: [String] = RollbackSwap.recover(current: bundle, store: store)
+                tidied += store.sweep()
+                tidied += store.sealPending(runningBuild: running).map { (build: String) -> String in "sealed \(build)" }
+                return tidied
             }) ?? []
             if !tidied.isEmpty { log.append("rollback: tidied what a cut-short keep or swap left: \(tidied.joined(separator: ", "))") }
             // A keep made at a click, or one whose first run a quit cut short, runs once now.

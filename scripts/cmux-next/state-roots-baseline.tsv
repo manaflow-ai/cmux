@@ -37,7 +37,7 @@ cmux-tui/crates/cmux-tui/src/cli/cloud_start_chat/fresh.rs	1	keep	~/.acpmux/sess
 cmux-tui/crates/cmux-tui/src/remote_host/config.rs	1	keep	machine-wide cmux host config (one listener per machine, not per build); serve --dir and CMUX_HOST_DIR override it
 cmux-tui/crates/cmux-tui/src/remote_cli/acpmux_peer.rs	1	keep	~/.acpmux on a remote Cloud VM (its daemon's default acpmux home), read over the workspace RPC
 cmux-tui/crates/cmux-git/src/worktree_root.rs	1	keep	resolver: worktree_root, the person's worktrees (~/.cmux/worktrees.noindex on macOS), not per-build state; acpmux sub-sessions and git.worktree.create both ask it
-Packages/macOS/CmuxNext/Sources/CmuxNextApp/Remote/JoinConsent+App.swift	1	keep	watches acpmux's machine-wide per-OS-user consent folder (cli/machine_consent.rs), shared across app tags by design; never read or written
+Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/MachineConsentChanges.swift	1	keep	watches acpmux's machine-wide per-OS-user consent folder (cli/machine_consent.rs), shared across app tags by design; never read or written (moved here from JoinConsent+App.swift by #74929)
 cmux-tui/crates/cmux-tui/src/cli/workflow.rs	1	keep	project-owned workflow source directory specified by native workflows; never a per-build daemon state root
 cmux-tui/crates/acpmux/src/hub/prefetch.rs	1	keep	a folder-name deny list (secret-looking paths prefetch never reads), not a state root
 cmux-tui/crates/acpmux-tui/src/actions.rs	1	move	unreviewed at S7 (cx-is1kf.8)
@@ -51,3 +51,4 @@ cmux-tui/crates/cmux-critpath/src/main.rs	1	keep	dev analysis CLI (Leo #55582): 
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/ChiefHome.swift	2	keep	resolver: ChiefHome
 Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/ChiefMigration.swift	2	keep	reads the old per-tag Chiefs (NIGHTLY only)
 cmux-tui/crates/cmux-tui-core/src/session_ledger.rs	1	keep	resolver: session_ledger::dir, the person's agent session ledger (~/.cmux/sessions, docs/program-resume.md), written by agent CLI hooks outside any build, not per-build state; CMUX_SESSIONS_DIR overrides it (tests)
+Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneTransport+LocalStart.swift	1	keep	security folder-name deny list (sensitive home folders un-gestured session/new refuses), never opens or constructs a state root

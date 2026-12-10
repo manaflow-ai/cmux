@@ -5,11 +5,11 @@ Leo, 2026-11-25 (ask-af0e3bf355): "cli stuff/agents being able to toggle to and 
 autocloud and such".
 
 chat-move-nightly-readback.sh makes the copy, signs it in and launches it; this starts one chat on the copy
-(`cmux chat --on here --cwd FOLDER`), then moves it L->C and C->L with `cmux move SESSION --to cloud|here --json`
-(Cloud v1's `cmux chat move` and its AutoCloud place went in #76577). A move is timed from the command to the
-point where a dry run of Move to Cloud reads the place asked: a planned `cloud_move` is a chat here, the refusal
-`move.already_cloud` a chat on a Cloud machine. Then the chat's own agent is asked to run `cmux move SESSION --to cloud --json` from its shell (the
-agent half: AutoCloud is on in the copy's settings), read back the same way.
+(`cmux chat --on here --cwd FOLDER`), then moves it L->C and C->L with Cloud v2's own command line beside `cmux`,
+`cmux-cloud-v2-bridge move --session SESSION --on cloud|local --json` (#75040). Cloud v1's `cmux chat move` and the app
+verbs `cmux move --to cloud|here` routes through went with #76577. A move is timed from the command to the point where
+a move to the place asked answers `already`. Then the chat's own agent is asked to run the same move from its shell
+(the agent half), read back the same way.
 
 Prints CMV PASS/FAIL lines and `CHAT_MOVE_READBACK {json}`; exit 0 all passed, 1 a product failure, 3 rig.
 """
@@ -20,13 +20,14 @@ import json
 import os
 import plistlib
 import re
+import shlex
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-# `cmux chat move` and its AutoCloud place ("auto") went with Cloud v1 (#76577); a chat moves with `cmux move SID
-# --to cloud|here`, the app's Move to Cloud and Bring Back Local (cli/agent_move_cloud.rs).
+# `cmux chat move` and its AutoCloud place ("auto") went with Cloud v1 (#76577); a chat moves with Cloud v2's
+# `cmux-cloud-v2-bridge move --session SID --on cloud|local` (cloud-ts/apps/cmux-bridge/src/moves.ts place).
 DIRECTIONS = [("local", "cloud"), ("cloud", "local")]
 ARROW = {"local": "L", "cloud": "C", "auto": "A"}
 LAND_DEADLINE_S = 600
@@ -185,15 +186,26 @@ def attempt_line(receipt: dict) -> str:
 
 # The refusal acpmux gives a CLI start only the person may make (hub/start_gate.rs mode_person_required).
 PERSON_ONLY = "so only the person starts a session in it"
+# Harnesses whose chat is not one on this Mac: Cloud v2's own bridge harness (acpmux config/discover.rs CLOUD_V2_PROFILE).
+# Run 48209129703 (NIGHTLY 4820401909701, a runner user with no Claude Code or Codex) started its `--on here` chat on
+# cloud-v2, the daemon's only usable default (default_harness.rs), so every move to Cloud answered "this chat is already
+# a Cloud chat" (cmux-bridge acpmux.ts) and read as a product red. A Cloud v2 move needs a chat of an agent the bridge
+# runs (claude, codex, gemini, opencode, pi, cursor: acpmux.ts FAMILY_AGENT); a start on Cloud's own harness is the
+# rig's (exit 3), named so.
+CLOUD_HARNESSES = frozenset({"cloud-v2"})
 
 
-def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> str:
+def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict, harness: str = "") -> str:
     """Start the journey's chat here. Every attempt is saved (start-N.json) and timed (receipt start_attempts)."""
     # No --mode: a CLI start that names a mode which does not ask is the person's alone (acpmux hub/start_gate.rs),
     # so NIGHTLY 4702213182301 refused `--mode bypassPermissions` on all 97 tries (run 47037385976). With no mode
     # asked the chat starts in the person's default, full access (hub/start_mode.rs), the level the shell step needs.
     words = ["chat", "--on", "here", "--cwd", folder, "--name", CHAT_NAME, "--json",
              "--prompt", "Reply with only the word ready."]
+    if harness:
+        # The agent the .sh installed for the copy (codex on the model stub): Cloud v2 moves only a chat of an agent
+        # family it runs, never Chief (run 48209129703 and later: "CMV FAIL L->C: Cloud v2 does not run chief").
+        words += ["--harness", harness]
     deadline = time.monotonic() + START_DEADLINE_S
     attempts = receipt.setdefault("start_attempts", [])
     last = first_text = ""
@@ -212,6 +224,8 @@ def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> st
         # 46231548372 started a chat on all 53 tries and read none of them, looking only for session_id/id.
         sid = body.get("chat") or body.get("session_id") or body.get("sessionId") or body.get("id")
         if code == 0 and sid:
+            if body.get("harness"):
+                receipt["start_harness"] = str(body["harness"])
             return str(sid)
         if code == 0 and answer.get("action") == "chat.new":
             # A chat started and its answer names no id: another try only starts another chat.
@@ -228,9 +242,10 @@ def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> st
                 return sid
         if "no harnesses configured" in text and "--harness" not in words:
             # A runner Mac with no Claude Code or Codex has no default harness (default_harness.rs: Chief is never
-            # one), so a plain `chat` refuses (run 46490762267, 96 tries). Chief is built into the copy: name it.
-            words += ["--harness", "chief"]
-            print("CMV start: the copy has no default harness (no Claude/Codex on this Mac); starting with --harness chief")
+            # one), and the .sh could not install codex for the copy. A Chief chat cannot move to Cloud v2
+            # (cmux-bridge acpmux.ts: "Cloud v2 does not run chief"), so this is the rig's, named so.
+            raise Rig("the copy has no agent harness (codex install or profile refused, see harness-install-codex.log"
+                      " and codex-profile.log); a Chief chat cannot move to Cloud v2")
         if "or start without --mode" in text and "--mode" in words:
             # The app lets only the person start a session in a mode that acts without asking (run 47229558704,
             # 96 tries refused): start in the person's own start mode instead.
@@ -271,27 +286,78 @@ def diagnose(cli: str, env: dict, out: Path) -> None:
     print("CMV diagnose: " + " | ".join(l for l in lines if l.startswith("# cmux") or "=" in l)[:1500])
 
 
-MOVE_TO = {"cloud": "cloud", "local": "here"}
+# `cmux move --to cloud|here` still asks the app's Cloud v1 verbs (cloud move, cloud bring-back, cloudListMachines),
+# which #76577 removed: the NIGHTLY answers "cloudListMachines unavailable", and `cmux move` reads that as
+# cloud.list_unread (run 48075780198, 23 reads in 45 s). Cloud v2's command line moves a chat of the app's acpmux
+# (as cloud-chat-proof.py drives it since #76759), signed in as the app is, never with this runner's logins.
+BRIDGE: dict = {}
+BRIDGE_DROP = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY",
+               "CMUX_CLOUD_V2_CREDENTIALS_COMMAND", "CMUX_CLOUD_V2_TOKEN", "CMUX_CLOUD_V2_URL")
+# The names an agent's shell needs to run the same move (no secret: the token comes from the token command).
+BRIDGE_AGENT_KEYS = ("CMUX_CLOUD_V2_URL", "CMUX_CLOUD_V2_TOKEN_COMMAND", "CMUX_CLOUD_V2_GITHUB_LOGIN",
+                     "CMUX_CLOUD_V2_GIT_IDENTITY", "ACPMUX_HOME", "ACPMUX_SOCKET")
+# The bridge's refusal of --on local for a chat it never moved: the chat is here.
+NEVER_MOVED = "has not been in Cloud"
 
 
-def place_of(cli: str, env: dict, sid: str) -> tuple[str, str]:
-    """Where the app shows the chat, read by a dry run of Move to Cloud: a planned `cloud_move` is a chat here, the
-    refusal `move.already_cloud` a chat on a Cloud machine. Anything else is ("", why)."""
-    code, answer, text = call(cli, env, ["move", sid, "--to", "cloud", "--dry-run", "--json"])
-    moves = payload(answer).get("moves") or []
-    if code == 0 and moves and moves[0].get("path") == "cloud_move":
-        return "local", ""
-    if (error_of(answer, text).get("code") or "") == "move.already_cloud" or "move.already_cloud" in text:
-        return "cloud", ""
-    return "", f"exit {code}: {text[-300:]}"
+def acpmux_socket(home: Path, uid: int | None = None) -> str:
+    """The socket acpmux binds for ACPMUX_HOME=home (cmux-agent-pane-policy `default_socket_path`): `<home>/acpmux.sock`,
+    or `/tmp/acpmux-<uid>/<fnv1a64(home)>.sock` when that is 96 bytes or more. A fleet step's home is ~150 bytes, past
+    macOS's 104-byte sun_path: connect() on the long path fails EINVAL (run 48087070755, L->C)."""
+    preferred = str(home / "acpmux.sock")
+    if len(preferred.encode()) < 96:
+        return preferred
+    h = 0xCBF29CE484222325
+    for byte in str(home).encode():
+        h = ((h ^ byte) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return f"/tmp/acpmux-{os.getuid() if uid is None else uid}/{h:016x}.sock"
+
+
+def bridge_of(cli: str, env: dict) -> tuple[str, dict]:
+    """The copy's `cmux-cloud-v2-bridge` and its env: Cloud v2 at `<api origin>/v1/cloud/v2` (the address the app gives
+    its own bridge), the token from the copy's `cmux --json auth token`, and the copy's acpmux socket
+    (`~/.acpmux/builds/<bundle id>/acpmux.sock`, the daemon env the copy's app gives its acpmux)."""
+    path = Path(cli).parent / "cmux-cloud-v2-bridge"
+    if not path.is_file():
+        raise Rig(f"no Cloud v2 command line at {path}")
+    code, answer, text = call(cli, env, ["--json", "auth", "token"], timeout=60)
+    origin = str(payload(answer).get("api_origin") or "")
+    if code != 0 or not origin:  # never print `text`: it holds the access token
+        raise Rig(f"no api_origin from the copy's `cmux --json auth token` (exit {code}, "
+                  f"{error_of(answer, text).get('code') or 'no error code'})")
+    home = Path(env.get("HOME") or Path.home()) / ".acpmux" / "builds" / env.get("CMUX_BUNDLE_ID", "")
+    benv = {k: v for k, v in env.items() if k not in BRIDGE_DROP}
+    benv.update({"CMUX_CLOUD_V2_URL": origin.rstrip("/") + "/v1/cloud/v2",
+                 "CMUX_CLOUD_V2_TOKEN_COMMAND": json.dumps([cli, "--json", "auth", "token"]),
+                 "CMUX_CLOUD_V2_GITHUB_LOGIN": "off", "CMUX_CLOUD_V2_GIT_IDENTITY": "off",
+                 "ACPMUX_HOME": str(home), "ACPMUX_SOCKET": acpmux_socket(home)})
+    return str(path), benv
+
+
+def bridge_move(sid: str, to: str, timeout: float = 660) -> tuple[int, dict, str]:
+    """`move --session SID --on cloud|local --json`: {"status": "moved"|"already", "place", ...}, or {"error": {...}}."""
+    return call(BRIDGE["path"], BRIDGE["env"], ["move", "--session", sid, "--on", to, "--json"], timeout=timeout)
+
+
+def bridge_command(sid: str, to: str) -> str:
+    """The same move as one shell line, for the chat's own agent."""
+    names = " ".join(f"{k}={shlex.quote(BRIDGE['env'][k])}" for k in BRIDGE_AGENT_KEYS if k in BRIDGE["env"])
+    return f"env {names} {shlex.quote(BRIDGE['path'])} move --session {sid} --on {to} --json"
 
 
 def read_place(cli: str, env: dict, sid: str, place: str) -> tuple[str, dict]:
-    """`already` with from == place is the chat reading that place (the old `chat move` read's shape)."""
-    at, why = place_of(cli, env, sid)
-    if not at:
-        return why, {}
-    return ("already" if at == place else "elsewhere"), {"from": at}
+    """`already` with from == place is the chat reading that place (the old `chat move` read's shape): the bridge's
+    move to where the chat already is answers `already`; a chat it never moved reads local. A move it makes instead
+    answers `moved`, as the old read did."""
+    code, answer, text = bridge_move(sid, place)
+    status = answer.get("status") if code == 0 else None
+    if status == "already":
+        return "already", {"from": answer.get("place") or place}
+    if status == "moved":
+        return "moved", {"from": "cloud" if place == "local" else "local", "to": answer.get("place") or place}
+    if place == "local" and NEVER_MOVED in text:
+        return "already", {"from": "local"}
+    return f"exit {code}: {text[-300:]}", {}
 
 
 SIGNIN_WAIT_S = 60
@@ -323,12 +389,15 @@ def wait_signed_in(out: Path) -> tuple[bool, str]:
 
 
 def read_place_settled(cli: str, env: dict, sid: str, place: str) -> tuple[str, dict, int]:
-    """read_place, asked again while the answer is a retryable refusal (the sign-in hold), up to 45 s."""
+    """read_place, asked again while the answer is a retryable refusal (the sign-in hold) or `cloud.list_unread`
+    (an app just launched has not loaded its Cloud machines; the CLI says to run it again: run 48056119731), up to
+    45 s."""
     deadline, tries = time.monotonic() + RETRYABLE_READ_S, 0
     while True:
         tries += 1
         status, read = read_place(cli, env, sid, place)
-        if status == "already" or '"retryable":true' not in status.replace(" ", "").replace('\\"', '"'):
+        flat = status.replace(" ", "").replace('\\"', '"')
+        if status == "already" or ('"retryable":true' not in flat and "cloud.list_unread" not in flat):
             return status, read, tries
         if time.monotonic() >= deadline:
             return status, read, tries
@@ -340,7 +409,7 @@ def move(cli: str, env: dict, sid: str, frm: str, to: str, out: Path, n: int, ag
     if agent:
         code, answer, text = agent_move(cli, env, sid, to, out)
     else:
-        code, answer, text = call(cli, env, ["move", sid, "--to", MOVE_TO[to], "--json"])
+        code, answer, text = bridge_move(sid, to)
     answered_ms = round((time.monotonic() - t0) * 1000)
     body = moved_body(payload(answer), code, frm, to)
     (out / f"move-{n}-{frm}-{to}.json").write_text(text + "\n")
@@ -418,16 +487,18 @@ def pause_resume(cli: str, env: dict, sid: str, out: Path) -> tuple[bool, list]:
 
 
 def moved_body(body: dict, code: int, frm: str, to: str) -> dict:
-    """`cmux move --json` answers {"moves": [...]}; in the old read's shape that is a move under way."""
-    if code == 0 and body.get("moves"):
-        return {"status": "moved", "from": frm, "to": to, "moves": body["moves"]}
-    return body
+    """The bridge's {"status": "moved"|"already", "place"} in the old read's shape: from, to."""
+    if code == 0 and body.get("status") in ("moved", "already"):
+        return {**body, "from": frm if body["status"] == "moved" else body.get("place") or to,
+                "to": body.get("place") or to}
+    error = body.get("error")
+    return {**body, "why": error.get("message")} if isinstance(error, dict) and error.get("message") else body
 
 
 def agent_move(cli: str, env: dict, sid: str, to: str, out: Path) -> tuple[int, dict, str]:
     """The chat's own agent runs the move from its shell; its reply carries the JSON it printed."""
     prompt = (f"Run this exact shell command once and reply with only its output, nothing else: "
-              f"cmux move {sid} --to {MOVE_TO[to]} --json")
+              f"{bridge_command(sid, to)}")
     code, answer, text = call(cli, env, ["chat", "send", sid, "--wait", "--timeout", "300s", "--json", prompt],
                               timeout=330)
     (out / "agent-send.json").write_text(text + "\n")
@@ -435,9 +506,7 @@ def agent_move(cli: str, env: dict, sid: str, to: str, out: Path) -> tuple[int, 
         return code, {}, f"the agent waits on a permission (or bad arguments): {text}"
     reply = json.dumps(answer) if answer else text
     for blob in _json_objects(reply):
-        if blob.get("moves"):
-            return 0, moved_body(blob, 0, "local" if to == "cloud" else "cloud", to), json.dumps(blob)
-        if blob.get("status") in ("moved", "moving", "already", "needs_person"):
+        if blob.get("status") in ("moved", "already"):
             return 0, blob, json.dumps(blob)
     return 2, {}, f"the agent's reply carried no move answer: {reply[-800:]}"
 
@@ -481,6 +550,7 @@ def main() -> int:
     parser.add_argument("--control-socket", default="", help="side-instance.sh socket NAME")
     parser.add_argument("--local-only", action="store_true",
                         help="stop once the chat started and reads local (the rig's own check, signed out)")
+    parser.add_argument("--harness", default="", help="the agent to start the chat on (the .sh installs codex)")
     args = parser.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -505,7 +575,7 @@ def main() -> int:
         print(f"CMV sign-in: {note} after {receipt['signed_in']['ms']} ms")
         t0 = time.monotonic()
         try:
-            sid = start_chat(cli, env, args.folder, out, receipt)
+            sid = start_chat(cli, env, args.folder, out, receipt, args.harness)
         except NoChat as none:
             answered, health = app_health(cli, env, out)
             receipt["app_health"] = health
@@ -516,7 +586,15 @@ def main() -> int:
             return finish(receipt, out, 1)
         receipt["session"] = sid
         receipt["start_ms"] = round((time.monotonic() - t0) * 1000)
+        if receipt.get("start_harness") in CLOUD_HARNESSES:
+            raise Rig(f"the copy started chat {sid} on {receipt['start_harness']} (Cloud's own harness), not an agent on "
+                      "this Mac: this runner's user has no Claude Code or Codex for the copy, and Cloud v2 moves only a "
+                      "chat of an agent it runs; nothing here can move to Cloud")
         print(f"CMV chat {sid} started here in {receipt['start_ms']} ms; {attempt_line(receipt)}")
+        BRIDGE["path"], BRIDGE["env"] = bridge_of(cli, env)
+        sock = Path(BRIDGE["env"]["ACPMUX_SOCKET"])
+        print(f"CMV bridge {BRIDGE['env']['CMUX_CLOUD_V2_URL']}; the copy's acpmux socket "
+              f"{'is there' if sock.exists() else 'is missing'} ({sock})")
         status, read, tries = read_place_settled(cli, env, sid, "local")
         # With cloud.autoCloud on (as the .sh sets it), a new chat starts on AutoCloud, and read_place is a move:
         # run 46523868758 answered {"status":"moved","from":"auto","to":"local"} and failed though the chat then

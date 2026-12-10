@@ -504,7 +504,10 @@ jobs:
     name: Swift packages Mac fallback
     needs: fallback-plan
     if: ${{ !cancelled() && needs.fallback-plan.outputs.needed == '1' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-15' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # No overflow switch: its whole work is the tailnet-only controller, and an overflow VM is no tailnet peer (run
+    # 48241880444 took an overflow VM and failed "has no route to the controller"). The owned cmux-linux
+    # slots reach it; tests/test_ci_gateway_jobs_on_linux.py keeps every controller job off the switch.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-15' || 'cmux-linux' }} # owned-only: the tailnet-only controller
     timeout-minutes: 40
     env:
       # Restates runs-on's fleet branch for the steps.

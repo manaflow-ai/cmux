@@ -33,7 +33,7 @@ final class OmnibarPillView: NSView {
     /// Where the pointer is now (`OmnibarPointer`): a hide, a tab switch or
     /// a window change under a still pointer clears it.
     private var hover: PointerHover?
-    private var isHovering: Bool { hover?.isHovering ?? false }
+    var isHovering: Bool { hover?.isHovering ?? false }
     /// The bar shows again and has not been laid out since: its frame is the one it left with (a field that left the
     /// tab row is across the pane's top, under the tabs), so it reads no hover from it.
     private var awaitsLayout = false
@@ -234,7 +234,7 @@ final class OmnibarPillView: NSView {
             layer?.shadowRadius = elevation.layerRadius
             layer?.shadowOffset = elevation.layerOffset()
             layer?.shadowPath = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
-        } else {
+        } else if !applyShellCompactShadow(radius: radius) {
             layer?.shadowOpacity = 0
             layer?.shadowPath = nil
         }
@@ -269,20 +269,11 @@ final class OmnibarPillView: NSView {
                     case .card: OmnibarStyle.cardFill
                     }
                 } else if frameless {
-                    // Bare / borderless omnibar in the rounded shell: transparent at rest on New Tab, active-tab pill
-                    // fill and transparency on loaded browser pages, unified 1 pt card when editing, clear under
-                    // OmnibarCardTopView when the suggestion dropdown is open.
+                    // Bare / borderless omnibar in Shell and Connected Tab Sheet: fully transparent at rest so it
+                    // matches the toolbar row background, subtle hover lift, unified 1 pt card when editing.
                     switch state {
                     case .idle:
-                        if isInNewTabRow {
-                            fill = (isHovering && DesignSettings.shared.showsHoverFills) ? Palette.hoverFill : .clear
-                        } else if isHovering, DesignSettings.shared.showsHoverFills {
-                            fill = Palette.pressedFill
-                        } else {
-                            let highlighted = (tabFillShare ?? 1) >= 1
-                            let shellDark = TabLayoutStyle.current == .shell && OmnibarStyle.isDarkTheme
-                            fill = shellDark ? Palette.shellActiveTabFill(highlighted: highlighted) : (tabFill ?? Palette.selectionFill)
-                        }
+                        fill = (isHovering && DesignSettings.shared.showsHoverFills) ? Palette.hoverFill : .clear
                     case .editing:
                         fill = OmnibarStyle.cardFill
                         borderWidth = Metrics.lineWidth(1)
@@ -292,15 +283,14 @@ final class OmnibarPillView: NSView {
                         // OmnibarCardTopView directly underneath draws the unified fill, shadow and 3-sided border.
                         fill = .clear
                     }
+                } else if isShellCompactTab {
+                    let s = shellCompactStyle()
+                    (fill, borderWidth) = (s.fill, s.borderWidth)
+                    layer?.borderColor = s.borderColor
+                    if let shadow = s.shadowColor { layer?.shadowColor = shadow }
                 } else if look.backgroundOpacity == 0 {
-                    // Bare / borderless flat bar outside cornerFlush: transparent on New Tab, active-tab fill on browser pages.
                     fill = switch state {
-                    case .idle:
-                        if isInNewTabRow {
-                            (isHovering && DesignSettings.shared.showsHoverFills) ? Palette.hoverFill : .clear
-                        } else {
-                            (isHovering && DesignSettings.shared.showsHoverFills) ? Palette.pressedFill : (tabFill ?? Palette.selectionFill)
-                        }
+                    case .idle: isInNewTabRow ? ((isHovering && DesignSettings.shared.showsHoverFills) ? Palette.hoverFill : .clear) : ((isHovering && DesignSettings.shared.showsHoverFills) ? Palette.pressedFill : (tabFill ?? Palette.selectionFill))
                     case .editing: Palette.elevatedBackground
                     case .card: OmnibarStyle.cardFill
                     }

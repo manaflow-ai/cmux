@@ -15,7 +15,7 @@ public nonisolated struct WorkspaceActivityFacts: Hashable, Sendable {
     public var lastActivity: Date?
     /// Pinned in the sidebar.
     public var pinned: Bool
-    /// A command or an agent turn runs in one of its tabs.
+    /// A command (quiet or interactive: an idle vim counts) or an agent turn runs in one of its tabs.
     public var running: Bool
     /// An agent waits on the person, or it shows an error.
     public var needsAttention: Bool
@@ -31,7 +31,7 @@ public nonisolated struct WorkspaceActivityFacts: Hashable, Sendable {
         self.workspace = workspace.id
         lastActivity = newest == 0 ? nil : Date(timeIntervalSince1970: TimeInterval(newest) / 1000)
         pinned = workspace.pinned
-        running = tabs.contains { $0.commandSinceMs != nil } || StatusMapping.shared.isWorking(tabs: tabs)
+        running = tabs.contains { $0.runningCommandSinceMs != nil } || StatusMapping.shared.isWorking(tabs: tabs)
         needsAttention = asks
     }
 

@@ -190,7 +190,8 @@ enum NewTabPage {
                     AgentPaneNewTabToolbarMenuContext(tabKey: key, registry: s.registry,
                         profileMenu: { scope in BrowserToolbarHandlers.profileMenu(forTab: key, services: s, profileSwitchAction: "browserProfile.newTab", scope: scope) },
                         extensions: { s.cache.cef.extensionStore(for: s.cache.tabModel(key).map { s.browserProfiles.engineProfile(for: $0, incognito: false) } ?? .default)?.extensions.filter(\.isEnabled).map { ($0.id, $0.name) } ?? [] },
-                        showInToolbar: { let pin = BrowserToolbarButtonsSetting.menuToggle(s.settings); return BrowserToolbarButtonsView.showInToolbarItem(pinned: s.settings.map(BrowserToolbarButtonsSetting.current)?.pinned ?? BrowserToolbarButtonsSetting.fallback, enabled: pin.enabled) { [weak r = s.registry] in BrowserToolbarHandlers.runToolbarPin($0.rawValue, registry: r, fallback: pin.toggle) } })
+                        showInToolbar: { let pin = BrowserToolbarButtonsSetting.menuToggle(s.settings); return BrowserToolbarButtonsView.showInToolbarItem(pinned: s.settings.map(BrowserToolbarButtonsSetting.current)?.pinned ?? BrowserToolbarButtonsSetting.fallback, enabled: pin.enabled, omitting: [.zoom]) { [weak r = s.registry] in BrowserToolbarHandlers.runToolbarPin($0.rawValue, registry: r, fallback: pin.toggle) } },
+                        moreMenuExtras: { BrowserToolbarHandlers.moreMenuExtras(forTab: key, services: s) })
                 }
             }
         )
