@@ -19,7 +19,7 @@ struct HoverSwapRuleTests {
 
     /// The marks with a status Leo named: the blue dot, an unread count, the spinner, the spinner with unread, the error
     /// mark, and everything at once.
-    static let statusMarks: [Marks] = [.unreadDot, .unreadCount, .running, .runningUnread, .error, .everything]
+    nonisolated static let statusMarks: [Marks] = [.unreadDot, .unreadCount, .running, .runningUnread, .error, .everything]
 
     /// Hover (or leave) `row`, then lay it out and paint it, as a pointer crossing does in the app.
     static func hover(_ row: SidebarRowView, _ on: Bool) {
