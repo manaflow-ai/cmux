@@ -89,6 +89,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ci_scratch  # noqa: E402
+import pr_head_ref  # noqa: E402  (every PR head fetch: a missing refs/pull/N/head falls back to the head commit)
 
 BRANCH = "feat-cmux-next"
 PR_NUMBER = re.compile(r"^[0-9]{1,7}$")
@@ -400,29 +401,22 @@ def deepen(repo: Path, remote: str, wants: list[str], head: str, base: str) -> N
         log(f"fast-gates: unshallowed in {time.monotonic() - started:.1f}s")
 
 
-def pr_head_source(repo: Path, remote: str, pr: str, head: str) -> str:
-    """refs/pull/PR/head, or HEAD (the resolved head commit) when the remote has no such ref: GitHub can leave an
-    open PR with refs/pull/N/merge and no refs/pull/N/head, and every fetch of it then fails "couldn't find remote
-    ref" (5 of 9097 open cmux PRs on 2026-12-09; cmux run 48388177307 failed it twice). Only a definite "no such
-    ref" (ls-remote exit 2) falls back; any other answer keeps the ref, so a moved head is still caught."""
-    ref = f"refs/pull/{pr}/head"
-    listed = git(repo, "ls-remote", "--exit-code", "-q", remote, ref, check=False)
-    if listed.returncode == 2:
-        log(f"fast-gates: {remote} has no {ref}; fetching the resolved head {head} by its commit")
-        return head
-    return ref
-
-
 def fetch_for_merge(repo: Path, remote: str, pr: str, base: str, head: str = "") -> None:
     """Fetch the PR head and the branch tip shallowly, then deepen until BASE is here and meets the head at its
-    true merge base."""
-    source = pr_head_source(repo, remote, pr, head) if head else f"refs/pull/{pr}/head"
-    refspecs = [f"+{source}:{HEAD_REF}", f"+refs/heads/{BRANCH}:{BASE_REF}"]
-    if git(repo, "rev-parse", "--is-shallow-repository").stdout.strip() != "true":
-        git(repo, "fetch", "--no-tags", "--no-recurse-submodules", "--quiet", remote, *refspecs)
-        return
-    git(repo, "fetch", "--no-tags", "--no-recurse-submodules", "--quiet", f"--depth={FETCH_DEPTH}", remote, *refspecs)
-    deepen(repo, remote, refspecs, HEAD_REF, base)
+    true merge base. GitHub can leave an open PR with no refs/pull/N/head (cmux run 48388177307 failed it twice);
+    pr_head_ref then fetches HEAD, the resolved head commit, by its id."""
+    shallow = git(repo, "rev-parse", "--is-shallow-repository").stdout.strip() == "true"
+    depth = [f"--depth={FETCH_DEPTH}"] if shallow else []
+    used: list[str] = []
+
+    def fetch(specs: list[str]) -> None:
+        used[:] = specs
+        git(repo, "fetch", "--no-tags", "--no-recurse-submodules", "--quiet", *depth, remote, *specs)
+
+    pr_head_ref.fetch_pull_heads(fetch, [pr_head_ref.spec(pr, HEAD_REF), f"+refs/heads/{BRANCH}:{BASE_REF}"],
+                                 {int(pr): head})
+    if shallow:
+        deepen(repo, remote, used, HEAD_REF, base)
 
 
 def prepare(args: argparse.Namespace) -> int:
