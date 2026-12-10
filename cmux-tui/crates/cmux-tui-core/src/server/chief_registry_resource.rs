@@ -938,7 +938,7 @@ pub(super) fn record_brain_engine(mux: &Mux, chief: &str, choice: &Value) {
                 chief: record.id.clone(),
                 change: "updated",
             })));
-            mux.chiefs().brains.chief_written(&record, false, false);
+            mux.chiefs().brains.chief_written(&record, false, false, None);
         }
         Ok(None) => {}
         Err(error) => eprintln!("cmux-tui: Chief {chief} engine into its record: {error:?}"),
