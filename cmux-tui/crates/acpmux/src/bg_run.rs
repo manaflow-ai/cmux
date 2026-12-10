@@ -399,6 +399,23 @@ pub fn exit_warning(view: &serde_json::Value) -> Option<String> {
     crate::bg_exit_masking::check_end(view.get("command")?.as_str()?)
 }
 
+/// The bytes of an ended task's output end that [`receipt_exit_code`] reads: a receipt line is
+/// about 300 bytes and cmux-ci prints at most a few lines after it.
+pub const RECEIPT_TAIL: u64 = 4 << 10;
+
+/// The `exit_code` of the last `CMUX_CI_FLEET_RECEIPT={...}` line in TEXT, when it is a nonzero
+/// integer; None for no receipt, an unreadable one, or exit_code 0.
+pub fn receipt_exit_code(text: &str) -> Option<i64> {
+    for line in text.lines().rev() {
+        let Some(body) = line.strip_prefix("CMUX_CI_FLEET_RECEIPT=") else { continue };
+        let Ok(receipt) = serde_json::from_str::<serde_json::Value>(body.trim_end()) else {
+            continue;
+        };
+        return receipt.get("exit_code").and_then(serde_json::Value::as_i64).filter(|n| *n != 0);
+    }
+    None
+}
+
 /// A task's view (`hub/bg_tasks.rs` `bg_view`) as one summary line and a status: `running`,
 /// `ok` (exit 0) or `failed` (any other end). The condensed-tool contract: the line is the first
 /// line of every `bg_*` result and its `summary`, the status its `status`. An exit 0 whose
@@ -432,6 +449,17 @@ pub fn outcome(view: &serde_json::Value) -> (String, &'static str) {
         ),
         "lost" => ("lost", " (its runner ended without recording an exit)".to_owned(), "failed"),
         _ => match int("exitCode") {
+            // The command ended 0 above a cmux-ci receipt whose job failed: its exit was lost after
+            // cmux-ci (`cmux-ci test ... > log; echo rc=$?; grep ... | tail`, bg-3fb93cf126f0,
+            // 2026-12-10: receipt exit_code 1, task exit 0). The job's verdict wins.
+            Some(0) if int("receiptExitCode").is_some_and(|n| n != 0) => (
+                "finished",
+                format!(
+                    " (exit 0, but its CMUX_CI_FLEET_RECEIPT says exit_code {}: the job failed and the command lost that exit after cmux-ci)",
+                    int("receiptExitCode").unwrap_or_default()
+                ),
+                "failed",
+            ),
             Some(0) => match exit_warning(view) {
                 Some(why) => (
                     "finished",

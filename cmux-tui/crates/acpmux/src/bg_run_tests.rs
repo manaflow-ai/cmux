@@ -51,6 +51,23 @@ fn a_tasks_outcome_is_one_line_and_a_status() {
         "Background command finished: cmux-ci test -- x > log 2>&1; echo \"cmux-ci exit $?\" >> log (exit 0; this command's exit may not be its own: last stage is echo)"
     );
     assert_eq!(masked.1, "ok");
+    // An exit 0 above a cmux-ci receipt whose job failed is a failure (bg-3fb93cf126f0).
+    let lost =
+        view(json!({"state": "exited", "exitCode": 0, "command": "x", "receiptExitCode": 1}));
+    assert_eq!(
+        lost.0,
+        "Background command finished: x (exit 0, but its CMUX_CI_FLEET_RECEIPT says exit_code 1: the job failed and the command lost that exit after cmux-ci)"
+    );
+    assert_eq!(lost.1, "failed");
+    let receipt = |code: i64| {
+        format!(
+            "rc=1\nCMUX_CI_FLEET_RECEIPT={{\"source_sha\": \"a\", \"exit_code\": {code}}}\njob x failed\n"
+        )
+    };
+    assert_eq!(receipt_exit_code(&receipt(1)), Some(1));
+    assert_eq!(receipt_exit_code(&receipt(0)), None);
+    assert_eq!(receipt_exit_code("no receipt\n"), None);
+    assert_eq!(receipt_exit_code(&format!("{}{}", receipt(0), receipt(2))), Some(2));
     // A failed exit is already a failure; a resultLine task prints its own outcome.
     let failed = view(json!({"state": "exited", "exitCode": 1, "command": "make || true"}));
     assert_eq!(failed.0, "Background command finished: make || true (exit 1)");
