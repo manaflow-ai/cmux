@@ -201,8 +201,16 @@ fi
 need_bun
 cd "$ROOT/webviews"
 # The lockfile may have changed since node_modules was installed (a merge, a
-# branch switch); a bundle built with other dependencies differs.
-bun install --frozen-lockfile >/dev/null
+# branch switch); a bundle built with other dependencies differs, so a change
+# forces a reinstall.
+# webviews_install: a reinstall when the lockfile changed (lib/webviews-install.sh); a scratch tree
+# holding only this script (the bundle tests) installs as before.
+if [ -f "$ROOT/scripts/cmux-next/lib/webviews-install.sh" ]; then
+  . "$ROOT/scripts/cmux-next/lib/webviews-install.sh"
+else
+  webviews_install() { (cd "${1:-.}" && bun install --frozen-lockfile); }
+fi
+webviews_install >/dev/null
 # The strings tables are inputs of the pane and page bundles. They are build
 # output, ignored by git (#21946), made here from the commit's xcstrings
 # catalogs and settings schema, which the source key hashes; so a build still
