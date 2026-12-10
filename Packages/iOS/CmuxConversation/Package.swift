@@ -21,7 +21,6 @@ let package = Package(
         // The bubble outline alone (CoreGraphics), for surfaces that draw a
         // transcript without the chat UI (the notification content extension).
         .library(name: "CmuxConversationGeometry", targets: ["CmuxConversationGeometry"]),
-        .library(name: "CmuxConversationMacUI", targets: ["CmuxConversationMacUI"]),
     ],
     dependencies: [
         // The composer's keyboard dock (MobileKeyboardDock), iOS only.
@@ -50,17 +49,6 @@ let package = Package(
             resources: [.process("Resources")],
             swiftSettings: swiftSettings
         ),
-        .target(
-            name: "CmuxConversationMacUI",
-            dependencies: ["CmuxConversationCore", "CmuxConversationGeometry", "CmuxConversationTranslation", .product(name: "CmuxSpinner", package: "CmuxSpinner")],
-            resources: [.process("Resources")],
-            swiftSettings: swiftSettings
-        ),
-        .executableTarget(
-            name: "CmuxConversationLabMac",
-            dependencies: ["CmuxConversationMacUI"],
-            swiftSettings: swiftSettings
-        ),
         .testTarget(
             name: "CmuxConversationUIProbeTests",
             dependencies: ["CmuxConversationUI"],
@@ -74,11 +62,6 @@ let package = Package(
         .testTarget(
             name: "CmuxConversationCoreTests",
             dependencies: ["CmuxConversationCore", "CmuxConversationGeometry"],
-            swiftSettings: swiftSettings
-        ),
-        .testTarget(
-            name: "CmuxConversationMacUITests",
-            dependencies: ["CmuxConversationMacUI", "CmuxConversationCore"],
             swiftSettings: swiftSettings
         ),
     ]
