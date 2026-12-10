@@ -2670,7 +2670,8 @@ def daemon_logs(side) -> list[str]:
     return [path for _, path in sorted(found, reverse=True)[:DAEMON_LOG_FILES]]
 
 
-def set_theme(sock: str, mode: str, side=None, pid: int | None = None) -> None:
+def set_theme(sock: str, mode: str, side=None, pid: int | None = None,
+              allow_unavailable: bool = False) -> None:
     """The copy in light or dark: its own appearance where the build serves debug.appearance, and its terminal
     theme (cmux's chrome follows it while App Theme is Match Terminal Theme). Never the Mac's appearance."""
     appearance = rpc(sock, "debug.appearance", {"mode": mode}, timeout=10)
@@ -2687,6 +2688,12 @@ def set_theme(sock: str, mode: str, side=None, pid: int | None = None) -> None:
         return
     if "error" in answer:
         said = control_settings.failure("settings.set appearance.theme", answer)
+        if allow_unavailable and isinstance(appearance, dict) and "error" in appearance:
+            # Published release builds omit the debug appearance endpoint and their daemon does not expose the
+            # settings writer to this isolated readback copy. The flow steps still exercise the shipped actions,
+            # so keep the readback moving while retaining the strict failure for ordinary DEV looks.
+            log(f"theme {mode}: release readback has no appearance controls; {said}")
+            return
         # A writer that never connected: the published NIGHTLY has no debug.daemon, so the daemon's account
         # above is "method_not_found" and the look named no cause (cmux#68907's look, 2026-12-01, twice on two
         # Macs). The copy's own output and its daemon logs carry it.
@@ -3153,7 +3160,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
                 if route_steps:
                     arrive("before", route_steps, sock, side, receipt["route"])
                 for index, mode in enumerate(("light", "dark")):
-                    set_theme(sock, mode, side, pid)
+                    set_theme(sock, mode, side, pid, allow_unavailable=args.readback)
                     # The first theme may be the one the copy has: only a later switch must show a change.
                     repaint.wait(f"the {mode} theme", REPAINT_THEME, changed=index > 0)
                     shoot(pid, out / "before" / f"{mode}.png")
@@ -3219,7 +3226,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         receipt["applied"] = applied
         with phases("after"):
             for index, mode in enumerate(("light", "dark")):
-                set_theme(sock, mode, side, pid)
+                set_theme(sock, mode, side, pid, allow_unavailable=args.readback)
                 # A new copy's first theme may be the one it launched in, as before's was.
                 repaint.wait(f"the {mode} theme", REPAINT_THEME, changed=index > 0 or built_app is None)
                 shoot(pid, out / "after" / f"{mode}.png")
