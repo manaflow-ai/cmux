@@ -2517,6 +2517,10 @@ def _remote_lease(args) -> int:
     out["health"] = h
     png = str(p["cache"] / "lease-first-pixel.png")
     s = shot(p, args.slot, png)
+    if not s.get("ok") and "not granted" in str(s.get("detail") or ""):
+        # A Mac with no Screen Recording grant yet (one slot Mac, 2026-12-10) built and answers: the missing picture is
+        # not a failed lease. Failing it handed the caller exit 1 after a good 452 s build and gave the slot back.
+        s["skipped"] = "no screen-capture grant on this Mac"
     out["shot"] = s
     out["first_pixel_remote_s"] = round(time.monotonic() - T, 2) if s["ok"] else None
     out["app_commit"] = app_commit(p, args.slot)
