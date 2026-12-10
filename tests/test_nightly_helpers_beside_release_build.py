@@ -72,6 +72,9 @@ CEF = "Fetch the Chromium engine"
 CEF_JOIN = "Finish fetching the Chromium engine"
 ACPMUX_START = "Start building in-tree acpmux for the compilation cache"
 ACPMUX_JOIN = "Finish building in-tree acpmux for the compilation cache"
+FAST_TUI_START = "Start building fast arm64 cmux-tui client"
+FAST_TUI_JOIN = "Finish building fast arm64 cmux-tui client"
+FAST_TUI_BUNDLE = "Bundle the fast cmux-tui client"
 # The only step allowed between the engine join and the Release build: it ends the
 # run before the compile once a job publish needs has failed.
 PUBLISH_CHECK = "Stop when the run can no longer publish (before the compile)"
@@ -231,6 +234,26 @@ class WorkflowStructureTests(unittest.TestCase):
         script = (ROOT / "scripts/ci/nightly-steps/app-build-in-tree-acpmux.sh").read_text()
         self.assertIn('background_build.py start --state "$state" acpmux', script)
         self.assertIn('background_build.py join --state "$state" acpmux', script)
+
+    def test_fast_tui_build_starts_before_swift_setup_and_joins_before_bundling(self):
+        self.assertLess(self.index(FAST_TUI_START), self.index("Cache Swift packages"))
+        self.assertLess(self.index(FAST_TUI_START), self.index(WEB_BUILD))
+        self.assertLess(self.index(FAST_TUI_START), self.index(RELEASE))
+        self.assertLess(self.index(RELEASE), self.index(FAST_TUI_JOIN))
+        self.assertLess(self.index(FAST_TUI_JOIN), self.index(FAST_TUI_BUNDLE))
+        self.assertEqual(self.step(FAST_TUI_START)["if"], self.step(FAST_TUI_JOIN)["if"])
+        self.assertIn("app-build-fast-cmux-tui.sh start", self.step(FAST_TUI_START)["run"])
+        self.assertIn("app-build-fast-cmux-tui.sh join", self.step(FAST_TUI_JOIN)["run"])
+        script = (ROOT / "scripts/ci/nightly-steps/app-build-fast-cmux-tui.sh").read_text()
+        self.assertIn('background_build.py start --state "$state" fast-cmux-tui', script)
+        self.assertIn('background_build.py join --state "$state" fast-cmux-tui', script)
+
+    def test_fast_tui_bundle_records_the_local_build_commit(self):
+        bundle = self.step(FAST_TUI_BUNDLE)
+        self.assertEqual(bundle["env"]["CMUX_TUI_BUILD_COMMIT"],
+                         "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}")
+        run = bundle["run"]
+        self.assertIn("write-cmux-tui-version.sh", run)
 
     def test_helpers_are_joined_and_bundled_right_after_the_release_build(self):
         # Only the golden shadow may sit between them: a measurement (continue-on-error) that compares the
