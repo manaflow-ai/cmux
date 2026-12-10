@@ -143,8 +143,10 @@ await requireBrowserLane("composer-grow-no-thumb.test.ts", async () => {
         const clear = await laneInk(page);
         expect(clear).toBeLessThan(24);
 
+        // The new line alone grows the field; its words are typed once the motion was read. Typed during
+        // it, fifteen keys from the driver made frames late enough to land the growth in one step, as a
+        // growth whose frames drop does (fieldGrowth.ts `watchDroppedFrames`), and no read saw it move.
         await page.keyboard.press("Shift+Enter");
-        await page.keyboard.type("and the 404 one");
         const reads: { scroll: number; client: number; moving: boolean; ink: number }[] = [];
         for (let index = 0; index < 60; index++) {
           const state = await fit(page);
@@ -152,6 +154,7 @@ await requireBrowserLane("composer-grow-no-thumb.test.ts", async () => {
           reads.push({ ...state, ink });
           if (!state.moving && index > 2) break;
         }
+        await page.keyboard.type("and the 404 one");
         await rest(page);
         const after = await fit(page);
         console.log(`GROW_NO_THUMB ${theme} ${JSON.stringify({ before, after, reads })}`);
