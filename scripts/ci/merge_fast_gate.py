@@ -52,6 +52,7 @@ from typing import Callable
 ROUTING = "cmux-next path routing"
 FAST_TIER = "cmux-next fast tier"
 FAST_TIER_CARGO = "cmux-next fast tier (cargo)"
+PREFLIGHT = "cmux-next push head preflight"
 DEBUG_COMPILE = "cmux app scheme compile (Debug)"
 REACT = "react-apps-check"
 # cmux-next.yml jobs the gate waits for by name.
@@ -212,7 +213,7 @@ ROUTE_FILES = (".github/workflows/cmux-next.yml", "scripts/ci/cmux_next_route.py
 def routed_skip(checks: dict[str, tuple[str, str]], files: list[str], next_cancelled: bool | None = None) -> bool:
     """Whether a skipped Mac fast tier was path routing's choice: path routing passed, its cargo half
     ran (any state but skipped or cancelled), which needs push-head-preflight current, the only other
-    reason the Mac tier skips, and no check of the cmux-next run was cancelled (a cancelled run skips
+    reason the Mac tier skips, or a pull request's run skipped the preflight and both halves (below), and no check of the cmux-next run was cancelled (a cancelled run skips
     the Mac tier too; next_cancelled, from the rollup's workflow names, else any cancelled check on the
     head counts). #39706 (2026-11-09): a cancelled "publish to R2" of cmux-tui artifacts refused a routed
     skip. Never for a change to the route itself: the PR's own route would excuse its own skip."""
@@ -225,7 +226,15 @@ def routed_skip(checks: dict[str, tuple[str, str]], files: list[str], next_cance
     if next_cancelled:
         return False
     cargo = checks.get(FAST_TIER_CARGO)
-    return cargo is not None and cargo[1] != "SKIPPED"
+    if cargo is not None and cargo[1] != "SKIPPED":
+        return True
+    # Both halves skipped. cmux-next.yml runs the Mac tier only on feat-cmux-next pushes and gates neither half on
+    # push-head-preflight for a pull request (`github.event_name == 'pull_request' || ...current == 'true'`), so the
+    # PR's run skips the preflight job, and path routing's fast_tier_cargo=false (fast_tier_cargo_route.py) skips
+    # the cargo half: the route's choice. A preflight that ran (any other conclusion) or no preflight check at all
+    # keeps the rule above. cmux#79536 (2026-12-10): a tests-only change was refused with no lane left to rerun.
+    preflight = checks.get(PREFLIGHT)
+    return preflight is not None and preflight[1] == "SKIPPED"
 
 
 def evaluate(checks: dict[str, tuple[str, str]], files: list[str], touches_next: bool,
