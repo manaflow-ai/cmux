@@ -154,6 +154,9 @@ git -C "$repo" checkout -q -- Packages
 out="$(CMUX_NIGHTLY_APP_FFI_ARCHS='x86_64 arm64 arm64' run)" || fail "reordered architecture set missed: $out"
 [[ "$(pinned)" == "$v2 $universal_sum" ]] || fail "wrong universal artifact"
 git -C "$repo" checkout -q -- Packages
+out="$(CMUX_NIGHTLY_APP_FFI_ARCHS='x86_64,aarch64' run)" || fail "comma-separated architecture aliases missed: $out"
+[[ "$(pinned)" == "$v2 $universal_sum" ]] || fail "wrong aliased universal artifact"
+git -C "$repo" checkout -q -- Packages
 
 # Another build user can read a complete shared entry without compiling or modifying it.
 shared="$tmp/toolchain/app-ffi-store/$v2-arm64"
