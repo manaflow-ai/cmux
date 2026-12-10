@@ -125,8 +125,70 @@ pub fn seed(hub: &Hub, key: &str, _pattern: Option<&str>) -> Cursor {
     let s = summary(hub, key);
     let await_fresh =
         s.get_bool("stale") == Some(true) || s.get_str("status") == Some("unreachable");
-    Cursor { initial: Some(s), await_fresh, ..Default::default() }
+    let seq = hub
+        .resolve(key)
+        .map(|local| {
+            let last = local.meta.lock().unwrap_or_else(|e| e.into_inner()).last_seq;
+            last_turn_start(hub, &local.id, last)
+        })
+        .unwrap_or(0);
+    Cursor { seq, initial: Some(s), await_fresh, ..Default::default() }
 }
+
+/// Where a new watch on local chat `id` starts reading: just before its last turn. Only the
+/// last turn decides a new watch's first verdict (its reply, its mark, a pending permission;
+/// every older turn's state is cleared at the next turn's start), so the records before it
+/// need not be read. A watch read the whole journal from seq 0 instead, a 256-record page at a
+/// time with a watch-file write per page, on a core worker: 400 pages per watch on a 100k-record
+/// chat, which kept ls and hello waiting under the duress bench's bigchat leg ("whatever we
+/// need to cut, we cut"). The last turn starts at its `turn_started`, or, in a chat whose
+/// turns have none (an adopted one), at the first prompt after the turn before it ended; a
+/// chat with neither is read from its start, as before.
+///
+/// The look back is bounded: only the last `LAST_TURN_SCAN` records before `last_seq` are
+/// read, so a new watch costs the same on a 100k-record chat as on a 1k one. A chat whose
+/// prompts never end in a `turn_result` (the bench's bigchat chats: a prompt every 4 records,
+/// no result) otherwise walked back to seq 0, all 100k records, on every watch_add. When no
+/// turn starts inside the window, the watch reads from the window's edge; its first state
+/// still comes from the session summary it is seeded with.
+pub(crate) fn last_turn_start(hub: &Hub, id: &str, last_seq: u64) -> u64 {
+    let floor = last_seq.saturating_sub(LAST_TURN_SCAN);
+    let (mut start, mut results) = (None, 0);
+    let _ = hub.store.scan_back(
+        id,
+        floor,
+        u64::MAX,
+        &|dir, kind| {
+            dir != b"mux" || !matches!(kind, b"turn_started" | b"turn_result" | b"user_message")
+        },
+        // A line whose head does not read reaches here unskipped.
+        &mut |e| {
+            if e.dir != "mux" {
+                return true;
+            }
+            match e.kind.as_str() {
+                "turn_started" => {
+                    start = Some(e.seq);
+                    false
+                }
+                "user_message" => {
+                    start = Some(e.seq);
+                    true
+                }
+                "turn_result" => {
+                    results += 1;
+                    results < 2 || start.is_none()
+                }
+                _ => true,
+            }
+        },
+    );
+    start.map_or(floor, |seq| seq.saturating_sub(1))
+}
+
+/// How many records a new watch looks back for its chat's last turn: 16 of its 256-record
+/// pages at most, whatever the chat's length.
+pub(crate) const LAST_TURN_SCAN: u64 = 4096;
 /// The state a watch wakes with when its session's turn failed. Before it, a watch with a
 /// `match` never woke for one: the turn had no reply to match, so its watcher waited on, told
 /// nothing. On one lane host on 2026-11-29, 49 of its 50 live watches had a `match` (a final

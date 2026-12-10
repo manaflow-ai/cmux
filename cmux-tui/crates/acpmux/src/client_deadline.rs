@@ -13,8 +13,9 @@
 //! `ACPMUX_CLIENT_TIMEOUT_MS` sets the bound; the default is the serving stall bound, the time a
 //! busy daemon at high load still answers inside.
 
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The env var that sets [`bound`], in milliseconds.
 pub(crate) const ENV: &str = "ACPMUX_CLIENT_TIMEOUT_MS";
@@ -33,6 +34,28 @@ pub(crate) enum Kind {
 }
 
 static ARMED: AtomicU8 = AtomicU8::new(0);
+
+/// The interactive deadline of one local call (RFD 0124 R2): a person's `ls` or `send` answers
+/// within it at 10x cores load, counted from the process's start.
+pub(crate) const INTERACTIVE: Duration = Duration::from_millis(500);
+
+static STARTED: OnceLock<Instant> = OnceLock::new();
+
+/// Marks this process's start, the moment [`interactive_left`] counts from (`cli/entry.rs`, first
+/// thing in `process_main`).
+pub(crate) fn mark_start() {
+    let _ = STARTED.set(Instant::now());
+}
+
+/// What is left of [`INTERACTIVE`] for this call: all of it when [`mark_start`] never ran (a
+/// library caller or a test), none once it has passed.
+pub(crate) fn interactive_left() -> Duration {
+    left_of(STARTED.get().map(Instant::elapsed))
+}
+
+pub(crate) fn left_of(elapsed: Option<Duration>) -> Duration {
+    INTERACTIVE.saturating_sub(elapsed.unwrap_or_default())
+}
 
 /// Marks this process as a one-shot call of `kind` (`cli/entry.rs`).
 pub(crate) fn arm(kind: Kind) {

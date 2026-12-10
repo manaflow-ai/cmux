@@ -4,10 +4,24 @@
 
 use super::*;
 use cmux_json::JsonSet as _;
+use std::time::Duration;
 
 /// How long `--no-wait` gives a target that takes the message at once (a session here) to say
-/// whether it steered in, before it prints the delivery id alone.
+/// whether it steered in, before it prints the delivery id alone: at most this, and never past
+/// the call's interactive deadline ([`quick_wait`]).
 const QUICK_WAIT_MS: u64 = 500;
+
+/// What the status reply's trip back keeps of the interactive deadline.
+const REPLY_RESERVE: Duration = Duration::from_millis(50);
+
+/// How long the quick wait asks the daemon for, given what is left of the call's interactive
+/// deadline (RFD 0124 R2): `None` when nothing is, so the command prints the queued delivery at
+/// once. A refusal the target gives within the wait still prints as a direct send's would
+/// (#23880); one later shows in `send --status ID`, as past the full wait before.
+pub(super) fn quick_wait(left: Duration) -> Option<Duration> {
+    let wait = left.saturating_sub(REPLY_RESERVE).min(Duration::from_millis(QUICK_WAIT_MS));
+    (!wait.is_zero()).then_some(wait)
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn queue(
@@ -126,13 +140,21 @@ async fn queue_once(
     };
     let id = queued.get("deliveryId").and_then(Value::as_str).unwrap_or_default().to_owned();
     *delivery_id = (!id.is_empty()).then(|| id.clone());
-    let status = client
-        .request(
-            method::MUX_SEND_STATUS,
-            json!({"deliveryId": id, "waitMs": QUICK_WAIT_MS, "firstAttempt": true}),
-        )
-        .await
-        .unwrap_or_else(|_| queued.clone());
+    // The send is in the outbox: the call answers within its interactive deadline from here on,
+    // however starved the daemon or this process (RFD 0124 R2).
+    let status = match quick_wait(crate::client_deadline::interactive_left()) {
+        None => queued.clone(),
+        Some(wait) => {
+            let ask = client.request(
+                method::MUX_SEND_STATUS,
+                json!({"deliveryId": id, "waitMs": wait.as_millis() as u64, "firstAttempt": true}),
+            );
+            match tokio::time::timeout(wait + REPLY_RESERVE, ask).await {
+                Ok(Ok(status)) => status,
+                Ok(Err(_)) | Err(_) => queued.clone(),
+            }
+        }
+    };
     let handoff = handed_off(&key, &queued, &status)?;
     if json_out {
         print_json(&handoff_json(&handoff, &key, &id, &prompt_id.id, &status, superseding));
