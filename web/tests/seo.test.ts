@@ -1006,9 +1006,9 @@ describe("SEO middleware", () => {
     delete process.env.CMUX_DOCS_CHANNEL;
 
     for (const pathname of [
-      "/docs/base",
+      "/classic/docs/base",
       "/docs/nightly/base",
-      "/ja/docs/configuration",
+      "/ja/classic/docs/configuration",
       "/ja/docs/nightly/configuration",
     ]) {
       const response = middleware(
@@ -1019,6 +1019,18 @@ describe("SEO middleware", () => {
       expect(response.headers.get("x-middleware-rewrite")).toBeNull();
       expect(response.headers.get("x-middleware-next")).toBe("1");
     }
+  });
+
+  test("moves a localized classic-only docs link without renegotiating its locale", () => {
+    delete process.env.CMUX_DOCS_CHANNEL;
+
+    const response = middleware(
+      requestFor("/ja/docs/configuration?source=old-link", { "accept-language": "de" }),
+    );
+    expect(response.status).toBe(308);
+    expect(response.headers.get("location")).toBe(
+      "https://cmux.com/ja/classic/docs/configuration?source=old-link",
+    );
   });
 
   test("passes the negotiated locale into the unprefixed app Pro welcome route", () => {
