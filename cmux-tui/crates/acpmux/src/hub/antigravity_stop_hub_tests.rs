@@ -73,6 +73,12 @@ fn main_only_of_its_conversation(line: &str) {
     assert_eq!(body, json!({"cascadeId": "agy-1", "killBackgroundTasks": false}));
 }
 
+/// A turn acpmux ended as stalled answers its prompt with the `stalled` error.
+fn ended_stalled(r: Result<Value, RpcError>) {
+    let e = r.expect_err("a stalled turn answers with its error");
+    assert_eq!(e.data.as_ref().map(|d| d["detail"].clone()), Some(json!("stalled")), "{e:?}");
+}
+
 fn escalation_steps(hub: &Hub, session: &Session) -> Vec<Value> {
     let records = hub.events(&session.id, 0, 100_000).unwrap();
     let steps = records.into_iter().filter(|r| r.dir == "mux" && r.kind == "stop_escalated");
@@ -106,8 +112,7 @@ async fn a_stalled_turn_end_cancels_only_the_main_agent_and_never_restarts_it() 
     let task = running(&hub, &s).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     hub.settle_stalled_turns(Duration::from_millis(1));
-    let answer = tokio::time::timeout(WAIT, task).await.expect("the turn ended").unwrap().unwrap();
-    assert_eq!(answer["stopReason"], "cancelled");
+    ended_stalled(tokio::time::timeout(WAIT, task).await.expect("the turn ended").unwrap());
     let got = cancels(&dir);
     assert_eq!(got.len(), 1, "{got:?}");
     main_only_of_its_conversation(&got[0]);
@@ -126,7 +131,9 @@ async fn an_unreachable_agy_gets_session_cancel_on_both_paths() {
     let task = running(&hub, &s).await;
     tokio::time::sleep(Duration::from_millis(200)).await;
     hub.settle_stalled_turns(Duration::from_millis(1));
-    tokio::time::timeout(WAIT, task).await.expect("the stall ended the turn").unwrap().unwrap();
+    ended_stalled(
+        tokio::time::timeout(WAIT, task).await.expect("the stall ended the turn").unwrap(),
+    );
     assert_eq!(cancels(&dir), ["session/cancel", "session/cancel"]);
     assert!(s.respawn_when_quiet.load(Ordering::SeqCst));
 }
