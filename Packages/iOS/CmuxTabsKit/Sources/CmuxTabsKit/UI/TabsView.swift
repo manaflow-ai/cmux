@@ -1626,7 +1626,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 newTabMenuOpen = true
             case .newTab:
                 StripProbe.note { log, now in log.landedOnNewTab(at: now) }
-                guard let option = source.newTabOptions.first else { return endStripSwipe() }
+                // The link went during the spring: the row goes back to the tab and the tap says why.
+                guard let option = source.newTabOptions.first else {
+                    endStripSwipe()
+                    stripRestToken += 1
+                    return source.newTabUnavailable()
+                }
                 Task {
                     let id = await source.createTab(option)
                     endStripSwipe()
