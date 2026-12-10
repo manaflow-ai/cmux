@@ -7,7 +7,7 @@
 //! every subagent under it are cancelled, their background tasks killed. Its log says so, one line
 //! per conversation: "Cancel requested for cascade <id> (kill_background_tasks=true)". So a Stop,
 //! and a Send now (which stops the running turn), each meant for the main agent's turn, also
-//! ended every subagent it had started (fleet probe on cmux27: a subagent's heartbeat file
+//! ended every subagent it had started (a probe with a real agy: a subagent's heartbeat file
 //! stopped growing at the cancel).
 //!
 //! The language server inside the same `agy` process also takes `CancelCascadeInvocation` for one
