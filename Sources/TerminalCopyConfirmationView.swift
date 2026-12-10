@@ -19,10 +19,11 @@ extension GhosttySurfaceScrollView {
         // and AppKit delivers pointer events on the main thread.
         guard location == GHOSTTY_CLIPBOARD_STANDARD,
               callbackContext.hasPointerSelectionCopyIntent else { return }
-        let characterCount = representations.copiedCharacterCount
-        // An all-empty write is dropped, so nothing was copied.
-        guard characterCount > 0 else { return }
         MainActor.assumeIsolated {
+            guard TerminalCatalogSection().showCopyConfirmation.value(in: .standard) else { return }
+            let characterCount = representations.copiedCharacterCount
+            // An all-empty write is dropped, so nothing was copied.
+            guard characterCount > 0 else { return }
             (callbackContext.terminalSurface?.paneHost as? GhosttySurfaceScrollView)?
                 .showCopyConfirmation(characterCount: characterCount)
         }
