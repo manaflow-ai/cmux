@@ -510,7 +510,9 @@ extension CmuxDialogView: NSTextFieldDelegate {
     /// Return, Escape and Tab inside a text field follow the dialog keys.
     public func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         // A Return typed before the dialog showed presses nothing (#74398).
-        if selector == #selector(NSResponder.insertNewline(_:)), let event = NSApp.currentEvent, dialog.isTypedAheadReturn(event) { return true }
+        if selector == #selector(NSResponder.insertNewline(_:)), let event = NSApp.currentEvent, event.type == .keyDown {
+            return handle(event)
+        }
         return switch selector {
         case #selector(NSResponder.insertNewline(_:)): handle(.return, modifiers: [])
         case #selector(NSResponder.cancelOperation(_:)): handle(.escape, modifiers: [])

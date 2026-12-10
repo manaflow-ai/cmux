@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useRef, useSyncExternalStore } from "react";
 import { Sheet } from "../../ui/Sheet";
 import { DialogButton, keyedIconProps } from "../../ui/DialogButton";
 import { Tooltip } from "../../ui/Tooltip";
@@ -17,6 +17,8 @@ import "./environment.css";
 
 export function EnvironmentSheet({ store, strings }: { store: EnvironmentStore; strings: Strings }) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const formRef = useRef<HTMLFormElement | null>(null);
+  const nameRef = useRef<HTMLInputElement | null>(null);
   const { t } = strings;
   const { draft, original, section } = state;
   const { unread, readAgain, readStillTrying, deriveStillTrying } = useEnvironmentReads(store, state);
@@ -40,8 +42,11 @@ export function EnvironmentSheet({ store, strings }: { store: EnvironmentStore; 
       className="ui-glass ui-glass-floats cloud-environment-sheet"
       backdropClassName="cloud-environment-backdrop"
       side="top"
+      initialFocus={() => (nameRef.current && !nameRef.current.readOnly ? nameRef.current : formRef.current)}
     >
       <form
+        ref={formRef}
+        tabIndex={-1}
         // Variable and secret values never go into a web swap's hand-off (swapHandoff.ts).
         data-cmux-sensitive=""
         onSubmit={(event) => {
@@ -87,6 +92,7 @@ export function EnvironmentSheet({ store, strings }: { store: EnvironmentStore; 
                           {/* The default's name cannot change: its whole name is the field's tooltip. */}
                           <Tooltip label={draft.name} disabled={!original.is_default}>
                             <input
+                              ref={nameRef}
                               aria-label={t(L.envName)}
                               value={draft.name}
                               readOnly={original.is_default}

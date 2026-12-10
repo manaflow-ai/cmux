@@ -92,8 +92,8 @@ struct BookmarkBrowserImport {
         lines += exportOnly.map { BookmarkAppStrings.importExportFirst($0.browser.displayName) }
         // Every readable profile starts checked; the person unchecks what stays out.
         let fields = readable.map { CmuxDialogField.check(id: $0.id, title: Self.pickerTitle($0), on: true) }
-        var buttons: [CmuxDialogButton] = [.cancel(), CmuxDialogButton(id: "file", title: BookmarkAppStrings.importChooseFile)]
-        if !blocked.isEmpty { buttons.append(CmuxDialogButton(id: "privacy", title: BookmarkAppStrings.importOpenPrivacy)) }
+        var buttons: [CmuxDialogButton] = [.cancel(), CmuxDialogButton(id: "file", title: BookmarkAppStrings.importChooseFile, role: readable.isEmpty && blocked.isEmpty ? .default : .normal)]
+        if !blocked.isEmpty { buttons.append(CmuxDialogButton(id: "privacy", title: BookmarkAppStrings.importOpenPrivacy, role: readable.isEmpty ? .default : .normal)) }
         if !readable.isEmpty { buttons.append(CmuxDialogButton(id: "import", title: BookmarkAppStrings.importConfirm, role: .default)) }
         let spec = CmuxDialogSpec(usesTransientMaterial: true, title: BookmarkAppStrings.importTitle, lines: lines, fields: fields, buttons: buttons,
                                   identifier: "cmux.dialog.bookmarks.importBrowser")

@@ -138,8 +138,8 @@ open class CmuxFloatingDialogPanel: NSPanel, PointerPassThroughWindow, PopupCard
         }
         contentView?.layoutSubtreeIfNeeded()
         place(content.fittingSize)
-        if hadKeyboard, let card = dialogView {
-            FocusRoute(.system, "a floating dialog redrew its card: keep its keys").moveKeyboard(in: self, to: card)
+        if hadKeyboard, let card = dialogView, !card.containsKeyboard {
+            card.focusInitial()
         }
         orderFrontRegardless()
         if !wasVisible {
@@ -147,7 +147,7 @@ open class CmuxFloatingDialogPanel: NSPanel, PointerPassThroughWindow, PopupCard
             if takesKeyboardOnShow, let card = dialogView {
                 let route = FocusRoute(.person, "the person opened a card: its keys work at once")
                 route.makeKey(self)
-                route.moveKeyboard(in: self, to: card)
+                card.focusInitial()
             }
         }
     }

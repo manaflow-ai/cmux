@@ -51,6 +51,10 @@ public final class HomeGroupInfoSheet: NSViewController {
         view = root
     }
 
+    public override func cancelOperation(_ sender: Any?) {
+        close()
+    }
+
     /// Ends the sheet (once).
     public func close() {
         model.stop()

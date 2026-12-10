@@ -62,7 +62,7 @@ extension TerminalSession {
         let spec = CmuxDialogSpec(usesTransientMaterial: true,
             title: String(localized: "terminal.filePaste.failed.title", defaultValue: "Couldn’t paste the file", table: "TerminalFilePaste", bundle: .localizedModule),
             lines: [String(localized: "terminal.filePaste.failed.message", defaultValue: "The upload could not be confirmed. Check the terminal before pasting again.", table: "TerminalFilePaste", bundle: .localizedModule)],
-            buttons: [.init(id: "ok", title: String(localized: "terminal.filePaste.failed.dismiss", defaultValue: "Close", table: "TerminalFilePaste", bundle: .localizedModule), role: .cancel)])
+            buttons: [.init(id: "ok", title: String(localized: "terminal.filePaste.failed.dismiss", defaultValue: "Close", table: "TerminalFilePaste", bundle: .localizedModule), role: .default)])
         CmuxDialogCenter.shared.present(spec, in: .tab(surfaceView)) { _ in }
     }
 }

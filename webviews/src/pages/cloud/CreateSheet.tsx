@@ -7,7 +7,7 @@
 // shows as a sentence with "See plans". Create is a money op, so the host confirms it natively. The
 // draft holds one idempotency key, so a double submit or a retry creates one machine. Plain Return
 // submits and Escape closes; chords are ignored.
-import type { KeyboardEvent } from "react";
+import { useRef, type KeyboardEvent } from "react";
 import { useAutoRetry } from "../../agent-session/acpmux/autoRetry";
 import type { Strings } from "../shared/i18n";
 import { formatMegabytes, memoryChoices, plain } from "./model";
@@ -23,8 +23,6 @@ const OFFER_LABEL = {
   pause: L.capPauseAndCreate,
 } as const;
 
-const focusOnMount = (node: HTMLInputElement | null) => node?.focus();
-
 export function CreateSheet({
   store,
   state,
@@ -36,6 +34,7 @@ export function CreateSheet({
   draft: CreateDraft;
   strings: Strings;
 }) {
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
   const { t, language } = strings;
   const plan = state.plan;
   // A failed snapshot list is a read: asked again on its own, nothing to press.
@@ -44,12 +43,13 @@ export function CreateSheet({
   // A size is required; without a plan there is no size to offer.
   const canSubmit = !draft.submitting && !draft.waitingFor && draft.memoryMb !== undefined;
   const reached = !!plan && plan.usage.active >= plan.limits.max_active;
-  // Each field takes plain Escape (close) and, for inputs, plain Return (create).
+  // Each field takes plain Escape (close) and plain Return (create when ready).
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement | HTMLSelectElement>) => {
-    if (!plain(event)) return;
+    if (!plain(event) || event.shiftKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape") store.closeCreate();
-    else if (event.key === "Enter" && event.currentTarget.tagName === "INPUT") void store.submitCreate();
-    else return;
+    else if (event.key === "Enter") {
+      if (canSubmit) void store.submitCreate();
+    } else return;
     event.preventDefault();
     event.stopPropagation();
   };
@@ -59,6 +59,7 @@ export function CreateSheet({
       onOpenChange={(open) => !open && store.closeCreate()}
       label={t(L.createSheetTitle)}
       side="top"
+      initialFocus={nameInputRef}
       className="ui-glass ui-glass-floats cloud-create-sheet"
       backdropClassName="cloud-sheet-backdrop"
     >
@@ -75,7 +76,7 @@ export function CreateSheet({
           placeholder={t(L.createNamePlaceholder)}
           disabled={draft.submitting}
           aria-label={t(L.createName)}
-          ref={focusOnMount}
+          ref={nameInputRef}
           onKeyDown={onKeyDown}
           onChange={(event) => store.updateDraft({ name: event.target.value })}
         />

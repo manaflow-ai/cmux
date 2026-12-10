@@ -36,7 +36,15 @@ export function PeoplePicker({ people, picked, onPicked, strings, loading }: Peo
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
     // Return on a row submits the sheet (a checkbox has no implicit submission).
     const target = event.target as HTMLInputElement;
-    if (event.key === "Enter" && target.type === "checkbox") {
+    if (
+      event.key === "Enter" &&
+      target.type === "checkbox" &&
+      !event.nativeEvent.isComposing &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.shiftKey
+    ) {
       event.preventDefault();
       target.form?.requestSubmit();
       return;

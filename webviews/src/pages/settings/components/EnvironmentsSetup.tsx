@@ -974,6 +974,30 @@ function Environments({ title, focus }: { title: string; focus: string | null })
                     placeholder="Search folders or GitHub repos…"
                     value={pickerQuery}
                     onChange={(event) => setPickerQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (
+                        event.key !== "Enter" ||
+                        event.defaultPrevented ||
+                        event.nativeEvent.isComposing ||
+                        event.metaKey ||
+                        event.ctrlKey ||
+                        event.altKey ||
+                        event.shiftKey
+                      )
+                        return;
+                      const picker = event.currentTarget.closest(".project-setup-picker");
+                      const firstItem =
+                        picker?.querySelector<HTMLButtonElement>(
+                          ".project-setup-picker-list .project-setup-picker-item:not(:disabled)",
+                        ) ??
+                        picker?.querySelector<HTMLButtonElement>(
+                          ".project-setup-picker-actions .project-setup-picker-item:not(:disabled)",
+                        );
+                      if (firstItem) {
+                        event.preventDefault();
+                        firstItem.click();
+                      }
+                    }}
                   />
                 </div>
                 <div className="project-setup-picker-actions">

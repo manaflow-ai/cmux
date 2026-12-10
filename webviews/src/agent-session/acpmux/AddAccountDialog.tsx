@@ -195,6 +195,7 @@ export function AddAccountDialog({
       );
     });
   };
+  const submitRef = useRef<HTMLButtonElement | null>(null);
   const title = known ? t("picker.addTitle", { brand }) : t("picker.addAccount");
   // The daemon's sign-in in progress (or refused, expired): the card in place of the form; its
   // Cancel brings the form back.
@@ -206,6 +207,7 @@ export function AddAccountDialog({
         if (!open && !pending) onClose();
       }}
       label={title}
+      initialFocus={way === "login" && choices.length <= 1 ? submitRef : undefined}
       className="ui-glass ui-glass-floats acpmux-add-account"
     >
       {running ? (
@@ -370,6 +372,7 @@ export function AddAccountDialog({
               {t("switch.cancelPrompt")}
             </DialogButton>
             <DialogButton
+              ref={submitRef}
               dialogKey="return"
               type="submit"
               className="ui-button ui-btn"

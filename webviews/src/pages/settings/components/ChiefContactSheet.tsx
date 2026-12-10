@@ -92,6 +92,8 @@ export function ChiefContactSheet({
       }
     }
   };
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const contentRef = useRef<HTMLElement | null>(null);
   const ready = loaded && (status.state === "idle" || status.state === "stopped");
   const send = () => {
     const address = contactHandle(handle);
@@ -104,9 +106,9 @@ export function ChiefContactSheet({
       onOpenChange={(open) => !open && onClose()}
       label={t("settingsPage.chiefContact.title")}
       className="chief-contact-sheet ui-glass"
-      initialFocus={false}
+      initialFocus={() => (inputRef.current && !inputRef.current.disabled ? inputRef.current : contentRef.current)}
     >
-      <section className="chief-contact-content" data-layout={layout}>
+      <section className="chief-contact-content" data-layout={layout} ref={contentRef} tabIndex={-1}>
         <button
           type="button"
           className="chief-contact-close"
@@ -142,6 +144,7 @@ export function ChiefContactSheet({
         >
           <label htmlFor="chief-contact-handle">{t("settingsPage.chiefContact.handle")}</label>
           <input
+            ref={inputRef}
             id="chief-contact-handle"
             value={handle}
             onChange={(event) => setHandle(event.target.value)}

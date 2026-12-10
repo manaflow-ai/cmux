@@ -28,8 +28,8 @@ final class BrowserPromptDialogs {
             dismissShown()
             if let prompt {
                 let bar = makeBar()
-                bar.show(prompt)
                 bar.isHidden = false
+                bar.show(prompt)
             } else {
                 shownBar?.isHidden = true
             }

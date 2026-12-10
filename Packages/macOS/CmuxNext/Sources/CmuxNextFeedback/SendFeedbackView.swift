@@ -258,9 +258,11 @@ public final class SendFeedbackView: NSView {
         return super.performKeyEquivalent(with: event)
     }
 
-    /// Return presses Done once sent, and Send while a button has the keyboard.
+    /// Return presses Done once sent (even if focus left the button), and Send while a button has the keyboard.
     public override func keyDown(with event: NSEvent) {
-        if [36, 76].contains(event.keyCode), window?.firstResponder is NSButton {
+        if [36, 76].contains(event.keyCode), !event.isARepeat,
+           event.modifierFlags.intersection(.deviceIndependentFlagsMask).isDisjoint(with: [.option, .control]),
+           didSend || window?.firstResponder is NSButton {
             if didSend { closePressed() } else { submit() }
         } else {
             super.keyDown(with: event)
