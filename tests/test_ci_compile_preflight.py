@@ -230,11 +230,15 @@ class FetchDeadline(unittest.TestCase):
             raise subprocess.TimeoutExpired(cmd, timeout)
 
         stderr = io.StringIO()
-        with mock.patch.object(cp.subprocess, "run", fake_run), contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as raised:
-            cp.git_run(Path("."), "fetch", "origin", "main")
+        with mock.patch.object(cp.subprocess, "run", fake_run), contextlib.redirect_stderr(stderr):
+            with self.assertRaises(SystemExit) as raised:
+                cp.git_run(Path("."), "fetch", "origin", "main")
         self.assertEqual(attempts, [cp.FETCH_DEADLINE_S, 2 * cp.FETCH_DEADLINE_S])
         self.assertEqual(raised.exception.code, 1)
-        self.assertIn(f"::error::git fetch ran past {attempts[0]} s and then {attempts[1]} s: fetch origin main", stderr.getvalue())
+        self.assertIn(
+            f"::error::git fetch ran past {attempts[0]} s and then {attempts[1]} s: fetch origin main",
+            stderr.getvalue(),
+        )
 
     def test_other_git_commands_have_no_deadline(self) -> None:
         from unittest import mock
