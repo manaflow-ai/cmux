@@ -9332,6 +9332,78 @@
           "aliases": []
         },
         {
+          "id": "cloudMove",
+          "title": {
+            "en": "Move to Cloud",
+            "ar": "النقل إلى Cloud",
+            "bs": "Premjesti u Cloud",
+            "da": "Flyt til Cloud",
+            "de": "In die Cloud verschieben",
+            "es": "Mover a Cloud",
+            "fr": "Déplacer vers le Cloud",
+            "it": "Sposta su Cloud",
+            "ja": "Cloud に移動",
+            "km": "ផ្លាស់ទីទៅ Cloud",
+            "ko": "Cloud로 이동",
+            "no": "Flytt til Cloud",
+            "pl": "Przenieś do Cloud",
+            "pt-BR": "Mover para o Cloud",
+            "ru": "Перенести в Cloud",
+            "th": "ย้ายไปยัง Cloud",
+            "tr": "Cloud'a taşı",
+            "uk": "Перенести в Cloud",
+            "vi": "Chuyển lên Cloud",
+            "zh-CN": "移至 Cloud",
+            "zh-TW": "移至 Cloud"
+          },
+          "shortcut": {
+            "key": "y",
+            "modifiers": [
+              "opt",
+              "shift",
+              "cmd"
+            ]
+          },
+          "chord": null,
+          "aliases": []
+        },
+        {
+          "id": "cloudBringBack",
+          "title": {
+            "en": "Bring Back Local",
+            "ar": "إعادة إلى الجهاز المحلي",
+            "bs": "Vrati lokalno",
+            "da": "Hent tilbage lokalt",
+            "de": "Lokal zurückholen",
+            "es": "Traer de vuelta a local",
+            "fr": "Rapatrier en local",
+            "it": "Riporta in locale",
+            "ja": "ローカルに戻す",
+            "km": "នាំត្រឡប់មកមូលដ្ឋាន",
+            "ko": "로컬로 다시 가져오기",
+            "no": "Hent tilbake lokalt",
+            "pl": "Przywróć lokalnie",
+            "pt-BR": "Trazer de volta para o local",
+            "ru": "Вернуть локально",
+            "th": "นำกลับมาที่เครื่อง",
+            "tr": "Yerele geri getir",
+            "uk": "Повернути локально",
+            "vi": "Đưa về máy cục bộ",
+            "zh-CN": "带回本地",
+            "zh-TW": "帶回本機"
+          },
+          "shortcut": {
+            "key": "y",
+            "modifiers": [
+              "ctrl",
+              "shift",
+              "cmd"
+            ]
+          },
+          "chord": null,
+          "aliases": []
+        },
+        {
           "id": "openTeamPicker",
           "title": {
             "en": "Switch Active Team…",

@@ -82,6 +82,10 @@ final class MessageCell: UICollectionViewCell {
     var replyDrag: CGFloat = 0 { didSet { applyShifts() } }
     /// Select mode leading shift for incoming rows.
     var selectionShift: CGFloat = 0 { didSet { applyShifts() } }
+    /// The transcript's horizontal safe-area insets (set before `configure`):
+    /// the swipe-left time ends inside the right one and select mode's check
+    /// circle starts inside the left one. Zero on an iPhone in portrait.
+    var safeSides: ConversationSideInsets = .zero { didSet { if safeSides != oldValue { setNeedsLayout() } } }
     /// Where the reply line starts above the row (negative: in the gap over
     /// it), for a reply that joins the thread block above; the transcript
     /// sets it from the row spacing before `configure`.
@@ -229,7 +233,7 @@ final class MessageCell: UICollectionViewCell {
             bubble.isHidden = false
             textLabel.isHidden = layout.textFrame == nil
             bubble.side = model.isOutgoing ? .trailing : .leading
-            bubble.hasTail = model.showsTail && !layout.linkCardIsLast
+            bubble.hasTail = model.showsTail && layout.lastPiece == .bubble
             bubble.fillColor = model.isOutgoing
                 ? (message.delivery?.isFailed == true && ConversationTheme.bubbleColors?.sent == nil ? ConversationTheme.failedBubble : ConversationTheme.sentFill)
                 : ConversationTheme.receivedFill
@@ -415,7 +419,7 @@ final class MessageCell: UICollectionViewCell {
             timeLabelSizedFor = (timeLabel.text, timeLabel.font)
         }
         let anchor = cellLayout.contentFrame
-        timeLabel.setUntransformedFrame(CGRect(x: TimestampDrawerLabelGeometry.minX(width: contentView.bounds.width, labelWidth: timeLabel.bounds.width, fraction: 0), y: anchor.midY - timeLabel.bounds.height / 2, width: timeLabel.bounds.width, height: timeLabel.bounds.height))
+        timeLabel.setUntransformedFrame(CGRect(x: TimestampDrawerLabelGeometry.minX(width: contentView.bounds.width, labelWidth: timeLabel.bounds.width, fraction: 0, safeRight: safeSides.right), y: anchor.midY - timeLabel.bounds.height / 2, width: timeLabel.bounds.width, height: timeLabel.bounds.height))
         replyIndicator.place(at: replyIndicatorCenter)
         applyShifts()
     }
@@ -434,7 +438,7 @@ final class MessageCell: UICollectionViewCell {
             }
             view.isHidden = false
             view.frame = layout.fileFrames[index]
-            let tailed = model.showsTail && index == layout.fileFrames.count - 1 && model.message.text.isEmpty
+            let tailed = model.showsTail && index == layout.fileFrames.count - 1 && layout.lastPiece == .file
             view.configure(files[index], side: model.isOutgoing ? .trailing : .leading, tailed: tailed)
         }
     }
@@ -455,14 +459,15 @@ final class MessageCell: UICollectionViewCell {
             imageViews.append(view)
         }
         for (index, view) in imageViews.enumerated() {
-            guard index < layout.imageFrames.count, index < model.message.imageAttachments.count else {
+            let media = model.message.mediaAttachments
+            guard index < layout.imageFrames.count, index < media.count else {
                 view.isHidden = true
                 continue
             }
             view.isHidden = false
             // Images take the bubble outline; the last one in a run gets the
             // tail, which hangs below the full-height photo as in Messages.
-            let tailed = model.showsTail && index == layout.imageFrames.count - 1 && model.message.text.isEmpty && layout.fileFrames.isEmpty
+            let tailed = model.showsTail && index == layout.imageFrames.count - 1 && layout.lastPiece == .image
             var frame = layout.imageFrames[index]
             if tailed { frame.size.height += ConversationTheme.tailDrop }
             view.frame = frame
@@ -472,7 +477,12 @@ final class MessageCell: UICollectionViewCell {
             mask.path = BubbleShape.path(in: maskRect, side: model.isOutgoing ? .trailing : .leading, tail: tailed).cgPath
             view.layer.mask = mask
             view.layer.cornerRadius = 0
-            let attachment = model.message.imageAttachments[index]
+            let attachment = media[index]
+            // A video: its poster under the play disc and its length (Messages).
+            if let photo = view as? ConversationPhotoView {
+                photo.setVideo(attachment.kind == .video ? attachment.video?.clock ?? "" : nil,
+                               bottomInset: tailed ? ConversationTheme.tailDrop : 0)
+            }
             let pixelWidth = view.frame.width * (window?.screen.scale ?? 3)
             if let cached = ConversationImageLoader.shared.cachedImage(for: attachment, pixelWidth: pixelWidth) {
                 view.image = cached
@@ -545,8 +555,8 @@ final class MessageCell: UICollectionViewCell {
         let width = contentView.bounds.width
         let labelWidth = timeLabel.bounds.width
         timeLabel.transform = CGAffineTransform(
-            translationX: TimestampDrawerLabelGeometry.minX(width: width, labelWidth: labelWidth, fraction: timestampReveal)
-                - TimestampDrawerLabelGeometry.minX(width: width, labelWidth: labelWidth, fraction: 0),
+            translationX: TimestampDrawerLabelGeometry.minX(width: width, labelWidth: labelWidth, fraction: timestampReveal, safeRight: safeSides.right)
+                - TimestampDrawerLabelGeometry.minX(width: width, labelWidth: labelWidth, fraction: 0, safeRight: safeSides.right),
             y: 0
         )
     }
@@ -556,7 +566,7 @@ final class MessageCell: UICollectionViewCell {
     private var replyIndicatorCenter: CGPoint {
         guard let model, let cellLayout else { return .zero }
         let balloon = cellLayout.bubbleFrame ?? cellLayout.linkCardFrame ?? cellLayout.imageFrames.first ?? cellLayout.contentFrame
-        let height = balloon.height + (model.showsTail ? ConversationTheme.tailDrop : 0)
+        let height = balloon.height + (model.showsTail && cellLayout.carriesTail(balloon) ? ConversationTheme.tailDrop : 0)
         let minX = ConversationReplyMotion.indicatorMinX(balloon: balloon, isOutgoing: model.isOutgoing)
         return CGPoint(x: minX + ReplySwipeIndicator.size / 2, y: balloon.minY + height / 2)
     }
@@ -729,6 +739,9 @@ extension MessageCell {
 final class TimestampCell: UICollectionViewCell {
     static let reuseID = "timestamp"
     private let label = UILabel()
+    /// The transcript's horizontal safe-area insets: the label centres on
+    /// the safe band (zero on an iPhone in portrait).
+    var safeSides: ConversationSideInsets = .zero { didSet { if safeSides != oldValue { setNeedsLayout() } } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -779,7 +792,9 @@ final class TimestampCell: UICollectionViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        label.frame = CGRect(x: 16, y: 10, width: contentView.bounds.width - 32, height: max(18, ceil(ConversationTheme.timestampFont.lineHeight)))
+        label.frame = ConversationTranscriptColumns.centeredLabelFrame(
+            width: contentView.bounds.width, safe: safeSides, sideInset: 16, y: 10, height: max(18, ceil(ConversationTheme.timestampFont.lineHeight))
+        )
     }
 
     /// Where a label sized to one caption line (13.33 pt at Large, as
@@ -861,6 +876,8 @@ final class LoadingCell: UICollectionViewCell {
     /// ChatKit's load-more row (CKTranscriptHeaderCell.defaultCellHeight).
     static let height: CGFloat = 20
     let spinner = CmuxSpinnerView(side: 20)
+    /// The transcript's horizontal safe-area insets: the spinner centres on the safe band.
+    var safeSides: ConversationSideInsets = .zero { didSet { if safeSides != oldValue { setNeedsLayout() } } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -882,7 +899,7 @@ final class LoadingCell: UICollectionViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        spinner.center = CGPoint(x: contentView.bounds.midX, y: contentView.bounds.midY)
+        spinner.center = CGPoint(x: contentView.bounds.midX + (safeSides.left - safeSides.right) / 2, y: contentView.bounds.midY)
     }
 }
 
@@ -941,6 +958,8 @@ final class ConversationStartCell: UICollectionViewCell {
 
     private let label = UILabel()
     private var content: (title: String, subtitle: String)?
+    /// The transcript's horizontal safe-area insets: the label centres on the safe band.
+    var safeSides: ConversationSideInsets = .zero { didSet { if safeSides != oldValue { setNeedsLayout() } } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -968,7 +987,7 @@ final class ConversationStartCell: UICollectionViewCell {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        label.frame = CGRect(x: 16, y: Self.topInset, width: contentView.bounds.width - 32, height: Self.textHeight)
+        label.frame = ConversationTranscriptColumns.centeredLabelFrame(width: contentView.bounds.width, safe: safeSides, sideInset: 16, y: Self.topInset, height: Self.textHeight)
     }
 }
 
@@ -1040,6 +1059,10 @@ extension UIView {
 /// a tall empty gray bubble).
 final class ConversationPhotoView: UIImageView {
     private let glyph = UIImageView(image: UIImage(systemName: "photo"))
+    /// A video's play disc and length, over its poster (nil for a photo).
+    private var videoOverlay: ConversationVideoOverlay?
+    /// The tail's drop under a tailed video: its length sits above it.
+    private var overlayBottomInset: CGFloat = 0
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1060,6 +1083,31 @@ final class ConversationPhotoView: UIImageView {
     override func layoutSubviews() {
         super.layoutSubviews()
         glyph.frame = CGRect(x: bounds.midX - 20, y: bounds.midY - 20, width: 40, height: 40)
+        videoOverlay?.frame = CGRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - overlayBottomInset))
+    }
+
+    /// Shows this tile as a video of length `clock` (an empty clock: length unknown); nil makes it
+    /// a photo again. (VoiceOver reads the bubble: "Video, 0:12", with a Play Video action.)
+    func setVideo(_ clock: String?, bottomInset: CGFloat) {
+        overlayBottomInset = bottomInset
+        if let clock {
+            let overlay = videoOverlay ?? ConversationVideoOverlay()
+            if videoOverlay == nil {
+                addSubview(overlay)
+                videoOverlay = overlay
+            }
+            overlay.clock = clock.isEmpty ? nil : clock
+        } else {
+            videoOverlay?.removeFromSuperview()
+            videoOverlay = nil
+        }
+        glyph.image = UIImage(systemName: clock == nil ? "photo" : "video")
+        setNeedsLayout()
+    }
+
+    /// A received video being read before it plays: a spinner in the play disc.
+    func setVideoLoading(_ loading: Bool) {
+        videoOverlay?.isLoading = loading
     }
 
     private func updateGlyph() {

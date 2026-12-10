@@ -420,3 +420,28 @@ async fn an_unstored_chat_claude_stored_after_all_may_sleep() {
     hub.shutdown_all().await;
     let _ = std::fs::remove_dir_all(root);
 }
+
+/// A prompt to a chat that moved away answers where it went at once, even while a turn holds the
+/// tombstone's lock: it never waits for admission and is never refused as busy, so a sender's
+/// outbox follows the move (2026-12-07: a message to `chief`, moved to another machine, bounced
+/// `retry.busy`).
+#[tokio::test]
+async fn a_prompt_to_a_moved_chat_answers_moved_at_once_even_while_it_is_busy() {
+    let (hub, session) = chat().await;
+    session.meta.lock().unwrap().moved_to =
+        Some(json!({"host": "peer-a", "sessionId": session.id.clone()}));
+    let _busy = session.turn_lock.try_lock().expect("the turn lock is free");
+    let blocks = vec![json!({"type": "text", "text": "DONE test"})];
+    let answer = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        hub.prompt(&session, blocks, "test", false),
+    )
+    .await
+    .expect("answered at once, not after the turn");
+    let error = answer.expect_err("a moved chat runs no prompt");
+    assert!(error.message.starts_with("transfer.moved"), "{}", error.message);
+    let to = error.data.as_ref().and_then(|d| d.get("movedTo")).cloned().unwrap_or_default();
+    assert_eq!(to["host"], "peer-a", "{error:?}");
+    drop(_busy);
+    hub.shutdown_all().await;
+}

@@ -162,7 +162,9 @@ function PickerChips({
     // The pick is also its bucket's last one (newChatMode.ts, cmux#57157), the mode the next new chat
     // starts in: Auto and Cloud chats use Cloud's bucket, This Mac's chats its own.
     const bucket = modeBucket(snapshot);
-    if (bucket) rememberNewChatMode(bucket, shown.summary?.harness ?? faceHarness, modeId);
+    const pendingHarness =
+      summarySession || summaryHarness === pickedHarness.current ? undefined : pickedHarness.current;
+    if (bucket) rememberNewChatMode(bucket, pendingHarness ?? shown.summary?.harness ?? faceHarness, modeId);
     if (!startsChat || window.cmuxAcpmuxActions?.["chat.mode"] !== undefined) return pickMode(modeId, faceHarness);
     return holdModePick(modeId, (held) => pickMode(held, faceHarness));
   };
@@ -252,7 +254,7 @@ function PickerChips({
       // next message forks (Leo 2026-11-06: "it should only need to necessarily fork when you enter
       // a message on that new model"), in this pane with no review or question (Leo
       // 2026-11-11: "it should just be able to seamlesly within the same pane do stuff and stop
-      // asking so much bullshit"), App.tsx `chat.switchModel`.
+      // asking so much nonsense"), App.tsx `chat.switchModel`.
       {...(!startsChat && switchForks(snapshot) ? { fork: true } : {})}
       {...(cwd ? { folder: cwd } : {})}
       // Sent from the pick's own handler: the host's Enable confirmation needs the gesture.

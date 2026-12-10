@@ -49,17 +49,7 @@ extension TerminalSurfaceView: PaneMotionTargeting {
         return host.surfaceSize(forHostSize: hostSize)
     }
 
-    /// A split's, a close's or a zoom's spring: reports the grid a view of `size` points fits now (the program redraws at
-    /// its final size while the pane moves, Lawrence 2026-10-23) and holds the surface at that size in its host.
-    ///
-    /// A key resize whose pane its host follows (cmux-ad m18) reports nothing here and holds nothing: the surface takes
-    /// its pane's size in every frame (``TerminalHostView/surfaceFollowsArea``), its reflow preview re-wraps the text at
-    /// each frame's grid with the cursor row in view, and the PTY gets the view's grid as it changes, coalesced
-    /// (`updateSurfaceSize`), ending at the landing's grid. A hold an earlier spring or a join set goes now (review of
-    /// #35470 at 447f784c3cf, G1).
-    ///
-    /// When it holds, the surface rides the edge its text keeps in Ghostty's reflow to the final grid (`motionAnchor`), so
-    /// each row moves from where it shows now straight to where it rests, never away from it.
+    /// Reports `size`'s grid and holds the surface at it, unless following a key resize (cmux-ad m18).
     private func restAt(_ size: NSSize) -> PaneMotionAnchor {
         guard let surface else { return .top }
         let host = superview as? TerminalHostView
@@ -84,16 +74,18 @@ extension TerminalSurfaceView: PaneMotionTargeting {
         return anchor
     }
 
-    /// The edge the terminal's text keeps when Ghostty resizes its grid to `finalRows` (`PageList.resizeWithoutReflow`), the
-    /// edge the held surface rides so no row moves away from its rest (Leo 2026-11-06: a close "goes all the way down and
-    /// then back up ... if it's at the top, it doesn't").
-    /// - More rows: Ghostty pulls scrollback down only when the cursor is on the last row; otherwise the new rows are blank
-    ///   ones under the text, which keeps its top. Before, any cursor in the lower half
-    ///   rode the bottom edge: a prompt above the last row with no history to pull showed its text a whole growth above its
-    ///   place at the spring's first frame, then slid back down.
-    /// - Fewer rows: Ghostty trims the blank rows under the cursor first; only the rest go into the history, moving the
-    ///   text up with the bottom edge.
-    /// The bottom when the rows that move are at least half the change, else the top. The alternate screen keeps its top.
+    /// Edge the surface's kept frame rides during a snapped vertical resize to `size` (zoom/unzoom/close).
+    func motionAnchor(for size: NSSize) -> PaneMotionAnchor {
+        guard let surface, abs(size.height - bounds.height) > 0.5 else { return .top }
+        let pixels = convertToBacking(size)
+        var columns: UInt16 = 0, rows: UInt16 = 0
+        guard pixels.width >= 1, pixels.height >= 1,
+              ghostty_surface_fit_grid(surface, UInt32(pixels.width), UInt32(pixels.height), &columns, &rows)
+        else { return .top }
+        return motionAnchor(finalRows: Int(rows))
+    }
+
+    /// Edge kept across row changes (`PageList.resizeWithoutReflow`): `.bottom` on last-row growth or majority upward shift.
     private func motionAnchor(finalRows: Int) -> PaneMotionAnchor {
         guard let surface else { return .top }
         var metrics = ghostty_surface_grid_metrics_s()

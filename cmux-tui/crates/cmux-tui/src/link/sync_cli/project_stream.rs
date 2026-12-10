@@ -3,7 +3,7 @@
 //! Feeds discovered entries straight into [`super::sort::RunSorter`] without buffering a full
 //! `LocalSet` in memory, using a single `fstatat` per entry (`place::Dir::entry_meta`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
 use anyhow::Context as _;
@@ -29,21 +29,26 @@ use super::{CarryFiles, mtime_ns};
 pub(super) struct Discovered {
     pub runs: SortedRuns,
     pub dirs: Vec<String>,
+    /// The folders `skip` named that the walk met and left unwalked (a plain folder's only).
+    pub skipped: Vec<String>,
 }
 
-/// Discovers `folder` directly into a bounded-memory external sorter.
+/// Discovers `folder` directly into a bounded-memory external sorter. A plain folder's whole
+/// listing walks no folder `skip` names ([`super::fit_hint`]); a repository's ignores `skip`.
 pub(super) fn discover(
     folder: &Path,
     head_only: bool,
     extra_dirs: &[String],
     carry: Option<&CarryFiles>,
+    skip: &HashSet<String>,
 ) -> anyhow::Result<Discovered> {
     let mut sorter = RunSorter::new()?;
     let mut head_dirs = Vec::new();
+    let mut skipped = Vec::new();
     if let Some(git_dirs) = GitDirs::of(folder)? {
         discover_git(folder, &git_dirs, head_only, carry, &mut sorter, &mut head_dirs)?;
     } else {
-        discover_plain(folder, head_only, &mut sorter, &mut head_dirs)?;
+        discover_plain(folder, head_only, skip, &mut sorter, &mut head_dirs, &mut skipped)?;
     }
     for dir in extra_dirs {
         push_explicit_dir(&mut sorter, dir)?;
@@ -54,7 +59,7 @@ pub(super) fn discover(
         }
     }
     let runs = sorter.finish()?;
-    Ok(Discovered { runs, dirs: head_dirs })
+    Ok(Discovered { runs, dirs: head_dirs, skipped })
 }
 
 fn push_explicit_dir(sorter: &mut RunSorter, dir: &str) -> anyhow::Result<()> {
@@ -350,7 +355,7 @@ fn walk_git_dir(
             return Ok(());
         };
         let relative = if prefix.is_empty() { name.to_owned() } else { format!("{prefix}/{name}") };
-        if relative == ".DS_Store" {
+        if crate::link::sync_cli::names::local_only(&relative) {
             return Ok(());
         }
         let (entry, meta) = match dir.entry_meta(name) {
@@ -465,7 +470,7 @@ fn walk_borrowed_objects(
             return Ok(());
         };
         let relative = if prefix.is_empty() { name.to_owned() } else { format!("{prefix}/{name}") };
-        if relative == ".DS_Store" {
+        if crate::link::sync_cli::names::local_only(&relative) {
             return Ok(());
         }
         let (entry, meta) = match dir.entry_meta(name) {

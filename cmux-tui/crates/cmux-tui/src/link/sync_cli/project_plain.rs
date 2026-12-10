@@ -32,9 +32,14 @@ const BATCH_CAP: usize = 256;
 
 enum PlainEvent {
     Record(StagedRecord),
-    MadeFile { relative: String, bytes: Vec<u8> },
+    MadeFile {
+        relative: String,
+        bytes: Vec<u8>,
+    },
     NestedRepo(String),
     HeadDir(String),
+    /// A folder `skip` named, left unwalked.
+    Skipped(String),
 }
 
 enum Open {
@@ -64,6 +69,9 @@ struct PlainQueue {
 struct PlainWalk<'a> {
     top: &'a Path,
     head_only: bool,
+    /// Folders (paths from the top) a whole listing does not walk: the last listing left them on
+    /// this Mac ([`super::fit_hint`]).
+    skip: &'a HashSet<String>,
     stop: AtomicBool,
     error: Mutex<Option<anyhow::Error>>,
     queue: Mutex<PlainQueue>,
@@ -74,11 +82,15 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Lists `folder` into `sorter`. A whole listing (`!head_only`) walks no folder `skip` names:
+/// each one it met in place of a walk goes in `skipped`.
 pub(super) fn discover_plain(
     folder: &Path,
     head_only: bool,
+    skip: &HashSet<String>,
     sorter: &mut RunSorter,
     head_dirs: &mut Vec<String>,
+    skipped: &mut Vec<String>,
 ) -> anyhow::Result<()> {
     let handle =
         place::Dir::open(folder).with_context(|| format!("cannot list {}", folder.display()))?;
@@ -86,6 +98,7 @@ pub(super) fn discover_plain(
     let walk = PlainWalk {
         top: folder,
         head_only,
+        skip,
         stop: AtomicBool::new(false),
         error: Mutex::new(None),
         queue: Mutex::new(PlainQueue::default()),
@@ -144,6 +157,10 @@ pub(super) fn discover_plain(
                         head_dirs.push(dir);
                         Ok(())
                     }
+                    PlainEvent::Skipped(dir) => {
+                        skipped.push(dir);
+                        Ok(())
+                    }
                 };
                 if let Err(err) = res {
                     walk.stop.store(true, Ordering::Relaxed);
@@ -162,6 +179,8 @@ pub(super) fn discover_plain(
     }
     head_dirs.sort();
     head_dirs.dedup();
+    skipped.sort();
+    skipped.dedup();
 
     if !head_only {
         nested_repos.sort();
@@ -271,12 +290,18 @@ impl PlainWalk<'_> {
                 let repository =
                     handle.entry(".git").is_ok_and(|e| !matches!(e, place::Entry::Missing))
                         || handle.entry(".GIT").is_ok_and(|e| !matches!(e, place::Entry::Missing));
-                let mut rules = if repository { Vec::new() } else { (*outer).clone() };
                 if repository {
+                    let mut rules = Vec::new();
                     rules.extend(read_exclude(&job.path));
+                    rules.extend(read_gitignore(&job.path));
+                    Arc::new(rules)
+                } else if let Some(local_ignore) = read_gitignore(&job.path) {
+                    let mut rules = (*outer).clone();
+                    rules.push(local_ignore);
+                    Arc::new(rules)
+                } else {
+                    outer
                 }
-                rules.extend(read_gitignore(&job.path));
-                Arc::new(rules)
             }
         };
         let handle = Arc::new(handle);
@@ -295,7 +320,7 @@ impl PlainWalk<'_> {
                 } else {
                     format!("{}/{name}", job.relative)
                 };
-                if relative == ".DS_Store" {
+                if names::local_only(&relative) {
                     return Ok(());
                 }
                 let path = job.path.join(name);
@@ -328,6 +353,10 @@ impl PlainWalk<'_> {
                             || skips::heavy(&job.path, name)
                             || ignored_by(&ignores, &path, true)
                         {
+                            return Ok(());
+                        }
+                        if !self.head_only && self.skip.contains(&relative) {
+                            self.emit(PlainEvent::Skipped(relative), batch, tx);
                             return Ok(());
                         }
                         let in_harness = harness(&relative);
@@ -565,48 +594,111 @@ impl PlainWalk<'_> {
 /// Streams tracked files kept on the Mac (`project_kept`) for every nested repository without
 /// consulting an in-memory `LocalSet`: `why_kept` filters out 99.99% of tracked paths up front,
 /// and K-way merge precedence drops any kept record whose path was already listed as a real file.
+/// Runs `git ls-files` across a bounded worker pool so directories holding many nested checkouts
+/// do not serialize dozens of git subprocesses on one thread.
 fn stream_tracked_kept(
     folder: &Path,
     repos: &[String],
     sorter: &mut RunSorter,
 ) -> anyhow::Result<()> {
-    let mut dirs = HashSet::new();
-    for repo in repos {
-        let repo_path = if repo.is_empty() { folder.to_path_buf() } else { folder.join(repo) };
-        let _ = git_listing(&repo_path, &["ls-files", "-z", "--cached"], &mut |raw| {
-            let Ok(name) = std::str::from_utf8(&raw) else {
-                return Ok(());
-            };
-            if name.is_empty() || !local::below(name) {
-                return Ok(());
+    if repos.is_empty() {
+        return Ok(());
+    }
+    let threads = std::thread::available_parallelism()
+        .map_or(4, std::num::NonZero::get)
+        .clamp(1, MOST_THREADS)
+        .min(repos.len());
+    let next_idx = std::sync::atomic::AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let (tx, rx) = sync_channel::<Vec<StagedRecord>>(CHANNEL_DEPTH);
+    let mut collector_error: Option<anyhow::Error> = None;
+
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            let tx = tx.clone();
+            let next_ref = &next_idx;
+            let stop_ref = &stop;
+            scope.spawn(move || {
+                let mut dirs = HashSet::new();
+                let mut batch = Vec::with_capacity(BATCH_CAP);
+                while !stop_ref.load(Ordering::Relaxed) {
+                    let idx = next_ref.fetch_add(1, Ordering::Relaxed);
+                    let Some(repo) = repos.get(idx) else {
+                        break;
+                    };
+                    let repo_path =
+                        if repo.is_empty() { folder.to_path_buf() } else { folder.join(repo) };
+                    let _ = git_listing(&repo_path, &["ls-files", "-z", "--cached"], &mut |raw| {
+                        if stop_ref.load(Ordering::Relaxed) {
+                            return Ok(());
+                        }
+                        let Ok(name) = std::str::from_utf8(&raw) else {
+                            return Ok(());
+                        };
+                        if name.is_empty() || !local::below(name) {
+                            return Ok(());
+                        }
+                        let path = if repo.is_empty() {
+                            name.to_owned()
+                        } else {
+                            format!("{repo}/{name}")
+                        };
+                        if !holdable(&path) {
+                            return Ok(());
+                        }
+                        let Some(why) = why_kept(folder, &path) else {
+                            return Ok(());
+                        };
+                        let Some(item) = stat_beneath(folder, &path, &mut dirs) else {
+                            return Ok(());
+                        };
+                        batch.push(StagedRecord {
+                            nul_key: StagedRecord::key_bytes(&item.path),
+                            priority: PRIO_KEPT,
+                            rec_kind: REC_KEPT_FILE,
+                            origin_kind: ORIGIN_NONE,
+                            has_id: false,
+                            mode: item.mode,
+                            size: item.size,
+                            mtime_ns: item.mtime_ns,
+                            dev: 0,
+                            ino: 0,
+                            aux_a: 0,
+                            aux_b: 0,
+                            text_a: why.text().as_bytes().to_vec(),
+                            text_b: Vec::new(),
+                        });
+                        if batch.len() >= BATCH_CAP {
+                            let full = std::mem::replace(&mut batch, Vec::with_capacity(BATCH_CAP));
+                            if tx.send(full).is_err() {
+                                stop_ref.store(true, Ordering::Relaxed);
+                            }
+                        }
+                        Ok(())
+                    });
+                }
+                if !batch.is_empty() {
+                    let _ = tx.send(batch);
+                }
+            });
+        }
+        drop(tx);
+        for batch in rx {
+            for rec in batch {
+                if let Err(err) = sorter.push(rec) {
+                    stop.store(true, Ordering::Relaxed);
+                    collector_error.get_or_insert(err);
+                    break;
+                }
             }
-            let path = if repo.is_empty() { name.to_owned() } else { format!("{repo}/{name}") };
-            if !holdable(&path) {
-                return Ok(());
+            if collector_error.is_some() {
+                break;
             }
-            let Some(why) = why_kept(folder, &path) else {
-                return Ok(());
-            };
-            let Some(item) = stat_beneath(folder, &path, &mut dirs) else {
-                return Ok(());
-            };
-            sorter.push(StagedRecord {
-                nul_key: StagedRecord::key_bytes(&item.path),
-                priority: PRIO_KEPT,
-                rec_kind: REC_KEPT_FILE,
-                origin_kind: ORIGIN_NONE,
-                has_id: false,
-                mode: item.mode,
-                size: item.size,
-                mtime_ns: item.mtime_ns,
-                dev: 0,
-                ino: 0,
-                aux_a: 0,
-                aux_b: 0,
-                text_a: why.text().as_bytes().to_vec(),
-                text_b: Vec::new(),
-            })
-        });
+        }
+    });
+
+    if let Some(err) = collector_error {
+        return Err(err);
     }
     Ok(())
 }

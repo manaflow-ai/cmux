@@ -1,0 +1,28 @@
+{
+  "id": "composer-tall-glass-rim",
+  "title": "The terminal composer's and Chief's fields keep the same glass at every height (one line, three, six, their tallest, scrolled inside, keyboard down, light and dark, the largest text size): no lighter fill and no bright rim once a draft is long, as the agent chat's card",
+  "source": [
+    "regression:composer-tall-glass-rim"
+  ],
+  "kit": [
+    "CmuxMobileChiefTests/ComposerGlassScrollEdgeTests",
+    "CmuxMobileChiefTests/NewMessageScrollEdgeTests",
+    "CmuxMobileTerminalTests/TerminalComposerScrollEdgeTests"
+  ],
+  "ui": [
+    "ComposerTallRimUITests",
+    "NewMessageScrollEdgeUITests"
+  ],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Composer/TerminalComposer.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTerminal/Screen/TerminalViewController.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationComposerView.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController.swift",
+    "Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationComposeViewController.swift",
+    "cmux-next-ios/UITests/ComposerTallRimUITests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileChiefTests/ComposerGlassScrollEdgeTests.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTerminalTests/TerminalComposerScrollEdgeTests.swift",
+    "cmux-next-ios/UITests/NewMessageScrollEdgeUITests.swift",
+    "Packages/iOS/CmuxMobileSupport/Sources/CmuxMobileSupport/BottomEdgeShelf.swift"
+  ]
+}

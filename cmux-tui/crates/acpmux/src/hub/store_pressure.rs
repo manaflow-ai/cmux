@@ -36,6 +36,8 @@ const RELIEF: u64 = 9;
 const MARGIN_PERCENT: u64 = 5;
 /// The cold archive pass measures the disk again after this many chats.
 const MEASURE_EVERY_CHATS: u64 = 16;
+/// The longest a store stuck over its limits waits between passes ([`PressureClock`]).
+pub(super) const STUCK_CHECK_MAX: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 /// The store's size and its disk's room, measured once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,15 +94,28 @@ impl Pressure {
 /// seconds with short-lived agent sessions) woke the worker, and each wake ran a whole pass:
 /// three walks of all 4,096 chat folders that freed nothing. 1,269 passes in 3 days, one every
 /// 2-3 s at the end, and the daemon at 120-240% CPU.
+///
+/// Austin's Mac, 2026-12-04 (cmux#74402): the disk sat under the floor (13-15% free of 2 TB) from
+/// other programs' files while acpmux's own store was 29 GB of a 499 GB cap. Every 5 minutes a pass
+/// walked the store, compacted every closed chat again and archived none: 2,400 passes, freeing
+/// nothing, each 1-240 s of disk walking on a Mac already at 100% CPU. A pass that leaves the store
+/// stuck (still over, nothing freed) doubles the wait for the next one, up to [`STUCK_CHECK_MAX`];
+/// a pass that frees something, or a measurement with no pressure, starts over at [`CHECK_EVERY`].
 #[derive(Debug, Default)]
 pub(super) struct PressureClock {
     last: Option<std::time::Instant>,
     still_over: bool,
+    /// Passes in a row that left the store over and freed nothing.
+    stuck: u32,
 }
 
 impl PressureClock {
     fn gap(&self) -> std::time::Duration {
-        if self.still_over { CHECK_EVERY } else { WAKE_GAP }
+        if !self.still_over {
+            return WAKE_GAP;
+        }
+        let doublings = self.stuck.saturating_sub(1).min(16);
+        CHECK_EVERY.saturating_mul(1 << doublings).min(STUCK_CHECK_MAX)
     }
 
     /// Whether a measurement may run at `now`.
@@ -110,9 +125,12 @@ impl PressureClock {
 
     /// A measurement ran at `now`; `still_over` when its pass left the store over, or the pass
     /// failed (a panic): either way, another pass before [`CHECK_EVERY`] would only walk again.
-    pub(super) fn measured(&mut self, now: std::time::Instant, still_over: bool) {
+    /// `freed` when the pass took something (a chat archived, the store smaller): a pass still
+    /// over that freed nothing is stuck, and each stuck one in a row doubles the next wait.
+    pub(super) fn measured(&mut self, now: std::time::Instant, still_over: bool, freed: bool) {
         self.last = Some(now);
         self.still_over = still_over;
+        self.stuck = if still_over && !freed { self.stuck.saturating_add(1) } else { 0 };
     }
 
     /// How long the worker waits for a wake: until the next measurement is due when a wake
@@ -123,6 +141,16 @@ impl PressureClock {
             _ => CHECK_EVERY,
         }
     }
+}
+
+/// Whether a pass's report (`store_pressure_pass`) freed anything: a chat archived, or the store
+/// smaller after than before.
+pub(super) fn pass_freed(report: &Value) -> bool {
+    let archived = report["coldArchived"].as_u64().unwrap_or(0) > 0;
+    let before = report["before"]["storeBytes"].as_u64();
+    let after = report["after"]["storeBytes"].as_u64();
+    let shrank = matches!((before, after), (Some(b), Some(a)) if a < b);
+    archived || shrank
 }
 
 /// Every regular file's size under `dir`, symlinks not followed. A folder that does not read is
@@ -162,12 +190,24 @@ impl Hub {
     /// with no folder (memory) or a disk that does not answer.
     pub(super) fn store_pressure(&self, store: &crate::config::StoreConfig) -> Option<Pressure> {
         let root = self.store_root()?;
+        let mut pressure = self.store_space(store, None)?;
+        pressure.store_bytes = pressure.cap.map(|_| dir_bytes(&root));
+        Some(pressure)
+    }
+
+    /// The disk's room now (one `statvfs`) with `store_bytes` as given: no walk.
+    fn store_space(
+        &self,
+        store: &crate::config::StoreConfig,
+        store_bytes: Option<u64>,
+    ) -> Option<Pressure> {
+        let root = self.store_root()?;
         let space = crate::recovery::space(&root)?;
         let cap = store.store_cap(space.total);
         Some(Pressure {
             free: space.free,
             total: space.total,
-            store_bytes: cap.map(|_| dir_bytes(&root)),
+            store_bytes: cap.and(store_bytes),
             cap,
             floor_percent: store.free_floor_percent(),
         })
@@ -238,7 +278,9 @@ impl Hub {
                 since_measure += 1;
                 if since_measure >= MEASURE_EVERY_CHATS {
                     since_measure = 0;
-                    if let Some(measured) = self.store_pressure(store) {
+                    // The disk again (one `statvfs`), the store's bytes as freed: a walk of the
+                    // whole store each 16 chats was most of a pass's time on Leo's Mac.
+                    if let Some(measured) = self.store_space(store, now.store_bytes) {
                         now = measured;
                     }
                 }

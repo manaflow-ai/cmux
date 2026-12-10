@@ -20,7 +20,7 @@ extension WorkspaceTabsSource {
         guard let workspace, let chatsBackend else { return "Connect to \(macName) first." }
         do {
             let tab = try await chatsBackend.openAgentChat(chat, in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == tab.id }) != true {
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == tab.id }) != true {
                 store.appendTab(tab, to: workspaceID)
             }
             activate(tab.id)
@@ -64,7 +64,7 @@ extension WorkspaceTabsSource {
         defer { pendingTabTitle = nil }
         do {
             let terminalTab = try await chatsBackend.openChatFolderInTerminal(tab, in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == terminalTab.id }) != true {
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == terminalTab.id }) != true {
                 store.appendTab(terminalTab, to: workspaceID)
             }
             activate(terminalTab.id)
@@ -77,8 +77,10 @@ extension WorkspaceTabsSource {
     /// Launch Claude Teams / Launch Codex Teams: a new terminal beside the tab shown, in its
     /// folder (the Mac's focused tab's), that runs the team's line.
     public func launchAgentTeams(_ teams: AgentTeamsLaunch) async {
+        // Hidden (UnfinishedFeature, v1): no route opens it, a stale menu option included.
+        guard teams.feature.isEnabled(in: featureDefaults) else { return }
         guard let workspace, let chatsBackend, pendingTabTitle == nil else {
-            if let pending = pendingTabTitle { show("Still opening \(pending). Try again once it's open.") }
+            if let pending = pendingTabTitle { show(Self.stillOpening(pending)) }
             return
         }
         let current = selectedTabID.flatMap { workspaceTab($0) }
@@ -93,7 +95,7 @@ extension WorkspaceTabsSource {
         defer { pendingTabTitle = nil }
         do {
             let terminalTab = try await chatsBackend.launchAgentTeams(teams, beside: current, folder: folder, in: workspace)
-            if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == terminalTab.id }) != true {
+            if store.workspace(id: workspaceID)?.tabStubs.contains(where: { $0.id == terminalTab.id }) != true {
                 store.appendTab(terminalTab, to: workspaceID)
             }
             activate(terminalTab.id)

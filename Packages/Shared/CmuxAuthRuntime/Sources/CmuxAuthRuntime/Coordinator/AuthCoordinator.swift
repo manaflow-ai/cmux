@@ -70,6 +70,7 @@ public final class AuthCoordinator {
     }
 
     var apiBaseURL: String { config.apiBaseURL }
+    var accountDeletionBaseURL: String { config.accountDeletionBaseURL }
 
     let client: any AuthClient
     let sessionCache: CMUXAuthSessionCache

@@ -50,9 +50,11 @@ extension TabStripView {
         // Only a cell that lost the selection drops its zoomed state (VoiceOver).
         if let lastSelectedID, lastSelectedID != selected, let cell = cells[lastSelectedID] {
             cell.isSelected = false
+            cell.siteChromeARGB = nil
             cell.showsZoom = false
         }
         if let selected, let cell = cells[selected] {
+            cell.siteChromeARGB = activeTabSiteChromeARGB
             cell.isSelected = true
             cell.showsZoom = input.zoomsSelected // VoiceOver's zoomed state follows the selection
         }
@@ -129,19 +131,19 @@ extension TabStripView {
         // is under the pointer: either leaves here with no close (`departures`; review F2 on #37735).
         let departing = model.departures.union(modelOrdered.lazy.filter { $0.id == self.detachedID || ($0.groupID != nil && $0.groupID == self.groups.detachedGroupID) }.map(\.id))
         let closing = cells.keys.contains { !ids.contains($0) && !dying.contains($0) && !departing.contains($0) }
-        // A pane's last tab never shrinks out: its pane (or its workspace) closes as one (close cases B, C, D).
-        let closesLastTab = removing && ordered.isEmpty
-        let structureAnimates = (!adding || Motion.tabs.animates(.newTab, in: window)) && !closesLastTab
+        // Connected Tab Sheet inserts new tabs directly in place so the tab, its x, and + match the instant folder rim.
+        let connectsSheet = isPaneTabRow && CornerFlush.isShellActive && TabLayoutStyle.current.connectsActiveTab && !DesignSettings.shared.gooeyTabs.isOn
+        let structureAnimates = (!adding || (!connectsSheet && Motion.tabs.animates(.newTab, in: window))) && !(removing && ordered.isEmpty)
         let inGesture = drag != nil || groups.drag != nil || pendingDrop != nil
         let animated = hasSynced && !reduceMotion && animating && (structureAnimates || inGesture)
         // Added/closed cells move only outside a gesture; a sync that adds no tab never re-tokens the strip.
         let cellsAnimate = animated && structureAnimates && !inGesture
-        if MotionTrace.isEnabled {
-            MotionTrace.note("tabs.sync fromModel=\(fromModel) animating=\(animating) animated=\(animated)"
-                + " added=\(ordered.filter { cells[$0.id] == nil }.map(\.id.rawValue)) removed=\(cells.keys.filter { !ids.contains($0) }.map(\.rawValue))")
-        }
         // A tab taking another's place (`TabStripModel.successors`) gets its cell's place; that cell goes now.
         let handed = model.takeSuccessions(shown: Set(cells.keys), next: ids)
+        if MotionTrace.isEnabled {
+            MotionTrace.note("tabs.sync fromModel=\(fromModel) animating=\(animating) animated=\(animated) added=\(ordered.filter { cells[$0.id] == nil }.map(\.id.rawValue))"
+                + " removed=\(cells.keys.filter { !ids.contains($0) }.map(\.rawValue)) handed=\(handed.map { "\($0.value.rawValue)>\($0.key.rawValue)" })")
+        }
         // A cell handed to its successor stays on the strip as that successor.
         let successor = Dictionary(handed.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })
         for (id, cell) in cells where !ids.contains(id) && !dying.contains(id) && !handed.values.contains(id) {
@@ -165,12 +167,8 @@ extension TabStripView {
                 cell.update(item: item)
                 // A torn-out tab dropped back here takes the drop gap's geometry.
                 if pendingDrop?.id == item.id { added.insert(item.id) }
-            } else if let from = handed[item.id], let place = placed[from], let shown = cells[from] {
-                _ = makeCell(item, animated: false)
-                placed[item.id] = place
-                // It shows where that cell shows now; `relayout` moves it on from there.
-                cells[item.id]?.frame = TabStripMove.shownFrame(shown.layer)
-                removeTab(from)
+            } else if let from = handed[item.id], TabCellHandOver.hand(from, to: item, in: self) {
+                continue // the same cell under its new id: its place, its frame and its moves in flight stay
             } else {
                 added.insert(makeCell(item, animated: cellsAnimate))
             }
@@ -191,16 +189,17 @@ extension TabStripView {
         lastStyle = model.style
         for item in displayed {
             let cell = cells[item.id]
-            cell?.isSelected = item.id == model.selectedID
-            cell?.showsZoom = model.zoomsSelected && item.id == model.selectedID
+            let isSelected = item.id == model.selectedID
+            if isSelected { cell?.siteChromeARGB = activeTabSiteChromeARGB }
+            cell?.isSelected = isSelected
+            if !isSelected { cell?.siteChromeARGB = nil }
+            cell?.showsZoom = model.zoomsSelected && isSelected
             cell?.style = model.style
         }
         applyMultiSelection()
-        if newTabButton.isHidden == model.showsNewTabButton {
-            newTabButton.isHidden = !model.showsNewTabButton
-            needsLayout = true
-        }
-        newTabMenuButton.isHidden = !model.showsNewTabButton || !showsTypeChooser
+        let wasHidden = newTabButton.isHidden
+        syncNewTabControlsVisibility()
+        if newTabButton.isHidden != wasHidden { needsLayout = true }
 
         let selected = model.selectedID
         let revealsSelection = selected.map(added.contains) ?? false
@@ -221,15 +220,32 @@ extension TabStripView {
     /// whatever order this sync meets them in. When none left of it stays, the strip's first tab (closing
     /// too, it keeps its x); `.some(nil)` for the first tab itself; nil when it is not shown. A tab handed
     /// to a successor in this sync stays as that successor (`successor`: old to new).
+    ///
+    /// The first tab of an open group stays on the group's chip while another member keeps the chip there
+    /// (Chrome: the group's header keeps its place and the tab shrinks at its edge). On the tab before
+    /// the chip it would slide under the chip and leave the chip's width empty behind itself.
     private func closingAnchor(of id: TabID, staying: Set<TabID>, successor: [TabID: TabID]) -> TabID?? {
         guard let index = displayed.firstIndex(where: { $0.id == id }) else { return nil }
-        guard index > 0 else { return .some(nil) }
         let left = displayed[..<index]
+        if !displayed[index].isPinned, let group = displayed[index].groupID, groups.byID[group]?.isCollapsed == false {
+            func member(_ item: TabItem) -> Bool {
+                item.groupID == group && !item.isPinned && (staying.contains(item.id) || successor[item.id] != nil)
+            }
+            if !left.contains(where: member), displayed[(index + 1)...].contains(where: member) { return .some(.groupChip(group)) }
+        }
+        guard index > 0 else { return .some(nil) }
         for item in left.reversed() {
             if staying.contains(item.id) { return .some(item.id) }
             if let next = successor[item.id] { return .some(next) }
         }
         return .some(left.first?.id)
+    }
+
+    /// What stands between a closing tab and the slot it stays on (``pinClosingTabs()``): the pinned tabs' gap
+    /// after the last pinned tab, when the closing tab is not pinned. Its place at rest is past that gap; on
+    /// the pinned tab's own edge it would slide over the divider as it shrinks.
+    func closingGap(after slot: TabLayoutSlot, of id: TabID) -> CGFloat {
+        slot.isPinned && cells[id]?.item.isPinned == false ? metrics.pinnedGroupGap : 0
     }
 
     /// Creates the layers for a new tab and returns its id.
@@ -246,10 +262,7 @@ extension TabStripView {
         frameFixture.outline(cell)
         let id = item.id
         cell.accessibility.setAccessibilityParent(self)
-        cell.accessibility.onPress = { [weak self] in self?.model.send(.select(id)) }
-        cell.accessibility.onClose = { [weak self] in self?.close(id, source: .accessibility) }
-        cell.accessibilityToggleAudio = { [weak self] in self?.model.send(.toggleAudioMute(id)) }
-        cell.accessibilityToggleZoom = { [weak self] in self?.model.send(.toggleZoom(id)) }
+        TabCellHandOver.wire(cell, as: id, in: self)
         let element = ObjectIdentifier(cell.accessibility)
         cell.accessibility.onFocus = { [weak self] focused in self?.noteAccessibilityFocus(element, focused) }
         tabsLayer(isPinned: item.isPinned)?.addSublayer(cell.layer)
@@ -276,9 +289,7 @@ extension TabStripView {
                 setHoveredChip(nil)
             }
         }
-        if let shown = groupEditor.shownGroupID {
-            if let group = groups.byID[shown] { groupEditor.update(group: group) } else { groupEditor.hide() }
-        }
+        groupEditor.sync(in: self)
     }
 
     func removeTab(_ id: TabID) {

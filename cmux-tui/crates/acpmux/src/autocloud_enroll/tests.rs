@@ -28,8 +28,7 @@ fn enrollment_is_off_unless_the_owner_sets_it() {
     ] {
         assert!(!Enrollment::from_doc(&doc).enabled, "{doc}");
     }
-    let on =
-        Enrollment::from_doc(&json!({"labs.autoCloud": true, "cloud.autoCloudEnroll": true}));
+    let on = Enrollment::from_doc(&json!({"labs.autoCloud": true, "cloud.autoCloudEnroll": true}));
     assert_eq!(on, Enrollment { enabled: true, ..Enrollment::default() });
     // The labs.autoCloud flag off (the default): nothing is enrolled.
     let gated = Enrollment::from_doc(&json!({"cloud.autoCloudEnroll": true}));

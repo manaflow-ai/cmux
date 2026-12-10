@@ -124,9 +124,9 @@ class ReleaseVersionTest(unittest.TestCase):
             self.assertIn("cmux-browser-host 1.0.0-r1 for Linux", release.notes("1.0.0-r1", SHA, "manaflow-ai/cmux", "2.31"))
 
     def test_the_crate_carries_the_next_host_release(self):
-        # 1.0.0 shipped (cmux-browser-host-v1.0.0); the goto fix after it ships as 1.0.0-r1.
+        # Workspace moved to 2.0.0; the 1.0.0-r1 revision was dropped so the next host release is 2.0.0.
         release = load()
-        self.assertEqual(release.release_version(ROOT / "cmux-tui/crates/cmux-browser-host/Cargo.toml"), "1.0.0-r1")
+        self.assertEqual(release.release_version(ROOT / "cmux-tui/crates/cmux-browser-host/Cargo.toml"), "2.0.0")
 
 
 if __name__ == "__main__":

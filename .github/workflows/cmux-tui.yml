@@ -54,9 +54,16 @@ env:
   CMUX_NEXT_STYLE_GUARDS: warn
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-tui
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   validate-inputs:
     name: validate exact commit request
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     steps:
       - name: Validate dispatch inputs
@@ -103,8 +110,8 @@ jobs:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
     name: Rust MSRV (1.91)
-    needs: validate-inputs
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    needs: [ci-infra-overlay, validate-inputs]
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -120,6 +127,12 @@ jobs:
           EXACT_COMMIT: ${{ inputs.commit }}
         run: test "$(git rev-parse HEAD)" = "$EXACT_COMMIT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Init ghostty submodule
         shell: bash
         run: bash scripts/ci/init-submodule.sh ghostty-next
@@ -196,9 +209,9 @@ jobs:
             || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
 
   web-frontend:
-    needs: validate-inputs
+    needs: [ci-infra-overlay, validate-inputs]
     if: inputs.mode == 'full'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -226,6 +239,12 @@ jobs:
             /.node-version*
             /.gitmodules
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .build/node-pin/scripts/ci
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -280,7 +299,7 @@ jobs:
     # the default branch; otherwise the job passes without work.
     name: Go pane SDK
     needs: validate-inputs
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -367,7 +386,7 @@ jobs:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
     name: lint (${{ matrix.os }})
-    needs: validate-inputs
+    needs: [ci-infra-overlay, validate-inputs]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     strategy:
@@ -420,6 +439,12 @@ jobs:
           fi
           exit "$rc"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Init ghostty submodule
         shell: bash
         run: bash scripts/ci/init-submodule.sh ghostty-next
@@ -639,9 +664,9 @@ jobs:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
     name: valgrind-leak-check (startup)
-    needs: validate-inputs
+    needs: [ci-infra-overlay, validate-inputs]
     if: inputs.mode == 'full'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # Full behavior stays in the normal macOS and Linux suites. Valgrind owns
     # the bounded startup parsers and terminal replay state only.
     timeout-minutes: 40
@@ -659,6 +684,12 @@ jobs:
           EXACT_COMMIT: ${{ inputs.commit }}
         run: test "$(git rev-parse HEAD)" = "$EXACT_COMMIT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Init ghostty submodule
         shell: bash
         run: bash scripts/ci/init-submodule.sh ghostty-next
@@ -886,7 +917,7 @@ jobs:
     name: valgrind-leak-check
     if: ${{ !cancelled() && inputs.mode == 'full' }}
     needs: valgrind-leak-check-shard
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 2
     permissions:
       contents: read
@@ -938,13 +969,13 @@ jobs:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
     name: macOS lint and tests
-    needs: validate-inputs
+    needs: [ci-infra-overlay, validate-inputs]
     # test_filter windows runs the Windows job alone: no Mac runner for it.
     if: inputs.mode == 'full' || inputs.test_filter != 'windows'
     outputs:
       # Runnable tests the focused filter selected here; hosted-verification reads it.
       focused_selected: ${{ steps.focused.outputs.selected }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_OVERFLOW_MAC || 'cmux-mac' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'cmux-mac' }}
     # 60, not 40: a full run whose runner slot holds no warm target builds clippy's check tree and then each
     # test group's test tree cold (each `-p` selection resolves its own features, so about 250 crates
     # build twice). 2026-11-29: jobs 141259961421 and 141263730573 spent 10 min in clippy, 16 in the browser
@@ -965,6 +996,12 @@ jobs:
           EXACT_COMMIT: ${{ inputs.commit }}
         run: test "$(git rev-parse HEAD)" = "$EXACT_COMMIT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # On an owned Mac the Cargo target is kept per runner between jobs
       # (scripts/ci/cmux-tui-warm-target.sh); elsewhere it is cmux-tui/target.
       - name: Use short temporary directory for macOS socket tests
@@ -1038,6 +1075,12 @@ jobs:
             /.node-version*
             /.gitmodules
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .build/node-pin/scripts/ci
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -1207,9 +1250,9 @@ jobs:
             || echo "::warning::could not cancel run $GITHUB_RUN_ID; the other jobs run on"
   optchat-chief:
     name: optchat-chief tests (real daemon)
-    needs: validate-inputs
+    needs: [ci-infra-overlay, validate-inputs]
     if: inputs.mode == 'full' || inputs.test_filter == 'optchat_chief'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 60
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
@@ -1298,6 +1341,12 @@ jobs:
         with:
           save-on-dispatch: ${{ contains(runner.name, '-glaeda') }}
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Build the cmux-tui daemon and CLI
         working-directory: cmux-tui
         run: |
@@ -1358,7 +1407,7 @@ jobs:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
     name: test (${{ matrix.os }})
-    needs: validate-inputs
+    needs: [ci-infra-overlay, validate-inputs]
     # test_filter windows runs the Windows job alone (every Windows test is cfg(windows)).
     if: inputs.mode == 'full' || inputs.test_filter != 'windows'
     runs-on: ${{ matrix.runner }}
@@ -1401,6 +1450,12 @@ jobs:
         if: runner.os == 'macOS'
         run: echo "TMPDIR=/tmp" >> "$GITHUB_ENV"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Init ghostty submodule
         shell: bash
         run: bash scripts/ci/init-submodule.sh ghostty-next
@@ -1659,11 +1714,11 @@ jobs:
 
   test-windows:
     name: test (windows)
-    needs: validate-inputs
+    needs: [ci-infra-overlay, validate-inputs]
     # Full mode, or focused with test_filter windows: this job alone, on demand,
     # with no Mac runner (a Windows change's tests before it merges).
     if: inputs.mode == 'full' || inputs.test_filter == 'windows'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'windows-2025' || vars.WINDOWS_RUNNER || fromJSON(vars.RUNNER_POOLS).windows }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'windows-2025' || fromJSON(vars.RUNNER_POOLS).windows }}
     timeout-minutes: 40
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
@@ -1683,6 +1738,12 @@ jobs:
           EXACT_COMMIT: ${{ inputs.commit }}
         run: test "$(git rev-parse HEAD)" = "$EXACT_COMMIT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Init ghostty submodule
         shell: bash
         run: bash scripts/ci/init-submodule.sh ghostty-next
@@ -1902,7 +1963,7 @@ jobs:
 
   cdp-browser-smoke:
     name: CDP browser smoke (${{ matrix.os }})
-    needs: validate-inputs
+    needs: [ci-infra-overlay, validate-inputs]
     if: inputs.mode == 'full'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
@@ -1926,6 +1987,12 @@ jobs:
           EXACT_COMMIT: ${{ inputs.commit }}
         run: test "$(git rev-parse HEAD)" = "$EXACT_COMMIT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -2048,9 +2115,9 @@ jobs:
   bindings-e2e:
     env:
       GHOSTTY_ZIG_SOURCE: ghostty-next
-    needs: validate-inputs
+    needs: [ci-infra-overlay, validate-inputs]
     if: inputs.mode == 'full'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 40
     permissions:
       contents: read
@@ -2078,6 +2145,12 @@ jobs:
             /.node-version*
             /.gitmodules
           sparse-checkout-cone-mode: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .build/node-pin/scripts/ci
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -2195,7 +2268,7 @@ jobs:
 
   build-artifacts:
     name: release-path dogfood artifacts
-    needs: validate-inputs
+    needs: [ci-infra-overlay, validate-inputs]
     permissions:
       contents: read
       # The reusable package workflow declares an optional attestation job.
@@ -2215,6 +2288,8 @@ jobs:
       # arm64 only on PR, merge, nightly and dogfood paths.
       package_npm: false
       package_pypi: false
+      # A gate: a commit whose cmux-tui tree a green feat-cmux-next leg already built reuses it.
+      reuse_by_tree: true
       include_windows: ${{ inputs.mode == 'full' }}
       target_set: ${{ inputs.mode == 'full' && 'linux-macos-arm64' || 'macos-arm64' }}
       # Focused runs build the macOS target on a Linux runner
@@ -2243,7 +2318,7 @@ jobs:
       macos_runner: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_15 }}
       macos_retry_runner: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_15 }}
       linux_runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-      windows_runner: ${{ github.repository_owner != 'manaflow-ai' && 'windows-2025' || vars.WINDOWS_RUNNER || fromJSON(vars.RUNNER_POOLS).windows }}
+      windows_runner: ${{ github.repository_owner != 'manaflow-ai' && 'windows-2025' || fromJSON(vars.RUNNER_POOLS).windows }}
       checkout_ref: ${{ inputs.commit }}
 
   hosted-verification:
@@ -2263,7 +2338,7 @@ jobs:
       - cdp-browser-smoke
       - bindings-e2e
       - build-artifacts
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     env:
       MODE: ${{ inputs.mode }}

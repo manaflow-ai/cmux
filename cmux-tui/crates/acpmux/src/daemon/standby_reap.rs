@@ -1,7 +1,7 @@
 //! One daemon per home: the serving daemon unloads this home's launchd login job when that job's
 //! process runs a build an update superseded.
 //!
-//! Leo, 2026-11-30: "clearly our restart to update is just retarded and we have no sense of garbage
+//! Leo, 2026-11-30: "clearly our restart to update is just broken and we have no sense of garbage
 //! collcetion". On cosmic-gray the app's daemon for `~/.acpmux` (pid 92063, taken over at the
 //! 19:18Z update) ran beside pid 60347, launchd's `com.cmux.acpmux.daemon.93dddea71c4f4569` from
 //! `~/.acpmux/daemon-login-session.plist`, started 11-26 18:55Z. 60347 found the home held and

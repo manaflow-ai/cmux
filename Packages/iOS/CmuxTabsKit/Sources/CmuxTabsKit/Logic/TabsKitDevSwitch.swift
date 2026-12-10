@@ -1,7 +1,7 @@
 import Foundation
 
 /// Runtime switches for the paged strip (`devswitch.<name>` in `UserDefaults.standard`, a String,
-/// read with `@AppStorage`; a launch argument `-devswitch.<name> off` sets one for a run). Both
+/// read with `@AppStorage`; a launch argument `-devswitch.<name> off` sets one for a run). All
 /// default to on; off is the behavior before them, kept to compare.
 enum TabsKitDevSwitch {
     /// `on`: the tabs beside the one on screen are live pages, laid out before the strip reaches
@@ -12,6 +12,9 @@ enum TabsKitDevSwitch {
     /// menu of the new-tab kinds; the tab on screen stays where it is. `off`: a swipe stops at the
     /// last tab and the New Tab chip makes an agent chat at once.
     static let newTabMenuKey = "devswitch.tabs.newTabMenu"
+    /// `on`: a sideways swipe on the page itself moves to the tab beside it (`ContentPaging`), as
+    /// the strip's drag does. `off`: only the strip, the bar and the grid switch tabs.
+    static let contentPagingKey = "devswitch.tabs.contentPaging"
 
     static let on = "on"
     static let off = "off"

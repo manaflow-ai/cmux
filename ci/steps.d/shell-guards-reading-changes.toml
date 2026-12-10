@@ -21,6 +21,6 @@ inputs = [
 ]
 inputs_from = "ci/shell-guard-reads.txt"
 run = '''
-python3 tests/test_shell_guards_reading_changes.py
+scripts/ci/new_red_only.sh shell-guards-reading-changes -- python3 tests/test_shell_guards_reading_changes.py
 scripts/ci/new_red_only.sh shell-guards-reading-changes -- python3 scripts/ci/shell_guards_reading_changes.py
 '''

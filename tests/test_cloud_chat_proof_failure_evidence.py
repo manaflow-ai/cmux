@@ -5,8 +5,8 @@ The CLI's start-chat error names the command to run again, and that command carr
 prompt, the caller's context included, so #35079 left every start-chat error out of the evidence.
 Then a machine that never connected (published runs 41816691332 and 41821180871) failed with
 empty stdout and stderr. This runs the proof against a fake app CLI and a fake `log` tool and
-checks that the evidence keeps the error's code and message and the app's link log, and never
-the prompt.
+checks that the evidence keeps the error's code and message and never the prompt. Since #75040 the start is Cloud
+v2's (`cmux-cloud-v2-bridge cloud start-chat`), whose refusal is a JSON object on stdout.
 """
 import json
 import os
@@ -39,20 +39,7 @@ elif verb == "cloud list-machines":
 elif verb == "vm token":
     print(json.dumps({"ok": True}))
 elif verb == "cloud start-chat":
-    prompt = words[words.index("--prompt") + 1]
-    again = "cmux cloud start-chat --prompt '" + prompt + "' --name x --wait --json"
-    calls = int(state.read_text()) if state.exists() else 0
-    state.write_text(str(calls + 1))
-    if calls == 0:
-        sys.stderr.write(json.dumps({"code": "cloud.start_pending", "message":
-            "the machine is still starting; the chat opens in its workspace when it is up. "
-            "Run the same command again to keep waiting: " + again,
-            "details": {"again": again, "machine_id": None}}) + "\n")
-        sys.exit(75)
-    sys.stderr.write(json.dumps({"code": "cloud.start_failed", "message":
-        "x didn't connect (machine m-1); try again: " + again,
-        "details": {"machine_id": "m-1", "app": {"message": again}}}) + "\n")
-    sys.exit(1)
+    sys.exit("Cloud v1 start-chat is off (#75040); the proof must not drive it")
 elif verb == "app call":
     assert words[2] == "cloud.machines", words
     print(json.dumps({"link_route": "native", "last_error": None, "machines": [
@@ -66,6 +53,29 @@ elif verb == "cloud exec":
     print(json.dumps({"result": {"exit_code": 0, "stdout": ""}}))
 else:
     sys.exit(2)
+'''
+
+# Cloud v2's command line (#75040): a refusal is `{"ok":false,"error":{...}}` on stdout, and this one names the prompt.
+FAKE_BRIDGE = r'''#!/usr/bin/env python3
+import json, os, sys
+words = sys.argv[1:]
+assert words[0] == "cloud", words
+assert json.loads(os.environ["CMUX_CLOUD_V2_TOKEN_COMMAND"])[1:] == ["--json", "auth", "token"]
+if words[1] == "start-chat":
+    prompt = words[words.index("--prompt") + 1]
+    print(json.dumps({"ok": False, "error": {"code": "chat.start_failed", "message":
+        "machine m-1 never answered; the chat (" + prompt + ") was not sent",
+        "details": {"machine_id": "m-1", "prompt": prompt}}}))
+    sys.exit(1)
+if words[1] == "chats":
+    print(json.dumps({"chats": [{"thread_id": "t-1", "machine_id": "m-1", "title": "ccp-test"},
+                                {"thread_id": "t-2", "machine_id": "m-2", "title": "someone else"}]}))
+    sys.exit(0)
+if words[1:3] == ["machines", "delete"]:
+    assert words[3] == "m-1", words
+    print(json.dumps({"ok": False, "error": {"code": "machine.not_found", "message": "no machine m-1"}}))
+    sys.exit(5)
+sys.exit(2)
 '''
 
 FAKE_LOG = r'''#!/usr/bin/env python3
@@ -89,7 +99,7 @@ exit 0
 
 
 class CloudChatProofFailureEvidenceTests(unittest.TestCase):
-    def test_failed_start_keeps_error_and_link_log_without_prompt(self) -> None:
+    def test_failed_v2_start_keeps_error_without_prompt(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             app = tmp_path / "cmux NEXT DEV.app"
@@ -97,6 +107,9 @@ class CloudChatProofFailureEvidenceTests(unittest.TestCase):
             cli.parent.mkdir(parents=True)
             cli.write_text(FAKE_CMUX)
             cli.chmod(0o755)
+            bridge = cli.parent / "cmux-cloud-v2-bridge"
+            bridge.write_text(FAKE_BRIDGE)
+            bridge.chmod(0o755)
             log_tool = tmp_path / "log"
             log_tool.write_text(FAKE_LOG)
             log_tool.chmod(0o755)
@@ -126,26 +139,82 @@ class CloudChatProofFailureEvidenceTests(unittest.TestCase):
             self.assertNotIn("token=", text)
             steps = {step["step"]: step for step in json.loads(text)["steps"]}
 
-            pending = steps["cloud start-chat (machine still starting)"]
-            self.assertEqual(pending["stderr"], "cloud.start_pending: the machine is still starting; "
-                             "the chat opens in its workspace when it is up.")
             failed = steps["cloud start-chat"]
-            self.assertEqual(failed["stderr"], "cloud.start_failed: x didn't connect (machine m-1); try again:")
-            self.assertIn("cloud.start_failed: x didn't connect", done.stdout)
-            log = failed["app_link_log"]
-            self.assertEqual(log["exit"], 0)
-            self.assertEqual(log["line_count"], 2)
-            self.assertEqual(log["left_out"], 1)
-            self.assertIn("legacy connect m-1: daemon start", log["lines"][0])
-            self.assertIn("sent [prompt]", log["lines"][1])
-            self.assertNotIn("app_link_log", done.stdout)
-            state = failed["app_link_state"]
-            self.assertEqual(state["link_route"], "native")
-            self.assertEqual([row["id"] for row in state["machines"]], ["m-1"])
-            self.assertEqual(state["machines"][0]["stage_detail"], "link_token refused: auth.forbidden")
-            self.assertNotIn("secret_field", state["machines"][0])
-            self.assertNotIn("abcdef123456", json.dumps(state))
-            self.assertEqual(steps["cloud kill-machine"]["stderr"], "cloud.machine.not_found: no machine m-1")
+            self.assertEqual(failed["exit"], 1)
+            self.assertEqual(failed["stderr"], "chat.start_failed: machine m-1 never answered; the chat ([prompt]) was not sent")
+            self.assertIn("chat.start_failed: machine m-1 never answered", done.stdout)
+            self.assertEqual(failed["machine_id"], "m-1")
+            # A machine already gone counts as deleted; another run's machine is never touched.
+            self.assertEqual(steps["cloud machines delete"]["exit"], 0)
+            self.assertEqual(json.loads(text)["machine_cleanup"], "killed")
+
+
+# A chat whose turn failed: Cloud v2 answers its turn view on stdout with exit 1 (ops.ts TurnView: state, error,
+# thread_id), and stderr holds only the projection's stats line. Run 48337228119 (prod codex) kept that stats line as
+# the cause, read no events (no thread) and blamed the model stub's route.
+FAILED_TURN_BRIDGE = r'''#!/usr/bin/env python3
+import json, os, sys
+words = sys.argv[1:]
+assert words[0] == "cloud", words
+if words[1] == "start-chat":
+    prompt = words[words.index("--prompt") + 1]
+    sys.stderr.write("projection cmux-proof-folder-x fd_1: 1 listings (1 directories, 0 ready before asked), "
+                     "1 reads (19 bytes, 1 questions for many), 0 refused\n")
+    print(json.dumps({"thread_id": "t-1", "machine_id": "m-1", "state": "failed", "last_seq": 4,
+                      "error": "codex exited before its first turn (" + prompt + ")"}))
+    sys.exit(1)
+if words[1] == "events":
+    assert words[2] == "t-1", words
+    print(json.dumps({"events": [{"t": "error", "code": "agent.exited", "message": "codex: no model provider"}]}))
+    sys.exit(0)
+if words[1] == "chats":
+    print(json.dumps({"chats": [{"thread_id": "t-1", "machine_id": "m-1", "title": "ccp-test"}]}))
+    sys.exit(0)
+if words[1:3] == ["machines", "delete"]:
+    print(json.dumps({"ok": True}))
+    sys.exit(0)
+sys.exit(2)
+'''
+
+
+class CloudChatProofFailedTurnTests(unittest.TestCase):
+    def test_failed_turn_keeps_the_chats_error_and_thread(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            app = tmp_path / "cmux NEXT DEV.app"
+            cli = app / "Contents/Resources/bin/cmux"
+            cli.parent.mkdir(parents=True)
+            cli.write_text(FAKE_CMUX)
+            cli.chmod(0o755)
+            bridge = cli.parent / "cmux-cloud-v2-bridge"
+            bridge.write_text(FAILED_TURN_BRIDGE)
+            bridge.chmod(0o755)
+            for name, body in (("log", FAKE_LOG), ("open", FAKE_OPEN)):
+                (tmp_path / name).write_text(body)
+                (tmp_path / name).chmod(0o755)
+            evidence = tmp_path / "evidence.json"
+            env = {**os.environ, "FAKE_STATE": str(tmp_path / "calls"), "CMUX_PROOF_LOG_TOOL": str(tmp_path / "log"),
+                   "CMUX_PROOF_OPEN_TOOL": str(tmp_path / "open"), "FAKE_OPEN_ARGS": str(tmp_path / "open-args"),
+                   "FAKE_APP": str(app.resolve())}
+            done = subprocess.run(
+                [sys.executable, "-I", str(PROOF), "--app", str(app), "--tag", "ccp-test", "--prompt", CONTEXT,
+                 "--agent", "claude", "--cloud-backend", "staging", "--expected-api-origin",
+                 "https://cloud-api-staging.cmux.dev", "--evidence", str(evidence)],
+                env=env, capture_output=True, text=True, timeout=120,
+            )
+            self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+            text = evidence.read_text()
+            self.assertNotIn(CONTEXT, text)
+            result = json.loads(text)
+            steps = {step["step"]: step for step in result["steps"]}
+            start = steps["cloud start-chat"]
+            self.assertEqual(start["thread_id"], "t-1")
+            self.assertTrue(start["stderr"].startswith("chat.failed: codex exited before its first turn"), start)
+            self.assertIn("agent.exited: codex: no model provider", start["stderr"])
+            self.assertNotIn("projection", start["stderr"])
+            self.assertNotEqual(steps["cloud browser event proof"]["stderr"], "no chat in the start result")
+            self.assertTrue(result["result"].startswith(
+                "fail: cloud start-chat gave no reply: chat.failed: codex exited before its first turn"), result["result"])
 
 
 FAKE_CLEANUP_CMUX = r'''#!/usr/bin/env python3

@@ -278,9 +278,7 @@ import Testing
         let shown = long ? 80 : total  // the newest page: 80 turns
         // Wait with the main actor free (a yield loop this long starves the other
         // main-actor suites running beside it).
-        let clock = ContinuousClock()
-        let deadline = clock.now + .seconds(30)
-        while store.turns.count < shown, clock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        await Self.waitUntil { store.turns.count >= shown }
         #expect(store.turns.count == shown)
         #expect(store.turns.first?.id == "t\(total - shown)")
         #expect(store.hasEarlierHistory == long)

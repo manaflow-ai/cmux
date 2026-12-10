@@ -13,9 +13,12 @@ use std::path::PathBuf;
 use anyhow::Context as _;
 
 /// In-memory sort chunk budget before spilling a sorted run to disk (not a folder-size cap).
-const SORT_CHUNK_BYTES: usize = 16 * 1024 * 1024;
-/// Maximum sorted runs merged in a single K-way pass so file descriptors stay bounded.
-const MAX_MERGE_FANIN: usize = 64;
+/// 32 MiB halves spilled runs on multi-million-entry folders while keeping peak VmHWM well below
+/// the 160 MiB streaming memory bound.
+const SORT_CHUNK_BYTES: usize = 32 * 1024 * 1024;
+/// Maximum sorted runs merged in a single K-way pass so file descriptors stay bounded while
+/// avoiding a multi-gigabyte intermediate coalesce rewrite on ~10M-entry folders.
+const MAX_MERGE_FANIN: usize = 128;
 
 pub(super) const PRIO_REAL: u8 = 0;
 pub(super) const PRIO_UNTRACKED: u8 = 1;
@@ -136,11 +139,17 @@ impl StagedRecord {
         let text_b_len = read_u32(&header, 60)? as usize;
 
         let mut nul_key = vec![0u8; key_len];
-        input.read_exact(&mut nul_key)?;
-        let mut text_a = vec![0u8; text_a_len];
-        input.read_exact(&mut text_a)?;
-        let mut text_b = vec![0u8; text_b_len];
-        input.read_exact(&mut text_b)?;
+        if key_len > 0 {
+            input.read_exact(&mut nul_key)?;
+        }
+        let mut text_a = if text_a_len > 0 { vec![0u8; text_a_len] } else { Vec::new() };
+        if text_a_len > 0 {
+            input.read_exact(&mut text_a)?;
+        }
+        let mut text_b = if text_b_len > 0 { vec![0u8; text_b_len] } else { Vec::new() };
+        if text_b_len > 0 {
+            input.read_exact(&mut text_b)?;
+        }
         Ok(Some(Self {
             nul_key,
             priority,

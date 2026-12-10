@@ -1,5 +1,5 @@
 // cmux-web-test-timeout: 300
-// The quiet row's model button (Leo 2026-10-21, of #23742's capture: "WTF IS THIS UGLY BULLSHIT. WE
+// The quiet row's model button (Leo 2026-10-21, of #23742's capture: "What is this ugly nonsense. We
 // ALREADY FIXED THE FONTS. THE BOLT DOESN'T GO THERE"), measured on the real composer in Chromium
 // (the bolt's move into the model button is its own change, with its own tests):
 //   - the button is quiet text: no edge, ring or fill at rest; the effort one step back of the name;

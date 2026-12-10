@@ -239,13 +239,18 @@ await requireBrowserLane("new-tab-paste-attachments.test.ts", async () => {
     }
   });
 
-  // Lucas 2026-11-25: in the strip view (the default) a pasted image goes only by its ×. Backspace
+  // Lucas 2026-11-25: in the strip view a pasted image goes only by its ×. Backspace
   // edits the text and stops at the field's start, never taking an image (Austin's 10-21 take-back
   // is the inline view's).
   test.each(engines.map(([name]) => name))(
-    "%s: Backspace at the field's start keeps the pasted images",
+    "%s: in the strip view, Backspace at the field's start keeps the pasted images",
     async (name) => {
       const page = await newTab(name);
+      await page.evaluate(() =>
+        (window as Window & { cmuxAcpmuxComposer?: (value: unknown) => void }).cmuxAcpmuxComposer?.({
+          attachmentView: "strip",
+        }),
+      );
       const field = page.locator(EDITABLE);
       await field.click();
       for (const file of ["One.png", "Two.png"]) {
@@ -256,7 +261,7 @@ await requireBrowserLane("new-tab-paste-attachments.test.ts", async () => {
           data,
         );
       }
-      const images = page.locator(INLINE_IMAGES);
+      const images = page.locator(".nt-box .acpmux-attachments .acpmux-attachment-image");
       await images.nth(1).waitFor();
       await page.keyboard.type("ab");
       // A frame after each press, so a chip removed by mistake is gone before the count.
@@ -273,12 +278,18 @@ await requireBrowserLane("new-tab-paste-attachments.test.ts", async () => {
     },
   );
 
-  // The Classic New Tab page takes Backspace the same way, after its own: a "!" typed into the empty
-  // field switches it to a terminal, and Backspace first switches it back; the images stay after that.
+  // The Classic New Tab page takes Backspace the same way in the strip view, after its own: a "!"
+  // typed into the empty field switches it to a terminal, and Backspace first switches it back; the
+  // images stay after that.
   test.each(engines.map(([name]) => name))(
-    "%s: on the Classic New Tab page, Backspace undoes a prefix first, then keeps the images",
+    "%s: on the Classic New Tab page in the strip view, Backspace undoes a prefix first, then keeps the images",
     async (name) => {
       const page = await newTab(name, true);
+      await page.evaluate(() =>
+        (window as Window & { cmuxAcpmuxComposer?: (value: unknown) => void }).cmuxAcpmuxComposer?.({
+          attachmentView: "strip",
+        }),
+      );
       // Its field is the composer's Markdown prompt too (MarkdownField).
       const field = page.locator(".acpmux-newtab-field .ProseMirror");
       await field.click();

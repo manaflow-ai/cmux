@@ -152,8 +152,8 @@ import Testing
             return done
         }
         #expect(done)
-        #expect(Recorder.sent(["Memory.simulatePressureNotification"]).map(\.params) == [#"{"level":"critical"}"#],
-                "3 hidden pages, one browser-process purge")
+        #expect(Recorder.sent(["Memory.simulatePressureNotification"]).map(\.params) == [#"{"level":"moderate"}"#],
+                "3 hidden pages, one moderate browser-process notice")
     }
 
     /// A hidden page that cannot take the notice (it closes meanwhile) does not cost the round: the next one takes it,
