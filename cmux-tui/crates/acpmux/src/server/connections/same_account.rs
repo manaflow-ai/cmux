@@ -64,6 +64,11 @@ fn absorb(kept: &mut Connection, other: Connection) {
     if kept.plan.is_none() {
         kept.plan = other.plan;
     }
+    if brand(&kept.provider, &kept.label).is_some()
+        && brand(&other.provider, &other.label).is_none()
+    {
+        kept.label = other.label;
+    }
 }
 
 /// `list` (already in the person's order) with one row per account.
@@ -305,6 +310,19 @@ mod tests {
             ),
         ]);
         assert_eq!(labels(&rows), ["Work", "ChatGPT"]);
+    }
+
+    #[test]
+    fn a_name_the_person_typed_survives_a_better_duplicate_credential() {
+        let custom = labelled(row("work", "subscription", "openai", Some(ONE)), "Work");
+        let mut plan = labelled(row("chatgpt", "chatgpt-plan", "openai", Some(ONE)), "ChatGPT");
+        plan.can_serve_cloud = true;
+
+        for sources in [vec![custom.clone(), plan.clone()], vec![plan, custom]] {
+            let rows = merge(sources);
+            assert_eq!(ids(&rows), ["chatgpt"]);
+            assert_eq!(labels(&rows), ["Work"]);
+        }
     }
 
     #[test]
