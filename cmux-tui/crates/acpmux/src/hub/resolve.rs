@@ -262,7 +262,7 @@ pub(super) fn admit_remote_profile(
         remote_executable(program)?
     } else {
         fix_remote_executable(profile)?;
-        profile.argv[0].clone()
+        profile.argv.first().cloned().ok_or_else(|| remote_executable_refused(""))?
     };
     if let Some(cwd) = cwd {
         refuse_remote_cwd_executable(&program, cwd)?;
