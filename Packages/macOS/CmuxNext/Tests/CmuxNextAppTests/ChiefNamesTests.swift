@@ -23,8 +23,11 @@ import Testing
         let view = HomeChiefSettingsView(muxHome: home, source: HomeChiefLocalEngine(files: HomeChiefFiles(muxHome: home), connection: { nil }))
         let button = NSPopUpButton(frame: .zero, pullsDown: false)
         let name = "claude-cr".chiefHarnessName
-        view.fill(button, [(value: "claude-cr", title: name)], current: "claude-cr-", defaultTitle: "Default", title: { _ in name })
-        #expect(button.numberOfItems == 3)
+        view.fill(
+            button, [(value: "claude-cr", title: name)], current: "claude-cr-", standing: "claude-cr",
+            head: "Default", title: { _ in name }
+        )
+        #expect(button.itemTitles == [name, name])
         #expect(button.selectedItem?.representedObject as? String == "claude-cr-")
         #expect(button.selectedItem?.toolTip == "claude-cr-")
     }
