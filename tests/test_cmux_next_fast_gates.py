@@ -3219,10 +3219,6 @@ class CargoLocksGateTest(unittest.TestCase):
         self.assertIn("locks=true", route)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class MergedTreeCompile(unittest.TestCase):
     """The landing verdict compiles the merged tree (Leo, 2026-11-29: "this is lint level stuff you would've seen block
     scompiles and thereforeshouldnt merge"). cmux#67401 landed a private `ChatName` re-export at 11:48Z and cmux-tui
@@ -3255,9 +3251,9 @@ class MergedTreeCompile(unittest.TestCase):
                      "Packages/macOS/X/Sources/C/include/a.h", "Packages/macOS/X/Sources/C/module.modulemap"):
             self.assertEqual(route([path])["swift"], "true", path)
         self.assertEqual(route(["Packages/macOS/CmuxNext/README.md"])["swift"], "false")
-        # webviews/ has its own typecheck (the fast-gates job's webviews checks): no TypeScript route.
+        # webviews/ participates in the merged-tree TypeScript compile route.
         self.assertEqual(route(["webviews/src/a.ts", "docs/x.md"]),
-                         {"swift": "false", "rust": "false", "locks": "false", "ts_workspaces": ""})
+                         {"swift": "false", "rust": "false", "locks": "false", "ts_workspaces": "webviews"})
 
     def test_shared_package_compile_inputs_route_like_macos_packages(self):
         # CmuxNext links local Shared packages; their native sources and package
@@ -3485,8 +3481,9 @@ class MergedTreeCompile(unittest.TestCase):
         self.assertEqual(route(["libs/svix-webhook/src/a.ts"]), ["backend", "cmux-vm"])
         self.assertEqual(route(["cmux-tui/bindings/typescript/src/a.ts"]),
                          ["cmux-tui-bindings-ts", "cmux-tui-frontends-web"])
-        # Prose, webviews/ and web/ (their own typechecks) route nothing.
-        self.assertEqual(route(["mux/README.md", "webviews/src/a.ts", "web/app/page.tsx"]), [])
+        # Prose and web/ (its own typecheck) route nothing; webviews/ has a compile route.
+        self.assertEqual(route(["mux/README.md", "web/app/page.tsx"]), [])
+        self.assertEqual(route(["webviews/src/a.ts"]), ["webviews"])
         self.assertEqual(route(None), list(self.module.TS_WORKSPACES))
         self.assertEqual(self.module.compile_route(["mux/src/a.ts", "backend/apps/api/x.ts"])["ts_workspaces"],
                          "backend,mux")
@@ -3739,3 +3736,7 @@ class ControllerPlacementHandoffTests(unittest.TestCase):
         text = (ROOT / "scripts/ci/feat-parity-check.sh").read_text()
         for mode in ("static-checks", "compile-rust"):
             self.assertIn(f"if [[ \"$mode\" == {mode} ]]; then", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
