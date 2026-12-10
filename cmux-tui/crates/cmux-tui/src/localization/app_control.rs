@@ -104,6 +104,12 @@ pub(crate) struct AppControlMessages {
     pub chat_memory: ChatMemoryMessages,
     /// `cmux app launch-times` (cli/app/launch_times.rs).
     pub launch_times: LaunchTimesMessages,
+    /// `cmux window record` and `cmux pane record` (cli/app/record.rs).
+    pub record: RecordMessages,
+    /// `cmux app health` (cli/app/health.rs).
+    pub health: HealthMessages,
+    /// `cmux app perf doctor` (cli/app/perf_doctor.rs).
+    pub perf_doctor: PerfDoctorMessages,
     /// `cmux perf profile|compare|ab|sim` (cli/app/perf.rs).
     pub perf: PerfMessages,
 }
