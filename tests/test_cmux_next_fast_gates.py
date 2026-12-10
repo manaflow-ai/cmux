@@ -3254,8 +3254,10 @@ class MergedTreeCompile(unittest.TestCase):
                      "Packages/macOS/X/Sources/C/include/a.h", "Packages/macOS/X/Sources/C/module.modulemap"):
             self.assertEqual(route([path])["swift"], "true", path)
         self.assertEqual(route(["Packages/macOS/CmuxNext/README.md"])["swift"], "false")
-        # webviews/ has its own typecheck (the fast-gates job's webviews checks): no TypeScript route.
+        # A webviews/ change typechecks webviews before the merge (its other typechecks wait for the land tier).
         self.assertEqual(route(["webviews/src/a.ts", "docs/x.md"]),
+                         {"swift": "false", "rust": "false", "locks": "false", "ts_workspaces": "webviews"})
+        self.assertEqual(route(["docs/x.md"]),
                          {"swift": "false", "rust": "false", "locks": "false", "ts_workspaces": ""})
 
     def test_no_file_list_runs_both_compiles(self):
@@ -3421,8 +3423,10 @@ class MergedTreeCompile(unittest.TestCase):
         self.assertEqual(route(["libs/svix-webhook/src/a.ts"]), ["backend", "cmux-vm"])
         self.assertEqual(route(["cmux-tui/bindings/typescript/src/a.ts"]),
                          ["cmux-tui-bindings-ts", "cmux-tui-frontends-web"])
-        # Prose, webviews/ and web/ (their own typechecks) route nothing.
-        self.assertEqual(route(["mux/README.md", "webviews/src/a.ts", "web/app/page.tsx"]), [])
+        # Prose and web/ (its own typecheck) route nothing. webviews/ routes its typecheck here (cmux_next_fast_gates.py
+        # TS_WORKSPACES, 2026-12-06): its other typechecks wait for the land tier, so #75371 and #75699 merged with type errors.
+        self.assertEqual(route(["mux/README.md", "web/app/page.tsx"]), [])
+        self.assertEqual(route(["mux/README.md", "webviews/src/a.ts", "web/app/page.tsx"]), ["webviews"])
         self.assertEqual(route(None), list(self.module.TS_WORKSPACES))
         self.assertEqual(self.module.compile_route(["mux/src/a.ts", "backend/apps/api/x.ts"])["ts_workspaces"],
                          "backend,mux")
