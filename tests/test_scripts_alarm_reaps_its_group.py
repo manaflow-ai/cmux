@@ -13,7 +13,8 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ROOTS = ['scripts']
-SKIP = ['/node_modules/']
+# scripts/ci is cmux-infra's copy (cmux/scripts/ci there); its guard is cmux-infra's tools/test_alarm_reaps_its_group.py.
+SKIP = ['/node_modules/', 'scripts/ci/']
 EXEC_ONLY = re.compile(r"alarm (?:shift|\d+|%d|\$t); exec @ARGV")
 # Quote-free and backslash-free, so it pastes unchanged into shell single quotes, Python strings and JS templates.
 GROUP_BOUND = '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)'
