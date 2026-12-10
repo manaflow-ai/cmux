@@ -77,7 +77,7 @@ export type TourDriver = {
   openPalette: (query: string) => void;
   openBackgroundPicker: () => void;
   previewBackground: (id: DemoBackgroundId | null, selIdx?: number) => void;
-  closePalette: () => void;
+  selectBackground: (id: DemoBackgroundId) => void;
   completeAuditTurn: () => void;
 };
 
@@ -381,7 +381,7 @@ async function walkBackgroundOptions(ctx: StepCtx): Promise<boolean> {
   return ctx.clickAt(
     "[data-tour='cp-bg-bierstadt-rockies']",
     [560, 410],
-    () => ctx.driver.closePalette(),
+    () => ctx.driver.selectBackground("bierstadt-rockies"),
     { fx: 0.48, durationMs: 140 },
   );
 }

@@ -1,11 +1,7 @@
 /* The painting behind the hero and every demo stage. */
 :root {
-  --next-wall: url("/next/live/aivazovsky-ninth-wave.avif");
+  --next-wall: url("/next/live/bierstadt-storm-rockies.avif");
   --next-wall-pos: center 54%;
-}
-
-:root.dark {
-  --next-wall: url("/next/live/dahl-cloud-study.avif");
 }
 
 /* Editorial architectural frame & scenic hero backdrop for /next. */
