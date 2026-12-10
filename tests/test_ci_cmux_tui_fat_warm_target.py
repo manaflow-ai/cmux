@@ -364,6 +364,9 @@ class PoolRunnerWarmTarget(ToolchainStamp):
         (self.tmp / "bin" / "mountpoint").write_text("#!/bin/sh\nexit 1\n")
         self.env["HOME"] = str(self.tmp / "home")
         self.env["RUNNER_NAME"] = "cmux-runner-pool-e1c-0137-3"
+        # Keep the fixture independent of the host's free space. The short-host test raises
+        # this floor explicitly to exercise the eviction path.
+        self.env["MACHINE_CHANNEL_WARM_POOL_MIN_FREE_BYTES"] = "1"
         self.disk = Path(self.pool_dir())
 
     def pool_dir(self, **env: str) -> str:
