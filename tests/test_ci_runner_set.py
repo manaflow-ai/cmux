@@ -55,16 +55,17 @@ def runs_on_text(job: dict, where: str) -> str:
 
 class RunnerSetTests(unittest.TestCase):
     def test_changes_router_takes_the_persistent_linux_pool(self) -> None:
-        # Its App-token body (GitHub API reads, no signing or release secret) takes the persistent
-        # cmux-linux pool on every attempt, with no placement job before it; forks keep Blacksmith.
-        # GitHub-hosted Ubuntu left it queued for hours on 2026-11-18 (cmux#45735).
+        # Its App-token body (GitHub API reads, no signing or release secret) takes our own pool runners on
+        # every attempt, with no placement job before it; forks keep hosted Ubuntu. GitHub-hosted Ubuntu left it
+        # queued for hours on 2026-11-18 (cmux#45735). #78407 moved it from cmux-linux to the light label every
+        # pool runner carries, so it stops queuing behind long builds.
         jobs = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())["jobs"]
         job = jobs["changes"]
         runs_on = runs_on_text(job, "ci.yml#changes")
         self.assertNotIn("needs.", runs_on)
         self.assertNotIn("github.run_attempt == 1 && 'ubuntu-24.04'", runs_on)
         self.assertIn("github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04'", runs_on)
-        self.assertTrue(runs_on.rstrip().endswith("|| 'cmux-linux' }}"), runs_on)
+        self.assertTrue(runs_on.rstrip().endswith("|| 'cmux-fleet-linux-x64-light' }}"), runs_on)
         self.assertNotIn("needs", job)
         self.assertNotIn("portable-placement", jobs)
 
@@ -80,7 +81,8 @@ class RunnerSetTests(unittest.TestCase):
         # scripts, retries only on ephemeral Blacksmith; the rest may take the reconciled pool.
         ephemeral = "|| vars.CI_CLOUD_OVERFLOW_SAVED && fromJSON(vars.RUNNER_POOLS).linux_16 || fromJSON(vars.RUNNER_POOLS).linux_8 }}"
         cases = {
-            ("cmux-next.yml", "path_route"): "|| 'cmux-linux' }}",
+            # #78407: the light label every pool runner carries, so path routing never waits behind a build.
+            ("cmux-next.yml", "path_route"): "|| 'cmux-fleet-linux-x64-light' }}",
             # #70563 moved this Python-only rollup to the owned lane-host pool (a pool runner takes the label
             # once it has queued a while): docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md.
             ("ci-guards.yml", "guard-status"): "|| 'cmux-lane-host-linux' }}",
@@ -94,7 +96,8 @@ class RunnerSetTests(unittest.TestCase):
                                  r" != github\.repository && 'blacksmith-\d+vcpu-ubuntu-2404' \|\| (fromJSON\(vars\.RUNNER_POOLS\)\.[a-z0-9_]+)\)", r"\1", runs_on)
                 self.assertNotIn(hosted, runs_on)
                 self.assertTrue(runs_on.rstrip().endswith(tail), runs_on)
-                self.assertNotIn("cmux-fleet-linux-x64", runs_on)
+                # The build fleet's heavy label, never the light one #78407 gives these jobs.
+                self.assertNotIn("'cmux-fleet-linux-x64'", runs_on)
 
     def test_no_light_job_takes_hosted_ubuntu_on_attempt_one(self) -> None:
         # On 2026-11-18 jobs that finished on GitHub-hosted had waited a median 10,768 s, so every pull request's
