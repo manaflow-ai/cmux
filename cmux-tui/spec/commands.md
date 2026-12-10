@@ -1704,7 +1704,11 @@ request. A page that names a snapshot the connection does not hold is
 first page. After the last page, `since` from the first page's cursor with
 `limit` set catches up with what changed after the copy; with `limit`, a
 cursor the ring cannot answer is `{since_stale: true, workspaces: [], epoch,
-seq}`, never the whole tree. A connection that declared
+seq}`, never the whole tree (a batch that changed more rows than the ring
+holds does this: keep the pages and read the list again), and the reply's
+`order` is the sidebar order the pages have, sent only when it is not the
+order of the pages that gave the cursor (without `limit` it stays the whole
+tree's session order). A connection that declared
 `list-workspaces-snapshot-v1` in `set-client-info` is never sent a whole tree
 past the frame cap: a request without `limit` whose reply would pass 4 MiB
 less 64 KiB is `{too_large: true, workspaces: [], total}`; read the list as

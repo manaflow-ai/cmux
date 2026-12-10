@@ -16,6 +16,13 @@
 //! page that names a snapshot the connection does not hold answers `snapshot_expired`, and the
 //! client starts again from the first page. A remote device that must not see some workspaces
 //! (incognito_remote.rs) is answered as before, with no snapshot.
+//!
+//! The pages are in sidebar order; the whole tree the delta ring reads is in session order
+//! (sidebar_doc_order.rs). So the catch-up after the pages never carries the ring's `order`: it
+//! carries the sidebar order as it is then, and only when it is not the order the pages had
+//! ([`catch_up_order`]). A client that sorted its pages by the ring's `order` held the Mac's rows
+//! in the wrong order after any add, close or move, and missed a move the document alone made
+//! (a group move).
 
 use super::*;
 use crate::TreeDecorations;
@@ -67,6 +74,9 @@ struct ListSnapshot {
 #[derive(Default)]
 pub(crate) struct ListSnapshots {
     held: Mutex<Option<ListSnapshot>>,
+    /// The delta cursor the connection's last snapshot gave, and the digest of the ids its pages
+    /// have, in their order: what the catch-up from that cursor compares the order now with.
+    pages_order: Mutex<Option<(DeltaCursor, u64)>>,
     /// In the expiry sweep's list.
     swept: AtomicBool,
 }
@@ -75,6 +85,7 @@ impl ListSnapshots {
     /// Drops the snapshot (the connection closed).
     pub(crate) fn clear(&self) {
         drop(self.held.lock().recover_poison().take());
+        drop(self.pages_order.lock().recover_poison().take());
     }
 
     /// Whether a snapshot is held.
@@ -177,6 +188,11 @@ impl ListSnapshot {
         })
     }
 
+    /// The ids of this snapshot's rows, in the order its pages have.
+    fn ids_in_order(&self) -> Vec<WorkspaceId> {
+        self.order.iter().map(|index| self.state.workspaces[*index].id).collect()
+    }
+
     /// The page of this snapshot from `after`: at most `limit` rows and
     /// [`LIST_WORKSPACES_PAGE_BYTES`] of them (at least one). True with it when it holds every
     /// workspace.
@@ -233,7 +249,10 @@ pub(in crate::server) fn list_workspaces_snapshot_page(
         SnapshotParam::Start(_) => {
             // The old copy goes before the new one is taken: one per connection at a time.
             drop(held.take());
-            *held = Some(ListSnapshot::take(mux, now)?);
+            let taken = ListSnapshot::take(mux, now)?;
+            *snapshots.pages_order.lock().recover_poison() =
+                Some((taken.cursor.clone(), order_digest(&taken.ids_in_order())));
+            *held = Some(taken);
             true
         }
         SnapshotParam::Id(id) => {
@@ -257,6 +276,53 @@ pub(in crate::server) fn list_workspaces_snapshot_page(
         sweep_later(snapshots);
     }
     Ok((reply, whole))
+}
+
+fn order_digest(ids: &[WorkspaceId]) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    ids.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Makes the `order` of a catch-up (`list-workspaces {since, limit}`, a `delta` reply) the order
+/// the connection's pages have: the sidebar order now, and only when it is not the order the
+/// pages of the snapshot that gave `since` had. The ring's own `order` (the session order of the
+/// whole tree, set when that order changed) never goes out here. A cursor no snapshot of this
+/// connection gave gets the order every time.
+///
+/// The order is read after the tree the delta was cut from, so it may name a workspace made
+/// since (the client holds no such row and skips it) or miss one closed since (the client keeps
+/// that row after the ordered ones): the reply's `tree_revision` was read before both, so the
+/// client's next list reads again.
+pub(in crate::server) fn catch_up_order(
+    mux: &Mux,
+    snapshots: &ListSnapshots,
+    since: &DeltaCursor,
+    reply: &mut Value,
+) -> anyhow::Result<()> {
+    let Some(fields) =
+        reply.as_object_mut().filter(|fields| fields.get("delta") == Some(&json!(true)))
+    else {
+        return Ok(());
+    };
+    let order = SidebarOrder::read(mux)?;
+    let ids = mux.with_state(|state| {
+        let (indices, _) = order.page(state, 0, usize::MAX, None);
+        indices.into_iter().map(|index| state.workspaces[index].id).collect::<Vec<_>>()
+    });
+    let as_paged = snapshots
+        .pages_order
+        .lock()
+        .recover_poison()
+        .as_ref()
+        .is_some_and(|(cursor, digest)| cursor == since && *digest == order_digest(&ids));
+    if as_paged {
+        fields.remove("order");
+    } else {
+        fields.insert("order".into(), json!(ids));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
