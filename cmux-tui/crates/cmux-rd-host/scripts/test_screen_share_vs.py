@@ -11,6 +11,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shlex
 import socket
 import sys
@@ -1770,6 +1771,26 @@ class HostEnv(unittest.TestCase):
     def test_other_names_are_refused(self):
         with self.assertRaises(ValueError):
             vs.checked_env(["CMUX_RD_TIMING_LOG=/tmp/x"])
+
+    def test_ultra_guard_and_min_qp_are_allowed(self):
+        self.assertEqual(vs.checked_env(["CMUX_RD_VT_ULTRA_GUARD=off"]), {"CMUX_RD_VT_ULTRA_GUARD": "off"})
+        self.assertEqual(vs.checked_env(["CMUX_RD_VT_ULTRA_MIN_QP=51"]), {"CMUX_RD_VT_ULTRA_MIN_QP": "51"})
+        for bad in ("CMUX_RD_VT_ULTRA_GUARD=1", "CMUX_RD_VT_ULTRA_MIN_QP=52", "CMUX_RD_VT_ULTRA_MIN_QP=0"):
+            with self.assertRaises(ValueError):
+                vs.checked_env([bad])
+
+    def test_every_host_env_the_pair_script_passes_is_allowed(self):
+        # The pair script and this allowlist are edited apart: a name in one and not the other only
+        # failed on a fleet Mac, after the build (ultra-guard, 2026-12-09).
+        root = os.path.dirname(os.path.abspath(__file__))
+        while root != "/" and not os.path.exists(os.path.join(root, "scripts/measure/screen-share-vs-pair.sh")):
+            root = os.path.dirname(root)
+        pair = os.path.join(root, "scripts/measure/screen-share-vs-pair.sh")
+        if not os.path.exists(pair):
+            self.skipTest("screen-share-vs-pair.sh not in this checkout")
+        names = set(re.findall(r'--host-env "?(CMUX_[A-Z0-9_]+)=', open(pair).read()))
+        self.assertTrue(names)
+        self.assertEqual(sorted(names - set(vs.HOST_ENV)), [])
 
 
 class ReachAdmissionTest(unittest.TestCase):
