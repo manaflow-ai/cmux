@@ -1,3 +1,4 @@
+import CmuxNextDesign
 import CmuxNextWakeups
 import GhosttyNextKit
 
