@@ -56,6 +56,22 @@ import Testing
         #expect(store.appliedSequence == UInt64(Self.presses))
     }
 
+    /// TRY-7 (12-10): the store refetched for every event of a burst once one refetch was in flight, because a delta
+    /// waited for the store to have no refetch owed. A fixed 20-Cmd-N window then sent as many `list-personal` as
+    /// before. Rows on the state the store holds apply whatever a refetch in flight will bring.
+    @Test func aRefetchInFlightDoesNotTurnEveryLaterEventIntoARefetch() {
+        let store = Self.store(count: 2_000, revision: 40)
+        store.personalRefetch.inFlight = true
+        var refetches = 0
+        for press in 1...Self.presses {
+            let revision = UInt64(40 + press)
+            let event = Self.placedAtTop("new-\(press)", revision: revision, base: revision - 1)
+            if store.apply(batch: [DaemonEventEnvelope(sequence: UInt64(press), event: event)]) == .personal { refetches += 1 }
+        }
+        #expect(refetches == 0, "\(refetches) list-personal refetches for \(Self.presses) Cmd-N behind one refetch in flight")
+        #expect(store.personal.revision == UInt64(40 + Self.presses))
+    }
+
     @Test func anEventWithoutRowsStillRefetches() {
         let store = Self.store(count: 10, revision: 5)
         let event = Self.placedAtTop("new", revision: 6, base: nil)
