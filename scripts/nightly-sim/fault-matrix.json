@@ -81,6 +81,16 @@
         "WorkerLoss.test_killed_group_has_no_success_receipt",
         "WorkerLoss.test_nonzero_child_is_not_success"
       ]
+    },
+    {
+      "id": "warm-checkout",
+      "path": "scripts/nightly-sim/test_warm_checkout_faults.py",
+      "tests": [
+        "WarmCheckoutFaults.test_cold_workspace_uses_verified_mirror",
+        "WarmCheckoutFaults.test_stale_mirror_falls_back_to_exact_origin_commit",
+        "WarmCheckoutFaults.test_stale_mirror_without_token_refuses_existing_old_head",
+        "WarmCheckoutFaults.test_repair_pending_mirror_cannot_be_borrowed"
+      ]
     }
   ],
   "coverage": [
@@ -90,7 +100,7 @@
       "evidence": "#79566; #79529",
       "level": "graph",
       "checks": "claim-exit-127.json",
-      "gap": "Exact adoption before checkout: pending #79566/#79529; claim exit 127 is a different failure."
+      "gap": "Cold checkout itself is exercised by warm-checkout; exact adoption before checkout still pending #79566/#79529; claim exit 127 is a different failure."
     },
     {
       "id": "missing-dependencies",
@@ -104,9 +114,9 @@
       "id": "stale-source-mirror",
       "workflow": "nightly.yml / Checkout build ref (warm nightly-next builder)",
       "evidence": "run 45744507889",
-      "level": "existing",
-      "checks": "tests/test_ci_nightly_warm_checkout_mirror.sh",
-      "gap": "Existing local mirror test; add stale/repair-pending/total-miss combinations to this gate."
+      "level": "runtime",
+      "checks": "warm-checkout",
+      "gap": "Real local Git fixtures cover fresh workspace, stale mirror fallback, no-token refusal and repair-pending mirror; actual fleet mirror churn still needs canary."
     },
     {
       "id": "cross-volume",
@@ -177,8 +187,8 @@
       "workflow": "nightly.yml / upload and readback",
       "evidence": "2026-12-10 04:03–04:50Z",
       "level": "graph",
-      "checks": "silent-success.json, today-2026-12-10-no-publish.json",
-      "gap": "Graph model checks no-publish; verify real readback and unrelated warning masking."
+      "checks": "silent-success.json, silent-success-with-noise.json, today-2026-12-10-no-publish.json",
+      "gap": "Graph invariant rejects a successful publisher without a feed or structured skip even with unrelated warning; real feed readback needs a local-store fixture."
     },
     {
       "id": "rollback-resume",

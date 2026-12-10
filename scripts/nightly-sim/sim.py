@@ -981,14 +981,24 @@ def invariants(result: dict, sim: Sim) -> list[dict]:
     out = []
     for r in result["runs"]:
         if r["conclusion"] == "success" and not r["published"]:
-            decide = next((x for x in sim.runs if x.rid == r["id"])).jobs.get("decide")
+            run = next(x for x in sim.runs if x.rid == r["id"])
+            decide = run.jobs.get("decide")
             building = bool(decide) and decide.outputs.get("should_build") == "true"
+            publishing = bool(decide) and decide.outputs.get("should_publish") == "true"
+            publisher = run.jobs.get("nightly-next-one" if decide and
+                                     decide.outputs.get("one_job") == "true" else "publish-nightly")
+            # A publisher that ran successfully needs an actual publication or an explicit skip
+            # outcome. An unrelated notice (e.g. a cache miss) is never evidence of either.
+            unexplained_publisher = (publishing and publisher and publisher.result == "success"
+                                     and not any(publisher.outputs.get(k) == "true"
+                                                 for k in ("left", "refused", "already_published")))
             # decide's own notice explains a skip only when decide skipped; "needs an app build" is no reason.
             reasons = [a for a in r["annotations"] if not (a.get("job") == "decide" and building)]
-            if not reasons:
+            if unexplained_publisher or not reasons:
                 out.append({"rule": "silent-success", "run": r["id"],
-                            "message": f"run {r['id']} concluded success, published nothing and shows no reason on "
-                                       "its page (no notice, warning or error from any step)"})
+                            "message": f"run {r['id']} concluded success, published nothing and "
+                                       + ("its publisher has no explicit skip outcome" if unexplained_publisher
+                                          else "shows no reason on its page")})
     pubs = sorted(result["publishes"], key=lambda p: p["start"])
     for i, a in enumerate(pubs):
         for b in pubs[i + 1:]:

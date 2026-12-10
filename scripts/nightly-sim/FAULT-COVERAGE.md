@@ -8,9 +8,9 @@ The harness strips inherited credentials, uses a temporary HOME/TMPDIR for each 
 
 | Class | Workflow boundary | Evidence | Level | Checks | Remaining gap |
 | --- | --- | --- | --- | --- | --- | --- |
-| empty-workspace | nightly.yml / nightly-next-one / Adopt the Nightly build source reservation | #79566; #79529 | graph | claim-exit-127.json | Exact adoption before checkout: pending #79566/#79529; claim exit 127 is a different failure. |
+| empty-workspace | nightly.yml / nightly-next-one / Adopt the Nightly build source reservation | #79566; #79529 | graph | claim-exit-127.json | Cold checkout itself is exercised by warm-checkout; exact adoption before checkout still pending #79566/#79529; claim exit 127 is a different failure. |
 | missing-dependencies | cmux-next.yml / DEV compile cache and reusable Release product | DEV cache/reuse tests | runtime | dev-cache, dev-product | Cache miss/corruption falls back; missing native dependencies still need fixtures. |
-| stale-source-mirror | nightly.yml / Checkout build ref (warm nightly-next builder) | run 45744507889 | existing | tests/test_ci_nightly_warm_checkout_mirror.sh | Existing local mirror test; add stale/repair-pending/total-miss combinations to this gate. |
+| stale-source-mirror | nightly.yml / Checkout build ref (warm nightly-next builder) | run 45744507889 | runtime | warm-checkout | Real local Git fixtures cover fresh workspace, stale mirror fallback, no-token refusal and repair-pending mirror; actual fleet mirror churn still needs canary. |
 | cross-volume | nightly.yml / Build the web bundles (cmux-next) | #79571 | pending | #79571 | Stub EXDEV proof in open PR; require real separate-volume fixture before marking runtime covered. |
 | missing-rust-target | nightly.yml / Build the web bundles (cmux-next) | #79571 | pending | #79571 | Test target absent, target install fails, private pinned toolchain succeeds and fails. |
 | network-interruption | nightly.yml / warm checkout and artifact downloads | runs 40466772597, 41478567483 | runtime | git-network, artifact-transport | Bounded retry, partial cleanup, stalled-range resume; extend to feed writes. |
@@ -19,7 +19,7 @@ The harness strips inherited credentials, uses a temporary HOME/TMPDIR for each 
 | worker-termination | nightly.yml / background build and joins; scripts/dev-build.py | worker dies before status receipt | runtime | worker-kill, dev-worker | Real isolated process group kill; DEV process ownership fixture. |
 | interrupted-signing-notary | nightly.yml / notarization and handoff | #79331; cmux-infra#4285 | runtime | notary-handoff, unsigned-resume | Timeout handoff and reject failed/other-channel state; default-keychain and nested staple need separate proof. |
 | duplicate-superseded | nightly.yml / concurrency and publish lease | nightly-sim scenarios | graph | duplicate-sha.json, newest-wins.json, two-signers.json, racing-publish.json | Graph only; add actual lease failure and worker crash test. |
-| success-without-feed | nightly.yml / upload and readback | 2026-12-10 04:03–04:50Z | graph | silent-success.json, today-2026-12-10-no-publish.json | Graph model checks no-publish; verify real readback and unrelated warning masking. |
+| success-without-feed | nightly.yml / upload and readback | 2026-12-10 04:03–04:50Z | graph | silent-success.json, silent-success-with-noise.json, today-2026-12-10-no-publish.json | Graph invariant rejects a successful publisher without a feed or structured skip even with unrelated warning; real feed readback needs a local-store fixture. |
 | rollback-resume | nightly-next-rollback.yml; nightly.yml / restore signed or unsigned input | unsigned-resume; rollback tests | runtime | rollback, unsigned-resume, notary-handoff | Local rollback planning and exact-attempt resume; atomic feed write/readback interruption remains open. |
 
 ## Adding a regression
