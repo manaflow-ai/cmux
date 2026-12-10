@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 ROOT = os.path.realpath(os.path.join(os.path.dirname(__file__), ".."))
 spec = importlib.util.spec_from_file_location("loop", os.path.join(ROOT, "scripts", "cmux-next", "loop.py"))
@@ -50,6 +51,39 @@ class Choose(unittest.TestCase):
         self.assertEqual(loop.choose(slots, "x")["host"], "c")
         self.assertEqual(loop.choose(slots, "z")["host"], "b")
         self.assertIsNone(loop.choose([], "x"))
+
+    def test_capacity_ratio_is_the_load_metric_when_present(self):
+        slots = [
+            {"host": "raw-low", "slot": "a", "ready": True, "busy": False, "branch": "x", "load": [0.2],
+             "capacity": {"cpu": {"load_ratio": 0.4}}},
+            {"host": "ratio-low", "slot": "a", "ready": True, "busy": False, "branch": "x", "load": [2.0],
+             "capacity": {"cpu": {"load_ratio": 0.1}}},
+        ]
+        self.assertEqual(loop.choose(slots, "x")["host"], "ratio-low")
+
+
+class Capacity(unittest.TestCase):
+    def test_capacity_reports_cpu_ratio_and_ram(self):
+        pages = {"SC_PAGE_SIZE": 4096, "SC_PHYS_PAGES": 4 * 1024 ** 2,
+                 "SC_AVPHYS_PAGES": 1024 ** 2}
+        with mock.patch.object(loop.os, "getloadavg", return_value=(4.0, 3.0, 2.0)), \
+             mock.patch.object(loop.os, "cpu_count", return_value=8), \
+             mock.patch.object(loop.os, "sysconf", side_effect=pages.__getitem__):
+            capacity = loop.host_capacity()
+        self.assertEqual(capacity["cpu"]["load"], [4.0, 3.0, 2.0])
+        self.assertEqual(capacity["cpu"]["cores"], 8)
+        self.assertEqual(capacity["cpu"]["load_ratio"], 0.5)
+        self.assertFalse(capacity["cpu"]["startable"])
+        self.assertEqual(capacity["ram"], {"total_gb": 16.0, "available_gb": 4.0})
+
+    def test_capacity_tolerates_missing_ram_sysconf(self):
+        with mock.patch.object(loop.os, "getloadavg", return_value=(1.0, 1.0, 1.0)), \
+             mock.patch.object(loop.os, "cpu_count", return_value=4), \
+             mock.patch.object(loop.os, "sysconf", side_effect=ValueError):
+            capacity = loop.host_capacity()
+        self.assertEqual(capacity["cpu"]["load_ratio"], 0.25)
+        self.assertTrue(capacity["cpu"]["startable"])
+        self.assertEqual(capacity["ram"], {"total_gb": None, "available_gb": None})
 
 
 class SlotPhase(unittest.TestCase):

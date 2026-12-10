@@ -20,7 +20,7 @@ a fleet Mac, so a change is a patch, a daemon swap or an incremental build of wh
 scripts/cmux-next/loop setup HOST [--branch B] [--slot a] [--cores 6]   # once per slot; idempotent
 scripts/cmux-next/loop push                    # HEAD + uncommitted and untracked files
 scripts/cmux-next/loop push lane/foo           # that branch's tip (local ref, else origin's)
-scripts/cmux-next/loop status --json           # every slot: branch, sha, busy, last timing
+scripts/cmux-next/loop status --json           # every slot plus host CPU/load ratio, RAM and disk capacity
 scripts/cmux-next/loop pick --branch B --json  # the slot push would take
 scripts/cmux-next/loop health [--slot HOST/a]
 scripts/cmux-next/loop lease --branch B --holder LANE --ttl 3600 --json   # a dev build of B, yours until released
@@ -50,8 +50,17 @@ It prints seconds per phase and the side instance's health (`side-instance.sh cl
 ```json
 {"slot": "a", "host": "cmux35", "sha": "...", "rung": "swift-live", "ok": true,
  "phases": {"pick": 0.0, "send": 1.2, "checkout": 0.4, "patch": 6.1, "health": 0.3},
- "total_s": 9.4, "cas": null, "health": {"ok": true, "detail": "PONG", "seconds": 0.3}}
+ "total_s": 9.4, "cas": null, "health": {"ok": true, "detail": "PONG", "seconds": 0.3},
+ "capacity": {"cpu": {"load": [2.0, 1.8, 1.6], "cores": 8, "load_ratio": 0.25,
+   "start_below_ratio": 0.5, "startable": true},
+   "ram": {"total_gb": 32.0, "available_gb": 18.4}},
+ "disk": {"free_gb": 91.2, "floor_gb": 60, "low": false}}
 ```
+
+`capacity.cpu.load_ratio` is the one-minute load divided by the host's logical core count. `startable` uses the
+same 0.5 ratio threshold as build admission, so `pick` and a remote build make the same decision. `capacity.ram`
+comes from the host's page counters and is `null` when the platform does not expose them. The top-level `load` and
+`cores` fields remain for older callers; each flattened slot also carries its host's `capacity` and `disk` values.
 
 Exit 0 when the app answers after the change, 1 otherwise (`error` says why; `fallback` says why a
 cheaper rung was not taken).
@@ -126,11 +135,11 @@ A slot is `~/Projects/cmux-warm/slot-NAME` (the checkout) and `~/Library/Caches/
 `xcodebuild.log` patches compile from, `bin/xcodebuild`, `snapshots/`) on the slot's Mac, owned by the
 ssh user, whose GUI login session runs the side instance `warm-NAME`. `state.json` is what `status`
 returns: `branch`, `sha` (checked out), `built_sha` (what the app was built from), `patched`, `busy`,
-`owner`, `last` (`rung`, `phases`, `total_s`, `ok`), `health`, `cores`, `daemons` (`artifact` or
-`local`), `cas`.
+`owner`, `last` (`rung`, `phases`, `total_s`, `ok`), `health`, `cores`, `capacity`, `disk`, `daemons`
+(`artifact` or `local`), `cas`.
 
 Which hosts: `--host`, else `LOOP_HOSTS` (comma separated), else `~/.config/cmux-loop/hosts`, else
-cmux35. `pick` prefers a free slot, then one already on the branch, then the least loaded Mac.
+cmux35. `pick` prefers a free slot, then one already on the branch, then the lowest CPU load ratio.
 
 ## Sharing work between slots and builds
 
