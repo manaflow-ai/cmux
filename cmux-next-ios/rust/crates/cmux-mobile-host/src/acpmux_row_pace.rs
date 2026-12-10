@@ -13,9 +13,14 @@
 //! and the held one goes when the interval ends. Nothing is lost: the last state always arrives,
 //! at most one interval late.
 //!
+//! A chat the phone attached (`_acpmux/attach`, until its `_acpmux/detach`) streams as before:
+//! its events are never touched, and its rows that open or end a turn or change its status go at
+//! once. Only its rows that refresh counters while it works ([`attached_held_kind`]: a chunk's
+//! preview, usage, running commands) go at most once per [`ATTACHED_EVERY`]. The phone never
+//! detaches, so every chat opened since the channel began counts as attached; each such row is
+//! the chat's whole detail, tens of KB on a long chat, one per record of a running turn.
+//!
 //! Never held:
-//! - a chat the phone attached (`_acpmux/attach`, until its `_acpmux/detach`): the chat on screen
-//!   streams as before, its rows too;
 //! - a row whose kind says something happened that a screen or a notification waits on (a turn's
 //!   result or error, an ask, a purge, a new chat, the queue): [`held_kind`] lists the kinds that
 //!   only refresh the row. Such a row goes at once and takes the place of the one held;
@@ -58,6 +63,15 @@ pub fn held_kind(kind: &str) -> bool {
             | "cold_archive"
             | "time_breakdown"
     )
+}
+
+/// An attached chat's rows of these kinds at most once per this.
+pub const ATTACHED_EVERY: Duration = Duration::from_millis(1000);
+
+/// The kinds of an attached chat's rows that wait: counters that move while it works. Its
+/// status and its turn's start go at once, so the open chat's running state never lags.
+pub fn attached_held_kind(kind: &str) -> bool {
+    held_kind(kind) && !matches!(kind, "status" | "turn_started")
 }
 
 /// What a channel's rows cost and saved, for its closing log line.
@@ -165,10 +179,10 @@ impl RowPace {
             return Some(text);
         }
         let Some((chat, kind)) = row_of(&text) else { return Some(text) };
-        if self.attached.contains(&chat) {
-            return Some(text);
-        }
-        if !held_kind(&kind) {
+        let attached = self.attached.contains(&chat);
+        let every = if attached { self.every.min(ATTACHED_EVERY) } else { self.every };
+        let waits = if attached { attached_held_kind(&kind) } else { held_kind(&kind) };
+        if !waits {
             // It says all the held row did, and something a screen waits on: now.
             if let Some(held) = self.held.remove(&chat) {
                 self.held_bytes = self.held_bytes.saturating_sub(held.text.len());
@@ -185,9 +199,9 @@ impl RowPace {
             return None;
         }
         match self.sent.get(&chat) {
-            Some(last) if now.saturating_duration_since(*last) < self.every => {
+            Some(last) if now.saturating_duration_since(*last) < every => {
                 self.held_bytes += text.len();
-                self.held.insert(chat, Held { due: *last + self.every, text });
+                self.held.insert(chat, Held { due: *last + every, text });
                 None
             }
             _ => {
@@ -312,18 +326,31 @@ mod tests {
     }
 
     #[test]
-    fn the_attached_chat_s_rows_are_never_held() {
+    fn the_attached_chat_s_status_goes_at_once_and_its_counters_once_a_second() {
         let mut pace = RowPace::new(EVERY);
         let start = Instant::now();
         pace.note_request(r#"{"jsonrpc":"2.0","id":4,"method":"_acpmux/attach","params":{"sessionId":"open"}}"#);
         for i in 0..10 {
-            assert!(pace.take(row("open", "row", i), start).is_some());
-            let other = pace.take(row("other", "row", i), start);
-            assert_eq!(other.is_some(), i == 0);
+            assert!(pace.take(row("open", "status", i), start).is_some());
+            assert!(pace.take(row("open", "turn_started", i), start).is_some());
         }
+        // Counters: the first at once, then one a second, the last always.
+        let at = start + Duration::from_secs(5);
+        assert!(pace.take(row("open", "row", 20), at).is_some());
+        assert!(pace.take(row("open", "usage_stats", 21), at).is_none());
+        assert!(pace.take(row("open", "row", 22), at + Duration::from_millis(500)).is_none());
+        assert!(pace.flush(at + Duration::from_millis(900)).is_empty());
+        let due = pace.flush(at + Duration::from_millis(1000));
+        assert_eq!(due.iter().map(|t| seq(t)).collect::<Vec<_>>(), vec![22]);
+        // Another chat waits the whole interval.
+        assert!(pace.take(row("other", "row", 1), at).is_some());
+        assert!(pace.take(row("other", "row", 2), at).is_none());
+        assert!(pace.flush(at + Duration::from_millis(2900)).is_empty());
+        assert_eq!(pace.flush(at + Duration::from_millis(3000)).len(), 1);
         pace.note_request(r#"{"jsonrpc":"2.0","id":5,"method":"_acpmux/detach","params":{"sessionId":"open"}}"#);
-        assert!(pace.take(row("open", "row", 10), start).is_some());
-        assert!(pace.take(row("open", "row", 11), start).is_none());
+        let later = at + Duration::from_secs(10);
+        assert!(pace.take(row("open", "status", 30), later).is_some());
+        assert!(pace.take(row("open", "status", 31), later).is_none(), "detached: a chat like any other");
     }
 
     #[test]
