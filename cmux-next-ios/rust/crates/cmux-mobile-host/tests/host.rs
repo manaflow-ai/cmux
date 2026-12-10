@@ -1494,6 +1494,11 @@ async fn a_phone_the_app_lets_in_by_itself_is_never_told_it_is_asked() {
         // A machine's ask under this phone's id and keys is not this phone's.
         AskingRequest { kind: cmux_mobile_host::peer::PeerKind::Mac, ..asking_about(&fixture, &keys) },
     ]);
+    // hostd sees that set before the list comes: this phone hears nothing of it.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), channel.recv()).await.is_err(),
+        "another device's ask told this phone something"
+    );
     // The app's list is in, with this phone: served, and the next frame is `ok`.
     fixture.trust.as_ref().unwrap().send_replace(Some(trusting(&fixture, &keys)));
     assert_eq!(json_frame(channel.recv().await), serde_json::json!({"ok": true}));

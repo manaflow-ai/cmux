@@ -4,7 +4,7 @@ import CmuxMobileTransport
 import Foundation
 
 /// DEBUG only: plays a Mac's `auth` answers, at their times, through the phone's own
-/// ``LinkPairing/finish(_:macID:onWaiting:)``, so a simulator scene shows what the phone says while a
+/// ``LinkPairing/finish(_:macID:onHeld:onWaiting:)``, so a simulator scene shows what the phone says while a
 /// Mac holds it or asks its person (PairingLaunchBannerUITests, `-cmux-mobile-demo pairing-*`). The
 /// Mac's challenge carries no identity proof and nothing is pinned, as for an older Mac; the phone
 /// signs with throwaway keys in memory.

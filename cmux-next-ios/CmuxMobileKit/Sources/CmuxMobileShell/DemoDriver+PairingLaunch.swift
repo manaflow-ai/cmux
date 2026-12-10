@@ -3,7 +3,7 @@ import CmuxMobileLive
 import Foundation
 
 /// `-cmux-mobile-demo pairing-*`: the Chief tab while the phone's own pairing code
-/// (``LinkPairing/finish(_:macID:onWaiting:)``) answers a Mac's `auth` frames as hostd sends them
+/// (``LinkPairing/finish(_:macID:onHeld:onWaiting:)``) answers a Mac's `auth` frames as hostd sends them
 /// (``LinkPairingRehearsal``). 2026-12-09: a paired phone's Chief tab said "Approve this iPhone" for a
 /// few seconds at launch, then connected.
 /// - `pairing-reconnect`: a paired phone reconnects while its Mac's app decides by itself (its list
