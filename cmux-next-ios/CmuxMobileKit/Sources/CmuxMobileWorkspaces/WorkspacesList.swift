@@ -1498,7 +1498,8 @@ public struct WorkspacesList: View {
             agentDestinations: NewAgentChatDestination.all(creator),
             createOn: { start, directory, macID in create(start, directory: directory, on: macID) },
             browsesFolders: target.map { creator.options(on: $0.id).directories && creator.folders.offersBrowsing(on: $0.id) } ?? false,
-            unavailable: { newWorkspaceUnavailable() }
+            unavailable: { newWorkspaceUnavailable() },
+            floats: { [listControl] in listControl.floatingControl = $0 }
         ) { start, directory in
             create(start, directory: directory, on: target?.id)
         }
