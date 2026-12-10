@@ -359,3 +359,33 @@ class WindowServerProbe(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class PushPreemptsKeepWarm(unittest.TestCase):
+    def _apply(self, owner, background=False):
+        seen = {}
+
+        class Stop(Exception):
+            pass
+
+        def busy(p, state, o, wait_s, slot):
+            seen["wait_s"] = wait_s
+            raise Stop
+
+        args = mock.Mock(slot="a", background=background, owner=owner, branch=owner, lease=None, holder=None)
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(loop, "slot_paths", return_value={"cache": Path(d)}), \
+                mock.patch.object(loop, "load_state", return_value={"ready": True}), \
+                mock.patch.object(loop, "live_lease", return_value=None), \
+                mock.patch.object(loop, "host_idle", return_value=True), \
+                mock.patch.object(loop, "preempt_keep_warm", return_value="stopped keep-warm build 1") as pre, \
+                mock.patch.object(loop, "Busy", side_effect=busy):
+            with self.assertRaises(Stop):
+                loop.remote_apply(args)
+        return pre.called, seen["wait_s"]
+
+    def test_a_push_stops_the_rewarm_and_waits_for_the_lock(self):
+        self.assertEqual(self._apply("lane/x"), (True, 30))
+
+    def test_keep_warm_and_background_never_preempt(self):
+        self.assertEqual(self._apply(loop.KEEP_WARM_OWNER), (False, 0))
+        self.assertEqual(self._apply("lane/x", background=True), (False, 0))

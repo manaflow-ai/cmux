@@ -1731,7 +1731,13 @@ def remote_apply(args) -> int:
     # setup itself (owner "lease NAME") and everyone else keep the immediate refusal.
     owner = getattr(args, "owner", None) or args.branch or "?"
     holder_push = bool(lease) and not str(owner).startswith("lease ")
-    with Busy(p, state, owner, wait_s=HOLDER_WAIT_S if holder_push else 0, slot=args.slot):
+    # A person's push outranks keep-warm's background rewarm, as a lease does: stop that build (its incremental
+    # state survives) and take the slot, never a refusal (2026-12-10: two pushes right after a warm Mac's reboot
+    # both died in 22-28 s on "slot-a busy: keep-warm's background build"). keep-warm's own refresh never preempts.
+    if not args.background and owner != KEEP_WARM_OWNER:
+        out["preempted"] = preempt_keep_warm(p)
+    with Busy(p, state, owner, wait_s=HOLDER_WAIT_S if holder_push else (30 if out.get("preempted") else 0),
+              slot=args.slot):
         try:
             t = time.monotonic()
             if args.fetch:
