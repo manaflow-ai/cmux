@@ -35,8 +35,11 @@ use std::sync::LazyLock;
 /// the tree.
 pub const LIST_WORKSPACES_SNAPSHOT_CAPABILITY: &str = "list-workspaces-snapshot-v1";
 
-/// How long a snapshot stays after its last page request.
-pub(crate) const SNAPSHOT_IDLE: Duration = Duration::from_secs(60);
+/// How long a snapshot stays after its last page request. Long enough for a reader whose link
+/// dropped to dial again and ask its next page: over a relay of 25 KB/s shared with a chat's and
+/// a browser's streams a new link's first answer took 27 s, and with 60 s here the snapshot was
+/// gone before the next page was asked, so the read started over (link_list_bench, 2026-12-09).
+pub(crate) const SNAPSHOT_IDLE: Duration = Duration::from_secs(180);
 
 /// `snapshot` on `list-workspaces`: `true` to take one (the first page), or the id the first
 /// page named (every later page). `false` asks for none.

@@ -1698,7 +1698,7 @@ carries `snapshot` and `page_tree_revision` (the daemon's `tree_revision` read
 before the copy); the first also carries `epoch` and `seq`, the
 `workspace-list-delta-v1` cursor of a read at or before the copy. The
 daemon holds the last 4 snapshots: a connection's new one replaces the one it
-took before, and a snapshot is dropped after its last page or 60 s after its
+took before, and a snapshot is dropped after its last page or 180 s after its
 last page request. A snapshot is named by its id, not by its connection: a
 page on any connection that names it is cut from it, so a client may read the
 pages on another connection than the one that took it, several requests at

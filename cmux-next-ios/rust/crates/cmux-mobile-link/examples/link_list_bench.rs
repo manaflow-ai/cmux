@@ -249,7 +249,7 @@ fn args() -> Args {
         stall_s: 15,
         ceiling_s: 180,
         rebind_s: 2,
-        snapshot_idle_s: 60,
+        snapshot_idle_s: 180,
         drop_s: 0,
         redial_s: 1,
         limit_s: 300,
