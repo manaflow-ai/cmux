@@ -8898,6 +8898,7 @@ export class AcpmuxDirectClient {
     this.shedHeld(this.promptsHeldIn(-Infinity, Infinity));
     const whole = result?.hasMore !== true;
     left.prompts = left.prompts.filter((head) => head.seq > page.at(-1)!.seq);
+    left.promptTotal = left.prompts.length;
     if (whole) this.newerLeft = undefined;
     else {
       left.after = page.at(-1)!.seq;
@@ -8954,7 +8955,12 @@ export class AcpmuxDirectClient {
         (head) => head.seq > after,
       ),
     );
-    this.newerLeft = { after, live: heard, prompts };
+    this.newerLeft = {
+      after,
+      live: heard,
+      prompts: prompts.slice(-MAX_HELD_PROMPT_HEADS),
+      promptTotal: prompts.length,
+    };
     this.shedPrompts = PromptHeads.EMPTY;
     this.shedSteerByPromptId.clear();
     this.shedPromptsVersion += 1;
@@ -8996,7 +9002,7 @@ export class AcpmuxDirectClient {
       kept.left === left &&
       kept.after === left.after &&
       kept.prompts === left.prompts &&
-      kept.count === left.prompts.length &&
+      kept.count === left.promptTotal &&
       kept.index === index &&
       kept.held === heldVersion &&
       kept.withdrawn === withdrawnVersion
@@ -9018,6 +9024,9 @@ export class AcpmuxDirectClient {
     const extraSteers = new Set<string>();
     for (const head of left.prompts) if (head.steer && head.promptId) extraSteers.add(head.promptId);
     let list = mergeWithoutDuplicateSteers(base, left.prompts, extraSteers, from, Infinity);
+    // When no prompt index is available, the retained newer tail still stands for every prompt
+    // left above the window. Keep that omitted prefix as count-only rail geometry.
+    if (!index && left.promptTotal > list.length) list = { ...list, totalLength: left.promptTotal };
     const heldSteers = this.rows.heldSteerPromptIds();
     if (heldSteers.size > 0 || this.withdrawnSteerIds.size > 0) {
       const omitIds = new Set<string>(this.withdrawnSteerIds);
@@ -9028,7 +9037,7 @@ export class AcpmuxDirectClient {
       left,
       after: left.after,
       prompts: left.prompts,
-      count: left.prompts.length,
+      count: left.promptTotal,
       index,
       held: heldVersion,
       withdrawn: withdrawnVersion,
@@ -12604,7 +12613,7 @@ export class AcpmuxDirectClient {
       : this.seqHistoryLeft() || this.nativeBefore() !== undefined;
     const earlierPrompts = this.shownEarlierPrompts();
     const promptCount = this.promptCountAwaited();
-    const noOlderTurns = this.hasNoOlderTurns(canLoadOlder, shownRows, earlierPrompts.length);
+    const noOlderTurns = this.hasNoOlderTurns(canLoadOlder, shownRows, PromptHeads.total(earlierPrompts));
     this.listener({
       type: "snapshot",
       protocolVersion: 1,
@@ -12719,7 +12728,7 @@ export class AcpmuxDirectClient {
       commands: this.commands,
       canLoadOlder,
       ...(noOlderTurns ? { noOlderTurns: true } : {}),
-      ...(earlierPrompts.length ? { earlierPrompts } : {}),
+      ...(PromptHeads.total(earlierPrompts) > 0 ? { earlierPrompts } : {}),
       ...(promptCount !== undefined ? { promptCount } : {}),
       historyFrom: this.firstSeq,
       heldFromAt: this.events[0]?.at,
