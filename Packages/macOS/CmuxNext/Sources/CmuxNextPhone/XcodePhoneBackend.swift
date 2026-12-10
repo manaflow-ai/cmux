@@ -10,11 +10,23 @@ public import Foundation
 public struct XcodePhoneBackend: PhoneBackend {
     private let runner: any PhoneCommandRunning
     private let hid: (any SimulatorHIDSending)?
+    /// The Xcode every `xcrun` here uses (`DEVELOPER_DIR`); nil: `xcode-select`'s.
+    private let developerDirectory: String?
 
-    /// - Parameter hid: the simulator input path; nil leaves touch, keys and buttons off.
-    public init(runner: any PhoneCommandRunning = PhoneProcessRunner(), hid: (any SimulatorHIDSending)? = nil) {
-        self.runner = runner
+    /// - Parameters:
+    ///   - runner: runs the commands; nil runs them under `xcrun` with `developerDirectory`.
+    ///   - developerDirectory: the Xcode to use (``SimulatorKitHID/selectedDeveloperDirectory(environment:)``).
+    ///   - hid: the simulator input path; nil leaves touch, keys and buttons off.
+    public init(runner: (any PhoneCommandRunning)? = nil, developerDirectory: String? = nil, hid: (any SimulatorHIDSending)? = nil) {
+        self.runner = runner ?? PhoneProcessRunner(developerDirectory: developerDirectory)
+        self.developerDirectory = developerDirectory
         self.hid = hid
+    }
+
+    /// The app's backend: input through `simulatorKit`, and every `xcrun` on the Xcode it loaded from. With
+    /// `xcode-select`'s choice instead, a Mac that selects the Command Line Tools listed no phones.
+    public init(simulatorKit: SimulatorKitHID) {
+        self.init(developerDirectory: simulatorKit.developerDirectory, hid: simulatorKit)
     }
 
     public func devices() async throws -> [PhoneDevice] {
@@ -153,7 +165,9 @@ public struct XcodePhoneBackend: PhoneBackend {
 
     public func logCommand(_ id: PhoneDeviceID) async throws -> [String] {
         guard id.mode == .simulator else { throw PhoneError.unsupported(mode: id.mode, what: "logs") }
-        return ["/usr/bin/xcrun", "simctl", "spawn", id.raw, "log", "stream", "--style", "compact", "--level", "info"]
+        let xcrun = ["/usr/bin/xcrun", "simctl", "spawn", id.raw, "log", "stream", "--style", "compact", "--level", "info"]
+        guard let developerDirectory else { return xcrun }
+        return ["/usr/bin/env", "DEVELOPER_DIR=\(developerDirectory)"] + xcrun
     }
 
     private func requireHID(_ input: PhoneInput) throws -> any SimulatorHIDSending {

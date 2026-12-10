@@ -27,17 +27,18 @@ extension PhoneTabView {
         notesField.isBordered = false
         notesField.drawsBackground = false
         notesField.font = .systemFont(ofSize: NSFont.systemFontSize)
-        let dockRow = NSStackView(views: [homeButton, switcherButton, lockButton, PhoneTabChrome.divider(),
+        let dockRow = NSStackView(views: [homeButton, switcherButton, lockButton, dockDivider,
                                           shotButton, recordButton, notesField, sendButton])
         dockRow.orientation = .horizontal
         dockRow.spacing = 2
         dockRow.edgeInsets = NSEdgeInsets(top: 4, left: 8, bottom: 4, right: 8)
         // A narrow pane drops the least needed controls instead of drawing them over each other.
-        let drop: [(NSView, Float)] = [(notesField, 150), (sendButton, 200), (recordButton, 300),
+        // The divider leaves just before the last capture button, so it never ends the row.
+        let drop: [(NSView, Float)] = [(notesField, 150), (sendButton, 200), (recordButton, 300), (dockDivider, 349),
                                        (shotButton, 350), (lockButton, 400), (switcherButton, 405), (homeButton, 410)]
         for (view, priority) in drop { dockRow.setVisibilityPriority(NSStackView.VisibilityPriority(rawValue: priority), for: view) }
         let dock = PhoneTabChrome.glass(dockRow, radius: 22)
-        let pill = PhoneTabChrome.glass(picker, radius: 16)
+        let pill = PhoneTabChrome.glass(PhoneTabChrome.inset(picker, horizontal: 14), radius: 16)
         screen.setAccessibilityLabel(PhoneStrings.screenLabel)
         connectScreen()
         status.textColor = .secondaryLabelColor

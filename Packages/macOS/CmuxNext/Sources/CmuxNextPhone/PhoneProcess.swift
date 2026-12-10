@@ -26,8 +26,10 @@ final class PhoneProcess: PhoneRunningCommand, Sendable {
     private let state = Mutex(State())
     private let killTimer = DemandTimer(owner: "phone.process.deadline")
 
-    init(launcher: URL?, arguments: [String], stdin: Data?, stdoutFile: URL?, captureStdout: Bool) throws {
+    init(launcher: URL?, arguments: [String], environment: [String: String]? = nil, stdin: Data?, stdoutFile: URL?,
+         captureStdout: Bool) throws {
         let process = Process()
+        if let environment { process.environment = environment }
         if let launcher {
             process.executableURL = launcher
             process.arguments = arguments

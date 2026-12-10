@@ -31,6 +31,20 @@ enum PhoneTabChrome {
         return material
     }
 
+    /// `content` with `horizontal` points of room on each side, so text inside a pill never meets its edge.
+    static func inset(_ content: NSView, horizontal: CGFloat) -> NSView {
+        let box = NSView()
+        content.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: horizontal),
+            content.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -horizontal),
+            content.topAnchor.constraint(equalTo: box.topAnchor),
+            content.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+        ])
+        return box
+    }
+
     /// A 32 pt borderless symbol button; its name is the tooltip and the accessibility label.
     static func styleIcon(_ button: NSButton, title: String, symbol: String, target: AnyObject, action: Selector) {
         button.title = ""

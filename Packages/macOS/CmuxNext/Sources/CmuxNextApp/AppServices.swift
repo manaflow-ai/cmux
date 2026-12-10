@@ -349,7 +349,7 @@ final class AppServices {
         let folder = SidebarSnapshotFile.buildDirectory(launch: environment.launch).appending(path: "phone", directoryHint: .isDirectory)
         // One SimulatorKit host serves the iOS backend's input and the phone tabs' live screens.
         let simulatorKit = SimulatorKitHID(developerDirectory: SimulatorKitHID.selectedDeveloperDirectory())
-        let backend = PlatformPhoneBackend(ios: XcodePhoneBackend(hid: simulatorKit),
+        let backend = PlatformPhoneBackend(ios: XcodePhoneBackend(simulatorKit: simulatorKit),
                                            android: AndroidSDK.locate().map { AndroidPhoneBackend(sdk: $0) })
         return PhoneService(backend: backend, recordings: folder.appending(path: "recordings", directoryHint: .isDirectory),
                             scratch: FileManager.default.temporaryDirectory.appending(path: "cmux-phone", directoryHint: .isDirectory),

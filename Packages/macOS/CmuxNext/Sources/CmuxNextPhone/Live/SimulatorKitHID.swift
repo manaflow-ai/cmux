@@ -15,6 +15,8 @@ import CmuxNextCompat
 @MainActor
 public final class SimulatorKitHID: SimulatorHIDSending {
     private let runtime: SimulatorKitRuntime
+    /// The Xcode this loads SimulatorKit from; `xcrun` uses the same one (``XcodePhoneBackend/init(simulatorKit:)``).
+    public nonisolated let developerDirectory: String
     private let clock: any Clock<Duration>
     private var transports: [String: SimulatorHIDTransport] = [:]
     private var screens: [String: SimulatorScreenSource] = [:]
@@ -26,6 +28,7 @@ public final class SimulatorKitHID: SimulatorHIDSending {
     ///   - clock: paces touch events; tests pass a virtual clock.
     public init(developerDirectory: String, clock: any Clock<Duration> = ContinuousClock()) {
         runtime = SimulatorKitRuntime(developerDirectory: developerDirectory)
+        self.developerDirectory = developerDirectory
         self.clock = clock
     }
 

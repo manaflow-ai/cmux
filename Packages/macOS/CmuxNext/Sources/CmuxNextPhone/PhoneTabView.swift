@@ -19,6 +19,8 @@ public final class PhoneTabView: NSView {
     let recordButton = NSButton()
     let sendButton = NSButton()
     let notesField = NSTextField()
+    /// The hairline between the dock's hardware buttons and its capture buttons.
+    let dockDivider = PhoneTabChrome.divider()
     let screen = PhoneScreenView(frame: .zero)
     /// The simulator streaming into ``screen`` now, if any.
     private var liveUDID: String?
@@ -101,6 +103,8 @@ public final class PhoneTabView: NSView {
         homeButton.isHidden = !caps.contains(.buttons)
         lockButton.isHidden = !caps.contains(.buttons)
         switcherButton.isHidden = !caps.contains(.buttons)
+        // The divider separates two groups; with no hardware buttons there is nothing before it.
+        dockDivider.isHidden = !caps.contains(.buttons)
         homeButton.isEnabled = ready
         lockButton.isEnabled = ready
         switcherButton.isEnabled = ready
