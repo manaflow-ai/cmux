@@ -370,7 +370,9 @@ class Transport(unittest.TestCase):
 
     def test_a_write_broken_off_is_not_sent_again(self):
         server = self.serve(self.SHORT)
-        with self.assertRaises(deadline_http.BrokenAnswer):
+        # The server closes with the request's body unread, so the kernel may reset the connection before the
+        # short body is read: that reset is an OSError, raised as one (cmux-ci job 9c0046b0, 2026-12-09).
+        with self.assertRaises((deadline_http.BrokenAnswer, ConnectionResetError)):
             deadline_http.request(urllib.request.Request(server.url, data=b"{}", method="POST"), 2)
         self.assertEqual(len(server.requests), 1)
 
