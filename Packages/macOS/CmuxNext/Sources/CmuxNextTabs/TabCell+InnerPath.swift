@@ -54,11 +54,11 @@ extension TabCell {
         // sample's form: its icon alone, then its icon and the x where the title belongs (a narrow selected
         // tab's x) for a frame, then its title (Leo 2026-11-23, ask-3fda3b3a7e: "the animations are weird").
         let restForm = resolved(modelWidth)
-        let opens = closingVisibility == nil && !restForm.isHidden
+        let opens = closingForm == nil && !restForm.isHidden
             && (innerPath?.opens == true || resolved(CGFloat(keys[0]) / scale).isHidden)
         // The form of every sample, chosen for the whole path before any is laid out: each part
         // changes at most once between what shows now and the rest form at the end.
-        let forms: [TabChromeVisibility?] = closingVisibility != nil ? keys.map { _ in nil }
+        let forms: [TabChromeVisibility?] = closingForm != nil ? keys.map { _ in nil }
             : opens ? keys.map { _ in restForm } : TabChromeVisibility.path(
             widths: keys.map { CGFloat($0) / scale },
             from: shownForm(shownNow),

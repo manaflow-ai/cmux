@@ -114,7 +114,7 @@ public final class LiveCoordinator {
             case .paired: self = .allowed
             case .denied: self = .refused
             case .failed(let reason): self = .failed(reason, canRetry: reason != LinkPairing.identityChanged)
-            case .idle: return nil
+            case .idle, .held: return nil
             }
         }
 
@@ -316,6 +316,9 @@ public final class LiveCoordinator {
     /// the list says it could not load them (with Retry), instead of a
     /// skeleton that never ends. Each try of a rebind gets it too (`rebindWorkspaces`).
     static let workspacesDeadline: Duration = .seconds(10)
+    /// How many `workspacesDeadline` windows in a row may bring nothing of the list while the link
+    /// itself still carries frames from the Mac (`armWorkspacesDeadline`): a minute in all.
+    static let workspacesQuietWindows = 6
     /// What the Mac's status line says when the list did not come by `workspacesDeadline`.
     static let workspacesLate = "the Mac didn't send its workspaces"
     /// How long a link must have no route before its return binds a list whose tries ran out

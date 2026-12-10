@@ -22,12 +22,15 @@ advisory: no rule requires its checks.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import fnmatch
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,35 +48,46 @@ import job_input_fingerprint  # noqa: E402
 ARCHS = ("arm64",)
 WORKFLOW = ".github/workflows/nightly-pr-build.yml"
 
+
+def helper_profile(script: Path) -> dict[str, str]:
+    profile = re.search(r"^(?:size|release)_profile=\(([^)\n]+)\)$", script.read_text(), re.M)
+    if not profile:
+        raise ValueError(f"{script}: missing literal Cargo release profile")
+    settings = profile[1].split()
+    if any(not re.fullmatch(r"CARGO_PROFILE_RELEASE_[A-Z_]+=[a-z0-9]+", setting) for setting in settings):
+        raise ValueError(f"{script}: expected literal CARGO_PROFILE_RELEASE_* assignments")
+    return dict(setting.split("=", 1) for setting in settings)
+
+
 # Each Rust helper the Nightly bundles (scripts/ci/nightly-steps/app-build-mobile-host.sh and
 # chief-build.sh), as its build script builds it: the working directory, the cargo arguments past
-# `build --locked --release --target T`, and the release profile it sets. tests/test_nightly_pr_build.py
-# reads the build scripts and fails when one of these no longer matches them.
-HELPERS = (
+# `build --locked --release --target T`, and whether it sets a release profile.
+HELPER_RECIPES = (
     {
         "name": "cmux-rd (Screen Sharing helper)",
         "script": "scripts/cmux-next/build-screen-sharing-helper.sh",
         "dir": "cmux-tui/crates/cmux-rd-host",
         "args": ["--no-default-features", "--features", "link computer-use", "--bin", "cmux-rd"],
-        "profile": {"CARGO_PROFILE_RELEASE_LTO": "fat", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "1",
-                    "CARGO_PROFILE_RELEASE_DEBUG": "0"},
+        "uses_profile": True,
     },
     {
         "name": "cmux-mobile-host",
         "script": "scripts/cmux-next/build-mobile-host.sh",
         "dir": "cmux-next-ios/rust",
         "args": ["--package", "cmux-mobile-host", "--bin", "cmux-mobile-host"],
-        "profile": {"CARGO_PROFILE_RELEASE_LTO": "fat", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS": "1",
-                    "CARGO_PROFILE_RELEASE_PANIC": "abort"},
+        "uses_profile": True,
     },
     {
         "name": "optchat-chief",
         "script": "scripts/cmux-next/build-optchat-chief.sh",
         "dir": "Native/OptChat/optchat-chief",
         "args": ["--bin", "optchat-chief"],
-        "profile": {},
+        "uses_profile": False,
     },
 )
+
+HELPERS = tuple({**helper, "profile": helper_profile(ROOT / helper["script"]) if helper["uses_profile"] else {}}
+                for helper in HELPER_RECIPES)
 
 # What the helpers compile from: their trees, the cmux-tui crates they use by path, the toolchain pins
 # and this check itself. The key is these paths' object ids at the commit.
@@ -128,7 +142,7 @@ def helper_key(rev: str, root: Path = ROOT, recipe_rev: str | None = None) -> st
     ids = job_input_fingerprint.object_ids(str(root), rev, source_inputs)
     ids.update(job_input_fingerprint.object_ids(str(root), recipe,
                                                 ["scripts/ci/nightly_pr_build.py", WORKFLOW]))
-    raw = json.dumps({"job": "nightly-pr-build-helpers", "inputs": ids, "helpers": HELPERS}, sort_keys=True)
+    raw = json.dumps({"job": "nightly-pr-build-helpers", "inputs": ids}, sort_keys=True)
     return "nightly-pr-build-helpers-" + hashlib.sha256(raw.encode()).hexdigest()
 
 
@@ -143,21 +157,60 @@ def keys(rev: str, root: Path = ROOT, recipe_rev: str | None = None) -> dict[str
     return out
 
 
+def _run_helper(helper: dict[str, object], root: Path) -> tuple[str, int, float]:
+    """Run one helper check and return its name, exit status, and elapsed seconds.
+
+    The three helpers live in separate Cargo workspaces and target directories. Running them together
+    shortens the job's critical path while the line prefix keeps concurrent Cargo output attributable.
+    """
+    name = str(helper["name"])
+    command = ["cargo", "check", "--locked", "--release", *helper["args"]]  # type: ignore[index]
+    started = time.monotonic()
+    print(f"==> {name}: {' '.join(command)} (in {helper['dir']})", flush=True)
+    profile = helper_profile(root / str(helper["script"])) if helper["uses_profile"] else {}
+    env = {**os.environ, **profile}
+    status = 127
+    try:
+        process = subprocess.Popen(
+            command,
+            cwd=root / str(helper["dir"]),
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+        )
+        assert process.stdout is not None
+        for line in process.stdout:
+            print(f"[{name}] {line}", end="", flush=True)
+        status = process.wait()
+    except OSError as error:
+        print(f"[{name}] failed to start cargo: {error}", flush=True)
+    elapsed = time.monotonic() - started
+    print(f"<== {name}: cargo exited {status} after {elapsed:.1f}s", flush=True)
+    return name, status, elapsed
+
+
 def run_helpers(root: Path = ROOT) -> int:
     failed = []
-    for helper in HELPERS:
-        command = ["cargo", "check", "--locked", "--release", *helper["args"]]
-        print(f"::group::{helper['name']}: {' '.join(command)} (in {helper['dir']})", flush=True)
-        env = {**os.environ, **helper["profile"]}
-        status = subprocess.run(command, cwd=root / helper["dir"], env=env).returncode
-        print("::endgroup::", flush=True)
-        if status != 0:
-            failed.append(helper["name"])
-            print(f"::error title=nightly helper build::{helper['name']} does not build the way the Nightly "
-                  f"builds it ({helper['script']}): cargo exited {status}", flush=True)
+    started = time.monotonic()
+    # Each helper has its own Cargo workspace/target directory. Keep all checks running even when one
+    # fails so a single CI run reports every broken Nightly helper and its measured duration.
+    with ThreadPoolExecutor(max_workers=len(HELPER_RECIPES), thread_name_prefix="nightly-helper") as pool:
+        futures = [pool.submit(_run_helper, helper, root) for helper in HELPER_RECIPES]
+        for future in as_completed(futures):
+            name, status, _elapsed = future.result()
+            if status != 0:
+                helper = next(item for item in HELPER_RECIPES if item["name"] == name)
+                failed.append(name)
+                print(f"::error title=nightly helper build::{name} does not build the way the Nightly "
+                      f"builds it ({helper['script']}): cargo exited {status}", flush=True)
+    elapsed = time.monotonic() - started
     if failed:
+        print(f"Nightly helper checks failed after {elapsed:.1f}s: {', '.join(sorted(failed))}", flush=True)
         return 1
-    print(f"OK: {len(HELPERS)} Nightly Rust helpers build in release with the Nightly's features.")
+    print(f"OK: {len(HELPERS)} Nightly Rust helpers build in release with the Nightly's features "
+          f"in {elapsed:.1f}s (parallel critical path).", flush=True)
     return 0
 
 

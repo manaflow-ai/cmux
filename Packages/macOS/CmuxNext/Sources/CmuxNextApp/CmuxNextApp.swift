@@ -41,16 +41,16 @@ public struct CmuxNextApp {
         CloudAuth.captureLaunchEnvironment()
         // This process's only environment writes, then the freeze: a write
         // after it stops a debug build (ProcessEnvironmentGuard).
-        Self.prepareLaunchEnvironment()
+        let launchLines = [openFiles?.line, Self.prepareLaunchEnvironment()].compactMap { $0 } // the launch's lines for the app's log, in their order; written below, once this copy knows whether it stays
         // A second copy of this bundle for this user hands off to the running one and exits, before it reads the relaunch-focus
         // record or a session and before CEF (SingleInstanceGuard); one the opt-out starts beside it gets no Chromium (CEFSecondCopy).
-        let claim = SingleInstanceGuard.current.resolve(); if case .handOff(let activates) = claim { SingleInstanceGuard.handOff(activates: activates) }
+        let claim = SingleInstanceGuard.current.resolve(); if case .handOff(let activates) = claim { FileHandle.standardError.write(Data(launchLines.map { $0 + "\n" }.joined().utf8)); SingleInstanceGuard.handOff(activates: activates) } // concurrency-allow: a copy that hands off opens no window and exits: its launch lines on this thread, as before
         if claim == .launchBeside { CEFSecondCopy.refuseStart() }
         DebugTimings.markLaunch("main.setup_done") // main_start to here: malloc zone, signals, environment, SingleInstanceGuard
         // Pure launch work (action catalog, string tables) overlaps AppKit's start.
         LaunchWarmup.start(); AcpmuxEnvironment.startBuildHomeAdoption() // the old homes' adoption, before anything awaits it
         DebugTimings.markLaunch("main.warmup_started")
-        var environment = AppEnvironment.current(openFiles: openFiles) // shells get the launch limit back
+        var environment = AppEnvironment.current(openFiles: openFiles); launchLines.forEach(environment.output.write) // shells get the launch limit back; the launch lines go to their writer only here: it is a thread, and none starts before the freeze or the single-instance claim
         environment.secondCopy = claim == .launchBeside; environment.marksRun = !environment.secondCopy // a second copy's run is its first copy's
         // An unclicked update relaunch comes back behind; a clicked or frontmost one comes back to front (`UpdateRelaunchFront`).
         (environment.relaunchBehind, environment.relaunchToFront) = UpdateRelaunchFront.consumeAtLaunch(noActivate: environment.noActivate); if environment.relaunchToFront || environment.relaunchBehind != nil { environment.launchDisplay = AppEnvironment.launchDisplay(ProcessInfo.processInfo.environment, build: environment.launch.build, isUpdateRelaunch: true) }; DebugTimings.markLaunch("main.environment")

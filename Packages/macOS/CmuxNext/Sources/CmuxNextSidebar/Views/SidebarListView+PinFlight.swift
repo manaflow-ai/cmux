@@ -40,7 +40,7 @@ extension SidebarListViewComponents {
         let pinned = SidebarDocStore.pinnedSection
         // The workspaces Pinned draws now (the block as it is on screen) and those the new blocks put there.
         let drawn = drawnPins()
-        let joining = Set((blocks.sections[pinned]?.items ?? []).compactMap { blocks.infos[$0.id]?.workspace })
+        let joining = Set(blocks.items(of: pinned).compactMap { blocks.infos[$0.id]?.workspace })
         // The App's pin state answers before the blocks do when the rows reload first: asked of rows that leave the list
         // and of the few workspaces Pinned draws. Without it (a list with no App), the blocks alone decide. A workspace
         // the App no longer has (closed) is neither: its tile leaves with no flight.
@@ -96,8 +96,10 @@ extension SidebarListViewComponents {
     private func drawnPins() -> [WorkspaceID: NSView] {
         let pinned = SidebarDocStore.pinnedSection
         var drawn: [WorkspaceID: NSView] = [:]
-        for case let block as SidebarBlockRowView in rowViews.values where block.key == .block(pinned) {
-            guard let content = block.region.content, let section = content.sections.first(where: { $0.id.rawValue == pinned }) else { continue }
+        // Every block of Pinned: a band cut into runs draws one per run (`SidebarBandRuns`).
+        for case let block as SidebarBlockRowView in rowViews.values {
+            guard case let .block(key) = block.key, SidebarBandRuns.section(ofKey: key) == pinned,
+                  let content = block.region.content, let section = content.sections.first(where: { $0.id.rawValue == pinned }) else { continue }
             for item in section.items {
                 if let workspace = content.infos[item.id]?.workspace, let view = block.region.itemView(item.id) { drawn[workspace] = view }
             }
@@ -141,13 +143,14 @@ extension SidebarListViewComponents {
     /// The workspaces the rows and the blocks disagree on: a pinned one still listed or not yet in Pinned, an unpinned
     /// one still in Pinned or not yet listed. A workspace the App does not have (closed) is in neither half.
     private func halfPins(_ isPinned: (WorkspaceID) -> Bool?, _ blocks: SidebarListBlocks) -> Set<WorkspaceID> {
-        let inPinned = Set((blocks.sections[SidebarDocStore.pinnedSection]?.items ?? []).compactMap { blocks.infos[$0.id]?.workspace })
+        let inPinned = Set(blocks.items(of: SidebarDocStore.pinnedSection).compactMap { blocks.infos[$0.id]?.workspace })
         // The tiles Pinned draws now: an unpinned one the new blocks dropped before its row is listed.
         let drawn = Set(drawnPins().keys)
         var shown = inPinned.union(drawn)
         for key in rowViews.keys { if case let .workspace(id) = key { shown.insert(id) } }
         return shown.filter { id in
-            guard let pins = isPinned(id) else { return false }
+            // A member pinned inside its group stays listed: it is no half of a pin to the band.
+            guard let pins = isPinned(id), model.workspace(id)?.isPinnedInGroup != true else { return false }
             let (listed, pinned) = (model.workspace(id) != nil, inPinned.contains(id))
             return pins ? listed || !pinned : pinned ? listed : !listed && drawn.contains(id)
         }
@@ -161,7 +164,7 @@ extension SidebarListViewComponents {
         if carried.pins {
             let pinned = SidebarDocStore.pinnedSection
             guard !listed, let blocks,
-                  let item = blocks.sections[pinned]?.items.first(where: { blocks.infos[$0.id]?.workspace == id }) else { return }
+                  let item = blocks.items(of: pinned).first(where: { blocks.infos[$0.id]?.workspace == id }) else { return }
             flight.docItems = [item.id.rawValue]
         } else {
             guard listed else { return }
@@ -204,7 +207,10 @@ extension SidebarListViewComponents {
             convert(rect, from: sub).offsetBy(dx: -card.minX, dy: -card.minY)
         }
         let pin = Self.pinGlyph(of: view)
-        let title: NSView? = (view as? WorkspaceRowView)?.title ?? (view as? SidebarItemRowView)?.title
+        // A tile's name draws through its marquee label (`SidebarMarqueeTitle`) unless the look keeps its own label.
+        let tile = view as? SidebarItemRowView
+        let tileName: NSView? = tile.map { $0.titleMarquee.label.isHidden ? $0.title : $0.titleMarquee.label }
+        let title: NSView? = (view as? WorkspaceRowView)?.title ?? tileName
         let name = title.flatMap { title -> SidebarPinCardParts.Part? in
             guard !title.isHiddenOrHasHiddenAncestor, title.bounds.width > 0 else { return nil }
             return Self.picture(of: title, frame: title.bounds).map { .init(image: $0, frame: inCard(title.bounds, of: title)) }

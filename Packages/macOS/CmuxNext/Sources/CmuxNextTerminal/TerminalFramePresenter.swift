@@ -13,7 +13,8 @@ import QuartzCore
 /// (`ghostty_surface_host_frame`): a drawn one becomes the layer's contents and the view takes the new bounds in that
 /// same commit; one not drawn yet keeps both (counted in ``Stats/keeps``, and past ``longKeepTicks`` refreshes in
 /// ``Stats/longKeeps``, as data: a late frame stays late and is never a main-thread wait, and the bounds never go without
-/// their frame, which would stretch or crop it). The pass never draws and never waits.
+/// their frame, which would stretch or crop it). The pass never draws and never waits. A layout change that shows in
+/// one frame also runs it in the step that placed its panes, for the frames already drawn (``passWithChange()``).
 ///
 /// In a spring the next refresh's size is known: after the pass, each terminal its pane's spring asked to
 /// (``TerminalSurfaceView/drawAhead(_:)``) gives Ghostty that size (a key resize's with its grid to the PTY), so the renderer draws it during the
@@ -29,20 +30,19 @@ import QuartzCore
 /// frame drawn at the new one shows (``TerminalSurfaceView/holdsScale(_:)``). The lock span holds only the present and
 /// the geometry; what follows the new size runs after it (``TerminalSurfaceView/frameDidLand()``).
 ///
-/// The program's redraw (RESIZE P0 12, Lawrence m55 "terminals: zero lag"): a resize whose grid went to the program with
-/// its size (``request(_:holdTicks:sentEpoch:)``, a key resize) shows its new size only with the frame Ghostty drew after
-/// the program's output at that grid (`GHOSTTY_HOST_FRAME_READY_PROGRAM`), for at most `holdTicks` refreshes from the
-/// send. Until then the view keeps its old bounds and the program's last frame, as for a frame not drawn yet; at the
-/// bound a frame of the size only (`READY`: the program's last picture clipped or padded) shows, so a program that does
-/// not redraw never stops the resize. Only a program-drawn screen holds (Ghostty's alternate screen,
-/// ``TerminalSurfaceView/programHoldTicks``); a primary-screen terminal shows Ghostty's reflow at the new size in the first
-/// frame. Each request has its own bound: a missed one never turns the hold off for later sizes. A split's, close's,
-/// zoom's or unzoom's move sends its grid with the size asked too, and holds the size's frame to the program's whole
-/// picture or the motion's end (``ridesCommitMotion(_:)``): a program that erases its screen at the new grid and
-/// repaints it later showed the terminal empty in the move. Ghostty wakes the main run loop when such a frame completes, so the pass that
-/// presents it runs at once, not at the next refresh. The divider and the pane chrome never wait: their layout never asks
-/// the presenter. Chromium does the same for a renderer's new size: the compositor keeps the old surface until the
-/// renderer submits a frame for the new size, then shows it with its bounds.
+/// The program's redraw: no size waits for it, but for one bounded case (``keepsForRepaint(_:of:age:)``: a zoom over a
+/// program seen to clear its primary screen at a new grid). A frame of the new size shows with its bounds as soon as
+/// Ghostty drew it, for every kind of resize: a key resize, a divider drag, a window resize, and a split's, close's,
+/// zoom's or unzoom's move (that one in the commit that changes the pane, ``ridesCommitMotion(_:)``). The grid goes to
+/// the program with the size asked of Ghostty, and what the program draws at that grid shows as it comes. A
+/// primary-screen terminal's first frame at the new size is its lines at the new grid. A program-drawn screen
+/// (Ghostty's alternate screen) shows the program's last picture at the new size, clipped or padded, never stretched,
+/// until the program draws: the program sizes itself in its own time, and nothing here waits for it. A frame Ghostty
+/// drew after the program's output at the grid (`GHOSTTY_HOST_FRAME_READY_PROGRAM`) is a ready frame like one of the
+/// size only (`READY`). Ghostty wakes the main run loop when a frame completes, so the pass that presents it runs at
+/// once, not at the next refresh. The divider and the pane chrome never wait: their layout never asks the presenter.
+/// Chromium does the same for a renderer's new size: the compositor keeps the old surface until the renderer submits a
+/// frame for the new size, then shows it with its bounds.
 final class TerminalFramePresenter {
     /// Refreshes a group of requests waits for its slowest member.
     static let groupTicks: UInt64 = 2
@@ -53,15 +53,10 @@ final class TerminalFramePresenter {
     static let passOrder: CFIndex = 1_999_999
     /// Refreshes a terminal whose bounds changed without a present is watched for its frame.
     static let watchLimit = 240
-    /// Refreshes from the grid's send a resize's new size waits for the program's redraw at that grid (RESIZE P0 12).
-    /// From the refresh the grid went in, not the request's (RESIZE P0 23): a grid the coalescer held to the next refresh
-    /// gave the program one refresh less (P0 22, film 034647).
-    /// Send -> first presented program frame, cmux21 1x 120 Hz (diag 2b50b18e): px-keys-held p99 11.7 ms, px-keys-single
-    /// p99 17.4 ms, about 2 refreshes; 3 covers p99 with one refresh of slack (m55: at most 3 refreshes from the send). A
-    /// grid the coalescer held waits at most one refresh more (or its 25 ms backstop when no refresh comes), so from the
-    /// request the worst case is 4 refreshes.
-    static let resizeHoldTicks: UInt64 = 3
-
+    /// Passes a size drawn ahead waits for its terminal's first frame (``TerminalSurfaceView/showsNoFrame``): the commit
+    /// after a pass shows that frame, and one more pass is for a display pass that had nothing to draw yet. A size that
+    /// still waits then is dropped, and the terminal's next placement asks its own.
+    static let firstFramePasses = 2
     /// What the presenters did, cumulative (diagnostics and tests).
     struct Stats: Equatable {
         var passes = 0
@@ -73,16 +68,15 @@ final class TerminalFramePresenter {
         var groupWaits = 0
         /// Passes that kept a request longer than ``longKeepTicks`` refreshes (its frame is late; it still keeps).
         var longKeeps = 0
-        /// Sizes drawn ahead of a spring's next refresh (``TerminalSurfaceView/applyAhead()``).
+        /// Passes that kept a zooming terminal's drawn frame of its new size for its program's repaint
+        /// (``keepsForRepaint(_:of:age:)``).
+        var repaintKeeps = 0
+        /// Sizes drawn ahead of a spring's next refresh (``TerminalSurfaceView/applyAhead(unshown:)``).
         var drawnAhead = 0
-        /// Passes that kept a frame of the size only while the program's redraw at its grid was due (``resizeHoldTicks``).
-        var programHolds = 0
-        /// Passes that kept a frame while a split, close, zoom or unzoom moved the pane.
-        var motionHolds = 0
-        /// Requests with a hold that showed the frame the program drew at their grid.
-        var programPresents = 0
-        /// Requests with a hold that showed a frame of the size only at the hold's bound (the program did not redraw).
-        var boundPresents = 0
+        /// Passes that kept a size drawn ahead back because its terminal showed no frame yet (``firstFramePasses``).
+        var firstFrameWaits = 0
+        /// Passes run in the step that placed a layout change's panes (``passWithChange()``); not in ``passes``.
+        var changePasses = 0
         var longestPass: Duration = .zero
     }
 
@@ -93,24 +87,15 @@ final class TerminalFramePresenter {
         weak var view: TerminalSurfaceView?
         /// The refresh it was made in: its group.
         var epoch: UInt64
-        var holdTicks: UInt64 = 0
-        var sentEpoch: UInt64 = 0
-        var generation: UInt64 = 0
-        var motionGeneration: UInt64 = 0
-
-        /// Whether the pass keeps `view`'s frame in state `state` for the program's redraw in refresh `epoch`.
-        func holdsForProgram(_ state: ghostty_host_frame_e, of view: TerminalSurfaceView, at epoch: UInt64) -> Bool {
-            if TerminalFramePresenter.holdsForCommitMotion(self, state: state, of: view, at: epoch) { return true }
-            guard state == GHOSTTY_HOST_FRAME_READY, holdTicks > 0 else { return false }
-            if view.gridReports.isWaiting { return true }
-            let sent = max(sentEpoch, view.frameOwnership.gridSentEpoch ?? sentEpoch)
-            return epoch &- sent < holdTicks
-        }
+        /// A size drawn ahead: the passes it has waited for its terminal's first frame (``firstFramePasses``).
+        var firstFrameWaits = 0
     }
 
     private struct Watch {
         weak var view: TerminalSurfaceView?
         var ticks = 0
+        /// It landed in ``passWithChange()``: its commit is still to come, and is reported after its turn's pass.
+        var beforeItsCommit = false
     }
 
     private struct GridReports {
@@ -126,12 +111,17 @@ final class TerminalFramePresenter {
     private var commits: [ObjectIdentifier: Watch] = [:]
     private var epoch: UInt64 = 0
     /// Terminals whose spring's next size goes to Ghostty after this turn's pass (``drawAhead(_:)``); one whose frame
-    /// still waits keeps its entry until that frame lands.
+    /// still waits keeps its entry until that frame lands, and one that shows no frame yet until its first frame shows
+    /// (``firstFramePasses``).
     private var aheads: [ObjectIdentifier: Request] = [:]
     /// Terminals' grid-report windows that end at a refresh (``TerminalGridReportCoalescer/frameTicked()``).
     private var gridReports: [ObjectIdentifier: GridReports] = [:]
     /// The pass before each commit, installed while a request waits.
     private var passObserver: MainRunLoopObserver?
+    /// A request came since the last pass.
+    var requestedSincePass = false
+    /// The pass runs in the step that placed a layout change's panes, not before the commit (``passWithChange()``).
+    var passesWithChange = false
     private lazy var client = FrameClient(owner: "Terminal.framePresenter", isAnimation: false, scheduler: { [weak self] in
         self?.window.map(FrameScheduler.forWindow) ?? .app
     }) { [weak self] _ in
@@ -152,17 +142,16 @@ final class TerminalFramePresenter {
         return presenter
     }
 
-    /// The current refresh (a grid's send is stamped with it, ``request(_:holdTicks:sentEpoch:)``).
+    /// The current refresh: the count of this presenter's display refreshes (diagnostics and tests).
     var currentEpoch: UInt64 { epoch }
 
-    /// `view` asked Ghostty for a frame at a new size: the next commits present it with its bounds, or keep both.
-    /// `holdTicks`: its grid went to the program in refresh `sentEpoch` (now when nil), and a frame of the size only waits
-    /// for the program's redraw at that grid until `holdTicks` refreshes after it (``resizeHoldTicks``); 0: no wait.
-    func request(_ view: TerminalSurfaceView, holdTicks: UInt64 = 0, sentEpoch: UInt64? = nil, generation: UInt64? = nil, motionGeneration: UInt64? = nil) {
+    /// `view` asked Ghostty for a frame at a new size: the next commits present it with its bounds, or keep both until
+    /// Ghostty drew it. Nothing else is waited for: not the program's redraw at the new grid.
+    func request(_ view: TerminalSurfaceView) {
         let id = ObjectIdentifier(view)
-        let motion = motionGeneration ?? ((view.superview as? TerminalHostView)?.commitMotionGeneration ?? 0)
-        requests[id] = Request(view: view, epoch: epoch, holdTicks: holdTicks, sentEpoch: sentEpoch ?? epoch, generation: generation ?? view.frameOwnership.resizeGeneration, motionGeneration: motion)
+        requests[id] = Request(view: view, epoch: epoch)
         watched[id] = nil
+        requestedSincePass = true
         armPass()
         client.activate()
     }
@@ -176,7 +165,7 @@ final class TerminalFramePresenter {
     }
 
     /// `view`'s spring gives it a new size at the next refresh: the size goes to Ghostty after this turn's pass, once this
-    /// refresh's frame is presented (``TerminalSurfaceView/applyAhead()``).
+    /// refresh's frame is presented (``TerminalSurfaceView/applyAhead(unshown:)``).
     func drawAhead(_ view: TerminalSurfaceView) {
         aheads[ObjectIdentifier(view)] = Request(view: view, epoch: epoch)
         armPass()
@@ -218,12 +207,13 @@ final class TerminalFramePresenter {
 
     // MARK: Frames
 
-    /// One refresh: the commits of earlier passes are done (``commits``), and watched terminals are read.
+    /// One refresh: the commits of earlier passes are done (``commits``; one that landed before its commit, in
+    /// ``passWithChange()``, once that commit's pass came), and watched terminals are read.
     private func tick() -> Bool {
         epoch &+= 1
-        if !commits.isEmpty {
-            for (_, done) in commits { done.view?.hostFrameCommitted() }
-            commits.removeAll(keepingCapacity: true)
+        for (id, done) in commits where !done.beforeItsCommit {
+            done.view?.hostFrameCommitted()
+            commits[id] = nil
         }
         // A grid-report window ends at this refresh: its newest grid goes (its timer is the backstop).
         for (id, reports) in gridReports where reports.coalescer?.frameTicked() != true {
@@ -269,19 +259,23 @@ final class TerminalFramePresenter {
     /// Before this turn's commit: each waiting terminal shows its frame at the new size with its new bounds, or keeps
     /// both. It never waits; a terminal that lands short asks for its newest size here (a grid report, as any size).
     func pass() { // perf-hot: 1ms motion-frame
+        let early = passesWithChange
+        requestedSincePass = false
+        // This turn's commit follows this pass: the frames that landed in its placing step are in it.
+        if !early { for (id, done) in commits where done.beforeItsCommit { commits[id]?.beforeItsCommit = false } }
         guard !requests.isEmpty || !aheads.isEmpty else {
-            passObserver = nil
+            if !early { passObserver = nil }
             return
         }
-        defer { applyAheads() }
+        defer { if !early { applyAheads() } }
         let started = ContinuousClock.now
-        stats.passes += 1
+        if early { stats.changePasses += 1 } else { stats.passes += 1 }
         // A group (the requests of one refresh) waits for its slowest member while it is younger than `groupTicks`.
         var waitingGroups: [UInt64] = []
         for (_, request) in requests where !waitingGroups.contains(request.epoch) {
             guard let view = request.view else { continue }
             let state = view.hostFrame(present: false)
-            if !Self.isReady(state) || request.holdsForProgram(state, of: view, at: epoch) { waitingGroups.append(request.epoch) }
+            if !Self.isReady(state) { waitingGroups.append(request.epoch) }
         }
         for (id, request) in requests {
             guard let view = request.view else {
@@ -290,18 +284,22 @@ final class TerminalFramePresenter {
             }
             let age = epoch &- request.epoch
             let state = view.hostFrame(present: false)
-            // The program's redraw at the grid that went with this size is due: the old bounds and the program's last frame
-            // stay (as for a frame not drawn yet), never the program's last picture clipped or padded at the new size.
-            if request.holdsForProgram(state, of: view, at: epoch) {
-                if Self.holdsForCommitMotion(request, state: state, of: view, at: epoch) { stats.motionHolds += 1 } else { stats.programHolds += 1 }
-                continue
-            }
+            // The placing step's pass shows what is drawn and leaves the rest, uncounted, to the turn's pass.
+            if early, !Self.isReady(state) || (waitingGroups.contains(request.epoch) && age < Self.groupTicks) { continue }
             if waitingGroups.contains(request.epoch), age < Self.groupTicks {
                 if Self.isReady(state) { stats.groupWaits += 1 }
                 continue
             }
+            // A zoom over a program that clears its primary screen at each new grid: its last picture stays for its
+            // repaint, for a bounded time.
+            if Self.keepsForRepaint(state, of: view, age: age) {
+                stats.repaintKeeps += 1
+                continue
+            }
             #if DEBUG || CMUX_BENCH_HOOKS
             presentingHook?(view, state)
+            // What this present shows, read before it lands: the size, and the grid that still waits for its refresh.
+            let showing = (size: view.frameOwnership.inFlight, waiting: view.gridReports.coalescer.pending)
             #endif
             // Ghostty's call-site rule: the present and the new bounds under the Core Animation lock, so no off-main
             // commit of another terminal can ship this one's new frame with its old bounds in between.
@@ -314,8 +312,8 @@ final class TerminalFramePresenter {
             CATransaction.unlock()
             if presented {
                 stats.presented += 1
-                if shown == GHOSTTY_HOST_FRAME_PRESENTED, request.holdTicks > 0 { countHold(state) }
                 #if DEBUG || CMUX_BENCH_HOOKS
+                view.frameOwnership.gridTrace.showed(showing.size, waiting: showing.waiting)
                 presentedHook?(view)
                 #endif
                 landed(view, id: id, watch: false, followUp: followUp)
@@ -331,14 +329,8 @@ final class TerminalFramePresenter {
                 if age > Self.longKeepTicks { stats.longKeeps += 1 }
             }
         }
-        if requests.isEmpty, aheads.isEmpty { passObserver = nil }
+        if !early, requests.isEmpty, aheads.isEmpty { passObserver = nil }
         stats.longestPass = max(stats.longestPass, started.duration(to: .now))
-    }
-
-    /// A held request's frame showed: the program's redraw at its grid, or a frame of the size only at its bound. Each
-    /// request has its own bound (RESIZE P0 15): a missed bound does not stop the next size waiting.
-    private func countHold(_ state: ghostty_host_frame_e) {
-        if state == GHOSTTY_HOST_FRAME_READY_PROGRAM { stats.programPresents += 1 } else { stats.boundPresents += 1 }
     }
 
     /// After the pass: each spring's next size goes to Ghostty (a key resize's with its grid), so its frame is drawn during the refresh.
@@ -352,8 +344,16 @@ final class TerminalFramePresenter {
             // Its frame of this refresh still waits: the next size goes once that frame lands (a newer one wanted at it
             // would drop the frame).
             guard view.frameOwnership.inFlight == nil else { continue }
+            // Nothing of it shows yet: Ghostty shows a first frame itself, at the size it has then. The size goes once
+            // that frame shows (the commit after this pass, usually), never before it.
+            let unshown = view.showsNoFrame
+            if unshown, ahead.firstFrameWaits < Self.firstFramePasses {
+                aheads[id]?.firstFrameWaits += 1
+                stats.firstFrameWaits += 1
+                continue
+            }
             aheads[id] = nil
-            view.applyAhead()
+            view.applyAhead(unshown: unshown)
             if view.frameOwnership.ahead != nil { stats.drawnAhead += 1 }
         }
         if requests.isEmpty, aheads.isEmpty { passObserver = nil }
@@ -368,7 +368,9 @@ final class TerminalFramePresenter {
 
     private func landed(_ view: TerminalSurfaceView, id: ObjectIdentifier, watch: Bool, followUp: Bool) {
         // A request the landing made for this view owns it; it is not watched beside it.
-        if watch, requests[id] == nil { watched[id] = Watch(view: view) } else if !watch { commits[id] = Watch(view: view) }
+        if watch, requests[id] == nil { watched[id] = Watch(view: view) } else if !watch {
+            commits[id] = Watch(view: view, beforeItsCommit: passesWithChange)
+        }
         // Outside the lock span: what follows the new size and reads Ghostty under the terminal's lock.
         view.frameDidLand()
         // A frame that landed late in a spring: the size drawn ahead for the next refresh goes after this pass
