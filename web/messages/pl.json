@@ -3594,7 +3594,7 @@
         },
         "chief": {
           "title": "Zleć to Chiefowi",
-          "body": "Powiedz Chiefowi, co ma być zrobione. Uruchamia agentów w ich własnych obszarach roboczych i wraca z linkami.",
+          "body": "Powiedz Chiefowi, co ma być zrobione. Pamięta, jak pracujesz, uruchamia agentów w ich własnych obszarach roboczych i wraca z linkami.",
           "label": "cmux: Chief wysyła agentów i raportuje o obszarach roboczych",
           "points": {
             "status": {
@@ -3609,9 +3609,9 @@
               "title": "Twój harness",
               "body": ": uruchamiaj Chiefa na Claude Code lub Codex, z Twoim modelem i poziomem wysiłku"
             },
-            "home": {
-              "title": "Strona główna",
-              "body": ": jedna lista czatów dla Chiefa i każdego agenta"
+            "memory": {
+              "title": "Pamięć",
+              "body": ": pamięta, co mu mówisz, we wszystkich czatach, w zwykłych plikach, które możesz czytać i edytować"
             }
           }
         },

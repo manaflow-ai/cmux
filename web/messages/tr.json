@@ -3592,7 +3592,7 @@
         },
         "chief": {
           "title": "Chief'e devredin",
-          "body": "Chief'e ne yapılmasını istediğinizi söyleyin. Ajanları kendi çalışma alanlarında başlatır ve bağlantılarla rapor verir.",
+          "body": "Chief'e ne yapılmasını istediğinizi söyleyin. Nasıl çalıştığınızı hatırlar, ajanları kendi çalışma alanlarında başlatır ve bağlantılarla rapor verir.",
           "label": "cmux: Chief ajanları gönderip çalışma alanlarını raporluyor",
           "points": {
             "status": {
@@ -3607,9 +3607,9 @@
               "title": "Kendi harness'ınız",
               "body": ": Chief'i Claude Code veya Codex üzerinde, kendi modeliniz ve efor seviyenizle çalıştırın"
             },
-            "home": {
-              "title": "Ana sayfa",
-              "body": ": Chief ve tüm ajanlar için tek sohbet listesi"
+            "memory": {
+              "title": "Hafıza",
+              "body": ": ona söylediklerinizi sohbetler boyunca hatırlar; okuyup düzenleyebileceğiniz düz dosyalarda"
             }
           }
         },

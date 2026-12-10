@@ -3594,7 +3594,7 @@
         },
         "chief": {
           "title": "交给 Chief",
-          "body": "告诉 Chief 你想完成什么。它会在各自的工作区里启动 agent，并带着链接向你汇报。",
+          "body": "告诉 Chief 你想完成什么。它记得你的工作方式，会在各自的工作区里启动 agent，并带着链接向你汇报。",
           "label": "cmux：Chief 派出 agent 并汇报工作区状态",
           "points": {
             "status": {
@@ -3609,9 +3609,9 @@
               "title": "你的 harness",
               "body": "：让 Chief 运行在 Claude Code 或 Codex 上，用你选的模型和推理强度"
             },
-            "home": {
-              "title": "主页",
-              "body": "：Chief 和所有 agent 的聊天集中在一个列表"
+            "memory": {
+              "title": "记忆",
+              "body": "：跨聊天记住你告诉它的事，存成你能阅读和编辑的普通文件"
             }
           }
         },

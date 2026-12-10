@@ -3591,7 +3591,7 @@
         },
         "chief": {
           "title": "Uddeleger til Chief",
-          "body": "Fortæl Chief, hvad du vil have gjort. Den starter agenter i deres egne arbejdsområder og melder tilbage med links.",
+          "body": "Fortæl Chief, hvad du vil have gjort. Den husker, hvordan du arbejder, starter agenter i deres egne arbejdsområder og melder tilbage med links.",
           "label": "cmux: Chief sender agenter afsted og rapporterer om arbejdsområder",
           "points": {
             "status": {
@@ -3606,9 +3606,9 @@
               "title": "Dit harness",
               "body": ": kør Chief på Claude Code eller Codex med din model og indsats"
             },
-            "home": {
-              "title": "Hjem",
-              "body": ": én chatliste til Chief og alle agenter"
+            "memory": {
+              "title": "Hukommelse",
+              "body": ": husker, hvad du fortæller den, på tværs af chats, i almindelige filer du kan læse og redigere"
             }
           }
         },

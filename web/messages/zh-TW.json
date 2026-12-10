@@ -3593,7 +3593,7 @@
         },
         "chief": {
           "title": "交給 Chief",
-          "body": "告訴 Chief 你想完成什麼。它會在各自的工作區啟動代理，並附上連結向你回報。",
+          "body": "告訴 Chief 你想完成什麼。它記得你的工作方式，會在各自的工作區啟動代理，並附上連結向你回報。",
           "label": "cmux：Chief 派出代理並回報工作區狀態",
           "points": {
             "status": {
@@ -3608,9 +3608,9 @@
               "title": "你的 harness",
               "body": "：讓 Chief 在 Claude Code 或 Codex 上執行，用你選的模型與推理強度"
             },
-            "home": {
-              "title": "首頁",
-              "body": "：Chief 與所有代理的聊天集中在一個清單"
+            "memory": {
+              "title": "記憶",
+              "body": "：跨聊天記住你告訴它的事，存成你能閱讀和編輯的一般檔案"
             }
           }
         },

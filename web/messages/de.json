@@ -3594,7 +3594,7 @@
         },
         "chief": {
           "title": "An Chief delegieren",
-          "body": "Sagen Sie Chief, was erledigt werden soll. Chief startet Agenten in eigenen Workspaces und meldet sich mit Links zurück.",
+          "body": "Sagen Sie Chief, was erledigt werden soll. Chief merkt sich, wie Sie arbeiten, startet Agenten in eigenen Workspaces und meldet sich mit Links zurück.",
           "label": "cmux: Chief schickt Agenten los und berichtet über Workspaces",
           "points": {
             "status": {
@@ -3609,9 +3609,9 @@
               "title": "Ihr Harness",
               "body": ": Chief läuft auf Claude Code oder Codex, mit Ihrem Modell und Ihrer Stufe"
             },
-            "home": {
-              "title": "Home",
-              "body": ": eine Chatliste für Chief und jeden Agenten"
+            "memory": {
+              "title": "Gedächtnis",
+              "body": ": merkt sich, was Sie ihm sagen, über alle Chats hinweg, in einfachen Dateien zum Lesen und Bearbeiten"
             }
           }
         },

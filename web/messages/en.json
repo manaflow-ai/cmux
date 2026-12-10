@@ -5360,7 +5360,7 @@
         },
         "chief": {
           "title": "Delegate to Chief",
-          "body": "Tell Chief what you want done. It starts agents in their own workspaces and reports back with links.",
+          "body": "Tell Chief what you want done. It remembers how you work, starts agents in their own workspaces and reports back with links.",
           "label": "cmux: Chief sending agents off and reporting on workspaces",
           "points": {
             "status": {
@@ -5375,9 +5375,9 @@
               "title": "Your harness",
               "body": ": run Chief on Claude Code or Codex, with your model and effort"
             },
-            "home": {
-              "title": "Home",
-              "body": ": one chat list for Chief and every agent"
+            "memory": {
+              "title": "Memory",
+              "body": ": remembers what you tell it across chats, in plain files you can read and edit"
             }
           }
         },

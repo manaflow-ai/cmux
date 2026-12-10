@@ -18,7 +18,8 @@ import { Macro3DStage, useScenePlayer, type MacroCamera, type SceneSpec } from "
  * The Chief recording (public/next/chief.mp4) as a scene: you type a task to
  * Chief, Chief starts Claude on it in a workspace of its own and replies with
  * a link, and the link takes you to that workspace, where Claude is already
- * working on what Chief handed it.
+ * working on what Chief handed it. Chief's reply follows a preference it saved
+ * to memory the day before.
  */
 
 type View = "chief" | "workspace";
@@ -58,7 +59,18 @@ const SPAWNED_WS: DemoWorkspace = {
   messages: [],
 };
 
+// Yesterday you told Chief how you like to work and it saved that to its
+// memory (memory.jsonl, beside person.md and instructions.md in the Chief
+// home); today it follows it without being reminded.
 const EARLIER: ChiefItem[] = [
+  { id: "t0", kind: "timestamp", label: "Yesterday 6:02 PM" },
+  {
+    id: "u0",
+    kind: "outgoing",
+    text: "remember: open my PRs as drafts, and I review in the morning",
+    receipt: "Read 6:02 PM",
+  },
+  { id: "m0", kind: "system", label: "Chief saved this to memory" },
   { id: "t1", kind: "timestamp", label: "Today 5:18 PM" },
   { id: "u1", kind: "outgoing", text: "what are my agents working on?", receipt: "Read 5:18 PM" },
   {
@@ -78,7 +90,7 @@ const STARTED: ChiefItem = {
   text: "Sending Claude to make the Chief popover look native. It's working in ",
   linkText: WS_TITLE,
   linkTargetWs: WS_ID,
-  afterLink: ".",
+  afterLink: ". It'll open the PR as a draft, ready for your morning review.",
 };
 
 // Steep and close on one point; see scene-computer-use.tsx.
@@ -153,7 +165,7 @@ const HANDOFF: ChatMessage[] = [
     id: "w-u1",
     role: "user",
     mention: { kind: "chat", label: "Chief" },
-    text: "Make the Chief popover look native: macOS popover material, system type, native rows for Harness, Model and Effort. Screenshot attached. Open a PR when it's green.",
+    text: "Make the Chief popover look native: macOS popover material, system type, native rows for Harness, Model and Effort. Screenshot attached. Open it as a draft PR when it's green; it gets reviewed in the morning.",
   },
 ];
 

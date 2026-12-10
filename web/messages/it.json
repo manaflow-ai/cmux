@@ -3594,7 +3594,7 @@
         },
         "chief": {
           "title": "Delega a Chief",
-          "body": "Di' a Chief cosa vuoi fare. Avvia agenti nei loro workspace e ti risponde con i link.",
+          "body": "Di' a Chief cosa vuoi fare. Ricorda come lavori, avvia agenti nei loro workspace e ti risponde con i link.",
           "label": "cmux: Chief che avvia agenti e riferisce sui workspace",
           "points": {
             "status": {
@@ -3609,9 +3609,9 @@
               "title": "Il tuo harness",
               "body": ": esegui Chief su Claude Code o Codex, con il tuo modello e il tuo effort"
             },
-            "home": {
-              "title": "Home",
-              "body": ": un'unica lista di chat per Chief e per ogni agente"
+            "memory": {
+              "title": "Memoria",
+              "body": ": ricorda ciò che gli dici da una chat all'altra, in semplici file che puoi leggere e modificare"
             }
           }
         },

@@ -3594,7 +3594,7 @@
         },
         "chief": {
           "title": "Prepustite Chiefu",
-          "body": "Recite Chiefu šta želite da se uradi. Pokreće agente u njihovim radnim prostorima i javlja se s linkovima.",
+          "body": "Recite Chiefu šta želite da se uradi. Pamti kako radite, pokreće agente u njihovim radnim prostorima i javlja se s linkovima.",
           "label": "cmux: Chief šalje agente i izvještava o radnim prostorima",
           "points": {
             "status": {
@@ -3609,9 +3609,9 @@
               "title": "Vaš harness",
               "body": ": pokrenite Chiefa na Claude Code ili Codex, s vašim modelom i nivoom truda"
             },
-            "home": {
-              "title": "Početna",
-              "body": ": jedna lista chatova za Chiefa i svakog agenta"
+            "memory": {
+              "title": "Memorija",
+              "body": ": pamti šta mu kažete kroz sve chatove, u običnim fajlovima koje možete čitati i uređivati"
             }
           }
         },

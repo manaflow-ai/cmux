@@ -3596,7 +3596,7 @@
         },
         "chief": {
           "title": "Déléguez à Chief",
-          "body": "Dites à Chief ce que vous voulez faire. Il lance des agents dans leurs propres espaces de travail et revient vers vous avec des liens.",
+          "body": "Dites à Chief ce que vous voulez faire. Il retient votre façon de travailler, lance des agents dans leurs propres espaces de travail et revient vers vous avec des liens.",
           "label": "cmux : Chief envoie des agents et rend compte des espaces de travail",
           "points": {
             "status": {
@@ -3611,9 +3611,9 @@
               "title": "Votre harness",
               "body": " : faites tourner Chief sur Claude Code ou Codex, avec votre modèle et votre niveau d'effort"
             },
-            "home": {
-              "title": "Accueil",
-              "body": " : une seule liste de chats pour Chief et chaque agent"
+            "memory": {
+              "title": "Mémoire",
+              "body": " : retient ce que vous lui dites d'un chat à l'autre, dans de simples fichiers que vous pouvez lire et modifier"
             }
           }
         },

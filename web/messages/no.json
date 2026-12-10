@@ -3591,7 +3591,7 @@
         },
         "chief": {
           "title": "Deleger til Chief",
-          "body": "Si til Chief hva du vil ha gjort. Den starter agenter i egne arbeidsområder og melder tilbake med lenker.",
+          "body": "Si til Chief hva du vil ha gjort. Den husker hvordan du jobber, starter agenter i egne arbeidsområder og melder tilbake med lenker.",
           "label": "cmux: Chief sender agenter av gårde og rapporterer om arbeidsområder",
           "points": {
             "status": {
@@ -3606,9 +3606,9 @@
               "title": "Ditt harness",
               "body": ": kjør Chief på Claude Code eller Codex med din modell og innsats"
             },
-            "home": {
-              "title": "Hjem",
-              "body": ": én chatliste for Chief og alle agenter"
+            "memory": {
+              "title": "Minne",
+              "body": ": husker det du forteller den på tvers av chatter, i vanlige filer du kan lese og redigere"
             }
           }
         },

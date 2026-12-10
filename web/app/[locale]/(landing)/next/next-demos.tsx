@@ -1,5 +1,4 @@
 import { withNextEditionName } from "@/app/lib/next-edition";
-import { NextVideo } from "./next-video";
 import { CMUX_SCENES } from "./scenes/scene-registry";
 import { UseAgentSwitcher } from "./scenes/use-agent-switcher";
 import "./scenes/scenes.css";
@@ -75,6 +74,7 @@ function ChapterPoints({
 export function NextDemos({ copy }: { copy: NextDemosCopy }) {
   const { split, chief, use, sessions } = copy;
   const name = withNextEditionName;
+  const ChiefComponent = CMUX_SCENES.chief.Component;
   const GroupsScreensComponent = CMUX_SCENES["groups-screens"].Component;
   const DiffViewerComponent = CMUX_SCENES["diff-viewer"].Component;
   const LinkedChatsComponent = CMUX_SCENES["linked-chats"].Component;
@@ -93,17 +93,10 @@ export function NextDemos({ copy }: { copy: NextDemosCopy }) {
           <h3 className="next-ch-title is-display">{chief.title}</h3>
           <p className="next-ch-body">{chief.body}</p>
         </div>
-        {/* The real Chief recording (iMessage-style chat, a task handed to
-            Claude, the link to its workspace), not a rebuilt scene. */}
-        <div className="macro-viewport is-dark next-ch-real-video">
-          <NextVideo
-            name="chief"
-            label={name(chief.label)}
-            width={1720}
-            height={1080}
-            className="block h-auto w-full"
-          />
-        </div>
+        {/* Chief built from the real cmux NEXT components: you hand it a
+            task, it follows what it remembers about you, starts Claude in a
+            workspace of its own and links to it. */}
+        <ChiefComponent label={name(chief.label)} />
         <ChapterPoints points={Object.values(chief.points)} columns={4} />
       </section>
 
