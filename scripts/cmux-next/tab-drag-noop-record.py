@@ -107,7 +107,7 @@ pane, workspace = value.get("pane_id"), value.get("workspace_id")
 print("workspace", workspace, "pane", pane, err.strip()[-200:], flush=True)
 if not pane:
     sys.exit(f"workspace create gave no pane: {out[-300:]} {err[-300:]}")
-for i in range(3 if opts.agent else 3):
+for i in range(2 if opts.agent else 3):
     code, out, err = cli("tab", "create", "terminal", "--pane", pane, "--name", f"term {i + 2}")
     print("terminal", i + 2, code, err.strip()[-200:], flush=True)
 agent = None
