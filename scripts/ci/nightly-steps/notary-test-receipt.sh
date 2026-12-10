@@ -26,7 +26,9 @@ mkdir -p "$out"
 # What the app is signed with (the cmux NIGHTLY-identity probe proves the NIGHTLY profile and entitlements).
 codesign -d --entitlements :- "$CHANNEL_APP_PATH" > "$out/entitlements.plist" 2>/dev/null || echo "codesign could not read entitlements" > "$out/entitlements.plist"
 if [ -f "$CHANNEL_APP_PATH/Contents/embedded.provisionprofile" ]; then
-  security cms -D -i "$CHANNEL_APP_PATH/Contents/embedded.provisionprofile" 2>/dev/null \
+  # No default keychain (a service user): openssl decodes the profile too.
+  { security cms -D -i "$CHANNEL_APP_PATH/Contents/embedded.provisionprofile" 2>/dev/null \
+      || openssl smime -verify -noverify -inform der -in "$CHANNEL_APP_PATH/Contents/embedded.provisionprofile" 2>/dev/null; } \
     | plutil -extract Name raw -o - - > "$out/profile.txt" 2>&1 || echo "profile present, unreadable" > "$out/profile.txt"
 else
   echo "no embedded profile" > "$out/profile.txt"

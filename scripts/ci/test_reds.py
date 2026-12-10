@@ -86,6 +86,7 @@ FAILED = (
     # the base already fails is a new failing item, never "the same red" (hq excuse-key-drops-identity, 2026-11-22).
     re.compile(r"^(?:FAIL|ERROR): (\S+ \([^)]+\)(?: .*\S)?)\s*$"),
     re.compile(r"^FAILED (\S+::\S+)"),  # pytest
+    re.compile(r"^not ok \d+ - (.+)$"),  # TAP
     # vitest's failure heading: ` FAIL  test/x.test.ts > <describe> > <test>` (backend/apps/api, workerd pool).
     re.compile(r"^\s*FAIL\s+(\S+\.(?:test|spec)\.[cm]?[jt]sx?(?: > .+))$"),
     # go test: `--- FAIL: TestName (0.00s)`, a subtest indented under its parent (`    --- FAIL: TestName/case`).
@@ -194,7 +195,7 @@ ECHO_VALUE = re.compile(r"^  \S")
 GROUP_EDGE = re.compile(r"^##\[(?:group|endgroup)\]")
 # A line that says the job ran tests at all.
 RAN = re.compile(r"[◇✔✘] (?:Test|Suite) |Test Case '-\[|Test Suite '|^test \S+ \.\.\. |^running \d+ tests?$|"
-                 r"^Ran \d+ tests? in |^=+ (?:test session starts|FAILURES)|Executed \d+ tests?")
+                 r"^Ran \d+ tests? in |^=+ (?:test session starts|FAILURES)|Executed \d+ tests?|^not ok \d+ - ")
 
 SIGNAL = re.compile(r"(?i:exited with unexpected signal code (\d+)|died on signal (\d+)|exited with signal (?:code )?(\d+)|"
                     r"\(signal: (\d+)|terminated by signal (\d+)|signal (\d+) \(SIG[A-Z]+\))")
@@ -1543,6 +1544,28 @@ RUNNER_SHUTDOWN = re.compile(r"The runner has received a shutdown signal")
 SENT_SIGNAL_EXITS = {129: 1, 130: 2, 131: 3, 137: 9, 143: 15}
 
 
+# The container hook that runs a job's steps on a leased machine also fails the job itself when it loses the machine
+# after the job started: the runner sent no session state, the worker went silent mid-step, the step channel could not
+# be opened or was lost, or the lease-holding step ended. Each is printed as the hook's own `##[error]` line, never a
+# test's, and the step it cut short has no verdict, so the red is the infrastructure's and the job gets a re-run, even
+# when that step reads as failed. A refused lease or no machine in time is RUNNER_HOOK_START's (only on the hook's own
+# start steps). 2026-12-10: pull requests were stopped as their own red on such lines because their logs did not map
+# onto steps (cmux#78970).
+RUNNER_HOOK_INFRA = re.compile(
+    r"^##\[error\]cmux runner-hook: (?:the runner sent no session state|worker lost: |"
+    r"cannot open a step channel on the controller|the step channel was lost while waiting for a machine|"
+    r"the lease-holding step \S+ ended)")
+
+
+def runner_hook_infra(log: str) -> str | None:
+    """Why LOG says the runner hook lost the job's machine mid-job (RUNNER_HOOK_INFRA), or None. Only the hook's own
+    `##[error]` line counts, anchored at the line's start (log_lines), so a test quoting the words cannot match."""
+    for text in log_lines(log):
+        if RUNNER_HOOK_INFRA.match(text):
+            return "its runner hook lost the machine for it: " + text[len("##[error]"):][:200]
+    return None
+
+
 def runner_shut_down(log: str) -> str | None:
     """Why LOG says the runner was shut down under this job, rather than the job failing, or None.
 
@@ -1713,6 +1736,8 @@ def lost_runner(job, annotations=(), log=None):
                   if isinstance(step, dict) and step.get("conclusion") == "failure"]
         if failed and all(RUNNER_HOOK_STEPS.match(name.strip()) for name in failed):
             return f"the runner hook could not start it: {hit.group(0)[:200]!r}"
+    if isinstance(log, str) and (why := runner_hook_infra(log)):
+        return why
     steps = [step for step in (job or {}).get("steps") or [] if isinstance(step, dict)]
     if any(step.get("conclusion") == "failure" for step in steps):
         return None
