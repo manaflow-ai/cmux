@@ -589,7 +589,6 @@ impl ClientConnection {
         *self.last_action.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
             Instant::now();
         self.quiet.send_if_modified(|quiet| std::mem::replace(quiet, false));
-        self.ack_clock.sent();
     }
 
     /// The gate's look time while the link has had no application send for
@@ -823,6 +822,11 @@ impl ClientConnection {
             && !flags.contains(FrameFlags::HEARTBEAT_RESPONSE)
         {
             self.note_action();
+            // A person's input expects an answer; other traffic may wait on the peer's
+            // application, which is not the path ([`ack_deadline`]).
+            if lane == Lane::Interactive {
+                self.ack_clock.sent();
+            }
         }
         // Another send may hold this lane through an unbounded recovery, and
         // replay holds the session lock; a send with a deadline waits for
