@@ -30,7 +30,8 @@ fn enrollment_is_off_unless_the_owner_sets_it() {
     }
     let on = Enrollment::from_doc(&json!({"cloud.autoCloudEnroll": true}));
     assert_eq!(on, Enrollment { enabled: true, ..Enrollment::default() });
-    let legacy_labs_off = Enrollment::from_doc(&json!({"labs.autoCloud": false, "cloud.autoCloudEnroll": true}));
+    let legacy_labs_off =
+        Enrollment::from_doc(&json!({"labs.autoCloud": false, "cloud.autoCloudEnroll": true}));
     assert!(legacy_labs_off.enabled, "legacy Labs key does not gate enrollment");
     let full = Enrollment::from_doc(&json!({"cloud": {"autoCloudEnroll": {
         "enabled": true, "teams": ["team_a"], "agents": ["claude"],
