@@ -283,6 +283,8 @@ class Turn:
                                                  for c in content):
                 self.mark("tool_result", at)
         elif kind == "result":
+            if e.get("is_error"):
+                raise RuntimeError(f"Claude turn failed: {e.get('result') or e.get('subtype') or 'unknown error'}")
             self.mark("result", at)
             return True
         return False
@@ -423,7 +425,7 @@ def arm_acpmux(a, run: int, env_extra: dict | None = None) -> list[dict]:
     t0 = now()
     made = subprocess.run([a.acpmux_bin, "new", "-m", harness_model(a), "-e", a.effort, "--cwd", a.cwd, "--policy",
                            "approve-all", "--no-parent", "-d", "--json", "-n", name, "--tag", "priority=interactive",
-                           "--tag", "bench=claude-vs-acpmux"], capture_output=True, text=True, env=env)
+                           "--tag", "bench=claude-vs-acpmux"], capture_output=True, text=True, env=env, check=True)
     spawn = round((now() - t0) * 1000)
     try:
         sid = json.loads(made.stdout)["sessionId"]
@@ -439,7 +441,7 @@ def arm_acpmux(a, run: int, env_extra: dict | None = None) -> list[dict]:
         with Sampler(harness_pids) as sampler, daemon:
             for text in (PROMPT, WARM_PROMPT):
                 subprocess.run([a.acpmux_bin, "send", "--wait", "-q", name, text], capture_output=True, env=env,
-                               timeout=600)
+                               timeout=600, check=True)
         turns = _acp_turns(_events(home, sid))
         rows = []
         for label, turn in zip(("cold", "warm"), turns):
@@ -595,26 +597,27 @@ def arm_gui(a, run: int) -> list[dict]:
     rows = []
     sid = None
     for label, text in (("cold", PROMPT), ("warm", WARM_PROMPT)):
-        def count(selector):
-            return (app.rpc("debug.agent_pane", {"action": "query", "pane": pane, "selector": selector}, 10) or {}).get("count", 0)
-        baseline_tool, baseline_text = count(a.tool_selector), count(a.text_selector)
+        def count(selector, text_only=False):
+            result = app.rpc("debug.agent_pane", {"action": "query", "pane": pane, "selector": selector}, 10)
+            elements = result.get("elements") if isinstance(result, dict) else None
+            if not isinstance(elements, list):
+                raise RuntimeError(f"gui query returned no elements: {result}")
+            return sum(1 for element in elements if not text_only or element.get("text", "").strip())
+        baseline_tool, baseline_text = count(a.tool_selector), count(a.text_selector, text_only=True)
         sent = now()
         app.rpc("debug.agent_pane", {"action": "send_prompt", "pane": pane, "text": text}, 60)
         marks = {}
         deadline = now() + 600
         while now() < deadline:
+            if count(a.tool_selector) > baseline_tool and "first_tool" not in marks:
+                marks["first_tool"] = now()
+            if count(a.text_selector, text_only=True) > baseline_text and "first_token" not in marks:
+                marks["first_token"] = now()
             state = app.rpc("debug.agent_pane", {"action": "chat_state", "pane": pane}, 10) or {}
             sid = sid or state.get("sessionId")
             if sid and "spawn" not in marks and label == "cold":
                 marks["spawn"] = now()
-            seen = app.rpc("debug.agent_pane", {"action": "query", "pane": pane, "selector": a.tool_selector}, 10)
-            if (seen or {}).get("count", 0) > baseline_tool and "first_tool" not in marks:
-                marks["first_tool"] = now()
-            said = app.rpc("debug.agent_pane", {"action": "query", "pane": pane, "selector": a.text_selector}, 10)
-            n = (said or {}).get("count") or 0
-            if n > baseline_text and "first_token" not in marks:
-                marks["first_token"] = now()
-            if state.get("status") in ("ready", "idle") and "first_token" in marks and now() - sent > 1:
+            if state.get("isWorking") is False and "first_token" in marks and now() - sent > 1:
                 marks["total"] = now()
                 break
             time.sleep(0.02)
@@ -632,13 +635,24 @@ def arm_gui(a, run: int) -> list[dict]:
     return rows
 
 
+def mcp_response(stream, request_id: int) -> dict:
+    for line in stream:
+        reply = json.loads(line)
+        if reply.get("id") == request_id:
+            if "error" in reply or "result" not in reply:
+                raise RuntimeError(f"MCP request {request_id} failed: {reply}")
+            return reply
+    raise RuntimeError(f"MCP request {request_id} ended without a response")
+
+
 def arm_mcp(a, run: int) -> list[dict]:
     """A new chat's `cmux mcp serve`, started as acpmux's gateway starts it, to its first `tools/list` answer."""
     env = clean_env()
     name = f"bench-mcp-{os.getpid()}-{run}-{int(now())}"
     made = subprocess.run([a.acpmux_bin, "new", "-m", harness_model(a), "-e", a.effort, "--cwd", a.cwd, "--policy",
                            "approve-all", "--no-parent", "-d", "--json", "-n", name,
-                           "--tag", "bench=claude-vs-acpmux"], capture_output=True, text=True, env=env)
+                           "--tag", "bench=claude-vs-acpmux"], capture_output=True, text=True, env=env, check=True)
+    proc = None
     try:
         sid = json.loads(made.stdout)["sessionId"]
         launch = json.loads((Path(a.acpmux_home) / "run" / "mcp" / f"{sid}.gateway.json").read_text())["launch"]
@@ -653,17 +667,18 @@ def arm_mcp(a, run: int) -> list[dict]:
             "protocolVersion": "2025-06-18", "capabilities": {},
             "clientInfo": {"name": "claude-code", "version": "bench"}}}) + "\n")
         proc.stdin.flush()
-        proc.stdout.readline()
+        mcp_response(proc.stdout, 1)
         t1 = now()
         proc.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n")
         proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}) + "\n")
         proc.stdin.flush()
-        proc.stdout.readline()
+        mcp_response(proc.stdout, 2)
         t2 = now()
-        proc.terminate()
         return [{"arm": "mcp", "turn": "cold", "run": run, "initialize": round((t1 - t0) * 1000),
                  "first_list": round((t2 - t1) * 1000)}]
     finally:
+        if proc is not None:
+            proc.terminate()
         subprocess.run([a.acpmux_bin, "archive", name], capture_output=True, env=env)
 
 
@@ -724,8 +739,8 @@ def main() -> int:
     p.add_argument("--acpmux-home", default=os.environ.get("ACPMUX_HOME") or str(Path.home() / ".acpmux"))
     p.add_argument("--app-socket", help="gui arm: the app's control socket")
     p.add_argument("--pane", default="focused", help="gui arm: the pane to open chats in")
-    p.add_argument("--tool-selector", default="[data-tool-call-id], .acpmux-tool-call")
-    p.add_argument("--text-selector", default="[data-role=assistant] .markdown, .acpmux-agent-message")
+    p.add_argument("--tool-selector", default="[data-tool-id]")
+    p.add_argument("--text-selector", default=".cv-reply:not(:empty)")
     p.add_argument("--b-acpmux-bin", help="acpmux_b arm: the other build's acpmux")
     p.add_argument("--b-acpmux-home", help="acpmux_b arm: that daemon's ACPMUX_HOME (its socket is acpmux.sock there)")
     p.add_argument("--mcp-command", help="mcp arm: this `cmux` binary in place of the one the gateway would start "

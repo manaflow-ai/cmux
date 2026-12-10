@@ -51,6 +51,7 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(rows[("throughput", "stdio", "cold")]["better"], "higher")
         self.assertEqual(rows[("cpu_s", "acpmux", "cold")]["unit"], "s")
         self.assertEqual(rows[("first_list", "mcp", "cold")]["unit"], "ms")
+        self.assertEqual(rows[("total", "stdio", "cold")]["labels"]["model"], "test-model")
 
     def test_nothing_measured_publishes_nothing(self):
         self.write([{"arm": "acpmux", "turn": "cold", "run": 1}])
@@ -71,6 +72,15 @@ class ImportTest(unittest.TestCase):
         with self.assertRaises(BenchError):
             BENCH.ingest(self.ctx, self.path)
         self.assertEqual(self.ctx.rows, [])
+
+    def test_invalid_metric_cannot_publish_partial_aggregates(self):
+        for value in (True, -1, float("nan"), float("inf")):
+            with self.subTest(value=value):
+                self.write([{"arm": "stdio", "turn": "cold", "total": 1},
+                            {"arm": "stdio", "turn": "warm", "total": value}])
+                with self.assertRaises(BenchError):
+                    BENCH.ingest(self.ctx, self.path)
+                self.assertEqual(self.ctx.rows, [])
 
     def test_nonzero_process_retains_diagnostics_and_never_imports(self):
         self.ctx.workdir = Path(self.folder.name)
@@ -93,6 +103,20 @@ def complete_turns(arm="stdio", run=1):
 
 
 class HarnessReceiptTest(unittest.TestCase):
+    def test_provider_error_after_partial_output_is_not_a_completed_turn(self):
+        turn = harness.Turn(0)
+        turn.feed({"type": "assistant", "message": {"content": [{"type": "tool_use"}]}}, 1)
+        with self.assertRaisesRegex(RuntimeError, "Claude turn failed"):
+            turn.feed({"type": "result", "is_error": True, "result": "provider unavailable"}, 2)
+        self.assertIsNone(turn.metrics()["total"])
+
+    def test_mcp_needs_successful_matching_responses(self):
+        for text in ("", '{"id":1,"error":{"message":"failed"}}\n', '{"id":2,"result":{}}\n'):
+            with self.subTest(text=text), self.assertRaises(RuntimeError):
+                harness.mcp_response(io.StringIO(text), 1)
+        stream = io.StringIO('{"method":"notification"}\n{"id":1,"result":{}}\n')
+        self.assertEqual(harness.mcp_response(stream, 1)["result"], {})
+
     def run_main(self, arm):
         output = io.StringIO()
         with mock.patch.object(sys, "argv", [str(HARNESS), "--arms=stdio", "--runs=1", "--cwd=/test"]), \
@@ -176,11 +200,12 @@ class GuiMeasurementTest(unittest.TestCase):
                 sent += 1
                 queries = 0
             if action == "chat_state":
-                return {"sessionId": "observed-session", "status": "ready"}
+                return {"sessionId": "observed-session", "isWorking": False}
             if action == "query":
                 queries += 1
                 # The first poll still has only the preceding turn's DOM nodes.
-                return {"count": sent - 1 if sent and queries <= 2 else sent}
+                count = sent - 1 if sent and queries <= 2 else sent
+                return {"elements": [{"text": "visible output"}] * count}
             return {}
 
         with mock.patch.object(harness, "App") as app, \
@@ -190,7 +215,7 @@ class GuiMeasurementTest(unittest.TestCase):
             rows = harness.arm_gui(args, 1)
         self.assertEqual([(r["turn"], r["session_id"]) for r in rows],
                          [("cold", "observed-session"), ("warm", "observed-session")])
-        self.assertTrue(all(r["first_token"] >= 1600 for r in rows))
+        self.assertTrue(all(r["first_token"] >= 1200 for r in rows))
         self.assertEqual([(p["model"], p["effort"]) for p in selections], [(args.model, args.effort)])
 
     def test_gui_refuses_unconfirmed_model(self):
@@ -203,6 +228,22 @@ class GuiMeasurementTest(unittest.TestCase):
         args = self.args()
         args.harness = "test-harness/previous-model"
         self.assertEqual(harness.harness_model(args), "test-harness/test-model")
+
+    def test_native_and_daemon_launches_receive_same_requested_model_and_effort(self):
+        args = self.args()
+        args.claude, args.acpmux_bin, args.acpmux_home = "/test/claude", "/test/acpmux", "/test/home"
+        with mock.patch.object(harness.subprocess, "Popen", side_effect=RuntimeError("stop before launch")) as launch:
+            with self.assertRaisesRegex(RuntimeError, "stop before launch"):
+                harness.arm_stdio(args, 1)
+        native = launch.call_args.args[0]
+        self.assertEqual(native[native.index("--model") + 1], args.model)
+        self.assertEqual(native[native.index("--effort") + 1], args.effort)
+        with mock.patch.object(harness.subprocess, "run", side_effect=RuntimeError("stop before launch")) as launch:
+            with self.assertRaisesRegex(RuntimeError, "stop before launch"):
+                harness.arm_acpmux(args, 1)
+        daemon = launch.call_args.args[0]
+        self.assertEqual(daemon[daemon.index("-m") + 1], f"{args.harness}/{args.model}")
+        self.assertEqual(daemon[daemon.index("-e") + 1], args.effort)
 
 
 class HarnessMathTest(unittest.TestCase):

@@ -20,6 +20,7 @@ log. The harness's own `--guard` holds the regression limits (its GUARDS).
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import sys
 from pathlib import Path
@@ -54,7 +55,7 @@ class ClaudeVsAcpmux(Bench):
     owner = "agent path (acpmux), cmux#57487"
     hosts = ("anywhere",)
     harness = HARNESS
-    version = "1"
+    version = "2"
     nightly = False
 
     def run(self, ctx: Context) -> None:
@@ -79,13 +80,18 @@ class ClaudeVsAcpmux(Bench):
         samples: dict[tuple[str, str, str], list[float]] = {}
         for row in found.get("rows") or []:
             for metric in METRICS:
-                if isinstance(row.get(metric), (int, float)):
-                    samples.setdefault((row["arm"], row["turn"], metric), []).append(float(row[metric]))
+                value = row.get(metric)
+                if value is not None:
+                    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+                        raise BenchError(f"claude-vs-acpmux: invalid {metric}: {value}")
+                    samples.setdefault((row["arm"], row["turn"], metric), []).append(float(value))
         if not samples:
             raise BenchError("claude-vs-acpmux: the run measured no turn")
         for (arm, turn, metric), values in sorted(samples.items()):
             unit, better = UNITS.get(metric, ("ms", "lower"))
-            ctx.row(metric, unit=unit, samples=values, better=better, labels={"arm": arm, "turn": turn})
+            labels = {"arm": arm, "turn": turn}
+            labels.update({key: found["env"][key] for key in ("model", "effort", "harness") if key in found.get("env", {})})
+            ctx.row(metric, unit=unit, samples=values, better=better, labels=labels)
 
 
 BENCH = ClaudeVsAcpmux()
