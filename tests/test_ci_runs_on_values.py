@@ -135,6 +135,13 @@ class Inputs(unittest.TestCase):
         with self.assertRaises(ValueError):
             check.parse_values("A=1\nA=2\n")
 
+    def test_names_that_differ_only_in_case_are_a_repeat_not_an_overwrite(self) -> None:
+        # A later lowercase line must not replace the real value the check would report.
+        with self.assertRaises(ValueError) as caught:
+            check.parse_values(f"CI_IOS_INTERNAL_RUNNER={ONE}\nci_ios_internal_runner=pool\n")
+        self.assertIn("repeats", str(caught.exception))
+        self.assertEqual(list(check.parse_values("ci_ios_internal_runner=pool\n").values()), ["pool"])
+
 
 class ThisTree(unittest.TestCase):
     def test_no_runs_on_here_reads_a_runner_name_variable_bare(self) -> None:
