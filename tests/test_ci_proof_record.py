@@ -485,9 +485,13 @@ class Plan(unittest.TestCase):
                             self.assertEqual(pairs[0]["worker"], workers[0] if workers else None)
 
     def test_never_on_leos_gui_macs(self):
-        for bad in ("cosmic-gray", "air-blue.local"):
-            with self.assertRaises(SystemExit):
-                ios_verify.workers_from(f"cmux23,{bad}")
+        # FORBIDDEN_WORKERS comes from the machine registry (fleet_config.personal_hosts), which a hosted Linux runner
+        # does not have: the test names the set so it judges workers_from, not the runner's registry.
+        with mock.patch.object(ios_verify, "FORBIDDEN_WORKERS", {"cosmic-gray", "air-blue"}):
+            for bad in ("cosmic-gray", "air-blue.local"):
+                with self.assertRaises(SystemExit):
+                    ios_verify.workers_from(f"cmux23,{bad}")
+            self.assertEqual(ios_verify.workers_from("cmux23, cmux24"), ["cmux23", "cmux24"])
 
     def test_swift_is_named_as_delegated(self):
         got = ios_verify.delegated(self.selection(swift=[{"package": "P", "filter": "F"}]))
