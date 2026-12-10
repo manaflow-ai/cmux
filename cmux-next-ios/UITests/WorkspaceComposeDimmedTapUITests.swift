@@ -77,15 +77,14 @@ final class WorkspaceComposeDimmedTapUITests: XCTestCase {
         let gone = NSPredicate(format: "exists == false")
         _ = XCTWaiter().wait(for: [expectation(for: gone, evaluatedWith: updating)], timeout: 15)
         pause(1)
-        // Away to Settings and back: the page comes back with its + where it was.
+        // Away to Settings and back: the + takes its tap on a page that came back, too.
         let settingsTab = app.tabBars.buttons["Settings"]
-        if settingsTab.waitForExistence(timeout: 5) {
-            settingsTab.tap()
-            pause(0.8)
-            app.tabBars.buttons["Workspaces"].tap()
-            XCTAssertTrue(plus.waitForExistence(timeout: 10), "\(look): the + after a tab round trip")
-            pause(0.8)
-        }
+        XCTAssertTrue(settingsTab.waitForExistence(timeout: 5), "\(look): the Settings tab")
+        settingsTab.tap()
+        pause(0.8)
+        app.tabBars.buttons["Workspaces"].tap()
+        XCTAssertTrue(plus.waitForExistence(timeout: 10), "\(look): the + after a tab round trip")
+        pause(0.8)
         attach(app, "compose-dimmed-3-linked-\(look)")
         // Linked, over a row too: on iOS 26.5 the list under the + took this tap and opened the row.
         let linkedRow = rowUnder(plus, in: app)

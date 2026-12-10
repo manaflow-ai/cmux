@@ -219,6 +219,7 @@ struct WorkspaceComposeButton: View, Equatable {
         // Dimmed with no Mac to take a workspace, never disabled: a disabled button takes no touch,
         // so a tap on it went through to the row under it (Aziz, 2026-12-09: "clicks go to the
         // workspace row underneath it" while the list was dimmed). It takes the tap and says why.
+        // Its touch area is the glass shape's (`morph`): on iOS 26.5 this dimmed pill lost its own.
         .opacity(target == nil ? 0.45 : 1)
         .accessibilityLabel("New Workspace")
         .accessibilityHint(pillHint)
