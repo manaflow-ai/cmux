@@ -1539,7 +1539,9 @@ public final class WorkspaceSync {
         let recorder = KeptList.Recorder()
         if let first { recorder.note(first) }
         do {
-            let whole: Data = try await Self.wholeList(params: params, pages: true, snapshots: snapshots, first: first,
+            // (The setup asked for one screen of rows as this read's first page: `asksScreenful`.)
+            let screenful: Bool = first != nil && Self.asksScreenful(macID)
+            let whole: Data = try await Self.wholeList(params: params, pages: true, snapshots: snapshots, first: first, screenful: screenful,
                                                        resume: resume, macID: macID, window: Self.listWindow, saved: saved,
                                                        firstRows: firstRows, progress: progress, request: recorder.noting(reader.page))
             await endListPages(reader.lane)

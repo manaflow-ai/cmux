@@ -105,6 +105,7 @@ extension WorkspaceSync {
     /// from one copy of the Mac's tree instead (``snapshotList(params:first:resume:macID:saved:firstRows:request:)``),
     /// and `resume` is gone on from only when it is a snapshot's.
     nonisolated static func wholeList(params: Data, pages: Bool, snapshots: Bool = false, first held: Data? = nil,
+                                      screenful: Bool = false,
                                       resume: WholeListResume? = nil, macID: String = "", window: Int = 1,
                                       saved: (@Sendable (WholeListResume?) async -> Void)? = nil,
                                       firstRows: (@Sendable (Data) async -> Void)? = nil,
@@ -119,7 +120,7 @@ extension WorkspaceSync {
                                           saved: saved, firstRows: firstRows, progress: progress, request: request)
         }
         if snapshots {
-            return try await snapshotList(params: params, first: held, resume: resume, macID: macID, window: window,
+            return try await snapshotList(params: params, first: held, screenful: screenful, resume: resume, macID: macID, window: window,
                                           saved: saved, firstRows: firstRows, progress: progress, request: request)
         }
         // Pages of a snapshot are not pages of the live list: such a read starts over here.
@@ -238,7 +239,7 @@ extension WorkspaceSync {
     /// `first` is used only when it is a snapshot's first page, a whole tree, `unchanged` or an error:
     /// a page with `next` read without a snapshot (a setup sends its first page before the Mac says
     /// what it serves) is not one this read can go on from, and the first page is asked again.
-    nonisolated static func snapshotList(params: Data, first held: Data?,
+    nonisolated static func snapshotList(params: Data, first held: Data?, screenful asked: Bool = false,
                                          resume: WholeListResume? = nil, macID: String = "", window: Int = 1,
                                          saved: (@Sendable (WholeListResume?) async -> Void)?,
                                          firstRows: (@Sendable (Data) async -> Void)?,
@@ -309,9 +310,10 @@ extension WorkspaceSync {
             // there are and how many a page holds (``snapshotPages(...)``).
             // A first page of one screen of rows (`firstScreenRows`) says how large a row is, not how
             // many a page holds: a 64 KiB page holds its rows scaled by the bytes it took.
-            // (Only then: a page the Mac's byte bound ended is the measure it always was.)
+            // (Only when the setup asked for that page, `asked`: a page the Mac's byte bound ended is
+            // the measure it always was, however few rows it holds.)
             let listed: Int = start.workspaces.count
-            let screenful: Bool = listed <= WorkspaceSync.firstScreenRows
+            let screenful: Bool = asked && listed <= WorkspaceSync.firstScreenRows
             let perPage: Int = screenful ? max(listed, listed * 65_536 / max(start.raw.count, 1)) : listed
             if window > 1, let total = start.total, let from = last.next, perPage > 0, from < total {
                 let read = SnapshotRead(macID: macID, snapshot: snapshot, start: start, from: from, total: total,
