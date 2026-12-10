@@ -96,11 +96,10 @@ final class KeyboardMotionBenchUITests: XCTestCase {
         try bench(Surface(
             name: "chat",
             arguments: ["-cmux-mobile-demo", "kbd-chat"],
-            // The demo opens on a question card, which folds the composer into "Reply to Claude"
-            // (ComposerGrowUpUITests): a tap on that button is the tap that shows the keyboard.
+            // Tapping the collapsed composer shows the keyboard. Its label follows the chat title.
             field: { app in
                 let text = app.textViews["chat.composer.field"]
-                return text.exists ? text : app.buttons["Reply to Claude"].firstMatch
+                return text.exists ? text : app.buttons["agentChat.composer.collapsed"].firstMatch
             },
             hideByTap: { $0.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap() }))
     }
