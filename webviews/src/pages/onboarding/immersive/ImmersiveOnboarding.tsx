@@ -1629,7 +1629,7 @@ function ImportStage({ state, send }: { state: ImmersivePayload; send: SendFn })
             importProfileLabel: (browserName, profileName) =>
               profileName ? `${browserName} · ${profileName}` : browserName,
             importFromBrowserAria: (browserName, profileName) =>
-              profileName ? `Import from ${browserName} · ${profileName}` : `Import from ${browserName}`,
+              profileName ? `${browserName} · ${profileName}` : browserName,
             dataGroupAria: "Data to import",
           }}
           handlers={{
