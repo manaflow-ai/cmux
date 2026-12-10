@@ -492,7 +492,7 @@ fn keep_warm_asks_again_after_a_lost_answer() {
     let kept = json!({ "ok": true, "value": { "outcome": "kept", "message": "awake", "machine": MACHINE } });
 
     fake.0.borrow_mut().op_drops = 1;
-    fake.0.borrow_mut().ops.push_back((200, kept.clone()));
+    fake.0.borrow_mut().ops.push_back((200, kept));
     let reply = client.machine_keep_warm(&ask, T0);
     assert_eq!(reply["ok"], true, "one lost answer is asked again: {reply}");
     assert_eq!(reply["outcome"], "kept");
