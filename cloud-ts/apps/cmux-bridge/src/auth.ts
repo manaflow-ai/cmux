@@ -112,6 +112,12 @@ export function accountAuth(
     retryMs?: number;
     /** Each fresh account token, as it is minted (the bridge hands it to the model route: included models). */
     onToken?: (token: string) => void;
+    /**
+     * A token the command printed just before this process started (`cmux move` mints it while it reads the app's
+     * daemon, CMUX_CLOUD_V2_TOKEN_SEED): the first call goes out with it, no command run. Renewed and replaced on a
+     * 401 as a minted one is.
+     */
+    seed?: Minted;
   } = {},
 ): AccountAuth {
   if (opts.token || !command) return { byCommand: false, signedOut: false, ready: async () => true, close() {} };
@@ -128,26 +134,28 @@ export function accountAuth(
   const fixedTeam = opts.team;
 
   const mint = (): Promise<void> => {
-    minting ??= (async () => {
-      const minted = parseMinted(await run(command));
-      state.signedOut = !minted;
-      opts.token = minted?.token;
-      if (!fixedTeam) opts.team = teamToSend(minted?.team);
-      const life = minted ? (minted.expiresIn ?? DEFAULT_LIFE_S) : 0;
-      goodUntil = minted ? now() + Math.max(life - EARLY_S, 5) * 1000 : 0;
-      deps.log?.(minted ? `auth: account token for ${life}s` : "auth: the token command gave no token");
-      if (minted) deps.onToken?.(minted.token);
-      if (timer) clearTimeout(timer);
-      timer = undefined;
-      if (minted && !closed) {
-        timer = setTimeout(() => void mint(), Math.max(goodUntil - now(), 1000));
-        (timer as { unref?: () => void }).unref?.();
-      }
-    })().finally(() => {
+    minting ??= (async () => take(parseMinted(await run(command))))().finally(() => {
       minting = null;
     });
     return minting;
   };
+
+  function take(minted: Minted | undefined) {
+    state.signedOut = !minted;
+    opts.token = minted?.token;
+    if (!fixedTeam) opts.team = teamToSend(minted?.team);
+    const life = minted ? (minted.expiresIn ?? DEFAULT_LIFE_S) : 0;
+    goodUntil = minted ? now() + Math.max(life - EARLY_S, 5) * 1000 : 0;
+    deps.log?.(minted ? `auth: account token for ${life}s` : "auth: the token command gave no token");
+    if (minted) deps.onToken?.(minted.token);
+    if (timer) clearTimeout(timer);
+    timer = undefined;
+    if (minted && !closed) {
+      timer = setTimeout(() => void mint(), Math.max(goodUntil - now(), 1000));
+      (timer as { unref?: () => void }).unref?.();
+    }
+  }
+  if (deps.seed) take(deps.seed);
 
   const send = (input: Parameters<typeof fetch>[0], init: RequestInit | undefined) => {
     const headers = new Headers(init?.headers);
