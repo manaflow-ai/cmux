@@ -92,7 +92,12 @@ class Cli:
         env = {k: v for k, v in os.environ.items() if not foreign(k)}
         lsenv = {k: str(v) for k, v in (self.info.get("LSEnvironment") or {}).items()}
         env.update({k: v for k, v in lsenv.items() if not foreign(k)})
-        env["CMUX_BUNDLE_ID"] = self.info["CFBundleIdentifier"]
+        bundle_id = self.info["CFBundleIdentifier"]
+        env["CMUX_BUNDLE_ID"] = bundle_id
+        # side-instance.sh cli-env pairs the copy's acpmux home with its bundle ID.
+        copy_home = os.environ.get("ACPMUX_HOME")
+        if copy_home and os.environ.get("CMUX_BUNDLE_ID") == bundle_id:
+            env["ACPMUX_HOME"] = copy_home
         self.socket = control_socket or lsenv.get("CMUX_NEXT_SOCKET_PATH", "")
         if self.socket:
             env["CMUX_SOCKET_PATH"] = self.socket

@@ -16,6 +16,8 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from runpy import run_path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/cmux-next/side-instance.sh"
@@ -76,6 +78,24 @@ class SideInstanceCliEnvTests(unittest.TestCase):
         self.assertIn(f"CMUX_SOCKET_PATH={self.sock}", out)
         for key in FOREIGN:
             self.assertNotIn(f"{key}=", out)
+
+    def test_cloud_move_matrix_keeps_only_the_selected_copys_acpmux_home(self):
+        cli_type = run_path(str(ROOT / "scripts/measure/cloud-move-matrix.py"))["Cli"]
+        bundle_id = "com.cmuxterm.app.nightly.side-t"
+        copy_home = str(self.tmp / "copy-acpmux")
+        for shell_bundle, expected_home in ((bundle_id, copy_home), ("other-copy", None), (None, None)):
+            with self.subTest(shell_bundle=shell_bundle):
+                env = {**self.env, "ACPMUX_HOME": copy_home}
+                env.pop("CMUX_BUNDLE_ID", None)
+                if shell_bundle is not None:
+                    env["CMUX_BUNDLE_ID"] = shell_bundle
+                with patch.dict(os.environ, env, clear=True):
+                    cli = cli_type(self.app, self.sock, self.tmp)
+                self.assertEqual(cli.env.get("ACPMUX_HOME"), expected_home)
+                self.assertEqual(cli.env["CMUX_BUNDLE_ID"], bundle_id)
+                self.assertEqual(cli.env["CMUX_SOCKET_PATH"], self.sock)
+                for key in ("ACPMUX_SOCKET", "ACPMUX_SESSION_ID", "CMUX_CI_SIGNIN_FILE"):
+                    self.assertNotIn(key, cli.env)
 
     def test_every_measure_script_scopes_the_copys_cli_before_it_launches_a_copy(self):
         launch = re.compile(r'"\$side" launch "\$name"')
