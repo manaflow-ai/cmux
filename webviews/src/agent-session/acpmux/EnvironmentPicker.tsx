@@ -57,6 +57,7 @@ import {
 } from "./environmentPickerModel";
 import { WithFacts, type FactsTrigger } from "./chips/FactsHoverCard";
 import { AutoIcon } from "./AutoWhere";
+import { useReleaseFlag } from "../../experiments/releaseFlags";
 
 /// The Cloud row's value (cloudRun.ts): not a machine id or a list action.
 const CLOUD_RUN = "\u0000cloud-run";
@@ -107,7 +108,34 @@ export type SavedEnvironmentRows = {
 /// Setup actions (New Cloud Machine…, Open Cloud…, SSH…, Add Machine…, Connect Phone…, Create/Edit environment) are also on the right-click menu.
 /// A started chat lists only where it runs and its move (`offload`).
 /// A new chat with `runMode` (hq#3367) also offers Sandboxed as Cloud's other face, with no row: shown while ⌥ is held or it is picked.
-export function EnvironmentPicker({
+/// With cmux Cloud off by release flag (`cloudRelease`) the picker is This Mac and the person's own machines: no Cloud
+/// or Sandboxed run, no Cloud machines, sign-in, Move to Cloud or saved Environments. The machine a started chat
+/// already runs on stays listed, so that chat still reads where it runs.
+export function EnvironmentPicker(props: Parameters<typeof EnvironmentPickerRows>[0]) {
+  const cloudOn = useReleaseFlag("cloudRelease");
+  if (cloudOn) return <EnvironmentPickerRows {...props} />;
+  const { onConnect } = props;
+  return (
+    <EnvironmentPickerRows
+      {...props}
+      environments={props.environments.filter((environment) => environment.kind !== "cloud" || environment.id === props.current)}
+      onConnect={onConnect ? (kind) => (CLOUD_CONNECT_KINDS.has(kind) ? undefined : onConnect(kind)) : undefined}
+      cloudSignedIn={undefined}
+      saved={undefined}
+      runMode={undefined}
+      offload={props.offload === "move" ? undefined : props.offload}
+      moveTargets={props.moveTargets?.filter((target) => target.kind !== "cloud")}
+      cloudDevices={false}
+      cloudLastSeenAt={undefined}
+      cloudOff
+    />
+  );
+}
+
+/// The connect choices that reach cmux Cloud: none run while it is off by release flag.
+const CLOUD_CONNECT_KINDS: ReadonlySet<ConnectKind> = new Set(["cloud", "cloudSignIn", "cloudPage", "move"]);
+
+function EnvironmentPickerRows({
   label,
   menu,
   value,
@@ -140,6 +168,7 @@ export function EnvironmentPicker({
   cloudDevices = false,
   cloudLastSeenAt,
   lastSeenLook,
+  cloudOff = false,
 }: {
   label: string;
   /// The name automation opens it by (`openPicker`).
@@ -196,19 +225,23 @@ export function EnvironmentPicker({
   cloudLastSeenAt?: number;
   /// How those rows read meanwhile (LastSeenLook); default `dimmed-header`.
   lastSeenLook?: LastSeenLook;
+  /// cmux Cloud is off by release flag (`EnvironmentPicker`): the right-click menu has no Cloud setup rows.
+  cloudOff?: boolean;
 }) {
   const lang = usePaneLanguage();
   const cloudPlan = useCloudPlan();
   // Cloud only for a person the app has signed in, on a plan (cloudGate.ts): a pick otherwise signs in, or opens
   // Settings > Cloud's plans, and never chooses Cloud. Sandboxed runs on Cloud too, so it takes the same gate.
   const gate = cloudGate(cloudSignedIn, cloudPlan);
+  // Pricing off by release flag: a person on no plan finds Cloud held, with no Upgrade pill or plans to open.
+  const pricingOn = useReleaseFlag("pricingRelease");
   const cloudHeld = () => {
     if (gate === "signIn") {
       onConnect?.("cloudSignIn");
       return true;
     }
     if (gate === "plan") {
-      openAppLink(settingsLink("cloud"));
+      if (pricingOn) openAppLink(settingsLink("cloud"));
       return true;
     }
     return false;
@@ -588,6 +621,7 @@ export function EnvironmentPicker({
         ["phone", "composer.connectPhone"],
       ] as const) {
         const cloudKind = kind === "cloud" || kind === "cloudPage";
+        if (cloudKind && cloudOff) continue;
         items.push({
           id: kind,
           label: t(key),
@@ -994,7 +1028,7 @@ export function EnvironmentPicker({
       const gated = signInLocked || showPlanLock;
       const gateDetail = signInLocked
         ? t("composer.cloudSignIn")
-        : showPlanLock
+        : showPlanLock && pricingOn
           ? t("cloudOptions.planNeeded", { plan: CLOUD_PLANS[CLOUD_PLAN_IDS[0]].name })
           : undefined;
       const rowLabel = sandboxFace ? t("composer.sandboxed") : t("composer.cloud");
@@ -1021,7 +1055,8 @@ export function EnvironmentPicker({
               <span>{t("source.github.signIn")}</span>
             </span>
           ) : (
-            showPlanLock && (
+            showPlanLock &&
+            pricingOn && (
               <span
                 className="acpmux-location-lock-pill"
                 data-plan-lock={CLOUD_PLAN_IDS[0]}
