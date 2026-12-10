@@ -1413,7 +1413,8 @@ jobs:
       fail-fast: false
       matrix:
         variant: [arm64, x86_64, universal]
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26 }}
+    # Holds the Sparkle EdDSA private key: the trusted signer, whole Mac (docs/design/signer-service.md), never the shared pool.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}
     timeout-minutes: 45
     env:
       GH_TOKEN: ${{ github.token }}
@@ -1426,11 +1427,28 @@ jobs:
       SHARED_SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
       NIGHTLY_SPARKLE_PRIVATE_KEY: ${{ secrets.NIGHTLY_SPARKLE_PRIVATE_KEY }}
     steps:
+      - name: Hold the whole Mac before any credential
+        id: claim-gate
+        shell: bash
+        run: |
+          owned=""
+          case "${RUNNER_NAME:-}" in *-glaeda|*-glaeda-*) owned=1 ;; esac
+          if [ "${RUNNER_OS:-}" = macOS ] && [ -d /Users/Shared/cmux-build-fleet ]; then owned=1; fi
+          if [ -n "$owned" ]; then
+            if [ "${GLAEDA_JOB_CLAIM:-}" != exclusive ] && [ "${GLAEDA_JOB_CLAIM:-}" != reserved ]; then
+              echo "::error title=Signing runner::This owned Mac did not give the job the whole mini, so this job fails; Sparkle signing runs only on a trusted signing runner."
+              exit 1
+            fi
+          fi
+
       - name: Checkout trusted delta tools
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           ref: refs/heads/main
+
+      - name: Claim the whole Mac for signing
+        run: bash scripts/ci/signing-runner-claim.sh
 
       - name: Select pinned Xcode
         run: ./scripts/select-ci-xcode.sh
