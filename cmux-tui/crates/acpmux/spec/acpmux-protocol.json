@@ -1668,6 +1668,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/pick/next",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/queue_remove",
       "params": {
         "$ref": "#/types/QueueRemoveParams"
@@ -11496,8 +11502,12 @@
         "_meta": {
           "$ref": "#/types/RequestMeta"
         },
+        "endsOwner": true,
+        "endsTerminal": true,
         "ifLive": true,
-        "sessionId": true
+        "sessionId": true,
+        "stopsWork": true,
+        "waitWhileLive": true
       },
       "type": "object"
     },
