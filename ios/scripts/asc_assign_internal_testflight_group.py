@@ -34,6 +34,12 @@ import urllib.request
 
 API_BASE = "https://api.appstoreconnect.apple.com"
 DEFAULT_PROCESSING_TIMEOUT_SECONDS = 1800
+# App Store Connect can answer 404 NOT_FOUND when a build is attached to a beta
+# group in the minutes after the build first reads processingState=VALID (seen
+# on main 2026-12-09: assigned 14 min after upload -> 404, assigned 80 min after
+# upload -> OK). The assign retries 404 and 5xx answers for this long.
+DEFAULT_ASSIGN_RETRY_SECONDS = 900
+RETRYABLE_ASSIGN_STATUSES = frozenset({404, 500, 502, 503, 504})
 
 
 def _b64u(data: bytes) -> bytes:
@@ -103,6 +109,14 @@ def _asc_error_code(body: Dict) -> str:
         return str(((body.get("errors") or [{}])[0]).get("code", "unknown"))
     except Exception:
         return "unknown"
+
+
+def _asc_error_detail(body: Dict) -> str:
+    try:
+        err = (body.get("errors") or [{}])[0]
+        return str(err.get("detail") or err.get("title") or "")
+    except Exception:
+        return ""
 
 
 def _request(token: str, method: str, path: str, payload=None):
@@ -247,11 +261,41 @@ def _group_has_build(token: str, group_id: str, build_id: str) -> bool:
     return any(item.get("id") == build_id for item in relationships)
 
 
-def _assign_build(token: str, group_id: str, build_id: str) -> None:
+def _assign_build(
+    group_id: str,
+    build_id: str,
+    retry_seconds: int = DEFAULT_ASSIGN_RETRY_SECONDS,
+    poll_seconds: int = 20,
+    token_fn=None,
+    sleep=time.sleep,
+    now=time.time,
+) -> int:
+    """POST the build into the group; retry 404/5xx until retry_seconds pass.
+
+    Returns the number of attempts it took.
+    """
+    token_fn = token_fn or _token
     payload = {"data": [{"type": "builds", "id": build_id}]}
-    status, body = _request(token, "POST", f"/v1/betaGroups/{group_id}/relationships/builds", payload)
-    if status not in (200, 201, 204):
-        raise RuntimeError(f"assign build HTTP {status} (code={_asc_error_code(body)})")
+    deadline = now() + max(0, retry_seconds)
+    attempts = 0
+    while True:
+        attempts += 1
+        status, body = _request(
+            token_fn(), "POST", f"/v1/betaGroups/{group_id}/relationships/builds", payload
+        )
+        if status in (200, 201, 204):
+            return attempts
+        detail = _asc_error_detail(body)
+        message = f"assign build HTTP {status} (code={_asc_error_code(body)}" + (
+            f", detail={detail}" if detail else ""
+        ) + ")"
+        if status not in RETRYABLE_ASSIGN_STATUSES or now() >= deadline:
+            raise RuntimeError(f"{message} after {attempts} attempt(s)")
+        print(
+            f"asc_assign_internal_testflight_group: {message}; retrying in {poll_seconds}s",
+            file=sys.stderr,
+        )
+        sleep(max(1, poll_seconds))
 
 
 def _write_state(state_out: str, state: str) -> None:
@@ -269,6 +313,7 @@ def main() -> int:
     parser.add_argument("--group-name", default=os.environ.get("CMUX_TESTFLIGHT_INTERNAL_GROUP_NAME", ""))
     parser.add_argument("--timeout-seconds", type=int, default=DEFAULT_PROCESSING_TIMEOUT_SECONDS)
     parser.add_argument("--poll-seconds", type=int, default=20)
+    parser.add_argument("--assign-retry-seconds", type=int, default=DEFAULT_ASSIGN_RETRY_SECONDS)
     parser.add_argument("--state-out", default=os.environ.get("CMUX_TESTFLIGHT_ASSIGN_STATE_OUT_FILE", ""))
     args = parser.parse_args()
 
@@ -326,8 +371,12 @@ def main() -> int:
         _write_state(args.state_out, "already_assigned")
         return 0
 
-    token = _token()
-    _assign_build(token, target_group["id"], build_id)
+    _assign_build(
+        target_group["id"],
+        build_id,
+        retry_seconds=args.assign_retry_seconds,
+        poll_seconds=args.poll_seconds,
+    )
     print(
         f"asc_assign_internal_testflight_group: assigned build {args.build_number} to "
         f"{_describe_group(target_group)}"

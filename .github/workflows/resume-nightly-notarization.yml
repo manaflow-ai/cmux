@@ -119,7 +119,6 @@ jobs:
 
       - name: Verify trusted source workflow run
         env:
-          CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -164,7 +163,6 @@ jobs:
 
       - name: Download exact recovery artifact
         env:
-          CI_READ_POOL_TOKENS: ${{ secrets.CI_READ_POOL_TOKEN_1 }} ${{ secrets.CI_READ_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_3 }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
