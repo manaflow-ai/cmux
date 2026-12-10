@@ -653,35 +653,6 @@ def source_order(live_source: str, candidate_source: str) -> bool:
     return status in {"ahead", "identical"}
 
 
-def superseded(live_source: str | None, candidate_source: str | None) -> bool:
-    """Whether the live feed already serves the candidate's source or a descendant of it.
-
-    Such a refusal is not a failure: a newer publication won the feed and this run has nothing left to do, so the
-    job ends with a notice, not red (Leo, 2026-12-10: "the same-or-older feed refusal should end neutral, not red").
-    A diverged or unreadable order stays a refusal. Run 48542727643: the feed served 7543f5568d, 11 commits ahead of
-    the candidate 6062c241e2, and nightly-next-one failed with "Nothing published".
-    """
-    if not live_source or not candidate_source:
-        return False
-    live_source, candidate_source = live_source.lower(), candidate_source.lower()
-    if live_source == candidate_source:
-        return True
-    try:
-        return source_order(candidate_source, live_source)
-    except (RuntimeError, OSError, subprocess.SubprocessError) as error:
-        print(f"could not read whether live source {live_source} descends from {candidate_source}: {error}")
-        return False
-
-
-def refusal_lines(live_source: str | None) -> str:
-    """A refusal's outputs. The live source rides along so the upload step can ask, once for every feed, whether
-    the live feed already serves this source or a newer one (superseded): write_feed itself adds no read."""
-    lines = "feed_written=false\npublication_refused=true\n"
-    if live_source and re.fullmatch(r"[0-9a-f]{40}", live_source.lower()):
-        lines += f"publication_live_source={live_source.lower()}\n"
-    return lines
-
-
 def signed_notes_source(build: int) -> str | None:
     """Read the exact live build's signed notes as a markerless-feed fallback."""
     base = os.environ.get("NIGHTLY_NEXT_FEED_BASE", "").strip().rstrip("/")
@@ -974,7 +945,7 @@ def write_feed(feed: Path, github_output: str | None, same_build: bool = False, 
                       "left as it is")
                 if github_output:
                     with open(github_output, "a", encoding="utf-8") as out:
-                        out.write(refusal_lines(None if same_build else item_source(live, theirs)))
+                        out.write("feed_written=false\npublication_refused=true\n")
                 return 0
             if source_sha and not same_build:
                 live_source = item_source(live, theirs)
@@ -986,11 +957,10 @@ def write_feed(feed: Path, github_output: str | None, same_build: bool = False, 
                         "notes head or compiled-source receipt; refusing an unsafe overwrite"
                     )
                 if not source_order(live_source, source_sha.lower()):
-                    print(f"{feed.name}: live source {live_source} does not precede candidate source {source_sha}; "
-                          "left it as is")
+                    print(f"{feed.name}: live source {live_source} is newer than candidate source {source_sha}; left it as is")
                     if github_output:
                         with open(github_output, "a", encoding="utf-8") as out:
-                            out.write(refusal_lines(live_source))
+                            out.write("feed_written=false\npublication_refused=true\n")
                     return 0
             mode = ["--replace-sha256", hashlib.sha256(live).hexdigest(), "--conflict-exit-code", str(CONFLICT)]
             merged = keep_earlier_builds(original, live)
@@ -1059,15 +1029,7 @@ def main(argv: list[str]) -> int:
     wf.add_argument("--same-build", action="store_true")
     wf.add_argument("--expected-feed", type=Path, help="snapshot used to prepare a same-build revision")
     wf.add_argument("--source-sha", help="full source commit for this feed's newest item")
-    ss = sub.add_parser("superseded", help="exit 0 when every live source is the candidate or a descendant of it")
-    ss.add_argument("--live", action="append", required=True)
-    ss.add_argument("--source-sha", required=True)
     args = parser.parse_args(argv)
-    if args.command == "superseded":
-        stale = all(superseded(live, args.source_sha) for live in args.live)
-        print("every refusal is this source or a newer one already live: nothing to publish" if stale
-              else "a refusal is not a newer live source: the refusal stands")
-        return 0 if stale else 1
     if args.command == "upload":
         return upload(args.file)
     if args.command == "download-batch":

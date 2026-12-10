@@ -30,8 +30,7 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # this script's siblings, under `python3 -I` too
-import browser_resize  # noqa: E402
+import browser_resize
 import dark_load_flash
 import motion_frames
 import sidebar_content
