@@ -239,7 +239,11 @@ await requireBrowserLane("agent-pane-history-paging.test.ts", async () => {
         request.params.promptIndex !== true,
     );
     expect(backfill).toHaveLength(1);
-    expect(backfill[0]!.params).toMatchObject({ beforeSeq: expect.any(Number), limit: 400, maxBytes: 256 * 1024 });
+    const { beforeSeq, limit, maxBytes } = backfill[0]!.params;
+    expect(Number.isInteger(beforeSeq)).toBe(true);
+    expect(beforeSeq).toBeGreaterThan(1);
+    expect(limit).toBe(400);
+    expect(maxBytes).toBe(256 * 1024);
     // And the rail's prompt index (direct.ts readPromptIndex): one read, so it lays out every turn.
     expect(requests.filter((request) => request.params.promptIndex === true)).toHaveLength(1);
     expect(attach.params.maxBytes).toBeLessThanOrEqual(256 * 1024);
