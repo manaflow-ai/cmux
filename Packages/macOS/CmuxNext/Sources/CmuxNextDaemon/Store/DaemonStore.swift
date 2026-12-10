@@ -22,24 +22,28 @@ public final class DaemonStore: StateResourceQueries {
     /// only the net change, once (`DaemonStore+OverlayPublication.swift`).
     public internal(set) var workspaces: [WorkspaceModel] {
         get {
+            workspaceListReads &+= 1
             access(keyPath: \.workspaces)
             return workspaceList
         }
         set {
-            guard listBeforeLift == nil else {
-                workspaceList = newValue
-                return
-            }
+            snapshotMemo.dropStaleList(comparing: newValue)
+            guard listBeforeLift == nil else { workspaceList = newValue; return }
+            let old = workspaceList
             withMutation(keyPath: \.workspaces) { workspaceList = newValue }
-            adoptUnread()
+            adoptUnread(from: old)
         }
     }
     @ObservationIgnored var workspaceList: [WorkspaceModel] = []
+    @ObservationIgnored public internal(set) var workspaceListReads = 0 // tests: one read per daemon a pass (68046daecf)
     /// The list when the overlay lifted (writes held until it is back); nil otherwise.
     @ObservationIgnored var listBeforeLift: [WorkspaceModel]?
     public internal(set) var groups: [WorkspaceGroupModel] = []
     /// Tabs the unread count read, one by one (tests: an observer of the badge reads no tab).
     @ObservationIgnored public internal(set) var unreadTabReads = 0
+    /// Workspaces whose unread contribution the store added or took out of ``unreadTotals``: what changed in the list,
+    /// never the whole list (tests: a Cmd-N among 5,000 workspaces visits one).
+    @ObservationIgnored public internal(set) var unreadWorkspaceVisits = 0
     /// The unread counts of all workspaces (``UnreadTotals``), summed from each workspace's own
     /// count when one changes and assigned only when the sum changes: an observer of the badge
     /// observes this one value, never the tabs.
@@ -54,7 +58,7 @@ public final class DaemonStore: StateResourceQueries {
     @ObservationIgnored var savedOpenGroups: Set<TabGroupID> = []
     /// Sidebar flattening, recomputed only when order, membership, or groups change.
     public internal(set) var sidebarSections: [SidebarSection] = []
-    public internal(set) var connectionState: DaemonConnectionState = .connecting { didSet { dropGrace.note(oldValue, connectionState) } }
+    public internal(set) var connectionState: DaemonConnectionState = .connecting { didSet { dropGrace.note(oldValue, connectionState); noteConnected() } }
     public let dropGrace = DaemonDropGrace()
     /// Counts connection changes (connected, disconnected, shut down), so a
     /// reader can tell facts seen on an earlier connection from this one
@@ -63,7 +67,10 @@ public final class DaemonStore: StateResourceQueries {
     /// The identity of the last daemon that completed a handshake. Kept
     /// through a disconnect; replaced on every (re)connect, whose daemon may
     /// be a different generation or build with different capabilities.
-    public internal(set) var identity: DaemonIdentity?
+    public internal(set) var identity: DaemonIdentity? { didSet { sequenceFacts &+= 1 } }
+    /// Whether ``connectionState`` is `.connected`, as one flag: a per-machine liveness read
+    /// (``DaemonService/isLive``) copies no ``DaemonIdentity`` (Settings' runner watch copied one per machine per pass).
+    public private(set) var isConnected = false
     public internal(set) var generation: DaemonGeneration?
     public internal(set) var registryID: String?
     public internal(set) var workspaceRevision: UInt64 = 0
@@ -76,8 +83,12 @@ public final class DaemonStore: StateResourceQueries {
     /// applies a workspace again as it was (``tabListRevision`` moves for both). Not observed: its reader compares
     /// two values.
     @ObservationIgnored public private(set) var paneListRevision: UInt64 = 0
+    /// Lookups of one tab whose readers the store woke since creation (tests: an apply wakes what it changed).
+    @ObservationIgnored public private(set) var tabLookupsWoken = 0
     /// Tabs a pending close only hides while the daemon's read decides (``holdTabs(_:)``); the live tree still lists them.
     @ObservationIgnored var heldTabIDs: Set<String> = []
+    /// The last records of the tabs closed lately, and the reopens that show one (``ClosedTabLook``).
+    @ObservationIgnored var closedLooks = ClosedTabLooks()
     public let session = SessionStateStore()
     /// Recent notifications, newest last (bounded).
     public internal(set) var notifications: [DaemonNotification] = []
@@ -90,7 +101,7 @@ public final class DaemonStore: StateResourceQueries {
     @ObservationIgnored let notificationTexts = ObservedMap<NotificationID, String>()
     @ObservationIgnored let ledgerNotificationTexts = ObservedMap<SurfaceID, String>()
     /// True once the first snapshot is applied.
-    public internal(set) var isLoaded = false
+    public internal(set) var isLoaded = false { didSet { sequenceFacts &+= 1 } }
     /// True while the tree is the daemon's launch snapshot (drawn before
     /// connecting) and no live snapshot has replaced it yet.
     public internal(set) var isProvisional = false
@@ -99,20 +110,21 @@ public final class DaemonStore: StateResourceQueries {
     /// but cannot acknowledge session events still waiting in the inbox or pump. Readers compare it with
     /// `DaemonConnection.eventSequence()` taken after a write (read-your-writes
     /// without refetching the tree).
-    public internal(set) var appliedSequence: UInt64 = 0
+    public internal(set) var appliedSequence: UInt64 = 0 { didSet { sequenceFacts &+= 1 } }
+    /// Counts writes of ``appliedSequence``, ``isLoaded`` and ``identity``: a reader that must hear any of the three
+    /// move on every machine (the control publisher's sequences) observes this one value per store, not three
+    /// (176 machines in Leo's NIGHTLY, 2026-11-29: the re-arm copied every store's identity on the main thread).
+    public private(set) var sequenceFacts: UInt64 = 0
     /// Client transaction ids the daemon echoed, newest last (bounded).
     public internal(set) var confirmedTransactions: [ClientTransactionID] = []
     /// Called once per echoed transaction id, on the main actor.
     @ObservationIgnored public var onTransactionConfirmed: ((ClientTransactionID) -> Void)?
-    /// `whenApplied` callbacks waiting for their transaction's echo.
-    @ObservationIgnored var appliedWaiters: [AppliedWaiter] = []
+    /// `whenApplied` callbacks waiting for their transaction's echo, and the echoes that confirm nothing yet (``AppliedWaits``).
+    @ObservationIgnored var appliedWaits = AppliedWaits()
+    /// ``whenLoaded(_:)`` work waiting for the first live snapshot.
+    @ObservationIgnored var loadedWaiters: [@MainActor () -> Void] = []
     /// A disconnect was applied: every waiter runs at the next flush.
     @ObservationIgnored var drainAppliedWaiters = false
-    struct AppliedWaiter {
-        var transaction: ClientTransactionID
-        var sequence: UInt64?
-        var body: @MainActor () -> Void
-    }
     /// Called on the main actor, synchronously, once the set of loaded
     /// workspaces changed (one joined or left, or a provisional one was
     /// confirmed): right after the event batch, snapshot, or intent that
@@ -124,6 +136,8 @@ public final class DaemonStore: StateResourceQueries {
     @ObservationIgnored public var onWorkspaceListChanged: (() -> Void)?
     /// Runs when the connection drops or the daemon shuts down (before any reconnect).
     @ObservationIgnored public var onDisconnected: (@MainActor () -> Void)?
+    /// Runs after each handshake of a new connection: the first, and every reconnect.
+    @ObservationIgnored public var onConnected: (@MainActor () -> Void)?
     /// Bookmark and conversation events (not in the tree snapshot), on the main actor.
     @ObservationIgnored public let sideEvents = DaemonSideEvents()
     /// The workspace set (`listID`s) last reported to `onWorkspaceListChanged`.
@@ -134,6 +148,11 @@ public final class DaemonStore: StateResourceQueries {
     /// build (status ticks apply batches several hundred times a second).
     @ObservationIgnored var listGeneration: UInt64 = 0
     @ObservationIgnored var checkedListGeneration: UInt64?
+    /// Workspaces the sidebar flattening read (tests): each one for a whole flattening, the changed one and the neighbors that place it for a splice.
+    @ObservationIgnored public internal(set) var sidebarWorkspaceVisits = 0
+    /// Workspaces the workspace-set check read (tests: none for one that joins or leaves), and the flattening's unpublished splices.
+    @ObservationIgnored public internal(set) var workspaceSetVisits = 0
+    @ObservationIgnored var sidebarSplices = SidebarSplices()
     /// Nesting of batch applies; the hook runs when the outermost ends.
     @ObservationIgnored var applyDepth = 0
     @ObservationIgnored let updateCycles = UpdateCycleDetector(owner: "DaemonStore.apply")
@@ -142,6 +161,9 @@ public final class DaemonStore: StateResourceQueries {
 
     /// O(1) lookups kept in step with the records (StoreIndex.swift).
     @ObservationIgnored var index = StoreIndex()
+    /// Number of surface-index reads, retained for the lookup regression harness.
+    @ObservationIgnored public internal(set) var surfaceLookupReads = 0
+    public func resetSurfaceLookupReads() { surfaceLookupReads = 0 }
     var tabsBySurface: [SurfaceID: TabModel] { index.tabsBySurface }
     var panesByHandle: [PaneID: PaneModel] { index.panesByHandle }
     var screensByHandle: [ScreenID: ScreenModel] { index.screensByHandle }
@@ -258,7 +280,9 @@ public final class DaemonStore: StateResourceQueries {
         }
     }
 
-    public init() {}
+    public init() {
+        index.ownerStoreID = ObjectIdentifier(self)
+    }
 
     // MARK: Lookup (O(1))
 
@@ -266,7 +290,13 @@ public final class DaemonStore: StateResourceQueries {
     public func workspace(handle: WorkspaceHandle) -> WorkspaceModel? { index.workspacesByHandle[handle] }
     public func screen(_ handle: ScreenID) -> ScreenModel? { index.screensByHandle[handle] }
     public func pane(_ handle: PaneID) -> PaneModel? { index.panesByHandle[handle] }
-    public func tab(surface: SurfaceID) -> TabModel? { index.tabsBySurface[surface] }
+    public func tab(surface: SurfaceID) -> TabModel? {
+        surfaceLookupReads &+= 1
+        return index.tabsBySurface[surface]
+    }
+    /// The tabs that show acpmux session `session` (agent chat tabs), from the index in O(those tabs):
+    /// a turn end reads them, never every tab. Reads no observed state (a hot path, like `tab(surface:)`).
+    public func tabs(agentSession session: String) -> [TabModel] { index.tabs(agentSession: session) }
     /// The current tab records, invalidated only when the tab/pane topology
     /// changes. Callers that need to inspect every tab without observing row
     /// status should use this instead of walking ``workspaces``.
@@ -278,30 +308,6 @@ public final class DaemonStore: StateResourceQueries {
     public func noteTerminalDirectory(_ directory: String?, surface: SurfaceID) {
         guard let tab = index.tabsBySurface[surface], tab.kind != .remoteTerminal else { return }
         tab.setObservedCwd(directories.note(directory, surface: surface))
-    }
-    // The lookups below read `tabListRevision` first, so a tracked caller (a wait for a tab
-    // to appear or move) hears the tab list change; `tab(surface:)` (hot paths) does not
-    // (a wait by surface reads `tabListRevision` itself, as AppServices.locateTab does).
-    public func tab(terminal: TerminalID) -> TabModel? {
-        _ = tabListRevision
-        return index.tabsByTerminal[terminal]
-    }
-    /// The tab of a public terminal id (`term_…`, `CMUX_TUI_TERMINAL_ID`).
-    public func tab(terminalResource id: ResourceID) -> TabModel? {
-        _ = tabListRevision
-        return index.tabsByTerminalResource[id]
-    }
-    /// The tab with durable id `id` (`TabModel.id`).
-    public func tab(id: String) -> TabModel? {
-        _ = tabListRevision
-        return index.tabsByID[id]
-    }
-    /// The tab with durable id or tab resource id `id` (a tab first seen
-    /// without a `tab_` resource id keeps its first id; links name it by
-    /// the resource id).
-    public func tab(idOrResource id: String) -> TabModel? {
-        _ = tabListRevision
-        return index.tabsByID[id] ?? index.tabsByResource[ResourceID(rawValue: id)]
     }
     /// The pane with public id or pane resource id `id`, in O(1) from the index. A miss reads
     /// `tabListRevision`, so a tracked caller hears a pane come.
@@ -348,21 +354,14 @@ public final class DaemonStore: StateResourceQueries {
         index.panesByHandle[handle].flatMap(index.screen(holding:))
     }
 
-    /// The pane currently holding `surface`.
-    public func pane(containing surface: SurfaceID) -> PaneModel? {
-        _ = tabListRevision
-        return index.tabsBySurface[surface].flatMap(index.pane(holding:))
-    }
-
-    /// The pane holding `tab` (by identity).
-    public func pane(holding tab: TabModel) -> PaneModel? {
-        _ = tabListRevision
-        return index.pane(holding: tab)
-    }
-
     /// The workspace that shows tab `id`: the workspace of the pane holding its surface.
     public func workspace(holdingTab id: String) -> WorkspaceModel? {
         tab(id: id).flatMap { pane(containing: $0.surface) }.flatMap { workspace(containing: $0.handle) }
+    }
+
+    /// Every tab of the workspace that holds tab `id`, in screen and pane order; nil when no workspace lists it.
+    public func tabs(inWorkspaceHolding id: String) -> [TabModel]? {
+        workspace(holdingTab: id)?.allTabs
     }
 
     // MARK: Snapshot
@@ -405,6 +404,16 @@ public final class DaemonStore: StateResourceQueries {
         }
         workspaceListMayHaveChanged()
         runAppliedWaiters(nil, snapshot: true)
+        if !loadedWaiters.isEmpty { let waiting = loadedWaiters; loadedWaiters.removeAll(); for body in waiting { body() } }
+    }
+
+    /// Runs `body` in the main-actor turn that applies the first live snapshot (``isLoaded``), after the
+    /// snapshot's own waiters; at once when one already applied. An `ObservationStream` on `isLoaded`
+    /// resumes in a later main-queue job instead, behind every job the launch queued before it: on a warm
+    /// NIGHTLY launch the window restore that shows the terminal started 50.4 ms after the tree applied
+    /// (hq step 2510611e50d84481264d625c: `daemon.first_tree_applied` 670.7, `window.restore_wait_end` 721.1).
+    public func whenLoaded(_ body: @escaping @MainActor () -> Void) {
+        if isLoaded { body() } else { loadedWaiters.append(body) }
     }
 
     /// The tree a snapshot applied up to `barrier` holds every personal change at or below it; a
@@ -425,8 +434,8 @@ public final class DaemonStore: StateResourceQueries {
         guard !isLoaded else { return }
         withOverlayLifted {
             applyTree(tree)
-            // A launch snapshot is not the live tree: the first live one applies in full.
-            snapshotMemo.reset()
+            // The records equal this tree: the memo the first live tree of the same daemon is diffed against.
+            recordLaunchMemo(tree)
             isProvisional = true
             // Launch snapshot tabs are restored tabs (pages made from them reload).
             restoredTabIDs = currentTabIDs
@@ -461,7 +470,12 @@ public final class DaemonStore: StateResourceQueries {
     /// Seeds agent state (`list-agents`), e.g. after connect.
     public func apply(agents: [AgentStatus]) {
         self.agents.seed(agents)
-        for (surface, tab) in tabsBySurface { tab.setAgent(self.agents.bySurface[surface]) }
+        for tab in tabsBySurface.values { tab.setAgent(self.agents.status(for: tab)) }
+    }
+
+    private func noteConnected() {
+        let connected = if case .connected = connectionState { true } else { false }
+        if isConnected != connected { isConnected = connected }
     }
 
     /// Records a completed handshake before its `.connected` event drains, so capability checks right after connect see this daemon.
@@ -471,7 +485,7 @@ public final class DaemonStore: StateResourceQueries {
 
     /// Marks the connection failed: no retry can fix it, or it outlived the startup deadline (`DaemonStartupState.showsFailure`).
     public func markFailed(_ message: String) {
-        connectionState = .failed(message)
+        if connectionState != .failed(message) { connectionState = .failed(message) } // a retry's same failure notifies nobody
     }
 
     /// A remote machine's reconnect spent its timed retries and waits for an event only
@@ -573,46 +587,30 @@ public final class DaemonStore: StateResourceQueries {
     /// What a tab learns when it is indexed: its agent, its observed folder and this Mac's former hosts.
     private func prime(_ tab: TabModel) {
         if tab.formerLocalHosts != formerLocalHosts { tab.formerLocalHosts = formerLocalHosts }
-        if tab.agent == nil, let agent = agents.bySurface[tab.surface] { tab.setAgent(agent) }
+        // By its terminal first: a tab a restore or reopen gave a new surface finds its agent (cmux#49392).
+        if let agent = agents.status(for: tab) { tab.setAgent(agent) }
         if let presence = heldPresence.removeValue(forKey: tab.surface) { tab.setPresence(presence) }
         tab.setObservedCwd(directories.directory(for: tab.surface))
     }
 
     /// Publishes a tab list change once the visible state is complete.
     func publishTabListChange() {
-        if index.takeTabListChange() { tabListRevision &+= 1 }
+        tabLookupsWoken &+= index.publishTabWaits()
+        if index.takeTabListChange() {
+            tabListRevision &+= 1
+            index.pruneTabWaits(liveTabs: index.tabsByID.count)
+        }
         if index.takePaneListChange() { paneListRevision &+= 1 }
     }
 
-    /// Runs `onWorkspaceListChanged` when the workspace set differs from
-    /// the last one reported (outside a batch, once loaded). Order is not
-    /// membership: a move or a group change leaves the set as it was.
-    func workspaceListMayHaveChanged() {
-        // Tracked without a hook too: a hook installed later runs for the next change, not for
-        // a set its installer (`reconcileMembership`) has just read.
-        guard applyDepth == 0, isLoaded else { return }
-        guard checkedListGeneration != listGeneration else { return }
-        checkedListGeneration = listGeneration
-        if let notified = notifiedWorkspaceList, notified.count == workspaces.count,
-           workspaces.allSatisfy({ notified.contains($0.listID) }) { return }
-        let list = Set(workspaces.map(\.listID))
-        guard list != notifiedWorkspaceList else { return }
-        notifiedWorkspaceList = list
-        workspaceSetRevision &+= 1
-        onWorkspaceListChanged?()
-    }
-
-    func recomputeSidebar() {
-        listGeneration &+= 1
-        let ungrouped = workspaces.filter { workspace in workspace.group.map { id in !groups.contains { $0.id == id } } ?? true }
-        var sections = [SidebarSection(group: nil, workspaces: ungrouped)]
-        for group in groups.sorted(by: { $0.index < $1.index }) {
-            sections.append(SidebarSection(group: group, workspaces: workspaces.filter { $0.group == group.id }))
-        }
-        let unchanged = sections.count == sidebarSections.count && zip(sections, sidebarSections).allSatisfy { new, old in
-            new.group === old.group && new.workspaces.count == old.workspaces.count
-                && zip(new.workspaces, old.workspaces).allSatisfy { $0 === $1 }
-        }
-        if !unchanged { sidebarSections = sections }
+    /// The workspace ids in sidebar order, then any the sections miss. The flattening lists each workspace once
+    /// (`recomputeSidebar`), so as many as the store lists means none is missing: no set of every id per call.
+    public var sidebarOrderedIDs: [String] {
+        var ids: [String] = []
+        ids.reserveCapacity(workspaces.count)
+        for section in sidebarSections { for workspace in section.workspaces { ids.append(workspace.id) } }
+        guard ids.count != workspaces.count else { return ids }
+        let listed = Set(ids)
+        return ids + workspaces.map(\.id).filter { !listed.contains($0) }
     }
 }

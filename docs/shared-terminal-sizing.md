@@ -258,16 +258,29 @@ grid follows the remaining views. A disconnect by another participant
 (`detach-client`, a view detach, `detach-attached-view`) ends the hold at once.
 This is the daemon applying the engine's decision late, not an engine rule, so
 the fixtures do not change. A phone that opted into the size lease
-(`size-lease-v1`, cmux-tui/spec/commands.md "release-surface-size") refreshes
-its size every 15 s while its terminal is on screen; a size not refreshed for
-45 s is released, and a dropped phone's hold ends when its lease would have
-ended, so a phone that can no longer say anything never pins a Mac's grid for
+(`size-lease-v2`, cmux-tui/spec/commands.md "release-surface-size") refreshes
+its size every 2 s while its terminal is on screen; a size not refreshed for
+8 s is released (`size-lease-v1`: every 15 s, 45 s), and a dropped phone's
+hold ends when its lease would have ended, so a phone that can no longer say anything never pins a Mac's grid for
 longer than its lease. The phone releases its size itself
 (`release-surface-size`) when the terminal leaves the screen, and
 cmux-mobile-host releases it for a phone channel that closes on purpose, a
 removed phone and its own exit (cmux-next-ios/PROTOCOL.md, "Terminal size
 claims"). A Mac, TUI or desktop view that leaves never holds
 the grid.
+
+The Mac's person takes the grid back at once: input or a focus click (and
+Take over) in one of this Mac's own views of a terminal ends every phone's
+claim on it, whatever the policy, and ends a departed phone's hold. The phone
+stays attached and stops counting; its same-size lease refreshes do not bring
+the claim back. The phone's own input or focus, a new size (rotation) or a
+new claim after a release counts again. So a phone that keeps claiming a
+terminal its person left (a page the app still counts as shown) never pins
+the Mac's grid past the person's next key. Only a phone that lists
+`host-grid-view-v1` yields; an older one keeps its ceiling, since a wider
+grid would garble it. This is a daemon rule (`terminal_sizing/handheld_yield.rs`),
+like the agent layout hold: the engine sees the yielded view without a
+viewport, and the fixtures do not change.
 
 - The hold covers only the terminals the departed view showed; a disconnect
   ends the holds of the terminals it touched, not every hold.

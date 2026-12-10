@@ -19,6 +19,10 @@ import Testing
             events.withLock { $0.append("reveal \(tabID)") }
             front.withLock { _ = $0.insert(tabID) }
         }
+        @MainActor func handOver(tabID: String, during trigger: @Sendable () async throws -> Void) async throws {
+            events.withLock { $0.append("hand over \(tabID)") }
+            try await trigger()
+        }
         @MainActor func post(_ request: BrowserPasskeyRequest) async {
             events.withLock { $0.append("post \(request.tabID) \(request.agent) \(request.site)") }
         }
@@ -54,10 +58,11 @@ import Testing
         let requests = make(host)
         let raised = try await requests.raise(tabID: "tab_a", agent: "Chief", site: "npmjs.com", trigger: trigger(host, "tab_a"))
         #expect(try await requests.answer(raised.id) == .triggered)
-        #expect(host.log == ["post tab_a Chief npmjs.com", "reveal tab_a", "trigger tab_a"])
+        // The tab an agent drove refuses WebAuthn until the person takes it: handed over before the trigger.
+        #expect(host.log == ["post tab_a Chief npmjs.com", "reveal tab_a", "hand over tab_a", "trigger tab_a"])
         // A second click (banner and Home card both) runs nothing again.
         #expect(try await requests.answer(raised.id) == .unknown)
-        #expect(host.log.count == 3)
+        #expect(host.log.count == 4)
     }
 
     @Test func aTabAlreadyInFrontTriggersAtOnceWithoutABanner() async throws {
@@ -66,7 +71,7 @@ import Testing
         let requests = make(host)
         let raised = try await requests.raise(tabID: "tab_a", agent: "Chief", site: "npmjs.com", trigger: trigger(host, "tab_a"))
         #expect(raised.status == .triggered)
-        #expect(host.log == ["trigger tab_a"])
+        #expect(host.log == ["hand over tab_a", "trigger tab_a"])
     }
 
     @Test func aNewRequestForTheSameTabReplacesTheOld() async throws {
@@ -90,5 +95,29 @@ import Testing
         #expect(!host.log.contains("reveal tab_a"))
         #expect(!host.log.contains("trigger tab_a"))
         #expect(host.log.contains("withdraw \(raised.id)"))
+    }
+
+    /// An agent waiting on its request (`cmux browser … passkey --wait`) reads how it ended after the person's click,
+    /// not `unknown` (Leo, 2026-11-30: "you should be able to just request that").
+    @Test func statusReadsHowTheRequestEnded() async throws {
+        let host = Host()
+        let clock = TestClock()
+        let requests = make(host, clock: clock)
+        let clicked = try await requests.raise(tabID: "tab_a", agent: "Chief", site: "npmjs.com", trigger: trigger(host, "tab_a"))
+        #expect(await requests.status(clicked.id) == .pending)
+        _ = try await requests.answer(clicked.id)
+        #expect(await requests.status(clicked.id) == .triggered)
+
+        let failing = try await requests.raise(tabID: "tab_b", agent: "Chief", site: "npmjs.com") {
+            throw CancellationError()
+        }
+        await #expect(throws: CancellationError.self) { try await requests.answer(failing.id) }
+        #expect(await requests.status(failing.id) == .failed)
+
+        let lapsed = try await requests.raise(tabID: "tab_c", agent: "Chief", site: "npmjs.com", trigger: trigger(host, "tab_c"))
+        clock.advance(.seconds(301))
+        _ = try await requests.answer(lapsed.id)
+        #expect(await requests.status(lapsed.id) == .expired)
+        #expect(await requests.status("never") == .unknown)
     }
 }

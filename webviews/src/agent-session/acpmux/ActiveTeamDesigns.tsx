@@ -5,7 +5,8 @@
 // and the palette are native, so they are drawn here as their shape, with the real TeamTag for the
 // web surfaces. `list` is the one that ships.
 import { Icon } from "./icons/Icon";
-import { TeamTag, teamIconName, type ActiveTeamTag } from "./TeamTag";
+import { TeamTag } from "./TeamTag";
+import { teamIconName, type ActiveTeamTag } from "./teamTagModel";
 
 export type ActiveTeamDesign = "list" | "submenu" | "header" | "badge";
 
@@ -111,6 +112,8 @@ function Palette() {
   );
 }
 
+/// The Cloud row and the Machines header as they were drawn (with the team), kept as the design record; the
+/// product says only Cloud there (https://github.com/manaflow-ai/cmux/issues/45695).
 function CloudSurfaces() {
   const active = TEAMS.find((team) => team.id === ACTIVE)!;
   return (

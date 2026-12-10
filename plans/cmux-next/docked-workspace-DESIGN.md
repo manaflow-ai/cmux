@@ -219,8 +219,8 @@ it have no tabbar, ensure cmd shift p actions for it too".
   - It never shows over Home, floating or docked (`ChiefPanel.isShown(stage:home:)`).
 - It opens only on purpose: a workspace, tab, agent link or subagent pill clicked in the Chief while Home shows
   (`WindowDockActions.chiefLinkWillOpen`, `WindowDockFrame.armChiefPanel`), whose next show in this window opens the
-  panel floating, also when the person docked it before (cmux#37372: no link click docks the Chief) (the arm lapses after 10 s, so a later sidebar pick shows no Chief; `home.chiefDock.openBeside` turns it
-  off), or Show/Hide Chief (`home.openChiefDock`, Cmd-I, rebindable; on Home it focuses the message box). A workspace
+  panel floating, also when the person docked it before (cmux#37372: no link click docks the Chief) (the arm lapses after 10 s, so a later sidebar pick shows no Chief); only with `home.chiefDock.openBeside` on,
+  which is off by default (cmux#45889: a link opens only its target), or Show/Hide Chief (`home.openChiefDock`, Cmd-I, rebindable; on Home it focuses the message box). A workspace
   opened any other way (sidebar, Cmd-P, switch, restore, launch, new window) shows no Chief. A relaunch never
   reopens it, and a Home dock an older build saved (by a link or by Cmd-I) is dropped (cmux#37365: the Chief is
   never pinned on screen at launch).
@@ -237,3 +237,27 @@ it have no tabbar, ensure cmd shift p actions for it too".
 - Code: the frame operations (`WindowDockFrame+Operations`) and every dock action (`WindowDockActions`) are
   CmuxNextDaemonService's (`WindowDock/`); the App gives them one-line forwards (`WindowController: WindowDockFrame`,
   `AppServices+WindowDockHost`).
+
+## The Dock sidebar (cmux#74660, 2026-12-04)
+
+User (Austin, verbatim): "we should add the dock back to cmux next like we have for cmux classic, cmd opt b should be
+the shortcut to open the right sidebar (with just the dock)".
+
+- Classic's Dock was a right-sidebar tab holding a split area of terminals and pages, seeded from
+  `~/.config/cmux/dock.json` and persisted per window in `session-<bundle>.json` (`window.dock`), and ⌥⌘B was
+  classic's Toggle Right Sidebar. NEXT's right sidebar is gone; the right window dock is its place: a workspace at
+  the window's right edge, 30% wide, that stays when the stage switches.
+- `window.toggleDockRight` (Toggle Right Dock) defaults to ⌥⌘B (in the Rust action catalog, with an immediate
+  default shortcut on the bound Swift action and a View menu item directly beneath Toggle Left Sidebar so both the
+  shortcut and menu item work immediately and after the FFI re-pin).
+- Classic workspace migration (`cmux-classic-import` + `AppOnboardingServices+ClassicMigration`): when importing
+  workspaces from cmux Classic, each window's saved `window.dock` is imported into that window's right dock,
+  **hidden by default** (`hidden: true`) until the user presses ⌥⌘B.
+- On a window with no right dock yet, pressing ⌥⌘B opens a Dock workspace seeded in priority order from:
+  1. NEXT's `dock.json` beside the settings file (`~/.config/cmux-next/dock.json`; a DEV build's own folder),
+  2. Classic's `~/.config/cmux/dock.json` (read-only; isolated via `CMUX_NEXT_CLASSIC_IMPORT_DIR` on DEV builds),
+  3. Classic's newest `session-<bundle>.json` (`window.dock` split/pane layout),
+  4. One plain terminal, as before.
+- Code: `DockConfig`, `ClassicDockSnapshot`, `DockSidebarSeed`, `WorkspaceBlueprintBuilder`
+  (`CmuxNextDaemonService/WindowDock`), `WindowDockFrame`, `WindowDockFrame+Operations`, `WindowDockActions`,
+  `WindowController+MultiView`, `cmux-classic-import` (`decode.rs`, `plan.rs`).

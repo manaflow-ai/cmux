@@ -24,13 +24,32 @@ pub(super) fn delivers_messages(provider: &str, event: &str) -> bool {
 const INSTALLED_FALLBACK: &str =
     "${TMUX:+${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/bin/cmux-tui-hook}";
 
+/// The helper a session start or end hook falls back to without
+/// `CMUX_TUI_HOOK`: the installed one everywhere, so the session ledger
+/// (docs/program-resume.md) records sessions outside cmux too.
+const SESSION_FALLBACK: &str = "${XDG_DATA_HOME:-$HOME/.local/share}/cmux-tui/bin/cmux-tui-hook";
+
+/// Whether `event` starts or ends an agent session (the ledger's events).
+pub(super) fn session_event(event: &str) -> bool {
+    matches!(event, "SessionStart" | "SessionEnd" | "sessionStart" | "sessionEnd")
+}
+
 /// The installed hook command. It runs `$CMUX_TUI_HOOK`, which every cmux-tui
 /// terminal exports. An agent inside tmux may have been started by a tmux
 /// server that never ran in a cmux-tui terminal, so without that variable a
 /// tmux pane falls back to the installed helper, which routes the event to the
-/// cmux-tui terminal attached to the pane's tmux session. Anywhere else the
-/// command stays a process-free no-op.
+/// cmux-tui terminal attached to the pane's tmux session. A session start or
+/// end runs the installed helper anywhere (it writes the session ledger and
+/// sends nothing else outside cmux); any other event stays a process-free
+/// no-op outside cmux and tmux.
 pub(super) fn hook_command(provider: &str, event: &str) -> String {
+    let fallback = if session_event(event) { SESSION_FALLBACK } else { INSTALLED_FALLBACK };
+    hook_command_with(provider, event, "", fallback)
+}
+
+/// [`hook_command`] before session events ran the helper outside cmux: an
+/// upgrade replaces it (codex trust hashes).
+pub(super) fn tmux_only_hook_command(provider: &str, event: &str) -> String {
     hook_command_with(provider, event, "", INSTALLED_FALLBACK)
 }
 
@@ -65,6 +84,17 @@ pub(super) fn hook_command_with(
 pub(super) fn journal_hook_command(provider: &str, event: &str) -> String {
     format!(
         "h=${{CMUX_TUI_HOOK:-${{TMUX:+${{XDG_DATA_HOME:-$HOME/.local/share}}/cmux-tui/bin/cmux-tui-hook}}}};\"${{h:-:}}\" {} {} 2>/dev/null||:;echo {{}};#{COMMAND_MARKER}",
+        shell_quote(provider),
+        shell_quote(event),
+    )
+}
+
+/// Silent hook command for providers (such as Kiro CLI V3 global hooks) that
+/// read stdout into model context or treat Stop stdout as a continuation signal.
+pub(super) fn silent_hook_command(provider: &str, event: &str) -> String {
+    let fallback = if session_event(event) { SESSION_FALLBACK } else { INSTALLED_FALLBACK };
+    format!(
+        "h=${{CMUX_TUI_HOOK:-{fallback}}};\"${{h:-:}}\" {} {} >/dev/null 2>&1||:;#{COMMAND_MARKER}",
         shell_quote(provider),
         shell_quote(event),
     )

@@ -14,8 +14,10 @@
 //!   resume `closed`); `{"token":R,"env":{…}}` answers `read_token` `R` with
 //!   the child's environment (the access token under
 //!   `CMUX_CLOUD_ACCESS_TOKEN`), `{"token":R,"error":E}` with why it has
-//!   none, `{"token":R,"fenced":true}` with the account having ended. Any
-//!   other line is skipped. The end of stdin is a stop.
+//!   none, `{"token":R,"fenced":true}` with the account having ended;
+//!   `{"ahead":D,"keep_ms":K}` dials the machine ahead of its session (ask
+//!   `D`, unique per process; see below). Any other line is skipped. The end
+//!   of stdin is a stop.
 //! - stderr, one JSON object per line, to the app: `{"read_token":R}`;
 //!   `{"resume":[W…],"socket":PATH}` or `{"resume":[W…],"error":E}`;
 //!   `{"publish":"owner"|"team"|"unknown"}` for each connection's grant
@@ -27,6 +29,19 @@
 //!   unanswered token read) in one bounded line with no credential
 //!   ([`supervise_wire::log_line`]); the app writes it to its unified log,
 //!   category `cloud.carrier`, at a level release builds keep.
+//! - Dial ahead: while a child serves, `ahead` makes this process open one
+//!   connection on the serving socket, which the serve answers by dialing
+//!   the machine (its first accepted connection), so the session's own first
+//!   connection only opens a stream on the session held. The connection
+//!   carries nothing (what the serve sends on it is read and dropped) and is
+//!   held, so the serve keeps that session, until the first of: the next
+//!   `connect` line, a park, a stop or the account's end, its child's exit,
+//!   the serve closing its end (a refused dial), or `K` ms (at most an hour).
+//!   At most one is held. Its dial's outcome comes as every connection's
+//!   does (a `publish` line, or a refusal in `state`). An ask that holds no
+//!   connection (no child serves yet, one is held already, or the socket took
+//!   none), or whose child exits under its connection, is answered
+//!   `{"ahead":D,"held":false}`.
 //! - The serve child is this executable's `carrier serve --machine --socket`,
 //!   spawned with this process's environment plus the app's `env`. Its stdin
 //!   gets the token lines; its stderr lines become the machine's events; its
@@ -39,6 +54,12 @@
 //! - A child whose stdin closed gets SIGTERM after [`STOP_GRACE`], SIGKILL
 //!   [`KILL_AFTER`] later. It exits 0 once the serve stopped and every child
 //!   it started exited.
+//! - In-process ([`Config::in_process`], what `carrier supervise-hub` runs):
+//!   the "child" is the serve as a task of this process
+//!   ([`super::serve::in_hub`]), with the same argv and environment. Its
+//!   stdin is a channel of lines (closing it is stdin's end), its stderr lines
+//!   are read as a child's, SIGTERM is its stop signal and SIGKILL aborts the
+//!   task (code 137). Every line above is the same either way.
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::OpenOptions;
@@ -51,10 +72,12 @@ use std::time::Duration;
 
 use cmux_file_lock::{FileLock, Kind};
 use cmux_scope::Scope;
-use tokio::io::AsyncBufReadExt as _;
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _};
+use tokio::net::UnixStream;
 use tokio::net::unix::pipe;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 
+use super::serve::{Reply, ServeIo};
 use super::serve_machine::{
     Caller, ChildId, Effect, Env, Epoch, Event, LinkError, ReadId, ServeMachine, State, TokenRead,
 };
@@ -104,6 +127,21 @@ pub(super) struct Config {
     pub token_read_deadline: Duration,
     pub refresh_delay: fn(&str) -> Duration,
     pub check: fn(&str) -> Result<(), LinkError>,
+    /// Runs the serve as a task of this process instead of spawning
+    /// `program`: [`super::serve::in_hub`] (tests pass a stand-in). `None`
+    /// spawns the child.
+    pub in_process: Option<InProcess>,
+}
+
+/// A serve run in-process: its exit code, as the child's.
+pub(super) type InProcess = Arc<dyn Fn(ServeIo) -> ServeTask + Send + Sync>;
+
+/// An in-process serve's run.
+pub(super) type ServeTask = std::pin::Pin<Box<dyn Future<Output = i32> + Send>>;
+
+/// The production in-process serve: [`super::serve::in_hub`].
+pub(super) fn serve_in_process() -> InProcess {
+    Arc::new(|io| -> ServeTask { Box::pin(super::serve::in_hub(io)) })
 }
 
 impl Config {
@@ -124,7 +162,13 @@ impl Config {
             token_read_deadline: TOKEN_READ_DEADLINE,
             refresh_delay: wire::refresh_delay,
             check: serve_policy::check,
+            in_process: None,
         }
+    }
+
+    /// [`Config::serve`], run in-process ([`Config::in_process`]).
+    pub(super) fn serve_here(exe: PathBuf, machine: &str, socket: &str) -> Self {
+        Self { in_process: Some(serve_in_process()), ..Self::serve(exe, machine, socket) }
     }
 }
 
@@ -242,6 +286,13 @@ enum Msg {
     /// A `read_token` line's deadline: the read fails when it is still unanswered.
     TokenReadDeadline(ReadId),
     Signal(ChildId, i32),
+    /// The connection of `ahead` ask `dial` is gone (its keep ended or the
+    /// serve closed its end), or was never made (`connected` false).
+    AheadEnded {
+        generation: u64,
+        dial: u64,
+        connected: bool,
+    },
 }
 
 /// A child's pid, signalled only while it is unreaped: its waiter marks it
@@ -249,6 +300,47 @@ enum Msg {
 struct Reap {
     pid: libc::pid_t,
     reaped: Mutex<bool>,
+}
+
+/// What a child's signals reach: its process, or an in-process serve's
+/// stop signal (SIGTERM) and task (SIGKILL aborts it).
+enum Signals {
+    Process(Arc<Reap>),
+    Task { stop: watch::Sender<bool>, task: tokio::task::AbortHandle },
+}
+
+impl Signals {
+    fn signal(&self, signal: i32) {
+        match self {
+            Self::Process(reap) => reap.signal(signal),
+            Self::Task { task, .. } if signal == libc::SIGKILL => task.abort(),
+            Self::Task { stop, .. } => {
+                let _ = stop.send(true);
+            }
+        }
+    }
+}
+
+/// A child's stdin: its pipe, or an in-process serve's line channel.
+#[derive(Clone)]
+enum Stdin {
+    Pipe(Arc<pipe::Sender>),
+    Lines(mpsc::UnboundedSender<String>),
+}
+
+/// A child's stderr: its pipe's lines, or an in-process serve's.
+enum Stderr {
+    Pipe(tokio::io::Lines<tokio::io::BufReader<pipe::Receiver>>),
+    Lines(mpsc::UnboundedReceiver<String>),
+}
+
+impl Stderr {
+    async fn next_line(&mut self) -> std::io::Result<Option<String>> {
+        match self {
+            Self::Pipe(lines) => lines.next_line().await,
+            Self::Lines(lines) => Ok(lines.recv().await),
+        }
+    }
 }
 
 impl Reap {
@@ -263,8 +355,8 @@ impl Reap {
 }
 
 struct ChildSlot {
-    stdin: Mutex<Option<Arc<pipe::Sender>>>,
-    reap: Arc<Reap>,
+    stdin: Mutex<Option<Stdin>>,
+    reap: Signals,
     /// Its stop deadline and signal timers; dropped (cancelled) at its exit.
     timers: Vec<oneshot::Sender<()>>,
 }
@@ -286,6 +378,10 @@ struct Supervisor {
     /// The refusal and answer the app last got.
     shown: (Option<LinkError>, Option<Caller>),
     queue: VecDeque<Event>,
+    /// The connection that dialed the machine ahead of its session, held by
+    /// its task for the ask it names: dropping the sender closes it. The
+    /// generation tells a current task's end from an older one's.
+    ahead: (u64, Option<(u64, oneshot::Sender<()>)>),
 }
 
 impl Supervisor {
@@ -305,6 +401,7 @@ impl Supervisor {
             refresh: (0, None),
             shown,
             queue: VecDeque::new(),
+            ahead: (0, None),
         }
     }
 
@@ -317,18 +414,26 @@ impl Supervisor {
         match msg {
             Msg::App(text) => match wire::app_line(&text) {
                 Some(AppLine::Connect { waiter, keep_refusal }) => {
+                    // A client connects: the connection that dialed ahead
+                    // goes. A dial still running for it goes on in the serve
+                    // (which reads no connection before its stream is open),
+                    // and the client's connection joins it.
+                    self.drop_ahead();
                     self.note(&format!("connect {waiter}"));
                     self.dispatch(Event::Connect { waiter, keep_refusal });
                 }
                 Some(AppLine::Park) => {
+                    self.drop_ahead();
                     self.note("park");
                     self.dispatch(Event::Park);
                 }
                 Some(AppLine::Stop) => {
+                    self.drop_ahead();
                     self.note("stop");
                     self.dispatch(Event::Stop);
                 }
                 Some(AppLine::AccountEnded) => {
+                    self.drop_ahead();
                     self.note("account ended: stop");
                     self.dispatch(Event::AccountEnded);
                 }
@@ -337,9 +442,11 @@ impl Supervisor {
                         self.dispatch(Event::TokenRead { epoch, read, result });
                     }
                 }
+                Some(AppLine::Ahead { dial, keep }) => self.dial_ahead(dial, keep),
                 None => {}
             },
             Msg::AppEnded => {
+                self.drop_ahead();
                 self.note("the app's input ended: stop");
                 self.dispatch(Event::Stop);
             }
@@ -381,7 +488,45 @@ impl Supervisor {
                     slot.reap.signal(signal);
                 }
             }
+            Msg::AheadEnded { generation, dial, connected } => {
+                // An older ask's task, or one already dropped, says nothing.
+                if generation == self.ahead.0 && self.ahead.1.take().is_some() {
+                    if connected {
+                        self.note(&format!("ahead {dial}: its connection ended"));
+                    } else {
+                        self.note(&format!("ahead {dial}: the serving socket took no connection"));
+                        (self.out)(wire::ahead_not_held_line(dial));
+                    }
+                }
+            }
         }
+    }
+
+    /// One connection on the serving socket, held for at most `keep`: the
+    /// serve dials the machine for it (the contract's "Dial ahead").
+    fn dial_ahead(&mut self, dial: u64, keep: Duration) {
+        if !matches!(self.machine.state(), State::Ready(..)) || self.ahead.1.is_some() {
+            self.note(&format!("ahead {dial}: not held (no serve is ready, or one is held)"));
+            (self.out)(wire::ahead_not_held_line(dial));
+            return;
+        }
+        let generation = self.ahead.0.wrapping_add(1);
+        let (cancel, cancelled) = oneshot::channel::<()>();
+        let (socket, tx) = (self.config.socket.clone(), self.tx.clone());
+        self.scope.spawn_until_cancelled("carrier supervise ahead", async move {
+            let connected = hold_ahead(&socket, keep, cancelled).await;
+            let _ = tx.send(Msg::AheadEnded { generation, dial, connected });
+        });
+        self.ahead = (generation, Some((dial, cancel)));
+        self.note(&format!("ahead {dial}: dialing"));
+    }
+
+    /// Closes the connection held ahead, if one is; its ask.
+    fn drop_ahead(&mut self) -> Option<u64> {
+        let (dial, _cancel) = self.ahead.1.take()?;
+        self.ahead.0 = self.ahead.0.wrapping_add(1);
+        self.note(&format!("ahead {dial}: its connection is dropped"));
+        Some(dial)
     }
 
     /// Reduces `event`, and every event its effects queue, in order.
@@ -406,6 +551,11 @@ impl Supervisor {
                 self.lease = None;
             }
             if let Some(child) = exited {
+                // Its socket is gone with it: an ask still waiting for the
+                // serve's answer is told now, not left to its limit.
+                if let Some(dial) = self.drop_ahead() {
+                    (self.out)(wire::ahead_not_held_line(dial));
+                }
                 self.children.remove(&child);
                 if matches!(self.lease, Some((_, Some(owner))) if owner == child) {
                     self.lease = None;
@@ -542,7 +692,10 @@ impl Supervisor {
         self.scope.spawn_until_cancelled("carrier serve token line", async move {
             let line = wire::token_line(&token);
             let ok = match sender {
-                Some(sender) => write_all(&sender, line.as_bytes()).await,
+                Some(Stdin::Pipe(sender)) => write_all(&sender, line.as_bytes()).await,
+                Some(Stdin::Lines(sender)) => {
+                    sender.send(line.trim_end_matches('\n').to_owned()).is_ok()
+                }
                 None => false,
             };
             let _ = tx.send(Msg::Event(Event::TokenWritten { child, token, ok }));
@@ -550,6 +703,10 @@ impl Supervisor {
     }
 
     fn spawn(&mut self, child: ChildId, env: &Env) {
+        if let Some(serve) = self.config.in_process.clone() {
+            self.spawn_here(child, env, &serve);
+            return;
+        }
         let mut command = cmux_process::Command::new(&self.config.program);
         command
             .args(&self.config.args)
@@ -571,11 +728,12 @@ impl Supervisor {
             .stdin
             .take()
             .and_then(|stdin| pipe::Sender::from_owned_fd(OwnedFd::from(stdin)).ok())
-            .map(Arc::new);
+            .map(|sender| Stdin::Pipe(Arc::new(sender)));
         let stderr = process
             .stderr
             .take()
-            .and_then(|stderr| pipe::Receiver::from_owned_fd(OwnedFd::from(stderr)).ok());
+            .and_then(|stderr| pipe::Receiver::from_owned_fd(OwnedFd::from(stderr)).ok())
+            .map(|stderr| Stderr::Pipe(tokio::io::BufReader::new(stderr).lines()));
         let reap = Arc::new(Reap {
             pid: libc::pid_t::try_from(process.id()).unwrap_or(0),
             reaped: Mutex::new(false),
@@ -590,6 +748,41 @@ impl Supervisor {
         });
         let (tx, check) = (self.tx.clone(), self.config.check);
         self.scope.spawn_named("carrier serve stderr", read_stderr(child, stderr, exit, check, tx));
+        self.started(child, stdin, Signals::Process(reap));
+    }
+
+    /// [`Self::spawn`] in-process: the serve as a task of this process, with
+    /// a child's argv and environment (this process's under `env`), its
+    /// stdin a channel, its stderr lines read as a child's.
+    fn spawn_here(&mut self, child: ChildId, env: &Env, serve: &InProcess) {
+        let (stdin, lines) = mpsc::unbounded_channel();
+        let (stderr, err_lines) = mpsc::unbounded_channel::<String>();
+        let (stop, stopped) = watch::channel(false);
+        let out: Reply = Arc::new(move |text: &str| {
+            for line in text.lines() {
+                let _ = stderr.send(line.to_owned());
+            }
+        });
+        let io = ServeIo { args: self.config.args.clone(), env: env.clone(), lines, stopped, out };
+        let task = self.scope.spawn_named("carrier serve in-process", serve(io));
+        let abort = task.abort_handle();
+        let (exited, exit) = oneshot::channel();
+        self.scope.spawn_named("carrier serve exit", async move {
+            let code = match task.await {
+                Ok(code) => code,
+                Err(error) if error.is_cancelled() => 128 + libc::SIGKILL,
+                Err(_) => -1,
+            };
+            let _ = exited.send(code);
+        });
+        let (tx, check) = (self.tx.clone(), self.config.check);
+        let reader = read_stderr(child, Some(Stderr::Lines(err_lines)), exit, check, tx);
+        self.scope.spawn_named("carrier serve stderr", reader);
+        self.started(child, Some(Stdin::Lines(stdin)), Signals::Task { stop, task: abort });
+    }
+
+    /// A child that started: its slot, the lease it took over, its line.
+    fn started(&mut self, child: ChildId, stdin: Option<Stdin>, reap: Signals) {
         self.children
             .insert(child, ChildSlot { stdin: Mutex::new(stdin), reap, timers: Vec::new() });
         if let Some((_, owner)) = &mut self.lease
@@ -600,6 +793,34 @@ impl Supervisor {
         self.note(&format!("serve child {child} started"));
         self.queue.push_back(Event::Spawned { child, failure: None });
     }
+}
+
+/// One connection on the serving socket at `socket`, held until `keep`
+/// passed (counted from the ask), the serve closed its end, or `cancelled`
+/// (its sender dropped), which also ends a connect still under way. What
+/// the serve sends on it is read and dropped. False when no connection was
+/// made: the socket took none, or `keep` passed first.
+async fn hold_ahead(socket: &str, keep: Duration, mut cancelled: oneshot::Receiver<()>) -> bool {
+    let kept = tokio::time::sleep(keep);
+    tokio::pin!(kept);
+    let mut stream = tokio::select! {
+        stream = UnixStream::connect(socket) => match stream {
+            Ok(stream) => stream,
+            Err(_) => return false,
+        },
+        () = &mut kept => return false,
+        _ = &mut cancelled => return true,
+    };
+    let ended = async {
+        let mut dropped = [0_u8; 1024];
+        while matches!(stream.read(&mut dropped).await, Ok(read) if read > 0) {}
+    };
+    tokio::select! {
+        () = ended => {}
+        () = &mut kept => {}
+        _ = &mut cancelled => {}
+    }
+    true
 }
 
 /// Takes the lease at `path` within `wait`; None when another holder kept
@@ -656,15 +877,14 @@ fn wait_child(mut process: cmux_process::Child, reap: &Reap) -> i32 {
 /// stderr with its tail, then its exit.
 async fn read_stderr(
     child: ChildId,
-    stderr: Option<pipe::Receiver>,
+    stderr: Option<Stderr>,
     mut exit: oneshot::Receiver<i32>,
     check: fn(&str) -> Result<(), LinkError>,
     tx: mpsc::UnboundedSender<Msg>,
 ) {
     let mut tail: VecDeque<String> = VecDeque::new();
     let mut code = None;
-    if let Some(stderr) = stderr {
-        let mut lines = tokio::io::BufReader::new(stderr).lines();
+    if let Some(mut lines) = stderr {
         loop {
             let next = if code.is_some() {
                 match tokio::time::timeout(STDERR_DRAIN, lines.next_line()).await {

@@ -160,9 +160,44 @@ import Testing
         mac.release()
         #expect(await events.loaded(atLeast: 250) == 250)
         #expect(hub.sessions.count == 250)
+        #expect(hub.listWhole)
         // The rest is read in pages, each with the cursor of the one before.
         #expect(mac.methods == ["initialize", "_acpmux/watch", "_acpmux/sessions", "_acpmux/sessions"])
         await bound.value
+    }
+
+    /// A Cloud machine's chats (CLOUD-4): a chat the phone was asked to open that is not in the
+    /// first page is listed once the older pages are read, and the list is whole only then.
+    @Test func aPreferredOlderChatIsListedOnceTheWholeListIsRead() async throws {
+        let mac = Self.mac()
+        defer { mac.release() }
+        let hub = AcpmuxHub()
+        let events = Events(hub)
+        let bound = Task { await hub.bind(mac) }
+        #expect(await hub.waitUntilReady(timeout: Self.readyWait, clock: ContinuousClock()))
+        #expect(hub.sessions["s200"] == nil && !hub.listWhole)
+
+        mac.release()
+        #expect(await events.loaded(atLeast: 250) == 250)
+        #expect(hub.listWhole)
+        #expect(hub.sessions["s200"] != nil)
+        #expect(hub.sessions["gone"] == nil)
+        await bound.value
+    }
+
+    /// A read of older chats that stopped short never marks the list whole: the asked-for chat
+    /// may be on a page not read.
+    @Test func aStoppedReadNeverMarksTheListWhole() async throws {
+        let mac = HeldPagesChannel(watch: #"{"sessions":[\#(Self.rows(0..<100))],"nextCursor":"c1"}"#, pages: ["c1": "{}"])
+        mac.release()
+        let hub = AcpmuxHub()
+        let bound = Task { await hub.bind(mac) }
+        #expect(await hub.waitUntilReady(timeout: Self.readyWait, clock: ContinuousClock()))
+        // The rest stops at its unreadable page (a stop that lets no row go sends no `sessionsLoaded`).
+        await hub.restOfList?.value
+        #expect(!hub.listWhole)
+        await bound.value
+        await hub.bind(nil)
     }
 
     /// A chat a notice told while the rest was read keeps the notice's newer state, and one

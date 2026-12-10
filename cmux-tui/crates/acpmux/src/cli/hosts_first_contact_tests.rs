@@ -2,9 +2,9 @@
 //! The server runs in inetd mode over the client's private pipe, with no listening port.
 
 use super::*;
-use crate::cli::host_candidates;
-use crate::cli::host_enroll::SshFailure;
 use crate::harness_health::channel::quote as shell_quote;
+use crate::host_candidates;
+use crate::host_enroll::SshFailure;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -134,6 +134,29 @@ fn first_contact_quiet_probe_keeps_diagnostics() {
     let unknown = f.run(&probe).expect_err("strict probe must reject an unknown key");
     assert_eq!(SshFailure::of(&unknown), SshFailure::HostKeyUnknown, "{unknown}");
     assert_eq!(f.stored(), empty);
+}
+
+/// OpenSSH's default `StrictHostKeyChecking ask` under BatchMode names nothing but "Host key
+/// verification failed." for an unknown key; the strict re-check names it and records nothing.
+#[test]
+fn first_contact_default_policy_unknown_key_needs_the_strict_recheck() {
+    let Some(f) = Fixture::new() else { return };
+    let empty = f.stored();
+    let config = std::fs::read_to_string(&f.client).unwrap();
+    std::fs::write(
+        &f.client,
+        config.replace("StrictHostKeyChecking yes", "StrictHostKeyChecking ask"),
+    )
+    .unwrap();
+    let bare = f.contact(false).expect_err("BatchMode cannot ask about an unknown key");
+    assert_eq!(SshFailure::of(&bare), SshFailure::HostKeyUntrusted, "{bare}");
+    let strict = f
+        .run(&strict_host_key_check_argv("first-contact-test").unwrap())
+        .expect_err("strict re-check must reject an unknown key");
+    assert_eq!(SshFailure::of(&strict), SshFailure::HostKeyUnknown, "{strict}");
+    assert_eq!(f.stored(), empty);
+    passed_host_key_check(f.contact(true));
+    assert!(!f.stored().is_empty());
 }
 
 #[test]

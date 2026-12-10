@@ -1,0 +1,247 @@
+name: fixit-handoff
+run-name: fixit-handoff ${{ inputs.sha }} ${{ inputs.check }}
+
+# A feat-cmux-next type check that fixit-compile could not fix (no machine fix) is reverted, not left for a fix
+# agent. Leo, 2026-11-22: "should've been caught and fixed faster. hell, maybe even should've been automatic." and
+# "if the fix is clear i think you guys should be able to unilaterally push commits directly." The nightly's webview
+# checks and the post-merge batch's web suite dispatch this on feat-cmux-next when fixit-compile left a red
+# (scripts/ci/oops/fixit_handoff.py signal). `find` (read-only) names the first red commit after the last green and
+# checks its revert on the tip; `land` (the routing App's token) pushes that revert to the branch when it is clear
+# and not a teammate's, else opens the revert's own pull request for next-autoland. vars.FIXIT_HANDOFF: 0 turns it
+# off, `pr` never pushes the branch directly.
+# check=cargo (the cmux-tui-lib cargo check; Leo, 2026-11-29: "this is lint level stuff you would've seen block
+# scompiles and thereforeshouldnt merge"): find first tries the compiler's machine fixes on the tip and keeps one that
+# makes the check green (`patched`); land commits that patch instead of a revert.
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "The commit whose type check was red (empty: the branch tip)."
+        type: string
+        default: ""
+      check:
+        description: "Which check (webviews, web, or cargo: cmux-tui-lib)."
+        type: choice
+        options: [webviews, web, cargo]
+        default: webviews
+      origin:
+        description: "The run that found the red."
+        type: string
+        default: ""
+
+permissions: {}
+
+concurrency:
+  # One hand-off at a time; a second red while one runs queues (the tip check makes it a no-op once fixed).
+  group: fixit-handoff-${{ github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
+jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: fixit-handoff
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
+  find:
+    if: ${{ (vars.FIXIT_HANDOFF || '1') != '0' && github.ref_name == 'feat-cmux-next' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && vars.CI_OVERFLOW_LINUX_L || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # About 15 type checks at most (a bisect over up to 64 commits, the tip, the revert), each an install and a check.
+    # cargo: a cold cmux-tui-lib check first (about 10 min), then each probe is incremental in the kept target dir.
+    timeout-minutes: ${{ inputs.check == 'cargo' && 90 || 45 }}
+    env:
+      GHOSTTY_ZIG_SOURCE: ghostty-next
+      CMUX_GHOSTTY_SRC: ""
+      CMUX_GHOSTTY_VT_ZIG_CPU: baseline
+    permissions:
+      contents: read
+    outputs:
+      culprit: ${{ steps.find.outputs.culprit }}
+      good: ${{ steps.find.outputs.good }}
+      tip: ${{ steps.find.outputs.tip }}
+      clear: ${{ steps.find.outputs.clear }}
+      verified: ${{ steps.find.outputs.verified }}
+      reason: ${{ steps.find.outputs.reason }}
+      patched: ${{ steps.find.outputs.patched }}
+      patcher: ${{ steps.find.outputs.patcher }}
+    needs: ci-infra-overlay
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.4"
+      - name: Restore pinned Node from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version)" || true
+
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version-file: .node-version
+      # cargo only, as cmux-tui-spec.yml's clippy job: the toolchain and libghostty-vt's inputs. The submodule and the
+      # crates are fetched again per probe by the check's setup (fixit_handoff.CHECKS), apart from the check.
+      - name: Install Linux build dependencies (cargo)
+        if: ${{ inputs.check == 'cargo' }}
+        run: bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
+      - name: Install zig (cargo)
+        if: ${{ inputs.check == 'cargo' }}
+        run: bash scripts/ci/init-submodule.sh ghostty-next && ./scripts/install-zig-ci.sh
+      - name: Set up pinned Rust (cargo)
+        if: ${{ inputs.check == 'cargo' }}
+        uses: ./.github/actions/setup-cmux-tui-rust
+      - name: Cap cargo jobs at this runner's memory (cargo)
+        if: ${{ inputs.check == 'cargo' }}
+        shell: bash
+        run: |
+          s="$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh"
+          [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || exit 0
+          jobs="$(bash "$s" 2>/dev/null || true)"
+          [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
+      - name: Find the culprit and check its revert
+        id: find
+        env:
+          RED: ${{ inputs.sha }}
+          CHECK: ${{ inputs.check }}
+          FIXIT_HANDOFF: ${{ vars.FIXIT_HANDOFF }}
+        run: python3 -I scripts/ci/oops/fixit_handoff.py find --red "$RED" --check "$CHECK"
+      - name: Keep the machine fix
+        if: ${{ !cancelled() && steps.find.outputs.patched == 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: fixit-handoff-patch
+          path: ${{ runner.temp }}/fixit-handoff-patch/fix.patch
+          retention-days: 1  # retention-class: handoff
+
+  land:
+    needs: find
+    if: ${{ (vars.FIXIT_HANDOFF || '1') != '0' && github.ref_name == 'feat-cmux-next' && (needs.find.outputs.culprit != '' || needs.find.outputs.patched == 'true') }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
+    timeout-minutes: 15
+    environment:
+      name: ci-routing-agent
+      deployment: false
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          ref: ${{ needs.find.outputs.tip }}
+          fetch-depth: 0
+          filter: blob:none
+      # As cmux-next-post-merge.yml's revert job: reads on the route App's own budget.
+      - name: Take a CI pool token over the routing App (read-token)
+        id: read-token-pool
+        if: ${{ vars.GLAEDA_ROUTE_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          # Leo, 2026-12-10: "we need that to be useing all our apps". Reads take a pool App token
+          # by headroom; none over POOL_FLOOR mints the App below as before. Writes keep their App.
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "1000"
+        run: &pool-pick |
+          set -u
+          # weight = calls left per second to the hour's reset; a weighted draw spreads jobs over the pool Apps
+          now=$(date +%s); toks=(); scores=(); total=0; best=""
+          for t in $POOL_TOKENS; do
+            rl=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null | tr -d ' \n')
+            left=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
+            reset=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"reset":\([0-9]*\).*/\1/p')
+            [ "${left:--1}" -gt "$POOL_FLOOR" ] || continue
+            win=$(( ${reset:-0} - now )); [ "$win" -gt 0 ] || win=3600; [ "$win" -ge 60 ] || win=60
+            s=$(( left * 1000 / win + 1 )); toks+=("$t"); scores+=("$s"); total=$(( total + s ))
+          done
+          if [ "$total" -gt 0 ]; then
+            r=$(( (RANDOM * 32768 + RANDOM) % total ))
+            for i in "${!toks[@]}"; do r=$(( r - scores[i] )); if [ "$r" -lt 0 ]; then best=${toks[i]}; break; fi; done
+          fi
+          if [ -n "$best" ]; then echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"; fi
+      - name: Mint the read token
+        id: read-token-mint
+        if: ${{ (vars.GLAEDA_ROUTE_APP_ID != '') && steps.read-token-pool.outputs.token == '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: read
+          permission-contents: read
+      - name: App token (read-token)
+        id: read-token
+        if: ${{ vars.GLAEDA_ROUTE_APP_ID != '' }}
+        env:
+          POOL: ${{ steps.read-token-pool.outputs.token }}
+          MINT: ${{ steps.read-token-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
+      # The revert's push (to the branch, or to its revert/pr-N branch) and its pull request: the routing App's token,
+      # so the push and the pull request start CI. workflows write: a branch based on feat-cmux-next differs from
+      # main in its workflow files (post_merge_batch.push_token).
+      - name: Mint the revert token
+        id: app-token
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+      - name: Fetch the machine fix
+        if: ${{ needs.find.outputs.patched == 'true' }}
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: fixit-handoff-patch
+          path: ${{ runner.temp }}/fixit-handoff-patch
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Push the fix or the revert, or open its pull request
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_READ_TOKEN: ${{ steps.read-token.outputs.token }}
+          PUSH_TOKEN: ${{ steps.app-token.outputs.token }}
+          FIXIT_HANDOFF: ${{ vars.FIXIT_HANDOFF }}
+          CHECK: ${{ inputs.check }}
+          CULPRIT: ${{ needs.find.outputs.culprit }}
+          TIP: ${{ needs.find.outputs.tip }}
+          GOOD: ${{ needs.find.outputs.good }}
+          CLEAR: ${{ needs.find.outputs.clear }}
+          VERIFIED: ${{ needs.find.outputs.verified }}
+          REASON: ${{ needs.find.outputs.reason }}
+          ORIGIN: ${{ inputs.origin }}
+          PATCH: ${{ needs.find.outputs.patched == 'true' && format('{0}/fixit-handoff-patch/fix.patch', runner.temp) || '' }}
+          PATCHER: ${{ needs.find.outputs.patcher }}
+        run: |
+          python3 -I scripts/ci/oops/fixit_handoff.py land --check "$CHECK" --culprit "$CULPRIT" --tip "$TIP" \
+            --good "$GOOD" --clear "$CLEAR" --verified "$VERIFIED" --reason "$REASON" --origin "$ORIGIN" \
+            --patch "$PATCH" --patcher "$PATCHER" \
+            --push-url "https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"

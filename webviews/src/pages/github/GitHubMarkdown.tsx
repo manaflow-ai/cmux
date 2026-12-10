@@ -5,8 +5,10 @@
 // nothing in a body can run or restyle the page: raw HTML shows as its text (an HTML comment, a
 // pull request template's hint, shows nothing), an image shows its alt text as a link to it, and
 // a link opens through the host only when it is https, on the person's click.
-import { lexer, type Token, type Tokens } from "marked";
+import type { Token, Tokens } from "marked";
 import { Fragment, useMemo, type ReactNode } from "react";
+import { bodyTokens, cachedDrawing } from "./bodyCache";
+import { TaskCheckMark } from "../../ui/TaskCheckbox";
 import { githubHTML } from "./githubHTML";
 import { Link, type Open } from "./githubLink";
 
@@ -91,7 +93,7 @@ function block(token: Token, index: number, open: Open): ReactNode {
       const list = token as Tokens.List;
       const items = list.items.map((item, at) => (
         <li key={at} data-task={item.task ? (item.checked ? "done" : "open") : undefined}>
-          {item.task ? <span className="gh-md-task" aria-hidden="true" /> : null}
+          {item.task ? <TaskCheckMark checked={Boolean(item.checked)} className="gh-md-task" /> : null}
           {blocks(
             item.tokens.filter((child) => child.type !== "checkbox"),
             open,
@@ -156,7 +158,7 @@ function blocks(tokens: readonly Token[], open: Open): ReactNode {
 /** GitHub's own rendering of the body when the host sent it (githubHTML.tsx), else `source`
  * rendered here; links open through `open`. */
 export function GitHubMarkdown({ source, html, open }: { source: string; html?: string; open: Open }) {
-  const drawn = useMemo(() => (html ? githubHTML(html, open) : null), [html, open]);
-  const tokens = useMemo(() => (drawn ? [] : lexer(source, { gfm: true })), [drawn, source]);
+  const drawn = useMemo(() => (html ? cachedDrawing(html, open, githubHTML) : null), [html, open]);
+  const tokens = useMemo(() => (drawn ? [] : bodyTokens(source)), [drawn, source]);
   return <div className="gh-md">{drawn ?? blocks(tokens, open)}</div>;
 }

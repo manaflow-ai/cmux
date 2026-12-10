@@ -1,7 +1,9 @@
 //! Native ownership is authenticated per connection, never supplied by a frame.
 use super::*;
 use crate::server::AgentStartHost;
+use crate::server::agent_session_attach::MuxAgentSessionAttachExt;
 use crate::server::agent_session_attach::Refusal;
+use crate::server::agent_session_attach::agent_session_start::MuxAgentSessionStartExt;
 use cmux_link::stamp::{LinkPeer, StampCheck};
 use cmux_link::token::VmKind;
 
@@ -43,7 +45,7 @@ fn native_stamp_binds_role_and_request_owner_cannot_elevate_it() {
         assert_eq!(
             entry
                 .mux
-                .control_clients
+                .control_clients()
                 .state
                 .lock()
                 .unwrap()
@@ -85,7 +87,7 @@ fn legacy_entry_and_local_connections_keep_the_existing_host_gate() {
     let legacy = *remote_clients(&entry.mux).first().unwrap();
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound, control: None });
-    let local = entry.mux.control_clients.register(ClientTransport::Unix, writer);
+    let local = entry.mux.control_clients().register(ClientTransport::Unix, writer);
     for client in [local, legacy] {
         entry.mux.set_agent_start_host(Arc::new(|| AgentStartHost::Allowed));
         assert_eq!(entry.mux.agent_host_gate(client, None), Ok(()));
@@ -99,3 +101,6 @@ fn legacy_entry_and_local_connections_keep_the_existing_host_gate() {
 
 #[path = "remote_entry_native_dispatch_tests.rs"]
 mod dispatch;
+
+#[path = "remote_entry_native_member_tests.rs"]
+mod member;

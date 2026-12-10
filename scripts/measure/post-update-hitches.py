@@ -1304,7 +1304,7 @@ def run(opts, root: Path, report):
             # (setting_user_only), so it goes in the person's own file, before the launch.
             # Keep the retired Quit key as legacy on-disk state: this fixture measures a real
             # post-630 upgrade, so the launch migration write is intentionally part of the sample.
-            {"app": {"quitBehavior": "keep"}, "updates": {"installOnQuit": True, "downloadAutomatically": True}},
+            {"app": {"quitBehavior": "keep"}, "updates": {"installOnQuit": True, "downloadAutomatically": True, "automatic": "download"}},
             indent=1))
         # A file that already went through the one-time "forget stored defaults" pass
         # (SettingsController+StoredDefaults.swift, record `cmux-next.json.defaults-forgotten.json`), as a person's

@@ -213,6 +213,7 @@ fn main() -> std::process::ExitCode {
         on_text_input: None,
         on_dialog_dropped: None,
         on_find_result: None,
+        on_page_colors: None,
     };
     // SAFETY: argv and the strings outlive the call; the callbacks are valid.
     let code = unsafe {

@@ -38,16 +38,35 @@ require_chromium="$(measure_chromium_required "$@")"
 ask_engine="$(measure_engine_asked "$@")"
 tag="chatopen"
 out="$(mktemp -d)"
-# Remove the scratch folder on every exit (a failed build, a TERM), not only at the end: a leaked one holds a build.
-trap 'rm -rf -- "$out"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+reload_log=""
+chat_open_interrupt() {
+  local status="$1" detail_log=""
+  if [[ -n "$reload_log" ]]; then
+    printf 'chat-open: interrupted while building the app.\n' >&2
+    if [[ -s "$reload_log" ]]; then
+      # The wrapper records the path actually opened by reload.sh, including its per-user fallback.
+      # Read a bounded window. If reload already began dumping the detail log, the wrapper has its tail.
+      detail_log="$(tail -c 65536 "$reload_log" | sed -nE 's@^==> reload starting \(tag: [^,]+, log: (/.*)\)$@\1@p' | tail -n 1)" || true
+      if [[ ! -f "$detail_log" || ! -s "$detail_log" || -L "$detail_log" ]]; then
+        detail_log="$reload_log"
+      fi
+      tail -c 4096 "$detail_log" >&2 || true
+      printf '\n' >&2
+    fi
+  fi
+  exit "$status"
+}
+# Remove the scratch folder on every exit (a failed build, a TERM), after any cancellation breadcrumb.
+trap 'measure_remove_scratch "$out"' EXIT
+trap 'chat_open_interrupt 130' INT
+trap 'chat_open_interrupt 143' TERM
 reload_config=(--config bench) reload_args=() bench_args=() app="" skip_build=0 build_at=""
 for arg in "$@"; do
   case "$arg" in
     --config=*) reload_config=(--config "${arg#--config=}") ;;
     --app=*) app="${arg#--app=}" ;;
     --build-at=*) build_at="${arg#--build-at=}" ;;
+    --coordinator-cpu) tag="coordinator-cpu" ;;
     --skip-build) skip_build=1 ;;
     --native-arch) reload_args+=(--native-arch) ;;
     --universal) export CMUX_RELOAD_NATIVE_ARCH=0 ;;
@@ -59,7 +78,7 @@ done
 set -- ${bench_args[@]+"${bench_args[@]}"}
 # Before the caller's arguments: a --page-engine of the caller's own wins. `--fork-open` runs
 # fork-open-bench.py, and that bench has no `--page-engine` (measure_engine_asked).
-if [[ "$ask_engine" == 1 ]]; then
+if [[ "$ask_engine" == 1 && "$tag" == chatopen ]]; then
   set -- --page-engine=cef "$@"
 fi
 # The commit, configuration and architecture an app was built for: --skip-build reuses only a match.
@@ -68,6 +87,9 @@ build_id="${build_at:-$(git rev-parse HEAD)}/${reload_config[1]}/${CMUX_RELOAD_N
 build_id="${build_id// /,}"
 # What the last build left: its commit and its app, so --skip-build reuses only an app of this commit.
 last_build=".build/chat-open-last-build"
+if [[ "$tag" == coordinator-cpu ]]; then
+  last_build=".build/coordinator-cpu-last-build"
+fi
 if [[ -z "$app" && "$skip_build" -eq 1 && -f "$last_build" ]]; then
   read -r built_at built_app <"$last_build" || true
   if [[ "${built_at:-}" == "$build_id" && -d "${built_app:-}" ]]; then
@@ -85,6 +107,10 @@ if [[ -n "$app" ]]; then
     exit 1
   fi
 else
+  reload_log="$out/reload.log"
+  if [[ -n "$build_at" ]]; then
+    reload_log="$out/at.reload.log"
+  fi
   # A step's checkout has empty submodules: reload.sh needs Ghostty's headers (GhosttyKit itself comes
   # from the pinned cache) and ghostty-next for the bundled cmux-tui.
   git submodule update --init --depth 1 ghostty ghostty-next >/dev/null
@@ -98,26 +124,32 @@ else
     app="$(CMUX_NEXT_REQUIRE_CEF="$require_chromium" measure_app_at_commit "$build_at" "$tag" "$out/at" \
       "${reload_config[@]}" ${reload_args[@]+"${reload_args[@]}"})" || reload_status=$?
     if [[ "$reload_status" -ne 0 ]]; then
-      measure_chromium_failure chat-open "$out/at.reload.log" || true
+      measure_chromium_failure chat-open "$reload_log" || true
       exit "$reload_status"
     fi
   else
-    CMUX_NEXT_REQUIRE_CEF="$require_chromium" CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" "${reload_config[@]}" ${reload_args[@]+"${reload_args[@]}"} 2>&1 | tee "$out/reload.log" || reload_status=$?
+    CMUX_NEXT_REQUIRE_CEF="$require_chromium" CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag "$tag" "${reload_config[@]}" ${reload_args[@]+"${reload_args[@]}"} 2>&1 | tee "$reload_log" || reload_status=$?
     if [[ "$reload_status" -ne 0 ]]; then
-      measure_chromium_failure chat-open "$out/reload.log" || true
+      measure_chromium_failure chat-open "$reload_log" || true
       exit "$reload_status"
     fi
-    app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$out/reload.log" | tail -n 1)"
+    app="$(sed -n '/^App path:/{n;s/^ *//;p;}' "$reload_log" | tail -n 1)"
     if [[ -z "$app" || ! -d "$app" ]]; then
       echo "chat-open: the tagged reload printed no app path" >&2
-      grep -E "error:|BUILD FAILED" "$out/reload.log" | head -n 60 >&2 || true
+      grep -E "error:|BUILD FAILED" "$reload_log" | head -n 60 >&2 || true
       exit 1
     fi
   fi
+  reload_log=""
   mkdir -p .build
   printf '%s %s\n' "$build_id" "$app" >"$last_build"
 fi
 mkdir -p artifacts
+if [[ "$tag" == coordinator-cpu ]]; then
+  python3 scripts/cmux-next/coordinator_cpu.py --app "$app" --sha "${build_at:-$(git rev-parse HEAD)}" \
+    --out artifacts/coordinator-cpu "$@"
+  exit
+fi
 # A fleet step has no LaunchServices session: the bench launches the app binary directly.
 CMUX_BENCH_LAUNCH=direct python3 scripts/cmux-next/chat-open-bench.py --app "$app" \
   --json artifacts/chat-open.json --md artifacts/chat-open.md "$@"

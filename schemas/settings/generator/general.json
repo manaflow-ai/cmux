@@ -3,6 +3,8 @@
   "swift": "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Schema/SettingsSchema+General.generated.swift",
   "type": "GeneralSettingsSchema",
   "lists": {
+    "language": ["language", null],
+    "quitting": ["quitting", null],
     "history": ["history", null],
     "window": ["window", null],
     "columns": ["columns", null],

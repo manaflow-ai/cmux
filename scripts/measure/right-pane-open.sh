@@ -16,6 +16,8 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 root="$(pwd)"
+# measure_remove_scratch: a build tree here holds a read-only Go module cache, which a bare rm -rf cannot remove.
+. scripts/measure/remove-scratch.sh
 tag="rpopen"
 out="$(mktemp -d)"
 # Remove the scratch folder on every exit (a failed build, a TERM), not only at the end: a leaked one holds two builds.
@@ -23,7 +25,7 @@ out="$(mktemp -d)"
 cleanup_out() {
   git -C "$root" worktree remove --force "$out/before" 2>/dev/null || true
   git -C "$root" worktree remove --force "$out/after" 2>/dev/null || true
-  rm -rf -- "$out"
+  measure_remove_scratch "$out"
 }
 trap cleanup_out EXIT
 trap 'exit 130' INT
@@ -69,7 +71,7 @@ if [[ -n "$pair" ]]; then
       echo "right-pane-open: --pair takes two full commit SHAs, BEFORE,AFTER (got '$pair')" >&2
       exit 2
     fi
-    git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --quiet origin "$sha" 2>/dev/null || git fetch --quiet https://github.com/manaflow-ai/cmux.git "$sha"
+    git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch --quiet --recurse-submodules=no origin "$sha" 2>/dev/null || git fetch --quiet --recurse-submodules=no https://github.com/manaflow-ai/cmux.git "$sha"
   done
   # Worktrees of this attempt only: cleanup_out removes them on exit by path.
   git worktree add --detach "$out/before" "$before_sha" >/dev/null

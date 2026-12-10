@@ -6,7 +6,8 @@ name: Cloud devbox image rebake
 #      every file the bake reads or ships) differ from the ones the last published
 #      rebake recorded in rebake-state.json, or a Freestyle default in the manifest
 #      was not baked from this commit's sources (devboxSourceDriftProblems). Skip when
-#      an open devbox-rebake/<inputs key 12> PR already publishes these inputs.
+#      an open devbox-rebake/<inputs key 12> PR already publishes these inputs, or
+#      another one opened in the last 3 h is still landing (its merge re-runs the plan).
 #      The version is <UTC yyyymmddHHMM>-<commit 10>-<inputs key 12>.
 #   2. promote-devbox-image.ts: bake, verify (boots a machine and checks the whole
 #      devbox contract), derive every ladder size, write the manifest rows. Every
@@ -23,8 +24,9 @@ name: Cloud devbox image rebake
 on:
   push:
     branches: [feat-cmux-next]
-    # Exactly REBAKE_INPUTS (tests/vm-devbox-rebake.test.ts), plus the two files
-    # that change how it bakes.
+    # Exactly REBAKE_INPUTS (tests/vm-devbox-rebake.test.ts), plus the files
+    # that change how it bakes and the gates that decide whether it promotes
+    # (a gate fix must be proven by the rebake it unblocks).
     paths:
       - web/services/vms/images/devbox/**
       - web/services/vms/images/shell/**
@@ -34,8 +36,11 @@ on:
       - web/services/vms/images/sizes.ts
       - web/services/vms/images/workUser.ts
       - web/services/vms/drivers/cmuxTuiDaemon.ts
+      - web/services/vms/drivers/linuxRelease.ts
       - web/services/vms/drivers/types.ts
       - web/services/vms/clientGrant.ts
+      - web/services/vms/identity.ts
+      - web/services/vms/workUser.ts
       - web/services/vms/guest*.ts
       - web/services/vms/guestCliDistribution.json
       - web/services/vms/networkPolicy.ts
@@ -46,10 +51,21 @@ on:
       - web/scripts/devbox-image-common.ts
       - web/scripts/cmux-vm-image/machine-health.ts
       - web/scripts/cmux-vm-image/dns.ts
+      - web/scripts/cmux-vm-image/machine-commands.ts
+      - web/scripts/cmux-vm-image/detached-exec.ts
+      - web/scripts/cmux-vm-image/metadata-guard.ts
       - images/cmux-vm/machine-health/**
       - "!web/services/vms/images/**/*.md"
       - web/scripts/devbox-rebake.ts
       - .github/workflows/cloud-devbox-image-rebake.yml
+      - web/scripts/promote-devbox-image.ts
+      - web/scripts/verify-devbox-image.ts
+      - web/scripts/devbox-agent-launch.ts
+      - web/scripts/devbox-agent-launch.py
+      - web/scripts/check-devbox-image-reachable.ts
+      # A promote PR merging records its inputs here: the run it triggers bakes the inputs
+      # that landed while that PR was in flight (the plan skipped them, see "Plan").
+      - web/services/vms/images/rebake-state.json
   workflow_dispatch:
     inputs:
       force:
@@ -72,12 +88,23 @@ concurrency:
   group: cloud-devbox-image-rebake
   cancel-in-progress: false
 
+env:
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cloud-devbox-image-rebake
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   rebake:
     # One canonical branch: the Freestyle account and the devbox-rebake/* PRs
     # are shared, so a dispatch from any other ref does nothing.
     if: github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.LINUX_RUNNER || fromJSON(vars.RUNNER_POOLS).linux_4 }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     # A full bake + ladder takes about 20 minutes (run 40399656939); a run still
     # going after 6 hours is stuck, the one case a started bake may end.
     timeout-minutes: 360
@@ -87,49 +114,118 @@ jobs:
     defaults:
       run:
         working-directory: web
+    needs: ci-infra-overlay
     steps:
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          fetch-depth: 0
+          # Only this head's history: pinCmuxTui walks the last 80 cmux-tui
+          # commits (about 250 commits deep on 11-25). fetch-depth 0 also pulls
+          # every one of the repo's ~38k branches, and that fetch ran 52 minutes
+          # in run 45606215332 and lost its runner in run 45601932580.
+          fetch-depth: 2000
           persist-credentials: false
+
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
+        shell: bash
+        continue-on-error: true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: "1.4.4"
+          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # Every later gh call waits out an installation rate limit instead of
+      # failing the job: run 45834104567 (11-26) planned needed=true, then died
+      # on the open-PR lookup's "API rate limit exceeded" before baking, and a
+      # push run is not rerun by lanes, so the bake waited for the next input push.
+      - name: Make gh wait out a rate limit
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/gh_budget_wait.sh" --install --job-minutes 360
+
       # Read-only, for the open-PR lookup; the job's own token stays contents: read.
+      - name: Take a CI pool token over the routing App (lookup-token)
+        id: lookup-token-pool
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          # Leo, 2026-12-10: "we need that to be useing all our apps". Reads take a pool App token
+          # by headroom; none over POOL_FLOOR mints the App below as before. Writes keep their App.
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "1000"
+        run: &pool-pick |
+          set -u
+          # weight = calls left per second to the hour's reset; a weighted draw spreads jobs over the pool Apps
+          now=$(date +%s); toks=(); scores=(); total=0; best=""
+          for t in $POOL_TOKENS; do
+            rl=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null | tr -d ' \n')
+            left=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
+            reset=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"reset":\([0-9]*\).*/\1/p')
+            [ "${left:--1}" -gt "$POOL_FLOOR" ] || continue
+            win=$(( ${reset:-0} - now )); [ "$win" -gt 0 ] || win=3600; [ "$win" -ge 60 ] || win=60
+            s=$(( left * 1000 / win + 1 )); toks+=("$t"); scores+=("$s"); total=$(( total + s ))
+          done
+          if [ "$total" -gt 0 ]; then
+            r=$(( (RANDOM * 32768 + RANDOM) % total ))
+            for i in "${!toks[@]}"; do r=$(( r - scores[i] )); if [ "$r" -lt 0 ]; then best=${toks[i]}; break; fi; done
+          fi
+          if [ -n "$best" ]; then echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"; fi
       - name: Mint the lookup token
-        id: lookup-token
+        if: steps.lookup-token-pool.outputs.token == ''
+        id: lookup-token-mint
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-pull-requests: read
+      - name: App token (lookup-token)
+        id: lookup-token
+        env:
+          POOL: ${{ steps.lookup-token-pool.outputs.token }}
+          MINT: ${{ steps.lookup-token-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
       - name: Plan
         id: plan
         env:
           FORCE: ${{ inputs.force == true }}
           GH_TOKEN: ${{ steps.lookup-token.outputs.token }}
+          IN_FLIGHT_MINUTES: "180"
         run: |
           set -euo pipefail
           args=()
           if [ "$FORCE" = "true" ]; then args+=(--force); fi
-          bun scripts/devbox-rebake.ts plan "${args[@]}" > "$RUNNER_TEMP/plan.env"
+          bun scripts/devbox-rebake.ts plan ${args[@]+"${args[@]}"} > "$RUNNER_TEMP/plan.env"
           cat "$RUNNER_TEMP/plan.env" | tee -a "$GITHUB_OUTPUT"
           key="$(sed -n 's/^key=//p' "$RUNNER_TEMP/plan.env")"
           branch="devbox-rebake/${key:0:12}"
           echo "branch=$branch" >> "$GITHUB_OUTPUT"
           open="$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=${GITHUB_REF_NAME}&head=${GITHUB_REPOSITORY_OWNER}:${branch}" --jq '.[0].html_url // empty')"
+          # An open rebake PR younger than IN_FLIGHT_MINUTES is still in its CI (about 40 min):
+          # let it promote first. Superseding it closed every promote PR before it could merge
+          # while feat-cmux-next kept changing inputs (cmux#65442, #65520 closed by the next bake
+          # within 20 min). Its merge changes rebake-state.json, which re-runs this plan on the
+          # inputs that landed meanwhile. An older one is stuck: bake and supersede it.
+          cutoff="$(date -u -d "-${IN_FLIGHT_MINUTES} minutes" +%Y-%m-%dT%H:%M:%SZ)"
+          inflight="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&base=${GITHUB_REF_NAME}&per_page=100" \
+            --jq ".[] | select(.head.repo.full_name == \"$GITHUB_REPOSITORY\" and (.head.ref | startswith(\"devbox-rebake/\")) and .head.ref != \"$branch\" and .created_at > \"$cutoff\") | .html_url" | head -n1)"
           if [ "$FORCE" != "true" ] && [ -n "$open" ]; then
             echo "$open already publishes these inputs; nothing to do"
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          elif [ "$FORCE" != "true" ] && [ -n "$inflight" ]; then
+            echo "$inflight is in flight (opened in the last ${IN_FLIGHT_MINUTES} min); it promotes first and its merge re-runs this plan"
             echo "go=false" >> "$GITHUB_OUTPUT"
           elif grep -qx 'needed=true' "$RUNNER_TEMP/plan.env"; then
             echo "go=true" >> "$GITHUB_OUTPUT"
@@ -220,8 +316,8 @@ jobs:
         if: steps.plan.outputs.go == 'true'
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-pull-requests: write
@@ -304,11 +400,11 @@ jobs:
           set -euo pipefail
           args=()
           for branch in feat-cmux-next main; do
-            git fetch --quiet origin "$branch"
+            git fetch --no-recurse-submodules --quiet origin "$branch"
             git show "origin/$branch:web/services/vms/images/manifest.json" > "$RUNNER_TEMP/manifest-$branch.json"
             args+=(--also-manifest "$RUNNER_TEMP/manifest-$branch.json")
           done
-          bun scripts/devbox-rebake.ts prune --keep "$KEEP" "${args[@]}"
+          bun scripts/devbox-rebake.ts prune --keep "$KEEP" ${args[@]+"${args[@]}"}
 
       - name: Upload the promotion receipt
         if: always() && steps.plan.outputs.go == 'true'
@@ -316,5 +412,5 @@ jobs:
         with:
           name: devbox-rebake-${{ github.run_id }}
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 3  # retention-class: report
           path: ${{ runner.temp }}/devbox-promotion.json

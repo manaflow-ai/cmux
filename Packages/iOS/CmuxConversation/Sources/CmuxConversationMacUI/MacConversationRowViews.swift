@@ -320,7 +320,7 @@ final class MacMessageRowView: MacFlippedView {
 
         if let frame = layout.bubbleFrame {
             bubble.isHidden = false
-            bubble.update(rect: frame, side: side, tail: model.showsTail && !layout.linkCardIsLast)
+            bubble.update(rect: frame, side: side, tail: model.showsTail && !layout.linkCardIsLast && layout.imageFrames.isEmpty)
             bubble.fillColor = resolved(model.isOutgoing ? MacConversationTheme.outgoingBubble : MacConversationTheme.incomingBubble, in: self)
             updateBubbleMaterial(incoming: !model.isOutgoing)
             bubble.opacity = model.footer == .notDelivered && !model.message.isScheduled ? 0.85 : 1
@@ -599,7 +599,7 @@ final class MacMessageRowView: MacFlippedView {
             view.isHidden = false
             let frame = layout.imageFrames[index]
             view.frame = frame
-            let tailed = model.showsTail && index == layout.imageFrames.count - 1 && model.message.text.isEmpty
+            let tailed = model.showsTail && index == layout.imageFrames.count - 1
             let mask = CAShapeLayer()
             mask.path = ConversationBubbleGeometry.path(
                 in: CGRect(origin: .zero, size: frame.size), side: model.isOutgoing ? .trailing : .leading, tail: tailed,

@@ -111,18 +111,47 @@ import Testing
         #expect(updater.readyCard?.isInstalling == false, "the staged card's button is disabled")
     }
 
-    /// Downloads off (the stable default, claude-sr2 2026-10-26: "show a quiet 'Update available'
-    /// button in the toolbar or title area, and install on click"): the scheduled check's found
-    /// update is the titlebar button, never the notice card; a click downloads it, then the staged
-    /// update asks before the relaunch (``UpdateAsksBeforeInstallTests``).
-    @Test func aFoundUpdateIsTheQuietButtonWhenAutomaticDownloadsAreOff() {
+    /// Notify Only (`updates.automatic` notify: downloads off): a found update from a check nobody
+    /// asked for (scheduled, the fast check, a release push) is the notice card with its Update
+    /// button, never only the footer's quiet icon, which the person never saw (cmux#66319: a newer
+    /// Nightly sat found for half an hour, twice in one evening, until a manual Check for Updates).
+    /// Its Update downloads it, then the staged update asks before the relaunch
+    /// (``UpdateAsksBeforeInstallTests``).
+    @Test func aFoundUpdateIsTheNoticeCardUnderNotifyOnly() {
+        let updater = Self.updater()
+        updater.configure(checkAutomatically: true, checkInterval: 3600, downloadAutomatically: false)
+        updater.debugIndicatorPhase = .checking
+        updater.debugIndicatorPhase = .available(version: "2.0")
+        #expect(updater.card == .available(version: "2.0"), "under Notify Only the found update showed no card")
+        #expect(updater.cardPresentation?.actions.contains(.update) == true, "the found update's card has no Update button")
+        #expect(updater.availableButton == nil, "the found update showed both the card and the footer icon")
+        updater.debugIndicatorPhase = .downloading(UpdateTransfer(stage: .downloading, fraction: 0.5))
+        #expect(updater.availableButton == nil, "the button stayed while the update downloads")
+    }
+
+    /// The card follows the setting: turning Download Automatically on while an update waits
+    /// leaves no Notify Only card behind, and Notify Only again brings it back.
+    @Test func theFoundUpdateCardFollowsTheSetting() {
         let updater = Self.updater()
         updater.configure(checkAutomatically: true, checkInterval: 3600, downloadAutomatically: false)
         updater.debugIndicatorPhase = .available(version: "2.0")
-        #expect(updater.availableButton == UpdateAvailableButton(version: "2.0"), "with downloads off the person never learns of the update")
-        #expect(updater.card == nil, "the found update showed the notice card, not the quiet button")
-        updater.debugIndicatorPhase = .downloading(UpdateTransfer(stage: .downloading, fraction: 0.5))
-        #expect(updater.availableButton == nil, "the button stayed while the update downloads")
+        #expect(updater.card == .available(version: "2.0"))
+        updater.foundUpdateAsksOnCard = false // what configure(downloadAutomatically: true) sets, without its download
+        #expect(updater.card == nil, "the Notify Only card stayed with downloads on")
+        #expect(updater.availableButton == UpdateAvailableButton(version: "2.0"), "a deferred download lost its quiet button")
+        updater.configure(checkAutomatically: true, checkInterval: 3600, downloadAutomatically: false)
+        #expect(updater.card == .available(version: "2.0"), "Notify Only again showed no card")
+    }
+
+    /// A version the person closed or snoozed stays hidden on the Notify Only card too.
+    @Test func aClosedVersionHidesTheNotifyOnlyCard() {
+        let updater = Self.updater()
+        updater.configure(checkAutomatically: true, checkInterval: 3600, downloadAutomatically: false)
+        updater.debugIndicatorPhase = .available(version: "2.0")
+        updater.closeUpdateCard(.hideVersion)
+        #expect(updater.card == nil, "a closed version's card came back")
+        updater.debugIndicatorPhase = .available(version: "3.0")
+        #expect(updater.card == .available(version: "3.0"), "a newer version stayed hidden")
     }
 
     /// Whenever found updates start downloading by themselves (the setting turned on, a metered
@@ -130,7 +159,7 @@ import Testing
     @Test func downloadsComingOnDownloadTheFoundUpdate() {
         let updater = Self.updater()
         var accepted = 0
-        updater.acceptAvailable = { accepted += 1 }
+        updater.acceptAvailable = { _ in accepted += 1; return false }
         updater.applyDownloadPolicy()
         #expect(accepted == 0, "an update downloaded before the settings loaded")
         updater.downloadSetting = (true, .deferLowData)
@@ -151,7 +180,7 @@ import Testing
     @Test func theLinkCountsAsMeteredUntilTheFirstPath() {
         let updater = Self.updater()
         var accepted = 0
-        updater.acceptAvailable = { accepted += 1 }
+        updater.acceptAvailable = { _ in accepted += 1; return false }
         updater.downloadSetting = (true, .deferLowData)
         updater.networkPending = true
         updater.applyDownloadPolicy()
@@ -189,21 +218,20 @@ import Testing
     @Test func aClosedVersionHidesTheButton() {
         let updater = Self.updater()
         updater.configure(checkAutomatically: true, checkInterval: 3600, downloadAutomatically: false)
+        updater.foundUpdateAsksOnCard = false // the quiet button: a download deferred on a metered link
         updater.debugIndicatorPhase = .available(version: "2.0")
+        #expect(updater.availableButton != nil)
         updater.closeUpdateCard(.hideVersion)
         #expect(updater.availableButton == nil)
     }
 
-    /// Automatic download is opt-in on every channel but cmux NEXT's nightly ring (Leo 2026-10-27:
-    /// "ask before the download + install step"; 2026-11-10, for the nightly: "automatically
-    /// downloads and installs/unpacks and you simply click"). The relaunch always asks.
-    @Test func automaticDownloadsAreOptInOnEveryChannelButTheNightlyRing() {
-        #expect(!UpdateTrack.stable.downloadsAutomaticallyByDefault)
-        #expect(!UpdateTrack.rc.downloadsAutomaticallyByDefault)
-        #expect(!UpdateTrack.nightly.downloadsAutomaticallyByDefault)
-        #expect(!UpdateTrack.development.downloadsAutomaticallyByDefault)
-        // cmux NEXT's nightly ring is the one exception (Leo 2026-11-10: "the nightly automatically downloads").
-        #expect(UpdateTrack.nightlyNext.downloadsAutomaticallyByDefault)
+    /// Automatic download is on by default on every channel; the relaunch still waits for Restart to
+    /// Update (Leo 2026-11-07: "Yeah, let's do that, man. Let's get it done.").
+    @Test func automaticDownloadsAreOnByDefaultOnEveryChannel() {
+        #expect(UpdateTrack.stable.downloadsAutomaticallyByDefault)
+        #expect(UpdateTrack.rc.downloadsAutomaticallyByDefault)
+        #expect(UpdateTrack.nightly.downloadsAutomaticallyByDefault)
+        #expect(UpdateTrack.development.downloadsAutomaticallyByDefault)
     }
 
     /// `updates.status` (and `cmux version`) report whether this app downloads by itself, from its
@@ -237,7 +265,7 @@ import Testing
                                      defaults: UserDefaults(testSuiteName: "SilentBackgroundUpdateTests.\(UUID().uuidString)")!,
                                      enableSparkle: false, recordsUpdates: false)
         var accepted = 0
-        updater.acceptAvailable = { accepted += 1 }
+        updater.acceptAvailable = { _ in accepted += 1; return false }
         updater.downloadSetting = (true, .download)
         updater.applyDownloadPolicy()
         #expect(accepted == 0, "a managed disable downloaded the found update")

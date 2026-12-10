@@ -65,7 +65,7 @@ Recommendation: `rows`. The burn ratio is the number that tells the user what to
   "fetched_at_ms": "1790942400000",   // when the router last answered (decimal string)
   "stale": false,                     // the server missed its own reads
   "error": null,                      // {code, message}: the last read failed; providers are the last good reading
-  "sources": [{ "id": "subrouter", "ok": true, "error": null }, { "id": "coderouter", "ok": true, "error": null }],
+  "sources": [{ "id": "gateway", "ok": true, "error": null }, { "id": "coderouter", "ok": true, "error": null }],
   "providers": {
     "claude": {
       "accounts": [{
@@ -74,7 +74,7 @@ Recommendation: `rows`. The burn ratio is the number that tells the user what to
         "session_left_pct": 41, "session_reset_at": "2026-10-02T14:10:00Z",
         "weekly_left_pct": 58, "weekly_reset_at": "2026-10-04T16:00:00Z",
         "extra_usage_usd": null,
-        "source": "subrouter"         // added by the server
+        "source": "gateway"         // added by the server
       }],
       "summary": { "usable": 4, "total": 7, "weekly_left_sum_pct": 173 }
     }

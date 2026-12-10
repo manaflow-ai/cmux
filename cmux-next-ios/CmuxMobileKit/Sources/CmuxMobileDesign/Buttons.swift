@@ -67,7 +67,7 @@ public struct SecondaryCapsule: View {
                 .frame(height: size.height)
                 .contentShape(.capsule)
         }
-        .buttonStyle(.cmuxPressFill)
+        .buttonStyle(.cmuxPressGlass)
         .glassEffect(.regular.interactive(), in: .capsule)
     }
 }
@@ -108,7 +108,7 @@ private struct CapsuleLabel: View {
             }
             .opacity(isLoading ? 0 : 1)
             if isLoading {
-                CmuxSpinner(tint: spinnerTint)
+                CmuxSpinner(tint: spinnerTint, role: .button)
             }
         }
     }

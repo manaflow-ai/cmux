@@ -5,7 +5,7 @@ import Foundation
 public struct MacWorkspaceGroup: Identifiable, Hashable, Sendable, Codable {
     public var id: String
     public var name: String
-    /// A palette name (`WorkspaceColor`) or `#RRGGBB`; nil for none.
+    /// A palette name (`WorkspaceColor`), `#RRGGBB` or `none` (`noColor`); nil for none.
     public var color: String?
     public var isCollapsed: Bool
     /// The group's place among the groups.
@@ -37,6 +37,12 @@ public struct MacWorkspaceGroup: Identifiable, Hashable, Sendable, Codable {
 
     /// The Mac's name for a group made without one (`SidebarGroup.named`).
     public static let newGroupName = "New Group"
+
+    /// The Mac's wire form of a group with no color (`GroupTint.none`, its No Color swatch).
+    public static let noColor = "none"
+
+    /// Whether the group shows a color (a palette name or `#RRGGBB`).
+    public var hasColor: Bool { color.map { !$0.isEmpty && $0 != Self.noColor } ?? false }
 
     /// The Mac's next group color (`GroupColor.automatic`): the first of its
     /// automatic order no group uses, never blue or grey; grey when all are used.
@@ -157,7 +163,8 @@ extension SidebarArrangement {
     }
 }
 
-/// Group edits this phone made that the Mac's list has not shown back yet.
+/// Group edits this phone made that the Mac's list has not shown back yet. A group's fold is
+/// not one: it is this phone's own and never goes to the Mac (`WorkspaceGroupFolds`).
 ///
 /// The phone shows a group change at once and sends it to the Mac. Until the
 /// Mac's list carries it, a tree refresh (a terminal title, an agent event, a
@@ -168,7 +175,9 @@ extension SidebarArrangement {
 /// members' group over refreshes while it is in flight, and after the Mac's
 /// yes until a refresh shows it or `confirmWindow` passes; then the Mac's
 /// state wins again (another device may change it). Only the latest edit of
-/// a workspace counts: a refused earlier tap does not undo a later one.
+/// a workspace counts: a refused earlier tap does not undo a later one, and a
+/// refused latest tap goes back to what the Mac holds, not to an earlier tap
+/// the Mac never took.
 struct PendingGroupEdits: Sendable {
     /// How long an answered edit outlasts refreshes that do not show it.
     static let confirmWindow: TimeInterval = 10
@@ -184,9 +193,22 @@ struct PendingGroupEdits: Sendable {
         /// False: the edit only marks the latest one (a new group, which
         /// the Mac names with its own id); refreshes show the Mac's group.
         var holds: Bool
+        /// The group the Mac holds for the workspace as far as this phone knows: an earlier edit's
+        /// group the Mac accepted, or the group shown before an earlier edit it refused. A refusal
+        /// of this edit puts it back. None: no earlier edit of this run has been answered yet, so
+        /// the group shown before this edit is the Mac's (the rows `refused` is given).
+        var mac: MacWorkspaceGroup?? = .none
+    }
+
+    /// An edit not answered yet: its group and whether it holds. The Mac's yes to an earlier edit
+    /// tells a later edit of the same workspace what the Mac holds now.
+    private struct Unanswered: Sendable {
+        var group: MacWorkspaceGroup?
+        var holds: Bool
     }
 
     private var edits: [String: Edit] = [:]
+    private var unanswered: [Int: Unanswered] = [:]
     private var generation = 0
 
     var isEmpty: Bool { edits.isEmpty }
@@ -195,7 +217,14 @@ struct PendingGroupEdits: Sendable {
     /// generation. It replaces any earlier edit of those workspaces.
     mutating func begin(_ workspaceIDs: [String], group: MacWorkspaceGroup?, holds: Bool = true) -> Int {
         generation += 1
-        for id in workspaceIDs { edits[id] = Edit(group: group, generation: generation, holds: holds) }
+        unanswered[generation] = Unanswered(group: group, holds: holds)
+        for id in workspaceIDs {
+            // What the Mac holds carries over from the edit this one replaces: its group once the
+            // Mac accepted it, else what that edit knew.
+            var mac: MacWorkspaceGroup?? = .none
+            if let earlier = edits[id] { mac = earlier.answeredAt != nil ? .some(earlier.group) : earlier.mac }
+            edits[id] = Edit(group: group, generation: generation, holds: holds, mac: mac)
+        }
         return generation
     }
 
@@ -208,8 +237,20 @@ struct PendingGroupEdits: Sendable {
     /// The Mac accepted the edit: refreshes keep it until one shows it (a
     /// non-holding edit is done).
     mutating func answered(_ workspaceIDs: [String], generation: Int, at date: Date) {
-        for id in workspaceIDs where edits[id]?.generation == generation {
-            if edits[id]?.holds == false { edits[id] = nil } else { edits[id]?.answeredAt = date }
+        let accepted = unanswered.removeValue(forKey: generation)
+        for id in workspaceIDs {
+            guard var edit = edits[id] else { continue }
+            if edit.generation > generation {
+                // An earlier tap's yes: the Mac holds its group now, whatever the later tap's
+                // answer. A new group the Mac named itself is not known by its group here.
+                if let accepted {
+                    edit.mac = accepted.holds ? .some(accepted.group) : .none
+                    edits[id] = edit
+                }
+                continue
+            }
+            guard edit.generation == generation else { continue }
+            if edit.holds { edits[id]?.answeredAt = date } else { edits[id] = nil }
         }
     }
 
@@ -217,17 +258,35 @@ struct PendingGroupEdits: Sendable {
     /// from before never matches a later edit.
     mutating func removeAll() {
         edits.removeAll()
+        unanswered.removeAll()
     }
 
-    /// The Mac refused the edit: the workspaces it was still the latest edit
-    /// of (those to roll back).
-    mutating func refused(_ workspaceIDs: [String], generation: Int) -> Set<String> {
-        var latest: Set<String> = []
-        for id in workspaceIDs where edits[id]?.generation == generation {
-            edits[id] = nil
-            latest.insert(id)
+    /// The Mac refused the edit. `old` are its workspaces as they showed just before it; returns
+    /// those it was still the latest edit of (to roll back), each with the group the Mac holds:
+    /// an earlier edit's group it accepted, or the group from before this run of quick taps,
+    /// never an earlier tap it refused too (eight quick folder taps, all refused when their
+    /// channel closed, left the folder as the seventh tap had it, closed, while the Mac had it
+    /// open; 2026-11-28).
+    mutating func refused(_ old: [Workspace], generation: Int) -> [String: MacWorkspaceGroup?] {
+        unanswered[generation] = nil
+        var back: [String: MacWorkspaceGroup?] = [:]
+        for row in old {
+            guard var edit = edits[row.id] else { continue }
+            if edit.generation > generation {
+                // An earlier tap refused: the Mac still holds what showed before it, unless an
+                // answer before it already said what the Mac holds.
+                if case .none = edit.mac {
+                    edit.mac = .some(row.group)
+                    edits[row.id] = edit
+                }
+                continue
+            }
+            guard edit.generation == generation else { continue }
+            edits[row.id] = nil
+            // `updateValue`, not a subscript write: a nil group (no group) is a value to go back to.
+            back.updateValue(edit.mac ?? row.group, forKey: row.id)
         }
-        return latest
+        return back
     }
 
     /// One Mac's refreshed rows, with the edits they do not show yet.
@@ -251,8 +310,8 @@ struct PendingGroupEdits: Sendable {
     /// The Mac's group carries the edit (its place among groups may differ).
     static func shows(_ incoming: MacWorkspaceGroup?, _ expected: MacWorkspaceGroup?) -> Bool {
         guard let incoming, let expected else { return incoming == nil && expected == nil }
+        // Not the fold: it is this phone's own (`WorkspaceGroupFolds`), never an edit sent to the Mac.
         return incoming.id == expected.id && incoming.name == expected.name && incoming.color == expected.color
-            && incoming.isCollapsed == expected.isCollapsed
     }
 
     /// The edit over the Mac's group: the Mac's place, the edit's fields.
@@ -264,7 +323,6 @@ struct PendingGroupEdits: Sendable {
         }
         incoming.name = expected.name
         incoming.color = expected.color
-        incoming.isCollapsed = expected.isCollapsed
         return incoming
     }
 }
@@ -284,6 +342,8 @@ public protocol WorkspaceGroupBackend: AnyObject {
     func createGroup(named name: String, color: WorkspaceColor, on macID: String) async throws -> MacWorkspaceGroup
     /// Rename Group…, the group's color, Collapse / Expand Workspace Group.
     func updateGroup(_ group: MacWorkspaceGroup, on macID: String, name: String?, color: WorkspaceColor?, collapsed: Bool?) async throws
+    /// The group takes no color (`MacWorkspaceGroup.noColor`), as the Mac's No Color swatch.
+    func clearGroupColor(_ group: MacWorkspaceGroup, on macID: String) async throws
     /// Ungroup Workspaces / Delete Group: the group goes, its workspaces stay.
     func deleteGroup(_ group: MacWorkspaceGroup, on macID: String) async throws
 }
@@ -349,13 +409,31 @@ extension WorkspaceCreator {
         }
     }
 
-    /// Collapse Workspace Group / Expand Workspace Group (the Mac's sidebar folds too).
+    /// The groups of `macID`'s workspaces that show a color, each once, for Remove All Workspace Colors.
+    func coloredGroups(on macID: String) -> [MacWorkspaceGroup] {
+        guard grouper != nil else { return [] }
+        var seen: Set<String> = []
+        return store.workspaces.compactMap { ws in
+            guard ws.macID == macID, let group = ws.group, group.hasColor, canArrange(ws), seen.insert(group.id).inserted else { return nil }
+            return group
+        }
+    }
+
+    /// The group takes no color (`none`), as the Mac's No Color swatch: every member shows it at once.
+    func clearGroupColor(_ group: MacWorkspaceGroup, on macID: String) {
+        guard group.hasColor else { return }
+        updateGroup(group, on: macID, failure: "Couldn't remove the color of \(group.displayName)",
+                    { $0.color = MacWorkspaceGroup.noColor }) { grouper in
+            try await grouper.clearGroupColor(group, on: macID)
+        }
+    }
+
+    /// Collapse Workspace Group / Expand Workspace Group: this phone's view only. The Mac's
+    /// sidebar keeps its own fold, so nothing is sent and nothing can fail (Aziz, 2026-12-04:
+    /// "they're independent and are just modes of viewing the same data").
     public func setGroupCollapsed(_ group: MacWorkspaceGroup, on macID: String, _ collapsed: Bool) {
         guard group.isCollapsed != collapsed else { return }
-        let failure = collapsed ? "Couldn't collapse \(group.displayName)" : "Couldn't expand \(group.displayName)"
-        updateGroup(group, on: macID, failure: failure, { $0.isCollapsed = collapsed }) { grouper in
-            try await grouper.updateGroup(group, on: macID, name: nil, color: nil, collapsed: collapsed)
-        }
+        store.setGroupCollapsed(group.id, on: macID, collapsed)
     }
 
     /// Ungroup Workspaces / Delete Group: the members leave the group at once
@@ -376,20 +454,26 @@ extension WorkspaceCreator {
             .filter { seen.insert($0.id).inserted }
     }
 
-    /// Collapse All Groups (true) / Expand All Groups (false) on one Mac.
+    /// Every group of one Mac whose header the list draws: those its rows show, then those the Mac
+    /// lists with no row here (``emptyGroups(on:)``). Each folds on this phone the same way.
+    public func foldableGroups(on macID: String) -> [MacWorkspaceGroup] {
+        shownGroups(on: macID) + emptyGroups(on: macID)
+    }
+
+    /// Collapse All Groups (true) / Expand All Groups (false) on one Mac, empty groups too.
     public func setAllGroupsCollapsed(on macID: String, _ collapsed: Bool) {
-        for group in shownGroups(on: macID) { setGroupCollapsed(group, on: macID, collapsed) }
+        for group in foldableGroups(on: macID) { setGroupCollapsed(group, on: macID, collapsed) }
     }
 
     /// Collapse Other Groups: every other group of the Mac folds and this one opens (the
     /// Mac's `groupsToggledByCollapsingOthers`).
     public func collapseOtherGroups(keeping group: MacWorkspaceGroup, on macID: String) {
-        for other in shownGroups(on: macID) { setGroupCollapsed(other, on: macID, other.id != group.id) }
+        for other in foldableGroups(on: macID) { setGroupCollapsed(other, on: macID, other.id != group.id) }
     }
 
     /// Whether Collapse Other Groups would change anything for `group`.
     public func canCollapseOthers(keeping group: MacWorkspaceGroup, on macID: String) -> Bool {
-        shownGroups(on: macID).contains { $0.id == group.id ? $0.isCollapsed : !$0.isCollapsed }
+        foldableGroups(on: macID).contains { $0.id == group.id ? $0.isCollapsed : !$0.isCollapsed }
     }
 
     /// The open workspaces of `groups` on one Mac (Close Workspaces in Group, Close Other Groups).
@@ -439,7 +523,8 @@ extension WorkspaceCreator {
 
     /// Sends a group edit already shown, after the Mac's earlier group
     /// requests. `generation` (`PendingGroupEdits`) holds it over refreshes;
-    /// a refusal rolls back only the workspaces whose latest edit it still is.
+    /// a refusal rolls back only the workspaces whose latest edit it still is,
+    /// to the group the Mac holds, and says so only when that changes what shows.
     private func regroup(_ old: [Workspace], generation: Int, workspace: Workspace, failure: String,
                          _ work: @escaping @MainActor () async throws -> Void) {
         let ids = old.map(\.id)
@@ -454,9 +539,21 @@ extension WorkspaceCreator {
                 store.groupEdits.answered(ids, generation: generation, at: store.now())
             } catch {
                 guard let self else { return }
-                let latest = store.groupEdits.refused(ids, generation: generation)
-                for ws in old where latest.contains(ws.id) { store.updateWorkspace(ws.id) { $0.group = ws.group } }
-                onManageFailure?(workspace, failure, Self.message(error))
+                let back = store.groupEdits.refused(old, generation: generation)
+                var undone = false
+                for ws in old {
+                    // Under this phone's fold as it is now: a fold made while the edit was out is
+                    // not what the refusal undoes.
+                    guard let mac = back[ws.id] else { continue }
+                    let group = store.groupFolds.shown(mac, on: ws.macID)
+                    guard let shown = store.updateWorkspace(ws.id, { $0.group = group }) else { continue }
+                    if shown.group != group { undone = true }
+                }
+                // Said only when it changes what shows. An edit a later one replaced, or one whose
+                // workspaces already show what the Mac holds, says nothing (eight quick folder taps,
+                // all refused when their channel closed, each said so on 2026-11-28; folds are this
+                // phone's own since 2026-12-04 and never fail).
+                if undone { onManageFailure?(workspace, failure, Self.message(error)) }
             }
         }
         groupRequestTail[macID] = task
@@ -464,15 +561,17 @@ extension WorkspaceCreator {
 }
 
 #if DEBUG
-/// Mock mode: every group change is accepted after the mock latency; no groups to list.
+/// Mock mode: every group change is accepted after the mock latency; the groups a fixture lists
+/// (`listedGroups`), none by default.
 extension MockWorkspaceCreationBackend: WorkspaceGroupBackend {
-    public func groups(on macID: String) -> [MacWorkspaceGroup] { [] }
+    public func groups(on macID: String) -> [MacWorkspaceGroup] { listedGroups[macID] ?? [] }
     public func place(_ workspace: Workspace, in group: MacWorkspaceGroup?) async throws { try await rename(workspace, to: workspace.title) }
     public func moveToNewGroup(_ workspace: Workspace, name: String, color: WorkspaceColor) async throws { try await rename(workspace, to: workspace.title) }
     public func createGroup(named name: String, color: WorkspaceColor, on macID: String) async throws -> MacWorkspaceGroup {
         MacWorkspaceGroup(id: "mock-\(UUID().uuidString)", name: name, color: color.rawValue)
     }
     public func updateGroup(_ group: MacWorkspaceGroup, on macID: String, name: String?, color: WorkspaceColor?, collapsed: Bool?) async throws {}
+    public func clearGroupColor(_ group: MacWorkspaceGroup, on macID: String) async throws {}
     public func deleteGroup(_ group: MacWorkspaceGroup, on macID: String) async throws {}
 }
 #endif

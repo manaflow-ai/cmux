@@ -6,7 +6,8 @@ import { CUSTOM_DENSITIES_KEY, CUSTOM_DENSITY_KEY, DENSITY_KEY, customDensities,
 
 const restore = installDom();
 afterAll(() => restore());
-const { changeValue, click, renderPage } = await import("./testing");
+const { changeValue, click, renderCard } = await import("./testing");
+const { DensityCard } = await import("./components/DensityCard");
 let page: Rendered | null = null;
 afterEach(() => {
   page?.unmount();
@@ -19,7 +20,7 @@ const slider = (name: string) =>
 const preview = () => page!.container.querySelector<HTMLElement>(".density-editor .density-preview")!;
 
 test("a copied preset's exact-size controls update, save and reload the native sizes", async () => {
-  page = await renderPage({ path: "/settings/personalization", mock: { values: { [DENSITY_KEY]: "cozy" } } });
+  page = await renderCard(<DensityCard />, { mock: { values: { [DENSITY_KEY]: "cozy" } } });
   await click(action("duplicate"));
   expect(slider("sidebarRowHeight").value).toBe("30");
   await changeValue(slider("sidebarRowHeight"), "40");
@@ -27,7 +28,8 @@ test("a copied preset's exact-size controls update, save and reload the native s
   expect(preview().dataset.rowHeight).toBe("40");
   await changeValue(slider("tabHeight"), "38");
   expect(slider("tabHeight").value).toBe("38");
-  expect(preview().style.getPropertyValue("--density-strip")).toBe("calc(44px * var(--page-density, 1))");
+  // The strip is the 38 pt tab plus Default's 5 pt strip padding above and below it (density.ts, #47658).
+  expect(preview().style.getPropertyValue("--density-strip")).toBe("calc(48px * var(--page-density, 1))");
   await changeValue(slider("itemCornerRadius"), "3");
   expect(slider("itemCornerRadius").value).toBe("3");
   await changeValue(slider("iconSize"), "20");
@@ -46,8 +48,7 @@ test("a copied preset's exact-size controls update, save and reload the native s
   );
   expect(saved).toEqual([fixture]);
   page.unmount();
-  page = await renderPage({
-    path: "/settings/personalization",
+  page = await renderCard(<DensityCard />, {
     mock: { values: { [CUSTOM_DENSITIES_KEY]: saved, [CUSTOM_DENSITY_KEY]: density!.id } },
   });
   for (const [name, value] of [
@@ -62,8 +63,7 @@ test("a copied preset's exact-size controls update, save and reload the native s
 
 test("a legacy custom row edit does not add preset fill", async () => {
   const legacy = { id: "legacy", name: "Legacy", level: 0, tokens: { sidebarRowHeight: 24 } };
-  page = await renderPage({
-    path: "/settings/personalization",
+  page = await renderCard(<DensityCard />, {
     mock: { values: { [CUSTOM_DENSITIES_KEY]: [legacy], [CUSTOM_DENSITY_KEY]: legacy.id } },
   });
   await changeValue(slider("sidebarRowHeight"), "40");

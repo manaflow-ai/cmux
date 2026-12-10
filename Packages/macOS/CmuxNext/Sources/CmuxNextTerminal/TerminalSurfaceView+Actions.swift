@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 import GhosttyNextKit
 
 // Surface-targeted Ghostty actions (`action_cb`) applied to the session
@@ -32,7 +33,7 @@ extension TerminalSurfaceView {
             }
             guard let url = Self.url(from: text) else { return false }
             // Never the blocking open: Ghostty holds the renderer lock here.
-            NSWorkspace.shared.open(url, configuration: NSWorkspace.OpenConfiguration())
+            NSWorkspace.shared.openInBackground(url)
         case .mouseShape(let shape):
             // Over a link with Command held the hand stays (TerminalLinkPointer).
             let cursor = Self.cursor(for: shape)
@@ -68,6 +69,8 @@ extension TerminalSurfaceView {
             model.scrollbar = scrollbar
             // Output or a mouse scroll moved the viewport under the cursor box.
             copyMode.syncCursor()
+            // ...and under a wrapped link's underlines.
+            linkPointer.viewportMoved()
         case .startSearch(let needle):
             session.find.searchStarted(needle: needle)
         case .endSearch:

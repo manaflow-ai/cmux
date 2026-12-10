@@ -8,7 +8,7 @@ import { activityIndicatorState, activityTailKey } from "../activity";
 import { ChatMarkdown, MarkdownCodeBlock } from "../ChatMarkdown";
 import { useActivityStartedAt, useTicker } from "../hooks/useTicker";
 import { useVirtualTurns } from "../hooks/useVirtualTurns";
-import { Check, Chevron, CopyIcon, EllipsisIcon, PinwheelSpinner } from "./icons";
+import { Check, Chevron, CopyIcon, EllipsisIcon, Spinner } from "./icons";
 import { HintTooltip } from "./Tooltips";
 import { activityRowHoverTitle, activityRowLabel, compactTurnGroups, groupTurns, summarizeTurnActivity, type TurnGroup } from "../turns";
 import { agentMessageFoldedByDefault } from "./agentMessageFormat";
@@ -17,8 +17,11 @@ import { toolDetailHoverTitle } from "../toolDetail";
 export type ToolBlockVariant = "card" | "inline" | "rail" | "oneliner" | "terminal";
 export const TOOL_BLOCK_VARIANT: ToolBlockVariant = "inline";
 
-const DISCLOSURE_OPEN_MS = 180;
-const DISCLOSURE_COLLAPSE_MS = 130;
+// Keep disclosure motion below a single perceptual beat. The content stays
+// opaque while its measured height changes, so an opening never shows a blank
+// frame between the trigger and the first line of content.
+export const DISCLOSURE_OPEN_MS = 90;
+export const DISCLOSURE_COLLAPSE_MS = 75;
 
 export function disclosureShouldRender(open: boolean, present: boolean): boolean {
   return open || present;
@@ -26,8 +29,11 @@ export function disclosureShouldRender(open: boolean, present: boolean): boolean
 
 export function disclosureHeightKeyframes(open: boolean, from: number, measuredHeight: number, fromOpacity = from > 0 ? 1 : 0): Keyframe[] {
   const to = open ? measuredHeight : 0;
+  const startOpacity = open && from === 0 ? 1 : fromOpacity;
   return [
-    { height: `${Math.max(0, from)}px`, opacity: fromOpacity },
+    { height: `${Math.max(0, from)}px`, opacity: startOpacity },
+    // Do not fade open. Height is the only visual change; this prevents a
+    // blank intermediate frame when children mount at the start of a reveal.
     { height: `${Math.max(0, to)}px`, opacity: open ? 1 : 0 },
   ];
 }
@@ -119,7 +125,10 @@ function DisclosureMotion({ open, className, children }: { open: boolean; classN
     animationRef.current = animation;
     setAnimating(true);
     node.style.height = `${currentHeight}px`;
-    node.style.opacity = String(currentOpacity);
+    // A newly mounted disclosure has no visible height yet. Make its content
+    // visible before the height animation starts so the first painted frame
+    // contains real content instead of a transparent blank.
+    node.style.opacity = String(open && currentHeight === 0 ? 1 : currentOpacity);
 
     animation.onfinish = () => {
       if (animationRef.current !== animation) return;
@@ -166,7 +175,7 @@ export function ToolBlock({ b, variant = TOOL_BLOCK_VARIANT, defaultOpen = false
   const [open, setOpen] = useState(defaultOpen);
   const hasOutput = Boolean(b.out);
   const mark = b.status === "running"
-    ? <PinwheelSpinner size={12} />
+    ? <Spinner size={12} />
     : <span className={"tool-dot " + (b.status === "fail" ? "fail" : "ok")} />;
   const label = variant === "oneliner"
     ? <>{mark}<span className="name">{b.name}</span>{b.detail ? <span className="detail" title={toolDetailHoverTitle(b.detail)}>({b.detail})</span> : null}<span className="tool-time tabular-nums"> · 1.2s</span></>
@@ -269,13 +278,13 @@ export function TurnActions({
                 {stats ? <div className="turn-menu-stats tabular-nums">{stats}</div> : null}
                 {actions.fork && !actions.handoff ? (
                   <button className="turn-menu-item" type="button" disabled={forkPending} onClick={onFork}>
-                    {forkPending ? <PinwheelSpinner size={11} /> : null}
+                    {forkPending ? <Spinner size={11} /> : null}
                     <span>{agentChatText("continueNewChat")}</span>
                   </button>
                 ) : null}
                 {actions.handoff && onHandoff ? (
                   <button className="turn-menu-item" type="button" disabled={handoffPending} onClick={onHandoff}>
-                    {handoffPending ? <PinwheelSpinner size={11} /> : null}
+                    {handoffPending ? <Spinner size={11} /> : null}
                     <span>{agentChatText("continueElsewhere")}</span>
                   </button>
                 ) : null}
@@ -718,8 +727,6 @@ function activityBlockHasDetail(block: Block): boolean {
       return Boolean(block.text.trim());
     case "status":
       return Boolean(block.text.trim());
-    case "plan":
-      return block.entries.length > 0;
     case "error":
       return Boolean(block.text.trim());
     case "files":
@@ -727,20 +734,6 @@ function activityBlockHasDetail(block: Block): boolean {
     default:
       return false;
   }
-}
-
-function PlanBlock({ entries }: { entries: Extract<Block, { kind: "plan" }>['entries'] }) {
-  return (
-    <div className="plan-block">
-      {entries.map((entry, index) => (
-        <div className={`plan-entry plan-entry-${entry.status}`} key={`${index}:${entry.text}`}>
-          <span className="plan-entry-status">{entry.status.replace("_", " ")}</span>
-          <span className="plan-entry-text">{entry.text}</span>
-          {entry.priority ? <span className="plan-entry-priority">{entry.priority}</span> : null}
-        </div>
-      ))}
-    </div>
-  );
 }
 
 function ActivityDisclosureRow({
@@ -816,8 +809,6 @@ function ActivityBlock({
       return <div className="turn-thinking-detail">{block.text}</div>;
     case "status":
       return <div className="status-line">{block.text}</div>;
-    case "plan":
-      return <PlanBlock entries={block.entries} />;
     case "error":
       return <div className="error-block-wrap"><div className="error-block">{block.text}</div></div>;
     case "files":

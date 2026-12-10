@@ -23,4 +23,8 @@ import Testing
         #expect(all.rows.last?.id == "s0")
         #expect(!all.hasOlder)
     }
+
+    static func session(_ index: Int) -> AcpmuxSession {
+        AcpmuxSession(.object(["sessionId": .string("s\(index)"), "updatedAt": .number(Double(1_000_000 + index) * 1000)]))!
+    }
 }

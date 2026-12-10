@@ -41,7 +41,7 @@ for v in "$claude_version" "$codex_version"; do
   [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "mcp-fanout.sh: versions are X.Y.Z" >&2; exit 2; }
 done
 [[ -z "$tool" || "$tool" =~ ^[A-Za-z0-9_]{1,128}$ ]] || { echo "mcp-fanout.sh: tool= is a tool name" >&2; exit 2; }
-for t in curl python3 npm ps; do command -v "$t" >/dev/null || { echo "MCP-FANOUT-MISSING-TOOL $t" >&2; exit 2; }; done
+for t in curl python3 ps shasum; do command -v "$t" >/dev/null || { echo "MCP-FANOUT-MISSING-TOOL $t" >&2; exit 2; }; done
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 work="$root/.build/mcp-fanout"
@@ -66,7 +66,12 @@ fi
 if [[ -d "$app" ]]; then
   bin="$app/Contents/Resources/bin/acpmux"
   plist="$app/Contents/Info.plist"
-  echo "MCP-FANOUT-APP $(basename "$app") version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$plist" 2>/dev/null || echo ?) build=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$plist" 2>/dev/null || echo ?)"
+  version=? build=?
+  if [[ -f "$plist" ]]; then
+    version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$plist" 2>/dev/null || echo ?)"
+    build="$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$plist" 2>/dev/null || echo ?)"
+  fi
+  echo "MCP-FANOUT-APP $(basename "$app") version=$version build=$build"
 elif [[ -x "$app" ]]; then
   bin="$app"  # an acpmux binary itself (a local dry run)
 else
@@ -74,6 +79,11 @@ else
 fi
 [[ -x "$bin" ]] || { echo "MCP-FANOUT no acpmux at $bin" >&2; exit 3; }
 echo "MCP-FANOUT-ACPMUX $("$bin" --version 2>&1 | head -1)"
+
+# A bench Mac may have no npm (cmux20-bench had none): measure_ensure_npm fetches a pinned Node, checked against
+# nodejs.org's SHASUMS256 (scripts/measure/pinned-node.sh).
+. "$root/scripts/measure/pinned-node.sh"
+measure_ensure_npm "$work/node" MCP-FANOUT
 
 npm install --prefix "$work/tools" --no-fund --no-audit \
   "@anthropic-ai/claude-code@$claude_version" "@openai/codex@$codex_version" >/dev/null

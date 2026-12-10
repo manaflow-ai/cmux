@@ -109,6 +109,32 @@ fn the_task_command_quotes_every_part() {
 }
 
 #[test]
+fn a_remote_patch_is_gzipped_and_round_trips_as_binary() {
+    use base64::Engine as _;
+    use std::io::Read as _;
+
+    let patch = [b"diff --git a/x b/x\n".as_slice(), &[0, 159, 255, 7][..]].concat();
+    let encoded = super::compressed_patch(&patch).unwrap();
+    let packed = base64::engine::general_purpose::STANDARD.decode(encoded).unwrap();
+    assert!(packed.starts_with(&[0x1f, 0x8b]));
+    let mut decoded = Vec::new();
+    flate2::read::GzDecoder::new(packed.as_slice()).read_to_end(&mut decoded).unwrap();
+    assert_eq!(decoded, patch);
+}
+
+#[tokio::test]
+async fn a_remote_script_decodes_the_compressed_patch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let work = dirty_clone(tmp.path());
+    let plan = plan(&work).await.unwrap();
+    let script = remote_script(&plan, &plan.patch, &[], "true", "run-compressed").unwrap();
+    assert!(script.contains("base64_decode"));
+    assert!(script.contains("gzip -dc"));
+    assert!(script.contains(".cmux-patch-$run"));
+    assert!(!script.contains("diff --git a/"));
+}
+
+#[test]
 fn a_login_in_the_origin_url_never_leaves_this_machine() {
     assert_eq!(
         without_login("https://me:ghp_secret@github.com/acme/app.git"),
@@ -480,4 +506,54 @@ async fn a_dropped_connection_ends_the_command_on_the_other_machine() {
     // The watcher looks every 2 s; the command would finish 6 s after it started.
     tokio::time::sleep(Duration::from_secs(9)).await;
     assert!(!late.exists(), "the command ran on after the connection dropped");
+}
+
+#[test]
+fn a_big_fetch_is_named_so_the_chip_can_offer_it_at_once() {
+    for (command, kind) in [
+        ("npm install", "npm"),
+        ("npm ci --no-audit", "npm"),
+        ("cd webviews && bun install", "npm"),
+        ("pnpm i", "npm"),
+        ("yarn", "npm"),
+        ("CI=1 yarn install --frozen-lockfile", "npm"),
+        ("pip install -r requirements.txt", "pip"),
+        ("python3 -m pip install torch", "pip"),
+        ("uv pip install numpy", "pip"),
+        ("uv sync", "pip"),
+        ("cargo build --release", "cargo"),
+        ("time cargo fetch", "cargo"),
+        ("docker pull ubuntu:24.04", "docker"),
+        ("docker build -t app .", "docker"),
+        ("huggingface-cli download meta-llama/Llama-3-8B", "model"),
+        ("ollama pull qwen3", "model"),
+        ("/usr/local/bin/npm install 2>&1 | tail -20", "npm"),
+    ] {
+        assert_eq!(fetch_kind(command), Some(kind), "{command}");
+    }
+    for command in [
+        "npm run build",
+        "npm test",
+        "bun run dev",
+        "yarn lint",
+        "ls node_modules",
+        "cargo fmt",
+        "docker ps",
+        "pip list",
+        "echo npm install",
+    ] {
+        assert_eq!(fetch_kind(command), None, "{command}");
+    }
+}
+
+#[test]
+fn offer_now_wants_a_fetch_that_may_leave() {
+    for command in
+        ["npm install", "pnpm i && pnpm build", "cargo fetch", "docker pull ubuntu:24.04"]
+    {
+        assert!(offer_now(command), "{command}");
+    }
+    for command in ["npm test", "cargo fmt", "sleep 60", "npm install ~/private"] {
+        assert!(!offer_now(command), "{command}");
+    }
 }

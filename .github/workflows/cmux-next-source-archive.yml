@@ -72,12 +72,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'push' }}
 
 env:
-  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh).
-  BASH_ENV: ${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh
+  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   archive:
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-15' || fromJSON(vars.RUNNER_POOLS).macos_15) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-15' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-15' || fromJSON(vars.RUNNER_POOLS).macos_15) }}
     timeout-minutes: 30
     steps:
       - name: Refuse to publish
@@ -87,7 +87,7 @@ jobs:
           exit 1
 
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           # Empty on push: the pushed commit. A release passes its exact commit.
           ref: ${{ inputs.ref }}
@@ -175,14 +175,14 @@ jobs:
           name: ghosttykit-link-sets
           path: ${{ runner.temp }}/ghosttykit-link-sets
           if-no-files-found: ignore
-          retention-days: 7
+          retention-days: 7  # retention-class: publish
 
       # The iOS Settings.bundle Acknowledgements pane is generated from this tree
       # (the ghostty-next gitlink = the GhosttyNextKit pin's revision).
       - name: iOS Acknowledgements pane is current
         run: python3 scripts/cmux-next/notices/ios_notices.py generate --ghostty-tree "$RUNNER_TEMP/source-archive/ghostty-next-licenses" --check
 
-      # The macOS app links GhosttyNextKit's macos slice into Contents/MacOS/cmux
+      # The macOS app links GhosttyNextKit's macos slice into CmuxNextApp.framework
       # and bundles this tree (nightly-next): every package of the slice's DWARF
       # (ghosttykit-macos-link-set.json, made on a Mac) needs a license text in it.
       - name: macOS GhosttyNextKit link set is covered by the notices
@@ -197,15 +197,15 @@ jobs:
           name: ${{ inputs.artifact || 'cmux-next-source-archive-dry-run' }}
           path: ${{ runner.temp }}/source-archive
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 3  # retention-class: report
 
   fetch-list-linux:
     # bin/cmux-tui-ssh/cmux-tui-* (Linux) link libghostty-vt too.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_CLOUD_OVERFLOW_SAVED && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-16vcpu-ubuntu-2404' || fromJSON(vars.RUNNER_POOLS).linux_16) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || fromJSON(vars.RUNNER_POOLS).linux_4) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 30
     steps:
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           # Empty on push: the pushed commit. A release passes its exact commit.
           ref: ${{ inputs.ref }}
@@ -232,11 +232,11 @@ jobs:
     # vt-link-graph artifact and commits it. Pin pushes only; a release's call
     # checks the committed graph in the archive job.
     if: github.event_name == 'push'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || !startsWith(vars.LINUX_RUNNER, 'blacksmith-') && vars.LINUX_RUNNER || vars.CI_CLOUD_OVERFLOW_SAVED && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-8vcpu-ubuntu-2404' || fromJSON(vars.RUNNER_POOLS).linux_8) || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || fromJSON(vars.RUNNER_POOLS).linux_4) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 45
     steps:
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
 
@@ -254,7 +254,16 @@ jobs:
 
       # Ubuntu's LLVM 18, the dwarfdump the committed graph names.
       - name: Install llvm-dwarfdump and llvm-readobj
-        run: sudo apt-get update -q && sudo apt-get install -y -q llvm
+        run: |
+          need=(llvm)
+          if dpkg -s "${need[@]}" >/dev/null 2>&1; then
+            echo "${need[*]}: already installed"
+          elif sudo -n true 2>/dev/null; then
+            sudo -n apt-get update -qq && sudo -n apt-get install -y -qq "${need[@]}"
+          else
+            echo "::error::runner ${RUNNER_NAME:-?} lacks ${need[*]} and has no passwordless sudo to install them: route this job to an image that bakes them"
+            exit 1
+          fi
 
       - name: Generate vt-link-graph.json
         run: |
@@ -267,4 +276,4 @@ jobs:
           name: vt-link-graph
           path: ${{ runner.temp }}/vt-link-graph
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 7  # retention-class: publish

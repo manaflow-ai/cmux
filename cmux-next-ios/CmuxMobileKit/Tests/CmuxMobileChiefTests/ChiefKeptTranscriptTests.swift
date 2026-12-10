@@ -13,8 +13,7 @@ import Testing
         let cache = ConversationTranscriptCache(directory: FileManager.default.temporaryDirectory
             .appending(path: "chief-transcripts-\(UUID().uuidString)"))
         defer { cache.removeAll() }
-        let outbox = ChiefOutbox(file: FileManager.default.temporaryDirectory.appendingPathComponent("outbox-\(UUID().uuidString).json"))
-        let session = ChiefSession(backend: ChiefOfflineBackend(), outbox: outbox, transcripts: cache)
+        let session = ChiefSession(backend: ChiefOfflineBackend(), transcripts: cache)
         session.macID = "mac-A"
         session.use(ChiefMockBackend(sleep: { _ in }))
         try await waitUntil("Mac A's Chief to load") { session.store.hasLoadedNewest && !session.store.messages.isEmpty }
@@ -55,12 +54,18 @@ import Testing
         let cache = ConversationTranscriptCache(directory: FileManager.default.temporaryDirectory
             .appending(path: "chief-transcripts-\(UUID().uuidString)"))
         defer { cache.removeAll() }
-        let outbox = ChiefOutbox(file: FileManager.default.temporaryDirectory.appendingPathComponent("outbox-\(UUID().uuidString).json"))
-        let first = ChiefSession(backend: ChiefMockBackend(sleep: { _ in }), outbox: outbox, transcripts: cache)
+        let first = ChiefSession(backend: ChiefMockBackend(sleep: { _ in }), transcripts: cache)
         try await waitUntil("the mock Chief to load") { first.store.hasLoadedNewest && !first.store.messages.isEmpty }
         let seen = first.store.messages.compactMap(\.seq)
+        // The store keeps its transcript a main-actor turn after the newest page (one save per
+        // turn), so the relaunch waits for the save, as an app relaunched later would find it. It
+        // read an empty cache when that turn came after this test's (T38, a loaded fleet Mac).
+        // "mock": the key DEBUG's mock Chief keeps its transcript under (ChiefSession.transcriptKey).
+        try await waitUntil("the first session to keep its transcript") {
+            cache.cached("mock")?.messages.compactMap(\.seq) == seen
+        }
 
-        let relaunched = ChiefSession(backend: ChiefMockBackend(sleep: { _ in }), outbox: outbox, transcripts: cache)
+        let relaunched = ChiefSession(backend: ChiefMockBackend(sleep: { _ in }), transcripts: cache)
         #expect(relaunched.store.messages.compactMap(\.seq) == seen)
         #expect(relaunched.store.isShowingKeptTranscript)
     }
@@ -71,8 +76,7 @@ import Testing
         let cache = ConversationTranscriptCache(directory: FileManager.default.temporaryDirectory
             .appending(path: "chief-transcripts-\(UUID().uuidString)"))
         defer { cache.removeAll() }
-        let outbox = ChiefOutbox(file: FileManager.default.temporaryDirectory.appendingPathComponent("outbox-\(UUID().uuidString).json"))
-        let session = ChiefSession(backend: ChiefOfflineBackend(), outbox: outbox, transcripts: cache)
+        let session = ChiefSession(backend: ChiefOfflineBackend(), transcripts: cache)
         session.macID = "mac-A"
         session.use(ChiefMockBackend(sleep: { _ in }))
         try await waitUntil("Mac A's Chief to load") { session.store.hasLoadedNewest && !session.store.messages.isEmpty }

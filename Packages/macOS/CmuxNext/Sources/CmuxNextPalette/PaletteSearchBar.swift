@@ -1,9 +1,10 @@
 import AppKit
 import CmuxNextDesign
 
-/// Search header: the magnifier or the current scope (chip styles
-/// `PaletteScopeChipStyle`), the query field, the keyword hint ("Search
-/// Tabs ⇥") and a spinner while providers load.
+/// The field row, as Yab's (yab-palette-spec.md 4): 58 pt high, the magnifier (a 20 pt glyph, muted) in the 22 pt
+/// icon column 16 from the card's edge, the query (system 20) with its text 12 after the column, at the right end
+/// the keyword hint ("Search Tabs ⇥") 16 from the edge, and a spinner while providers load. The current scope shows
+/// as chips (`PaletteScopeChipStyle`) in the magnifier's place.
 final class PaletteSearchBar: NSView, NSTextFieldDelegate {
     let field = PaletteSearchField()
     var onQueryChange: ((String) -> Void)?
@@ -27,6 +28,11 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
     // Secondary, not tertiary: the path is text you read (4.5:1), not a 3:1 mark.
     private let breadcrumbLabel = PaletteText.label(Typography.caption, tone: .secondary)
     private let keywordHint = PaletteKeywordHintView()
+    /// The v2 look's "Esc" keycap at the field's right end (`PaletteV2Look.isOn`); a click closes the palette.
+    private let escChip = PaletteEscChipView()
+    var onEscChip: (() -> Void)? {
+        didSet { escChip.onClick = onEscChip }
+    }
     private let spinner = StatusIndicatorView.spinner()
     private var placeholder = ""
     /// The text width the placeholder was last fitted to.
@@ -40,7 +46,7 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = Typography.search
+        field.font = PaletteLayout.fieldFont
         field.usesSingleLineMode = true
         field.cell?.isScrollable = true
         field.cell?.wraps = false
@@ -48,14 +54,16 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
         // An AX client reads the field through its cell (`PaletteSearchFieldCell`), so both carry its name.
         field.setAccessibilityIdentifier("palette.search")
         field.cell?.setAccessibilityIdentifier("palette.search")
-        magnifier.image = PaletteText.symbol("magnifyingglass", size: Metrics.iconSize)
+        magnifier.image = PaletteText.symbol("magnifyingglass", size: PaletteLayout.magnifierPointSize)
+        magnifier.imageScaling = .scaleProportionallyDown
         breadcrumb.addSubview(breadcrumbLabel)
         breadcrumb.onClick = { [weak self] in
             guard let self, self.depth > 1 else { return }
             self.onPopTo?(self.depth - 2)
         }
         tokens.isHidden = true
-        [magnifier, chips, breadcrumb, tokens, field, keywordHint, spinner].forEach(addSubview)
+        escChip.isHidden = true
+        [magnifier, chips, breadcrumb, tokens, field, keywordHint, escChip, spinner].forEach(addSubview)
     }
 
     @available(*, unavailable)
@@ -66,23 +74,32 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
     /// `chips` are the levels above the root; `rootTitle` names the root
     /// in the breadcrumb.
     func update(query: String, placeholder: String, chips scopeChips: [PaletteScopeChip], rootTitle: String,
-                style: PaletteScopeChipStyle, keywordHint hint: String?, isLoading: Bool, tokens chosen: [PaletteToken] = []) {
-        tokens.update(tokens: chosen)
+                style: PaletteScopeChipStyle, keywordHint hint: String?, isLoading: Bool,
+                tokens chosen: [(title: String, symbol: String)] = [], showsEscChip: Bool = false) {
+        tokens.update(chips: chosen)
+        if escChip.isHidden == showsEscChip {
+            escChip.isHidden = !showsEscChip
+            needsLayout = true
+        }
         if field.stringValue != query {
             field.stringValue = query
             // Keep a caret at the end instead of a selection.
             field.currentEditor()?.selectedRange = NSRange(location: query.utf16.count, length: 0)
         }
         // The placeholder carries its own font, so a text size change redraws it too (#26606).
-        if placeholder != self.placeholder || field.placeholderAttributedString == nil || field.font != Typography.search {
+        if placeholder != self.placeholder || field.placeholderAttributedString == nil || field.font != PaletteLayout.fieldFont {
             self.placeholder = placeholder
-            field.font = Typography.search
+            field.font = PaletteLayout.fieldFont
+            magnifier.image = PaletteText.symbol("magnifyingglass", size: PaletteLayout.magnifierPointSize)
             applyColors()
         }
         self.style = style
         depth = scopeChips.count + 1
         let showsChips = style != .breadcrumb && !scopeChips.isEmpty
         chips.update(chips: showsChips ? scopeChips : [], style: style)
+        // Hidden with none, or layout leaves an empty chip row's gap and the query starts 12 pt right of the rows'
+        // titles (Lucas 2026-12-08: the gap between the magnifier and the query).
+        chips.isHidden = !showsChips
         magnifier.isHidden = showsChips
         breadcrumb.isHidden = style != .breadcrumb || scopeChips.isEmpty
         breadcrumbLabel.stringValue = ([rootTitle] + scopeChips.map(\.title)).joined(separator: " › ")
@@ -103,13 +120,15 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
 
     private func applyColors() {
         performWithTheme {
-            magnifier.contentTintColor = Palette.textTertiary
+            // Yab's muted ink.
+            magnifier.contentTintColor = Palette.textSecondary
             // The field scrolls its text, and a scrolling cell clips a placeholder wider than the
             // field mid-glyph whatever its line break mode, so it is cut to fit here, with an
             // ellipsis (#26606).
             let style = NSMutableParagraphStyle()
             style.lineBreakMode = .byTruncatingTail
-            let attributes: [NSAttributedString.Key: Any] = [.font: Typography.search, .foregroundColor: Palette.textTertiary,
+            // The secondary ink, not Yab's ink at 0.3: a placeholder names what the field takes, so it holds 4.5:1.
+            let attributes: [NSAttributedString.Key: Any] = [.font: PaletteLayout.fieldFont, .foregroundColor: Palette.textSecondary,
                                                              .paragraphStyle: style]
             field.placeholderAttributedString = NSAttributedString(
                 string: Self.fitted(placeholder, width: placeholderWidth, attributes: attributes),
@@ -125,50 +144,67 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
     override func layout() {
         super.layout()
         let padding = PaletteLayout.horizontalPadding
+        let gap = PaletteLayout.iconGap
         var x = padding
         let fieldHeight = PaletteText.height(field)
-        var fieldY = (bounds.height - fieldHeight) / 2
+        // Raycast's query sits below the bar's middle: its cap top 23.5 pt from the card's top, its first header's
+        // 46 pt under that (measured on a 2x recording, Lucas 2026-12-08). When a `.token` scope chip leads the bar,
+        // center the query on the chip's midline so the chip and typed text sit on one horizontal axis.
+        let drop = (!chips.isHidden && style == .token) ? 0 : PaletteLayout.fieldTextDrop
+        var fieldY = (bounds.height - fieldHeight) / 2 + drop
         if !breadcrumb.isHidden {
             // Path above, field below, both inside the bar's height.
             let labelHeight = PaletteText.height(breadcrumbLabel)
             let total = labelHeight + fieldHeight
             let top = (bounds.height - total) / 2
             let width = min(PaletteText.fittingWidth(breadcrumbLabel), bounds.width - 2 * padding)
-            breadcrumb.frame = pixelAligned(NSRect(x: padding + PaletteLayout.iconBox + Metrics.space4, y: top, width: width, height: labelHeight))
+            breadcrumb.frame = pixelAligned(NSRect(x: padding + PaletteLayout.iconBox + gap, y: top, width: width, height: labelHeight))
             breadcrumbLabel.frame = breadcrumb.bounds
             fieldY = top + labelHeight
         }
         if !magnifier.isHidden {
             let box = PaletteLayout.iconBox
-            magnifier.frame = NSRect(x: x, y: fieldY + (fieldHeight - box) / 2, width: box, height: box)
-            x = magnifier.frame.maxX + Metrics.space4
+            magnifier.frame = pixelAligned(NSRect(x: x, y: fieldY + (fieldHeight - box) / 2, width: box, height: box))
+            x = magnifier.frame.maxX + gap
         }
         if !chips.isHidden {
+            // Token chips sit `scopeChipInset` from the card's leading edge so their corner is concentric with
+            // the card's corner, while their internal leading padding keeps the icon on `PaletteLayout.gutter`.
+            let chipX = style == .token ? PaletteLayout.scopeChipInset : PaletteLayout.gutter
             let width = min(chips.fittingWidth(height: bounds.height), bounds.width / 2)
-            chips.frame = NSRect(x: x, y: 0, width: width, height: bounds.height)
-            x = chips.frame.maxX + Metrics.space4
+            chips.frame = NSRect(x: chipX, y: 0, width: width, height: bounds.height)
+            x = chips.frame.maxX + gap
         }
         if !tokens.isHidden {
             // At most 60% of the bar, so the query always has room to type the next name.
             let width = min(tokens.fittingWidth, max(0, (bounds.width - x - padding) * 0.6))
             tokens.frame = NSRect(x: x, y: 0, width: width, height: bounds.height)
-            x = tokens.frame.maxX + Metrics.space4
+            x = tokens.frame.maxX + gap
         }
         // The hint ends on the rows' right edge (``PaletteLayout/trailingInset``), where their keys
         // and kind labels end; a spinner takes the edge only with no hint, else it sits left of the
         // hint, so the hint never moves while results load.
         var right = bounds.maxX - PaletteLayout.trailingInset
+        // The v2 look's Esc chip takes the edge; the hint and the spinner sit left of it.
+        if !escChip.isHidden {
+            let size = escChip.intrinsicContentSize
+            escChip.frame = pixelAligned(NSRect(x: right - size.width, y: (bounds.height - size.height) / 2, width: size.width, height: size.height))
+            right = escChip.frame.minX - gap
+        }
         if !keywordHint.isHidden {
             let width = keywordHint.fittingWidth
             keywordHint.frame = pixelAligned(NSRect(x: right - width, y: 0, width: width, height: bounds.height))
-            right = keywordHint.frame.minX - Metrics.space4
+            right = keywordHint.frame.minX - gap
         }
         let spinnerSize = PaletteLayout.iconBox
         let glyphInset = (spinnerSize - Metrics.iconSize) / 2
         spinner.frame = NSRect(x: right + glyphInset - spinnerSize, y: (bounds.height - spinnerSize) / 2,
                                width: spinnerSize, height: spinnerSize)
-        if isLoading { right = spinner.frame.minX + glyphInset - Metrics.space4 }
-        field.frame = pixelAligned(NSRect(x: x, y: fieldY, width: max(0, right - x), height: fieldHeight))
+        if isLoading { right = spinner.frame.minX + glyphInset - gap }
+        // The query's text starts at `x` (x 50 at Default, as a row's title): the frame starts the field editor's
+        // line fragment padding (2 pt) before it.
+        let editorPadding: CGFloat = 2
+        field.frame = pixelAligned(NSRect(x: x - editorPadding, y: fieldY, width: max(0, right - x + editorPadding), height: fieldHeight))
         // Less the field editor's line fragment padding (2 pt a side), which the text draws inside.
         let textWidth = (field.cell?.titleRect(forBounds: field.bounds).width ?? field.bounds.width) - 4
         if textWidth != placeholderWidth {
@@ -195,5 +231,131 @@ final class PaletteSearchBar: NSView, NSTextFieldDelegate {
 
     private static func truncated(_ characters: [Character], _ count: Int) -> String {
         String(characters.prefix(count)).trimmingCharacters(in: .whitespaces) + "…"
+    }
+}
+
+/// The v2 look's "Esc" keycap at the right end of the field (the reference's command menu): a click closes the
+/// palette. It draws the rows' keycap and changes nothing while held.
+final class PaletteEscChipView: NSView {
+    var onClick: (() -> Void)?
+    private let keys = PaletteKeycapsView()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        keys.keycaps = [PaletteStrings.escKey]
+        addSubview(keys)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
+        setAccessibilityLabel(PaletteStrings.closePalette)
+        setAccessibilityIdentifier("palette.escChip")
+        themedToolTip = PaletteStrings.closePalette
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    nonisolated override var isFlipped: Bool { true }
+
+    override var intrinsicContentSize: NSSize { keys.intrinsicContentSize }
+
+    override func mouseDown(with event: NSEvent) { onClick?() }
+
+    override func accessibilityPerformPress() -> Bool {
+        onClick?()
+        return true
+    }
+
+    override func layout() {
+        super.layout()
+        keys.frame = bounds
+    }
+}
+
+/// The v2 scope bar under the field (`PaletteV2Look.scoped`): All, This Workspace and Sessions in a soft track, the
+/// chosen one a filled pill (the segmented scope bar pattern). A click, or Cmd-1 to Cmd-3, picks one.
+final class PaletteScopeBarView: NSView {
+    var onChoose: ((PaletteScopeSegment) -> Void)?
+    private var buttons: [PaletteClickView] = []
+    private var labels: [PaletteLabel] = []
+    private var selected: PaletteScopeSegment?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        for segment in PaletteScopeSegment.allCases {
+            let button = PaletteClickView()
+            let label = PaletteText.label(Typography.caption, tone: .secondary)
+            label.alignment = .center
+            label.stringValue = segment.title
+            button.addSubview(label)
+            button.onClick = { [weak self] in self?.onChoose?(segment) }
+            button.setAccessibilityElement(true)
+            button.setAccessibilityRole(.radioButton)
+            button.setAccessibilityLabel(segment.title)
+            button.setAccessibilityIdentifier("palette.scopeBar.\(segment)")
+            addSubview(button)
+            buttons.append(button)
+            labels.append(label)
+        }
+        setAccessibilityElement(true)
+        setAccessibilityRole(.radioGroup)
+        setAccessibilityIdentifier("palette.scopeBar")
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    nonisolated override var isFlipped: Bool { true }
+
+    func update(selected segment: PaletteScopeSegment) {
+        guard segment != selected else { return }
+        selected = segment
+        for (index, button) in buttons.enumerated() {
+            let isOn = index == segment.rawValue
+            button.fillsBackground = isOn
+            labels[index].tone = isOn ? .primary : .secondary
+            button.setAccessibilityValue(isOn)
+        }
+    }
+
+    /// The track: inside the field's side padding, as tall as a keycap row with room around it.
+    private var trackRect: NSRect {
+        let padding = PaletteLayout.horizontalPadding
+        let height = min(bounds.height - Metrics.space2 * 2, PaletteLayout.keycapSize + Metrics.space2 * 2)
+        let width = max(0, min(bounds.width, PaletteLayout.listWidth) - 2 * padding)
+        return NSRect(x: padding, y: (bounds.height - height) / 2, width: width, height: max(0, height))
+    }
+
+    override func layout() {
+        super.layout()
+        let track = trackRect
+        let inset = Metrics.space1
+        guard track.width > inset * 2, track.height > inset * 2 else { return }
+        let trackRadius = PaletteLayout.nestedCornerRadius(inset: PaletteLayout.horizontalPadding, fitting: track.size)
+        let count = CGFloat(max(1, buttons.count))
+        let width = (track.width - inset * 2) / count
+        for (index, button) in buttons.enumerated() {
+            button.frame = pixelAligned(NSRect(x: track.minX + inset + width * CGFloat(index), y: track.minY + inset,
+                                               width: width, height: track.height - inset * 2))
+            button.fillCornerRadius = PaletteLayout.nestedCornerRadius(in: trackRadius, inset: inset, fitting: button.bounds.size)
+            let label = labels[index]
+            let height = PaletteText.height(label)
+            label.frame = button.pixelAligned(NSRect(x: 0, y: (button.bounds.height - height) / 2, width: button.bounds.width, height: height))
+        }
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let track = trackRect
+        guard track.width > 0, track.height > 0 else { return }
+        performWithTheme {
+            Palette.hoverFill.setFill()
+            let radius = PaletteLayout.nestedCornerRadius(inset: PaletteLayout.horizontalPadding, fitting: track.size)
+            NSBezierPath(roundedRect: track, xRadius: radius, yRadius: radius).fill()
+        }
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
     }
 }
