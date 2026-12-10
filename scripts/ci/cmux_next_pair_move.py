@@ -318,7 +318,9 @@ def move_leg(*, mac_app, tag, mac_bundle, sock, rpc, exe_env, account, token_sto
         env_b.update(b_ls_env)
         env_b.update({k: v for k, v in exe_env.items() if k.startswith("CMUX_NEXT_") and k not in b_ls_env})
         env_b.update(CMUX_NEXT_CONFIG_FILE=os.path.join(b_rig, "cmux-next.json"), CMUX_AUTH_CREDENTIALS_FILE=creds,
-                     CMUX_NEXT_MOBILE_DEVICE_NAME="0 e2e rig Mac B",
+                     # A's name with B in it: A's carries the run's mark (rig_run_mark), so B's does too.
+                     CMUX_NEXT_MOBILE_DEVICE_NAME=(exe_env.get("CMUX_NEXT_MOBILE_DEVICE_NAME") or "0 e2e rig Mac")
+                     .replace("0 e2e rig Mac", "0 e2e rig Mac B", 1),
                      CMUX_NEXT_MOBILE_MACHINE_ID=exe_env.get("CMUX_NEXT_MOBILE_MACHINE_ID", "0")[:31] + "b")
         if "refresh_token" in account:  # the step's agent session (cmux-ci run --sign-in agent)
             store = token_store(b_app, b_bundle, b_exe, env_b, account["project"], home)
