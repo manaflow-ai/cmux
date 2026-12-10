@@ -14,7 +14,7 @@ work="$(mktemp -d)"
 trap 'touch "$work/big.sock.stop" "$work/small.sock.stop" "$work/heavy.sock.stop"; sleep 1; rm -rf "$work"' EXIT
 
 echo "LIST-BENCH building $(date -u +%T)"
-(cd cmux-tui && cargo test -p cmux-tui-core --lib --no-run 2>&1 | tail -3) || exit 1
+(cd cmux-tui && cargo test -p cmux-tui-core --lib --no-run 2>&1 | grep -vE '^(warning|  |\s*$|\s+[|=0-9])' | tail -40) || exit 1
 (cd cmux-next-ios/rust && cargo build --release -p cmux-mobile-link --features testing --example link_list_bench 2>&1 | tail -3) || exit 1
 echo "LIST-BENCH built $(date -u +%T)"
 bench="${CARGO_TARGET_DIR_IOS:-$root/cmux-next-ios/rust/target}/release/examples/link_list_bench"
