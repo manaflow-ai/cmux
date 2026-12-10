@@ -28,6 +28,8 @@ git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
 _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import runs_on_labels  # noqa: E402  (the one Linux label, with or without the overflow switch read)
 SPEC = importlib.util.spec_from_file_location("ios_internal_builder", ROOT / "scripts/ci/ios_internal_builder.py")
 ib = importlib.util.module_from_spec(SPEC)
 sys.modules["ios_internal_builder"] = ib
@@ -1216,7 +1218,7 @@ class TriggerRunnerTests(unittest.TestCase):
         self.assertNotIn("vars.LINUX_RUNNER", runs_on)
         # The one cmux-linux label (cmux#48644), never a pool variable.
         self.assertNotIn("fromJSON(vars.RUNNER_POOLS).linux)", runs_on)
-        self.assertTrue(runs_on.endswith("|| 'cmux-linux' }}"), runs_on)
+        self.assertTrue(runs_on_labels.is_one_linux_label(runs_on), runs_on)
 
     def test_a_persons_dispatch_is_not_replaced_by_the_next_push(self):
         """Run 44328490608: a person's dispatch waited behind a running decide and the next push replaced it."""

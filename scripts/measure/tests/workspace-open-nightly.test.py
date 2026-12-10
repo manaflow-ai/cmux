@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
+from collections import deque
 import importlib.util
+import json
 from pathlib import Path
+from queue import Queue
+from threading import Event
+from time import monotonic
 import unittest
 from unittest.mock import Mock, call, patch
 
@@ -9,6 +14,46 @@ SCRIPT = Path(__file__).resolve().parents[1] / "workspace-open-nightly.py"
 SPEC = importlib.util.spec_from_file_location("workspace_open_nightly", SCRIPT)
 bench = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(bench)
+
+
+class RelaunchLogTest(unittest.TestCase):
+    def test_handoff_reasons_stay_out_of_the_transcript_paint_queue(self):
+        messages = [
+            "acpmux 41 runs agent launch deny; this app's is allow",
+            "acpmux 41 runs in login session 100; this app's is 101",
+            "acpmux 41 runs build abc from a replaced bundle; handing off to def",
+        ]
+        paint = {"category": "chat-open", "eventMessage": "chat-open painted ms=1 seen=true session=fixture"}
+        records = [{"category": "agent-pane.acpmux", "eventMessage": message} for message in messages]
+        records.append({"category": "agent-pane.acpmux", "eventMessage": "unrelated daemon event"})
+        process = Mock(stdout=[json.dumps(record) for record in [*records, paint]])
+        events, ready, handoffs = Queue(), Event(), deque(maxlen=12)
+
+        bench.read_log(process, events, ready, handoffs)
+
+        self.assertEqual(list(handoffs), messages)
+        self.assertEqual(events.get_nowait(), paint)
+        self.assertTrue(events.empty())
+        self.assertTrue(ready.is_set())
+
+    def test_paint_timestamp_accepts_unified_log_offsets(self):
+        expected = bench.datetime.fromisoformat("2026-12-10T15:18:31.888271+00:00").timestamp()
+        for timestamp in (
+            "2026-12-10 15:18:31.888271+0000",
+            "2026-12-10 15:18:31.888271+00:00",
+            "2026-12-10 07:18:31.888271-0800",
+        ):
+            with self.subTest(timestamp=timestamp):
+                events = Queue()
+                events.put({
+                    "eventMessage": "chat-open painted ms=1 seen=true session=fixture",
+                    "timestamp": timestamp,
+                })
+
+                paint = bench.wait_for_paint(events, "fixture", expected - 1, monotonic() + 1)
+
+                self.assertEqual(paint["status"], "painted")
+                self.assertEqual(paint["paint_epoch"], expected)
 
 
 class NativeWorkspaceFrameTest(unittest.TestCase):
