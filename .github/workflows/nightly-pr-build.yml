@@ -340,11 +340,7 @@ jobs:
           sparse-checkout-cone-mode: false
           # The helper scripts and Cargo workspaces are the complete source set for this job. Keeping the
           # checkout sparse removes unrelated app/web history and makes the checkout proportional to what it builds.
-          # Cargo reads every .gitignore from the root down to each crate; one left out has no local blob
-          # under blob:none and cargo stops with "Failed to update the excludes stack".
           sparse-checkout: |
-            /.gitignore
-            /cmux-next-ios/.gitignore
             /.cargo/
             /.github/actions/runner-cargo-home/
             /.github/actions/setup-cmux-tui-rust/
