@@ -9,6 +9,11 @@ Rules (each one a class of break the expression evaluator in expr.py makes preci
 - step-undefined: `steps.S...` where S is no earlier step id of the same job (or, in job outputs, of the job): null.
 - script-missing: a step starts a script (bash X, python3 X, ./X) that is not in the tree, with no `[ -f ]` guard:
   the runner exits 127 (bash) or 2 (python), as "Claim the whole Mac for signing" did.
+- script-before-checkout: in a job whose root checkout is skipped on self-hosted runners
+  (`runner.environment != 'self-hosted'`), a step starts a workspace-relative script (scripts/X, ./scripts/X) before
+  the self-hosted root checkout puts the tree there. The file is in the tree, but not yet in that runner's workspace:
+  exit 127, as "Adopt the Nightly build source reservation" did. Start it from
+  .publish-tooling/ or $PUBLISH_TOOLING/ instead, or guard it with `[ -f ]`.
 - label-not-live (with --runners or --runners-gh): a literal runs-on label no live runner carries.
 - actionlint (with --actionlint BIN): actionlint's findings for this file, reported; they fail the lint only with
   --actionlint-strict (workflow-file-lint.yml already gates new actionlint findings).
@@ -75,6 +80,44 @@ def literal_labels(runs_on) -> set[str]:
     return out
 
 
+SELF_HOSTED_SKIP = re.compile(r"runner\.environment\s*!=\s*'self-hosted'")
+SELF_HOSTED_ONLY = re.compile(r"runner\.environment\s*==\s*'self-hosted'")
+
+
+def _root_checkout(step: dict) -> bool:
+    """A step that checks this repository out at the workspace root (no `path:`)."""
+    if (step.get("with") or {}).get("path"):
+        return False
+    uses = step.get("uses") or ""
+    if uses:
+        return "checkout" in uses
+    # A run: step checks the tree out only as the warm checkout of a self-hosted runner ("Checkout build ref (warm
+    # nightly-next builder)"); "Bring the mirror-checkout action" and the like put no tree at the root.
+    return ("checkout" in (step.get("name") or "").lower() and bool(step.get("run"))
+            and bool(SELF_HOSTED_ONLY.search(str(step.get("if") or ""))))
+
+
+def before_self_hosted_checkout(job: dict):
+    """(index, step, path) for each workspace-relative script a step starts on a self-hosted runner before any
+    root checkout has run there. Only jobs with a root checkout gated off self-hosted runners are read: there the
+    tree reaches the workspace root later (a warm checkout), so every bare scripts/ path before it is missing."""
+    steps = [s for s in job.get("steps") or [] if isinstance(s, dict)]
+    gated = False
+    for i, step in enumerate(steps):
+        cond = str(step.get("if") or "")
+        if _root_checkout(step):
+            if SELF_HOSTED_SKIP.search(cond):
+                gated = True
+                continue
+            return  # a root checkout that runs on self-hosted runners too (or only there): the tree is in place
+        if not gated:
+            continue
+        for path, _code, guarded in sim.scripts_invoked(step.get("run") or ""):
+            bare = path[2:] if path.startswith("./") else path
+            if bare.startswith("scripts/") and not guarded:
+                yield i, step, path
+
+
 def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = frozenset()) -> list[dict]:
     findings = []
     jobs = {k: v for k, v in wf["jobs"].items() if isinstance(v, dict)}
@@ -126,6 +169,10 @@ def lint(wf: dict, root: Path, live: list[str] | None, missing: set[str] = froze
                                                 f"exit {code} at run time")
             if step.get("id"):
                 seen.append(step["id"])
+        for i, step, path in before_self_hosted_checkout(job):
+            add("script-before-checkout", name, f"step {step.get('name') or i!r} runs {path} before the self-hosted "
+                                                "root checkout: a self-hosted runner's workspace has no such file yet "
+                                                "(exit 127); start it from .publish-tooling/ or $PUBLISH_TOOLING/")
         if live is not None:
             for label in sorted(literal_labels(job.get("runs-on"))):
                 if re.fullmatch(r"(ubuntu|macos|windows)-[\w.-]+", label):

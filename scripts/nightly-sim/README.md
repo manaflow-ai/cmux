@@ -71,7 +71,7 @@ states, `why_contains`; `violations`).
 ## Lint rules
 
 `needs-missing`, `needs-not-direct` (GitHub's `needs` context holds direct needs only), `output-undefined`,
-`step-undefined` (a step id that is not earlier in the job), `script-missing` (exit 127 at run time),
+`step-undefined` (a step id that is not earlier in the job), `script-missing` (exit 127 at run time), `script-before-checkout` (a bare scripts/ path before a self-hosted runner's warm checkout: exit 127),
 `label-not-live` (with live runner labels). The reusable workflows nightly.yml calls are linted too. actionlint itself
 gates every workflow change in `workflow-file-lint.yml`; `--actionlint` shows its findings here as well.
 
