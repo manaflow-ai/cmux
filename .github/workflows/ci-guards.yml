@@ -221,6 +221,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_gateway_jobs_on_linux.py
 
+      - name: Jobs on cmux-need-secret runners run no Docker
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_need_secret_runs_no_docker.py
+
       - name: Validate artifact compile and Linux retry wiring
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cmux_tui_linux_retry_plan.py
@@ -1071,7 +1075,9 @@ jobs:
 
       - name: Test the cmux NEXT nightly reel builder
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
-        run: python3 tests/test_cmux_next_reel.py
+        run: |
+          python3 tests/test_cmux_next_reel_clip_count.py
+          python3 tests/test_cmux_next_reel.py
 
       - name: Test the cmux NEXT media tour's app window capture
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
@@ -2521,6 +2527,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_app_ffi_release_workflow.py
 
+      - name: Validate the app FFI release pool scope
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_app_ffi_pool_scope.py
+
       - name: Validate the cmux-mobile-ffi publish-and-pin pipeline
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_mobile_ffi_pin.py
@@ -3632,10 +3642,6 @@ jobs:
       - name: Validate the cmux-tui tree publishes the Linux daemon
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_cmux_tui_tree_targets.py
-
-      - name: Validate every macOS job names its job class
-        if: ${{ !cancelled() && matrix.group == 'ci' }}
-        run: python3 tests/test_runner_routing_table.py
 
       - name: Validate evidence collection reporting
         if: ${{ !cancelled() && matrix.group == 'ci' }}

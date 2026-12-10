@@ -569,7 +569,9 @@ jobs:
             venv="$RUNNER_TEMP/python"
             if command -v uv >/dev/null 2>&1 && uv venv --seed --python 3.15 "$venv" >/dev/null 2>&1; then
               echo "::warning::setup-python failed; using uv's Python 3.15"
-            elif python3 -m venv "$venv" >/dev/null 2>&1; then
+            # From python3's real file: a venv made through a linked python3 cannot find its standard library.
+            elif "$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$(command -v python3)")" \
+                -m venv "$venv" >/dev/null 2>&1; then
               echo "::warning::setup-python failed; using the runner's $(python3 --version) in a venv"
             else
               # No venv module (no ensurepip): the runner's own Python, for this user.
@@ -1202,6 +1204,14 @@ jobs:
       # Before rust-cache: its cleanup must never reach a home a sibling runner builds from.
       - name: Give this runner instance its own CARGO_HOME
         uses: ./.github/actions/runner-cargo-home
+
+      # This MSRV job installs Rust directly instead of using setup-cmux-tui-rust,
+      # so preload the same lockfile-keyed sources before rust-cache can build.
+      - name: Read Cargo sources from the hash cache
+        if: ${{ runner.os != 'Windows' }}
+        continue-on-error: true
+        shell: bash
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/source-cache-cargo.sh"
 
       # Keep cargo's registry and the four target dirs (the cmux-tui workspace that
       # holds the SDK crates, and the three example workspaces) between runs. The
