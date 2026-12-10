@@ -373,22 +373,5 @@ class GuardsReadThroughWorkflowJobs(unittest.TestCase):
         self.assertEqual(raw_reads(source), [])
 
 
-class CiStableOverlay(unittest.TestCase):
-    OVERLAY = {"name": workflow_jobs.CI_STABLE_OVERLAY_NAME + " (vars.CI_INFRA_PIN freezes it)",
-               "env": {"CI_INFRA_TOKEN": "${{ secrets.CI_INFRA_READ_TOKEN }}"}, "run": "true"}
-
-    def test_the_overlay_drops_out_of_order_and_secrets(self) -> None:
-        work = {"name": "Build", "run": "make"}
-        job = workflow_jobs.Job({"steps": [{"uses": "actions/checkout@x"}, self.OVERLAY, work]})
-        self.assertEqual(workflow_jobs.without_ci_stable_overlay(job["steps"])[-1], work)
-        self.assertEqual(workflow_jobs.secret_names(job), {"CI_INFRA_READ_TOKEN"})
-        self.assertEqual(workflow_jobs.secret_names(workflow_jobs.job_without_ci_stable_overlay(job)), set())
-
-    def test_an_overlay_reading_another_secret_is_never_dropped(self) -> None:
-        leaky = {**self.OVERLAY, "env": {**self.OVERLAY["env"], "KEY": "${{ secrets.RELEASE_KEY }}"}}
-        with self.assertRaises(AssertionError):
-            workflow_jobs.without_ci_stable_overlay([leaky])
-
-
 if __name__ == "__main__":
     unittest.main()

@@ -372,11 +372,11 @@ def holds_secret(job: Mapping[str, Any]) -> bool:
 
 
 # The generated ci-stable overlay step (`- &ci-infra-scripts`, cmux-infra cmux/live_ref_steps.py; cmux#78727,
-# cmux#78732) follows every warm checkout and lays cmux-infra's scripts/ci over it. It reads one read-only token
-# and nothing else, so a guard about a job's own steps (their order, the last one before X, which secrets the
+# cmux#78732) follows every warm checkout and lays cmux-infra's scripts/ci over it. Since cmux#79189 it reads no
+# secret (the ci-infra-overlay job fetches with the deploy key and hands the tree over), so a guard about a job's own steps (their order, the last one before X, which secrets the
 # job's work reads) reads them without it. tests/test_nightly_overlay_after_warm_checkout.py pins where it goes.
 CI_STABLE_OVERLAY_NAME = "Run cmux-infra's CI scripts at ci-stable"
-CI_STABLE_OVERLAY_SECRETS = frozenset({"CI_INFRA_READ_TOKEN"})
+CI_STABLE_OVERLAY_SECRETS: frozenset[str] = frozenset()
 
 
 def is_ci_stable_overlay(step: Any) -> bool:
@@ -384,8 +384,8 @@ def is_ci_stable_overlay(step: Any) -> bool:
 
 
 def without_ci_stable_overlay(steps: Any) -> list[Any]:
-    """A job's steps without the ci-stable overlay. Each dropped one must read exactly its one token, so a
-    secret added to the overlay is never hidden from a guard."""
+    """A job's steps without the ci-stable overlay. Each dropped one must read exactly CI_STABLE_OVERLAY_SECRETS
+    (none), so a secret added to the overlay is never hidden from a guard."""
     kept = []
     for step in steps or []:
         if is_ci_stable_overlay(step):

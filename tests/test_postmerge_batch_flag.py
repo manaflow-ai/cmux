@@ -64,12 +64,14 @@ class Gate(unittest.TestCase):
     def test_machine_channel_gate_feeds_plan(self) -> None:
         j = self.check_gate("cmux-machine-channel.yml", "cmux-machine-channel-postmerge-batch")
         plan = j["plan"]
-        self.assertEqual(plan["needs"], ["postmerge-batch"])
+        # Besides the gate, plan waits only on the ci-stable overlay fetch (RFD 0284, #78543), which builds nothing.
+        self.assertEqual(sorted(plan["needs"]), ["ci-infra-overlay", "postmerge-batch"])
         self.assertTrue(plan["if"].startswith("${{ !cancelled() && needs.postmerge-batch.outputs.run != 'false' && "),
                         plan["if"])
         # Every other root job of the channel hangs off plan, so a skipped plan builds nothing.
         for name, job in j.items():
-            if name in ("plan", "postmerge-batch"):
+            # ci-infra-overlay only fetches cmux-infra's scripts/ci for the jobs after it: a root that builds nothing.
+            if name in ("plan", "postmerge-batch", "ci-infra-overlay"):
                 continue
             with self.subTest(job=name):
                 self.assertTrue(job.get("needs"), f"{name} is a root: it would run on a batched push")

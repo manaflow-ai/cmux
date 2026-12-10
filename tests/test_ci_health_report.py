@@ -695,7 +695,9 @@ class DocumentationTests(unittest.TestCase):
         self.assertIn(report.REPORT_TITLE_PREFIX, self.text)
 
     def test_it_draws_the_line_between_measuring_and_cancelling(self):
-        self.assertIn("cmux main's `queue_janitor.py`", self.text)
+        # The janitor runs from cmux main only since #78831 dropped feat-cmux-next's copy.
+        self.assertIn("It only measures.", self.text)
+        self.assertIn("cmux main's queue janitor", self.text)
 
     def test_it_explains_the_capacity_reading_of_the_queue_metric(self):
         self.assertIn("capacity, not builds", self.text)

@@ -435,13 +435,23 @@ _ONE_LABEL_TAIL = f"'{ONE_LINUX_LABEL}' }}}}"
 
 
 def one_linux_label_forms(canonical: str | None = None) -> tuple[str, str]:
-    """The one Linux label expression (scripts/ci/one_linux_label.py CANONICAL, or `canonical`) as written, and the
-    same expression reading the overflow switch first. Both are the one label: no size, no pool variable."""
+    """The one Linux label expression (scripts/ci/one_linux_label.py CANONICAL, or `canonical`) without the overflow
+    switch read, and the same expression reading it first. Both are the one label: no size, no pool variable. CANONICAL
+    itself reads the switch since #76204; an owned-only job (its line says `# owned-only`) keeps the plain form."""
     if canonical is None:
         import one_linux_label  # scripts/ci, on sys.path above
         canonical = one_linux_label.CANONICAL
     assert canonical.endswith(_ONE_LABEL_TAIL), canonical
-    return canonical, canonical[: -len(_ONE_LABEL_TAIL)] + OVERFLOW_LINUX_READ + _ONE_LABEL_TAIL
+    plain = canonical[: -len(_ONE_LABEL_TAIL)].removesuffix(OVERFLOW_LINUX_READ) + _ONE_LABEL_TAIL
+    return plain, plain[: -len(_ONE_LABEL_TAIL)] + OVERFLOW_LINUX_READ + _ONE_LABEL_TAIL
+
+
+def _default_one_linux_label_forms() -> tuple[str, ...]:
+    """one_linux_label_forms() of CANONICAL, and of CANONICAL with a fork pull request on a GitHub-hosted runner
+    instead of the RFD 0272 fork pool pick: both send a fork to a throwaway runner, never an owned host."""
+    import one_linux_label  # scripts/ci, on sys.path above
+    hosted_fork = one_linux_label.CANONICAL.replace(one_linux_label.FORK_POOL_PICK, "'ubuntu-24.04'")
+    return one_linux_label_forms(one_linux_label.CANONICAL) + one_linux_label_forms(hosted_fork)
 
 
 # An owner-only job (its `if` already requires manaflow-ai/cmux) names the label alone, or behind the switch.
@@ -461,7 +471,8 @@ def is_one_linux_label(runs_on, canonical: str | None = None, owner_only: bool =
     """True when `runs_on` (a value or a raw `runs-on:` line) is the one Linux label, with or without the overflow
     switch read: what every test that pins "the one Linux label" means, whatever the switch sweep wrote."""
     value = runs_on_value(runs_on)
-    return value in one_linux_label_forms(canonical) or (owner_only and value in OWNED_ONE_LINUX_LABEL_FORMS)
+    forms = _default_one_linux_label_forms() if canonical is None else one_linux_label_forms(canonical)
+    return value in forms or (owner_only and value in OWNED_ONE_LINUX_LABEL_FORMS)
 
 
 def disallowed_labels(runs_on, variables: Mapping[str, Iterable[str]] | None = None,

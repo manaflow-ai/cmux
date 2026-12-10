@@ -334,7 +334,8 @@ class KitWorkflow(unittest.TestCase):
 
     def test_every_pool_submit_selects_its_bundle_mode(self):
         for job_name, job in self.jobs.items():
-            for step in job["steps"]:
+            # A reusable-workflow call (the ci-infra-overlay job, #79189) has no steps.
+            for step in job.get("steps") or []:
                 if step.get("run", "").strip() != "bash scripts/ci/kit_sim_fleet.sh pool":
                     continue
                 with self.subTest(job=job_name):
