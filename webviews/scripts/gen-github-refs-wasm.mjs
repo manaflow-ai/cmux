@@ -8,6 +8,9 @@
 // this first. It is skipped when the file's `source` line matches the crate's sources, so a warm run
 // costs one hash of a few files. Needs cargo; adds the wasm32-unknown-unknown target when rustup
 // lacks it. --best-effort (postinstall) warns instead of failing.
+// What it reads outside webviews/, which the web bundle key hashes and the publish job checks out
+// (scripts/cmux-next/web-bundle-key.py build_generators):
+// web-bundle-inputs: cmux-tui/crates/cmux-github-refs cmux-tui/rust-toolchain.toml
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -70,10 +73,19 @@ function build(key) {
   renameSync(`${out}.tmp`, out);
 }
 
-const key = sources();
-const current = existsSync(out) && readFileSync(out, "utf8").split("\n", 2)[1] === `// source ${key}`;
+// A tree without the crate (a checkout that left cmux-tui/ out) is one more build failure, not a crash before
+// --best-effort can say so: readdirSync threw ENOENT outside the try and postinstall exited 1.
+let key = null;
+let current = false;
+try {
+  key = sources();
+  current = existsSync(out) && readFileSync(out, "utf8").split("\n", 2)[1] === `// source ${key}`;
+} catch (error) {
+  key = error;
+}
 if (!current) {
   try {
+    if (key instanceof Error) throw key;
     build(key);
   } catch (error) {
     const message = `gen-github-refs-wasm: ${error instanceof Error ? error.message : String(error)} (needs cargo and \`rustup target add ${TARGET}\`)`;
