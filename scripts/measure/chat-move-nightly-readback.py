@@ -12,6 +12,9 @@ a move to the place asked answers `already`. Then the chat's own agent is asked 
 (the agent half), read back the same way.
 
 Prints CMV PASS/FAIL lines and `CHAT_MOVE_READBACK {json}`; exit 0 all passed, 1 a product failure, 3 rig.
+
+Cloud model routing is part of the rig. A `team-unreachable` response means the Codex chat cannot reach any
+team route on this runner, so the move has no product result and must be reported as exit 3.
 """
 from __future__ import annotations
 
@@ -418,11 +421,16 @@ def move(cli: str, env: dict, sid: str, frm: str, to: str, out: Path, n: int, ag
             "row": body.get("autoSession"), "exit": code}
     if code != 0 or body.get("status") not in ("moved", "moving", "already"):
         step.update(ok=False, why=(body.get("why") or text)[-600:])
+        if reason := rig_move_reason(body, text):
+            step["rig"] = reason
         return step
     polls, status, read = 0, "", {}
     while time.monotonic() - t0 < LAND_DEADLINE_S:
         status, read = read_place(cli, env, sid, to)
         polls += 1
+        if reason := rig_move_reason(read, status):
+            step.update(ok=False, rig=reason, why=reason)
+            return step
         if status == "already" and read.get("from") == to:
             break
         time.sleep(1.0)
@@ -493,6 +501,19 @@ def moved_body(body: dict, code: int, frm: str, to: str) -> dict:
                 "to": body.get("place") or to}
     error = body.get("error")
     return {**body, "why": error.get("message")} if isinstance(error, dict) and error.get("message") else body
+
+
+def rig_move_reason(body: dict, text: str = "") -> str:
+    """Return a rig verdict for a move blocked by the runner's Cloud model route."""
+    error = body.get("error") if isinstance(body, dict) and isinstance(body.get("error"), dict) else {}
+    code = str(error.get("code") or body.get("code") or "")
+    message = str(error.get("message") or body.get("message") or "")
+    combined = " ".join((code, message, text)).lower()
+    if code == "team-unreachable" or "team-unreachable" in combined:
+        return message or "Codex Cloud has no team model route reachable from this runner"
+    if "codex is not set up for cloud" in combined and "no team model route reaches this machine" in combined:
+        return message or "Codex Cloud has no team model route reachable from this runner"
+    return ""
 
 
 def agent_move(cli: str, env: dict, sid: str, to: str, out: Path) -> tuple[int, dict, str]:
@@ -611,6 +632,10 @@ def main() -> int:
                 time.sleep(1.0)
         receipt["start_read_tries"] = tries
         if not (status == "already" and read.get("from") == "local"):
+            if reason := rig_move_reason(read, status):
+                receipt["rig"] = reason
+                print(f"CMV FAIL rig: {reason}")
+                return finish(receipt, out, 3)
             print(f"CMV FAIL start: the new chat does not read local after {tries} reads "
                   f"({status} {json.dumps(read)[:300]})")
             receipt["start_read"] = read
@@ -626,6 +651,10 @@ def main() -> int:
     for n, (frm, to) in enumerate(DIRECTIONS, 1):
         step = move(cli, env, sid, frm, to, out, n)
         receipt["steps"].append(step)
+        if step.get("rig"):
+            receipt["rig"] = step["rig"]
+            print(f"CMV FAIL rig {ARROW[frm]}->{ARROW[to]}: {step['rig']}")
+            return finish(receipt, out, 3)
         label = f"{ARROW[frm]}->{ARROW[to]}"
         if step["ok"]:
             print(f"CMV PASS {label} {step['status']} answered {step['answered_ms']} ms, reads {step['read_back']} "
@@ -655,11 +684,19 @@ def main() -> int:
     if not failed:
         step = move(cli, env, sid, "local", "cloud", out, 7, agent=True)
         receipt["steps"].append(step)
+        if step.get("rig"):
+            receipt["rig"] = step["rig"]
+            print(f"CMV FAIL rig agent L->C: {step['rig']}")
+            return finish(receipt, out, 3)
         if step["ok"]:
             print(f"CMV PASS agent L->C {step['status']} answered {step['answered_ms']} ms (agent turn), reads "
                   f"{step['read_back']} at {step['landed_ms']} ms")
             back = move(cli, env, sid, "cloud", "local", out, 8)
             receipt["steps"].append(back)
+            if back.get("rig"):
+                receipt["rig"] = back["rig"]
+                print(f"CMV FAIL rig home C->L: {back['rig']}")
+                return finish(receipt, out, 3)
             print(f"CMV {'PASS' if back['ok'] else 'FAIL'} home C->L {back.get('landed_ms')} ms")
             failed = failed or not back["ok"]
         else:

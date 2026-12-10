@@ -116,13 +116,22 @@ public final class CmuxFeatureFlagsStore {
         return value
     }
 
+    /// Reads a string/multivariate flag without emitting an exposure event (e.g. for state hydration before a screen is reached).
+    public func peekString(_ flag: CmuxFeatureFlag) -> String? {
+        if let override = localOverrides[flag.key]?.stringValue {
+            return override
+        }
+        let evaluated = snapshot.flags[flag.key]
+        return evaluated?.value.stringValue ?? evaluated?.variant ?? flag.defaultString
+    }
+
     /// Evaluates a string/multivariate flag and emits a lazy deduped exposure once remote or cached flag data is present.
     public func string(_ flag: CmuxFeatureFlag) -> String? {
         if let override = localOverrides[flag.key]?.stringValue {
             return override
         }
         let evaluated = snapshot.flags[flag.key]
-        let value = evaluated?.variant ?? evaluated?.value.stringValue ?? flag.defaultString
+        let value = evaluated?.value.stringValue ?? evaluated?.variant ?? flag.defaultString
         if let value, hasLoadedRemote || evaluated != nil {
             recordExposureIfNeeded(key: flag.key, value: .string(value), evaluated: evaluated)
         }
