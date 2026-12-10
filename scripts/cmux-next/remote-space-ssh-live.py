@@ -22,7 +22,8 @@ reaches with key-only ssh (BatchMode); the script never edits keys or ssh config
             C4 the turn runs on through the link drop and the transcript is complete after it  C5 a link in the
             chat opens with the chat's computer  C6 New Chat beside the host's terminal tab (`remote.openTerminalHere`)
             in a workspace of this Mac runs its agent on the host  C7 the Space's chat moved into a workspace of this
-            Mac (`tab.moveToWorkspace`): a click on its localhost link opens the host's page, not this Mac's
+            Mac (`tab.moveToWorkspace`; when the move is refused, C6's chat there): a click on its localhost link
+            opens the host's page, not this Mac's
   reconnect R1 after `remote.disconnect`, `cmux action run space.newWorkspace` (the bundled CLI) is refused with
             "the machine is not connected" and the host stays offline  R2 the same for `newTab` over the socket
             R3 after a person's connect, a carrier loss (its ssh ended by pid) reconnects by itself at once
@@ -828,6 +829,7 @@ def mixed_chat():
         # The host's daemon lacks what this needs (missing_features: detached-conversations-v1, remote-terminal-tab-
         # split-v1): the app installs the published pin, not this build's daemon, so the run cannot reach it.
         row = machine() or {}
+        S["c6_refusal"] = reason
         record("chat", "C6", "UNVERIFIED", why="the host's daemon is the app's pinned release, which lacks this feature",
                refusal=reason, here=here, remote_tab=remote_tab, missing=row.get("missing_features"),
                host_daemon_status=row.get("status"), host_daemon_detail=row.get("detail"),
@@ -840,7 +842,7 @@ def mixed_chat():
     wait(lambda: chat_state(cpane).get("connection"), "the chat page", 60)
     if not chat_state(cpane).get("sessionId"):
         note("mixed chat new_chat", reply=chat("new_chat", pane=cpane, harness=HARNESS, cwd=REMOTE_DIR))
-    trust_then_session(cpane)
+    S["mixed_chat"] = {"pane": cpane, "session": trust_then_session(cpane)}
     path, word = f"{REMOTE_DIR}/mixed-edit.txt", f"mixed-{random.randint(10**5, 10**6)}"
     sent = chat("send_prompt", pane=cpane, text=f"rs-proof: {path} {word} 3 100 {PORT}")
     # Every assistant row: the agent's first words and its ticks are separate rows.
@@ -867,25 +869,33 @@ def chat_in_mac_workspace():
     moved = act("tab.moveToWorkspace", {"workspace": ws}, target={"kind": "tab", "id": chat_tab["id"]}, focus=False)
     here = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t.get("kind") == chat_tab.get("kind")
                               and t["id"] not in (S.get("local_term"),)), None), "the chat tab in This Mac's workspace", 30)
+    mixed, session, path = S.get("mixed_chat"), S.get("chat_session"), "moved"
+    if not here and mixed:
+        # The move is refused (the host's chat is not re-bound into This Mac's tree, a session never leaves its
+        # machine), but C6 made the host's chat in This Mac's workspace through New Chat: the same question, asked of it.
+        path, session = "new chat beside the host's terminal (C6)", mixed.get("session")
+        here = next((t for t in tabs(workspaces().get(ws)) if t.get("pane") == mixed["pane"]
+                     and t.get("kind") not in ("terminal", "pty", "browser")), None) or {"pane": mixed["pane"], "id": None}
     if not here:
         record("chat", "C7", "UNVERIFIED", why="no way to put the host's chat in This Mac's workspace on this build: "
                "tab.moveToWorkspace refuses (a session of another machine never binds to it), and New Chat there is C6, "
-               "refused by the host's pinned daemon", reply=moved, chat_tab=chat_tab)
+               "refused by the host's pinned daemon", reply=moved, chat_tab=chat_tab, c6_refusal=S.get("c6_refusal"))
         return
     act("space.switch", {"space": "default"})
-    act("tab.focus", target={"kind": "tab", "id": here["id"]})
+    if here.get("id"):
+        act("tab.focus", target={"kind": "tab", "id": here["id"]})
 
     def pane_of():
         for key in (here.get("pane"), None):
             reply = chat("chat_state", pane=key)
             state = reply.get("result") if isinstance(reply.get("result"), dict) else reply
-            if "error" not in reply and isinstance(state, dict) and state.get("sessionId") == S.get("chat_session"):
+            if "error" not in reply and isinstance(state, dict) and (session is None or state.get("sessionId") == session):
                 return key or reply.get("pane") or state.get("pane")
         return None
-    pane = wait(pane_of, "the moved chat's agent view", 60)
+    pane = wait(pane_of, "the chat's agent view in This Mac's workspace", 60)
     if not pane:
-        record("chat", "C7", "UNVERIFIED", why="no agent view shows the moved chat", reply=moved, tab=here,
-               state=chat("chat_state", pane=here.get("pane")))
+        record("chat", "C7", "UNVERIFIED", why="no agent view shows the host's chat in This Mac's workspace", path=path,
+               reply=moved, tab=here, state=chat("chat_state", pane=here.get("pane")))
         return
     before = {t["id"] for t in all_tabs() if t.get("kind") == "browser"}
     decoy_before, mark = len(gets(S["decoy_log"])), time.time()
@@ -899,7 +909,7 @@ def chat_in_mac_workspace():
     decoy_new = gets(S["decoy_log"])[decoy_before:]
     agent_alive = ssh(f"ps -o pid=,args= -p {S['agent_pid']}") if str(S.get("agent_pid", "")).isdigit() else ""
     check("chat", "C7", judged is True and f"chat link host={host_name}" in page and "DECOY" not in page and by_daemon
-          and not decoy_new, judged=judged, moved=moved, chat_tab=here, pane=pane, session=S.get("chat_session"),
+          and not decoy_new, judged=judged, path=path, moved=moved, chat_tab=here, pane=pane, session=session,
           agent_on_host=agent_alive, click=click, tab=opened, tab_workspace=described([opened.get("workspace")]),
           page=page[:160], hops=hops[-2:], decoy_gets=decoy_new[:3])
 
