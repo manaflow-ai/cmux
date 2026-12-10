@@ -90,9 +90,7 @@
 .github/workflows/ci-guards.yml
 .github/workflows/ci-health-report.yml
 .github/workflows/ci-macos.yml
-.github/workflows/ci-owned-pool-rescue.yml
 .github/workflows/ci-pr-superseded-cancel.yml
-.github/workflows/ci-queue-janitor.yml
 .github/workflows/ci-web.yml
 .github/workflows/ci.yml
 .github/workflows/classic-api-guard.yml
@@ -603,7 +601,6 @@ cmux-next-ios/scripts/check-usage-strings.sh
 cmux-next-ios/scripts/demo-build.sh
 cmux-next-ios/scripts/review.sh
 cmux-next-ios/scripts/testflight-build.sh
-cmux-next-ios/scripts/try.sh
 cmux-next-ios/verify/ACCEPTANCE.md
 cmux-next-ios/verify/agent-cli-hybrid/**
 cmux-next-ios/verify/alignment/alignscan.swift
@@ -651,6 +648,7 @@ cmux-tui/crates/acpmux/Cargo.toml
 cmux-tui/crates/acpmux/README.md
 cmux-tui/crates/acpmux/build.rs
 cmux-tui/crates/acpmux/docs/acpmux-schema.json
+cmux-tui/crates/acpmux/scripts/acpmux_layers.py
 cmux-tui/crates/acpmux/spec/acpmux-protocol.json
 cmux-tui/crates/acpmux/src/agent_credentials.rs
 cmux-tui/crates/acpmux/src/byo_endpoint.rs

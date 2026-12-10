@@ -103,10 +103,54 @@ where a section below says otherwise, this section wins.
   (Settings > Mobile, `SessionExposure`) is their own choice and stays.
 - **Taking it back:** removing the phone on the Mac (Settings > Mobile > Remove) revokes its
   credential, as before. Turning its Full access off ends its open connections, and it connects
-  again under acpmux's Web rules. What it sent as the app and that has not run yet (a queued
-  prompt, a steer its agent reads only after the turn it went into ended) is refused then with
-  `remote.full_access_ended` (`Hub::phone_as_app_ended`); the phone sends it again under the
-  rules it has now.
+  again under acpmux's Web rules. Its own turn that runs then ends, in any mode. What it sent as
+  the app and that has not run yet is refused then with `remote.full_access_ended`
+  (`Hub::phone_as_app_ended`, `hub/phone_sweep.rs`): a queued prompt or one sent as a steer
+  before its turn showed, a steer its agent has not read (taken back), a message a bridged
+  chat's rate-limit hold keeps, the continuation of its cut turn (also one that starts to wait as
+  the sweep runs, or that a compaction sends; only that continuation ends: the chat's rate-limit
+  hold stays, held to its reset or parked until a retry or the person's own prompt, and no turn
+  carries the continuation's words, also after a restart). A queued prompt is read again under the lock that takes it out: one the Mac app edited
+  meanwhile is the Mac's and stays. The phone sends it again under the rules it has now. Each is
+  checked again as it runs, also when it runs later: a carried turn at every carry, a first send
+  or model retry, a handoff the phone started, a prompt the phone edited or sent now (the
+  editor's or sender's device).
+- **Across a restart:** what acpmux keeps to run later names the phone that sent it by its
+  pairing record's name (`phoneAsApp`, `hub/phone_sender.rs`), which the person gives it; the
+  phone's own request names no sender. Read back, it is the live phone record of that name,
+  unless a phone of that name was removed since the record that named it: then it is refused. That
+  record is the newest to name the sender: an edit (whose editor it names), a copy put back in the
+  queue (a lost start, an unread steer), a cut turn's continuation, the turn result that names a
+  carried turn. A phone removed and paired again under its name before that record is the phone
+  that sent it. A carried turn or a continuation of a Web turn names no machine, also one a
+  restart adopted (`hub/hosts.rs`).
+- **Records from before the update (a migration):** a record written before records named their
+  sender (no `phoneAsApp`) restores exactly as the daemon before did, at every restart until it
+  runs: a queued prompt, an unread steer and its copy put back in the queue, a carried turn and a
+  continuation run for no machine (the Mac app's); a Retry that waited runs for the credential it
+  recorded, so the phone's Retry runs only while that credential is still live with Full access on
+  (or the credential that replaced it since this daemon started). The Mac app issues the phone a
+  new credential at each launch and reconnect, and this daemon does not know one replaced before
+  it started: such a Retry is refused, as before, with "this Retry was from before the update; send
+  it again". So a phone's prompt queued before the update, whose phone is turned off or removed
+  before that prompt runs, still runs once, as it would have before. Only records written before
+  the update; every record the new daemon writes names its sender and takes every check above.
+- **Sent on to the owner's other Mac:** a prompt the phone sends as the app into a chat that runs
+  on another of the owner's daemons goes there as this daemon's (`via: app`,
+  `server/remote_guard/owner_phone_app.rs`) and carries the phone's claim
+  (`_meta.acpmux.appPhone`): an opaque key (the SHA-256 of this daemon's own pairing origin, a
+  random id kept in `pairing.json`, and the phone's record name) and this daemon's clock. The
+  other daemon keeps the claim with that run, in memory (`pairing/app_claims.rs`), and ends the run
+  once this daemon says the phone's Full access went off or the phone was removed
+  (`_acpmux/owner_phone_changed` naming the same key), also when this daemon no longer waits on
+  it: the phone hung up, or this daemon restarted. A new credential the Mac app issues the phone
+  (each launch, each reconnect) ends nothing, here or there. A claim only ever ends a run and is
+  read only from a link that presented that daemon's peer token, which controls every chat there
+  already: a Web client, another phone or a forged claim gains nothing. An older daemon ignores
+  the claim and still gets this daemon's cancel at the switch-off or removal. Not covered: a run
+  the other daemon restores after its own restart carries no claim; a switch-off or removal made
+  while this daemon has no link to the other one (the notice goes only to connected peers); and a
+  run claimed before an older acpmux rewrote `pairing.json` without the origin (the key changes).
 
 ## Who the peer is
 

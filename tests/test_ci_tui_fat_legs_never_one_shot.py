@@ -48,10 +48,16 @@ def fat_runner(*, owner="manaflow-ai", nightly="true", lto="fat", event="push", 
     })
 
 
-def caller_fat_runner(job: str, pools_linux_32: str, variable: str) -> str:
-    """LINUX_FAT_RUNNER as cmux-tui-artifacts.yml's JOB calls the build: its linux_fat_runner input, then plan-build."""
+def caller_fat_runner(job: str, pools_linux_32: str, variable: str, overflow: str = "", overflow_l: str = "") -> str:
+    """LINUX_FAT_RUNNER as cmux-tui-artifacts.yml's JOB calls the build: its linux_fat_runner input, then plan-build.
+
+    OVERFLOW and OVERFLOW_L are vars.CI_OVERFLOW_LINUX and vars.CI_OVERFLOW_LINUX_L, which the pool writer sets once the
+    owned Linux pool serves past its bound."""
     jobs = yaml.load(ARTIFACTS.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
-    given = route(jobs[job]["with"].get("linux_fat_runner", "${{ '' }}"), {"vars.RUNNER_POOLS.linux_32": pools_linux_32})
+    given = route(jobs[job]["with"].get("linux_fat_runner", "${{ '' }}"), {
+        "vars.RUNNER_POOLS.linux_32": pools_linux_32,
+        "vars.CI_OVERFLOW_LINUX": overflow, "vars.CI_OVERFLOW_LINUX_L": overflow_l,
+    })
     return route(fat_runner_expression(), {
         "github.repository_owner": "manaflow-ai", "inputs.nightly_runner": True, "inputs.lto": "fat",
         "github.event_name": "push", "github.ref": "refs/heads/nightly-next",
@@ -90,6 +96,21 @@ class FatLegsNeverOneShot(unittest.TestCase):
     def test_the_retry_leaves_the_owned_pool_it_may_have_failed_on(self) -> None:
         self.assertEqual(caller_fat_runner("build-linux-retry", "cmux-fleet-linux-x64", "blacksmith-32vcpu-ubuntu-2404"),
                          "blacksmith-32vcpu-ubuntu-2404")
+
+    def test_a_saturated_owned_pool_sends_the_fat_legs_to_namespace_then_blacksmith(self) -> None:
+        # Nightly 48409134344 (nightly-next 5a0083de, 2026-12-09) timed out at "Bundle the cmux-tui client": its tree's
+        # aarch64-apple-darwin leg sat on cmux-owned-build-x64 from 21:30Z with no runner while the owned pool ran
+        # 79/79 busy with 312 jobs queued and the pool writer had already set CI_OVERFLOW_LINUX. The next tree's three
+        # legs (run 48418834045) queued 60+ min there too. Owned first, then Namespace, then Blacksmith, bounded by the
+        # writer's overflow signal.
+        namespace, blacksmith = "nscloud-ubuntu-24.04-amd64-16x64", "blacksmith-32vcpu-ubuntu-2404"
+        for job in ("build-linux", "build", "build-windows"):
+            with self.subTest(job=job):
+                self.assertEqual(caller_fat_runner(job, "cmux-fleet-linux-x64", blacksmith), BUILD_JIT)
+                self.assertEqual(caller_fat_runner(job, "cmux-fleet-linux-x64", blacksmith,
+                                                   "nscloud-ubuntu-24.04-amd64-4x8", namespace), namespace)
+                self.assertEqual(caller_fat_runner(job, "cmux-fleet-linux-x64", blacksmith,
+                                                   "nscloud-ubuntu-24.04-amd64-4x8", ""), blacksmith)
 
     def test_no_attempt_one_tree_leg_names_the_one_shot_label(self) -> None:
         self.assertNotIn(ONE_SHOT_LABEL, fat_runner_expression())
