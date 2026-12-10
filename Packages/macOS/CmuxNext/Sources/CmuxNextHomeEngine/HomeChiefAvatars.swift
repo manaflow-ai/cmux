@@ -208,7 +208,7 @@ public nonisolated struct HomeChiefAvatars: Sendable {
     public func setPreset(_ preset: HomeChiefAvatarPreset, chief: String) async throws {
         let files = files(chief)
         try await registry?.clearPicture(of: chief)
-        await Task.detached {
+        await Task.detached(priority: .utility) {
             files.clearPicture()
             files.writeAvatar(preset.face)
         }.value
