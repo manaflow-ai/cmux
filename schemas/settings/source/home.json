@@ -342,6 +342,38 @@
       ]
     },
     {
+      "name": "chiefMini",
+      "section": "home",
+      "group": {
+        "key": "settings.group.chiefMini",
+        "text": "Chief Mini"
+      },
+      "note": "The optional Chief character that floats over other apps.",
+      "rows": [
+        {
+          "key": "home.chiefPetEnabled",
+          "title": {
+            "key": "settings.home.chiefPetEnabled",
+            "text": "Show Chief Mini"
+          },
+          "help": {
+            "key": "settings.home.chiefPetEnabled.help",
+            "text": "Keeps a small Chief above other apps. Click it to open Chief, or drag it where you want it."
+          },
+          "kind": "toggle",
+          "default": false,
+          "keywords": [
+            "chief",
+            "mini",
+            "pet",
+            "mascot",
+            "floating"
+          ],
+          "swift_owner": "HomeChiefPetSetting"
+        }
+      ]
+    },
+    {
       "name": "chiefDock",
       "section": "home",
       "group": {
