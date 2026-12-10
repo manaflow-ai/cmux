@@ -69,9 +69,18 @@ nonisolated enum LegacySidebarRegion {
                 } else {
                     for (index, item) in section.items.enumerated() {
                         if index > 0 { y += m.rowGap }
-                        result.rows.append(SidebarRegionRow(kind: .item(item.id, section: section.id),
-                                                            frame: CGRect(x: x, y: y, width: max(0, innerWidth - SidebarRegionLayout.itemTrailingTrim(section, look: look, metrics: m)),
-                                                                          height: m.rowHeight)))
+                        let rowWidth = max(0, innerWidth - SidebarRegionLayout.itemTrailingTrim(section, look: look, metrics: m))
+                        if item.showsLabel {
+                            result.rows.append(SidebarRegionRow(kind: .item(item.id, section: section.id),
+                                                                frame: CGRect(x: x, y: y, width: rowWidth, height: m.rowHeight)))
+                        } else {
+                            // Hide Label on a list item draws its icon alone on the glyph column (Rust list_row, #79021).
+                            let side = m.rowHeight
+                            let shift = m.glyphColumn.map { max(0, $0 - side / 2) } ?? 0
+                            result.rows.append(SidebarRegionRow(kind: .tile(item.id, section: section.id),
+                                                                frame: CGRect(x: x + shift, y: y, width: min(side, max(0, rowWidth - shift)),
+                                                                              height: side)))
+                        }
                         y += m.rowHeight
                     }
                     let lines = min(section.items.count, section.maxRows ?? section.items.count)
