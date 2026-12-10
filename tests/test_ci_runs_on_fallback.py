@@ -283,6 +283,10 @@ SHARED_GROUP_ALLOWED = {
     # replay (a dispatch with a head) is keyed by that head.
     ("cmux-next-head-compile.yml",
      "cmux-next-head-compile${{ inputs.head && format('-replay-{0}', inputs.head) || '' }}"),
+    # Keyed by ref everywhere but the feat-cmux-next tip itself, where the one scheduled or dispatched run measures the
+    # tip: no other head shares the empty key, so none is evicted.
+    ("nightly-golden-compile.yml",
+     "nightly-golden-compile${{ github.ref != 'refs/heads/feat-cmux-next' && format('-{0}', github.ref) || '' }}"),
     # Dispatch-only, at the feat-cmux-next tip (main's screen-stream-eval-dispatch.yml starts it daily): every run
     # measures the same branch, so no head is evicted. gate-fallback is its no-gate.json record, not a compile route.
     ("screen-stream-eval.yml",
@@ -584,7 +588,10 @@ def session_label_problems(text: str) -> list[str]:
 # Such a job takes an idle owned Mac, else a free Blacksmith macOS slot, and never waits on one busy side
 # label: on 2026-10-29 the NEXT post-publish launch smoke waited 45 minutes to 2 hours on
 # glaeda-side-std-xcode-26.6 (build 4086860262501 published 12:18Z, smoked from 13:14Z).
-CASCADE_PLACED = {("nightly-next-launch-smoke.yml", "smoke"): ("pick", "launch-smoke")}
+# Empty since #68244 retired the Blacksmith runs-on labels: no placed side job reads a Blacksmith slot ahead of its
+# side label any more (nightly-next-launch-smoke.yml's smoke ends on the RUNNER_POOLS macos_26 pool). A job that
+# reads one again goes back in here; test_the_rule_catches_a_job_left_on_the_side_label keeps the rule itself honest.
+CASCADE_PLACED: dict[tuple[str, str], tuple[str, str]] = {}
 
 
 def cascade_placed_failures(name: str, job_id: str, jobs: dict, placer: str, key: str) -> list[str]:
@@ -854,8 +861,13 @@ class RunsOnFallbackTests(unittest.TestCase):
         import datetime as dt
         import dev_landing_place
 
+        def step_text(step: dict) -> str:
+            run = str(step.get("run") or "")
+            script = re.search(r"\bscripts/ci/[\w./-]+\.sh\b", run)
+            return run + (("\n" + (ROOT / script.group(0)).read_text()) if script and (ROOT / script.group(0)).is_file() else "")
+
         readers = [job_id for path in workflows() for job_id, job in (load(path).get("jobs") or {}).items()
-                   if any("FRESH_LABEL" in (step.get("env") or {}) and "dev_landing_place.py" in str(step.get("run"))
+                   if any("FRESH_LABEL" in (step.get("env") or {}) and "dev_landing_place.py" in step_text(step)
                           for step in job.get("steps") or [])]
         self.assertEqual(readers, ["dev-daily-place"], "the placements that hand a runs-on the reserved slot label")
         now = dt.datetime(2026, 11, 2, 10, 12, tzinfo=dt.timezone.utc)
@@ -901,8 +913,8 @@ class RunsOnFallbackTests(unittest.TestCase):
         expression = runs_on_text(fast)
         retry = expression.index("needs.macos-placement.outputs.retry_runner")
         deferred = expression.index("needs.macos-placement.outputs.deferred_runner")
-        # The legacy owned fallback, not the Blacksmith macOS off switch's side-lane read (note-350).
-        legacy = expression.index("vars.CI_PR_POOL_OWNED == '1' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER)")
+        # The legacy owned fallback (ci-v2 R5 folded CI_SIDE_LANE_LABELS out of it), not the Blacksmith macOS off switch's side-lane read (note-350).
+        legacy = expression.index("vars.CI_PR_POOL_OWNED == '1' && vars.CI_SIDE_LANE_RUNNER")
         self.assertLess(retry, deferred)
         self.assertLess(deferred, legacy)
         self.assertNotIn("needs.macos-placement.outputs", fast["if"])
