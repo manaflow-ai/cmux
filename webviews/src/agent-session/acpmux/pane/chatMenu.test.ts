@@ -47,7 +47,12 @@ describe("chatMenuItems bloat guardrail", () => {
 
   test.each([false, true])("race is available in an attached chat, quick=%s", (quick) => {
     let opened = 0;
-    const deps = buildDeps({ quick, openRace: () => { opened++; } });
+    const deps = buildDeps({
+      quick,
+      openRace: () => {
+        opened++;
+      },
+    });
     const rows = chatMenuItems(deps).filter((row) => row !== "separator");
     expect(rows.length).toBeLessThanOrEqual(10);
     const race = rows.find((row) => row.key === "race");

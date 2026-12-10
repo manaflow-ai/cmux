@@ -12854,22 +12854,23 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       onOpen={openImage}
     />
   );
-  const racePanel = raceVisible && raceParent && directClient.current ? (
-    <RacePanel
-      key={raceParent}
-      parent={raceParent}
-      catalog={snapshot.catalog}
-      client={directClient.current}
-      initialRace={raceInitial}
-      onOpenSession={openOfferChat}
-      onClose={() => {
-        pendingWake.current = raceWake.current ?? pendingWake.current;
-        raceWake.current = undefined;
-        setRaceParent(undefined);
-        setRaceInitial(undefined);
-      }}
-    />
-  ) : undefined;
+  const racePanel =
+    raceVisible && raceParent && directClient.current ? (
+      <RacePanel
+        key={raceParent}
+        parent={raceParent}
+        catalog={snapshot.catalog}
+        client={directClient.current}
+        initialRace={raceInitial}
+        onOpenSession={openOfferChat}
+        onClose={() => {
+          pendingWake.current = raceWake.current ?? pendingWake.current;
+          raceWake.current = undefined;
+          setRaceParent(undefined);
+          setRaceInitial(undefined);
+        }}
+      />
+    ) : undefined;
   const pane = drawPaneBody({
     racePanel,
     held,

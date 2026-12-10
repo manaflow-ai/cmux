@@ -26,7 +26,9 @@ function setup(overrides: Partial<RaceClient> = {}) {
     snapshot: () => snapshot,
     raceClient: () => client,
     openRace: (race) => opened.push(race),
-    call: async () => { throw new Error("race automation must use its typed client"); },
+    call: async () => {
+      throw new Error("race automation must use its typed client");
+    },
     selectSession: () => undefined,
     openDiff: () => undefined,
   };
@@ -35,7 +37,12 @@ function setup(overrides: Partial<RaceClient> = {}) {
 
 test("race launch resolves offered model identities and passes reviewer effort", async () => {
   let request: RaceStart | undefined;
-  const { host, opened } = setup({ startRace: async (next) => { request = next; return raceFixture; } });
+  const { host, opened } = setup({
+    startRace: async (next) => {
+      request = next;
+      return raceFixture;
+    },
+  });
   expect(await startRace(host, input)).toEqual({ race: raceFixture });
   expect(request).toEqual(input);
   expect(opened).toEqual([raceFixture]);
@@ -43,7 +50,12 @@ test("race launch resolves offered model identities and passes reviewer effort",
 
 test("unoffered and ambiguous targets never start an agent", async () => {
   let starts = 0;
-  const { host, snapshot } = setup({ startRace: async () => { starts++; return raceFixture; } });
+  const { host, snapshot } = setup({
+    startRace: async () => {
+      starts++;
+      return raceFixture;
+    },
+  });
   expect(await startRace(host, { ...input, reviewer: { harness: "codex" } })).toHaveProperty("error");
   expect(await startRace(host, { ...input, reviewer: { harness: "missing" } })).toHaveProperty("error");
   snapshot.catalog[0]!.models[0]!.unavailable = "offline";
@@ -53,7 +65,12 @@ test("unoffered and ambiguous targets never start an agent", async () => {
 
 test("a launch completing after a session switch cannot open in the new chat", async () => {
   let resolve!: (race: RaceRecord) => void;
-  const { host, snapshot, opened } = setup({ startRace: () => new Promise((done) => { resolve = done; }) });
+  const { host, snapshot, opened } = setup({
+    startRace: () =>
+      new Promise((done) => {
+        resolve = done;
+      }),
+  });
   const pending = startRace(host, input);
   snapshot.sessionId = "other-parent";
   resolve(raceFixture);
@@ -66,7 +83,12 @@ test("race wait subscribes before fetching and cleans up an event completed duri
   let reads = 0;
   let removed = 0;
   const { host } = setup({
-    watchRaces: (next) => { listener = next; return () => { removed++; }; },
+    watchRaces: (next) => {
+      listener = next;
+      return () => {
+        removed++;
+      };
+    },
     getRace: async () => {
       expect(listener).toBeDefined();
       if (++reads === 1) {
@@ -86,7 +108,9 @@ test("an unfinished race times out with a record and removes its subscription", 
   let removed = 0;
   const running: RaceRecord = { ...raceFixture, state: "running" };
   const { host } = setup({
-    watchRaces: () => () => { removed++; },
+    watchRaces: () => () => {
+      removed++;
+    },
     getRace: async () => running,
   });
   expect(await raceState(host, raceFixture.id, 1)).toEqual({ race: running, stats: {}, timedOut: true });
@@ -96,11 +120,22 @@ test("an unfinished race times out with a record and removes its subscription", 
 test("failed race reads clean up and a switched parent never returns old stats", async () => {
   let removed = 0;
   const { host } = setup({
-    watchRaces: () => () => { removed++; },
-    getRace: async () => { throw new Error("disconnected"); },
+    watchRaces: () => () => {
+      removed++;
+    },
+    getRace: async () => {
+      throw new Error("disconnected");
+    },
   });
   await expect(raceState(host, raceFixture.id, 100)).rejects.toThrow("disconnected");
   expect(removed).toBe(1);
-  const other = setup({ getRaceStats: async () => { other.snapshot.sessionId = "other-parent"; return {}; } });
-  expect(await raceState(other.host, raceFixture.id)).toEqual({ error: "the page session changed while reading race stats" });
+  const other = setup({
+    getRaceStats: async () => {
+      other.snapshot.sessionId = "other-parent";
+      return {};
+    },
+  });
+  expect(await raceState(other.host, raceFixture.id)).toEqual({
+    error: "the page session changed while reading race stats",
+  });
 });

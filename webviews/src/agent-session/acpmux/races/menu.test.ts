@@ -5,7 +5,9 @@ import type { Translate } from "../i18n";
 const t: Translate = (key) => key;
 test("race opens from its conversation action", () => {
   let opened = false;
-  const item = raceToolsMenu(() => { opened = true; }, t);
+  const item = raceToolsMenu(() => {
+    opened = true;
+  }, t);
   if (!item || item === "separator") throw new Error("expected race action");
   expect(item.key).toBe("race");
   item.onSelect?.();
