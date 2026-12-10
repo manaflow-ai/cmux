@@ -174,10 +174,6 @@
       "step": "ios-kit",
       "why": "Pull requests run these tests as the ios-kit step (pr-pipeline.yml's ios job)."
     },
-    "cmux-next-ios-try-ahead.yml": {
-      "kind": "dispatch",
-      "why": "Asks the fleet to build the Dev device app ahead of a try; runs no check."
-    },
     "cmux-next-live-code-seed.yml": {
       "kind": "seed",
       "why": "Writes the DerivedData seed live code builds restore."
