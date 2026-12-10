@@ -101,12 +101,14 @@ struct NavigationBarEnforcer: UIViewControllerRepresentable {
             guard navigation.topViewController === page else { return }
             if let coordinator = navigation.transitionCoordinator, !waitsOnTransition {
                 waitsOnTransition = true
-                coordinator.animate(alongsideTransition: nil) { [weak self, weak navigation] _ in
+                coordinator.animate(alongsideTransition: nil) { [weak self, weak navigation] context in
                     self?.waitsOnTransition = false
+                    let cancelled = context.isCancelled
                     // Whichever page is on top once it ends: a cancelled back swipe puts the page that
                     // was leaving back on top, and it may hear of it from no appear callback.
                     DispatchQueue.main.async {
                         guard let navigation else { return }
+                        if cancelled { NavigationTransitions.shared.resyncItems(navigation) }
                         NavigationTransitions.shared.settle(navigation)
                     }
                 }
@@ -170,6 +172,18 @@ public final class NavigationTransitions {
         guard navigation.transitionCoordinator == nil, let top = navigation.topViewController,
               let hidden = bars.object(forKey: top)?.boolValue, navigation.isNavigationBarHidden != hidden else { return }
         navigation.setNavigationBarHidden(hidden, animated: false)
+    }
+
+    /// After a cancelled back swipe the bar shows the items of the page on top again. SwiftUI may set
+    /// the bar items of the page the swipe was revealing while the finger is down (its screen redraws
+    /// as it appears), and UIKit then leaves that page's items on the bar over the page that stayed:
+    /// the Chief root's Teams and … over Chief's info page (2026-12-10). Setting the stack's own pages
+    /// again, unchanged, makes the bar take each page's item anew.
+    func resyncItems(_ navigation: UINavigationController) {
+        // The bar may name the right item yet still draw the other page's buttons: every cancelled
+        // swipe with the bar showing sets the pages again (no appearance callbacks: the top is the same).
+        guard navigation.transitionCoordinator == nil, !navigation.isNavigationBarHidden else { return }
+        navigation.setViewControllers(navigation.viewControllers, animated: false)
     }
 
     /// Whether a tracked stack is in a window: with none (no screen, as in a unit test), a move's
