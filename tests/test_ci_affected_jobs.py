@@ -259,6 +259,19 @@ class Routes(unittest.TestCase):
         self.assertIn("cmux-tui/crates/app/Cargo.toml does not parse", text)
         self.assertIn('the pull_request paths miss "schemas/core.json"', text)
 
+    def test_download_destination_is_not_a_job_input(self):
+        block = """    steps:
+      - name: Lay scripts
+        uses: actions/download-artifact@v7
+        with:
+          path: scripts/ci
+      - run: bash scripts/ci/apt-retry.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          path: scripts/output.txt
+"""
+        self.assertEqual(jobs.job_references(block), {"scripts/ci/apt-retry.sh", "scripts/output.txt"})
+
     def test_the_root_package_is_its_targets_not_the_workspace(self):
         files = {**FILES, "cmux-tui/Cargo.toml": '[package]\nname = "watch"\nbuild = "build-support/b.rs"\n'
                                                  '[lib]\npath = "build-support/lib.rs"\n' + WORKSPACE_TOML,

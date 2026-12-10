@@ -503,6 +503,9 @@ def check_binaries_key(graph: Graph, job: Job) -> list[str]:
 
 # A script or local action a job's steps run: an input of the job that its crates do not name.
 JOB_REFERENCE = re.compile(r"(?<![\w/.-])(?:\./)?((?:scripts|\.github/actions|\.github/scripts|tests)/[A-Za-z0-9_./-]*[A-Za-z0-9_])")
+STEP_START = re.compile(r"(?m)(?=^      - )")
+DOWNLOAD_ARTIFACT = re.compile(r"(?m)^(?:      - |        )uses: actions/download-artifact@")
+DOWNLOAD_PATH = re.compile(r"(?m)^          path:[^\n]*")
 ROUTED_IF = "outputs.{key} != 'false'"
 # A job another router decides reads that router's output (Job.router_output).
 ROUTER_IF = "outputs.{key} == 'true'"
@@ -649,6 +652,16 @@ def fix(root: Path, tree: git_tree.GitTree) -> list[str]:
     return added
 
 
+def job_references(block: str) -> set[str]:
+    references = set()
+    for step in STEP_START.split(block):
+        if DOWNLOAD_ARTIFACT.search(step):
+            # A download writes its destination. Commands in later steps still read their script inputs.
+            step = DOWNLOAD_PATH.sub("", step)
+        references.update(JOB_REFERENCE.findall(step))
+    return references
+
+
 def check(root: Path, tree: git_tree.GitTree) -> list[str]:
     """What keeps the routing whole, for every job the map lists:
 
@@ -698,7 +711,7 @@ def check(root: Path, tree: git_tree.GitTree) -> list[str]:
         problems += tree_result_problems(job, block)
         if job.binaries_key:
             problems += check_binaries_key(graph, job)
-        for named in sorted(set(JOB_REFERENCE.findall(block))):
+        for named in sorted(job_references(block)):
             if tree.resolve(named) is None:
                 continue  # a path the job writes or a test binary's name, not a file of the tree
             if any(under(named, step) for step in job.routed_elsewhere):
