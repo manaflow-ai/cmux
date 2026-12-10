@@ -1765,7 +1765,13 @@ def remote_apply(args) -> int:
             rows = changed_files(p, state["built_sha"], sha)
             rung = "rebuild" if args.rebuild or out.get("clean_files") else classify(rows)
             if rung == "swift-live" and state.get("build") != "live":
-                rung = "rebuild"  # a Debug slot has no live code build to patch
+                # A Debug slot has no live code build to patch, so it switches to one, once, and keeps it: this push
+                # builds the live code app, and the next Swift-only push patches it in seconds. Before, a Debug slot
+                # (every slot: setup's --build defaults to debug) took a full rebuild for every Swift edit, and no
+                # slot push had ever patched Swift (2026-12-10).
+                state["build"] = "live"
+                out["switched"] = "live"
+                rung = "rebuild"
             # Rust edits since the build ride with Swift ones only by a rebuild.
             out["rung"] = rung
             out["files"] = len(rows)
