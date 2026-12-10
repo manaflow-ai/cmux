@@ -200,7 +200,7 @@ let daemonSwiftSettings: [SwiftSetting] = [
 /// line together (scripts/cmux-next/repin-app-ffi.sh), never anything else.
 /// scripts/cmux-next/check-app-ffi-pin.sh fails CI when the FFI sources
 /// differ from the pinned source sha.
-// app-ffi-pin-checksum: e72c6896c708782879c4101e8b34b969e5d3a123f930d18e39c4d857d24cd612
+// app-ffi-pin-checksum: e32cfc6552da3e91665b2f6f55ece6cf4c6c75a79028595c511db7c19ff5f075
 struct AppFFIPin: Decodable {
     let url: String
     let checksum: String
@@ -511,6 +511,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextTerminalFind",
                 "CmuxNextTerminalGeometry",
                 "CmuxNextTerminalSharing",
+                "CmuxNextUpdatedCard",
                 "CmuxNextUpdater",
                 "CmuxNextVSCodeServer",
                 "CmuxNextWakeups",
@@ -2018,13 +2019,17 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             swiftSettings: uiSwiftSettings
         ),
         // The workspace checklist's strings (the Todo page and its refusals), kept out of the App.
+        // Not main-actor by default: Xcode 26.4 generates the catalog's string symbols with a
+        // `private let resourceBundle = Bundle.module` that a `nonisolated let` reads, which is an
+        // error ("main actor-isolated default value in a nonisolated context") under
+        // .defaultIsolation(MainActor.self). Everything here is nonisolated already.
         .target(
             name: "CmuxNextChecklist",
             dependencies: ["CmuxNextCompat"],
             resources: [
                 .process("Resources"),
             ],
-            swiftSettings: uiSwiftSettings
+            swiftSettings: daemonSwiftSettings
         ),
         // Remote desktop pane (plans/cmux-next/remote-desktop.md section 7):
         // VideoToolbox decode, presenter variants, chrome A, input capture and
@@ -2264,6 +2269,20 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 .copy("Resources/WhatsNew"),
                 // The keys a web update pointer may be signed with (plans/cmux-next/web-ota.md).
                 .copy("Resources/web-update-keys.json"),
+            ],
+            swiftSettings: uiSwiftSettings
+        ),
+        // The sidebar's native update surfaces ("Updated to Nightly" card, its hover notes popover,
+        // and the staged "Restart to Update" highlights popover).
+        .target(
+            name: "CmuxNextUpdatedCard",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextCompat",
+                "CmuxNextDesign",
+                "CmuxNextDesignTokens",
+                "CmuxNextSidebar",
+                "CmuxNextUpdater",
+                "CmuxNextWakeups",
             ],
             swiftSettings: uiSwiftSettings
         ),
@@ -3217,6 +3236,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextTerminalSharing",
                 "CmuxNextTestExitTrace",
                 "CmuxNextTestSupport",
+                "CmuxNextUpdatedCard",
                 "CmuxNextUpdater",
                 "CmuxNextVSCodeServer",
                 "CmuxNextWakeups",
