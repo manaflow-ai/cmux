@@ -36,8 +36,10 @@ public struct ConnectionBannerState: Sendable, Hashable {
     /// refresh shows nothing), never while a pull to refresh's wheel turns, and only when no
     /// connection state applies: "Reconnecting…", "Offline" and the rest win (one toast at a time).
     /// `id` is the toast's accessibility identifier (`home.updating`, `workspaces.updating`).
-    public static func updating(id: String, identity: String? = nil) -> Self {
-        Self(symbol: nil, showsSpinner: true, text: String(localized: "Updating…"), identity: identity ?? id, elementID: id)
+    /// `detail`: how far the read is, when it is known ("640 of 1,488 workspaces"), under the line.
+    public static func updating(id: String, identity: String? = nil, detail: String? = nil) -> Self {
+        Self(symbol: nil, showsSpinner: true, text: String(localized: "Updating…"), detail: detail, identity: identity ?? id,
+             elementID: id)
     }
     /// The focused Mac is offline. `why`: the Mac's own reason, when it said one (`MacOfflineReason`'s
     /// short words and symbol: "Asleep" under the moon, "cmux isn't open"); else "Offline" under the moon.

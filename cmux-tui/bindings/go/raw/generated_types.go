@@ -19339,6 +19339,7 @@ func (value *TerminalResumeCommandResult) UnmarshalJSON(data []byte) error {
 type Tree struct {
 	Changed    *[]Workspace `json:"changed,omitempty"`
 	Delta      *bool        `json:"delta,omitempty"`
+	Digests    *string      `json:"digests,omitempty"`
 	Epoch      *string      `json:"epoch,omitempty"`
 	Generation *string      `json:"generation,omitempty"`
 	// The sidebar workspace groups.
@@ -19371,6 +19372,7 @@ func (value *Tree) UnmarshalJSON(data []byte) error {
 	var fields struct {
 		Changed                optionalNonNullJSON[[]Workspace]      `json:"changed"`
 		Delta                  optionalNonNullJSON[bool]             `json:"delta"`
+		Digests                optionalNonNullJSON[string]           `json:"digests"`
 		Epoch                  optionalNonNullJSON[string]           `json:"epoch"`
 		Generation             optionalNonNullJSON[string]           `json:"generation"`
 		Groups                 optionalNonNullJSON[[]WorkspaceGroup] `json:"groups"`
@@ -19409,6 +19411,12 @@ func (value *Tree) UnmarshalJSON(data []byte) error {
 	}
 	if fields.Delta.set {
 		decoded.Delta = &fields.Delta.value
+	}
+	if fields.Digests.null {
+		return fmt.Errorf("decode Tree: non-nullable field digests is null")
+	}
+	if fields.Digests.set {
+		decoded.Digests = &fields.Digests.value
 	}
 	if fields.Epoch.null {
 		return fmt.Errorf("decode Tree: non-nullable field epoch is null")

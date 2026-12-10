@@ -52,23 +52,65 @@ fn a_removed_or_added_id_and_a_new_order_or_groups_say_so() {
 }
 
 #[test]
-fn the_ring_wraps_and_a_cursor_older_than_it_gets_none() {
+fn a_change_is_answered_however_many_reads_came_after_it() {
+    // Room for four removed ids: changes take none of it.
     let mut ring = WorkspaceDeltaRing::new("e".into(), 4);
-    let base = ring.record(&[(1, 0), (2, 0)], 0);
-    // Six one-id changes into a ring of four ids: the two oldest seqs leave it.
-    for round in 1..=6u64 {
-        ring.record(&[(1, round), (2, 0)], 0);
+    let base = ring.record(&[(1, 0), (2, 0), (3, 0)], 0);
+    // 5,000 reads that each found a change, in two of the three entries.
+    for round in 1..=5_000u64 {
+        ring.record(&[(1, round), (2, round / 2), (3, 0)], 0);
     }
-    assert_eq!(ring.seq(), base + 6);
-    assert_eq!(ring.since(&cursor(&ring, base)), None, "older than the ring");
-    assert_eq!(ring.since(&cursor(&ring, base + 1)), None, "still older than the ring");
-    let delta = ring.since(&cursor(&ring, base + 2)).unwrap();
+    assert_eq!(ring.seq(), base + 5_000);
+    let delta = ring.since(&cursor(&ring, base)).unwrap();
+    assert_eq!(ids(&delta), vec![1, 2], "the two that changed, once each");
+    // A cursor from the end gets what changed after it.
+    ring.record(&[(1, 9_999), (2, 2_500), (3, 0)], 0);
+    let delta = ring.since(&cursor(&ring, base + 5_000)).unwrap();
     assert_eq!(ids(&delta), vec![1]);
-    // A change bigger than the whole ring leaves no seq before it answerable.
+    // What the record holds does not grow with the reads: a seq for each entry.
+    assert!(ring.record_bytes() <= 64 * 16, "{} bytes", ring.record_bytes());
+}
+
+#[test]
+fn only_removed_ids_past_the_ones_held_leave_a_cursor_unanswered() {
+    let mut ring = WorkspaceDeltaRing::new("e".into(), 4);
+    let entries = |from: u64| (from..=8).map(|id| (id, 0)).collect::<Vec<_>>();
+    let base = ring.record(&entries(1), 0);
+    // Four entries go, one read each: all four are held.
+    for gone in 1..=4u64 {
+        ring.record(&entries(gone + 1), 0);
+    }
+    let delta = ring.since(&cursor(&ring, base)).unwrap();
+    assert_eq!(ids(&delta), vec![1, 2, 3, 4]);
+    // A fifth: the oldest removal leaves, and a cursor from before it gets none.
+    ring.record(&entries(6), 0);
+    assert_eq!(ring.since(&cursor(&ring, base)), None, "the removal of 1 is no longer held");
+    let delta = ring.since(&cursor(&ring, base + 1)).unwrap();
+    assert_eq!(ids(&delta), vec![2, 3, 4, 5]);
+    // One read that finds more gone than are held leaves no cursor before it answerable.
+    ring.record(&(10..=14).map(|id| (id, 0)).collect::<Vec<_>>(), 0);
     let before = ring.seq();
-    ring.record(&[(1, 99), (2, 99), (3, 99), (4, 99), (5, 99)], 0);
+    ring.record(&[], 0);
     assert_eq!(ring.since(&cursor(&ring, before)), None);
     assert_eq!(ring.since(&cursor(&ring, ring.seq())), Some(Delta::default()));
+}
+
+#[test]
+fn a_sidebar_order_is_told_again_only_to_a_cursor_from_before_it() {
+    let mut ring = WorkspaceDeltaRing::new("e".into(), 4);
+    let base = ring.record(&[(1, 0), (2, 0)], 0);
+    // The first order noted is the one every cursor so far holds.
+    ring.note_sidebar(7);
+    assert_eq!(ring.seq(), base);
+    assert!(!ring.since(&cursor(&ring, base)).unwrap().sidebar);
+    ring.note_sidebar(7);
+    assert_eq!(ring.seq(), base, "the same order moves nothing");
+    // Another order, with no entry changed: the seq moves, and the cursor before it is told.
+    ring.note_sidebar(8);
+    assert_eq!(ring.seq(), base + 1);
+    let delta = ring.since(&cursor(&ring, base)).unwrap();
+    assert!(delta.sidebar && delta.ids.is_empty() && !delta.order);
+    assert!(!ring.since(&cursor(&ring, base + 1)).unwrap().sidebar);
 }
 
 #[test]

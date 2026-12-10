@@ -1667,6 +1667,9 @@
             "known": {
               "type": "JSONValue"
             },
+            "rows": {
+              "type": "JSONValue"
+            },
             "since": {
               "type": "JSONValue"
             }

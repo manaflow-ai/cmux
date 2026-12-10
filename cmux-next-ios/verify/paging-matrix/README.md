@@ -61,3 +61,26 @@ CMUX_MOBILE_PAGING_MATRIX=all CMUX_MOBILE_LIST_COUNT=3500 CMUX_MOBILE_LIST_EXIT_
 
 The daemon's matrix: `cargo test -p cmux-tui-core --lib -- the_volatility_matrix --nocapture`, with
 `CMUX_LIST_MATRIX_WORKSPACES=3500` for Aziz's Mac's size (`LIST-MATRIX` lines).
+
+## The kept-list cells
+
+A phone that kept its list (`KeptList`: the rows, each row's digest, the cursor) does not read the pages
+again at its next launch or reconnect. It asks `since` from its cursor, and when the Mac's daemon cannot
+answer that cursor (it restarted) it is told which workspaces there are with each row's digest and reads only
+the rows that differ. These cells prove that way back ends with the Mac's list too.
+
+| Piece | Where |
+| --- | --- |
+| The daemon's cells (real `Mux`): each change of the table above, and none, made while the phone is away; back by `since` and back by digests; a second batch between two pages of the changed rows; 300 changes each read by another client | `cmux-tui/crates/cmux-tui-core/src/server/list_workspaces_kept_list_tests.rs` |
+| The phone's reader against a fake Mac: one reply, pages, digests, the fallbacks to pages | `CmuxMobileKit/Tests/CmuxMobileLiveTests/KeptListTests.swift` |
+
+Scored as the matrix scores a read (gaps, duplicates, order errors, stale, mismatch against the Mac's list
+now): zero in every cell. Each line also says the requests and the bytes of the replies beside those of
+reading the whole list.
+
+```bash
+cargo test -p cmux-tui-core --lib -- list_workspaces_kept_list --nocapture   # LIST-KEPT lines
+```
+
+Not covered here: the kept-list path on screen through `WorkspaceSync`, the store and the list (the rig above
+reads pages; a kept-list rig is not written yet).

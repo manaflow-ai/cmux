@@ -73,6 +73,7 @@ fn receipted_workspace_create_keeps_legacy_workspace_cas_consistent() {
             after: None,
             since: None,
             snapshot: None,
+            rows: None,
         },
         &writer,
     )
@@ -102,6 +103,7 @@ fn receipted_workspace_create_keeps_legacy_workspace_cas_consistent() {
             after: None,
             since: None,
             snapshot: None,
+            rows: None,
         },
         &writer,
     )
@@ -138,6 +140,7 @@ fn receipted_workspace_create_keeps_legacy_workspace_cas_consistent() {
             after: None,
             since: None,
             snapshot: None,
+            rows: None,
         },
         &writer,
     )
@@ -184,6 +187,7 @@ fn resource_rename_and_move_keep_legacy_workspace_cas_consistent() {
             after: None,
             since: None,
             snapshot: None,
+            rows: None,
         },
         &writer,
     )
@@ -224,6 +228,7 @@ fn resource_rename_and_move_keep_legacy_workspace_cas_consistent() {
             after: None,
             since: None,
             snapshot: None,
+            rows: None,
         },
         &writer,
     )

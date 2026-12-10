@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b";
+inline constexpr std::string_view kProtocolIrSha256 = "ca4f01020313eec01be90cb63ff3d72afbebd94d82929d196de2273939e3878a";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -4068,6 +4068,7 @@ struct ListWorkspacesRequest {
     Field<std::uint64_t> after{};
     Field<ListWorkspacesKnown> known{};
     Field<std::uint64_t> limit{};
+    Field<std::vector<Id>> rows{};
     Field<ListWorkspacesSince> since{};
     Field<ListWorkspacesSnapshot> snapshot{};
     friend bool operator==(const ListWorkspacesRequest&, const ListWorkspacesRequest&) = default;
@@ -6814,6 +6815,7 @@ struct WorkspaceGroup {
 struct Tree {
     std::optional<std::vector<Workspace>> changed{};
     std::optional<bool> delta{};
+    std::optional<std::string> digests{};
     std::optional<std::string> epoch{};
     std::optional<std::string> generation{};
     std::optional<std::vector<WorkspaceGroup>> groups{};

@@ -160,6 +160,16 @@ public final class AppStore {
         if reading { macListReading.insert(macID) } else { macListReading.remove(macID) }
     }
 
+    /// Live mode: how far each Mac's list read is, while it is known: rows read of the rows to read
+    /// (`changed`: only the rows that differ from the list the phone kept are read). "Updating…"
+    /// says it under itself, so a long read over a slow link shows that it moves.
+    public internal(set) var macListProgress: [String: MacListProgress] = [:]
+
+    public func setMacListProgress(_ progress: MacListProgress?, macID: String) {
+        guard macListProgress[macID] != progress else { return }
+        macListProgress[macID] = progress
+    }
+
     public func setMacListPartial(_ partial: Bool, macID: String) {
         guard macListPartial.contains(macID) != partial else { return }
         if partial { macListPartial.insert(macID) } else { macListPartial.remove(macID) }

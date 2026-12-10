@@ -2657,6 +2657,7 @@ class Tree:
     workspaces: List[Workspace]
     changed: Union[List[Workspace], MissingType] = field(default=MISSING)
     delta: Union[bool, MissingType] = field(default=MISSING)
+    digests: Union[str, MissingType] = field(default=MISSING)
     epoch: Union[str, MissingType] = field(default=MISSING)
     generation: Union[str, MissingType] = field(default=MISSING)
     groups: Union[List[WorkspaceGroup], MissingType] = field(default=MISSING)
@@ -4417,6 +4418,7 @@ class ListWorkspacesRequest:
     after: Union[int, None, MissingType] = field(default=MISSING)
     known: Union[ListWorkspacesKnown, None, MissingType] = field(default=MISSING)
     limit: Union[int, None, MissingType] = field(default=MISSING)
+    rows: Union[List[Id], None, MissingType] = field(default=MISSING)
     since: Union[ListWorkspacesSince, None, MissingType] = field(default=MISSING)
     snapshot: Union[ListWorkspacesSnapshot, None, MissingType] = field(default=MISSING)
 

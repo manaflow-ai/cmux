@@ -2069,6 +2069,7 @@ export type TerminalResumeCommandResult = {
 export type Tree = {
   "changed"?: Array<Workspace>;
   "delta"?: boolean;
+  "digests"?: string;
   "epoch"?: string;
   "generation"?: string;
   /** The sidebar workspace groups. */
