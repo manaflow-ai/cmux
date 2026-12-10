@@ -41,6 +41,8 @@ from __future__ import annotations
 
 import json, random, sys, time
 
+import control_settings  # noqa: E402  (same folder: scripts/cmux-next)
+
 # (id, capability, how it is exercised, how it is checked). "0 diffs" is the oracle above; "expect" names a shown value.
 # `auto`: A the app lane (this file), P the package tests (SidebarConformanceTests), - not automated (NOT_AUTOMATED says why).
 CAPABILITIES = [
@@ -142,7 +144,9 @@ class Sidebar:
         return self.arm.act(action, target=target, focus=focus, **args)
 
     def setting(self, path, value):
-        return self.call("settings.set", {"path": path, "value": value})
+        # Through control_settings: a fresh app answers before its settings writer connects and refuses with
+        # "unavailable"; settings_set asks again for that, then answers the last reply.
+        return control_settings.settings_set(lambda method, params: self.call(method, params), path, value)
 
     def id(self, ref):
         """The id a workspace's row has (the daemon's workspace id) for its public id (`ws_…`, what an action answers
