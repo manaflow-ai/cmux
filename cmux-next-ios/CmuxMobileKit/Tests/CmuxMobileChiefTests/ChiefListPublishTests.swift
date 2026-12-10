@@ -65,7 +65,9 @@ import UIKit
         let preferences = ChiefPreferences(defaults: defaults)
         let writes = DefaultsWrites(defaults)
         let backend = LiveReplyBackend()
-        let session = ChiefSession(backend: backend, preferences: preferences)
+        // Its own notification center: another test's session leaving the foreground is not this one's.
+        let center = NotificationCenter()
+        let session = ChiefSession(backend: backend, preferences: preferences, notifications: center)
         defer { session.store.stop() }
         session.listPublishDelay = .seconds(600)
         session.listPublishInterval = .seconds(600)
@@ -97,7 +99,9 @@ import UIKit
         let preferences = ChiefPreferences(defaults: defaults)
         let writes = DefaultsWrites(defaults)
         let backend = LiveReplyBackend()
-        let session = ChiefSession(backend: backend, preferences: preferences)
+        // Its own notification center: another test's session leaving the foreground is not this one's.
+        let center = NotificationCenter()
+        let session = ChiefSession(backend: backend, preferences: preferences, notifications: center)
         defer { session.store.stop() }
         session.isVisible = true
         try await waitUntil("initial history") { session.store.hasLoadedNewest }
@@ -120,7 +124,9 @@ import UIKit
         defer { defaults.removePersistentDomain(forName: suite) }
         let preferences = ChiefPreferences(defaults: defaults)
         let backend = LiveReplyBackend()
-        let session = ChiefSession(backend: backend, preferences: preferences)
+        // Its own notification center: another test's session leaving the foreground is not this one's.
+        let center = NotificationCenter()
+        let session = ChiefSession(backend: backend, preferences: preferences, notifications: center)
         defer { session.store.stop() }
         session.isVisible = true
         try await waitUntil("initial history") { session.store.hasLoadedNewest }
@@ -128,7 +134,7 @@ import UIKit
         backend.continuation.yield(.message(message(1), eventSeq: 1))
         try await waitUntil("the message in the transcript") { session.store.messages.last?.id == "m1" }
         #expect(preferences.seenMessageID(id) == nil)
-        NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: nil)
+        center.post(name: UIApplication.willResignActiveNotification, object: nil)
         try await waitUntil("the seen marker in the defaults") { preferences.seenMessageID(id) == "m1" }
     }
     #endif

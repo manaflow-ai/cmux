@@ -161,7 +161,7 @@ public final class ChiefSession {
     public init(backend: any ConversationBackend, identity: ChiefIdentity = .standard,
                 preferences: ChiefPreferences = ChiefPreferences(),
                 transcripts: ConversationTranscriptCache? = nil, transcriptKey: String? = nil,
-                clock: any Clock<Duration> = ContinuousClock()) {
+                clock: any Clock<Duration> = ContinuousClock(), notifications: NotificationCenter = .default) {
         self.transcripts = transcripts
         fixedTranscriptKey = transcriptKey
         self.identity = identity
@@ -182,13 +182,13 @@ public final class ChiefSession {
         #if canImport(UIKit)
         // Back in the foreground: Chief may have recovered while the app
         // was away (its model server came back); read it again.
-        foregroundObserver = NotificationCenter.default.addObserver(
+        foregroundObserver = notifications.addObserver(
             forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.loadEngine() }
         }
         // Leaving the foreground: what shows now is what the phone shows when it comes back.
-        backgroundObserver = NotificationCenter.default.addObserver(
+        backgroundObserver = notifications.addObserver(
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -200,7 +200,7 @@ public final class ChiefSession {
         // was seen in the open conversation is written down, since nothing writes it while the
         // conversation stays open (``keepSeen()``). Swiping the app away passes through here.
         seenObservers = [UIApplication.willResignActiveNotification, UIApplication.willTerminateNotification].map { name in
-            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            notifications.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.keepSeen() }
             }
         }
