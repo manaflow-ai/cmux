@@ -80,6 +80,7 @@ if undeclared:
     sys.exit("FAIL: these generators the web bundle build runs read outside webviews/ and declare nothing: "
              + ", ".join(undeclared) + "; add a `// web-bundle-inputs: PATHSPEC ...` line (`none` for none)")
 files = mod.git_files(root, imported + generated)
+generated_files = set(mod.git_files(root, generated)) - set(mod.git_files(root, imported))
 if any("acpmux-preview" in p or "CmuxAgentQuestion" in p for p in imported):
     sys.exit("FAIL: the dev-only acpmux preview fixtures count as a bundle input")
 if not files:
@@ -179,7 +180,8 @@ for f in files:
         if not any(p.match(f) for p in items):
             start = ci_starts[i] if i < len(ci_starts) else 0
             where.append(f"{CI}:{start}: add `- {f}` to path filter {i + 1} (the `paths:` list here)")
-    if not any(fnmatch.fnmatch(f, p) for p in route.BUNDLE_INPUTS):
+    # cmux_next_route.py is cmux-infra's (the CI copy); the generator inputs reach its BUNDLE_INPUTS through there.
+    if f not in generated_files and not any(fnmatch.fnmatch(f, p) for p in route.BUNDLE_INPUTS):
         where.append(f'{ROUTE}:{route_end}: add `"{f}",` to BUNDLE_INPUTS (before this closing parenthesis)')
     if where:
         missing.append(f"{f} is a web bundle input, imported at " + ", ".join(importers(f))

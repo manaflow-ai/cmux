@@ -351,8 +351,6 @@ BUNDLE_INPUTS = (
     "schemas/type-scale/type-scale.json",
     # The design scale the shared tooltip tokens import (src/ui/tooltipTokens.ts).
     "schemas/design-scale/design-scale.json",
-    # What the build's generators declare they read (web-bundle-key.py build_generators).
-    "cmux-tui/crates/cmux-github-refs/*", "cmux-tui/rust-toolchain.toml", "schemas/design-roles/design-roles.json",
     # The theme slots the slot registry imports (src/slots/registry.ts).
     "schemas/theme/slots.json",
     # The layout-motion contract the motion judge imports (src/layout/motionContract.ts).
