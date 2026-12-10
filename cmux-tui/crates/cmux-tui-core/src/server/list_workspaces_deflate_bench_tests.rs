@@ -330,7 +330,7 @@ fn snapshot_pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
             None => break,
         }
     }
-    assert!(rows >= WORKSPACES / 2);
+    assert!(rows >= sized("CMUX_LIST_SYNC_BENCH_WORKSPACES", WORKSPACES) / 2);
     if let Some((epoch, seq)) = cursor {
         let (at, reply) = link.send(
             churn,
@@ -342,6 +342,8 @@ fn snapshot_pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
         assert!(reply.get("delta").is_some() || reply.get("since_stale").is_some(), "{reply}");
     }
     Run {
+        rtt: link.profile.rtt,
+        bits_per_second: link.profile.bits_per_second,
         first_rows: first_rows.unwrap() - start,
         whole: now - start,
         bytes_down: link.bytes_down,
