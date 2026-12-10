@@ -221,6 +221,7 @@ tests/test_ci_pool_checkout_reuse_sparse.py
 tests/test_ci_pool_make_room.py
 tests/test_ci_pool_token_pick.py
 tests/test_ci_pool_tokens.py
+tests/test_ci_post_commit_status.py
 tests/test_ci_post_merge_batch_gallery_states.py
 tests/test_ci_post_merge_call_concurrency.py
 tests/test_ci_post_merge_checks.py
