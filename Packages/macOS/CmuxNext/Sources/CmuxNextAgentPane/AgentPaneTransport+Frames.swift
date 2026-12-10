@@ -333,7 +333,7 @@ extension AgentPaneTransport {
     /// (so `fileOpenRoots()` and `replyPathScope()` are untouched without a gesture).
     private func checkPathsInScope(_ box: FrameBox, extraStartRoot: ExtraStartRoot? = nil,
                                    includeGestureRoots: Bool = true) async -> Result<[String], AcpmuxPathPolicy.Refusal> {
-        var scopeRoots = roots()
+        var scopeRoots = await preparedRoots()
         if case .underHome(let folder) = extraStartRoot, !scopeRoots.contains(folder) { scopeRoots.append(folder) }
         let confirmedExact: [String] = if case .confirmedExact(let folder) = extraStartRoot { [folder] } else { [] }
         var scope = AcpmuxPathPolicy.Scope(roots: scopeRoots, gestureRoots: includeGestureRoots ? gestureRoots() : [],

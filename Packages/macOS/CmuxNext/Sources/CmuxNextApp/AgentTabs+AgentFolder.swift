@@ -43,7 +43,7 @@ extension AgentTabStore {
         let scoped = resolvedKey(tabKey(key, machine: machine ?? daemon?.machineID))
         if let daemon, !daemon.isLocal { return daemonForTabScoped(scoped) === daemon && remoteMachineID(of: scoped.key, machine: scoped.machine) == daemon.machineID ? views[scoped]?.model.terminalFolder : nil }
         let candidate = views[scoped].map(\.model.terminalFolder) ?? NewTerminalFolderPolicy.localPageFolder(newTabPages[scoped]?.page.cwd, agentHomes: Self.agentHomes)
-        guard let folder = candidate, daemonForTabScoped(scoped)?.isLocal == true, let host = record(for: scoped)?.record.host, host == localHost, WorkingURL.isDirectory(folder) else { return nil }
+        guard let folder = candidate, daemonForTabScoped(scoped)?.isLocal == true, let host = record(for: scoped)?.record.host, host == localHost, views[scoped]?.model.isFolder(folder) ?? WorkingURL.isDirectory(folder) else { return nil } // remembered per chat (#79699)
         return folder
     }
 

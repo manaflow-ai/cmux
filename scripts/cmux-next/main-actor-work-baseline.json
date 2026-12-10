@@ -21,7 +21,8 @@
   "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/AgentActivitySocketSource.swift": {
-  "JSON / property-list decode": 1
+  "JSON / property-list decode": 1,
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 2
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentActivity/AgentLaneStore+DebugChiefSubagents.swift": {
   "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 1
@@ -46,17 +47,22 @@
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/AgentTurnStateFeed.swift": {
   "JSON / property-list encode": 1,
-  "a main-actor Task per line or event (batch with MainActorLineBatch)": 1
+  "a main-actor Task per line or event (batch with MainActorLineBatch)": 1,
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 2
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/ChatsFeed.swift": {
   "JSON / property-list encode": 2,
-  "a main-actor Task per line or event (batch with MainActorLineBatch)": 1
+  "a main-actor Task per line or event (batch with MainActorLineBatch)": 1,
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 2
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/SidebarLaneStatus.swift": {
   "line split of a whole input": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxEnvironment+CloudConnections.swift": {
   "JSON / property-list encode": 1
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxEnvironment.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPageTerminations.swift": {
   "JSON / property-list encode": 1,
@@ -93,6 +99,9 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneGitBranchPullRequest.swift": {
   "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 2
  },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneGitDiscard+Files.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
+ },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneGitReviewThreads.swift": {
   "line split of a whole input": 1
  },
@@ -100,6 +109,7 @@
   "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 2
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneImageCopies+Menu.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1,
   "synchronous file write or file-system change": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneModel+Replies.swift": {
@@ -112,9 +122,11 @@
   "JSON / property-list encode": 2
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneProjectFiles.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1,
   "synchronous file write or file-system change": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneProjectInstructions.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1,
   "synchronous file write or file-system change": 2
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneRequest+Decoding.swift": {
@@ -126,11 +138,15 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneSavePanel.swift": {
   "synchronous file write or file-system change": 1
  },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneSchemeHandler.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
+ },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneScrollAnchors.swift": {
   "JSON / property-list decode": 1,
   "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneShell.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1,
   "process launch": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AgentPaneTheme.swift": {
@@ -192,6 +208,9 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Approvals/AcpmuxApprovalAnswerer.swift": {
   "JSON / property-list decode": 1
  },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/Approvals/AcpmuxPersonLine.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
+ },
  "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/ClickTraceControl.swift": {
   "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 1
  },
@@ -225,7 +244,8 @@
   "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/ChatSettingsPush.swift": {
-  "a main-actor Task per line or event (batch with MainActorLineBatch)": 1
+  "a main-actor Task per line or event (batch with MainActorLineBatch)": 1,
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/ChiefMove/ChiefMoveHandlers.swift": {
   "synchronous file write or file-system change": 2
@@ -256,6 +276,9 @@
   "JSON / property-list encode": 1,
   "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 1
  },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/CaptureSceneRegistry+Home.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
+ },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/DebugAXFrame.swift": {
   "Accessibility IPC (waits up to 6 s on an app that does not answer)": 8
  },
@@ -268,6 +291,9 @@
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/DebugAgentPaneClick.swift": {
   "JSON / property-list decode": 2
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/DebugAppearance.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Control/DebugChatOpenTrace.swift": {
   "JSON / property-list decode": 1
@@ -292,7 +318,8 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Feed/AcpmuxPermissionFeedBridge.swift": {
   "JSON / property-list decode": 2,
   "JSON / property-list encode": 1,
-  "a main-actor Task per line or event (batch with MainActorLineBatch)": 2
+  "a main-actor Task per line or event (batch with MainActorLineBatch)": 2,
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Feed/AgentDialogDesk.swift": {
   "JSON / property-list decode": 1,
@@ -300,6 +327,12 @@
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Feed/FeedApproveProofCheck.swift": {
   "JSON / property-list decode": 1
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextApp/FileExplorer/FileExplorerModel.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 2
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextApp/FileExplorer/FileExplorerOpenWithMenu.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Focus/DebugPaletteCapture.swift": {
   "synchronous file write or file-system change": 1
@@ -313,7 +346,11 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/ChiefInspectorPage.swift": {
   "JSON / property-list encode": 1
  },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/ExtensionHandlers.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
+ },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/SettingsHandlers.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1,
   "synchronous file write or file-system change": 2
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Handlers/WorkspacePullRequestLinks.swift": {
@@ -364,6 +401,18 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/ChangelogPageProvider.swift": {
   "JSON / property-list encode": 1
  },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/Files/FilePageService.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/Files/FileQuitDocument.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 3
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/Files/MarkdownShare/MarkdownLiveShareServer.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/FirstPartyPageSchemes.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 2
+ },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/PageFactory.swift": {
   "JSON / property-list decode": 2,
   "JSON / property-list encode": 5
@@ -393,6 +442,15 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Remote/SSHService+PersonKey.swift": {
   "JSON / property-list decode": 1
  },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Screenshots/ScreenshotOutput.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Server/ServerHelperClient.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Server/ServerReachService.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
+ },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Settings/MuseumArtSession.swift": {
   "string scan inside a loop": 1
  },
@@ -403,8 +461,14 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/TerminalHostDelegate.swift": {
   "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 1
  },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Themes/ThemeCatalog.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
+ },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Themes/WorkspaceBackgroundStore.swift": {
   "JSON / property-list encode": 1
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Viewers/CmuxPicker.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Viewers/ViewerRecents.swift": {
   "JSON / property-list decode": 1,
@@ -434,6 +498,7 @@
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFEngine+BrowsingData.swift": {
   "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 1,
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1,
   "synchronous file write or file-system change": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/CEF/CEFEngine+PageProfile.swift": {
@@ -468,7 +533,8 @@
   "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Engine/BrowserRestoredSession.swift": {
-  "JSON / property-list encode": 1
+  "JSON / property-list encode": 1,
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 2
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextBrowser/Engine/BrowserTab+DesignMode.swift": {
   "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 3
@@ -525,6 +591,9 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextCloudPlace/CloudPlaceFlows.swift": {
   "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 15
  },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextControl/ControlService.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
+ },
  "Packages/macOS/CmuxNext/Sources/CmuxNextControl/SessionConsent/SessionConsentResponder+Nightly.swift": {
   "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 1
  },
@@ -537,6 +606,12 @@
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/CloudRepositoryLocalRunner.swift": {
   "JSON / property-list encode": 1
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextDaemonService/RemoteFilePageFiles.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 3
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/BackdropImageStore.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextDesign/HoverCards/GroupHoverCardView.swift": {
   "line split of a whole input": 1
@@ -572,14 +647,36 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextFeedClient/FeedDaemonClient.swift": {
   "string scan inside a loop": 1
  },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextFiles/FileBrowserModel.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 2
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextFilesUI/FileSidebarView.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextFilesUI/FilesPaneView+Actions.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
+ },
  "Packages/macOS/CmuxNext/Sources/CmuxNextFloating/SleepyMode/SleepyMacLock.swift": {
   "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 1
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextHistory/History/LegacyHistoryFile.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextHome/NativeTranscript/HomeAttachmentIntake.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextHome/NativeTranscript/HomeNativeTranscriptView+AttachPaths.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextHome/NativeTranscript/HomePromisedFiles.swift": {
   "synchronous file write or file-system change": 2
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/ChiefBrainKeeper.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 2,
   "synchronous file write or file-system change": 1
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/ChiefBrainWatch.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextHomeEngine/ChiefSettleNotice.swift": {
   "synchronous file write or file-system change": 1
@@ -611,6 +708,7 @@
   "JSON / property-list encode": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextHostedChief/HostedChiefMigration.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1,
   "synchronous file write or file-system change": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextImportCards/BrowserImportOfferState.swift": {
@@ -627,6 +725,9 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Views/ChiefLauncherPanel.swift": {
   "string scan inside a loop": 1
  },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextLayout/Windows/IncognitoWorkspaceLedger.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
+ },
  "Packages/macOS/CmuxNext/Sources/CmuxNextMacScreen/MacScreenHubDebug.swift": {
   "JSON / property-list decode": 2,
   "JSON / property-list encode": 2
@@ -641,20 +742,40 @@
  "Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/MobileHostApproverSync.swift": {
   "JSON / property-list decode": 1,
   "JSON / property-list encode": 1,
-  "a main-actor Task per line or event (batch with MainActorLineBatch)": 2
+  "a main-actor Task per line or event (batch with MainActorLineBatch)": 2,
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/MobileStandbyAgent.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextNotifications/NotificationBannerFormatter.swift": {
   "line split of a whole input": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextNowPlaying/MediaRemoteAdapter.swift": {
   "a main-actor Task per line or event (batch with MainActorLineBatch)": 1,
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1,
   "process launch": 2
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Model/InstallFolderWatch.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 2
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextOnboarding/Page/OnboardingPageImages.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextPages/BackdropImagesPageProvider.swift": {
   "synchronous file write or file-system change": 1
  },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextPages/ChatQuoteOpeners.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextPages/LinkMenu.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 2
+ },
  "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageInputReadiness.swift": {
   "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 1
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageSchemeHandler.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextPages/PageScriptPipeline.swift": {
   "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 1
@@ -676,11 +797,15 @@
   "line split of a whole input": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextPalette/FolderPicker/PickerSession.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1,
   "synchronous file write or file-system change": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextPalette/FrecencyPersistence.swift": {
   "JSON / property-list decode": 1,
   "JSON / property-list encode": 1
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextPalette/PaletteQueryTargetParser.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextPalette/Scopes/PaletteController+RankFixture.swift": {
   "JSON / property-list encode": 1,
@@ -688,6 +813,12 @@
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextPhone/Android/AndroidScreenStream.swift": {
   "process launch": 1
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextPhone/Live/SimulatorKitRuntime.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextPhone/Live/SimulatorSurfaceSources.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextPhone/PhoneService.swift": {
   "synchronous file write or file-system change": 1
@@ -711,6 +842,12 @@
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextServer/MachineStorage/MachineStoragePopover.swift": {
   "main-actor-ok without an AppKit or Core Animation type (write main-actor-ok(NSView): ...)": 2
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextServer/ServerLaunchAgent.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/NotificationSounds/NotificationSoundPlayer.swift": {
+  "sound load or playback (NSSound: Core Audio start, file read)": 3
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/AutoArchive/AutoArchiveLedger.swift": {
   "JSON / property-list decode": 1,
@@ -739,6 +876,9 @@
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/GhosttyKeyClaims.swift": {
   "line split of a whole input": 1
+ },
+ "Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/GhosttyRuntime.swift": {
+  "path resolution or stat (realpath, getattrlist, stat, fileExists)": 1
  },
  "Packages/macOS/CmuxNext/Sources/CmuxNextTerminal/TerminalLaunchFrames.swift": {
   "JSON / property-list encode": 1

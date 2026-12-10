@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 public import CmuxNextWakeups
 public import Foundation
 
@@ -92,10 +93,21 @@ public final class NotificationSoundPlayer: NotificationSoundPlaying {
     /// The app's loader: a kept file or a path by reference (NSSound reads the file when it plays);
     /// a name is the system's cached lookup, copied so this instance's volume never changes another
     /// player's.
+    /// The sound plays, stops and changes volume on ``SoundQueue`` (``QueuedSound``): its first `play()`
+    /// starts Core Audio and reads the file, which stalled the main thread (#79699).
     public static func nsSound(_ name: String, _ file: URL?) -> (any NotificationSoundOutput)? {
-        if let file { return NSSound(contentsOf: file, byReference: true) }
-        let path = (name as NSString).expandingTildeInPath
-        return path.hasPrefix("/") ? NSSound(contentsOfFile: path, byReference: true) : NSSound(named: NSSound.Name(name))?.copy() as? NSSound
+        nsSound(name, file, on: SoundQueue())
+    }
+
+    /// ``nsSound(_:_:)`` played on `queue`.
+    static func nsSound(_ name: String, _ file: URL?, on queue: SoundQueue) -> (any NotificationSoundOutput)? {
+        let sound: NSSound?
+        if let file { sound = NSSound(contentsOf: file, byReference: true) }
+        else {
+            let path = (name as NSString).expandingTildeInPath
+            sound = path.hasPrefix("/") ? NSSound(contentsOfFile: path, byReference: true) : NSSound(named: NSSound.Name(name))?.copy() as? NSSound
+        }
+        return sound.map { QueuedSound($0, on: queue) }
     }
 }
 
@@ -107,3 +119,31 @@ public protocol NotificationSoundOutput: AnyObject {
 }
 
 extension NSSound: NotificationSoundOutput {}
+
+/// An `NSSound` driven on ``SoundQueue``: `play()`, `stop()` and the volume return at once on the
+/// main thread and happen on the queue, in order (#79699). The volume is kept here too, so a read
+/// never waits for the queue.
+final class QueuedSound: NotificationSoundOutput {
+    private let sound: NSSound
+    private let queue: SoundQueue
+    var volume: Float {
+        didSet { queue.setVolume(sound, volume) }
+    }
+
+    /// Takes `sound` over: from now on it is touched only on ``SoundQueue``.
+    init(_ sound: NSSound, on queue: SoundQueue) {
+        self.sound = sound
+        self.queue = queue
+        volume = sound.volume
+    }
+
+    @discardableResult func play() -> Bool {
+        queue.play(sound, volume: volume)
+        return true
+    }
+
+    @discardableResult func stop() -> Bool {
+        queue.stop(sound)
+        return true
+    }
+}

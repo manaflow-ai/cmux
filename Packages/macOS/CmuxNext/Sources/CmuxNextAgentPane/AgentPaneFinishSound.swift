@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextCompat
 
 /// The short sound a chat plays when something finishes (`pane.finishSound {kind}`): the page
 /// decides when and asks only when the person turned the sound on, so the host reads no cmux
@@ -42,8 +43,8 @@ public final class AgentPaneFinishSound {
     /// When the last sound started (`ProcessInfo.systemUptime`) and its kind; nil before the first.
     private var lastPlayed: TimeInterval?
     private var lastKind: Kind?
-    /// Each kind's sound, loaded once: a copy of the shared named sound, so its volume stays ours.
-    private var sounds: [Kind: NSSound] = [:]
+    /// Where this page's sounds load and play, off the main thread (#79699).
+    private let sounds = SoundQueue()
 
     /// A player that has played nothing yet.
     public init() {}
@@ -51,7 +52,7 @@ public final class AgentPaneFinishSound {
     /// Whether the system's "Play user interface sound effects" switch is on. It lives in the
     /// `com.apple.systemsound` domain; some systems write it to the global domain, so an explicit
     /// off in either wins. Unset means on, the system default.
-    static var systemAllowsUISounds: Bool {
+    nonisolated static var systemAllowsUISounds: Bool {
         let key = "com.apple.sound.uiaudio.enabled"
         let domains = [UserDefaults(suiteName: "com.apple.systemsound")?.object(forKey: key),
                        UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)?[key]]
@@ -65,19 +66,17 @@ public final class AgentPaneFinishSound {
     }
 
     /// Plays `kind`'s sound, unless the system switch is off or another sound started under
-    /// ``minimumGap`` ago. Returns at once: `NSSound.play()` plays in the background, and the sound
-    /// stops on its own at its end (a sound under a second; nothing loops).
+    /// ``minimumGap`` ago. Returns at once: the sound loads and plays on a ``SoundQueue`` (its first
+    /// `NSSound.play()` starts Core Audio: 491 ms on the main thread, #79699), and it stops on its own
+    /// at its end (a sound under a second; nothing loops).
     func play(_ kind: Kind) {
         let now = ProcessInfo.processInfo.systemUptime
         // A merge right after a turn's end still sounds: a bigger moment outranks the gap.
         let outranks = lastKind.map { kind.rank > $0.rank } ?? true
-        guard outranks || Self.admits(now: now, last: lastPlayed), Self.systemAllowsUISounds else { return }
-        guard let sound = sounds[kind] ?? (NSSound(named: kind.soundName)?.copy() as? NSSound) else { return }
-        sounds[kind] = sound
-        sound.volume = Self.volume
+        guard outranks || Self.admits(now: now, last: lastPlayed) else { return }
         lastPlayed = now
         lastKind = kind
-        if sound.isPlaying { sound.stop() }
-        sound.play()
+        // The system switch is two preference-domain reads: asked on the sound queue, not here.
+        sounds.play(named: kind.soundName.rawValue, volume: Self.volume, if: { Self.systemAllowsUISounds })
     }
 }
