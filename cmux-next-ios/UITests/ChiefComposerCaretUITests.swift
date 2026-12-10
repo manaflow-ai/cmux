@@ -285,7 +285,7 @@ final class ChiefComposerCaretUITests: XCTestCase {
 
         run.copyAll("his draft copied")
         run.clear()
-        run.paste("pasted")
+        run.paste("pasted", fallback: "the states of several menus get reset the menus once again\n")
         run.tapLineStart(1, "after a paste: a tap at the start")
         run.holdOnCaret(0.8, "after a paste: hold on the caret")
         run.watch(3, "after a paste, after the hold")
@@ -364,8 +364,9 @@ final class ChiefComposerCaretUITests: XCTestCase {
         run.focus()
         run.type(Self.azizDraft + " and more words wrap here", "two lines")
         run.selectAllAndDelete("select all, delete")
-        UIPasteboard.general.string = "first pasted line\nsecond pasted line\nthird pasted line"
-        run.paste("pasted three lines")
+        let threeLines = "first pasted line\nsecond pasted line\nthird pasted line"
+        UIPasteboard.general.string = threeLines
+        run.paste("pasted three lines", fallback: threeLines)
         run.delete(60, "deleted the paste")
         run.type("the states of several menus get resett ", "autocorrect at the line end")
         run.type("\n", "newline")
@@ -839,13 +840,22 @@ private final class Run {
         check(name)
     }
 
-    func paste(_ name: String) {
+    /// The edit menu's Paste; with no Paste item (a second tap first), `fallback` typed in its place.
+    /// Never reads the pasteboard from the test runner: text the app copied makes iOS 26.5 ask
+    /// "CmuxMobileAppUITests-Runner would like to paste from cmux", and the runner, blocked on its
+    /// own read, cannot answer it (a 26.5 run hung there).
+    func paste(_ name: String, fallback: String) {
         field.tap()
         let item = app.menuItems["Paste"]
-        if item.waitForExistence(timeout: 4) {
+        if !item.waitForExistence(timeout: 4) {
+            field.tap()
+            _ = item.waitForExistence(timeout: 3)
+        }
+        if item.exists {
             item.tap()
         } else {
-            field.typeText(UIPasteboard.general.string ?? "")
+            print("T58 NOTE \(look) | no Paste item: typed in its place")
+            field.typeText(fallback)
         }
         check(name)
     }
