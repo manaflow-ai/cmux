@@ -1,5 +1,4 @@
 import { describe, expect, mock, test } from "bun:test";
-import { existsSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createTranslator } from "use-intl/core";
 import { locales, type Locale } from "../i18n/routing";
@@ -65,36 +64,23 @@ describe("nightly download pages", () => {
     expect(html).not.toContain("releases/download/nightly-next/");
     // The page never shows the NIGHTLY icon.
     expect(html).not.toContain('src="/next/icon-96.webp"');
-    // The header carries the cmux logo; the tagline is the page heading.
+    // The hero carries the cmux logo, as on the home page; the tagline is the page heading.
+    expect(html).toContain('alt="cmux icon"');
     expect(html.match(/<h1[\s\S]*?<\/h1>/)?.[0]).toContain(enMessages.next.landing.tagline);
-    // The page closes on a call to action, with no NIGHTLY blurb.
-    expect(html).toContain(`>${enMessages.next.landing.ctaTitle}</h2>`);
+    // The page closes on the home page's Download and GitHub buttons, with no NIGHTLY blurb.
+    expect(html).toContain('id="download"');
     expect(html).not.toContain(enMessages.next.description);
     expect(html).not.toContain("cmux-nightly-macos.dmg");
   });
 
-  test("/next demos are real cmux NEXT recordings, each with a phone encode and poster", () => {
+  test("/next is the tour, then the FAQ and the home page's Community list", () => {
     const html = render(NextNightlyPage, "en");
-    const names = [...new Set([...html.matchAll(/src="\/next\/([\w-]+?)(?:-1032)?\.mp4"/g)].map((m) => m[1]))];
-    expect(names).toEqual(["demo", "chief", "browser-use", "computer-use", "sessions"]);
-    for (const name of names) {
-      expect(html).toContain(`src="/next/${name}-1032.mp4" type="video/mp4" media="(max-width: 640px)"`);
-      expect(html).toContain(`poster="/next/${name}-poster.webp"`);
-      for (const file of [`${name}.mp4`, `${name}-1032.mp4`, `${name}-poster.webp`]) {
-        expect(existsSync(new URL(`../public/next/${file}`, import.meta.url))).toBe(true);
-      }
-    }
-    // Muted and inline; the server never autoplays or downloads a clip.
-    expect(html.match(/<video[^>]*\bmuted\b[^>]*\bplaysInline\b[^>]*preload="none"/g)?.length).toBe(5);
-    expect(html).not.toMatch(/<video[^>]*autoPlay/);
-    // Each demo sits beside the features it shows; Browser Use and Computer
-    // Use share one section.
-    for (const demo of Object.values(enMessages.next.landing.showcases)) {
-      expect(html).toContain(`>${demo.title}</h3>`);
-      for (const point of Object.values(demo.points)) {
-        expect(html).toContain(`>${point.title}</strong>`);
-      }
-    }
+    expect(html).not.toContain("<video");
+    expect(html).not.toContain('class="next-card');
+    const faqAt = html.indexOf('id="faq"');
+    const communityAt = html.indexOf('data-dev="community"');
+    expect(faqAt).toBeGreaterThan(-1);
+    expect(communityAt).toBeGreaterThan(faqAt);
   });
 
   test("/nightly keeps downloading the classic cmux NIGHTLY DMG", () => {
@@ -114,27 +100,24 @@ describe("nightly download pages", () => {
       expect(html).toContain('href="/api/download/next"');
       expect(html).toContain("https://github.com/manaflow-ai/cmux/issues");
       if (locale !== "en") {
-        expect(html).toContain(`>${page.landing.showcases.chief.title.replace(/'/g, "&#x27;")}</h3>`);
-        expect(page.landing.showcases.chief.body).not.toBe(enMessages.next.landing.showcases.chief.body);
+        expect(html).toContain(`>${page.landing.faqTitle}<`);
         expect(page.description).not.toBe(enMessages.next.description);
         expect(page.download).not.toBe(enMessages.next.download);
       }
     }
   });
 
-  test("/next leads with the pitch, then the demos, and ends with the FAQ", () => {
+  test("/next leads with the pitch, then the FAQ", () => {
     const html = render(NextNightlyPage, "en");
     const landing = enMessages.next.landing;
     const order = [
-      landing.showcases.split.title,
-      landing.showcases.sessions.title,
       landing.faqTitle,
     ].map((title) => html.indexOf(`>${title}<`));
     expect(order.every((index) => index > -1)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     // The hero names the pitch and its subhead before the first section. The
     // English subhead is drawn with app-icon chips, so check its sentences' ends.
-    for (const text of [landing.tagline, "with Chief coordinating it all.", "a CLI for programmability."]) {
+    for (const text of [landing.tagline, "with Chief coordinating it all.", "for programmability."]) {
       const index = html.indexOf(text);
       expect(index).toBeGreaterThan(-1);
       expect(index).toBeLessThan(order[0]);
@@ -160,8 +143,9 @@ describe("nightly download pages", () => {
       "Fix rate limiter race",
       "eu-west staging",
       "PR #418 · rate-limit",
-      "git diff",
-      "Opus 5.5",
+      "zsh",
+      "cmux welcome",
+      "GPT-6.3 Astra",
     ]) {
       expect(html).toContain(`>${text}<`);
     }

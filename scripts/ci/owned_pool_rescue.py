@@ -199,12 +199,17 @@ workflow_dispatch on main) is watched exactly like a pull request run:
 pr_runner_pool.py may put it on an owned pool like a pull request, and its
 `changes` job uploads the
 same marker. It has no pull request, so in place of the pull request head it
-checks main's HEAD: once main has moved past the run's commit, a stuck run is
-cancelled but not re-run, because its completion makes
-ci-main-full-suite.yml dispatch the newer HEAD, and a re-run would only queue
-the older commit behind it in main's CI concurrency group. A refused job's
-failed jobs are re-run whether or not main moved, so a fleet refusal never
-leaves main's run red.
+checks main's HEAD, and main moving is not enough to drop the run: main moves
+all day, and a stuck main run cancelled for it left main with no finished full
+suite at all (five runs in a row on 2026-12-09, each cancelled while its macOS
+legs waited for a runner). Main runs are the verdict, and each dispatch has a
+concurrency group of its own (ci.yml's `-dispatch-<run_id>` suffix), so a
+re-run queues behind nothing. A stuck run is therefore cancelled and re-run like
+a pull request run; it is cancelled without a re-run only once a newer main
+dispatch of ci.yml has already finished with a verdict (any conclusion but
+cancelled), the newer verdict standing in for it (newer_main_verdicts()). A
+refused job's failed jobs are re-run whether or not main moved, so a fleet
+refusal never leaves main's run red.
 
 Dispatches of test-ios.yml and ios-screenshots.yml are watched exactly like an
 E2E run (DISPATCH_WORKFLOW_PATHS). Their `runner` job runs ios_runner_pool.py,
@@ -742,6 +747,30 @@ UNRESCUED_WORKFLOW_PATHS = {
     ".github/workflows/screen-stream-eval.yml":
         "feat-cmux-next only; its eval job names the literal glaeda-gateway-xcode-26.6 label on every attempt, so "
         "a re-run would not move it; a dispatched screen stream eval; a person re-runs it",
+    # Listed in feat-cmux-next's own copy until cmux#78831 retired it there; this guard read that copy's
+    # list, so they moved here.
+    ".github/workflows/auto-journey.yml":
+        "a manual feat-cmux-next journey (lane broker dispatch, nothing gates on it): its one job takes the "
+        "declared macos_26 pool, or the owned side label only while CI_BLACKSMITH_MACOS is off (note-350), so"
+        " a stuck or refused job ends at its 90-minute timeout and the dispatcher re-dispatches it",
+    ".github/workflows/ios-review-gate.yml":
+        "feat-cmux-next only: its reviewer-path legs take the review-gate lane's pick in plan (an owned "
+        "simulator mini) on attempt 1 and Blacksmith macOS 26 from attempt 2, so a stuck or refused leg ends "
+        "at its 120-minute timeout and a person's re-run lands on Blacksmith",
+    ".github/workflows/ios-sim-screenshot-loop.yml":
+        "feat-cmux-next only, informational (continue-on-error, not required): its loop job takes the owned "
+        "side label on attempt 1 while CI_PR_POOL_OWNED is 1 and MACOS_RUNNER_26 or Blacksmith macOS 26 on a "
+        "re-run, so a stuck or refused job ends at its 180-minute timeout and the next push or a person's "
+        "re-run moves it",
+    ".github/workflows/punch-pair-staging.yml":
+        "a manual feat-cmux-next measurement (RFD 0223 rows 5 and 8, workflow_dispatch only, nothing gates on"
+        " it): its pair job takes the owned side label only while CI_BLACKSMITH_MACOS is off and the declared"
+        " macos_26 pool otherwise, so a stuck or refused job ends at its 75-minute timeout and the person "
+        "re-dispatches it",
+    ".github/workflows/signing-keychain-macos.yml":
+        "feat-cmux-next's copy: its real-import job (a throwaway identity, only when real-import-plan says "
+        "run) takes vars.CI_SIDE_LANE_RUNNER or the declared macos_26 pool, so a stuck or refused job ends at"
+        " its 10-minute timeout and a person re-runs it",
 }
 # Every workflow this rescue acts on (target_from_event()); owned_pool_sources.py
 # must find no owned workflow outside it and UNRESCUED_WORKFLOW_PATHS.
@@ -2772,6 +2801,18 @@ class GitHub:
                       if isinstance(run, Mapping) and int(run.get("id") or 0) > run_id
                       and run.get("event") == "push" and run.get("conclusion") != "cancelled")
 
+    def newer_main_verdicts(self, path: str, run_id: int) -> list[int]:
+        """Ids of `path`'s workflow_dispatch runs on main newer than `run_id` that finished with a verdict (any
+        conclusion but cancelled), oldest first (one request): the only thing that makes a stuck main full-suite
+        run moot once main moved (pull_moved())."""
+        workflow = path.rsplit("/", 1)[-1]
+        data = self.request("GET", f"/actions/workflows/{workflow}/runs?branch={MAIN_BRANCH}"
+                                   "&event=workflow_dispatch&status=completed&per_page=20")
+        return sorted(int(run.get("id") or 0) for run in (data or {}).get("workflow_runs") or []
+                      if isinstance(run, Mapping) and int(run.get("id") or 0) > run_id
+                      and run.get("event") == "workflow_dispatch" and run.get("status") == "completed"
+                      and run.get("conclusion") not in (None, "", "cancelled"))
+
     def newer_head_runs(self, path: str, run_id: int, head_sha: str) -> list[tuple[int, int]]:
         """(id, attempt) of `path`'s pull request and dispatch runs at `head_sha` newer than `run_id`, not cancelled
         and no delivery run (never_fails_over()), finished or not, oldest first (one request): the runs that may
@@ -4024,10 +4065,16 @@ def pull_moved(api: GitHub, target: Target, sleep: Callable[[float], None],
     if (target.e2e or target.side) and not target.pr_number:
         return ""  # a dispatch or schedule has no head to move
     if target.main:
+        # Main moving alone never makes main's run moot: main moves all day, so that rule left main with no
+        # finished full suite (coordinator, 2026-12-09: "Main runs are the verdict"). Each dispatch has its own
+        # concurrency group, so a re-run queues behind nothing; only a newer finished verdict replaces this one.
         head = read(lambda: api.branch_head(MAIN_BRANCH), sleep, log)
-        if head != target.head_sha:
-            return (f"{MAIN_BRANCH} has moved on, and ci-main-full-suite.yml dispatches its new HEAD "
-                    "once this run completes")
+        if head == target.head_sha:
+            return ""
+        verdicts = read(lambda: api.newer_main_verdicts(target.path, target.run_id), sleep, log)
+        if verdicts:
+            return (f"{MAIN_BRANCH} has moved on, and a newer full-suite run on it ({verdicts[-1]}) "
+                    "already finished with a verdict")
         return ""
     pull = read(lambda: api.pull(target.pr_number), sleep, log)
     if pull.get("state") != "open":

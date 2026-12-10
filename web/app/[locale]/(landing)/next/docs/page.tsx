@@ -8,7 +8,8 @@ const page = nextDocPage("getting-started")!;
 export async function generateMetadata({ params }: { params: Promise<{ locale: string }> }) {
   const { locale } = await params;
   return {
-    title: page.title,
+    // The layout's "%s — cmux docs" template only reaches child segments, not this index page.
+    title: `${page.title} — cmux docs`,
     description: page.description,
     alternates: buildAlternates(locale, nextEditionHref("/docs")),
   };

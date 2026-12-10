@@ -238,7 +238,8 @@
     "changelog": "Ændringslog",
     "community": "Fællesskab",
     "jobs": "Ledige stillinger",
-    "github": "GitHub"
+    "github": "GitHub",
+    "classicDocs": "klassisk dokumentation"
   },
   "footer": {
     "product": "Produkt",
@@ -3544,6 +3545,10 @@
     "warning": "Nightly builds kan indeholde fejl eller ufærdige funktioner. Hvis noget går galt, rapportér det på <githubLink>GitHub</githubLink> eller i <discordLink>#nightly-bugs på Discord</discordLink> og skift tilbage til den stabile version."
   },
   "next": {
+    "pricing": {
+      "comingSoon": "Kommer snart.",
+      "classicLink": "Leder du efter planer til klassisk cmux? Se <link>priser for cmux classic</link>."
+    },
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Forhåndsversioner af den næste cmux-app",
     "metaTitle": "cmux — open source-multiplexeren til agentisk arbejde",
@@ -3552,6 +3557,7 @@
     "download": "Download NEXT NIGHTLY til Mac",
     "warning": "NEXT NIGHTLY-builds kan indeholde fejl eller ufærdige funktioner. Hvis noget går i stykker, så rapportér det på <githubLink>GitHub</githubLink> eller i <discordLink>#nightly-bugs på Discord</discordLink>, og skift tilbage til den stabile version.",
     "landing": {
+      "classicCallout": "Prøv <link>cmux classic</link>",
       "tagline": "Open source-multiplexeren til agentisk arbejde.",
       "subtitle": "Ghostty-terminaler, agentchats og Chromium-browsere i én app, med Chief til at koordinere det hele. Lodrette faner, notifikationsringe når agenter har brug for opmærksomhed, delte paneler og en CLI til programmerbarhed.",
       "requirements": "Apple silicon · macOS 14 eller nyere",
@@ -3559,39 +3565,39 @@
       "docsLink": "Læs dokumentationen",
       "showcases": {
         "split": {
-          "title": "Agenter, terminaler og browsere i ét vindue",
-          "body": "Start hvad som helst fra composeren i en ny fane, og del det op ved siden af det, du arbejder på.",
+          "title": "Ét vindue. Alle agenter.",
+          "body": "Spørg, del, kør og browse uden at forlade det.",
           "label": "cmux: et spørgsmål til en agentchat, derefter en terminal og en browser i opdelinger",
           "points": {
-            "chats": {
-              "title": "Agentchats",
-              "body": ": Claude Code, Codex, OpenCode og Pi, hver med sin egen model og indsats"
+            "ask": {
+              "title": "Spørg om alt",
+              "body": "Skriv i en ny fane, så tager en agent den derfra."
             },
-            "terminals": {
-              "title": "Ghostty-terminaler",
-              "body": ": kør enhver CLI-agent, som den er, fx codex --yolo"
+            "split": {
+              "title": "Del op",
+              "body": "⌘D åbner et panel til højre, ⇧⌘D nedenunder."
             },
-            "browser": {
-              "title": "Chromium-faner",
-              "body": ": med dine Chrome-udvidelser, din historik og dine logins"
+            "terminal": {
+              "title": "Enhver CLI",
+              "body": "Codex, Claude Code eller hvad som helst i en Ghostty-terminal."
             },
-            "splits": {
-              "title": "Opdelinger",
-              "body": ": ⌘D deler til højre, ⇧⌘D deler nedad"
+            "models": {
+              "title": "Vælg modellen",
+              "body": "Opus, Gemini eller GPT, valgt for hver chat."
             },
-            "columns": {
-              "title": "Rullende kolonner",
-              "body": ": kolonner i Niri-stil, skærme og rum (Spaces)"
+            "extensions": {
+              "title": "Dine udvidelser",
+              "body": "Rigtige Chromium-faner med dine Chrome-udvidelser."
             },
-            "rings": {
-              "title": "Notifikationsringe",
-              "body": ": en blå prik i sidepanelet, når en agent har brug for dig"
+            "keepGoing": {
+              "title": "Bliv ved",
+              "body": "Agenten svarer videre, mens du browser."
             }
           }
         },
         "chief": {
           "title": "Uddeleger til Chief",
-          "body": "Fortæl Chief, hvad du vil have gjort. Den starter agenter i deres egne arbejdsområder og melder tilbage med links.",
+          "body": "Fortæl Chief, hvad du vil have gjort. Den husker, hvordan du arbejder, starter agenter i deres egne arbejdsområder og melder tilbage med links.",
           "label": "cmux: Chief sender agenter afsted og rapporterer om arbejdsområder",
           "points": {
             "status": {
@@ -3606,15 +3612,15 @@
               "title": "Dit harness",
               "body": ": kør Chief på Claude Code eller Codex med din model og indsats"
             },
-            "home": {
-              "title": "Hjem",
-              "body": ": én chatliste til Chief og alle agenter"
+            "memory": {
+              "title": "Hukommelse",
+              "body": ": husker, hvad du fortæller den, på tværs af chats, i almindelige filer du kan læse og redigere"
             }
           }
         },
         "use": {
-          "title": "Agenter, der bruger din browser og din Mac",
-          "body": "Nævn @Browser Use eller @Computer Use i en hvilken som helst chat. Agenten arbejder i en browseropdeling ved siden af sin chat eller i dine andre apps i baggrunden.",
+          "title": "Agenter, der bruger din computer og browser",
+          "body": "Nævn @Computer Use eller @Browser Use i en hvilken som helst chat. Agenten åbner dine apps og klikker sig gennem sider i en browseropdeling, i baggrunden, uden at tage din markør.",
           "browserLabel": "cmux: en agent åbner cmux.com i en browseropdeling og finder dokumentationen",
           "computerLabel": "cmux: Computer Use åbner Lommeregner og lægger 9 + 10 sammen i baggrunden",
           "points": {
@@ -3662,6 +3668,7 @@
       },
       "faqTitle": "Ofte stillede spørgsmål",
       "faqMore": "Flere spørgsmål",
+      "communityMore": "Mere fra fællesskabet",
       "faq": {
         "whatIs": {
           "q": "Hvad er cmux?",
@@ -3692,8 +3699,8 @@
           "a": "Dem alle. Enhver agent, der kører i en terminal, virker i en cmux-terminal: Claude Code, Codex, Gemini CLI, OpenCode, Amp, Aider og resten. Agenter, der taler Agent Client Protocol, som Claude Code, Codex, OpenCode og Pi, kan også køre som chatfaner, der viser deres værktøjskald og diffs."
         },
         "orchestration": {
-          "q": "Kan den køre mange agenter på én gang?",
-          "a": "Ja. Chief, assistenten på Home-skærmen, starter agenter i deres egne arbejdsområder, holder øje med dem og siger til, når en har brug for dig. En subagent får sit eget arbejdsområde og sin egen chat, så du kan åbne den, læse den og stoppe den som enhver anden. <code>cmux agent launch-claude-teams</code> og <code>launch-codex-teams</code> kører holdkammerater som ruder."
+          "q": "Hvad er Chief?",
+          "a": "Chief, assistenten på Home-skærmen, starter agenter i deres egne arbejdsområder, holder øje med dem og siger til, når en har brug for dig. En subagent får sit eget arbejdsområde og sin egen chat, så du kan åbne den, læse den og stoppe den som enhver anden. <code>cmux agent launch-claude-teams</code> og <code>launch-codex-teams</code> kører holdkammerater som ruder."
         },
         "notifications": {
           "q": "Hvordan virker notifikationer?",
@@ -3745,6 +3752,22 @@
         }
       },
       "ctaTitle": "Dine agenter fortjener et bedre hjem."
+    },
+    "tryInCmux": {
+      "title": "Prøv det for alvor i cmux",
+      "download": "Download til Mac",
+      "notNow": "Ikke nu",
+      "chief": "Dette vindue er en forhåndsvisning. I cmux svarer Chief og starter agenter for dig.",
+      "agent": "Dette vindue er en forhåndsvisning. I cmux tager en agent den og går i gang.",
+      "unknownTitle": "Åbn {url} i cmux",
+      "unknownDetail": "Denne forhåndsvisning har kun få sider. I cmux er hver fane ægte Chromium med dine logins og udvidelser.",
+      "trail": {
+        "browserUse": "Agenter klikker sig gennem sider som denne med Browser Use i cmux.",
+        "bookmarks": "Bogmærker, historik og logins følger med dig i cmux.",
+        "extensions": "Dine Chrome-udvidelser kører i cmux' browserfaner.",
+        "profiles": "Hver browserprofil har sine egne logins i cmux.",
+        "menu": "Hele Chromium-menuen findes i cmux."
+      }
     }
   },
   "languageSwitcher": {
@@ -3804,7 +3827,10 @@
     "subtext": "Klik <link>her</link>, hvis dit download ikke er startet."
   },
   "testimonialSubtitles": {
-    "steipete": "Skaber af OpenClaw. Grundlægger af PSPDFKit."
+    "steipete": "Skaber af OpenClaw. Grundlægger af PSPDFKit.",
+    "mitchellh": "Skaber af Ghostty og grundlægger af HashiCorp",
+    "schrockn": "Skaber af Dagster. Medskaber af GraphQL.",
+    "egrefen": "Forskningsdirektør hos Google DeepMind"
   },
   "brandAssets": {
     "metaTitle": "Brandassets",

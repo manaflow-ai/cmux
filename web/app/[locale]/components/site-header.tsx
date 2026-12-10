@@ -36,6 +36,7 @@ export function SiteHeader({
 }) {
   const docsHref = edition === "next" ? nextEditionHref("/docs") : "/docs/getting-started";
   const homeHref = edition === "next" ? nextEditionHref("/") : "/";
+  const pricingHref = edition === "next" ? nextEditionHref("/pricing") : "/pricing";
   const t = useTranslations("nav");
   const tc = useTranslations("common");
   const locale = useLocale();
@@ -78,7 +79,10 @@ export function SiteHeader({
                 </BrandLogoLink>
               ) : (
                 <>
-                  <BrandLogoLink href={homeHref} className="flex items-center gap-2.5">
+                  <BrandLogoLink
+                    href={homeHref}
+                    className={`flex items-center ${edition === "next" ? "gap-1.5" : "gap-2.5"}`}
+                  >
                     <img
                       src="/logo.png"
                       alt="cmux"
@@ -115,7 +119,7 @@ export function SiteHeader({
                 </Link>
               </nav>
               <div className="flex items-center gap-3">
-                <GitHubStarsBadge />
+                <GitHubStarsBadge iconOnlyOnMobile />
                 <ThemeToggle />
                 <a
                   href={CMUX_NEXT_DOWNLOAD_PATH}
@@ -135,14 +139,18 @@ export function SiteHeader({
             <>
               {/* Center: nav links */}
               <nav className="hidden min-w-0 items-center justify-center gap-4 text-sm text-muted min-[940px]:flex">
-                <NavLinks docsHref={docsHref} />
+                <NavLinks docsHref={docsHref} pricingHref={pricingHref} />
               </nav>
 
               {/* Right: GitHub stars + Download + theme + mobile */}
               <div className="ml-auto flex min-w-0 items-center justify-end gap-3 min-[940px]:ml-0">
-                <GitHubStarsBadge />
+                <GitHubStarsBadge iconOnlyOnMobile />
                 <div className="hidden min-[940px]:block">
-                  <DownloadButton size="sm" location="navbar" />
+                  <DownloadButton
+                    size="sm"
+                    location="navbar"
+                    macHref={edition === "next" ? CMUX_NEXT_DOWNLOAD_PATH : undefined}
+                  />
                 </div>
                 <ThemeToggle />
                 <MobileDrawerToggle
@@ -219,7 +227,7 @@ export function SiteHeader({
             {t("community")}
           </Link>
           <ContentLocaleLink
-            href="/pricing"
+            href={pricingHref}
             currentLocale={locale}
             contentLocales={fallbackContentLocales}
             onClick={close}

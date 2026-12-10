@@ -4,6 +4,7 @@ import { getTranslations } from "next-intl/server";
 import { CMUX_NEXT_DOWNLOAD_PATH } from "@/app/lib/nightly-downloads";
 import { PRO_CHECKOUT_URL } from "@/app/lib/billing";
 import {
+  classicEditionHref,
   nextEditionHref,
   nextEditionLaunched,
   withNextEditionName,
@@ -11,8 +12,11 @@ import {
 import { Link } from "@/i18n/navigation";
 import { buildAlternates, openGraphDefaults, twitterSummary } from "@/i18n/seo";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
+import { BrandLogoLink } from "@/app/[locale]/components/brand-logo-link";
 import { DownloadButton } from "@/app/[locale]/components/download-button";
 import { GitHubButton } from "@/app/[locale]/components/github-button";
+import { WaitlistCallout } from "@/app/[locale]/components/waitlist-callout";
+import { CommunitySection } from "@/app/[locale]/components/community-section";
 import { CyclingTagline } from "./cycling-tagline";
 import {
   ClaudeMark,
@@ -21,7 +25,6 @@ import {
   OpenCodeMark,
 } from "./live-demo/brand-marks";
 import { LiveDemo } from "./live-demo/live-demo";
-import { NextDemos, type NextDemosCopy } from "./next-demos";
 import { NextShot } from "./next-shot";
 import "./next-landing.css";
 
@@ -62,15 +65,15 @@ export async function generateMetadata({
 
 const FAQ = [
   "whatIs",
-  "os",
   "ghostty",
   "browser",
-  "layout",
-  "platform",
-  "agents",
   "orchestration",
+  "agents",
   "notifications",
   "scriptable",
+  "os",
+  "layout",
+  "platform",
   "remote",
   "sessions",
   "shortcuts",
@@ -84,7 +87,7 @@ const FAQ = [
 ] as const;
 
 // The FAQ shows its first questions; the rest open under "More questions".
-const FAQ_SHOWN = 6;
+const FAQ_SHOWN = 7;
 
 const linkClass =
   "underline underline-offset-2 decoration-link-underline hover:decoration-foreground transition-colors";
@@ -140,7 +143,7 @@ const faqTags = {
 
 function BrowserChipIcon() {
   return (
-    <svg width="17" height="17" viewBox="0 0 135.47 135.47" aria-hidden="true">
+    <svg width="13" height="13" viewBox="0 0 135.47 135.47" aria-hidden="true">
       <path
         d="m67.733 67.733 29.33 16.933-29.33 50.8c37.408 0 67.733-30.325 67.733-67.733 0-12.341-3.3168-23.901-9.0837-33.867h-58.65z"
         fill="#afccf9"
@@ -178,38 +181,68 @@ function HeroSubtitle({ subtitle, className }: { subtitle: string; className: st
   return (
     <p className={className}>
       Ghostty{" "}
-      <span className="next-chip next-chip-ghostty next-chip-tilt-l" aria-hidden="true">
+      <ChipLink href="https://github.com/ghostty-org/ghostty" label="Ghostty" className="next-chip-ghostty next-chip-tilt-l">
         <img
           src="/next/live/ghostty-icon.png"
           alt=""
-          width={31}
-          height={31}
+          width={24}
+          height={24}
           className="next-chip-ghostty-img"
           draggable={false}
         />
-      </span>{" "}
+      </ChipLink>{" "}
       terminals, agent chats{" "}
-      <span className="next-chip-stack" aria-hidden="true">
-        <span className="next-chip next-chip-tilt-l">
-          <ClaudeMark size={14} />
-        </span>
-        <span className="next-chip next-chip-tilt-s">
-          <OpenAIMark size={14} className="text-foreground" />
-        </span>
-        <span className="next-chip next-chip-tilt-r">
-          <GeminiMark size={14} idSuffix="hero" />
-        </span>
-        <span className="next-chip next-chip-tilt-s">
-          <OpenCodeMark size={12} className="text-foreground" />
-        </span>
+      <span className="next-chip-stack">
+        <ChipLink href="https://www.claude.com/product/claude-code" label="Claude Code" className="next-chip-tilt-l">
+          <ClaudeMark size={11} />
+        </ChipLink>
+        <ChipLink href="https://openai.com/codex/" label="Codex" className="next-chip-tilt-s">
+          <OpenAIMark size={11} className="text-foreground" />
+        </ChipLink>
+        <ChipLink href="https://github.com/google-gemini/gemini-cli" label="Gemini CLI" className="next-chip-tilt-r">
+          <GeminiMark size={11} idSuffix="hero" />
+        </ChipLink>
+        <ChipLink href="https://opencode.ai" label="OpenCode" className="next-chip-tilt-s">
+          <OpenCodeMark size={9} className="text-foreground" />
+        </ChipLink>
       </span>
       , and Chromium{" "}
-      <span className="next-chip next-chip-chromium next-chip-tilt-r" aria-hidden="true">
+      <ChipLink href="https://www.chromium.org" label="Chromium" className="next-chip-chromium next-chip-tilt-r">
         <BrowserChipIcon />
-      </span>{" "}
+      </ChipLink>{" "}
       browsers in one app with Chief coordinating it all. Vertical tabs, notification rings
-      when agents need attention, split panes, and a CLI for programmability.
+      when agents need attention, split panes, and a{" "}
+      <Link href={nextEditionHref("/docs/cli")} className={linkClass}>
+        CLI
+      </Link>{" "}
+      for programmability.
     </p>
+  );
+}
+
+/** A hero app-icon chip that links to the app it shows. */
+function ChipLink({
+  href,
+  label,
+  className,
+  children,
+}: {
+  href: string;
+  label: string;
+  className: string;
+  children: ReactNode;
+}) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={label}
+      title={label}
+      className={`next-chip next-chip-link ${className}`}
+    >
+      {children}
+    </a>
   );
 }
 
@@ -223,6 +256,7 @@ function HeroSubtitle({ subtitle, className }: { subtitle: string; className: st
  */
 export default function NextLandingPage() {
   const t = useTranslations("next");
+  const tc = useTranslations("common");
   const locale = useLocale();
   const tagline = t("landing.tagline");
 
@@ -262,13 +296,22 @@ export default function NextLandingPage() {
           __html: JSON.stringify(faqJsonLd).replace(/</g, "\\u003c"),
         }}
       />
-      <SiteHeader edition="next" />
+      {/* The same header as the cmux.com home page: the logo sits in the
+          hero instead. */}
+      <SiteHeader edition="next" hideLogo />
 
-      <main className="mx-auto w-full max-w-4xl px-6 py-16 sm:py-24">
+      <main className="mx-auto w-full max-w-2xl px-6 py-16 sm:py-24">
+        <div className="mb-10 flex items-center gap-4" data-dev="header">
+          <BrandLogoLink href={nextEditionHref("/")} className="shrink-0">
+            <img src="/logo.png" alt="cmux icon" width={48} height={48} className="rounded-xl" />
+          </BrandLogoLink>
+          <p className="text-2xl font-semibold tracking-tight">cmux</p>
+        </div>
+
         {/* English cycles the blank in "The open-source ___ multiplexer for
             agentic work." through the c-words; other locales keep the static
             tagline until they have their own word list. */}
-        <h1 className="mb-4 text-[24px] font-medium leading-snug tracking-[-0.02em] text-foreground sm:text-[30px]">
+        <h1 className="mb-3 text-lg leading-relaxed text-foreground">
           {locale === "en" ? (
             <CyclingTagline
               as="span"
@@ -283,7 +326,7 @@ export default function NextLandingPage() {
         </h1>
         <HeroSubtitle
           subtitle={t("landing.subtitle")}
-          className="text-[17px] leading-[1.75] text-muted text-pretty sm:text-[19px]"
+          className="text-base leading-normal text-muted text-pretty"
         />
 
         <div style={{ marginTop: 21, marginBottom: 10 }}>{downloads("next-hero")}</div>
@@ -293,14 +336,19 @@ export default function NextLandingPage() {
           <Link href={nextEditionHref("/docs")} className={linkClass}>
             {t("landing.docsLink")}
           </Link>
+          {" · "}
+          {/* The way back to classic cmux, mirroring the home page's "New: try cmux NEXT" line. */}
+          {t.rich("landing.classicCallout", {
+            link: (chunks) => (
+              <Link href={classicEditionHref("/")} className={linkClass}>
+                {chunks}
+              </Link>
+            ),
+          })}
         </p>
 
-        {/* The interactive cmux NEXT tour (#78178) and the demos bleed wider
-            than the text column but stay inside the viewport with a 1.5rem
-            gutter, like the home page screenshot. */}
-        <div className="next-hero-stage relative left-1/2 mt-12 w-[min(84rem,100vw_-_3rem)] -translate-x-1/2 rounded-[14px]">
-          <div className="next-hero-art" aria-hidden="true" />
-          <div className="next-hero-art-bottom" aria-hidden="true" />
+        {/* The interactive cmux NEXT tour (#78178), on the plain page. */}
+        <div className="next-hero-stage mt-6 overflow-hidden">
           <div className="next-hero-window-wrap">
             <LiveDemo label={withNextEditionName(t("landing.heroAlt"))} />
             <noscript>
@@ -311,11 +359,7 @@ export default function NextLandingPage() {
           </div>
         </div>
 
-        <div className="relative left-1/2 my-20 w-[min(84rem,100vw_-_3rem)] -translate-x-1/2">
-          <NextDemos copy={t.raw("landing.showcases") as NextDemosCopy} />
-        </div>
-
-        <section id="faq" className="mb-10 max-w-2xl pt-8">
+        <section id="faq" className="mb-10 mt-6 sm:mt-8">
           <h2 className="mb-3 text-xs font-medium tracking-tight text-muted">
             {t("landing.faqTitle")}
           </h2>
@@ -333,18 +377,33 @@ export default function NextLandingPage() {
           </details>
         </section>
 
-        {/* Closing call to action on a painted sky, as wide as the demos. */}
-        <section
-          id="download"
-          className="next-cta relative left-1/2 mt-16 flex w-[min(84rem,100vw_-_3rem)] -translate-x-1/2 flex-col items-center justify-center gap-7 overflow-hidden rounded-[14px] px-6 py-24 text-center sm:py-32"
-        >
-          <h2 className="relative text-[28px] font-semibold tracking-[-0.03em] text-white text-balance sm:text-[40px]">
-            {t("landing.ctaTitle")}
-          </h2>
-          <div className="relative">
-            <DownloadButton location="next-bottom" macHref={CMUX_NEXT_DOWNLOAD_PATH} />
-          </div>
-        </section>
+        <CommunitySection
+          className="mb-10 pt-8"
+          fold={{ shown: 12, label: t("landing.communityMore") }}
+        />
+
+        {/* Bottom CTA, as on the home page. */}
+        <div id="download" className="mt-12 flex flex-wrap items-center justify-center gap-3">
+          <DownloadButton location="next-bottom" macHref={CMUX_NEXT_DOWNLOAD_PATH} />
+          <GitHubButton />
+        </div>
+        <div className="mt-3 flex justify-center">
+          <WaitlistCallout location="next-bottom" />
+        </div>
+        <div className="mt-6 flex justify-center gap-4">
+          <Link
+            href={nextEditionHref("/docs")}
+            className="text-sm text-muted hover:text-foreground transition-colors underline underline-offset-2 decoration-link-underline hover:decoration-foreground"
+          >
+            {tc("readTheDocs")}
+          </Link>
+          <Link
+            href="/docs/changelog"
+            className="text-sm text-muted hover:text-foreground transition-colors underline underline-offset-2 decoration-link-underline hover:decoration-foreground"
+          >
+            {tc("viewChangelog")}
+          </Link>
+        </div>
       </main>
     </div>
   );

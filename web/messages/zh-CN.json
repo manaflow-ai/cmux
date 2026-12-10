@@ -238,7 +238,8 @@
     "changelog": "更新日志",
     "community": "社区",
     "jobs": "招聘",
-    "github": "GitHub"
+    "github": "GitHub",
+    "classicDocs": "经典版文档"
   },
   "footer": {
     "product": "产品",
@@ -3547,6 +3548,10 @@
     "warning": "每夜构建可能包含错误或不完整的功能。如果遇到问题，请在 <githubLink>GitHub</githubLink> 或 <discordLink>Discord 的 #nightly-bugs</discordLink> 上报告，并切换回稳定版。"
   },
   "next": {
+    "pricing": {
+      "comingSoon": "即将推出。",
+      "classicLink": "在找经典版 cmux 的方案？请查看 <link>cmux classic 定价</link>。"
+    },
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "下一代 cmux 应用的预览构建",
     "metaTitle": "cmux — 面向 agent 工作的开源复用器",
@@ -3555,6 +3560,7 @@
     "download": "下载 Mac 版 NEXT NIGHTLY",
     "warning": "NEXT NIGHTLY 构建可能包含错误或不完整的功能。如果遇到问题，请在 <githubLink>GitHub</githubLink> 或 <discordLink>Discord 的 #nightly-bugs</discordLink> 上报告，并切换回稳定版。",
     "landing": {
+      "classicCallout": "试用 <link>cmux classic</link>",
       "tagline": "面向 agent 工作的开源复用器。",
       "subtitle": "Ghostty 终端、agent 聊天和 Chromium 浏览器集于一个应用，由 Chief 统筹一切。支持垂直标签页、agent 需要关注时的通知环、分割面板，以及用于可编程性的 CLI。",
       "requirements": "Apple silicon · macOS 14 或更高版本",
@@ -3562,39 +3568,39 @@
       "docsLink": "阅读文档",
       "showcases": {
         "split": {
-          "title": "agent、终端和浏览器，尽在一个窗口",
-          "body": "从新标签页的输入框开始任何事，然后把它分屏放在你正在做的事情旁边。",
+          "title": "一个窗口，所有 agent。",
+          "body": "提问、分屏、运行、浏览，都不用离开它。",
           "label": "cmux：向 agent 聊天提问，然后分屏打开终端和浏览器",
           "points": {
-            "chats": {
-              "title": "agent 聊天",
-              "body": "：Claude Code、Codex、OpenCode 和 Pi，各自使用自己的模型和推理强度"
+            "ask": {
+              "title": "随便问",
+              "body": "在新标签页里输入，agent 就会接手。"
             },
-            "terminals": {
-              "title": "Ghostty 终端",
-              "body": "：原样运行任何 CLI agent，比如 codex --yolo"
-            },
-            "browser": {
-              "title": "Chromium 标签页",
-              "body": "：带着你的 Chrome 扩展、历史记录和登录状态"
-            },
-            "splits": {
+            "split": {
               "title": "分屏",
-              "body": "：⌘D 向右分屏，⇧⌘D 向下分屏"
+              "body": "⌘D 在右侧打开窗格，⇧⌘D 在下方。"
             },
-            "columns": {
-              "title": "可滚动的列",
-              "body": "：Niri 风格的列、屏幕和空间"
+            "terminal": {
+              "title": "运行任意 CLI",
+              "body": "Codex、Claude Code 或其他任何工具，都在 Ghostty 终端里运行。"
             },
-            "rings": {
-              "title": "通知环",
-              "body": "：agent 需要你时，侧边栏出现蓝点"
+            "models": {
+              "title": "选择模型",
+              "body": "Opus、Gemini 或 GPT，每个聊天单独选。"
+            },
+            "extensions": {
+              "title": "带上你的扩展",
+              "body": "真正的 Chromium 标签页，装着你的 Chrome 扩展。"
+            },
+            "keepGoing": {
+              "title": "继续工作",
+              "body": "你浏览的时候，agent 会继续回答。"
             }
           }
         },
         "chief": {
           "title": "交给 Chief",
-          "body": "告诉 Chief 你想完成什么。它会在各自的工作区里启动 agent，并带着链接向你汇报。",
+          "body": "告诉 Chief 你想完成什么。它记得你的工作方式，会在各自的工作区里启动 agent，并带着链接向你汇报。",
           "label": "cmux：Chief 派出 agent 并汇报工作区状态",
           "points": {
             "status": {
@@ -3609,15 +3615,15 @@
               "title": "你的 harness",
               "body": "：让 Chief 运行在 Claude Code 或 Codex 上，用你选的模型和推理强度"
             },
-            "home": {
-              "title": "主页",
-              "body": "：Chief 和所有 agent 的聊天集中在一个列表"
+            "memory": {
+              "title": "记忆",
+              "body": "：跨聊天记住你告诉它的事，存成你能阅读和编辑的普通文件"
             }
           }
         },
         "use": {
-          "title": "会用浏览器和 Mac 的 agent",
-          "body": "在任意聊天中提及 @Browser Use 或 @Computer Use。agent 会在聊天旁的浏览器分屏中工作，或在后台使用你的其他应用。",
+          "title": "会用你的电脑和浏览器的智能体",
+          "body": "在任意聊天中提及 @Computer Use 或 @Browser Use。智能体会打开你的应用，并在浏览器分屏中点击浏览网站，全程在后台进行，不占用你的光标。",
           "browserLabel": "cmux：agent 在浏览器分屏中打开 cmux.com 并找到文档",
           "computerLabel": "cmux：Computer Use 在后台打开计算器并计算 9 + 10",
           "points": {
@@ -3665,6 +3671,7 @@
       },
       "faqTitle": "常见问题",
       "faqMore": "更多问题",
+      "communityMore": "更多社区评价",
       "faq": {
         "whatIs": {
           "q": "什么是 cmux？",
@@ -3695,8 +3702,8 @@
           "a": "全部支持。任何能在终端里运行的智能体都能在 cmux 终端中运行：Claude Code、Codex、Gemini CLI、OpenCode、Amp、Aider 等。支持 Agent Client Protocol 的智能体，如 Claude Code、Codex、OpenCode 和 Pi，还能以对话标签页的形式运行，显示工具调用和差异。"
         },
         "orchestration": {
-          "q": "能同时运行很多智能体吗？",
-          "a": "可以。Home 屏幕上的助手 Chief 会在各自的工作区里启动智能体，盯着它们，并在有智能体需要你时通知你。每个子智能体都有自己的工作区和对话，你可以像对待其他智能体一样打开、查看和停止它。<code>cmux agent launch-claude-teams</code> 和 <code>launch-codex-teams</code> 会把队友作为窗格运行。"
+          "q": "Chief 是什么？",
+          "a": "Home 屏幕上的助手 Chief 会在各自的工作区里启动智能体，盯着它们，并在有智能体需要你时通知你。每个子智能体都有自己的工作区和对话，你可以像对待其他智能体一样打开、查看和停止它。<code>cmux agent launch-claude-teams</code> 和 <code>launch-codex-teams</code> 会把队友作为窗格运行。"
         },
         "notifications": {
           "q": "通知是如何工作的？",
@@ -3748,6 +3755,22 @@
         }
       },
       "ctaTitle": "你的代理值得一个更好的家。"
+    },
+    "tryInCmux": {
+      "title": "在 cmux 中真正试试",
+      "download": "下载 Mac 版",
+      "notNow": "暂不",
+      "chief": "此窗口是预览。在 cmux 中，Chief 会回答并为你启动智能体。",
+      "agent": "此窗口是预览。在 cmux 中，智能体会接手并开始工作。",
+      "unknownTitle": "在 cmux 中打开 {url}",
+      "unknownDetail": "此预览只有几个页面。在 cmux 中，每个标签页都是真正的 Chromium，带有你的登录和扩展。",
+      "trail": {
+        "browserUse": "在 cmux 中，智能体用 Browser Use 浏览这样的页面。",
+        "bookmarks": "书签、历史记录和登录都会随你进入 cmux。",
+        "extensions": "你的 Chrome 扩展在 cmux 的浏览器标签页中运行。",
+        "profiles": "在 cmux 中，每个浏览器配置文件都保留自己的登录。",
+        "menu": "完整的 Chromium 菜单在 cmux 中。"
+      }
     }
   },
   "languageSwitcher": {
@@ -3807,7 +3830,10 @@
     "subtext": "如果下载没有开始，请点击<link>这里</link>。"
   },
   "testimonialSubtitles": {
-    "steipete": "OpenClaw 创建者。PSPDFKit 创始人。"
+    "steipete": "OpenClaw 创建者。PSPDFKit 创始人。",
+    "mitchellh": "Ghostty 作者，HashiCorp 创始人",
+    "schrockn": "Dagster 作者，GraphQL 联合作者。",
+    "egrefen": "Google DeepMind 研究总监"
   },
   "brandAssets": {
     "metaTitle": "品牌素材",

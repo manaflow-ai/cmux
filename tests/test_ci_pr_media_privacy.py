@@ -1359,6 +1359,31 @@ class PublishWorkflowTests(unittest.TestCase):
         self.assertEqual(install.count("apt-get"), install.count("apt-get -o DPkg::Lock::Timeout="))
 
 
+class OcrRetryTests(unittest.TestCase):
+    """A starved Mac's accurate Vision read fails with a nil error; it is retried, never swapped for a weaker read."""
+
+    def tool(self, directory: Path, fail_first: int) -> Path:
+        counter = directory / "count"
+        script = directory / "ocr"
+        script.write_text(f'#!/bin/sh\nn=$(cat {counter} 2>/dev/null || echo 0); n=$((n+1)); echo $n > {counter}\n'
+                          f'if [ $n -le {fail_first} ]; then echo nilError >&2; exit 133; fi\necho hello\n')
+        script.chmod(0o755)
+        return script
+
+    def run_ocr(self, fail_first: int):
+        with tempfile.TemporaryDirectory() as raw, mock.patch.object(privacy, "OCR_RETRY_WAIT_S", (0, 0)):
+            directory = Path(raw)
+            return privacy.ocr_file(str(self.tool(directory, fail_first)), directory / "a.png"), \
+                int((directory / "count").read_text())
+
+    def test_a_failed_read_is_retried(self):
+        self.assertEqual(self.run_ocr(2), (["hello"], 3))
+
+    def test_every_try_failing_fails_closed_with_the_retry_named(self):
+        with self.assertRaisesRegex(RuntimeError, r"held unreadable.*Retry when this Mac is less loaded"):
+            self.run_ocr(3)
+
+
 class WorkflowTests(unittest.TestCase):
     def test_the_tick_is_one_ls_remote_and_the_scan_writes_only_contents(self) -> None:
         workflow = yaml.safe_load((ROOT / ".github/workflows/pr-media-privacy.yml").read_text())
