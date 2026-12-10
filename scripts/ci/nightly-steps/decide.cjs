@@ -105,6 +105,13 @@ const isMainRef = requestedRef === 'main';
 // `rc/<version>` branches publish the RC channel. Any other
 // non-main ref is a branch dogfood run that publishes nothing.
 const isRcRef = requestedRef.startsWith('rc/');
+// `rc/dry/<name>` is the RC build that publishes nothing: the same RC identity, variants (universal + thin arm64
+// + thin x86_64), signing and notarization as `rc/<version>`, then the branch-dogfood publish path (workflow
+// artifacts only): no tag, release, feed or appcast. Leo, 2026-12-10: "make sure it's only for the release
+// candiddate and its workflow an making it good without actually releasing ... make sure we can compile aon
+// intel mac and the stuff is repeatable".
+const isRcDryRun = isRcRef && requestedRef.startsWith('rc/dry/');
+core.setOutput('rc_dry_run', isRcDryRun ? 'true' : 'false');
 // `nightly-next` publishes the cmux-next track (see the header).
 const isNextRef = requestedRef === 'nightly-next';
 const isTrackRef = isMainRef || isNextRef;
@@ -291,7 +298,7 @@ if (process.env.CONTINUE_ONLY === 'true' && !continueOnly) {
   core.setFailed('nightly_next_continue_only runs only on nightly-next');
 }
 core.setOutput('continue_only', continueOnly ? 'true' : 'false');
-const alreadyPublished = !continueOnly && !buildOnly && !forceBuild && (isTrackRef || isRcRef) && publishedSha === headSha;
+const alreadyPublished = !continueOnly && !buildOnly && !forceBuild && (isTrackRef || (isRcRef && !isRcDryRun)) && publishedSha === headSha;
 let shouldBuild = !seedOnly && !alreadyPublished && (buildOnly || !isTrackRef || forceBuild || nightlySha !== headSha);
 if (resumeOutsideLoop) shouldBuild = false;
 // The six-hour schedule only warms caches downstream, and keeps
@@ -457,7 +464,10 @@ if (resumeOutsideLoop) {
 }
 core.notice(decisionReason);
 
-const shouldPublish = !seedOnly && (isTrackRef || isRcRef) && !buildOnly && !fastBuild;
+const shouldPublish = !seedOnly && (isTrackRef || (isRcRef && !isRcDryRun)) && !buildOnly && !fastBuild;
+if (isRcDryRun) {
+  core.notice(`RC dry run (${requestedRef}): builds, signs and notarizes the RC variants and publishes nothing.`);
+}
 const appBuildSelected = shouldBuild && !pushThrottled && !scheduledCacheOnly;
 // NIGHTLY_NEXT_WRITER governs publication: a nightly-next run that
 // publishes builds only while the Mac is the writer. Runs that never
@@ -547,7 +557,10 @@ core.setOutput('notary_test', notaryTest ? 'true' : 'false');
 core.setOutput('notary_test_browser_data', browserDataOut ? 'true' : 'false');
 core.setOutput('no_publish', notaryPaused || notaryTest ? 'true' : 'false');
 // NIGHTLY_NEXT_ONE_JOB=on: nightly-next-one builds, signs, notarizes and publishes in one job on one Mac (Leo, 2026-11-12).
-const oneJob = isNextRef && (context.eventName === 'push' || Boolean(process.env.LOOP_RETRY)) && track === 'nightly-next' && shouldPublish && !notaryPaused && !notaryTest && !continueOnly && !unsignedResume && !republish && !fastBuild && process.env.NIGHTLY_NEXT_ONE_JOB === 'on';
+// A plain manual dispatch of nightly-next takes the one-Mac path too, once the workflow's gates read one_job
+// (always, no switch): no source, signed app, DMG or daemon goes between Macs through GitHub (Leo, 2026-12-10).
+const oneJobDispatch = context.eventName === 'workflow_dispatch';
+const oneJob = isNextRef && (context.eventName === 'push' || Boolean(process.env.LOOP_RETRY) || oneJobDispatch) && track === 'nightly-next' && shouldPublish && !notaryPaused && !notaryTest && !continueOnly && !unsignedResume && !republish && !fastBuild && process.env.NIGHTLY_NEXT_ONE_JOB === 'on';
 core.setOutput('one_job', oneJob ? 'true' : 'false');
 if (notaryTest) {
   core.notice(`cx-f58x notary test (${notaryProbe ? 'production-identity probe, ' : ''}import ${importVariant}): one app notary submission, nothing published.`);
