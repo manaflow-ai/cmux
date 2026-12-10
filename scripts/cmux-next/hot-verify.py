@@ -2094,6 +2094,7 @@ def seed_github_refs_wasm(tree: Path, run=subprocess.run) -> None:
     out = tree / "webviews/src/githubRefs.wasm.ts"
     tui = tree / "cmux-tui"
     crate = tui / "crates/cmux-github-refs"
+    scratch = None
     try:
         if not gen.is_file() or not WORKSPACE_BUILD.search(gen.read_text()):
             return
@@ -2106,8 +2107,9 @@ def seed_github_refs_wasm(tree: Path, run=subprocess.run) -> None:
         root = (tui / "Cargo.toml").read_text() if (tui / "Cargo.toml").is_file() else ""
         edition = (re.search(r'(?m)^edition\s*=\s*"([^"]+)"', root) or [None, "2024"])[1]
         rust = (re.search(r'(?m)^rust-version\s*=\s*"([^"]+)"', root) or [None, "1.91"])[1]
-        scratch = cache_dir() / "github-refs-standalone"
-        shutil.rmtree(scratch, ignore_errors=True)
+        # Its own folder per look: two looks at once must not wipe each other's (cargo locks the shared target).
+        cache_dir().mkdir(parents=True, exist_ok=True)
+        scratch = Path(tempfile.mkdtemp(prefix="github-refs-", dir=cache_dir()))
         shutil.copytree(crate / "src", scratch / "src")
         if (tui / "rust-toolchain.toml").is_file():
             shutil.copy2(tui / "rust-toolchain.toml", scratch / "rust-toolchain.toml")
@@ -2135,6 +2137,9 @@ def seed_github_refs_wasm(tree: Path, run=subprocess.run) -> None:
         log(f"built cmux-github-refs on its own for {out.relative_to(tree)}")
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         log(f"cmux-github-refs on its own: {error}; the head's generator tries its own build")
+    finally:
+        if scratch is not None:
+            shutil.rmtree(scratch, ignore_errors=True)
 
 
 def web_checkout(repo: Path, head: str, scratch: Path, pool: Path | None = None, state: dict | None = None) -> Path:

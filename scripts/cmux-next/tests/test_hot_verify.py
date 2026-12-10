@@ -3252,6 +3252,8 @@ class GithubRefsSeedTest(unittest.TestCase):
         def run(cmd, **kw):
             calls.append((cmd, kw))
             if cmd[0] == "cargo":
+                manifest = Path(cmd[cmd.index("--manifest-path") + 1])
+                calls.append(("manifest", manifest, manifest.read_text()))
                 if fail:
                     return subprocess.CompletedProcess(cmd, 101, "", "error: could not compile")
                 wasm = Path(kw["env"]["CARGO_TARGET_DIR"]) / "wasm32-unknown-unknown/release/cmux_github_refs.wasm"
@@ -3281,11 +3283,11 @@ class GithubRefsSeedTest(unittest.TestCase):
             out = (tree / "webviews/src/githubRefs.wasm.ts").read_text().split("\n")
             self.assertEqual(out[1], f"// source {self.key(tree)}", "the head's generator must see its own key and skip")
             self.assertIn('"AGFzbQ=="', out[3])
-            cargo = next(cmd for cmd, _ in calls if cmd[0] == "cargo")
-            manifest = Path(cargo[cargo.index("--manifest-path") + 1])
+            _, manifest, text = next(call for call in calls if call[0] == "manifest")
             self.assertNotEqual(manifest, tree / "cmux-tui/Cargo.toml")
-            self.assertNotIn("workspace = true", manifest.read_text())
-            self.assertNotIn(".workspace", manifest.read_text())
+            self.assertNotIn("workspace = true", text)
+            self.assertNotIn(".workspace", text)
+            self.assertFalse(manifest.parent.exists(), "the look's own scratch folder is removed")
 
     def test_a_standalone_generator_head_builds_its_own(self):
         with tempfile.TemporaryDirectory() as tmp:
