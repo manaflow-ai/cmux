@@ -67,6 +67,20 @@ mod lock_wait;
 pub(crate) mod hung_holder;
 #[cfg(unix)]
 pub(crate) mod listener_handover;
+/// Windows hands no listener over (the keeper and handover are unix-only): the next daemon
+/// takes no connection's state.
+#[cfg(not(unix))]
+pub(crate) mod listener_handover {
+    /// Never on Windows.
+    pub(crate) fn takes_initialized() -> bool {
+        false
+    }
+
+    /// Never on Windows.
+    pub(crate) fn takes_prompts() -> bool {
+        false
+    }
+}
 #[cfg(unix)]
 pub(crate) mod listener_keeper;
 mod managed_unit;
@@ -451,12 +465,14 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
     // from handed it (`daemon/listener_handover.rs`): the same sockets, whose queues never closed.
     #[cfg(unix)]
     let mut taken_over = listener_handover::take_received();
-    // A restart through the service manager: the listeners a keeper held across it
-    // (`daemon/listener_keeper.rs`), and the egress proxy serves its own at once.
+    // A restart that stopped the last daemon (a service manager's, `daemon restart`'s): the
+    // listeners a keeper held across it (`daemon/listener_keeper.rs`), the unix one with its
+    // socket file never unlinked, and the egress proxy serves its own at once.
     #[cfg(unix)]
     {
-        if taken_over.ws.is_none() && taken_over.egress.is_none() {
+        if taken_over.unix.is_none() && taken_over.ws.is_none() && taken_over.egress.is_none() {
             let held = listener_keeper::take_held(&home());
+            taken_over.unix = held.unix;
             taken_over.ws = held.ws;
             taken_over.egress = held.egress;
         }
@@ -1482,12 +1498,18 @@ pub async fn run(opts: DaemonOptions, exit_tasks: &cmux_scope::Scope) -> Result<
         crate::vault::egress::stop_accepting();
         crate::mcp_gateway::stop_accepting();
         tracing::info!("listeners handed over: stopped accepting; the next daemon serves them");
-    } else if hub.restart_requested.load(std::sync::atomic::Ordering::SeqCst)
-        && !listener_keeper::hold_for_next(&home()).is_empty()
-    {
-        // A service manager's restart: a keeper holds the TCP ports for the next daemon
-        // (`daemon/listener_keeper.rs`); new egress connects wait in its queue from now on.
-        crate::vault::egress::stop_accepting();
+    } else if hub.restart_requested.load(std::sync::atomic::Ordering::SeqCst) {
+        // A restart that stops this daemon (a service manager's, `daemon restart`'s): a keeper
+        // holds the listeners for the next daemon (`daemon/listener_keeper.rs`). New connects
+        // wait in its queues from now on: this daemon stops accepting, and the socket file stays
+        // bound to the listener the next daemon adopts.
+        let kept = listener_keeper::hold_for_next(&home());
+        if kept.contains(&"unix") {
+            unix_accept.abort();
+        }
+        if !kept.is_empty() {
+            crate::vault::egress::stop_accepting();
+        }
     }
     let shutdown_started = tokio::time::Instant::now();
     // Whether this stop execs in place is decided now, for the whole stop (`daemon/handoff.rs`).

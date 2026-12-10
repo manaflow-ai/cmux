@@ -48,7 +48,9 @@ where
             !owner.is_current() && owner.liveness() == cmux_supervise_core::Liveness::Alive
         })
     };
-    if !starting() {
+    // A keeper holds the socket and no daemon holds the lock: the dial below would sit in the
+    // keeper backlog for the whole budget (8 s per restart, RFD 0082 path 8); the start follows.
+    if !starting() || keeper_without_daemon(home) {
         return None;
     }
     // timeout: a daemon that holds the home and never binds is a hung start; the caller's own
@@ -82,13 +84,21 @@ where
     // Bounded: a holder whose accept loop stopped leaves the dial queued with no answer forever
     // (`daemon/hung_holder.rs`); past it the command waits on, and may replace, that holder.
     let dialed = tokio::time::Instant::now();
-    let first = tokio::time::timeout(DIAL_BOUND, connect()).await;
-    if let Ok(Ok(value)) = first {
+    // A keeper holds the stopped daemon's socket and no daemon holds the home (a restart between
+    // the old daemon's exit and the next one's start, `daemon/listener_keeper.rs`): a dial would
+    // only queue in the keeper's backlog until the bound, so the next daemon starts at once.
+    let first = if keeper_without_daemon(current_home) {
+        None
+    } else {
+        Some(tokio::time::timeout(DIAL_BOUND, connect()).await)
+    };
+    if let Some(Ok(Ok(value))) = first {
         return Ok(value);
     }
     // The dial queued the whole bound against a holder that served before: that time counts as
     // unanswered in `wait_on_holder`, and the holder is not a start in progress to wait for.
-    let hung_since = (first.is_err() && serving_holder(current_home)).then_some(dialed);
+    let hung_since =
+        (matches!(first, Some(Err(_))) && serving_holder(current_home)).then_some(dialed);
     // A daemon that holds the home and is not serving yet (a restart or an update mid-dial):
     // wait for it to answer instead of failing or starting a second one (F10).
     if hung_since.is_none()
@@ -209,6 +219,16 @@ where
             return Ok(c);
         }
     }
+}
+
+/// Whether a listener keeper holds `home`'s socket while no daemon holds its lock.
+#[cfg(unix)]
+fn keeper_without_daemon(home: &std::path::Path) -> bool {
+    listener_keeper::holds(home) && lock::live_holder_pid(&home.join("daemon.lock")).is_none()
+}
+#[cfg(not(unix))]
+fn keeper_without_daemon(_home: &std::path::Path) -> bool {
+    false
 }
 
 /// Whether the home's lock holder is a daemon that served (its beat says so): a dial that timed
@@ -382,6 +402,11 @@ pub(super) fn serves_elsewhere(path: &std::path::Path, other: &std::path::Path) 
 #[cfg(unix)]
 pub(super) async fn holder_elsewhere(path: &std::path::Path) -> Option<std::path::PathBuf> {
     let home = home();
+    // A keeper holds the socket and no daemon holds the lock (a restart mid-swap): a dial would
+    // sit in the keeper backlog until its bound, and no daemon serves elsewhere.
+    if keeper_without_daemon(&home) {
+        return None;
+    }
     let mut candidates = Vec::new();
     for socket in lock::holder_socket(&home.join("daemon.lock"))
         .into_iter()
