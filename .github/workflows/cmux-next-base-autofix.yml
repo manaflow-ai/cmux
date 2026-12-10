@@ -422,6 +422,8 @@ jobs:
 
       - name: Lay ci-stable scripts/ci (RFD 0284)
         if: "vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/feat-cmux-next'"
+        continue-on-error: true
+        timeout-minutes: 1
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: ci-infra-overlay-*
