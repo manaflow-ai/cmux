@@ -15,7 +15,7 @@ on:
         type: string
         required: true
       gate:
-        description: The caller is a gate the land waits on (pr router), so the fetch takes the gate label, not the shared cmux-linux pool.
+        description: The caller is a gate the land waits on (pr router). Kept for its callers; the fetch takes the one-job secret label either way.
         type: boolean
         default: false
     secrets:
@@ -29,7 +29,9 @@ permissions: {}
 jobs:
   fetch:
     name: cmux-infra scripts/ci at ci-stable
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || inputs.gate && github.run_attempt == 1 && 'cmux-need-gate' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
+    # The one-job secret label, as main's twin (cmux#78539) has it: this job holds the cmux-infra read token, so it
+    # runs on an ephemeral runner, never the shared cmux-linux pool (scripts/ci/workflow_twins.py compares the two).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-need-secret' }} # ephemeral-required: holds the cmux-infra read token
     timeout-minutes: 5
     permissions: {}
     steps:
