@@ -196,6 +196,7 @@ on:
       - "schemas/window-registry/vectors.json"
       - "schemas/window-registry-store/vectors.json"
       - "schemas/settings/source/agent-pane-display.json"
+      - "scripts/ci/**"
   workflow_dispatch:
 
 concurrency:
