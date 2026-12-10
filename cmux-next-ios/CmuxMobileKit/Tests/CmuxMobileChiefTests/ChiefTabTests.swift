@@ -82,6 +82,16 @@ import Testing
         #expect(ChiefNotice.make(link: false, noMac: false, unavailable: nil, retrying: false, canRetry: true) == nil)
     }
 
+    // MARK: The header on the bar's row
+
+    @Test func theHeaderSitsOnTheNavigationBarsRow() {
+        // iPhone 17 Pro: the status bar ends at 62, the bar at 116: the header rises a bar's height.
+        #expect(ChiefConversationContainer.barLift(shownTop: 116, windowTop: 62) == 54)
+        // No bar (hidden): it stays.
+        #expect(ChiefConversationContainer.barLift(shownTop: 62, windowTop: 62) == 0)
+        #expect(ChiefConversationContainer.barLift(shownTop: 20, windowTop: 62) == 0)
+    }
+
     // MARK: The message box over the tab bar
 
     @Test func theRootsMessageBoxRestsAboveTheTabBar() {
