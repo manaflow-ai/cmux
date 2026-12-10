@@ -34,8 +34,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::cli::output::{PromptId, last_replies};
 use crate::client::Client;
+use crate::output::{PromptId, last_replies};
 use crate::rpc::method;
 use crate::secret_mcp::error_result;
 use anyhow::Result;
@@ -449,9 +449,7 @@ fn served_with(
                 // of its own env from a harness's, and the mark from the harness profile's env
                 // too (`agent/command.rs`), so only the runner's server can.
                 let sub = crate::subagent_call::of_call(&crate::config::home(), &session, &params)
-                    .or_else(|| {
-                        crate::cli::sender::subagent_of_this_process().map(|s| s.to_value())
-                    });
+                    .or_else(|| crate::sender::subagent_of_this_process().map(|s| s.to_value()));
                 if bg::TOOLS.contains(&name) {
                     let mut args = args;
                     // Every bg call names its caller: a start runs as it, and a list or stop
@@ -610,7 +608,7 @@ async fn team_send(daemon: &Arc<Client>, args: &Value) -> Value {
     let params =
         json!({"to": to, "body": body, "idempotencyKey": uuid::Uuid::now_v7().to_string()});
     let deadline = tokio::time::Instant::now() + TEAM_SEND_RESTART_WAIT;
-    let sent = crate::cli::output::through_restart(daemon, deadline, |daemon, _resend| {
+    let sent = crate::output::through_restart(daemon, deadline, |daemon, _resend| {
         let params = params.clone();
         async move { daemon.request(method::MUX_TEAM_SEND, params).await }
     })
@@ -1060,14 +1058,14 @@ pub(crate) async fn ls_via(
         }
     };
     let (mut all, far) =
-        match tokio::try_join!(local, async { Ok(crate::cli::ls_far::relay_rows().await) }) {
+        match tokio::try_join!(local, async { Ok(crate::ls_far::relay_rows().await) }) {
             Ok(rows) => rows,
             Err(e) => return refusal(e),
         };
     if !far.is_empty()
         && let Some(rows) = all.get_mut("sessions").and_then(Value::as_array_mut)
     {
-        crate::cli::send_relay::merge_rows(rows, far);
+        crate::send_relay::merge_rows(rows, far);
     }
     ls_result(&all, args)
 }
