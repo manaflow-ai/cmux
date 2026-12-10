@@ -338,15 +338,21 @@ def restored(run, chat, tab, k):
 
 def escape(run, chat, pane, k):
     chat.stress.focus_pane(pane)
-    reply = run.rpc("debug.key", {"key": "escape", "target": "page", "pane": pane}) or {}
-    if not wait_for(lambda: not page_view(run, pane, k).get("subagent_corner"), 5):
+    # `debug.key` `target: page` reaches a Chromium page window only; a chat the shared page host shows in WebKit
+    # takes its keys through the shell window, as a person's Escape does. So the target follows the pane's engine.
+    engine = (run.rpc("debug.agent_pane", {"action": "engine", "pane": pane}) or {}).get("engine")
+    target = {"target": "page", "pane": pane} if engine == "cef" else {}
+    reply = run.rpc("debug.key", {"key": "escape", **target}) or {}
+    by_key = bool(wait_for(lambda: not page_view(run, pane, k).get("subagent_corner"), 5))
+    if not by_key:
         # The subagent view's own close in its corner, when the key did not reach the page.
         run.rpc("debug.agent_pane", {"action": "click", "selector": ".cv-subagent-corner button", "pane": pane})
     settled(run, "the pane after Escape", pane=pane)
     view = page_view(run, pane, k)
     shot = screenshot("escape")
-    say(f"escape: {view}")
-    return {"case": "escape", "key": reply, "view": view, "shows_parent": not view.get("subagent_corner"), "screenshot": shot}
+    say(f"escape: engine {engine} key {reply} closed by the key: {by_key}: {view}")
+    return {"case": "escape", "engine": engine, "key": reply, "closed_by_key": by_key, "view": view,
+            "shows_parent": not view.get("subagent_corner"), "screenshot": shot}
 
 
 def guarded(name, step):
