@@ -289,6 +289,11 @@ jobs:
     name: build the feat-cmux-next head that landed during this build
     needs: [coalesce, coalesce-ended]
     if: ${{ always() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.coalesce.outputs.flight != '' }}
+    # It reads CMUX_BOT_APP_KEY, so it names an environment (tests/test_supplychain_security.py), as cmux-tui-artifacts.yml's
+    # pool-key jobs do: ci-routing-agent has no branch policy or secrets, and deployment: false records no deployment.
+    environment:
+      name: ci-routing-agent
+      deployment: false
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-xl' || 'cmux-linux' }}
     timeout-minutes: 5
     permissions:

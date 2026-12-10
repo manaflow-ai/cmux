@@ -925,13 +925,14 @@ selected_xcode_version() {
 }
 
 # Whether this reload skips the app's separate Swift module emission, given the
-# selected Xcode's version. CMUX_RELOAD_APP_EMIT_MODULE decides when it is set: 1
-# emits the module, 0 skips it. Unset, the module is skipped except on Xcode 26.2
-# and 26.3, where the build without it stops at the module merge with "type
-# mismatch of function ... but used in a swift module as ..." on SwiftUI views
-# whose body goes through an opaque return type.
+# selected Xcode's version. Live code keeps the integrated driver so Xcode logs
+# the frontend commands the patch compiler reuses. For other reloads,
+# CMUX_RELOAD_APP_EMIT_MODULE=1 emits the module and 0 skips it. Unset, the module
+# is skipped except on Xcode 26.2 and 26.3, where the module merge fails on
+# SwiftUI views with opaque return types.
 reload_skips_app_module_emission() {
   local xcode_version="${1:-}"
+  [[ "${CMUX_LIVE_CODE_BUILD:-0}" != "1" ]] || return 1
   case "${CMUX_RELOAD_APP_EMIT_MODULE:-}" in
     1) return 1 ;;
     0) return 0 ;;
