@@ -18,15 +18,18 @@
 //! | `w` is | event | verdict |
 //! | --- | --- | --- |
 //! | held | any | `Apply` (a close also forgets `w` and tombstones it) |
-//! | not held | `Added` | `Apply`: the event carries the whole row; `w` is held from here |
-//! | not held | `Moved` into the held range, with its row | `Apply`: the row comes into the list |
-//! | not held | `Moved` elsewhere, `Whole` (renamed, changed) | `Defer`: the row replaces the page's when it comes; earlier kept events for `w` are freed |
-//! | not held | `Nested` (a tab, pane or screen changed) | `Defer`: replayed, in order, over the page's row |
+//! | not held | `Whole`: it carries the whole row (added, moved, renamed, changed) | `Apply`: `w` is held from here, and events kept for it are freed |
+//! | not held | `Nested` (a tab, pane or screen changed; a title) | `Defer`: replayed, in order, over the page's row |
 //! | not held | `Closed` | `Drop`, and `w` is tombstoned: its page row is never taken |
 //!
+//! A row the phone holds is not always a row it shows: Swift shows the longest run of the Mac's
+//! own order, from the top, that it holds whole (`WorkspaceProjection`'s progressive cut), so a
+//! row an event brought in from far down the list waits, held and kept current, until the pages
+//! reach it.
+//!
 //! For a page's rows, in the page's order: a row the phone holds already is skipped (what it
-//! holds is newer), a tombstoned row is skipped, and any other row is taken, replaced by the kept
-//! `Whole` row when there is one, with the kept `Nested` events replayed over it in order.
+//! holds is newer), a tombstoned row is skipped, and any other row is taken, with the kept
+//! `Nested` events replayed over it in order.
 //!
 //! So at every step the rows the phone holds are rows of the Mac's list as it is now, each with
 //! its current value: none closed, none twice, none stale. And once the last page is in, the
@@ -50,15 +53,13 @@ pub const PROGRESSIVE_KEPT_PER_ROW: u32 = 256;
 /// What an event is, to the rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum ProgressiveEvent {
-    /// `workspace-added`, with the whole row.
-    Added,
+    /// A workspace event that carries the whole row: `workspace-added`, `-moved`, `-renamed`,
+    /// `-changed`.
+    Whole,
     /// `workspace-closed`.
     Closed,
-    /// `workspace-moved` with the whole row. `into_held`: to a place among the rows held.
-    Moved { into_held: bool },
-    /// `workspace-renamed` or `workspace-changed` with the whole row.
-    Whole,
-    /// A change inside the row (a screen, pane or tab event), or a workspace event with no row.
+    /// A change inside the row (a screen, pane or tab event, a title), or a workspace event
+    /// with no row.
     Nested,
 }
 
@@ -87,8 +88,6 @@ pub struct ProgressivePageRow {
     pub workspace: u64,
     /// False: skip the row (held already, closed since the snapshot, or tainted).
     pub take: bool,
-    /// The kept event whose row replaces the page's (the newest `Whole` or far `Moved`).
-    pub base: Option<u64>,
     /// The kept events to replay over the row, oldest first.
     pub replay: Vec<u64>,
 }
@@ -105,30 +104,12 @@ pub struct ProgressiveStats {
     pub dropped: u64,
 }
 
-#[derive(Default)]
-struct Kept {
-    base: Option<u64>,
-    replay: Vec<u64>,
-}
-
-impl Kept {
-    fn len(&self) -> usize {
-        self.replay.len() + usize::from(self.base.is_some())
-    }
-
-    fn drain(&mut self) -> Vec<u64> {
-        let mut freed = std::mem::take(&mut self.replay);
-        freed.extend(self.base.take());
-        freed
-    }
-}
-
 struct Rule {
     total: usize,
     per_row: usize,
     held: HashSet<u64>,
     closed: HashSet<u64>,
-    kept: HashMap<u64, Kept>,
+    kept: HashMap<u64, Vec<u64>>,
     kept_count: usize,
     tainted: HashSet<u64>,
     applied: u64,
@@ -153,7 +134,7 @@ impl Rule {
     }
 
     fn free(&mut self, workspace: u64) -> Vec<u64> {
-        let freed = self.kept.remove(&workspace).map(|mut kept| kept.drain()).unwrap_or_default();
+        let freed = self.kept.remove(&workspace).unwrap_or_default();
         self.kept_count = self.kept_count.saturating_sub(freed.len());
         freed
     }
@@ -182,41 +163,29 @@ impl Rule {
                 let freed = self.free(workspace);
                 self.verdict(ProgressiveAction::Drop, freed)
             }
-            // A row that closed is never added again under its id; an add that is a replay of
-            // one the snapshot holds brings the same row the page would.
-            ProgressiveEvent::Added | ProgressiveEvent::Moved { into_held: true } => {
-                self.closed.remove(&workspace);
+            ProgressiveEvent::Whole => {
+                // A replayed event for a row that closed since must not bring it back: a close
+                // is the last word on an id (the Mac never gives a closed workspace's id again).
+                if self.closed.contains(&workspace) {
+                    return self.verdict(ProgressiveAction::Drop, Vec::new());
+                }
+                // The whole row: nothing kept before it matters, and a tainted row is whole again.
                 self.tainted.remove(&workspace);
                 let freed = self.free(workspace);
                 self.held.insert(workspace);
                 self.verdict(ProgressiveAction::Apply, freed)
             }
-            ProgressiveEvent::Whole | ProgressiveEvent::Moved { into_held: false } => {
-                if self.closed.contains(&workspace) {
-                    return self.verdict(ProgressiveAction::Drop, Vec::new());
-                }
-                // The whole row: nothing kept before it matters, and a tainted row is whole again.
-                let freed = self.free(workspace);
-                self.tainted.remove(&workspace);
-                if self.kept_count >= self.total {
-                    self.tainted.insert(workspace);
-                    return self.verdict(ProgressiveAction::Drop, freed);
-                }
-                self.kept.insert(workspace, Kept { base: Some(token), replay: Vec::new() });
-                self.kept_count += 1;
-                self.verdict(ProgressiveAction::Defer, freed)
-            }
             ProgressiveEvent::Nested => {
                 if self.closed.contains(&workspace) || self.tainted.contains(&workspace) {
                     return self.verdict(ProgressiveAction::Drop, Vec::new());
                 }
-                let of_row = self.kept.get(&workspace).map_or(0, Kept::len);
+                let of_row = self.kept.get(&workspace).map_or(0, Vec::len);
                 if self.kept_count >= self.total || of_row >= self.per_row {
                     let freed = self.free(workspace);
                     self.tainted.insert(workspace);
                     return self.verdict(ProgressiveAction::Drop, freed);
                 }
-                self.kept.entry(workspace).or_default().replay.push(token);
+                self.kept.entry(workspace).or_default().push(token);
                 self.kept_count += 1;
                 self.verdict(ProgressiveAction::Defer, Vec::new())
             }
@@ -231,12 +200,12 @@ impl Rule {
                     || self.closed.contains(&workspace)
                     || self.tainted.contains(&workspace);
                 if skip {
-                    return ProgressivePageRow { workspace, take: false, base: None, replay: Vec::new() };
+                    return ProgressivePageRow { workspace, take: false, replay: Vec::new() };
                 }
                 let kept = self.kept.remove(&workspace).unwrap_or_default();
                 self.kept_count = self.kept_count.saturating_sub(kept.len());
                 self.held.insert(workspace);
-                ProgressivePageRow { workspace, take: true, base: kept.base, replay: kept.replay }
+                ProgressivePageRow { workspace, take: true, replay: kept }
             })
             .collect()
     }

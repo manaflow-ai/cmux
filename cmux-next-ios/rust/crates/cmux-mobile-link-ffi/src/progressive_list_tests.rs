@@ -239,12 +239,10 @@ impl Phone {
         }
     }
 
-    fn kind(&self, event: &Event, into_held: bool) -> ProgressiveEvent {
+    fn kind(event: &Event) -> ProgressiveEvent {
         match &event.change {
-            Change::Added { .. } => ProgressiveEvent::Added,
+            Change::Added { .. } | Change::Moved { .. } | Change::Renamed { .. } => ProgressiveEvent::Whole,
             Change::Closed => ProgressiveEvent::Closed,
-            Change::Moved { .. } => ProgressiveEvent::Moved { into_held },
-            Change::Renamed { .. } => ProgressiveEvent::Whole,
             Change::TabAdded(_) | Change::TabClosed(_) => ProgressiveEvent::Nested,
         }
     }
@@ -275,13 +273,9 @@ impl Phone {
         if event.revision.is_some_and(|revision| revision <= self.snapshot_revision) {
             return Ok(());
         }
-        let into_held = match &event.change {
-            Change::Moved { to, .. } => *to < self.rows.len(),
-            _ => false,
-        };
         let token = self.next_token;
         self.next_token += 1;
-        let verdict = self.rule.event(event.workspace, self.kind(&event, into_held), token);
+        let verdict = self.rule.event(event.workspace, Self::kind(&event), token);
         for freed in &verdict.freed {
             self.kept.remove(freed).ok_or("freed a token that was not kept")?;
         }
@@ -311,15 +305,7 @@ impl Phone {
             if self.rows.contains_key(&row.id) {
                 return Err(format!("row {} taken twice", row.id));
             }
-            let mut taken = row.clone();
-            if let Some(base) = answer.base {
-                let kept = self.kept.remove(&base).ok_or("base token not kept")?;
-                match kept.change {
-                    Change::Moved { row, .. } | Change::Renamed { row } => taken = row,
-                    _ => return Err("base is not a whole row".into()),
-                }
-            }
-            self.rows.insert(row.id, taken);
+            self.rows.insert(row.id, row.clone());
             for token in answer.replay {
                 let kept = self.kept.remove(&token).ok_or("replay token not kept")?;
                 Self::apply(&mut self.rows, &kept)?;
@@ -706,65 +692,71 @@ fn tight_bounds_taint_rows_and_never_show_a_stale_one() {
     assert!(tainted_runs > 50, "the bounds were never reached ({tainted_runs} runs)");
 }
 
-fn page_row(workspace: u64, take: bool, base: Option<u64>, replay: &[u64]) -> ProgressivePageRow {
-    ProgressivePageRow { workspace, take, base, replay: replay.to_vec() }
+fn page_row(workspace: u64, take: bool, replay: &[u64]) -> ProgressivePageRow {
+    ProgressivePageRow { workspace, take, replay: replay.to_vec() }
 }
 
 #[test]
 fn a_held_row_applies_and_a_close_tombstones_it() {
     let rule = ProgressiveList::new();
-    assert_eq!(rule.page(vec![1, 2]), vec![page_row(1, true, None, &[]), page_row(2, true, None, &[])]);
+    assert_eq!(rule.page(vec![1, 2]), vec![page_row(1, true, &[]), page_row(2, true, &[])]);
     assert_eq!(rule.event(1, ProgressiveEvent::Nested, 10).action, ProgressiveAction::Apply);
     assert_eq!(rule.event(1, ProgressiveEvent::Closed, 11).action, ProgressiveAction::Apply);
     assert!(!rule.holds(1));
-    // A page that names it again (a resumed read) does not bring it back.
-    assert_eq!(rule.page(vec![1]), vec![page_row(1, false, None, &[])]);
+    // A page that names it again (a resumed read) does not bring it back, nor does a replayed event.
+    assert_eq!(rule.page(vec![1]), vec![page_row(1, false, &[])]);
+    assert_eq!(rule.event(1, ProgressiveEvent::Whole, 12).action, ProgressiveAction::Drop);
 }
 
 #[test]
-fn events_for_a_row_not_held_wait_for_its_page() {
+fn nested_events_for_a_row_not_held_wait_for_its_page() {
     let rule = ProgressiveList::new();
     assert_eq!(rule.event(7, ProgressiveEvent::Nested, 1).action, ProgressiveAction::Defer);
     assert_eq!(rule.event(7, ProgressiveEvent::Nested, 2).action, ProgressiveAction::Defer);
-    // The whole row replaces what was kept before it.
-    let whole = rule.event(7, ProgressiveEvent::Whole, 3);
-    assert_eq!((whole.action, whole.freed), (ProgressiveAction::Defer, vec![1, 2]));
-    assert_eq!(rule.event(7, ProgressiveEvent::Nested, 4).action, ProgressiveAction::Defer);
-    assert_eq!(rule.page(vec![7]), vec![page_row(7, true, Some(3), &[4])]);
+    assert_eq!(rule.stats().kept, 2);
+    assert_eq!(rule.page(vec![7]), vec![page_row(7, true, &[1, 2])]);
     assert_eq!(rule.stats().kept, 0);
+    assert_eq!(rule.event(7, ProgressiveEvent::Nested, 3).action, ProgressiveAction::Apply);
+}
+
+#[test]
+fn a_whole_row_is_held_at_once_and_its_page_row_is_skipped() {
+    let rule = ProgressiveList::new();
+    assert_eq!(rule.event(5, ProgressiveEvent::Nested, 1).action, ProgressiveAction::Defer);
+    let whole = rule.event(5, ProgressiveEvent::Whole, 2);
+    assert_eq!((whole.action, whole.freed), (ProgressiveAction::Apply, vec![1]));
+    assert!(rule.holds(5));
+    assert_eq!(rule.page(vec![5]), vec![page_row(5, false, &[])]);
 }
 
 #[test]
 fn a_row_closed_before_its_page_never_shows() {
     let rule = ProgressiveList::new();
-    assert_eq!(rule.event(9, ProgressiveEvent::Whole, 1).action, ProgressiveAction::Defer);
+    assert_eq!(rule.event(9, ProgressiveEvent::Nested, 1).action, ProgressiveAction::Defer);
     let closed = rule.event(9, ProgressiveEvent::Closed, 2);
     assert_eq!((closed.action, closed.freed), (ProgressiveAction::Drop, vec![1]));
     assert_eq!(rule.event(9, ProgressiveEvent::Nested, 3).action, ProgressiveAction::Drop);
-    assert_eq!(rule.page(vec![9]), vec![page_row(9, false, None, &[])]);
-}
-
-#[test]
-fn a_row_moved_into_the_held_range_comes_in_and_its_page_row_is_skipped() {
-    let rule = ProgressiveList::new();
-    assert_eq!(rule.event(5, ProgressiveEvent::Nested, 1).action, ProgressiveAction::Defer);
-    let moved = rule.event(5, ProgressiveEvent::Moved { into_held: true }, 2);
-    assert_eq!((moved.action, moved.freed), (ProgressiveAction::Apply, vec![1]));
-    assert!(rule.holds(5));
-    assert_eq!(rule.page(vec![5]), vec![page_row(5, false, None, &[])]);
-    // A move within the rows not read yet only keeps the row for its page.
-    assert_eq!(
-        rule.event(6, ProgressiveEvent::Moved { into_held: false }, 3).action,
-        ProgressiveAction::Defer
-    );
-    assert_eq!(rule.page(vec![6]), vec![page_row(6, true, Some(3), &[])]);
+    assert_eq!(rule.page(vec![9]), vec![page_row(9, false, &[])]);
 }
 
 #[test]
 fn a_row_added_and_closed_before_any_page_leaves_nothing() {
     let rule = ProgressiveList::new();
-    assert_eq!(rule.event(40, ProgressiveEvent::Added, 1).action, ProgressiveAction::Apply);
+    assert_eq!(rule.event(40, ProgressiveEvent::Whole, 1).action, ProgressiveAction::Apply);
     assert!(rule.holds(40));
     assert_eq!(rule.event(40, ProgressiveEvent::Closed, 2).action, ProgressiveAction::Apply);
     assert_eq!(rule.stats().held, 0);
+}
+
+#[test]
+fn a_row_with_too_many_kept_events_is_tainted_until_a_whole_row_comes() {
+    let rule = ProgressiveList::with_limits(100, 2);
+    assert_eq!(rule.event(3, ProgressiveEvent::Nested, 1).action, ProgressiveAction::Defer);
+    assert_eq!(rule.event(3, ProgressiveEvent::Nested, 2).action, ProgressiveAction::Defer);
+    let over = rule.event(3, ProgressiveEvent::Nested, 3);
+    assert_eq!((over.action, over.freed), (ProgressiveAction::Drop, vec![1, 2]));
+    assert_eq!(rule.tainted(), vec![3]);
+    assert_eq!(rule.page(vec![3]), vec![page_row(3, false, &[])]);
+    assert_eq!(rule.event(3, ProgressiveEvent::Whole, 4).action, ProgressiveAction::Apply);
+    assert!(rule.tainted().is_empty());
 }
