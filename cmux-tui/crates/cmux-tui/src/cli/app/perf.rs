@@ -36,6 +36,7 @@ pub(super) const DEFAULT_PROBE_SAMPLES: usize = 30;
 pub(super) const MAX_PROBE_SAMPLES: usize = 500;
 /// The longest a sim's build may take before it is cut short and the run starts.
 pub(super) const DEFAULT_SIM_BUILD_SECONDS: u64 = 180;
+// timeout: bounded RPC request deadline; a slow app must not stall the perf run.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A parsed `cmux app perf` command: the doctor, or the loop around it.
@@ -92,6 +93,7 @@ pub(super) fn probe_option(
     samples: Option<&str>,
 ) -> Result<Option<usize>, UsageError> {
     let messages = &crate::localization::catalog().app_control.perf;
+    let samples_present = samples.is_some();
     let samples = match samples {
         None => DEFAULT_PROBE_SAMPLES,
         Some(text) => text
@@ -100,7 +102,7 @@ pub(super) fn probe_option(
             .filter(|n| (1..=MAX_PROBE_SAMPLES).contains(n))
             .ok_or_else(|| UsageError::new(messages.probe_samples))?,
     };
-    Ok((probe || samples != DEFAULT_PROBE_SAMPLES).then_some(samples))
+    Ok((probe || samples_present).then_some(samples))
 }
 
 fn seconds(value: Option<&str>, default: u64, max: u64) -> Result<u64, UsageError> {

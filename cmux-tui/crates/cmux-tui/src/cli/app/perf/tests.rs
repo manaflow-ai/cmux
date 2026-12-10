@@ -249,6 +249,12 @@ fn perf_parse_accepts_each_verb() {
         panic!()
     };
     assert_eq!(ab.probe, Some(super::DEFAULT_PROBE_SAMPLES));
+    let Command::Ab(ab) =
+        super::parse(&words(&["ab", "--patch", "abc", "--probe-samples", "30"])).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(ab.probe, Some(super::DEFAULT_PROBE_SAMPLES));
     assert_eq!(
         super::parse(&words(&["sim", "--profile", "unreasonable", "--events", "10000"])).unwrap(),
         Command::Sim(SimArgs {
@@ -266,10 +272,28 @@ fn perf_parse_accepts_each_verb() {
 fn probe_option_is_off_unless_asked() {
     assert_eq!(super::probe_option(false, None).unwrap(), None);
     assert_eq!(super::probe_option(true, None).unwrap(), Some(super::DEFAULT_PROBE_SAMPLES));
+    assert_eq!(super::probe_option(false, Some("30")).unwrap(), Some(super::DEFAULT_PROBE_SAMPLES));
     assert_eq!(super::probe_option(false, Some("40")).unwrap(), Some(40));
     assert!(super::probe_option(true, Some("0")).is_err());
     assert!(super::probe_option(true, Some("501")).is_err());
     assert!(super::probe_option(true, Some("x")).is_err());
+}
+
+#[test]
+fn ab_records_rollback_failure_and_preserves_earlier_failures() {
+    for result in [Ok((1, String::new(), "rollback failed".into())), Err("spawn failed".into())] {
+        let mut steps = Vec::new();
+        assert!(ab::record_hot_apply(&mut steps, "apply", Ok((0, "{}".into(), String::new()))));
+        assert!(!ab::record_hot_apply(&mut steps, "rollback", result));
+        let rollback = steps.last().unwrap();
+        assert_eq!(rollback["ok"], false);
+        assert_eq!(rollback["detail"]["exit"], 1);
+        assert_eq!(ab::result_status(&steps), 1);
+    }
+    let mut steps = vec![json!({ "step": "doctor after", "ok": false })];
+    assert!(ab::record_hot_apply(&mut steps, "rollback", Ok((0, "{}".into(), String::new()))));
+    assert_eq!(ab::result_status(&steps), 1);
+    assert_eq!(ab::result_status(&[json!({ "step": "rollback", "ok": true })]), 0);
 }
 
 #[test]

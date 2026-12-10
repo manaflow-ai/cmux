@@ -307,6 +307,10 @@ fn parse_takes_probe_and_gpu() {
     );
     assert_eq!(parsed("perf doctor --probe --probe-samples 12"), (Some(12), false));
     assert_eq!(parsed("perf doctor --probe-samples 12"), (Some(12), false));
+    assert_eq!(
+        parsed("perf doctor --probe-samples 30"),
+        (Some(super::super::perf::DEFAULT_PROBE_SAMPLES), false)
+    );
     assert_eq!(parsed("perf doctor --gpu"), (None, true));
 }
 
