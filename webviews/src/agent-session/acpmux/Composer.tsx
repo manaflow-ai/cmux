@@ -139,10 +139,12 @@ import {
   onDraftActionsChanged,
 } from "./composerDraft";
 import {
-  RESTORED_CHAT_EVENT,
+  noteStoodInDrawn,
   replacedRestoredDraft,
+  RESTORED_CHAT_EVENT,
   restoredDraft,
   restoredStripSlot,
+  stoodInDrawn,
 } from "./chatSnapshot/restoredDraft";
 import type { MarkdownFieldHandle, MarkdownFieldProps } from "./MarkdownField";
 import { useT } from "./i18n";
@@ -948,11 +950,10 @@ function ComposerFrame({
   const [promptText] = useState(() => new PromptText(seed.text));
   /// The same store for handlers and effects, as a ref so hooks reading the text needn't list it.
   const promptRef = useRef(promptText);
-  /// The stood-in prompt (chatSnapshot/restoredDraft.ts) this composer drew for its chat, if it drew
-  /// one: only that counts as acpmux's draft last seen when the read answers. A draft read ahead that
-  /// lands after the composer drew the chat empty stood in nothing: text typed then is merged, never
-  /// written over acpmux's draft (cmux#77990 review at 4ab70776).
-  const shownStoodIn = useRef<{ session: string | undefined; text: string } | undefined>(seed.stoodIn);
+  // The stood-in prompt it drew counts as acpmux's draft last seen (restoredDraft.ts `noteStoodInDrawn`).
+  useEffect(() => {
+    if (seed.stoodIn) noteStoodInDrawn(seed.stoodIn.session, seed.stoodIn.text);
+  }, [seed]);
   /// Each write from here (not the field's typing) renders once, so the requested caret
   /// (`pendingCaret`) applies after the field takes the text.
   const writeText = (value: string, at: number) => {
@@ -1321,8 +1322,7 @@ function ComposerFrame({
     const edited = editedBeforeHydration.current || history.edited;
     editedBeforeHydration.current = false;
     // The held prompt is the relaunch copy's (chatSnapshot/restoredDraft.ts), acpmux's draft as last seen, not text to merge: untouched, acpmux's draft replaces it; typed on while acpmux still holds that draft, typed text stays. Merging would double an untouched copy.
-    const stoodIn = shownStoodIn.current?.session === session ? shownStoodIn.current?.text : undefined;
-    shownStoodIn.current = undefined;
+    const stoodIn = stoodInDrawn(session);
     replacedRestoredDraft(session);
     // Compared as words: the chat's kept chips, placed in the text as it showed (keptAttachments.ts), are
     // not typing. Compared with them, the stood-in prompt counted as typed on and the read merged it
@@ -1699,7 +1699,7 @@ function ComposerFrame({
     // A chat's own saved draft wins: carried text only fills a session with none (a switch's new
     // session). Merge only before the page read this chat's draft; after, typed text wins.
     const stoodIn = typedBefore.trim() || restored || carried || draft ? undefined : restoredDraft(sessionId);
-    shownStoodIn.current = stoodIn ? { session: sessionId, text: stoodIn } : undefined;
+    noteStoodInDrawn(sessionId, stoodIn);
     const initial = typedBefore.trim()
       ? draftWasRead(sessionId)
         ? typedBefore
@@ -1840,7 +1840,7 @@ function ComposerFrame({
       const shown = restoredDraft(sessionId);
       if (!shown || (field.current?.value() ?? promptRef.current.text).trim()) return;
       notTyped();
-      shownStoodIn.current = { session: sessionId, text: shown };
+      noteStoodInDrawn(sessionId, shown);
       if (field.current && field.current.value() !== shown) field.current.reset(shown);
       writeText(shown, shown.length);
       pendingCaret.current = shown.length;

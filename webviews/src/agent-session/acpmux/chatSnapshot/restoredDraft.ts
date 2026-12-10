@@ -35,6 +35,23 @@ const ahead = new Map<string, string>();
 /// Chats whose draft read ahead is kept at once; a switch takes one.
 const AHEAD_KEPT = 16;
 
+/// Stood-in prompts a composer of this page drew, by chat, until an acpmux read of that chat answers:
+/// only these count as acpmux's draft last seen. A draft read ahead that lands after the composer drew
+/// the chat empty stood in nothing, so text typed then is merged, never written over acpmux's draft;
+/// kept here, not in the composer, so a remount while the chat loads still knows what it drew
+/// (cmux#77990 reviews at 4ab70776 and baefcce4).
+const drawn = new Map<string, string>();
+
+/// A composer drew `text`, chat `sessionId`'s stood-in prompt (`restoredDraft`).
+export function noteStoodInDrawn(sessionId: string | undefined, text: string | undefined): void {
+  if (sessionId && text && !replaced.has(sessionId)) drawn.set(sessionId, text);
+}
+
+/// The stood-in prompt a composer of this page drew for chat `sessionId`, if no read answered since.
+export function stoodInDrawn(sessionId: string | undefined): string | undefined {
+  return sessionId ? drawn.get(sessionId) : undefined;
+}
+
 /// Notes chat `sessionId`'s draft read ahead of a switch to it.
 export function noteDraftAhead(sessionId: string, draft: string | undefined): void {
   ahead.delete(sessionId);
@@ -65,6 +82,7 @@ export function replacedRestoredDraft(sessionId: string | undefined): void {
   if (!sessionId) return;
   replaced.add(sessionId);
   ahead.delete(sessionId);
+  drawn.delete(sessionId);
 }
 
 /// Whether this page's composer read chat `sessionId`'s draft from acpmux (a draft read ahead is moot).
@@ -105,4 +123,5 @@ export function resetRestoredDraftsForTests(): void {
   replaced.clear();
   copySlots.clear();
   ahead.clear();
+  drawn.clear();
 }
