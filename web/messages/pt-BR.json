@@ -3562,33 +3562,33 @@
       "docsLink": "Leia a documentação",
       "showcases": {
         "split": {
-          "title": "Agentes, terminais e navegadores em uma só janela",
-          "body": "Comece qualquer coisa pelo composer da nova aba e divida ao lado do que você está fazendo.",
+          "title": "Uma janela. Todos os agentes.",
+          "body": "Pergunte, divida, execute e navegue sem sair dela.",
           "label": "cmux: uma pergunta a um chat de agente, depois um terminal e um navegador em divisões",
           "points": {
-            "chats": {
-              "title": "Chats de agentes",
-              "body": ": Claude Code, Codex, OpenCode e Pi, cada um com seu próprio modelo e esforço"
+            "ask": {
+              "title": "Pergunte qualquer coisa",
+              "body": "Digite em uma nova aba e um agente assume dali."
             },
-            "terminals": {
-              "title": "Terminais Ghostty",
-              "body": ": rode qualquer agente de CLI do jeito que ele é, como codex --yolo"
+            "split": {
+              "title": "Divida",
+              "body": "⌘D abre um painel à direita, ⇧⌘D abaixo."
             },
-            "browser": {
-              "title": "Abas do Chromium",
-              "body": ": com suas extensões do Chrome, histórico e logins"
+            "terminal": {
+              "title": "Qualquer CLI",
+              "body": "Codex, Claude Code ou o que for, em um terminal Ghostty."
             },
-            "splits": {
-              "title": "Divisões",
-              "body": ": ⌘D divide à direita, ⇧⌘D divide para baixo"
+            "models": {
+              "title": "Escolha o modelo",
+              "body": "Opus, Gemini ou GPT, por chat."
             },
-            "columns": {
-              "title": "Colunas com rolagem",
-              "body": ": colunas no estilo Niri, telas e espaços (Spaces)"
+            "extensions": {
+              "title": "Suas extensões",
+              "body": "Abas reais do Chromium com suas extensões do Chrome."
             },
-            "rings": {
-              "title": "Anéis de notificação",
-              "body": ": um ponto azul na barra lateral quando um agente precisa de você"
+            "keepGoing": {
+              "title": "Siga em frente",
+              "body": "O agente continua respondendo enquanto você navega."
             }
           }
         },

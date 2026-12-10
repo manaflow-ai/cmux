@@ -81,6 +81,17 @@ class PlanFollowsTheWorkflow(unittest.TestCase):
         self.assertLessEqual(set(run_ci_guards.PORTABLE_SUBSTITUTES), names)
         self.assertLessEqual(run_ci_guards.EVENT_CONDITION_STEPS, names)
 
+    def test_guard_steps_run_git_without_detached_maintenance(self) -> None:
+        # cmux#78692: a commit's detached auto maintenance raced a guard test's `cp -a` of its temp repo.
+        env = run_ci_guards.without_auto_maintenance({"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "a.b",
+                                                     "GIT_CONFIG_VALUE_0": "c"})
+        self.assertEqual((env["GIT_CONFIG_COUNT"], env["GIT_CONFIG_KEY_1"], env["GIT_CONFIG_VALUE_1"]),
+                         ("2", "maintenance.auto", "false"))
+        self.assertEqual(run_ci_guards.without_auto_maintenance(env), env)
+        got = subprocess.run(["git", "config", "maintenance.auto"], cwd=ROOT, capture_output=True, text=True,
+                             env=run_ci_guards.without_auto_maintenance({"PATH": os.environ.get("PATH", "")}))
+        self.assertEqual(got.stdout.strip(), "false")
+
     def test_a_local_run_is_not_a_manual_dispatch(self) -> None:
         history = [u for u in self.units if u.job == "workflow-guard-history"]
         self.assertTrue(history)
