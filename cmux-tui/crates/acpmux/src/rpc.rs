@@ -1019,6 +1019,9 @@ pub mod method {
     /// An account's lifecycle change, pushed to local connections that list
     /// `accounts-events-v1` (account_lifecycle.rs `Change`).
     pub const MUX_ACCOUNTS_CHANGED: &str = "_acpmux/accounts_changed";
+    /// A chat's account, model and reasoning level in one call (server/account_sign_in/state.rs).
+    /// Who may ask: as sign_in.
+    pub const MUX_CHAT_SELECT: &str = "_acpmux/chat/select";
     // Model connections: the person's ordered ways to pay for a model, for Settings > Models and
     // the inference gateway (server/connections.rs, cmux-tui/docs/model-connections.md). The list:
     // also the local app; every change and every ChatGPT call: the unix socket only.

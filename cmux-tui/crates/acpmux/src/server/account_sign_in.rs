@@ -77,6 +77,9 @@ mod tests;
 /// method here writes (`account_lifecycle.rs`).
 pub(super) mod state;
 
+/// Sign-ins and sign-outs made outside cmux, pushed as account changes.
+pub(super) mod watch;
+
 use crate::account_lifecycle::{Event as LifeEvent, SignIn as LifeSignIn};
 
 /// The methods `handle` answers.
@@ -90,6 +93,7 @@ pub(super) const METHODS: &[&str] = &[
     method::MUX_ACCOUNT_READINESS,
     method::MUX_ACCOUNTS_STATE,
     method::MUX_ACCOUNTS_MODELS,
+    method::MUX_CHAT_SELECT,
 ];
 
 /// The families `readiness` can answer for, in its order, and their CLIs. With no `families`
@@ -403,6 +407,9 @@ pub(super) async fn handle(
         method::MUX_ACCOUNT_READINESS => readiness(hub, params).await,
         method::MUX_ACCOUNTS_STATE => state::state(hub, params).await,
         method::MUX_ACCOUNTS_MODELS => state::models(hub, params).await,
+        method::MUX_CHAT_SELECT => {
+            state::select(hub, conn.origin == super::Origin::LocalApp, params).await
+        }
         other => Err(RpcError::method_not_found(other)),
     }
 }

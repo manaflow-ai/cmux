@@ -44,8 +44,21 @@ use crate::rpc::RpcError;
 pub const MODELS_KEPT: Duration = Duration::from_secs(10 * 60);
 
 /// Records `event` for `account` and sends the change; a transition the table refuses is
-/// returned (nothing recorded, nothing sent).
+/// returned (nothing recorded, nothing sent). The file watch then reads the accounts again
+/// (`watch.rs`): an account this change added has files to follow.
 pub fn record(
+    hub: &Hub,
+    account: &str,
+    family: &str,
+    event: Event,
+    files: bool,
+) -> Result<life::Change, life::Refused> {
+    let change = record_only(hub, account, family, event, files)?;
+    super::watch::wake();
+    Ok(change)
+}
+
+fn record_only(
     hub: &Hub,
     account: &str,
     family: &str,
@@ -55,6 +68,14 @@ pub fn record(
     let change = Registry::global().record(account, family, event, files, life::now_ms())?;
     hub.send_accounts_note(&change);
     Ok(change)
+}
+
+/// [`note`] from the file watch itself: it read the accounts already, so it is not woken again.
+pub(super) fn note_quiet(hub: &Hub, account: &str, family: &str, event: Event, files: bool) {
+    let name = event.as_str();
+    if let Err(r) = record_only(hub, account, family, event, files) {
+        tracing::debug!(account, family, event = name, reason = r.reason, "account lifecycle: not recorded");
+    }
 }
 
 /// [`record`] where a refusal only goes to the log: the action already happened.
@@ -377,6 +398,85 @@ pub(super) async fn models(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcE
         }
     }
     Ok(json!({"account": id, "family": family, "source": source, "harnesses": harnesses}))
+}
+
+/// The route `account` binds a chat to: none for its family's own login (the chat goes back to
+/// its default), else the account's own id (a route).
+pub fn route_of_account(account: &str) -> Option<String> {
+    let own = [crate::routes::CODEX_LOGIN_ROUTE_ID, life::CLAUDE_LOGIN_ID];
+    (!own.contains(&account) && !READINESS_FAMILIES.iter().any(|(f, _)| *f == account))
+        .then(|| account.to_owned())
+}
+
+/// What `chat/select` asks: `account` (`Some(None)`: back to the default), `model`, `effort`.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Select {
+    pub session: String,
+    pub account: Option<Option<String>>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub now: bool,
+}
+
+/// Reads `chat/select`'s params; at least one of `account`, `model`, `effort`.
+pub fn select_params(params: &Value) -> Result<Select, RpcError> {
+    let text = |key: &str| params.get(key).and_then(Value::as_str).filter(|v| !v.is_empty());
+    let session = text("sessionId")
+        .ok_or_else(|| RpcError::invalid_params("sessionId is required"))?
+        .to_owned();
+    let account = match params.get("account") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::String(id)) if !id.is_empty() => Some(route_of_account(id)),
+        Some(_) => return Err(RpcError::invalid_params("account is an account id or null")),
+    };
+    let now = match text("when") {
+        None | Some("after-turn") => false,
+        Some("now") => true,
+        Some(other) => {
+            return Err(RpcError::invalid_params(format!("when is after-turn or now, not {other:?}")));
+        }
+    };
+    let select = Select {
+        session,
+        account,
+        model: text("model").map(str::to_owned),
+        effort: text("effort").map(str::to_owned),
+        now,
+    };
+    if select.account.is_none() && select.model.is_none() && select.effort.is_none() {
+        return Err(RpcError::invalid_params("name an account, a model or an effort"));
+    }
+    Ok(select)
+}
+
+/// `_acpmux/chat/select {sessionId, account?, model?, effort?, when?}`: a chat's account, model
+/// and reasoning level in one call, in that order (the account restarts the harness on its
+/// route, `Hub::set_chat_route`; the model and level then go to the harness it runs on, as
+/// `session/set_model` and `session/set_config_option` from the app pane do). A step that fails
+/// stops the rest; the reply says what was applied.
+pub(super) async fn select(hub: &Arc<Hub>, pick: bool, params: &Value) -> Result<Value, RpcError> {
+    let select = select_params(params)?;
+    let session = hub.resolve(&select.session)?;
+    let mut applied = serde_json::Map::new();
+    if let Some(route) = &select.account {
+        let routed = hub.set_chat_route(&session, route.clone(), select.now).await?;
+        applied.insert("account".into(), routed);
+    }
+    if let Some(model) = &select.model {
+        let set = hub.client_set_model(&session, model, pick).await?;
+        applied.insert("model".into(), set);
+    }
+    if let Some(effort) = &select.effort {
+        let meta = session.meta();
+        let options = meta.config_options.as_deref().and_then(Value::as_array);
+        let id = crate::model_catalog::effort_option_id(options.map_or(&[][..], |a| a))
+            .ok_or_else(|| RpcError::invalid_params("this chat's harness takes no reasoning level"))?;
+        let set = hub.client_set_config(&session, &id, json!(effort), pick).await?;
+        applied.insert("effort".into(), set);
+    }
+    let chat = chat(hub, &select.session).await?;
+    Ok(json!({"applied": applied, "chat": chat}))
 }
 
 #[cfg(all(test, acpmux_tests_server))]
