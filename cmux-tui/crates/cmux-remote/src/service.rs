@@ -33,9 +33,8 @@ const STREAM_CHUNK_CHANNEL_CAPACITY: usize =
     MAX_BUFFERED_STREAM_BYTES / MIN_BUFFERED_FRAME_ACCOUNTING_BYTES;
 const _: () = assert!(MAX_BUFFERED_NON_INTERACTIVE_BYTES == MAX_BUFFERED_STREAM_BYTES * 7 / 8);
 // A resumable tunnel stream's window counts frames as this budget does (`service_window.rs`).
-const _: () = assert!(
-    crate::tunnel_resume::FRAME_COST_FLOOR as usize == MIN_BUFFERED_FRAME_ACCOUNTING_BYTES
-);
+const _: () =
+    assert!(crate::tunnel_resume::FRAME_COST_FLOOR as usize == MIN_BUFFERED_FRAME_ACCOUNTING_BYTES);
 const _: () = assert!(MAX_BUFFERED_BULK_TUNNEL_BYTES == MAX_BUFFERED_STREAM_BYTES * 3 / 4);
 const _: () = assert!(MAX_BUFFERED_BULK_BYTES == MAX_BUFFERED_STREAM_BYTES * 5 / 8);
 const STREAM_LOCAL_FIN: u8 = 1 << 0;

@@ -50,9 +50,8 @@ pub use rpc::{
     SealedSecret, SearchMatch, Service, ServiceControl, StructuredDiffHunkV1,
     StructuredDiffLineKind, StructuredDiffLineV1, StructuredDiffV1, StructuredFileDiffV1,
     TCP_TUNNEL_LOOPBACK_HOST, TCP_TUNNEL_LOOPBACK_PORT, TCP_TUNNEL_REMOTE_EGRESS,
-    TERMINAL_BYTES_VIEWER_SIZE_PRIORITY,
-    TERMINAL_BYTES_VIEWER_SIZE_PRIORITY_PREFERRED, TUNNEL_RESUME_V1, WorkspaceId, WorkspaceRequest,
-    WorkspaceResponse,
+    TERMINAL_BYTES_VIEWER_SIZE_PRIORITY, TERMINAL_BYTES_VIEWER_SIZE_PRIORITY_PREFERRED,
+    TUNNEL_RESUME_V1, WorkspaceId, WorkspaceRequest, WorkspaceResponse,
 };
 pub use version::{
     ProtocolRange, REMOTE_PROTOCOL_MIN, UpdateSide, VERSION_INCOMPATIBLE, VersionIncompatible,

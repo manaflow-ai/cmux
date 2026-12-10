@@ -99,7 +99,9 @@ impl LoopbackOpen {
                 && key != TCP_TUNNEL_LOOPBACK_PORT
                 && key != TCP_TUNNEL_REMOTE_EGRESS
         }) {
-            return Err("a loopback tunnel takes only loopback-host, loopback-port and remote-egress");
+            return Err(
+                "a loopback tunnel takes only loopback-host, loopback-port and remote-egress",
+            );
         }
         let egress = match metadata.get(TCP_TUNNEL_REMOTE_EGRESS).map(String::as_str) {
             None => false,

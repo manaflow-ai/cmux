@@ -585,7 +585,12 @@ impl Conn {
     }
 
     /// When an output at index `from` or later holds `needle`.
-    pub(crate) fn output_with(&self, from: usize, needle: &[u8], limit: Duration) -> Option<Instant> {
+    pub(crate) fn output_with(
+        &self,
+        from: usize,
+        needle: &[u8],
+        limit: Duration,
+    ) -> Option<Instant> {
         self.wait(limit, |inbox| {
             inbox.outputs[from.min(inbox.outputs.len())..]
                 .iter()

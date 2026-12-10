@@ -80,12 +80,9 @@ fn open_metadata(service: Service) -> &'static [&'static str] {
         Service::WorkspaceRpc => &["lane", "purpose"],
         Service::ProcessStream => &["process", "after", "reserve"],
         Service::TerminalBytes => &["terminal", TERMINAL_BYTES_VIEWER_SIZE_PRIORITY],
-        Service::TcpTunnel => &[
-            "route",
-            TCP_TUNNEL_LOOPBACK_HOST,
-            TCP_TUNNEL_LOOPBACK_PORT,
-            TCP_TUNNEL_REMOTE_EGRESS,
-        ],
+        Service::TcpTunnel => {
+            &["route", TCP_TUNNEL_LOOPBACK_HOST, TCP_TUNNEL_LOOPBACK_PORT, TCP_TUNNEL_REMOTE_EGRESS]
+        }
         Service::LocalSocket => &["path"],
         Service::ComputerUse | Service::Acpmux => &[],
     }

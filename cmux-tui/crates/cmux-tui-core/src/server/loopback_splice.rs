@@ -157,7 +157,9 @@ impl Request {
         // The whole name decides, as for `loopback-open`; only the audit record is cut short.
         let target = classify_target(&host).map(ForwardTarget::Loopback).or_else(|| {
             (allowed && egress)
-                .then(|| super::egress::classify_egress_host(&host).map(ForwardTarget::RemoteEgress))
+                .then(|| {
+                    super::egress::classify_egress_host(&host).map(ForwardTarget::RemoteEgress)
+                })
                 .flatten()
         });
         let host: String = host.chars().take(MAX_HOST_BYTES).collect();
