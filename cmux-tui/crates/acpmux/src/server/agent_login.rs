@@ -182,7 +182,7 @@ pub(super) fn cli_for(cfg: &Config, agent: Agent, selected: Option<HarnessProfil
     }
     .unwrap_or_else(|| command.clone());
     let globals = match agent {
-        Agent::Codex => crate::cli::harness_login::codex_globals(args).to_vec(),
+        Agent::Codex => crate::harness_login::codex_globals(args).to_vec(),
         Agent::Claude
         | Agent::Gemini
         | Agent::Antigravity
