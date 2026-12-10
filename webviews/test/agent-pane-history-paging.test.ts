@@ -225,23 +225,24 @@ await requireBrowserLane("agent-pane-history-paging.test.ts", async () => {
     // remote session's open downloads.
     const attach = requests.find((request) => request.method === "_acpmux/attach")!;
     expect(attach.sent).toBeLessThanOrEqual(400);
-    // The only other read at open is the turn opener's (direct.ts fetchTurnOpener): the tail starts
+    // The turn opener's read (direct.ts fetchTurnOpener) is small: the tail starts
     // mid-turn, so the pane asks for a few prompt records before it to show what that turn was asked.
     const openerReads = requests.filter(isOpenerRead);
     expect(openerReads.length).toBeLessThanOrEqual(1);
     expect(openerReads.every((request) => request.params.limit <= 16)).toBe(true);
-    expect(
-      requests.filter(
-        (request) =>
-          request.method === "_acpmux/events" &&
-          request.params.limit > 1 &&
-          !isOpenerRead(request) &&
-          request.params.promptIndex !== true,
-      ),
-    ).toEqual([]);
+    // After first paint the pane backfills one short page, leaving the rest for scrolling.
+    const backfill = requests.filter(
+      (request) =>
+        request.method === "_acpmux/events" &&
+        request.params.limit > 1 &&
+        !isOpenerRead(request) &&
+        request.params.promptIndex !== true,
+    );
+    expect(backfill).toHaveLength(1);
+    expect(backfill[0]!.params).toMatchObject({ beforeSeq: expect.any(Number), limit: 400, maxBytes: 256 * 1024 });
     // And the rail's prompt index (direct.ts readPromptIndex): one read, so it lays out every turn.
     expect(requests.filter((request) => request.params.promptIndex === true)).toHaveLength(1);
-    expect(attach.params.maxBytes).toBeLessThanOrEqual(128 * 1024);
+    expect(attach.params.maxBytes).toBeLessThanOrEqual(256 * 1024);
     expect(await page.getByText("Question 1", { exact: true }).count()).toBe(0);
 
     // The reader scrolls up with the wheel. Each step, a message in the upper part of the view must
@@ -320,10 +321,10 @@ await requireBrowserLane("agent-pane-history-paging.test.ts", async () => {
     // A paged-in turn is timed from its own prompt, not the newest one.
     expect([...workedLabels]).toEqual(["Worked for 4s"]);
     // Older turns came in pages, each before the oldest record the pane held, and stopped at the start.
-    // The 1 MiB page cap can cover this fixture in two reads; assert that paging still occurred.
+    // Even with the larger page used while scrolling, opening never fetches the whole transcript.
     expect(older.length).toBeGreaterThan(1);
-    expect(older.every((request) => Number(request.params.limit) <= 2000)).toBe(true);
-    expect(older.every((request) => Number(request.params.maxBytes) <= 1024 * 1024)).toBe(true);
+    expect(older.every((request) => Number(request.params.limit) <= 4000)).toBe(true);
+    expect(older.every((request) => Number(request.params.maxBytes) <= 2 * 1024 * 1024)).toBe(true);
     const cursors = older.map((request) => request.params.beforeSeq as number);
     expect(new Set(cursors).size).toBe(cursors.length);
     expect(cursors).toEqual([...cursors].sort((a, b) => b - a));
@@ -681,7 +682,7 @@ await requireBrowserLane("agent-pane-history-paging.test.ts", async () => {
       await settle();
       // The chat opened on its latest screenful, from one capped page.
       const attach = longRequests.find((request) => request.method === "_acpmux/attach");
-      expect(Number(attach?.params.maxBytes)).toBeLessThanOrEqual(128 * 1024);
+      expect(Number(attach?.params.maxBytes)).toBeLessThanOrEqual(256 * 1024);
       expect(await page.getByText("Question 1", { exact: true }).count()).toBe(0);
 
       const scroller = page.locator(".acpmux-scroll");
@@ -750,7 +751,7 @@ await requireBrowserLane("agent-pane-history-paging.test.ts", async () => {
           request.params.kinds?.includes("transcript"),
       );
       expect(older.length).toBeGreaterThan(3);
-      expect(older.every((request) => Number(request.params.maxBytes) <= 1024 * 1024)).toBe(true);
+      expect(older.every((request) => Number(request.params.maxBytes) <= 2 * 1024 * 1024)).toBe(true);
       const cursors = older.map((request) => request.params.beforeSeq as number);
       expect(cursors).toEqual([...cursors].sort((a, b) => b - a));
     } finally {

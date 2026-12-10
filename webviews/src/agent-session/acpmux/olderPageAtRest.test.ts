@@ -79,7 +79,7 @@ test("an older ask while the reader scrolls up reads the big page and pages ahea
   try {
     await client.loadOlder(undefined, false, true);
     await drain();
-    expect(reads[0]).toEqual({ maxBytes: 1024 * 1024, limit: 2000 });
+    expect(reads[0]).toEqual({ maxBytes: 2 * 1024 * 1024, limit: 4000 });
     // The pages read ahead (OLDER_AHEAD_PAGES) answer the reader's next asks from memory.
     expect(reads.length).toBeGreaterThan(1);
     const asked = reads.length;

@@ -139,8 +139,8 @@ async function mountSpare(attachMs: number) {
 }
 
 const rows = () => host.querySelectorAll(TRANSCRIPT_ROW).length;
-/// The pane's sign that it is reading the chat: the transcript's loading mark.
-const opening = () => host.querySelector(".acpmux-transcript-loading");
+/// The pane renders its loading output over the whole page, outside the chat root.
+const opening = () => dom.window.document.body.querySelector("output.acpmux-pane-mark");
 /// What would read as a new chat: the New Tab page, or the plain new chat (EmptyState.tsx).
 const showsNewChat = () =>
   host.querySelector(".nt-field") !== null ||
