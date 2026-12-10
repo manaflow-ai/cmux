@@ -168,7 +168,8 @@ fn changes_between_pages_neither_skip_nor_repeat_a_row_and_the_catch_up_ends_cur
 
 /// A catch-up after pages whose order did not change says no `order`, whatever else changed
 /// (the ring would say one for a session-order change the sidebar does not show), on whichever
-/// connection it is asked; one from a cursor no snapshot gave says the sidebar order.
+/// connection it is asked and however long after; a cursor from before a move is told the
+/// sidebar order, once.
 #[test]
 fn the_catch_up_says_an_order_only_when_it_is_not_the_pages_order() {
     let (mux, ids) = session("snapshot-catch-up-order", 12);
@@ -188,18 +189,28 @@ fn the_catch_up_says_an_order_only_when_it_is_not_the_pages_order() {
     // Another connection asks the catch-up of the same snapshot (the pages were read on a
     // channel of their own): no order either.
     let (other, _) = captured_writer();
-    let elsewhere = run_on(&mux, &other, ask);
+    let elsewhere = run_on(&mux, &other, ask.clone());
     assert!(elsewhere.get("order").is_none(), "the same snapshot's cursor: {elsewhere}");
 
-    // A cursor no snapshot gave: the order comes with its catch-up.
-    let later = json!({"epoch": first["epoch"], "seq": first["seq"].as_u64().unwrap() + 1});
-    let unknown =
-        run_on(&mux, &other, json!({"cmd": "list-workspaces", "limit": 100_000, "since": later}));
-    assert_eq!(
-        unknown["order"],
-        json!(mac_in_sidebar_order(&mux).iter().map(row_id).collect::<Vec<_>>()),
-        "{unknown}"
-    );
+    // The catch-up's own cursor holds that order too, on a later connection: still no order.
+    let later = json!({"epoch": catch_up["epoch"], "seq": catch_up["seq"]});
+    let ask_later = json!({"cmd": "list-workspaces", "limit": 100_000, "since": later});
+    let (third, _) = captured_writer();
+    let quiet = run_on(&mux, &third, ask_later.clone());
+    assert_eq!(quiet["delta"], json!(true), "{quiet}");
+    assert!(quiet.get("order").is_none(), "nothing moved since: {quiet}");
+
+    // A row moves: both cursors from before it are told the sidebar order, and the cursor of
+    // that answer is not told it again.
+    assert!(mux.move_workspace(ids[11], 0));
+    let now = json!(mac_in_sidebar_order(&mux).iter().map(row_id).collect::<Vec<_>>());
+    let moved = run_on(&mux, &third, ask_later);
+    assert_eq!(moved["order"], now, "{moved}");
+    assert_eq!(run_on(&mux, &other, ask)["order"], now);
+    let after = json!({"epoch": moved["epoch"], "seq": moved["seq"]});
+    let settled =
+        run_on(&mux, &third, json!({"cmd": "list-workspaces", "limit": 100_000, "since": after}));
+    assert!(settled.get("order").is_none(), "{settled}");
     mux.shutdown();
 }
 

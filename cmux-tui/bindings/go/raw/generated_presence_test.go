@@ -10529,6 +10529,28 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 		}
 		assertGeneratedFieldJSON(t, presentValue, "delta", true, "true")
 	})
+	t.Run("Tree.Digests", func(t *testing.T) {
+		var missing Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[]}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if missing.Digests != nil {
+			t.Fatal("Digests did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "digests", false, "")
+		var nullValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"digests\":null}"), &nullValue); err == nil {
+			t.Fatal("non-nullable field digests accepted null")
+		}
+		var presentValue Tree
+		if err := json.Unmarshal([]byte("{\"workspaces\":[],\"digests\":\"value\"}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if presentValue.Digests == nil {
+			t.Fatal("Digests lost its value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "digests", true, "\"value\"")
+	})
 	t.Run("Tree.Epoch", func(t *testing.T) {
 		var missing Tree
 		if err := json.Unmarshal([]byte("{\"workspaces\":[]}"), &missing); err != nil {
@@ -25790,6 +25812,32 @@ func TestGeneratedSchemaPresenceRoundTrips(t *testing.T) {
 			t.Fatal("Limit did not preserve a value")
 		}
 		assertGeneratedFieldJSON(t, presentValue, "limit", true, "1")
+	})
+	t.Run("ListWorkspacesRequest.Rows", func(t *testing.T) {
+		var missing ListWorkspacesRequest
+		if err := json.Unmarshal([]byte("{}"), &missing); err != nil {
+			t.Fatal(err)
+		}
+		if !missing.Rows.IsAbsent() {
+			t.Fatal("Rows did not preserve absence")
+		}
+		assertGeneratedFieldJSON(t, missing, "rows", false, "")
+		var nullValue ListWorkspacesRequest
+		if err := json.Unmarshal([]byte("{\"rows\":null}"), &nullValue); err != nil {
+			t.Fatal(err)
+		}
+		if !nullValue.Rows.IsNull() {
+			t.Fatal("Rows did not preserve null")
+		}
+		assertGeneratedFieldJSON(t, nullValue, "rows", true, "null")
+		var presentValue ListWorkspacesRequest
+		if err := json.Unmarshal([]byte("{\"rows\":[]}"), &presentValue); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := presentValue.Rows.Get(); !ok {
+			t.Fatal("Rows did not preserve a value")
+		}
+		assertGeneratedFieldJSON(t, presentValue, "rows", true, "[]")
 	})
 	t.Run("ListWorkspacesRequest.Since", func(t *testing.T) {
 		var missing ListWorkspacesRequest
@@ -71755,10 +71803,10 @@ func TestGeneratedConstrainedFieldsRejectUnknownValuesOnMarshal(t *testing.T) {
 }
 
 const (
-	generatedFieldShapeCount               = 2025
-	generatedOptionalNullableFieldCount    = 1402
+	generatedFieldShapeCount               = 2027
+	generatedOptionalNullableFieldCount    = 1403
 	generatedRequiredNullableFieldCount    = 181
-	generatedOptionalNonnullableFieldCount = 442
+	generatedOptionalNonnullableFieldCount = 443
 	generatedRequiredFieldCount            = 1685
 	generatedRequiredNonnullableFieldCount = 1504
 	generatedConstrainedFieldCount         = 149

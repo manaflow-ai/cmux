@@ -10,6 +10,11 @@ use super::*;
 pub(super) mod list_workspaces_snapshot;
 pub use list_workspaces_snapshot::LIST_WORKSPACES_SNAPSHOT_CAPABILITY;
 
+/// Which rows differ from the ones a client kept (`list-workspaces-digest-v1`).
+#[path = "list_workspaces_digest.rs"]
+pub(super) mod list_workspaces_digest;
+pub use list_workspaces_digest::LIST_WORKSPACES_DIGEST_CAPABILITY;
+
 /// A `list-workspaces` request's `snapshot` and the connection's held snapshot.
 pub(super) type ListSnapshotAsk<'a> =
     (&'a list_workspaces_snapshot::SnapshotParam, &'a Arc<list_workspaces_snapshot::ListSnapshots>);
@@ -350,8 +355,8 @@ impl Command {
     /// its `total` and revision were read with (`incognito_remote::list_with_one_view`),
     /// so the dispatcher leaves it as it is.
     pub(super) fn prunes_its_own_reply(&self) -> bool {
-        matches!(self, Self::ListWorkspaces { known, limit, since, .. }
-            if known.is_some() || limit.is_some() || since.is_some())
+        matches!(self, Self::ListWorkspaces { known, limit, since, rows, .. }
+            if known.is_some() || limit.is_some() || since.is_some() || rows.is_some())
     }
 }
 

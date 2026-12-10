@@ -206,6 +206,10 @@ pub(super) struct MessageWriter {
     /// pages, so a whole-tree `list-workspaces` reply past the frame cap is answered `too_large`
     /// instead (cmd_workspaces::cap_whole_list_reply).
     pub(super) whole_list_capped: Arc<AtomicBool>,
+    /// The connection declared `list-workspaces-digest-v1`: its `limit` replies carry row
+    /// digests, and a cursor the daemon cannot answer is told which rows there are
+    /// (server/list_workspaces_digest.rs).
+    pub(super) list_digests: Arc<AtomicBool>,
 }
 
 impl MessageWriter {
@@ -222,6 +226,16 @@ impl MessageWriter {
     /// (`list-workspaces-snapshot-v1` declared).
     pub(super) fn whole_list_capped(&self) -> bool {
         self.whole_list_capped.load(Ordering::Acquire)
+    }
+
+    /// Whether this connection's `limit` replies carry row digests
+    /// (`list-workspaces-digest-v1` declared).
+    pub(super) fn list_digests(&self) -> bool {
+        self.list_digests.load(Ordering::Acquire)
+    }
+
+    pub(super) fn set_list_digests(&self, digests: bool) {
+        self.list_digests.store(digests, Ordering::Release);
     }
 
     pub(super) fn set_whole_list_capped(&self, capped: bool) {
@@ -261,6 +275,7 @@ impl MessageWriter {
             row_shape: Arc::default(),
             list_snapshots: Arc::default(),
             whole_list_capped: Arc::default(),
+            list_digests: Arc::default(),
         }
     }
 

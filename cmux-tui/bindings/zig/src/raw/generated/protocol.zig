@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b";
+pub const ir_sha256 = "ca4f01020313eec01be90cb63ff3d72afbebd94d82929d196de2273939e3878a";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -3897,6 +3897,7 @@ pub const TerminalResumeCommandResult = struct {
 pub const Tree = struct {
     changed: ?[]const Workspace = null,
     delta: ?bool = null,
+    digests: ?[]const u8 = null,
     epoch: ?[]const u8 = null,
     generation: ?[]const u8 = null,
     /// The sidebar workspace groups.
@@ -3924,6 +3925,7 @@ pub const Tree = struct {
     pub const cmux_wire_optional_nonnull_fields = [_][]const u8{
         "changed",
         "delta",
+        "digests",
         "epoch",
         "generation",
         "groups",
@@ -7827,6 +7829,7 @@ pub const ListWorkspacesRequest = struct {
     after: wire.Field(u64) = .absent,
     known: wire.Field(ListWorkspacesKnown) = .absent,
     limit: wire.Field(u64) = .absent,
+    rows: wire.Field([]const Id) = .absent,
     since: wire.Field(ListWorkspacesSince) = .absent,
     snapshot: wire.Field(ListWorkspacesSnapshot) = .absent,
 };
@@ -7845,6 +7848,7 @@ pub fn listWorkspaces(client: anytype, request: ListWorkspacesRequest) !wire.Dec
                 .{ .name = "after", .since = 12, .capability = "list-workspaces-page-v1" },
                 .{ .name = "known", .since = 12, .capability = "list-workspaces-known-v1" },
                 .{ .name = "limit", .since = 12, .capability = "list-workspaces-limit-v1" },
+                .{ .name = "rows", .since = null, .capability = "list-workspaces-digest-v1" },
                 .{ .name = "since", .since = null, .capability = "workspace-list-delta-v1" },
                 .{ .name = "snapshot", .since = null, .capability = "list-workspaces-snapshot-v1" },
             },

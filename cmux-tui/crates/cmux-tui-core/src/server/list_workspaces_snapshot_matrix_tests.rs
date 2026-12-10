@@ -543,3 +543,7 @@ fn list_bench_serves_a_mac_on_a_socket() {
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
 }
+
+/// The cells of a phone that kept its list and asks only for what changed since.
+#[path = "list_workspaces_kept_list_tests.rs"]
+mod list_workspaces_kept_list_tests;

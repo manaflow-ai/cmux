@@ -13,6 +13,7 @@ import java.util.Objects;
 public final class Tree implements WireValue {
     private final Field<List<Workspace>> changed;
     private final Field<Boolean> delta;
+    private final Field<String> digests;
     private final Field<String> epoch;
     private final Field<String> generation;
     /** The sidebar workspace groups. */
@@ -40,6 +41,7 @@ public final class Tree implements WireValue {
     private Tree(Builder builder) {
         this.changed = builder.changed.map(value -> List.copyOf(value));
         this.delta = builder.delta;
+        this.digests = builder.digests;
         this.epoch = builder.epoch;
         this.generation = builder.generation;
         this.groups = builder.groups.map(value -> List.copyOf(value));
@@ -68,6 +70,7 @@ public final class Tree implements WireValue {
 
     public Field<List<Workspace>> changed() { return changed; }
     public Field<Boolean> delta() { return delta; }
+    public Field<String> digests() { return digests; }
     public Field<String> epoch() { return epoch; }
     public Field<String> generation() { return generation; }
     public Field<List<WorkspaceGroup>> groups() { return groups; }
@@ -100,6 +103,10 @@ public final class Tree implements WireValue {
         Object rawDelta = Wire.optional(object, "delta");
         if (!Wire.isMissing(rawDelta)) {
             builder.delta(Wire.bool(rawDelta, "Tree.delta"));
+        }
+        Object rawDigests = Wire.optional(object, "digests");
+        if (!Wire.isMissing(rawDigests)) {
+            builder.digests(Wire.string(rawDigests, "Tree.digests"));
         }
         Object rawEpoch = Wire.optional(object, "epoch");
         if (!Wire.isMissing(rawEpoch)) {
@@ -191,6 +198,7 @@ public final class Tree implements WireValue {
         LinkedHashMap<String, Object> object = new LinkedHashMap<>();
         Wire.put(object, "changed", changed);
         Wire.put(object, "delta", delta);
+        Wire.put(object, "digests", digests);
         Wire.put(object, "epoch", epoch);
         Wire.put(object, "generation", generation);
         Wire.put(object, "groups", groups);
@@ -218,11 +226,11 @@ public final class Tree implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof Tree that)) return false;
-        return Objects.equals(changed, that.changed) && Objects.equals(delta, that.delta) && Objects.equals(epoch, that.epoch) && Objects.equals(generation, that.generation) && Objects.equals(groups, that.groups) && Objects.equals(linesWrittenBeforeRead, that.linesWrittenBeforeRead) && Objects.equals(next, that.next) && Objects.equals(order, that.order) && Objects.equals(pageTreeRevision, that.pageTreeRevision) && Objects.equals(paneRevision, that.paneRevision) && Objects.equals(registryId, that.registryId) && Objects.equals(removed, that.removed) && Objects.equals(seq, that.seq) && Objects.equals(sinceStale, that.sinceStale) && Objects.equals(snapshot, that.snapshot) && Objects.equals(snapshotExpired, that.snapshotExpired) && Objects.equals(terminalRevision, that.terminalRevision) && Objects.equals(tooLarge, that.tooLarge) && Objects.equals(total, that.total) && Objects.equals(treeRevision, that.treeRevision) && Objects.equals(unchanged, that.unchanged) && Objects.equals(workspaceRevision, that.workspaceRevision) && Objects.equals(workspaces, that.workspaces);
+        return Objects.equals(changed, that.changed) && Objects.equals(delta, that.delta) && Objects.equals(digests, that.digests) && Objects.equals(epoch, that.epoch) && Objects.equals(generation, that.generation) && Objects.equals(groups, that.groups) && Objects.equals(linesWrittenBeforeRead, that.linesWrittenBeforeRead) && Objects.equals(next, that.next) && Objects.equals(order, that.order) && Objects.equals(pageTreeRevision, that.pageTreeRevision) && Objects.equals(paneRevision, that.paneRevision) && Objects.equals(registryId, that.registryId) && Objects.equals(removed, that.removed) && Objects.equals(seq, that.seq) && Objects.equals(sinceStale, that.sinceStale) && Objects.equals(snapshot, that.snapshot) && Objects.equals(snapshotExpired, that.snapshotExpired) && Objects.equals(terminalRevision, that.terminalRevision) && Objects.equals(tooLarge, that.tooLarge) && Objects.equals(total, that.total) && Objects.equals(treeRevision, that.treeRevision) && Objects.equals(unchanged, that.unchanged) && Objects.equals(workspaceRevision, that.workspaceRevision) && Objects.equals(workspaces, that.workspaces);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(changed, delta, epoch, generation, groups, linesWrittenBeforeRead, next, order, pageTreeRevision, paneRevision, registryId, removed, seq, sinceStale, snapshot, snapshotExpired, terminalRevision, tooLarge, total, treeRevision, unchanged, workspaceRevision, workspaces); }
+    public int hashCode() { return Objects.hash(changed, delta, digests, epoch, generation, groups, linesWrittenBeforeRead, next, order, pageTreeRevision, paneRevision, registryId, removed, seq, sinceStale, snapshot, snapshotExpired, terminalRevision, tooLarge, total, treeRevision, unchanged, workspaceRevision, workspaces); }
 
     @Override
     public String toString() { return "Tree" + toWire(); }
@@ -230,6 +238,7 @@ public final class Tree implements WireValue {
     public static final class Builder {
         private Field<List<Workspace>> changed = Field.omitted();
         private Field<Boolean> delta = Field.omitted();
+        private Field<String> digests = Field.omitted();
         private Field<String> epoch = Field.omitted();
         private Field<String> generation = Field.omitted();
         private Field<List<WorkspaceGroup>> groups = Field.omitted();
@@ -259,6 +268,10 @@ public final class Tree implements WireValue {
         }
         public Builder delta(Boolean value) {
             this.delta = Field.of(value);
+            return this;
+        }
+        public Builder digests(String value) {
+            this.digests = Field.of(value);
             return this;
         }
         public Builder epoch(String value) {

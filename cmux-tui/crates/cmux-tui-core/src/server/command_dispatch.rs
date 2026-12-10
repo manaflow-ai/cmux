@@ -268,19 +268,30 @@ fn dispatch_command(
         Command::ReloadConfig => cmd_server::reload_config(mux),
         Command::SetWindowTitle { title } => cmd_server::set_window_title(mux, title),
         Command::ClearWindowTitle => cmd_server::clear_window_title(mux),
-        Command::ListWorkspaces { known, limit, after, since, snapshot } => {
+        Command::ListWorkspaces { known, limit, after, since, snapshot, rows } => {
             let capped = limit.is_none() && writer.whole_list_capped();
-            let reply = match since {
-                Some(since) => cmd_workspaces::list_workspaces_delta(
+            // `list-workspaces-digest-v1`: only with `limit`, to a client that sees every
+            // workspace (a remote device with hidden ones reads its list as before).
+            let digests = limit.is_some()
+                && writer.list_digests()
+                && incognito_remote::list_view(mux, client).is_none();
+            let reply = match (since, rows) {
+                (None, Some(rows)) if digests => {
+                    list_workspaces_digest::rows_page(mux, &rows, writer.row_shape())
+                }
+                (None, Some(_)) => Err(anyhow::anyhow!(
+                    "list-workspaces rows needs limit and list-workspaces-digest-v1"
+                )),
+                (Some(since), _) => cmd_workspaces::list_workspaces_delta(
                     mux,
                     client,
                     writer.lines_written(),
                     &since,
                     limit.is_some(),
+                    after.and_then(|after| u64::try_from(after).ok()),
                     writer.row_shape(),
-                    &writer.list_snapshots,
                 ),
-                None => cmd_workspaces::list_workspaces(
+                (None, None) => cmd_workspaces::list_workspaces(
                     mux,
                     client,
                     writer.lines_written(),
@@ -293,6 +304,17 @@ fn dispatch_command(
                         .filter(|snapshot| snapshot.asks())
                         .map(|snapshot| (snapshot, &writer.list_snapshots)),
                 ),
+            };
+            let reply = if digests {
+                reply.and_then(|mut reply| {
+                    if reply.get("since_stale") == Some(&json!(true)) {
+                        return list_workspaces_digest::stale_with_digests(mux, writer.row_shape());
+                    }
+                    list_workspaces_digest::add_digests(&mut reply);
+                    Ok(reply)
+                })
+            } else {
+                reply
             };
             if capped { reply.map(cmd_workspaces::cap_whole_list_reply) } else { reply }
         }
