@@ -296,6 +296,16 @@
     box-shadow 200ms ease-out;
 }
 
+a.next-chip {
+  color: inherit;
+  text-decoration: none;
+}
+
+a.next-chip:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+}
+
 .next-chip-ghostty {
   background: transparent;
   box-shadow: none;
