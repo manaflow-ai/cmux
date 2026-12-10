@@ -26,7 +26,7 @@ fn every_welcome_action_exists_with_a_cmux_next_shortcut_and_localized_title() {
     let expected = [
         ("newTab", "⌘N", "New Workspace"),
         ("newTab.default", "⌘T", "New Tab"),
-        ("newSurface", "⌃`", "New Terminal Tab"),
+        ("newSurface", "^ + `", "New Terminal Tab"),
         ("palette.newAgentChat", "⌘J S", "New Agent Chat"),
         ("home.openChiefDock", "⌘I", "Show/Hide Chief"),
         ("goToWorkspace", "⌘P", "Go to Workspace…"),
@@ -36,7 +36,6 @@ fn every_welcome_action_exists_with_a_cmux_next_shortcut_and_localized_title() {
         ("splitDown", "⇧⌘D", "Split Down"),
         ("renameWorkspace", "⇧⌘R", "Rename Workspace…"),
         ("focusLocation", "⌘L", "Focus Location Bar"),
-        ("openBrowser", "⇧⌘L", "New Browser Tab"),
         ("jumpToUnread", "⇧⌘U", "Jump to Latest Unread"),
         ("toggleUnread", "⌥⌘U", "Mark Tab Read/Unread"),
     ];

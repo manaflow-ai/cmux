@@ -44,7 +44,6 @@ pub(crate) const WELCOME_SHORTCUT_ACTIONS: &[&str] = &[
     "splitDown",
     "renameWorkspace",
     "focusLocation",
-    "openBrowser",
     "jumpToUnread",
     "toggleUnread",
 ];
@@ -233,8 +232,12 @@ fn format_action_shortcut(action: &Action) -> Option<String> {
 }
 
 /// Formats a catalog [`Shortcut`] in macOS menu glyph order (`⌃⌥⇧⌘` + key),
-/// matching `Shortcut.displayString` in `CmuxNextActions`.
+/// matching `Shortcut.displayString` in `CmuxNextActions`, except that the
+/// terminal tab shortcut uses caret notation in the welcome screen.
 fn format_shortcut(shortcut: &Shortcut) -> String {
+    if shortcut.modifiers == CTRL && shortcut.key == "`" {
+        return "^ + `".to_owned();
+    }
     let mut out = String::new();
     if shortcut.modifiers & CTRL != 0 {
         out.push('⌃');

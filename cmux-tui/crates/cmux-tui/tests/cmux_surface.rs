@@ -537,7 +537,7 @@ fn welcome_prints_cmux_next_shortcuts_and_supports_help_and_json() {
         "Shortcuts",
         "⌘N",
         "New Workspace",
-        "⌃`",
+        "^ + `",
         "New Terminal Tab",
         "⌘J S",
         "New Agent Chat",
