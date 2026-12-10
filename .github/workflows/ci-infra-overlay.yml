@@ -15,21 +15,69 @@ on:
         type: string
         required: true
       gate:
-        description: The caller is a gate the land waits on (pr router), so the fetch takes the gate label, not the shared cmux-linux pool.
+        description: Kept for callers that pass it; a pull request's fetch takes the hosted gate switch, every other event the gate label on attempt 1.
         type: boolean
         default: false
     secrets:
-      CI_INFRA_READ_TOKEN:
+      CI_INFRA_DEPLOY_KEY:
         required: false
 
-# Nothing on GITHUB_TOKEN: the fetch uses CI_INFRA_READ_TOKEN and the upload the run's runtime token, so any
-# caller (many allow nothing) may call it.
+# Nothing on GITHUB_TOKEN: the fetch uses CI_INFRA_DEPLOY_KEY, a read-only deploy key on cmux-infra that never
+# expires (Leo, 2026-12-10: "why does it need to renew. why not just keep it."), and the upload the run's runtime
+# token, so any caller (many allow nothing) may call it. Any failure uploads nothing and the jobs run cmux's own copy.
 permissions: {}
 
 jobs:
+  # A pull request's copy reads cmux's own public ci-infra/stable branch (cmux-infra's publish_stable.py writes the same
+  # scripts/ci there, minutes behind ci-stable; cmux#79085 moved NIGHTLY to it). It holds no secret, so it takes the
+  # hosted gate switch and never waits in an owned queue: every check of a pull request waits on this job, and on the
+  # owned labels (cmux-linux, then cmux-need-gate) its few seconds of work sat behind many minutes of queue (2026-12-10).
+  fetch-public:
+    name: cmux-infra scripts/ci at ci-infra/stable (public)
+    if: ${{ github.event_name == 'pull_request' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Fetch cmux's public ci-infra/stable scripts/ci (vars.CI_INFRA_PIN freezes it)
+        id: fetch
+        timeout-minutes: 3
+        env:
+          CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
+          GIT_TERMINAL_PROMPT: "0"
+          GIT_CONFIG_COUNT: "0"
+        run: |
+          ref=ci-infra/stable
+          if [[ "${CI_INFRA_PIN:-}" =~ ^[0-9a-f]{40}$ ]]; then ref=$CI_INFRA_PIN; fi
+          d="$RUNNER_TEMP/ci-infra"; rm -rf "$d"; mkdir -p "$d"; cd "$d"
+          git init -q && git remote add origin https://github.com/manaflow-ai/cmux.git
+          git sparse-checkout set --no-cone /scripts/ci/ /.cmux-infra-sha
+          for try in 1 2 3; do
+            if timeout 50 git fetch -q --depth 1 --filter=blob:none origin "$ref" && timeout 50 git checkout -q FETCH_HEAD; then
+              echo "ref=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
+              echo "ci-infra/stable $(git rev-parse --short=12 FETCH_HEAD) (cmux-infra $(cat .cmux-infra-sha 2>/dev/null | head -c 12)) scripts/ci: $(find scripts/ci -type f | wc -l) files"
+              exit 0
+            fi
+            echo "fetch try $try failed"; sleep $((try * 3))
+          done
+          echo "::error::ci-infra/stable fetch failed 3 times: jobs run cmux's own scripts/ci (RFD 0284)"
+      - name: Upload it for this run's jobs (one day)
+        if: steps.fetch.outputs.ref != ''
+        timeout-minutes: 3
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ci-infra-overlay-${{ inputs.name }}
+          path: ${{ runner.temp }}/ci-infra/scripts/ci
+          retention-days: 1  # retention-class: handoff
+          overwrite: true
+          include-hidden-files: true
+          if-no-files-found: error
+
   fetch:
     name: cmux-infra scripts/ci at ci-stable
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || inputs.gate && github.run_attempt == 1 && 'cmux-need-gate' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
+    # Every other event (push, schedule, dispatch, NIGHTLY's callers) keeps the token read on owned runners.
+    if: ${{ github.event_name != 'pull_request' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-gate' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 5
     permissions: {}
     steps:
@@ -37,23 +85,33 @@ jobs:
         id: fetch
         timeout-minutes: 3
         env:
-          CI_INFRA_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+          CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
           CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
         run: |
+          # Fail-soft: every miss is a warning and uploads nothing, so the jobs run cmux's own scripts/ci.
+          soft() { echo "::warning::$1: jobs run cmux's own scripts/ci (RFD 0284)"; exit 0; }
           ref=ci-stable
           if [[ "${CI_INFRA_PIN:-}" =~ ^[0-9a-f]{40}$ ]]; then ref=$CI_INFRA_PIN; fi
-          [ -n "${CI_INFRA_TOKEN:-}" ] || { echo "::warning::no CI_INFRA_READ_TOKEN (a fork): jobs run cmux's own scripts/ci (RFD 0284)"; exit 0; }
-          d="$RUNNER_TEMP/ci-infra"; rm -rf "$d"; mkdir -p "$d"; cd "$d"
-          git init -q && git remote add origin https://github.com/manaflow-ai/cmux-infra.git
-          git config http.https://github.com/.extraheader "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$CI_INFRA_TOKEN" | base64 | tr -d '\n')"
-          git sparse-checkout set --no-cone /cmux/scripts/ci/
+          [ -n "${CI_INFRA_DEPLOY_KEY:-}" ] || soft "no CI_INFRA_DEPLOY_KEY (a fork)"
+          k=$(mktemp -d "$RUNNER_TEMP/ci-infra-key.XXXXXXXX") || soft "no room for the deploy key"
+          trap 'rm -rf "$k"' EXIT
+          (umask 077; printf '%s\n' "$CI_INFRA_DEPLOY_KEY" > "$k/id")
+          # GitHub's published SSH host keys (api.github.com/meta), so no first-use trust on a shared runner.
+          printf '%s\n' \
+            'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' \
+            '[ssh.github.com]:443 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "$k/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $k/id -o IdentitiesOnly=yes -o UserKnownHostsFile=$k/known_hosts -o StrictHostKeyChecking=yes -o ConnectTimeout=20"
+          export GIT_TERMINAL_PROMPT=0 GIT_CONFIG_COUNT=0
+          d="$RUNNER_TEMP/ci-infra"; rm -rf "$d"; mkdir -p "$d" && cd "$d" || soft "no room for the cmux-infra tree"
+          # Port 443 (ssh.github.com): runners that block 22 still reach it.
+          git init -q && git remote add origin ssh://git@ssh.github.com:443/manaflow-ai/cmux-infra.git \
+            && git sparse-checkout set --no-cone /cmux/scripts/ci/ || soft "could not set up the cmux-infra tree"
           if timeout 120 git fetch -q --depth 1 --filter=blob:none origin "$ref" && timeout 60 git checkout -q FETCH_HEAD; then
             echo "ref=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_OUTPUT"
             echo "cmux-infra $(git rev-parse --short=12 FETCH_HEAD) ($ref) cmux/scripts/ci: $(find cmux/scripts/ci -type f | wc -l) files"
           else
-            echo "::error::cmux-infra $ref fetch failed: jobs run cmux's own scripts/ci (RFD 0284)"
+            soft "cmux-infra $ref fetch failed"
           fi
-          git config --unset-all http.https://github.com/.extraheader || true
       - name: Upload it for this run's jobs (one day)
         if: steps.fetch.outputs.ref != ''
         timeout-minutes: 3

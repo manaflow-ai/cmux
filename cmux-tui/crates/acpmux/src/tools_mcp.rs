@@ -178,7 +178,7 @@ impl Daemon {
         };
         let client = if self.reached.load(std::sync::atomic::Ordering::Relaxed) {
             let deadline = tokio::time::Instant::now() + DAEMON_RETURN_WAIT;
-            crate::cli::output::until_daemon_answers(deadline, dial).await?
+            crate::output::until_daemon_answers(deadline, dial).await?
         } else {
             dial().await?
         };

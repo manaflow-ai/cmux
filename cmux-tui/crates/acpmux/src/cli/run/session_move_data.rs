@@ -35,7 +35,7 @@ pub(super) fn quote(s: &str) -> String {
 pub(super) fn command(ssh: Option<&str>, script: &str) -> Result<Command> {
     let mut cmd = if let Some(ssh) = ssh.filter(|s| !s.is_empty()) {
         let mut cmd = Command::new("ssh");
-        cmd.args(crate::cli::hosts::ssh_argv(ssh, script)?);
+        cmd.args(crate::hosts::ssh_argv(ssh, script)?);
         cmd
     } else {
         let mut cmd = Command::new("sh");
