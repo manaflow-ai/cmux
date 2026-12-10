@@ -39,15 +39,16 @@ struct WorkspaceColorFillTests {
         return result
     }
 
-    /// The default is the glass tint (Lawrence 2026-12-05 picked it from the color styles in #75022); the rail stays
-    /// a choice, and the Settings row lists Glass Tint.
-    @Test func theSettingIsListedAndDefaultsToGlass() throws {
+    /// The default is the dot: a colored row with a full-row glass wash read as a group header (Aziz 2026-12-07,
+    /// "colored workspaces look like groups"), so a workspace's color is a swatch before its name unless the person
+    /// picks the glass tint, rail or fill. The Settings row still lists Glass Tint first.
+    @Test func theSettingIsListedAndDefaultsToDot() throws {
         let row = try #require(SettingsSchema.descriptor(for: ["workspaceColors", "indicatorStyle"]))
-        #expect(row.defaultValue == .string("glass"))
+        #expect(row.defaultValue == .string("dot"))
         guard case .choice(let choices) = row.kind else { Issue.record("not a choice row"); return }
         #expect(choices.first?.value == "glass" && choices.first?.titleKey == "settings.choice.workspaceColorGlass")
-        #expect(Self.preferences(nil).workspaceColorIndicator == .glass)
-        #expect(SidebarLayoutOptions().colorIndicator == .glass && SidebarModel(sections: []).colorIndicator == .glass,
+        #expect(Self.preferences(nil).workspaceColorIndicator == .dot)
+        #expect(SidebarLayoutOptions().colorIndicator == .dot && SidebarModel(sections: []).colorIndicator == .dot,
                 "the sidebar's own fallbacks match the setting's default")
     }
 
