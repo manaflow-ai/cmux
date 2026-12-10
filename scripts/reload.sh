@@ -1705,10 +1705,13 @@ if [[ "$LIVE_WEB" == 1 && "$LAUNCH" -eq 1 && -n "${TAG_SLUG:-}" && "$BUILD_CONFI
       && -z "${CMUX_NEXT_PAGES_DEV_URL:-}" && -z "${CMUX_CI_STEP_CLASS:-}" && -z "${CI:-}" && -z "${NX_REMOTE:-}" \
       && -x "$PWD/scripts/cmux-next/dev-live-web.sh" ]] && command -v bun >/dev/null 2>&1; then
   if LIVE_WEB_PORT="$("$PWD/scripts/cmux-next/dev-live-web.sh" port 2>/dev/null)"; then
-    LIVE_WEB_URL="http://127.0.0.1:${LIVE_WEB_PORT}/"
-    LIVE_WEB_LOG="${TMPDIR:-/tmp}/cmux-dev-live-web-${TAG_SLUG}.log"
-    echo "==> cmux-next: live web UI from $LIVE_WEB_URL (starting in the background; log $LIVE_WEB_LOG)"
-    nohup "$PWD/scripts/cmux-next/dev-live-web.sh" start --port "$LIVE_WEB_PORT" </dev/null >"$LIVE_WEB_LOG" 2>&1 &
+    if LIVE_WEB_LOG="$(cmux_reload_log_open "$TAG_SLUG" live-web)"; then
+      LIVE_WEB_URL="http://127.0.0.1:${LIVE_WEB_PORT}/"
+      echo "==> cmux-next: live web UI from $LIVE_WEB_URL (starting in the background; log $LIVE_WEB_LOG)"
+      nohup "$PWD/scripts/cmux-next/dev-live-web.sh" start --port "$LIVE_WEB_PORT" </dev/null >"$LIVE_WEB_LOG" 2>&1 &
+    else
+      echo "warning: cmux-next: using the bundled web UI because the live web log could not be opened" >&2
+    fi
   fi
 fi
 

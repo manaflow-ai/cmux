@@ -127,6 +127,8 @@ public final class SettingsHarnesses {
                     "path": health?["path"]?.stringValue.map(JSONValue.string) ?? .null,
                     "package": health?["package"]?.stringValue.map(JSONValue.string) ?? .null,
                     "outdated": .bool(health?["outdated"]?.boolValue ?? false),
+                    // Below the floor cmux runs (acpmux `minimum.rs`): the only Update prompt a Connect dialog shows.
+                    "updateNeeded": .bool(health?["updateNeeded"]?.boolValue ?? false),
                     "auth": .string(health?["auth"]?.stringValue ?? "unknown"),
                     "update": update ?? .null,
                     // The update owner runs only npm, Bun and native installations; others show no Update.

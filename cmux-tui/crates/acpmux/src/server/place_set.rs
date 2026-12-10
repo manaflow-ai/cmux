@@ -775,10 +775,15 @@ struct GroupKill(Option<i32>);
 
 impl GroupKill {
     fn kill(&mut self) {
-        if let Some(group) = self.0.take() {
+        let group = self.0.take();
+        #[cfg(unix)]
+        if let Some(group) = group {
             // SAFETY: killpg only sends a signal; the group is this child's own.
             unsafe { libc::killpg(group, libc::SIGKILL) };
         }
+        // Windows has no process groups to signal (agent_login.rs's kill_group does the same).
+        #[cfg(not(unix))]
+        let _ = group;
     }
 }
 

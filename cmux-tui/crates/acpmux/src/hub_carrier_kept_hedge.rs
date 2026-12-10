@@ -15,10 +15,10 @@
 //! silent one, still listening on the old. Whichever shows life first carries the dial: an
 //! answer on the old (it was only slow) keeps it and closes the fresh one; a fresh circuit whose
 //! `mux` hello is answered while the old still heard nothing replaces it in the slot, the old is
-//! closed (as `ANSWER_SUSPECT` would have closed it, only sooner), and the dial opens its stream
-//! on the fresh one. Dials that hit the same silent circuit meanwhile wait on the one fresh open,
-//! as parallel dials wait on one first open. A dial with early bytes keeps the old wait: those
-//! bytes may have reached the far service, and no other circuit sends them again.
+//! retired (closed once its other streams end, or on its keepalive if it died), and the dial opens
+//! its stream on the fresh one. Dials that hit the same silent circuit meanwhile wait on the one
+//! fresh open, as parallel dials wait on one first open. A dial with early bytes keeps the old
+//! wait: those bytes may have reached the far service, and no other circuit sends them again.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -166,7 +166,8 @@ impl HubCarrier {
         }
     }
 
-    /// Put `circuit` in the slot in place of `old`, and close `old`.
+    /// Put `circuit` in the slot in place of `old`, and retire `old`: closed once no stream
+    /// rides it, so a slow circuit's working streams are not cut (`Mux::retire`).
     async fn replace(
         &self,
         old: &Arc<mux::Mux>,
@@ -174,7 +175,7 @@ impl HubCarrier {
         circuit: Loose,
         path: Path,
     ) -> Hedged {
-        old.close().await;
+        old.retire();
         self.stats.kept_circuits.fetch_add(1, Ordering::Relaxed);
         kept.live = circuit.keep();
         kept.path = Some(path);
