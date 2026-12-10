@@ -738,6 +738,8 @@ class LiveModeTests(unittest.TestCase):
             if result["receipt"] and not result["exit"]:
                 with (folder / "live-code.log").open("a") as f:
                     f.write("applied patch-7-1.dylib functions=3 load_ms=12 at=101.300\n")
+            if result.get("replace_pid"):
+                result["pid"] += 1
             return {**result, "files": files, "output": "patch.py: /live/patch-7-1.dylib total_s=1"}
 
         stubs = {"identify": lambda path: {"app_bundle_path": "/a.app", "pid": result["pid"]},
@@ -754,6 +756,9 @@ class LiveModeTests(unittest.TestCase):
             result["receipt"] = False
             self.assertEqual(live_mode.reload_patch(args), 3)  # compiled but never applied; old receipt cannot pass
             result["receipt"] = True
+            result["replace_pid"] = True
+            self.assertEqual(live_mode.reload_patch(args), 3)  # the tag changed process after publication
+            result["replace_pid"] = False
             result["exit"] = 1  # a refused patch (a layout change): build
             self.assertEqual(live_mode.reload_patch(args), 3)
             result["exit"] = 0
