@@ -190,12 +190,15 @@ class Wiring(unittest.TestCase):
         verdict = text[text.index("\n  nightly-next-hedge-verdict:\n"):]
         self.assertIn("needs.nightly-next-hedge.result != 'skipped'", verdict.split("steps:", 1)[0])
 
-    def test_the_pick_runs_beside_resolve(self):
+    def test_the_pick_waits_for_resolve_and_skips_a_superseded_source(self):
+        # The signer split (#77359, #77761): the compile runs on the nightly build pool, so the pick no longer races
+        # resolve for a signer; it waits for it and picks no Mac for a source already published or superseded.
         text = WORKFLOW.read_text()
         job = text[text.index("\n  pick-nightly-next-signer:\n"):]
         job = job[:job.index("\n  nightly-next-pkg:\n")]
         needs = job.split("needs:", 1)[1].split("\n", 1)[0]
-        self.assertNotIn("resolve-nightly-cmux-tui-client", needs)
+        self.assertIn("resolve-nightly-cmux-tui-client", needs)
+        self.assertIn("needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'", job)
         one = text[text.index("\n  nightly-next-one:\n"):]
         one = one[:one.index("\n    runs-on:")]
         self.assertIn("needs.resolve-nightly-cmux-tui-client.outputs.superseded != 'true'", one)
