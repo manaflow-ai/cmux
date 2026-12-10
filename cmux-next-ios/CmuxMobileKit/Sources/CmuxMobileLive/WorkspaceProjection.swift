@@ -32,7 +32,8 @@ public actor WorkspaceProjection {
         var key: String
         var handle: Int?
 
-        var isHome: Bool { value["kind"] as? String == "home" }
+        /// A Home: the Mac's `home` kind or a window's own Home (its page tab), as on the Mac.
+        var isHome: Bool { DaemonTree.isHomeRow(value) }
     }
 
     private struct RowMetadata {
@@ -236,14 +237,20 @@ public actor WorkspaceProjection {
             // Close events need no entity; all other events do.
             guard delta.kind.isClose else { throw ProjectionError.needsSnapshot }
             let id = try rowID(at: workspaceIndex)
+            let wasHome = rows[workspaceIndex].isHome
             let changed = try patchNested(delta, in: &rows[workspaceIndex].value, entity: nil)
+            if rows[workspaceIndex].isHome != wasHome { rowsReordered = true }
             if changed { removedMetadata[rows[workspaceIndex].key] = metadata[rows[workspaceIndex].key] }
             refreshMetadata(for: rows[workspaceIndex].key, at: workspaceIndex)
             if !changed { return ([], false) }
             return (Set([id]), changed)
         }
         let id = try rowID(at: workspaceIndex)
+        // A tab, pane or screen change can make the row a window's Home (its page tab arrives
+        // after the workspace) or end one: the row's place in the list follows it.
+        let wasHome = rows[workspaceIndex].isHome
         let changed = try patchNested(delta, in: &rows[workspaceIndex].value, entity: entity)
+        if rows[workspaceIndex].isHome != wasHome { rowsReordered = true }
         if changed { removedMetadata[rows[workspaceIndex].key] = metadata[rows[workspaceIndex].key] }
         refreshMetadata(for: rows[workspaceIndex].key, at: workspaceIndex)
         if !changed && (delta.kind.isAdd || delta.kind.isClose) { return ([], false) }
