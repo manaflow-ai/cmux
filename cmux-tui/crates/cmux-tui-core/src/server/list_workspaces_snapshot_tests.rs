@@ -328,14 +328,30 @@ fn a_request_without_snapshot_reads_byte_for_byte_as_before() {
         json!({"cmd": "list-workspaces", "limit": 4, "snapshot": false}),
     ] {
         let listed = run(&mux, request.clone());
-        let mut expected =
-            list_workspaces_reply_first(&mux, 4, 0, None, tree_json::RowShape::Full).unwrap().0;
+        let mut expected = list_workspaces_reply_first(
+            &mux,
+            4,
+            0,
+            None,
+            tree_json::RowShape::Full,
+            LIST_WORKSPACES_PAGE_BYTES,
+        )
+        .unwrap()
+        .0;
         expected.set("lines_written_before_read", json!(0));
         assert_eq!(listed.to_string(), expected.to_string(), "{request}");
     }
     let page = run(&mux, json!({"cmd": "list-workspaces", "limit": 4, "after": 4}));
-    let mut expected =
-        list_workspaces_reply_first(&mux, 4, 4, None, tree_json::RowShape::Full).unwrap().0;
+    let mut expected = list_workspaces_reply_first(
+        &mux,
+        4,
+        4,
+        None,
+        tree_json::RowShape::Full,
+        LIST_WORKSPACES_PAGE_BYTES,
+    )
+    .unwrap()
+    .0;
     expected.set("lines_written_before_read", json!(0));
     assert_eq!(page.to_string(), expected.to_string());
     let whole = run(&mux, json!({"cmd": "list-workspaces"}));
@@ -410,6 +426,7 @@ fn list_snapshot_memory() {
         100_000,
         0,
         tree_json::RowShape::OmitEmpty,
+        LIST_WORKSPACES_PAGE_BYTES,
     )
     .unwrap();
     warm.clear();
@@ -423,6 +440,7 @@ fn list_snapshot_memory() {
             100_000,
             0,
             tree_json::RowShape::OmitEmpty,
+            LIST_WORKSPACES_PAGE_BYTES,
         )
         .unwrap();
         assert!(held.holds());
@@ -609,3 +627,62 @@ fn a_snapshot_is_read_by_its_id_on_any_connection_until_it_expires() {
 
 #[path = "list_workspaces_snapshot_matrix_tests.rs"]
 mod list_workspaces_snapshot_matrix_tests;
+
+/// `list-workspaces-page-bytes-v1`: a page's `page_bytes` sizes it (kept within 64 KiB..1 MiB), a
+/// page without it is 64 KiB as before, and a list read in pages of any sizes is the same list:
+/// the same rows in the same order, from a snapshot and from the live tree.
+#[test]
+fn page_bytes_sizes_each_page_and_the_joined_list_is_the_same() {
+    let (mux, _) = session("list-page-bytes", 700);
+    let read = |snapshot: bool, sizes: &[Option<usize>]| {
+        let (writer, _) = captured_writer();
+        let mut joined = Vec::new();
+        let mut page_rows = Vec::new();
+        let mut id = None::<String>;
+        let mut after = None::<u64>;
+        let mut page = 0;
+        loop {
+            let mut ask = json!({"cmd": "list-workspaces", "limit": 100_000});
+            if let Some(after) = after {
+                ask["after"] = json!(after);
+            }
+            if snapshot {
+                ask["snapshot"] = id.clone().map_or(json!(true), |id| json!(id));
+            }
+            if let Some(bytes) = sizes[page.min(sizes.len() - 1)] {
+                ask["page_bytes"] = json!(bytes);
+            }
+            let reply = run_on(&mux, &writer, ask);
+            assert!(reply.get("snapshot_expired").is_none(), "{reply}");
+            id = id.or(reply["snapshot"].as_str().map(str::to_string));
+            let listed = rows(&reply);
+            page_rows.push((listed.len(), serde_json::to_string(&listed).unwrap().len()));
+            joined.extend(listed);
+            page += 1;
+            match reply.get("next").and_then(Value::as_u64) {
+                Some(next) => after = Some(next),
+                None => return (joined, page_rows),
+            }
+        }
+    };
+    let (expected, default_pages) = read(false, &[None]);
+    assert_eq!(expected.len(), 700);
+    assert!(default_pages.len() > 3, "700 rows span 64 KiB pages: {default_pages:?}");
+    assert!(default_pages.iter().all(|(_, bytes)| *bytes <= LIST_WORKSPACES_PAGE_BYTES + 4096));
+    // Below the floor reads as 64 KiB; past the ceiling as 1 MiB.
+    let (_, floor) = read(false, &[Some(1)]);
+    assert_eq!(floor, default_pages);
+    let (_, ceiling) = read(false, &[None, Some(usize::MAX)]);
+    assert_eq!(ceiling[0], default_pages[0], "the first page asked without it is the default");
+    assert!(ceiling.len() < default_pages.len());
+    assert!(ceiling.iter().all(|(_, bytes)| *bytes <= LIST_WORKSPACES_MAX_PAGE_BYTES + 4096));
+    // A phone growing and shrinking its pages reads the same rows in the same order.
+    let sizes = [None, Some(96 * 1024), Some(300 * 1024), Some(70 * 1024), Some(180 * 1024)];
+    for snapshot in [false, true] {
+        let (joined, pages) = read(snapshot, &sizes);
+        assert_eq!(joined, expected, "snapshot {snapshot}: {pages:?}");
+        assert!(pages.len() < default_pages.len(), "{pages:?}");
+        assert!(pages[1].1 > LIST_WORKSPACES_PAGE_BYTES && pages[1].1 <= 96 * 1024 + 4096);
+    }
+    mux.shutdown();
+}

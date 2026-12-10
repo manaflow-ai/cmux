@@ -17208,11 +17208,12 @@ type ListWorkspaceGroupsResult = JSONValue
 
 // ListWorkspacesRequest is the exact list-workspaces wire payload.
 type ListWorkspacesRequest struct {
-	After    Presence[uint64]                 `json:"-"`
-	Known    Presence[ListWorkspacesKnown]    `json:"-"`
-	Limit    Presence[uint64]                 `json:"-"`
-	Since    Presence[ListWorkspacesSince]    `json:"-"`
-	Snapshot Presence[ListWorkspacesSnapshot] `json:"-"`
+	After     Presence[uint64]                 `json:"-"`
+	Known     Presence[ListWorkspacesKnown]    `json:"-"`
+	Limit     Presence[uint64]                 `json:"-"`
+	PageBytes Presence[uint64]                 `json:"-"`
+	Since     Presence[ListWorkspacesSince]    `json:"-"`
+	Snapshot  Presence[ListWorkspacesSnapshot] `json:"-"`
 }
 
 func (value ListWorkspacesRequest) MarshalJSON() ([]byte, error) {
@@ -17261,6 +17262,18 @@ func (value ListWorkspacesRequest) MarshalJSON() ([]byte, error) {
 		}
 		object["limit"] = encodedField
 	}
+	if value.PageBytes.IsAbsent() {
+		delete(object, "page_bytes")
+	} else if value.PageBytes.IsNull() {
+		object["page_bytes"] = json.RawMessage("null")
+	} else {
+		fieldValue, _ := value.PageBytes.Get()
+		encodedField, err := json.Marshal(fieldValue)
+		if err != nil {
+			return nil, fmt.Errorf("encode ListWorkspacesRequest.PageBytes: %w", err)
+		}
+		object["page_bytes"] = encodedField
+	}
 	if value.Since.IsAbsent() {
 		delete(object, "since")
 	} else if value.Since.IsNull() {
@@ -17293,11 +17306,12 @@ func (value *ListWorkspacesRequest) UnmarshalJSON(data []byte) error {
 		return fmt.Errorf("decode ListWorkspacesRequest: expected object")
 	}
 	var fields struct {
-		After    Presence[uint64]                 `json:"after"`
-		Known    Presence[ListWorkspacesKnown]    `json:"known"`
-		Limit    Presence[uint64]                 `json:"limit"`
-		Since    Presence[ListWorkspacesSince]    `json:"since"`
-		Snapshot Presence[ListWorkspacesSnapshot] `json:"snapshot"`
+		After     Presence[uint64]                 `json:"after"`
+		Known     Presence[ListWorkspacesKnown]    `json:"known"`
+		Limit     Presence[uint64]                 `json:"limit"`
+		PageBytes Presence[uint64]                 `json:"page_bytes"`
+		Since     Presence[ListWorkspacesSince]    `json:"since"`
+		Snapshot  Presence[ListWorkspacesSnapshot] `json:"snapshot"`
 	}
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("decode ListWorkspacesRequest: %w", err)
@@ -17307,6 +17321,7 @@ func (value *ListWorkspacesRequest) UnmarshalJSON(data []byte) error {
 	decoded.After = fields.After
 	decoded.Known = fields.Known
 	decoded.Limit = fields.Limit
+	decoded.PageBytes = fields.PageBytes
 	decoded.Since = fields.Since
 	decoded.Snapshot = fields.Snapshot
 	*value = ListWorkspacesRequest(decoded)

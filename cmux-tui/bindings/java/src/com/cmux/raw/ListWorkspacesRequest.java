@@ -15,6 +15,7 @@ public final class ListWorkspacesRequest implements WireValue {
     private final Field<UInt64> after;
     private final Field<ListWorkspacesKnown> known;
     private final Field<UInt64> limit;
+    private final Field<UInt64> pageBytes;
     private final Field<ListWorkspacesSince> since;
     private final Field<Object> snapshot;
 
@@ -22,6 +23,7 @@ public final class ListWorkspacesRequest implements WireValue {
         this.after = builder.after;
         this.known = builder.known;
         this.limit = builder.limit;
+        this.pageBytes = builder.pageBytes;
         this.since = builder.since;
         this.snapshot = builder.snapshot;
     }
@@ -31,6 +33,7 @@ public final class ListWorkspacesRequest implements WireValue {
     public Field<UInt64> after() { return after; }
     public Field<ListWorkspacesKnown> known() { return known; }
     public Field<UInt64> limit() { return limit; }
+    public Field<UInt64> pageBytes() { return pageBytes; }
     public Field<ListWorkspacesSince> since() { return since; }
     public Field<Object> snapshot() { return snapshot; }
 
@@ -49,6 +52,10 @@ public final class ListWorkspacesRequest implements WireValue {
         if (!Wire.isMissing(rawLimit)) {
             builder.limit(rawLimit == null ? null : Wire.uint64(rawLimit, "ListWorkspacesRequest.limit"));
         }
+        Object rawPageBytes = Wire.optional(object, "page_bytes");
+        if (!Wire.isMissing(rawPageBytes)) {
+            builder.pageBytes(rawPageBytes == null ? null : Wire.uint64(rawPageBytes, "ListWorkspacesRequest.page_bytes"));
+        }
         Object rawSince = Wire.optional(object, "since");
         if (!Wire.isMissing(rawSince)) {
             builder.since(rawSince == null ? null : ListWorkspacesSince.fromWire(rawSince));
@@ -66,6 +73,7 @@ public final class ListWorkspacesRequest implements WireValue {
         Wire.put(object, "after", after);
         Wire.put(object, "known", known);
         Wire.put(object, "limit", limit);
+        Wire.put(object, "page_bytes", pageBytes);
         Wire.put(object, "since", since);
         Wire.put(object, "snapshot", snapshot);
         return Collections.unmodifiableMap(object);
@@ -74,11 +82,11 @@ public final class ListWorkspacesRequest implements WireValue {
     @Override
     public boolean equals(Object other) {
         if (!(other instanceof ListWorkspacesRequest that)) return false;
-        return Objects.equals(after, that.after) && Objects.equals(known, that.known) && Objects.equals(limit, that.limit) && Objects.equals(since, that.since) && Objects.equals(snapshot, that.snapshot);
+        return Objects.equals(after, that.after) && Objects.equals(known, that.known) && Objects.equals(limit, that.limit) && Objects.equals(pageBytes, that.pageBytes) && Objects.equals(since, that.since) && Objects.equals(snapshot, that.snapshot);
     }
 
     @Override
-    public int hashCode() { return Objects.hash(after, known, limit, since, snapshot); }
+    public int hashCode() { return Objects.hash(after, known, limit, pageBytes, since, snapshot); }
 
     @Override
     public String toString() { return "ListWorkspacesRequest" + toWire(); }
@@ -87,6 +95,7 @@ public final class ListWorkspacesRequest implements WireValue {
         private Field<UInt64> after = Field.omitted();
         private Field<ListWorkspacesKnown> known = Field.omitted();
         private Field<UInt64> limit = Field.omitted();
+        private Field<UInt64> pageBytes = Field.omitted();
         private Field<ListWorkspacesSince> since = Field.omitted();
         private Field<Object> snapshot = Field.omitted();
 
@@ -100,6 +109,10 @@ public final class ListWorkspacesRequest implements WireValue {
         }
         public Builder limit(UInt64 value) {
             this.limit = Field.ofNullable(value);
+            return this;
+        }
+        public Builder pageBytes(UInt64 value) {
+            this.pageBytes = Field.ofNullable(value);
             return this;
         }
         public Builder since(ListWorkspacesSince value) {

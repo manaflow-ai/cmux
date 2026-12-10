@@ -101,6 +101,7 @@ fn new_pane_right_with_browser_kind_creates_a_browser_column() {
             after: None,
             since: None,
             snapshot: None,
+            page_bytes: None,
         },
         &wire.writer,
     )

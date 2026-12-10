@@ -91,6 +91,7 @@ extension WorkspaceSync {
     /// and `resume` is gone on from only when it is a snapshot's.
     nonisolated static func wholeList(params: Data, pages: Bool, snapshots: Bool = false, first held: Data? = nil,
                                       resume: WholeListResume? = nil, macID: String = "", window: Int = 1,
+                                      sizer: ListPageSizer? = nil,
                                       saved: (@Sendable (WholeListResume?) async -> Void)? = nil,
                                       firstRows: (@Sendable (Data) async -> Void)? = nil,
                                       request: @escaping @Sendable (Data) async throws -> Data) async throws -> Data {
@@ -99,11 +100,11 @@ extension WorkspaceSync {
             // (`cap_whole_list_reply`, only to a phone that declared the capability): read it as pages.
             let reply = try await request(params)
             guard snapshots, isTooLarge(reply) else { return reply }
-            return try await snapshotList(params: params, first: nil, resume: resume, macID: macID, window: window,
+            return try await snapshotList(params: params, first: nil, resume: resume, macID: macID, window: window, sizer: sizer,
                                           saved: saved, firstRows: firstRows, request: request)
         }
         if snapshots {
-            return try await snapshotList(params: params, first: held, resume: resume, macID: macID, window: window,
+            return try await snapshotList(params: params, first: held, resume: resume, macID: macID, window: window, sizer: sizer,
                                           saved: saved, firstRows: firstRows, request: request)
         }
         // Pages of a snapshot are not pages of the live list: such a read starts over here.
@@ -224,6 +225,7 @@ extension WorkspaceSync {
     /// what it serves) is not one this read can go on from, and the first page is asked again.
     nonisolated static func snapshotList(params: Data, first held: Data?,
                                          resume: WholeListResume? = nil, macID: String = "", window: Int = 1,
+                                         sizer: ListPageSizer? = nil,
                                          saved: (@Sendable (WholeListResume?) async -> Void)?,
                                          firstRows: (@Sendable (Data) async -> Void)?,
                                          request: @escaping @Sendable (Data) async throws -> Data) async throws -> Data {
@@ -292,7 +294,7 @@ extension WorkspaceSync {
             let perPage: Int = start.workspaces.count
             if window > 1, let total = start.total, let from = last.next, perPage > 0, from < total {
                 let read = SnapshotRead(macID: macID, snapshot: snapshot, start: start, from: from, total: total,
-                                        rowsPerRequest: max(1, perPage * 3 / 4), window: window, rows: rows,
+                                        rowsPerRequest: max(1, perPage * 3 / 4), window: window, sizer: sizer, rows: rows,
                                         count: count, shown: shown, showAt: showAt)
                 let ended: SnapshotRead.Ended = try await snapshotPages(read, saved: saved, firstRows: firstRows, request: request)
                 rows = ended.rows
@@ -368,6 +370,8 @@ extension WorkspaceSync {
         var rowsPerRequest: Int
         /// How many requests are on their way at once.
         var window: Int
+        /// Sizes each request to the link (`list-workspaces-page-bytes-v1`); nil: 64 KiB pages.
+        var sizer: ListPageSizer?
         var rows: [[String: Any]]
         var count: Int
         var shown: Int
@@ -402,6 +406,7 @@ extension WorkspaceSync {
         struct Arrived: @unchecked Sendable {
             var after: Int
             var limit: Int
+            var bytes: Int?
             var reply: Data
         }
         var rows: [[String: Any]] = read.rows
@@ -409,12 +414,12 @@ extension WorkspaceSync {
         var shown: Int = read.shown
         var showAt: Int = read.showAt
         var expired = false
-        // The requests still to send, in the Mac's order, and the pages that came before the page
+        // The rows not asked for yet start at `ahead`, cut into requests as they are sent (each of
+        // the size the link carries by then, `ListPageSizer`); `waiting` holds the rows a request
+        // left out, asked before any row after them. `early`: the pages that came before the page
         // ahead of them.
-        var waiting: [(after: Int, limit: Int)] = stride(from: read.from, to: read.total, by: read.rowsPerRequest).map { after in
-            (after: after, limit: min(read.rowsPerRequest, read.total - after))
-        }
-        waiting.reverse()
+        var ahead: Int = read.from
+        var waiting: [(after: Int, limit: Int, bytes: Int?)] = []
         var early: [Int: Page] = [:]
         var position: Int = read.from
         var asked = 0
@@ -422,20 +427,34 @@ extension WorkspaceSync {
         try await withThrowingTaskGroup(of: Arrived.self) { group in
             var onTheirWay = 0
             while true {
-                while onTheirWay < read.window, let next = waiting.popLast() {
+                while onTheirWay < read.window {
+                    let next: (after: Int, limit: Int, bytes: Int?)
+                    if let left = waiting.popLast() {
+                        next = left
+                    } else if ahead < read.total {
+                        await read.sizer?.begin()
+                        let bytes: Int? = await read.sizer?.pageBytes()
+                        let limit: Int = min(ListPageSizer.rows(read.rowsPerRequest, pageBytes: bytes), read.total - ahead)
+                        next = (after: ahead, limit: limit, bytes: bytes)
+                        ahead += limit
+                    } else {
+                        break
+                    }
                     asked += 1
                     guard asked < wholeListMaxPages * 2 else {
                         throw DaemonReplyError(message: "list-workspaces pages did not advance", code: nil)
                     }
                     onTheirWay += 1
                     group.addTask {
-                        let fields: [String: Any] = ["limit": next.limit, "after": next.after, "snapshot": snapshot]
+                        var fields: [String: Any] = ["limit": next.limit, "after": next.after, "snapshot": snapshot]
+                        if let bytes = next.bytes { fields["page_bytes"] = bytes }
                         let reply: Data = try await request(JSONSerialization.data(withJSONObject: fields))
-                        return Arrived(after: next.after, limit: next.limit, reply: reply)
+                        return Arrived(after: next.after, limit: next.limit, bytes: next.bytes, reply: reply)
                     }
                 }
                 guard let arrived = try await group.next() else { break }
                 onTheirWay -= 1
+                await read.sizer?.note(textBytes: arrived.reply.count)
                 guard let page = Page(arrived.reply) else {
                     // An error line throws as the daemon's; anything else is not a page.
                     try check(arrived.reply)
@@ -452,7 +471,7 @@ extension WorkspaceSync {
                 }
                 // The Mac's byte bound ended the page before the rows asked for: the rest is asked next.
                 if got < arrived.limit {
-                    waiting.append((after: arrived.after + got, limit: arrived.limit - got))
+                    waiting.append((after: arrived.after + got, limit: arrived.limit - got, bytes: arrived.bytes))
                 }
                 early[arrived.after] = page
                 while let page = early.removeValue(forKey: position) {

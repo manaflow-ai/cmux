@@ -1689,6 +1689,12 @@ tree with `epoch` and `seq` added. `since` takes precedence over `known`,
 its whole pruned tree with no `epoch` or `seq`. A request without `since` (or
 with `since: null`) gets the result above, byte for byte.
 
+With `list-workspaces-page-bytes-v1`, `page_bytes` on a `limit` page is that
+page's budget of row bytes in place of 64 KiB (kept within 64 KiB and 1 MiB;
+at least one row). A client sizes each page to its link: larger pages on a
+fast link, 64 KiB on a slow one. Pages of any sizes, from the live tree or one
+snapshot, join to the same list.
+
 With `list-workspaces-snapshot-v1`, `snapshot: true` on a `limit` page takes a
 snapshot: the daemon copies the tree, its sidebar order, registry identity and
 revisions once and cuts that page and every later page that names the
@@ -1730,6 +1736,7 @@ Params:
 | `after` | integer | no | `list-workspaces-page-v1`: with `limit`, the position in sidebar order the page starts at (a page's `next`) |
 | `since` | object | no | `workspace-list-delta-v1`: `{epoch, seq}` of the last reply applied; only the changed entries keyed by id |
 | `snapshot` | boolean or string | no | `list-workspaces-snapshot-v1`: with `limit`, `true` takes a snapshot for this page and the later ones; the first page's `snapshot` id on each later page |
+| `page_bytes` | integer | no | `list-workspaces-page-bytes-v1`: with `limit`, this page's budget of row bytes in place of 64 KiB, kept within 64 KiB and 1 MiB |
 
 Result:
 

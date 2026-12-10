@@ -4882,6 +4882,20 @@
             "x-capability": "list-workspaces-limit-v1",
             "x-since": 12
           },
+          "page_bytes": {
+            "anyOf": [
+              {
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With limit: this page's budget of row bytes in place of 64 KiB, kept within 64 KiB and 1 MiB (at least one row). A client sizes each page to its link; pages of any sizes join to the same list.",
+            "x-capability": "list-workspaces-page-bytes-v1"
+          },
           "since": {
             "anyOf": [
               {

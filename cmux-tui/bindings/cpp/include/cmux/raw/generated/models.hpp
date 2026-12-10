@@ -14,7 +14,7 @@
 namespace cmux::raw {
 
 inline constexpr std::uint32_t kMuxProtocolVersion = 12U;
-inline constexpr std::string_view kProtocolIrSha256 = "7fd529f264f2044f2b426d151ec197ce5b869543f6d95d1c9b83dbc1f5dff38b";
+inline constexpr std::string_view kProtocolIrSha256 = "5a2f3403f0458f7eab56d7e894064e5ac7b47b782482343a7ef17e1c86248ee2";
 
 struct ActivitySnapshot;
 struct ActivitySubscribeResult;
@@ -4068,6 +4068,7 @@ struct ListWorkspacesRequest {
     Field<std::uint64_t> after{};
     Field<ListWorkspacesKnown> known{};
     Field<std::uint64_t> limit{};
+    Field<std::uint64_t> page_bytes{};
     Field<ListWorkspacesSince> since{};
     Field<ListWorkspacesSnapshot> snapshot{};
     friend bool operator==(const ListWorkspacesRequest&, const ListWorkspacesRequest&) = default;

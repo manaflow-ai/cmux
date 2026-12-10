@@ -331,6 +331,7 @@ impl ListSnapshot {
         after: usize,
         shape: tree_json::RowShape,
         first: bool,
+        page_bytes: usize,
     ) -> (Value, bool) {
         let total = self.order.len();
         let from = after.min(total);
@@ -340,7 +341,7 @@ impl ListSnapshot {
             &self.decorations,
             self.order.get(from..to).unwrap_or_default(),
             total,
-            LIST_WORKSPACES_PAGE_BYTES,
+            page_bytes,
             shape,
         );
         let next = from.saturating_add(taken);
@@ -372,6 +373,7 @@ pub(in crate::server) fn list_workspaces_snapshot_page(
     limit: usize,
     after: usize,
     shape: tree_json::RowShape,
+    page_bytes: usize,
 ) -> anyhow::Result<(Value, bool)> {
     let now = Instant::now();
     let (current, first) = match snapshot {
@@ -400,7 +402,7 @@ pub(in crate::server) fn list_workspaces_snapshot_page(
             (current, false)
         }
     };
-    let (reply, whole) = current.page(limit, after, shape, first);
+    let (reply, whole) = current.page(limit, after, shape, first, page_bytes);
     if reply.get("next").is_none() {
         drop(release(&current.id));
     }
