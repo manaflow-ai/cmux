@@ -159,8 +159,15 @@ jobs:
       - name: Wait through GitHub API rate limits in this job's gh calls
         run: bash scripts/ci/gh_budget_wait.sh --install
 
+      # 2026-12-10: every pass with something to approve went red here since this workflow landed (runs 48511312391,
+      # 48498978823, ...): GitHub answers 422 "The permissions requested are not granted to this installation", as
+      # the manaflow-cmux-pr-autofix installation holds contents, metadata and workflows but no pull_requests, which a
+      # review needs. Main read red every 15 min for a permission no change here can grant. The App's permissions are
+      # its owner's to change, not this file's: a refused mint now ends the job with a warning that names the missing
+      # permission and lists the pull requests left unapproved, and approves nothing; any other step still fails red.
       - name: Mint the autofix App token
         id: app-token
+        continue-on-error: true
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
           app-id: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID }}
@@ -169,7 +176,19 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-pull-requests: write
 
+      - name: Say why nothing was approved
+        if: steps.app-token.outcome != 'success'
+        env:
+          VERDICTS: ${{ needs.judge.outputs.verdicts }}
+        run: |
+          set -euo pipefail
+          prs="$(jq -r '[.[] | "#\(.pr)"] | join(", ")' <<< "$VERDICTS")"
+          msg="manaflow-cmux-pr-autofix could not mint a token with pull_requests: write (its installation lacks it); not approved: $prs. The App's owner grants pull_requests: write in its settings."
+          echo "::warning::$msg"
+          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Approve, or retract
+        if: steps.app-token.outcome == 'success'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           VERDICTS: ${{ needs.judge.outputs.verdicts }}
