@@ -34,6 +34,27 @@ extension ConversationViewController {
                 }
             }
             return "error no video"
+        case "videohold":
+            // VD harness (PR 79109): a preparing card whose progress never arrives, so its
+            // indeterminate spinner stays up for a screenshot.
+            composer.queueVideo(thumbnail: nil, durationMs: 8000) { _ in
+                try await Task.sleep(for: .seconds(3600))
+                throw CancellationError()
+            }
+            return "ok"
+        case "videoloading":
+            // VD harness (PR 79109): the newest video's play disc shows its loading spinner.
+            let cells = collectionView.visibleCells.compactMap { $0 as? MessageCell }.sorted { $0.frame.maxY > $1.frame.maxY }
+            for cell in cells {
+                guard let model = cell.model else { continue }
+                let media = model.message.mediaAttachments
+                if let index = media.lastIndex(where: { $0.kind == .video }), index < cell.imageViews.count,
+                   let tile = cell.imageViews[index] as? ConversationPhotoView {
+                    tile.setVideoLoading(true)
+                    return "ok"
+                }
+            }
+            return "error no video"
         case "viewer":
             let cells = collectionView.visibleCells.compactMap { $0 as? MessageCell }.sorted { $0.frame.maxY > $1.frame.maxY }
             guard let imageView = cells.lazy.compactMap({ $0.imageViews.last { !$0.isHidden && $0.image != nil } }).first else { return "error no photo" }
