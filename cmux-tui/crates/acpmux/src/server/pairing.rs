@@ -344,17 +344,17 @@ pub(super) async fn dispatch(
             if !matches!(surface, "screen" | "control") {
                 Err(RpcError::invalid_params("surface must be screen or control"))
             } else {
-                crate::cli::cloud_join::record_consent_refusal(surface)
+                crate::cloud_join::record_consent_refusal(surface)
                     .map(|_| serde_json::json!({"recorded":true}))
                     .map_err(|_| RpcError::internal("consent refusal could not be recorded"))
             }
         }
         method::MUX_MACHINE_CONSENT_GET => {
-            let own = crate::cli::consent_grant::OwnGrantor::of(&hub.person.macs.view(&json!({})));
+            let own = crate::consent_grant::OwnGrantor::of(&hub.person.macs.view(&json!({})));
             let params = params.clone();
             // The store's reads (and its lock) stay off the async thread.
             tokio::task::spawn_blocking(move || {
-                crate::cli::cloud_join::consent_status_with_grants(&params, own.as_ref())
+                crate::cloud_join::consent_status_with_grants(&params, own.as_ref())
             })
             .await
             .map_err(|_| RpcError::internal("consent store unavailable"))
@@ -375,7 +375,7 @@ fn machine_consent(conn: &Conn, params: &Value) -> Result<Value, RpcError> {
     let surface = params
         .get("surface")
         .and_then(Value::as_str)
-        .filter(|surface| crate::cli::cloud_join::is_consent_surface(surface))
+        .filter(|surface| crate::cloud_join::is_consent_surface(surface))
         .ok_or_else(|| {
             RpcError::invalid_params("surface must be screen, control or signedInMachines")
         })?;
@@ -388,11 +388,9 @@ fn machine_consent(conn: &Conn, params: &Value) -> Result<Value, RpcError> {
     // elsewhere decide again (`consent_grant.rs`).
     let consent = match params.get("granted") {
         Some(Value::Null) if matches!(surface, "screen" | "control") => {
-            crate::cli::cloud_join::clear_consent_for_person(surface)
+            crate::cloud_join::clear_consent_for_person(surface)
         }
-        Some(Value::Bool(granted)) => {
-            crate::cli::cloud_join::set_consent_for_person(surface, *granted)
-        }
+        Some(Value::Bool(granted)) => crate::cloud_join::set_consent_for_person(surface, *granted),
         _ => {
             return Err(RpcError::invalid_params(
                 "granted must be true or false (or null for screen or control)",
@@ -401,7 +399,7 @@ fn machine_consent(conn: &Conn, params: &Value) -> Result<Value, RpcError> {
     }
     .map_err(|_| RpcError::internal("local consent store unavailable"))?;
     // As the account this machine is joined as now reads it (`for_account`), like the get.
-    Ok(crate::cli::cloud_join::for_this_account(json!({"consent":consent})))
+    Ok(crate::cloud_join::for_this_account(json!({"consent":consent})))
 }
 
 /// `_acpmux/pair_set {id, fullAccess}`: on only from the person, since it

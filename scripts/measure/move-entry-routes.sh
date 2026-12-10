@@ -63,17 +63,21 @@ case "$backend" in staging|prod) export CMUX_NEXT_CLOUD_BACKEND="$backend" ;; de
 [[ -z "$build_at" || "$build_at" =~ ^[0-9a-f]{40}$ ]] || { echo "build-at= takes a 40-character commit sha" >&2; exit 2; }
 echo "MER host macOS $(sw_vers -productVersion) backend ${CMUX_NEXT_CLOUD_BACKEND:-default} rounds $rounds"
 
+. scripts/measure/remove-scratch.sh
 work="$(mktemp -d "${TMPDIR:-/tmp}/move-entry-routes.XXXXXX")"
 mkdir -p "$work/side" "$work/chat"; CMUX_SIDE_ROOT="$(cd "$work/side" && pwd -P)"; export CMUX_SIDE_ROOT
 side="$root/scripts/cmux-next/side-instance.sh"
 name="moveroutes"
 cleanup() {
-  [[ -n "${app:-}" && -n "${config:-}" ]] && python3 scripts/measure/cloud-mvp-nightly-readback.py keychain-end \
-    --app "$app" --config "$config" --out "$out" >/dev/null 2>&1
+  # Runs under set -u and keeps the step's exit code: every line tolerates an unset name and its own failure.
+  if [[ -n "${app:-}" && -n "${config:-}" ]]; then
+    python3 scripts/measure/cloud-mvp-nightly-readback.py keychain-end \
+      --app "$app" --config "$config" --out "${out:-}" >/dev/null 2>&1 || true
+  fi
   "$side" stop "$name" >/dev/null 2>&1 || true
   "$side" remove "$name" >/dev/null 2>&1 || true
-  [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
-  if [[ -n "$build_at" ]]; then . scripts/measure/remove-scratch.sh; measure_remove_scratch "$work"; else rm -rf "$work"; fi
+  if [[ -n "${mnt:-}" ]]; then hdiutil detach "$mnt" >/dev/null 2>&1 || true; fi
+  measure_remove_scratch "$work"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
