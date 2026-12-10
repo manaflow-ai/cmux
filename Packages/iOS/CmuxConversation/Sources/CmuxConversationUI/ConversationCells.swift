@@ -209,7 +209,7 @@ final class MessageCell: UICollectionViewCell {
             quoteBubble.strokeColor = quote.isOutgoing ? ConversationTheme.quoteOutgoingStroke : ConversationTheme.quoteStroke
             quoteBubble.frame = quoteFrame
             quoteLabel.font = ConversationTheme.quoteFont
-            quoteLabel.text = quote.text
+            quoteLabel.text = quote.line
             quoteLabel.textColor = quote.isOutgoing ? ConversationTheme.quoteOutgoingText : ConversationTheme.quoteText
             quoteLabel.frame = quoteTextFrame
         } else {

@@ -44,6 +44,33 @@ struct ReplyQuote: Hashable {
     /// The quoted message's own reply count: Messages labels the quote
     /// "N Replies" once it has one ("1 Reply").
     var replyCount: Int = 0
+
+    /// The one line the quote draws: the message's words with every line break and run of
+    /// spaces as one space, so the line is what the balloon is fitted to. Drawn and measured
+    /// from the same string: a message of several lines was measured whole (as wide as its
+    /// longest wrapped line, usually the widest balloon) while the label drew its first line
+    /// alone, which left the balloon mostly empty beside a short first line.
+    var line: String { Self.line(of: text) }
+
+    /// Far more than one line holds: the rest is never drawn.
+    private static let lineLimit = 400
+
+    static func line(of text: String) -> String {
+        var line = ""
+        var gap = false
+        for character in text.prefix(lineLimit) {
+            if character.isWhitespace {
+                gap = !line.isEmpty
+                continue
+            }
+            if gap {
+                line.append(" ")
+                gap = false
+            }
+            line.append(character)
+        }
+        return line.isEmpty ? text : line
+    }
 }
 
 enum MessageFooter: Hashable {
