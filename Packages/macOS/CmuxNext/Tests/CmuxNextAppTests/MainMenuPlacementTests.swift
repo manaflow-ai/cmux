@@ -77,8 +77,8 @@ import Testing
             result[menu] = Self.topMenu(menu, in: bar)?.items.filter { !$0.isSeparatorItem && !$0.isAlternate && !$0.isHidden }.count ?? 0
         }
         // Install an Earlier Nightly… (Leo 2026-11-02); Customize… beside Settings… (#43304, Leo 2026-11-15); one Quit
-        // (CMUX-630, Leo 2026-11-15); Set Up cmux… (#46793, Leo 2026-11-18).
-        #expect(counts[.app] == 11)
+        // (CMUX-630, Leo 2026-11-15). Set Up cmux… left the menu for the palette (2026-12-09).
+        #expect(counts[.app] == 10)
         // New Terminal Tab (`newSurface`, Leo #60727). Screen Sharing's File item is hidden: it is palette-only (Lawrence 2026-12-07).
         #expect(counts[.file] == 16)
         #expect(counts[.edit] == 7)
