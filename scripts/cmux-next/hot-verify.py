@@ -142,6 +142,9 @@ NIGHTLY_FEED = (os.environ.get("CMUX_HOT_VERIFY_NIGHTLY_FEED")
 TIP_FEED = os.environ.get("CMUX_HOT_VERIFY_TIP_FEED") or "https://files.cmux.com/nightly-next/tip/appcast-arm64.xml"
 SPARKLE = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
 CMUX_XML = "https://cmux.com/xml-namespaces/cmux"
+# A side app prepends its bundled CLI to PATH. Readback's supported Computer Use route is the host shim.
+COMPUTER_USE_CLI = (os.environ.get("CMUX_COMPUTER_USE_CLI")
+                    or str(Path.home() / ".local/lib/gh-quota/bin/cmux"))
 # Each kind's app identity, in the order a tie prefers them: a nightly first (its copy is a nightly).
 IDENTITY = {"nightly": "nightly", "tip": "dev", "fleet": "dev"}
 GOLDEN_FLEET_DEPTH = 8  # first-parent commits from the merge base asked for a fleet build
@@ -1413,7 +1416,7 @@ class Shooter:
             return "screencapture"
         native_why = why_failed(done.stderr or done.stdout, 200)
         if self.allow_computer_use:
-            supported = subprocess.run(["cmux", "computer-use", "screenshot", "--out", str(path),
+            supported = subprocess.run([COMPUTER_USE_CLI, "computer-use", "screenshot", "--out", str(path),
                                         "--window", str(wid)], capture_output=True, text=True, timeout=30)
             if supported.returncode == 0 and path.is_file() and path.stat().st_size:
                 return "cmux computer-use screenshot"
