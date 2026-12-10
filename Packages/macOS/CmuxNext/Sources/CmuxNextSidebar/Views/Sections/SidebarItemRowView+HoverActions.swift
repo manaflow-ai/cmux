@@ -36,7 +36,7 @@ extension SidebarItemRowView {
             button.onPress = { [weak self] in self?.onMore?() }
             addSubview(button)
             HoverSwap.tag([button], .action, in: self)
-            HoverSwap.tag([rowBadge, badge, activity, taskCount], .mark, in: self)
+            HoverSwap.tag([rowBadge, badge, activity], .mark, in: self)
             hoverMore = button
         }
         hoverMore?.isHidden = !shown
