@@ -743,8 +743,12 @@ class InfraLookTest(unittest.TestCase):
                     self.DOWN, "hot-verify: controller answered HTTP 503", "the controller is restarting"):
             with self.subTest(why=why):
                 self.assertTrue(u.infra_reason(why))
+        # A product step's own words that mention a controller, a timeout or Screen Recording are the change's.
         for why in ("boom", "step settings: text 'Agents' not found", "TypeError: x is undefined",
-                    "missing after/light.png (after/ has: none)", LookFailedTest.CANCELLED, ""):
+                    "missing after/light.png (after/ has: none)", LookFailedTest.CANCELLED, "",
+                    "step settings: SettingsWindowController never showed: waitFor timed out",
+                    "AbortController aborted: TimeoutError", "ViewController redrew after 5030 ms",
+                    "controller state 'restarting'", "step share: text 'Screen Recording off' not found"):
             with self.subTest(why=why):
                 self.assertEqual(u.infra_reason(why), "")
 
@@ -777,6 +781,51 @@ class InfraLookTest(unittest.TestCase):
         self.assertEqual(rec["runs"][0]["result"], "fail")
         self.assertEqual(self.gate(rec)[0], "failure")
         self.assertEqual(self.gate(self.look(["boom"]))[0], "failure")
+
+    def test_an_infra_record_beside_a_failed_suite_still_fails(self) -> None:
+        bad = record(suite="gui-flows", verdict="fail")
+        infra = self.look([self.SHOT])
+        self.assertEqual(u.verdict("web", "", {"web-flows": infra, "gui-flows": bad}, [], 7)[0], "failure")
+
+    def test_the_record_command_exits_zero_for_a_look_that_did_not_run(self) -> None:
+        for errors, rc in (([self.SHOT], 0), ([self.DOWN], 0), (["boom"], 1)):
+            with self.subTest(errors=errors), tempfile.TemporaryDirectory() as d:
+                (Path(d) / "after").mkdir()
+                (Path(d) / "receipt.json").write_text(json.dumps({"plan": {"layers": ["web"]}, "errors": errors}))
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+                    self.assertEqual(u.main(["record", "--out", d, "--pr", "7", "--repo", "o/r", "--head", HEAD]), rc)
+                self.assertEqual("did not run" in err.getvalue(), rc == 0)
+
+    def test_a_gate_rerun_keeps_the_sweeps_failure_over_an_infra_record(self) -> None:
+        # The stale sweep's failure at this head stands: a body edit's rerun must not restart its 6 h clock.
+        rec = self.look([self.SHOT])
+        swept = {"context": u.STATUS_CONTEXT, "state": "failure",
+                 "description": u.look_failed("no look result within 6 h of the pending post", 7)[1]}
+        for status, want in ((swept, "failure"), (None, "pending")):
+            def api(path, token, *a, **k):
+                return {"statuses": [status] if status else []} if "/status" in path else {"body": ""}
+            with self.subTest(status=status), mock.patch.dict(os.environ, {"CI_UI_PROOF": ""}), \
+                    mock.patch.object(u, "changed_files", return_value=["webviews/src/a.tsx"]), \
+                    mock.patch.object(u, "added_files", return_value=[]), \
+                    mock.patch.object(u, "api", side_effect=api), \
+                    mock.patch.object(u, "carried_records", return_value=("", {})), \
+                    mock.patch.object(u.proof_record, "writer_check", return_value=lambda login: True), \
+                    mock.patch.object(u.proof_record, "pr_comments", return_value=[]), \
+                    mock.patch.object(u.proof_record, "find", side_effect=lambda c, suite, *a: rec
+                                      if suite == rec["suite"] else None):
+                self.assertEqual(u.gate_now("manaflow-ai/cmux", "7", HEAD, "t", [])[0], want)
+
+    def test_the_sweep_bounds_an_infra_pending(self) -> None:
+        now = u.dt.datetime(2026, 12, 10, 12, 0, tzinfo=u.dt.timezone.utc)
+        desc = u.look_infra("no screen capture", 7)[1]
+        prs = [LookFailedTest.node(7, "PENDING", "2026-12-10T05:00:00Z", desc),
+               LookFailedTest.node(8, "PENDING", "2026-12-10T11:00:00Z", desc)]
+        self.assertEqual([s["pr"] for s in u.stale_pending(prs, now, 6)], [7])
+        posts = []
+        with mock.patch.object(u, "open_prs", return_value=prs):
+            u.sweep("manaflow-ai/cmux", ["t"], 6, now=now, post=lambda *a: posts.append(a) or True,
+                    answered=lambda pr, sha: "", rerun=lambda sha: self.fail("no record, no rerun"), rules_at="")
+        self.assertEqual([p[0] for p in posts], ["failure"])
 
     def test_a_look_that_could_not_run_for_infra_stays_pending(self) -> None:
         for why in (self.DOWN, "controller answered HTTP 503", self.SHOT):
