@@ -42,6 +42,7 @@
     "cmux-next-ios-gestures.yml:gestures-fleet": {"class": "fleet-dispatch", "warm": ["deriveddata-reuse"]},
     "cmux-next-sidebar-bench.yml:bench-fleet": {"class": "fleet-dispatch", "warm": ["deriveddata-reuse"]},
     "cmux-next-ui-shells.yml:build-fleet": {"class": "fleet-dispatch", "warm": ["deriveddata-reuse"]},
+    "cmux-next-ui-shells.yml:gallery-shots-fleet": {"class": "fleet-dispatch", "warm": ["deriveddata-reuse"]},
     "first-run-setup-check.yml:walk-fleet": {"class": "fleet-dispatch", "warm": ["deriveddata-reuse"]},
     "ios-link-ffi-cache-seed.yml:seed": {"class": "ios", "warm": ["deriveddata-reuse", "actions-cache"]},
     "ios-sim-screenshot-loop.yml:loop": {"class": "ios", "warm": ["ssd-cas"]},
