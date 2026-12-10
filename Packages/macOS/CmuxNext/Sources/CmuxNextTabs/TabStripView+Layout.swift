@@ -256,12 +256,9 @@ extension TabStripView {
         return scrollMapping.contentX(TabStripMove.shownFrame(cell.layer).minX, isPinned: cell.item.isPinned)
     }
 
-    /// The width the strip's scroll is clamped to: its content's, or in closing mode at least the width it had before the
-    /// closes (``TabClosingModeWatch/scrollExtent``), so a close never scrolls the tabs under the pointer (Leo 2026-12-09:
-    /// "when i close lots of tabs there's a bit of a jolt ... a layout shift"). The exit gives the extra room back.
+    /// Scroll clamp width: in closing mode at least ``TabClosingModeWatch/scrollExtent`` (Leo 2026-12-09: "a bit of a jolt").
     var scrollContentWidth: CGFloat {
-        guard closingModeWidth != nil, let held = closingWatch.scrollExtent else { return result.contentWidth }
-        return max(result.contentWidth, held)
+        closingModeWidth == nil ? result.contentWidth : max(result.contentWidth, closingWatch.scrollExtent ?? 0)
     }
 
     /// The strip's scroll mapping now: pinned tabs fixed, unpinned tabs at the scroll's current value.
