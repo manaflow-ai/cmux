@@ -616,6 +616,33 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         });
         page.on("crash", () => said.push("crash"));
         await installClsRecorder(page);
+        if (process.env.PROBE_LIST === "anchored")
+          await page.addInitScript(() => localStorage.setItem("cmux.acpmux.tanstackVirtual", "0"));
+        await page.addInitScript(() => {
+          const w = window as unknown as { probe: string[] };
+          w.probe = [];
+          let last = "";
+          const tick = () => {
+            const sc = document.querySelector<HTMLElement>(".acpmux-scroll");
+            const th = document.querySelector<HTMLElement>(".acpmux-thread");
+            const live = document.querySelector<HTMLElement>('.acpmux-row[data-row-id="thinking-live"]');
+            const rows = [...document.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]")];
+            const lastRows = rows
+              .slice(-3)
+              .map((r) =>
+                `${(r.dataset.rowId ?? "").slice(0, 14)}@${r.getBoundingClientRect().top.toFixed(1)}h${r.offsetHeight}t${r.style.transform || getComputedStyle(r).transform}`.replace(
+                  "none",
+                  "",
+                ),
+              );
+            const dock = document.querySelector<HTMLElement>(".acpmux-dock");
+            const line = `st${sc?.scrollTop.toFixed(1)} sh${sc?.scrollHeight} ch${sc?.clientHeight} thTop${th?.style.top}|${th ? getComputedStyle(th).transform : ""}|thH${th?.offsetHeight} live${live ? live.getBoundingClientRect().top.toFixed(1) : "-"} dock${dock?.offsetHeight}@${dock?.getBoundingClientRect().top.toFixed(1)} ${lastRows.join(" ")}`;
+            if (line !== last && w.probe.length < 400) w.probe.push(`${performance.now().toFixed(0)} ${line}`);
+            last = line;
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        });
         if (flow === "reload") {
           await installBoxTrackerOnLoad(page);
           if (seeded)
@@ -706,6 +733,10 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
             .join("; ")}${entry.cls ? ` cls by ${entry.clsBy?.join("; ")}` : ""}`.slice(0, 700),
         );
       reports[`${engine} ${flow}${seeded ? " seeded" : ""}`] = report;
+      if (!seeded)
+        console.log(
+          `PROBE ${engine} ${flow} ${process.env.PROBE_LIST ?? "tanstack"}\n${(await page.evaluate(() => (window as unknown as { probe: string[] }).probe)).slice(-160).join("\n")}`,
+        );
       return report;
     } catch (error) {
       await tell(error);
