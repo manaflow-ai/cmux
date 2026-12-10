@@ -1,4 +1,4 @@
-import AppKit
+public import AppKit
 import Foundation
 
 /// Every any-content pane of the app, by tab key: their sessions, the helpers tabs about to open will show, and the
