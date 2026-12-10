@@ -30,6 +30,9 @@ extension ChatController {
 
     func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if handlesSlashCommand(commandSelector) { return true }  // the `/` menu first (ChatController+SlashSkills.swift)
+        // Tab out of the box to the host's controls over it, when it has any (Meet Chief).
+        if commandSelector == #selector(NSResponder.insertTab(_:)), onTabOut?(false) == true { return true }
+        if commandSelector == #selector(NSResponder.insertBacktab(_:)), onTabOut?(true) == true { return true }
         if handlesHistoryCommand(commandSelector, in: textView) { return true }
         if handlesLineEdgeCommand(commandSelector, in: textView) { return true }
         guard commandSelector == #selector(NSResponder.cancelOperation(_:)), isWorking, picker == nil else { return false }

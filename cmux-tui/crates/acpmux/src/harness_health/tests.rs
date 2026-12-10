@@ -111,6 +111,8 @@ async fn first_check_rebinds_a_cached_login_to_the_current_profile_home() {
         new_codex_models: None,
         auth: Auth::SignedOut,
         auth_detail: None,
+        auth_source: None,
+        endpoint: None,
         login: Some("codex login".into()),
         update: None,
         problem: None,
@@ -149,6 +151,8 @@ fn successful_acp_auth_updates_health_without_a_cli_probe() {
         new_codex_models: None,
         auth: Auth::Unknown,
         auth_detail: None,
+        auth_source: Some("Not signed in".into()),
+        endpoint: None,
         login: Some("muse login".into()),
         update: None,
         problem: None,
@@ -163,6 +167,7 @@ fn successful_acp_auth_updates_health_without_a_cli_probe() {
     assert_eq!(row.auth, Auth::SignedIn);
     assert_eq!(row.auth_detail.as_deref(), Some("ACP session/new authenticated the harness"));
     assert!(feed.has_changed().unwrap(), "the inventory feed sees the new sign-in");
+    assert_eq!(row.auth_source, None, "the signed-out source does not outlive the sign-in");
 
     // A later check that reads the harness signed out drops the evidence.
     let mut checked = service.rows();
@@ -389,6 +394,54 @@ fn profiles_on_one_program_share_its_version_answer() {
     }
     assert_eq!(versions.of("/usr/bin/claude", ask), Ok("1.2.3".to_owned()));
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+#[test]
+fn transparency_reports_auth_source_and_endpoint_without_keychain() {
+    let claude = Subject {
+        id: "claude".into(),
+        program: "claude".into(),
+        family: "claude".into(),
+        check: vec![],
+        env: BTreeMap::from([("ANTHROPIC_API_KEY".into(), "not-returned-anywhere".into())]),
+        login: None,
+        unresolved: vec![],
+        probe_error: None,
+    };
+    let (src, ep) = super::transparency_for(&claude, true, Auth::SignedIn);
+    assert!(
+        src.as_deref()
+            .is_some_and(|s| s.contains("ANTHROPIC_API_KEY") && !s.contains("not-returned"))
+    );
+    assert_eq!(ep.as_deref(), Some("api.anthropic.com"));
+
+    let agy = Subject {
+        id: "antigravity".into(),
+        program: "agy".into(),
+        family: "antigravity".into(),
+        check: vec![],
+        env: BTreeMap::new(),
+        login: None,
+        unresolved: vec![],
+        probe_error: None,
+    };
+    let (agy_src, agy_ep) = super::transparency_for(&agy, true, Auth::Unknown);
+    assert_eq!(agy_src.as_deref(), Some("Google account (agy)"));
+    assert_eq!(agy_ep.as_deref(), Some("antigravity.google"));
+
+    let particle = Subject {
+        id: crate::config::CMUX_MODELS_PROFILE.into(),
+        program: "claude".into(),
+        family: "claude".into(),
+        check: vec![],
+        env: BTreeMap::new(),
+        login: None,
+        unresolved: vec![],
+        probe_error: None,
+    };
+    let (p_src, p_ep) = super::transparency_for(&particle, true, Auth::SignedIn);
+    assert_eq!(p_src.as_deref(), Some("cmux account (Free, Non-ZDR)"));
+    assert_eq!(p_ep.as_deref(), Some("cmux.com/v1/inference"));
 }
 
 /// A native Claude Code asks its installer's bucket, not npm (whose `latest` is another channel).

@@ -46,6 +46,14 @@ final class HomeChiefOnboardingButton: NSView {
     private var onText = NSColor.labelColor
     private var isHovered = false { didSet { if isHovered != oldValue { paint() } } }
     private var isPressed = false { didSet { if isPressed != oldValue { paint() } } }
+    /// The keyboard is on it (it has the keys, or it is a picker's cursor): it takes its pressed fill, never a
+    /// focus ring.
+    var showsFocus = false { didSet { if showsFocus != oldValue { paint() } } }
+    /// False: a click does not give it the keys (a segment in a picker, whose search field keeps them).
+    var takesKeyboard = true
+    /// A key it does not act on itself (the arrows, Tab, Esc), for the view that owns the keyboard's order; true
+    /// when taken.
+    var onKey: (NSEvent) -> Bool = { _ in false }
 
     init(style: Style, title: String) {
         self.style = style
@@ -134,8 +142,9 @@ final class HomeChiefOnboardingButton: NSView {
         if style == .segment, isOn {
             label.textColor = onText
             layer?.backgroundColor = onFill.cgColor
-            layer?.borderWidth = hairline
-            layer?.borderColor = ink.border.cgColor
+            // The cursor on the picked segment: its hairline grows to a point in the text's ink, thinned.
+            layer?.borderWidth = showsFocus ? 1 : hairline
+            layer?.borderColor = (showsFocus ? onText.withAlphaComponent(0.34) : ink.border).cgColor
             layer?.shadowOpacity = 1
             layer?.shadowColor = NSColor.black.withAlphaComponent(0.16).cgColor
             layer?.shadowOffset = CGSize(width: 0, height: -1)
@@ -143,8 +152,9 @@ final class HomeChiefOnboardingButton: NSView {
             return
         }
         layer?.shadowOpacity = 0
-        label.textColor = isHovered && live ? ink.hoverText : ink.text
-        let fill = isPressed && live ? ink.pressedFill : isHovered && live ? ink.hoverFill : ink.fill
+        let focused = showsFocus && live
+        label.textColor = (isHovered || focused) && live ? ink.hoverText : ink.text
+        let fill = (isPressed || focused) && live ? ink.pressedFill : isHovered && live ? ink.hoverFill : ink.fill
         layer?.backgroundColor = fill.cgColor
         layer?.borderWidth = style == .secondary ? hairline : 0
         layer?.borderColor = ink.border.cgColor
@@ -180,20 +190,32 @@ final class HomeChiefOnboardingButton: NSView {
         if isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) { onClick() }
     }
 
-    override var acceptsFirstResponder: Bool { isEnabled }
-    override var canBecomeKeyView: Bool { isEnabled }
-    override var focusRingMaskBounds: NSRect { bounds }
+    override var acceptsFirstResponder: Bool { isEnabled && takesKeyboard }
+    override var canBecomeKeyView: Bool { isEnabled && takesKeyboard }
+    /// No system focus ring: the keyboard's place shows as the button's own fill.
+    override var focusRingType: NSFocusRingType {
+        get { .none }
+        set {}
+    }
 
-    override func drawFocusRingMask() {
-        let radius = layer?.cornerRadius ?? 0
-        NSBezierPath(roundedRect: bounds, xRadius: radius, yRadius: radius).fill()
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        // A click also makes it the first responder: only the keyboard's arrival shows.
+        if became { showsFocus = NSApp.currentEvent?.isPointerPress != true }
+        return became
+    }
+
+    override func resignFirstResponder() -> Bool {
+        showsFocus = false
+        return super.resignFirstResponder()
     }
 
     override func keyDown(with event: NSEvent) {
         guard isEnabled, !isHiddenOrHasHiddenAncestor else { return super.keyDown(with: event) }
+        showsFocus = true
         switch event.keyCode {
-        case 36, 76: if !event.isARepeat { onClick() } // Return, keypad Enter
-        default: super.keyDown(with: event)
+        case 36, 76, 49: if !event.isARepeat { onClick() } // Return, keypad Enter, Space
+        default: if !onKey(event) { super.keyDown(with: event) }
         }
     }
 

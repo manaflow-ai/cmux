@@ -228,12 +228,7 @@ public final class HomeNativeTranscriptView: NSView {
         wantsLayer = true
         addSubview(transcript)
         addSubview(firstRun)
-        chiefOnboarding.isHidden = true
-        chiefOnboarding.onAction = { [weak self] action in self?.chiefOnboardingClicked(action) }
-        // While Meet Chief shows, a message typed in the box answers its step (Lucas 2026-12-08: "more interactable
-        // via text messages"); it is not sent to the Chief.
-        transcript.onTakeSend = { [weak self] text in self?.chiefOnboardingAnswered(text) ?? false }
-        addSubview(chiefOnboarding)
+        wireChiefOnboarding()
         noticeLabel.isHidden = true
         noticeLabel.font = Typography.caption
         noticeLabel.alignment = .center
@@ -545,7 +540,7 @@ public final class HomeNativeTranscriptView: NSView {
         let top = transcript.headerHeight + pinnedSectionClearance
         let panel = CGRect(x: 0, y: top, width: bounds.width, height: max(0, transcript.fieldTop - top))
         if firstRun.frame != panel { firstRun.frame = panel }
-        layoutChiefOnboarding(in: panel)
+        chiefOnboarding.place(in: panel)
         layoutNotice()
         layoutFind()
         followToasts()
@@ -611,6 +606,9 @@ public final class HomeNativeTranscriptView: NSView {
         cursorHold = nil
         paneResizeGestureFollowerWillMove(toWindow: newWindow)
     }
+
+    /// The chat hid (its tab or workspace went behind another): the Chief's model picker does not stay over the next one.
+    public override func viewDidHide() { super.viewDidHide(); chiefOnboarding.picker.close() }
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()

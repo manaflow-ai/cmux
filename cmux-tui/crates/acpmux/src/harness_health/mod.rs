@@ -20,6 +20,8 @@ mod inventory_refresh;
 pub(crate) use inventory_refresh::INVENTORY_REFRESH_FEATURE;
 mod update_plan;
 pub(crate) use update_plan::UPDATE_PLAN_FEATURE;
+mod transparency;
+use transparency::transparency_for;
 pub(crate) mod turns;
 mod update_prepare;
 pub(crate) use update_prepare::UPDATE_PREPARE_FEATURE;
@@ -72,6 +74,12 @@ pub struct HarnessHealth {
     pub auth: Auth,
     /// Why `auth` is what it is (the probe error, or the check that ran).
     pub auth_detail: Option<String>,
+    /// Human-readable credential/subscription/API key source (never secret values).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_source: Option<String>,
+    /// Resolved API endpoint host or provider label (e.g. `api.anthropic.com`, `chatgpt.com`, or custom host).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
     /// The command that signs it in, for a terminal tab.
     pub login: Option<String>,
     /// The command that updates it; None when only the way it was installed can.
@@ -583,6 +591,9 @@ impl HealthService {
             }
             row.auth = Auth::SignedIn;
             row.auth_detail = Some(detail);
+            // The source named the old state ("Not signed in"): the next read names it
+            // again for the new one (`rebind_cached_logins`).
+            row.auth_source = None;
             row.checked_at = now_ms();
             if let Some(path) = cache.as_deref() {
                 save(path, rows);
@@ -752,6 +763,15 @@ fn rebind_cached_logins(rows: &mut [HarnessHealth], subjects: &[Subject]) {
             crate::route_account::home_var(&subject.family)
                 .and_then(|var| subject.env.get(var).map(|home| (var, Path::new(home.as_str())))),
         );
+        if row.auth_source.is_none() || row.endpoint.is_none() {
+            let (source, endpoint) = transparency_for(subject, row.path.is_some(), row.auth);
+            if row.auth_source.is_none() {
+                row.auth_source = source;
+            }
+            if row.endpoint.is_none() {
+                row.endpoint = endpoint;
+            }
+        }
     }
 }
 
@@ -904,6 +924,7 @@ fn local_with(s: Subject, home: &Path, versions: &Versions) -> HarnessHealth {
         }
         _ => builtin.unwrap_or((Auth::Unknown, None)),
     };
+    let (auth_source, endpoint) = transparency_for(&s, found.is_some(), auth);
     HarnessHealth {
         id: s.id,
         // In the account home the check read (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`), so Log In
@@ -924,6 +945,8 @@ fn local_with(s: Subject, home: &Path, versions: &Versions) -> HarnessHealth {
         new_codex_models: None,
         auth,
         auth_detail,
+        auth_source,
+        endpoint,
         update,
         problem,
         checked_at: now_ms(),

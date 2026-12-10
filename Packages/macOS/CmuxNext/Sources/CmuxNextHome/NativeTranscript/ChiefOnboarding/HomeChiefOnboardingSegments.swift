@@ -16,6 +16,28 @@ final class HomeChiefOnboardingSegments: NSView {
 
     /// The value shown picked; nil picks none.
     var selected: String? { didSet { for (value, button) in zip(values, buttons) { button.isOn = value == selected } } }
+    /// The segment the keyboard is on (a picker's group, ``HomeChiefPickerZone``): it shows as a fill, and Return
+    /// picks it. Nil with the keyboard elsewhere.
+    var cursor: String? { didSet { for (value, button) in zip(values, buttons) { button.showsFocus = value == cursor } } }
+
+    /// Moves the cursor `delta` segments along; false at an end.
+    func moveCursor(_ delta: Int) -> Bool {
+        guard let at = values.firstIndex(where: { $0 == cursor }) else {
+            cursor = delta < 0 ? values.last : values.first
+            return cursor != nil
+        }
+        let next = min(max(at + delta, 0), values.count - 1)
+        guard next != at else { return false }
+        cursor = values[next]
+        return true
+    }
+
+    /// Picks the segment under the cursor.
+    func pickCursor() {
+        guard isEnabled, let cursor, values.contains(cursor) else { return }
+        onPick(cursor)
+    }
+
     /// Off: the segments are dimmed and take no click (an administrator's mode, a harness check under way).
     var isEnabled = true { didSet { for button in buttons { button.isEnabled = isEnabled } } }
 
@@ -40,6 +62,8 @@ final class HomeChiefOnboardingSegments: NSView {
         buttons = items.map { item in
             let button = HomeChiefOnboardingButton(style: .segment, title: item.title)
             button.setAccessibilityRole(.radioButton)
+            // A segment never takes the keys: in a picker the search field keeps them and a cursor moves here.
+            button.takesKeyboard = false
             button.onClick = { [weak self] in self?.onPick(item.value) }
             button.applyScale(scale)
             button.isEnabled = isEnabled
@@ -48,6 +72,8 @@ final class HomeChiefOnboardingSegments: NSView {
         }
         let picked = selected
         selected = picked
+        let at = cursor
+        cursor = at
         if let ink { applyInk(ink.0, hover: ink.1) }
         invalidateIntrinsicContentSize()
         needsLayout = true

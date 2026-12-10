@@ -90,10 +90,10 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         #endif
         transcript.linkScheme = services.linkScheme  // "Copy Link" names messages in this build's scheme
         transcript.setNamePillHelp(HomeEngineStrings.pillHelp)
-        // The header's name: the Chief's settings over a Chief; a DM's or group's info otherwise.
-        transcript.onNamePill = { [weak self, weak services] in
+        // The header's name: a Chief on this Mac's model picker, else the Chief's settings (a cloud Chief, or the card is open); a DM's or group's info otherwise.
+        transcript.onNamePill = { [weak self, weak services, weak service] in
             guard let self else { return }
-            if isChief || card.isShown { toggleChiefSettings(); return }
+            if isChief || card.isShown { if card.isShown || service?.isCloudConversation(id) != false || !transcript.toggleChiefPicker() { toggleChiefSettings() }; return }
             _ = services?.registry.perform("home.conversationInfo",
                                            invocation: ActionInvocation(arguments: ["conversation": .string(conversation)], origin: .user))
         }
@@ -243,11 +243,11 @@ final class HomeHostView: NSView, PaneCommitMotionPicture {
         // Meet Chief (ChiefOnboarding) comes first on a fresh install: the welcome waits until it ends.
         let onboarding = services.onboarding.chief
         let archived: @MainActor @Sendable () -> Set<String> = { service.directory.archivedChiefs }
-        chiefIntroWatch = intro.follow(in: transcript, conversation: id, store: store, archivedChiefs: archived, holds: { onboarding.holdsWelcome }) {
-            service.chiefWelcome.play(in: id, source: service.homeSource, connection: service.isCloudConversation(id) ? nil : service.chief.connection,
-                                      intro: intro, text: ChiefWelcome.text(services.registry, anyAppOn: services.settings?.snapshot.startAgentGlobalHotKey ?? false))
+        chiefIntroWatch = intro.follow(in: transcript, conversation: id, store: store, archivedChiefs: archived, holds: { onboarding.holdsWelcome }) { [weak transcript] in
+            onboarding.standsForWelcome(intro, in: transcript, conversation: id) || service.chiefWelcome.play(in: id, source: service.homeSource, connection: service.isCloudConversation(id) ? nil : service.chief.connection, intro: intro, text: ChiefWelcome.text(services.registry, anyAppOn: services.settings?.snapshot.startAgentGlobalHotKey ?? false))
         }
-        chiefOnboardingWatch = onboarding.follow(in: transcript, conversation: id, store: store, archivedChiefs: archived, registry: services.registry, chief: HomeChiefOnboardingChief(source: control.engineSource(), catalog: { [weak services] () async -> CmuxNextDaemon.JSONValue? in guard let services else { return nil }; do { return try JSONDecoder().decode(CmuxNextDaemon.JSONValue.self, from: JSONEncoder().encode(try await services.agentHarnesses.models())) } catch { return nil } }, rename: { [weak service] name in guard let service else { return .noConnection }; return await service.renameChief(conversation: id.rawValue, to: name) }))
+        chiefOnboardingWatch = onboarding.follow(in: transcript, conversation: id, store: store, archivedChiefs: archived, registry: services.registry, chief: HomeChiefOnboardingChief(source: control.engineSource(), models: { [weak services] in try await services?.agentHarnesses.models() }, health: { [weak services] fresh in try await services?.agentHarnesses.health(refresh: fresh) },
+            keep: { [weak service] texts in guard let service else { return }; await ChiefWelcome.keepOnboarding(texts, in: id, source: service.homeSource, connection: service.isCloudConversation(id) ? nil : service.chief.connection, intro: intro) }, rename: { [weak service] name in guard let service else { return .noConnection }; return await service.renameChief(conversation: id.rawValue, to: name) })) { [weak services] route in try? services?.settingsWindow.show(section: nil, focus: true, route: route) }
         // The first-run rows' shortcuts and the Switching card follow rebinds
         // (Settings, cmux.json, keybindings.json) while the view lives.
         let switchKeys = services.homeSwitchKeys

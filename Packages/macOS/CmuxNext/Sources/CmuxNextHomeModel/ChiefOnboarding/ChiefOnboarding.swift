@@ -6,9 +6,9 @@ import CmuxNextCompat
 /// it does for them and what it may do on this Mac before they start (David Beyer's first run, 2026-11-20: "who is
 /// Chief, what permissions does it have, what does it do for me" was the moment he would have left).
 ///
-/// Three steps, simplest first (``ChiefOnboardingStep``): who Chief is with what it does (agents, memory,
-/// follow-ups); the harness and model of its turns, and whether it routes subagents; then its name, photo and
-/// ``ChiefPermissionMode``. Cloud and the app store are not on a first run. Skip ends it at any step.
+/// One step (``ChiefOnboardingStep``), a conversation: who Chief is and what it does, what it runs on (the harness
+/// and model the startup check found), where the model changes, and prompts to try. Its ``ChiefPermissionMode`` is
+/// in the model picker. Cloud and the app store are not on a first run.
 ///
 /// It starts once per install, on a fresh one only (``begin(freshInstall:)``), and ends for good when the person
 /// finishes or skips it; a relaunch while it is pending shows it again from the first step. Until the launch decided
@@ -30,20 +30,24 @@ public final class ChiefOnboarding {
     public var shows: Bool { now.shows }
     /// Whether this launch decided if Meet Chief shows (``begin(freshInstall:)`` ran, or an earlier launch started it).
     public var decided: Bool { now.decided }
-    /// The step on screen.
-    public var step: ChiefOnboardingStep { now.step }
+    /// The step on screen: one of ``steps``. A step name of the older three step card (the rules library the app
+    /// links may still go to it) shows as the one conversation.
+    public var step: ChiefOnboardingStep { steps.contains(now.step) ? now.step : .meet }
     /// Shown again by ``reopen(step:)``: on any Chief chat, until a next message there or its end.
     public var reopened: Bool { now.reopened }
     /// The last settings write failed: the step says so, and shows the setting's value again.
     public var writeFailed: Bool { now.writeFailed }
-    /// The step's place, from 0.
-    public var index: Int { now.index }
+    /// The step's place in ``steps``, from 0.
+    public var index: Int { steps.firstIndex(of: step) ?? 0 }
     /// Whether Back has a step to go to.
-    public var canGoBack: Bool { now.canGoBack }
+    public var canGoBack: Bool { index > 0 }
     /// Whether the step is the last one (its primary button starts the chat).
-    public var isLast: Bool { now.isLast }
+    public var isLast: Bool { index >= steps.count - 1 }
     /// Whether Chief's welcome and the Set Up cmux card wait: Meet Chief shows, or the launch has not decided yet.
     public var holdsWelcome: Bool { now.holdsWelcome }
+    /// Whether Meet Chief showed at any time since this launch: Chief's own greeting then stands in for the old
+    /// welcome, which never plays after it, and the first run opens no workspace of its own.
+    public private(set) var startedThisLaunch = false
     /// The state the properties above read: the rules' last answer (`welcome.onboarding`).
     private var now = View()
     /// The person's permission pick while its write runs (optimistic), else nil.
@@ -82,11 +86,20 @@ public final class ChiefOnboarding {
         for await shows in ObservationStream({ self.shows }) where !shows { return }
     }
 
-    /// The steps, in order.
-    public var steps: [ChiefOnboardingStep] { ChiefOnboardingStep.allCases }
+    /// ``untilEnded()``, and whether Meet Chief showed or started in this launch: the person is then already in
+    /// Chief with the message box ready, and the first run opens no chat workspace over it.
+    public func untilEndedAfterMeeting() async -> Bool {
+        let met = shows || startedThisLaunch
+        await untilEnded()
+        return met
+    }
 
-    /// The primary button: the next step, or on the last one, the end.
-    public func next() { apply("next") }
+    /// The steps, in order: one. Meet Chief is one conversation in the chat (the rules' `access` and `look` names
+    /// of an older three step card decode to it).
+    public var steps: [ChiefOnboardingStep] { [.meet] }
+
+    /// The primary button: the next step, or on the last one (always, with one step), the end.
+    public func next() { apply(isLast ? "finish" : "next") }
 
     /// Back: the step before; nothing on the first.
     public func back() { apply("back") }
@@ -119,6 +132,7 @@ public final class ChiefOnboarding {
         guard let reply: Reply = welcomeRule("welcome.onboarding", input, fallback: nil) else { return false }
         if let store = reply.store { defaults.set(store, forKey: Self.stateKey) }
         if reply.view != now { now = reply.view }
+        if now.shows, !startedThisLaunch { startedThisLaunch = true }
         return reply.started
     }
 
