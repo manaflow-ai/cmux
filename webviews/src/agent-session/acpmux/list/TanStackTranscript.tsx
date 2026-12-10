@@ -1156,6 +1156,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const newerAskInFlightRef = useRef(false);
   const newerAskTokenRef = useRef(0);
   const reportRafRef = useRef(0);
+  const pendingScrollSyncRafRef = useRef(0);
   const restTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const placeDueRef = useRef(false);
   const foldOpeningRef = useRef(false);
@@ -1208,6 +1209,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     if (scroller.current) stopScroll(scroller.current);
     cancelAnimationFrame(reportRafRef.current);
     reportRafRef.current = 0;
+    cancelAnimationFrame(pendingScrollSyncRafRef.current);
+    pendingScrollSyncRafRef.current = 0;
     olderAsk.reset();
     reservePlanner.reset(sessionId);
     pinnedAnchorRef.current = null;
@@ -1835,6 +1838,8 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       writeGraceRafRef.current = 0;
       cancelAnimationFrame(reportRafRef.current);
       reportRafRef.current = 0;
+      cancelAnimationFrame(pendingScrollSyncRafRef.current);
+      pendingScrollSyncRafRef.current = 0;
       if (restTimerRef.current !== undefined) clearTimeout(restTimerRef.current);
     },
     [stopListGlide],
@@ -2050,6 +2055,13 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
 
   const handleScroll = useCallback(() => {
     syncScrollVisuals(true);
+    if (pendingScrollSyncRafRef.current !== 0) return;
+    pendingScrollSyncRafRef.current = requestAnimationFrame(() => {
+      pendingScrollSyncRafRef.current = 0;
+      const el = scroller.current;
+      if (!el || Math.abs(el.scrollTop - lastScrollTopRef.current) <= 0.5) return;
+      syncScrollVisuals(true);
+    });
   }, [syncScrollVisuals]);
 
   // Jump to latest action (glides on cmux's curve when motion is full, or reloads tail if `canLoadNewer`).
