@@ -739,6 +739,8 @@ class InfraLookTest(unittest.TestCase):
     def test_infra_reasons_are_the_fleets_not_the_changes(self) -> None:
         for why in (self.SHOT, "screencapture -D1: could not create image from display",
                     "video: the window recording did not start: no Screen Recording grant",
+                    # media/record-window.swift writes its CaptureError to stderr as Swift prints the enum.
+                    'video: the window recording did not start: message("no Screen Recording grant")',
                     'flow: flow share step 1 (shot): {"error": "screencapture -l9: could not create image from window"}',
                     "window screenshot exit 1: The window server gave no image of the window",
                     "computer-use: screen_capture denied",
@@ -746,7 +748,7 @@ class InfraLookTest(unittest.TestCase):
                     "step none unsubmitted: the step could not be queued within 30m0s: HTTP 503 Service Unavailable",
                     # NIGHTLY's own copy refused too (hot-verify.py's before entry of a prebuilt-app look).
                     "before (NIGHTLY's copy, not the change): screencapture -l12: could not create image from window",
-                    self.DOWN, "the controller is restarting"):
+                    self.DOWN, "cmux-ci: the controller is restarting; trying again with back-off for up to 600 s"):
             with self.subTest(why=why):
                 self.assertTrue(u.infra_reason(why))
         # A product step's own words that mention a controller, a timeout or Screen Recording are the change's.
@@ -765,6 +767,9 @@ class InfraLookTest(unittest.TestCase):
                     # The app's own RPC error, passed through by hot-verify's rpc(): no fleet producer writes it.
                     'flow: flow share step 2 (open): {"error": "controller returned HTTP 503"}',
                     "controller answered HTTP 503",
+                    # The app's own RPC answer may say it too: only cmux-ci's line is the fleet's.
+                    'flow: flow share step 2 (open): {"error": "the controller is restarting"}',
+                    "the controller is restarting",
                     "step 9f2 failed (exit 1): step share: text 'Agents' not found"):
             with self.subTest(why=why):
                 self.assertEqual(u.infra_reason(why), "")
@@ -858,8 +863,13 @@ class InfraLookTest(unittest.TestCase):
     def test_look_failed_for_infra_keeps_a_posted_failure(self) -> None:
         swept = {"context": u.STATUS_CONTEXT, "state": "failure",
                  "description": u.look_failed("no look result within 6 h of the pending post", 7)[1]}
-        for status, posted in ((swept, 0), (None, 1), ({"state": "pending", "description": u.NO_LOOK}, 1)):
-            with self.subTest(status=status), mock.patch.object(u, "current_status", return_value=status), \
+        # A product failure a record posted stands too; and an unread status posts nothing (the gate's own stands).
+        product = {"context": u.STATUS_CONTEXT, "state": "failure", "description": "Visual change: web-flows failed"}
+        unread = OSError("HTTP 502")
+        for status, posted in ((swept, 0), (product, 0), (unread, 0), (None, 1),
+                               ({"state": "pending", "description": u.NO_LOOK}, 1)):
+            read = {"side_effect": status} if isinstance(status, Exception) else {"return_value": status}
+            with self.subTest(status=status), mock.patch.object(u, "current_status", **read), \
                     mock.patch.object(u, "pr_body", return_value=""), \
                     mock.patch.object(u, "post_status", return_value=True) as post, \
                     mock.patch.dict(os.environ, {"TOKENS": "t", "REPO": "r", "SHA": HEAD}), \
