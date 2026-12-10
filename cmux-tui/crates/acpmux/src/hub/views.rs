@@ -1684,13 +1684,7 @@ fn google_auth_source(family: &str) -> Option<String> {
         _ => return None,
     };
     let cli = Cli::default();
-    let store = cli.store(agent);
-    let account = google_account::read(&cli, agent, &store);
-    let email = account.email?;
-    Some(match account.others.len() {
-        0 => format!("{email} (Google account)"),
-        n => format!("{email} (Google account; {n} more on this machine)"),
-    })
+    google_account::auth_source(&cli, agent)
 }
 
 /// The icon of a Cloud v2 chat that set none: its agent's mark. Such a chat is a session of the
