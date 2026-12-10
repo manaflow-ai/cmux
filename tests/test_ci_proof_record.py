@@ -485,9 +485,13 @@ class Plan(unittest.TestCase):
                             self.assertEqual(pairs[0]["worker"], workers[0] if workers else None)
 
     def test_never_on_leos_gui_macs(self):
-        for bad in ("cosmic-gray", "air-blue.local"):
-            with self.assertRaises(SystemExit):
-                ios_verify.workers_from(f"cmux23,{bad}")
+        # FORBIDDEN_WORKERS is read from the fleet registry at import (fleet_config.personal_hosts), which a GitHub
+        # runner does not carry: pin the two names so the guard is judged the same on a fleet Mac and a runner
+        # (cmux#79810: "SystemExit not raised" on the pr pipeline's linux job).
+        with mock.patch.object(ios_verify, "FORBIDDEN_WORKERS", {"cosmic-gray", "air-blue"}):
+            for bad in ("cosmic-gray", "air-blue.local"):
+                with self.assertRaises(SystemExit):
+                    ios_verify.workers_from(f"cmux23,{bad}")
 
     def test_swift_is_named_as_delegated(self):
         got = ios_verify.delegated(self.selection(swift=[{"package": "P", "filter": "F"}]))
