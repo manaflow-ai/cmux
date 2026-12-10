@@ -338,7 +338,8 @@ final class ChatTranscriptBuilder {
         for notice in turn.leadNotices { add("n-\(notice.id)", .notice(notice), gap: context.isFirst ? 8 : nil) }
         // A turn's rows as the source keeps them (a subagent's long transcript, `SubagentRowsMemo`),
         // else grouped here.
-        let turnRows = self.turnRows?(turn) ?? turn.rows
+        let sourceRows = self.turnRows?(turn) ?? turn.rows
+        let (turnRows, movedReplies) = folds ? MacTurnFold.lateSteersLast(sourceRows) : (sourceRows, [])
         let running = turn.status == .running
         // A background command's end's turn opens on its one line, in the prompt's place (the Mac's
         // `bgDoneStarted`). While it runs, and once it ended on an acknowledgement, the line stands
@@ -374,7 +375,7 @@ final class ChatTranscriptBuilder {
             nextStep = (turnRows[index].id, ask)
         }
         // The person's own steers end the stretch before them on its own footer, as the Mac's do.
-        let steerFooters = chat ? MacTurnFold.steerFooters(turn, rows: turnRows) : [:]
+        let steerFooters = chat ? MacTurnFold.steerFooters(turn, rows: turnRows, movedReplies: movedReplies) : [:]
         func addRow(_ row: TurnRow, isLastRow: Bool) {
             if let part = steerFooters[row.id] {
                 add("a-\(part.id)", .actions(part, isLast: false), gap: nextGap - 4)

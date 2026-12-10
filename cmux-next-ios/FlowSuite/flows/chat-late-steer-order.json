@@ -1,0 +1,16 @@
+{
+  "id": "chat-late-steer-order",
+  "title": "A steer sent just before the reply finishes sits between Worked for and the reply",
+  "source": ["regression:36"],
+  "kit": ["CmuxMobileAgentChatTests/SteeredMessageTests"],
+  "ui": ["LateSteerOrderUITests"],
+  "paths": [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/MacTurnFold.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatTranscriptRows.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatStore.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/TurnDisplay.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatGalleryFixtures.swift",
+    "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileAgentChatTests/SteeredMessageTests.swift",
+    "cmux-next-ios/UITests/LateSteerOrderUITests.swift"
+  ]
+}

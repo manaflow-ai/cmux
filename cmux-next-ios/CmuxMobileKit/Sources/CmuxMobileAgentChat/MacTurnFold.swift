@@ -190,7 +190,7 @@ enum MacTurnFold {
     /// turn, keyed by the steer's row id, the turn as it stood when they came in (its items since the
     /// last steer, its time from that steer or the prompt to this one). A stretch that said nothing
     /// gets none. Copy copies the stretch; Retry resends the turn's opener, as the Mac's does.
-    static func steerFooters(_ turn: AgentTurn, rows: [TurnRow]) -> [String: AgentTurn] {
+    static func steerFooters(_ turn: AgentTurn, rows: [TurnRow], movedReplies: Set<String>) -> [String: AgentTurn] {
         var out: [String: AgentTurn] = [:]
         var from = turn.items.startIndex
         var began = turn.startedAt ?? turn.promptAt
@@ -199,7 +199,7 @@ enum MacTurnFold {
                   let at = turn.items[from...].firstIndex(where: { item in
                       if case .steer(let other) = item { other.promptID == steer.promptID } else { false }
                   }) else { continue }
-            let stretch = Array(turn.items[from..<at])
+            let stretch = turn.items[from..<at].filter { !movedReplies.contains($0.id) }
             let said = stretch.contains { item in
                 if case .message(_, let text) = item { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } else { false }
             }
@@ -219,6 +219,44 @@ enum MacTurnFold {
     }
 
     // MARK: Segments and the answer
+
+    /// On an ended turn, a steer that came while the agent was finishing its reply sits between
+    /// the work and the reply (the Mac's `lateSteersLast`). A later call or subagent start keeps
+    /// the steer in its original stretch. Return moved replies so that stretch's Copy skips them.
+    static func lateSteersLast(_ rows: [TurnRow]) -> (rows: [TurnRow], movedReplies: Set<String>) {
+        var firstSteer: Int?
+        var lastSteer: Int?
+        var latestWorkStart = Date.distantPast
+        scan: for index in rows.indices.reversed() {
+            switch rows[index] {
+            case .steer(let steer) where isOwnSteer(steer):
+                if latestWorkStart >= steer.at { break scan }
+                firstSteer = index
+                lastSteer = lastSteer ?? index
+            case .tool(let call), .edit(let call):
+                latestWorkStart = max(latestWorkStart, call.startedAt ?? .distantFuture)
+            case .toolGroup(_, let calls):
+                for call in calls { latestWorkStart = max(latestWorkStart, call.startedAt ?? .distantFuture) }
+            case .subagents:
+                latestWorkStart = .distantFuture
+            default:
+                break
+            }
+        }
+        guard let firstSteer, let lastSteer, let answer = answerAt(rows) else { return (rows, []) }
+        var from = firstSteer
+        if answer < firstSteer {
+            while from > 0, isReply(rows[from - 1]) { from -= 1 }
+        }
+        guard answer >= from else { return (rows, []) }
+
+        let region = rows[from...]
+        let steers = region.filter(isOwnSteerRow)
+        let replies = region.filter(isReply)
+        let work = region.filter { !isOwnSteerRow($0) && !isReply($0) }
+        let movedReplies = Set(rows[from..<lastSteer].filter(isReply).map(\.id))
+        return (Array(rows[..<from]) + work + steers + replies, movedReplies)
+    }
 
     private static func segments(_ turn: AgentTurn, _ rows: [TurnRow]) -> [Segment] {
         var pieces = [Segment(anchorKey: key(turnID: turn.id), at: turn.promptAt)]

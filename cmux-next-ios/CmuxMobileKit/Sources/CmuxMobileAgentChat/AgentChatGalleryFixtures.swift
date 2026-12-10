@@ -354,6 +354,8 @@ enum AgentChatGalleryFixtures {
         let fromChief: JSONValue = .object(["kind": .string("session_message"), "from": .string("optchat-home-12"),
                                             "fromName": .string("Chief"), "fromChief": .string("agent_mux")])
         let chiefText = "Please rebase **#36125** on `feat-cmux-next` and post the exact-head build."
+        let steer = AgentSessionEvent.userMessage(text: "Also check the header.", promptId: "p-steer", turnId: "t1", attachments: [], at: at(0.5))
+        let lateSteer = prompt("t1", "Fix the grid.") + [call(read("r1", "Grid.swift")), say("The grid now fits the window.", "t1-m"), steer]
         var incoming: [AgentSessionEvent] = []
         for (index, (text, provenance, answer)) in [(report, named, "Noted: #36125 lands once its base-only reds are confirmed."),
                                                      (chiefText, fromChief, "Rebasing now; I'll post the build when it is green.")].enumerated() {
@@ -380,6 +382,11 @@ enum AgentChatGalleryFixtures {
                           .userMessage(text: "Also keep the terminal's scroll position.", promptId: "p-steer", turnId: "t1", attachments: [], at: at(0.5)),
                           say("Got it, I'll keep the scroll anchor too.", "t1-m")],
                   runningTurn: "t1"),
+            .init(id: "user-late-steer-running", group: g, title: "A steer after the reply, still running", status: .running,
+                  events: lateSteer, runningTurn: "t1"),
+            .init(id: "user-late-steer-ended", group: g, title: "A steer just before the turn ended", events: lateSteer + [end("t1")]),
+            .init(id: "user-steer-work-after", group: g, title: "A steer followed by more work",
+                  events: lateSteer + [call(read("r2", "Header.swift")), say("The header fits too.", "t1-m2"), end("t1")]),
             .init(id: "incoming-agent", group: g, title: "Another agent's message and a Chief task (incoming cards)", events: incoming),
         ]
     }
