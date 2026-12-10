@@ -737,7 +737,9 @@ class InfraLookTest(unittest.TestCase):
         return u.verdict("web", "", {rec["suite"]: found}, [], pr)
 
     def test_infra_reasons_are_the_fleets_not_the_changes(self) -> None:
-        for why in (self.SHOT, "could not create image from display",
+        for why in (self.SHOT, "screencapture -D1: could not create image from display",
+                    "video: the window recording did not start: no Screen Recording grant",
+                    'flow: flow share step 1 (shot): {"error": "screencapture -l9: could not create image from window"}',
                     "window screenshot exit 1: The window server gave no image of the window",
                     "computer-use: screen_capture denied",
                     self.DOWN, "hot-verify: controller answered HTTP 503", "the controller is restarting"):
@@ -750,7 +752,12 @@ class InfraLookTest(unittest.TestCase):
                     "AbortController aborted: TimeoutError", "ViewController redrew after 5030 ms",
                     "controller state 'restarting'", "step share: text 'Screen Recording off' not found",
                     "step share: text 'Screen Recording denied' not found",
-                    "step grant: text 'Screen Recording is not granted' not found"):
+                    "step grant: text 'Screen Recording is not granted' not found",
+                    # The fleet's exact words inside a product step's own answer are still the product's.
+                    "step open: text 'controller returned HTTP 503' not found",
+                    'flow: flow share step 2 (open): {"error": "text \'controller returned HTTP 503\' not found"}',
+                    "text 'no Screen Recording grant' not found",
+                    "step toast: expected 'could not create image from window' in the toast"):
             with self.subTest(why=why):
                 self.assertEqual(u.infra_reason(why), "")
 
@@ -813,10 +820,26 @@ class InfraLookTest(unittest.TestCase):
         infra = self.look([self.SHOT])
         for comments, want in (([comment(infra, "2026-12-10T09:00:00Z")], ""),
                                ([comment(record(suite="gui-flows"), "2026-12-10T08:00:00Z"),
-                                 comment(infra, "2026-12-10T09:00:00Z")], "2026-12-10T08:00:00Z")):
+                                 comment(infra, "2026-12-10T09:00:00Z")], "2026-12-10T08:00:00Z"),
+                               ([comment(record(suite="web-flows", verdict="fail"), "2026-12-10T07:00:00Z"),
+                                 comment(infra, "2026-12-10T09:00:00Z")], "2026-12-10T07:00:00Z")):
             with self.subTest(want=want), mock.patch.object(u.proof_record, "pr_comments", return_value=comments), \
                     mock.patch.object(u.proof_record, "writer_check", return_value=lambda login: True):
                 self.assertEqual(u.record_at("o/r", 7, HEAD, "t", []), want)
+
+    def test_a_newer_infra_record_never_hides_an_earlier_answer(self) -> None:
+        # A look that did not run answers nothing: the suite's earlier product failure (or pass) at this head stands.
+        def comment(rec, at):
+            return {"author_association": "MEMBER", "body": proof_record.render(rec, u.summary(rec)),
+                    "created_at": at, "html_url": f"https://x/{at}"}
+        infra = self.look([self.SHOT])
+        for earlier, want in ((record(suite="web-flows", verdict="fail"), "failure"),
+                              (record(suite="web-flows"), "success")):
+            comments = [comment(earlier, "2026-12-10T07:00:00Z"), comment(infra, "2026-12-10T09:00:00Z")]
+            got = u.answer_record(comments, "web-flows", HEAD, [], lambda login: True)
+            self.assertEqual(u.verdict("web", "", {"web-flows": got}, [], 7)[0], want)
+        alone = u.answer_record([comment(infra, "2026-12-10T09:00:00Z")], "web-flows", HEAD, [], lambda login: True)
+        self.assertEqual(u.verdict("web", "", {"web-flows": alone}, [], 7)[0], "pending")
 
     def test_look_failed_for_infra_keeps_a_posted_failure(self) -> None:
         swept = {"context": u.STATUS_CONTEXT, "state": "failure",
