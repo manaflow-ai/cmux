@@ -66,8 +66,15 @@ public final class AcpmuxHub {
     /// fresh `acpmux` channel on the same link, again with backoff, until one is ready. Not said for
     /// an unbind, a newer bind, a cancelled bind, or a pairing that failed. Nil: nothing reopens it.
     @ObservationIgnored public var onDown: (@MainActor () -> Void)?
+    /// The last channel ended because the Mac's acpmux daemon is being taken over (Close 1012,
+    /// ``AcpmuxConnection/endedByRestart``): ``onDown`` reopens at once, not on its backoff
+    /// (RFD 0082 path 5). Cleared by the next bind.
+    @ObservationIgnored public internal(set) var downByRestart = false
     /// The one recovery running now; every stalled read waits on it rather than starting its own.
     @ObservationIgnored var recovering: Task<Void, Never>?
+    /// The probe of a stalled channel under way (`AcpmuxHub+Steady.swift`), shared by every read
+    /// that stalled on that channel.
+    @ObservationIgnored var probing: (channel: ObjectIdentifier, task: Task<Bool, Never>)?
     /// Requests ride out a reconnect (wait for the next ready channel) and retry an idempotent read
     /// once on a fresh channel. False: the old behavior, failing at once (the bench's baseline).
     @ObservationIgnored var steadyReads = true
@@ -238,6 +245,7 @@ public final class AcpmuxHub {
         connection = nil
         isReady = false
         lastError = nil
+        downByRestart = false
         for source in liveSources { source.linkDown() }
         guard let channel else { return }
         let connection = AcpmuxConnection(channel: channel, held: gate != nil)
@@ -251,12 +259,15 @@ public final class AcpmuxHub {
                 guard self?.connection === connection else { return }
                 self?.handle(notification)
             }
+            let restarting = await connection.endedByRestart
             guard !Task.isCancelled, let self, self.connection === connection else { return }
             self.connection = nil
             self.isReady = false
+            self.downByRestart = restarting
             self.lastError = self.lastError ?? "acpmux channel closed"
             ConnectivityTelemetry.shared.record(.hub, "channel_closed", outcome: .failure,
-                                                fields: ["last_error": .text(self.lastError ?? "")])
+                                                fields: ["last_error": .text(self.lastError ?? ""),
+                                                         "restarting": .flag(restarting)])
             for source in self.liveSources { source.linkDown() }
             self.onDown?()
         }
@@ -603,12 +614,27 @@ public final class AcpmuxHub {
     /// Records the person's Trust Folder for `cwd` (acpmux `acp.trust.set`, level `trusted`), the
     /// answer to the trust question the Mac's pane asks before an agent starts in a folder nobody
     /// answered for. The phone answers it itself (T45); a refusal the Mac sends is thrown as it comes.
-    public func trustFolder(_ cwd: String) async throws {
-        _ = try await request("acp.trust.set", .object(["cwd": .string(cwd), "level": .string("trusted")]))
+    /// `homeConfirmed`: the person chose the home folder itself as the chat's folder ("Start in your
+    /// home folder?"), sent only then; acpmux refuses the home folder without it
+    /// (`trust.home_unconfirmed`), and one that predates that rule reads `cwd` and `level` only.
+    public func trustFolder(_ cwd: String, homeConfirmed: Bool = false) async throws {
+        var params: [String: JSONValue] = ["cwd": .string(cwd), "level": .string("trusted")]
+        if homeConfirmed { params["homeConfirmed"] = .bool(true) }
+        _ = try await request("acp.trust.set", .object(params))
+    }
+
+    /// `cwd` as the Mac keys its folder trust (acpmux `acp.trust.get`'s `cwd`: links, `.` and `..`
+    /// resolved, no last `/`), so a link to `/` or to the home folder is judged as that folder; nil
+    /// when the Mac doesn't say.
+    public func resolvedFolder(_ cwd: String) async -> String? {
+        guard let answer = try? await request("acp.trust.get", .object(["cwd": .string(cwd)])),
+              let resolved = answer["cwd"]?.stringValue, resolved.hasPrefix("/") else { return nil }
+        return resolved
     }
 
     /// Whether the person marked `cwd` Don't Trust (acpmux `acp.trust.get`: its own decision,
-    /// `untrusted`); the phone then asks no trust question over that answer (T45 review).
+    /// `untrusted`); the phone's trust question is then the Mac's receipt for that answer, with
+    /// Trust Folder still offered, as the Mac's pane does (T45).
     public func isMarkedUntrusted(_ cwd: String) async throws -> Bool {
         let answer = try await request("acp.trust.get", .object(["cwd": .string(cwd)]))
         guard case .bool(true)? = answer["decided"] else { return false }
@@ -2658,6 +2684,13 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         } else {
             loadEarlierHistoryDirect()
         }
+    }
+
+    /// Records before the oldest prompt read, over the records from it to the newest (a record's
+    /// seq counts up from the chat's first).
+    public var earlierShare: Double? {
+        guard let before = earlierBefore, before > 0, lastSeq > before else { return nil }
+        return Double(before) / Double(lastSeq - before)
     }
 
     /// Fan-out calls from the hub bypass the generation fan-out to avoid recursion.

@@ -28,9 +28,11 @@
 //!   Please try a different model.", [`model_catalog::asks_for_another_model`]) switches at its
 //!   first attempt, whatever `capacityFallbackAfter` says: the provider itself says this model
 //!   has no room (acp-chief-issues 2026-11-25: Codex chats on gpt-6.2-sol retried the same full
-//!   model for hours). It goes to [`model_catalog::asked_fallback`] (`gpt-6.2-sol` ->
-//!   `gpt-6.1-sol`), and back once a turn there ends well; the prompt path leaves that switch in
-//!   place with switching off (`CapacityFallback::asked`).
+//!   model for hours). It goes to [`model_catalog::asked_fallback`], the family move only
+//!   (Opus to Sonnet): a Codex chat stays on its model and waits, never one version back
+//!   (Leo, 2026-12-10: "not 6.1 for now"). That fallback follows retries of the cut prompt. It
+//!   is removed when the retry finishes or when an independent prompt claims the chat,
+//!   including after a restart.
 //! - One line says each switch, in the daemon's log and as a notice row in the transcript:
 //!   `capacity_failover` `{from, to, attempt, promptId, text}` and `capacity_restored`
 //!   `{from, to, text}`.
@@ -38,6 +40,7 @@
 use super::split_attempt;
 use crate::hub::{Hub, Session};
 use crate::model_catalog;
+use crate::rpc::RpcError;
 use crate::store::CapacityFallback;
 use serde_json::json;
 use std::sync::Arc;
@@ -48,7 +51,7 @@ pub(in crate::hub) const FAILOVER_RECORD: &str = "capacity_failover";
 /// The mux record the way back leaves, drawn as a notice row.
 pub(in crate::hub) const RESTORED_RECORD: &str = "capacity_restored";
 
-/// The longest the way back waits for the turn that ended well to let go of the chat.
+/// The longest the way back waits for the completed turn to let go of the chat.
 const IDLE_DEADLINE: Duration = Duration::from_secs(10);
 
 /// The attempt a capacity cut switches at: `after` as configured (0: never), but the first for an
@@ -70,12 +73,12 @@ pub(super) fn failover_text(from: &str, to: &str) -> String {
 
 /// The notice of a switch from `from` to `to` that the provider's error asked for.
 pub(super) fn asked_text(from: &str, to: &str) -> String {
-    format!("acpmux: {from} is at capacity: continuing on {to}; back when it recovers")
+    format!("acpmux: {from} is at capacity: retrying this prompt on {to}")
 }
 
 /// The notice of the way back to `from` from `to`.
 pub(super) fn restored_text(from: &str, to: &str) -> String {
-    format!("acpmux: capacity is back: continuing on {from} (ran on {to} meanwhile)")
+    format!("acpmux: continuing on {from} (temporarily switched to {to})")
 }
 
 impl Hub {
@@ -153,7 +156,7 @@ impl Hub {
                 let fallback =
                     session.meta.lock().unwrap_or_else(|e| e.into_inner()).capacity_fallback.take();
                 if let Some(fallback) = fallback {
-                    self.put_back(session, fallback).await;
+                    let _ = self.put_back(session, fallback).await;
                 }
             }
             return;
@@ -189,7 +192,7 @@ impl Hub {
         self: &Arc<Self>,
         session: &Arc<Session>,
     ) {
-        // None, or one the provider's error asked for: it stands until a turn ends well.
+        // A provider-requested fallback goes back at the turn boundary, even with switching off.
         if session.read_meta(|m| m.capacity_fallback.as_ref().is_none_or(|f| f.asked)) {
             return;
         }
@@ -200,8 +203,26 @@ impl Hub {
         let fallback =
             session.meta.lock().unwrap_or_else(|e| e.into_inner()).capacity_fallback.take();
         if let Some(fallback) = fallback {
-            self.put_back(session, fallback).await;
+            let _ = self.put_back(session, fallback).await;
         }
+    }
+
+    /// An independent prompt has claimed the chat. A provider-requested fallback belongs to
+    /// the previous prompt's retries, including a fallback left in persisted session metadata.
+    pub(in crate::hub) async fn restore_asked_capacity_fallback(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+    ) -> Result<(), RpcError> {
+        let fallback = session
+            .meta
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .capacity_fallback
+            .take_if(|fallback| fallback.asked);
+        if let Some(fallback) = fallback {
+            self.put_back(session, fallback).await?;
+        }
+        Ok(())
     }
 
     /// `HOST/NAME` of `session`, for a log line.
@@ -211,24 +232,56 @@ impl Hub {
         format!("{host}/{}", name.unwrap_or_else(|| session.id.clone()))
     }
 
-    /// A turn of `session` ended well: when it runs on a capacity fallback, its own model comes
-    /// back, once the turn lets go of the chat. Off the turn's path.
-    pub(in crate::hub) fn restore_after_capacity(self: &Arc<Self>, session: &Arc<Session>) {
-        // Taken now, so one way back runs however many turns end meanwhile.
-        let Some(fallback) =
-            session.meta.lock().unwrap_or_else(|e| e.into_inner()).capacity_fallback.take()
-        else {
+    /// Once a completed turn releases the chat, restore its model off the turn's path. A
+    /// provider-requested fallback also ends with a terminal failure or cancellation.
+    pub(in crate::hub) fn restore_after_capacity(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        answered: bool,
+    ) {
+        self.restore_capacity_for_generation(session, answered, session.auto_resume.generation());
+    }
+
+    pub(super) fn restore_capacity_for_generation(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        answered: bool,
+        generation: u64,
+    ) {
+        if !session.read_meta(|m| m.capacity_fallback.as_ref().is_some_and(|f| answered || f.asked))
+        {
             return;
-        };
+        }
         let (hub, session) = (self.clone(), session.clone());
         self.scope.spawn_until_cancelled("capacity-restore", async move {
             let started = Instant::now();
-            while (session.turn().is_some() || session.turn_lock.try_lock().is_err())
-                && started.elapsed() < IDLE_DEADLINE
-            {
+            let _turn = loop {
+                if session.turn().is_none()
+                    && let Ok(guard) = session.turn_lock.try_lock()
+                {
+                    break guard;
+                }
+                if started.elapsed() >= IDLE_DEADLINE {
+                    return;
+                }
                 tokio::time::sleep(Duration::from_millis(20)).await;
+            };
+            // A later continuation can install a new fallback before this detached restoration
+            // runs. Its generation owns that marker even if its retry is no longer pending.
+            if !session.auto_resume.current(generation) || hub.continuation_pending(&session) {
+                return;
             }
-            hub.put_back(&session, fallback).await;
+            // The next prompt can win the lock and restore the model itself. Keep the saved
+            // fallback visible to it until this task has exclusive access to the chat.
+            let fallback = session
+                .meta
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .capacity_fallback
+                .take_if(|fallback| answered || fallback.asked);
+            if let Some(fallback) = fallback {
+                let _ = hub.put_back(&session, fallback).await;
+            }
         });
     }
 
@@ -236,7 +289,11 @@ impl Hub {
     /// (`fallback.to`), with one `capacity_restored` notice; `fallback` is already taken from its
     /// meta. A chat someone moved to another model meanwhile keeps theirs; a switch the harness
     /// refuses keeps the fallback recorded, for the next try.
-    async fn put_back(self: &Arc<Self>, session: &Arc<Session>, fallback: CapacityFallback) {
+    async fn put_back(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        fallback: CapacityFallback,
+    ) -> Result<(), RpcError> {
         let CapacityFallback { from, to, asked } = fallback;
         let running = Self::running_model(session);
         let entry = self.failover_entry(session, &from, asked).await;
@@ -244,19 +301,20 @@ impl Hub {
         if running.as_deref().is_none_or(|r| !model_catalog::same_model(entry.as_ref(), r, &to)) {
             tracing::info!(session = %session.id, ?running, "capacity-failover: {} kept its model; {from} not put back", Self::who(session));
             let _ = self.save_meta_answered(session);
-            return;
+            return Ok(());
         }
         if let Err(e) = self.set_model_automatically(session, &from).await {
             tracing::warn!(session = %session.id, "capacity-failover: back to {from} refused: {}", e.message);
             // The next turn that ends well, or the next attempt, tries again.
             let mut meta = session.meta.lock().unwrap_or_else(|e| e.into_inner());
             meta.capacity_fallback.get_or_insert(CapacityFallback { from, to, asked });
-            return;
+            return Err(e);
         }
         let _ = self.save_meta_answered(session);
         let text = restored_text(&from, &to);
         tracing::info!(session = %session.id, "capacity-failover: {} {text}", Self::who(session));
         self.append_retry(session, RESTORED_RECORD, json!({"from": to, "to": from, "text": text}));
+        Ok(())
     }
 }
 

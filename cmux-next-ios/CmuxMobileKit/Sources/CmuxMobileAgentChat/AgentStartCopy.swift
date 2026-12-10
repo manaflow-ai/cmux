@@ -19,15 +19,19 @@ public enum AgentStartCopy {
         String(localized: "mobile.agentChat.start.notTrusted \(folder)", bundle: .module)
     }
 
-    /// A message that came back because the person marked its folder Don't Trust: the phone asks
-    /// no trust question over that answer; it changes on the Mac.
-    public static func markedUntrusted(_ folder: String) -> String {
-        String(localized: "mobile.agentChat.start.markedUntrusted \(folder)", bundle: .module)
+    /// The trust question for a folder the person marked Don't Trust, as the Mac's receipt says it
+    /// ("You marked app Don't Trust"), with Trust Folder and Not Now under it.
+    public static func markedTitle(_ folder: String) -> String {
+        String(localized: "mobile.agentChat.start.markedTitle \(folder)", bundle: .module)
     }
+    public static var markedBody: String { String(localized: "mobile.agentChat.start.markedBody", bundle: .module) }
 
     /// The Mac's own question before a chat starts in the home folder itself.
     public static var homeTitle: String { String(localized: "mobile.agentChat.start.homeTitle", bundle: .module) }
     public static var homeBody: String { String(localized: "mobile.agentChat.start.homeBody", bundle: .module) }
+    /// The iPhone's own question before a chat starts in a user's home folder (New Task, New Agent
+    /// Chat With…), its path under it: "this home folder", since the phone can't tell whose it is.
+    public static var homeFolderTitle: String { String(localized: "mobile.agentChat.start.homeFolderTitle", bundle: .module) }
     public static var useHome: String { String(localized: "mobile.agentChat.start.useHome", bundle: .module) }
     public static var dontStart: String { String(localized: "mobile.agentChat.start.dontStart", bundle: .module) }
     /// The Mac's own folder trust question before an agent starts in a folder nobody trusted yet,
@@ -42,6 +46,60 @@ public enum AgentStartCopy {
     /// A folder above the home folder (`/`, `/Users`): the Mac never starts a chat there.
     public static func aboveHome(_ folder: String) -> String {
         String(localized: "mobile.agentChat.start.aboveHome \(folder)", bundle: .module)
+    }
+
+    /// The folder a trust question is about, and its Mac's name, above the question's words.
+    public static func folderOnMac(_ folder: String, mac: String) -> String {
+        String(localized: "mobile.agentChat.start.folderOnMac \(folder) \(mac)", bundle: .module)
+    }
+
+    /// The Mac's name when the phone doesn't know it.
+    public static var macFallbackName: String { String(localized: "mobile.agentChat.start.macFallbackName", bundle: .module) }
+
+    /// The Mac didn't record the person's Trust Folder (`mac`: its name).
+    public static func trustNotRecorded(_ mac: String) -> String {
+        String(localized: "mobile.agentChat.start.trustNotRecorded \(mac)", bundle: .module)
+    }
+
+    /// Trust Folder for the home folder itself, which the phone doesn't record without the person's
+    /// own "Start in your home folder?" there (and the Mac's own home rule refuses): the person
+    /// tapped Trust Folder, so never "the chat didn't start in your home folder".
+    public static var homeTrustNotRecorded: String {
+        String(localized: "mobile.agentChat.start.homeTrustNotRecorded", bundle: .module)
+    }
+
+    /// A start refused for a folder nobody answered the trust question for, after Not Now (or
+    /// nothing could ask): the start asks it again on the next try.
+    public static func notTrustedYet(_ agent: String, folder: String) -> String {
+        String(localized: "mobile.agentChat.start.notTrustedYet \(agent) \(folder)", bundle: .module)
+    }
+
+    /// A start refused for a folder the person marked Don't Trust, after Not Now.
+    public static func markedUntrusted(_ folder: String) -> String {
+        String(localized: "mobile.agentChat.start.markedUntrusted \(folder)", bundle: .module)
+    }
+
+    /// A new chat's pick, named as the person saw it ("effort High", "mode Plan", "Fast mode On"),
+    /// in a note that it couldn't be applied.
+    public static func effortPick(_ name: String) -> String {
+        String(localized: "mobile.agentChat.pick.effort \(name)", bundle: .module)
+    }
+    public static func modePick(_ name: String) -> String {
+        String(localized: "mobile.agentChat.pick.mode \(name)", bundle: .module)
+    }
+    public static func optionPick(_ option: String, value: String) -> String {
+        String(localized: "mobile.agentChat.pick.option \(option) \(value)", bundle: .module)
+    }
+
+    /// A pick the Mac's agent (`agent`) no longer offers: the chat starts on the agent's own value.
+    public static func pickNotOffered(_ pick: String, agent: String) -> String {
+        String(localized: "mobile.agentChat.pick.notOffered \(pick) \(agent)", bundle: .module)
+    }
+
+    /// Picks the phone couldn't check: the Mac didn't list the agent's options.
+    public static func picksNotRead(_ picks: [String]) -> String {
+        let list = picks.formatted(.list(type: .and, width: .narrow))
+        return String(localized: "mobile.agentChat.pick.notRead \(list)", bundle: .module)
     }
 
     /// A Mac too old to start a tab's chat from the phone: the one line after Send, the

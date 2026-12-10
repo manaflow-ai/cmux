@@ -33,8 +33,9 @@ env:
 jobs:
   bench:
     name: Benches against nightly baselines (not required)
-    # The same label as bench-baselines-nightly.yml: its baselines are recorded per machine class.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
+    # Same class as bench-baselines-nightly.yml for our branches. A fork runs its changed bench code only on
+    # a throwaway pool; a missing comparable baseline warns and passes as described above.
+    runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}
     timeout-minutes: 20
     permissions:
       contents: read
@@ -67,6 +68,13 @@ jobs:
           ')" || bun=false
           echo "bun=$bun" | tee -a "$GITHUB_OUTPUT"
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        if: "steps.plan.outputs.bun == 'true'"
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.plan.outputs.bun == 'true'
         continue-on-error: true

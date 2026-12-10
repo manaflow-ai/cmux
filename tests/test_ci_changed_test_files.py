@@ -31,7 +31,9 @@ THIS_REPO: dict = {
     # (changed paths, Python/shell files it must run, suites it must turn on)
     "cases": [
         (["tests/test_ci_changed_test_files.py"], ["tests/test_ci_changed_test_files.py"], []),
-        (["scripts/ci/test_compile_carry.py"], ["scripts/ci/test_compile_carry.py"], []),
+        # The carry CLI is named like a test but defines none. A neighboring unittest still routes.
+        (["scripts/ci/test_compile_carry.py"], [], []),
+        (["scripts/ci/test_launch_tti_check.py"], ["scripts/ci/test_launch_tti_check.py"], []),
         (["scripts/cmux-next/test-gate.sh"], ["scripts/cmux-next/test-gate.sh"], []),
     ],
     "workflow": ".github/workflows/changed-tests.yml",

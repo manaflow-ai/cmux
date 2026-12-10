@@ -1,7 +1,7 @@
 import CmuxNextAccounts
 import CmuxNextActions
 import CmuxNextAgentPane
-import CmuxNextChiefPetWiring
+import CmuxNextAppCore
 import CmuxNextCloud
 import CmuxNextCompat
 import CmuxNextDaemon
@@ -74,7 +74,7 @@ extension AgentTabStore {
         // then made a plain chat: it becomes the page now, unless it already has a session.
         if let view = views[scoped], let page = newTabPages[scoped]?.page {
             view.becomeNewTab(page)
-            if view.model.newTab == nil { newTabPages[scoped] = nil }
+            if view.model.newTab == nil { newTabPages[scoped] = nil; newTabOmnibars.release(scoped) }
         }
         track(key, in: daemon.store, machine: daemon.machineID)
         return response.surface
@@ -126,12 +126,11 @@ extension AgentTabStore {
             return await services.imessage.respond(action, view: view)
         }
         tabs.launchImages = services.launchImages; services.launchImages.localMachine = { [weak services] in services?.daemon.machineID }; services.launchImages.pictures = AgentLaunchPictures { [weak services, weak tabs] in if let services, let tabs { await AgentQuitFiles.saveImages(tabs) { AgentQuitFiles.isIncognito($0, in: services) } } }
-        tabs.agentAvatars = AgentAvatars(uploads: services.chiefAvatarUploads, openPanel: services.openPanel)
+        tabs.agentAvatars = AgentAvatars(uploads: services.avatarUploads, openPanel: services.openPanel)
         tabs.chiefFace = { [weak services, weak tabs] chief in
             guard let services, let avatars = tabs?.agentAvatars else { return [:] }
             return await services.home.agentPageFace(of: chief, avatars: avatars)
         }
-        tabs.mini = services.chiefPetMini
         let state = services.environment.sidebarSnapshotFile?.url.deletingLastPathComponent()
         tabs.unsentDrafts = AgentUnsentDrafts(directory: state, files: services.agentPaneStateFiles) { [weak services] in services?.daemon.machineID }
         tabs.unsentDrafts.windowOfTab = { [weak services, weak tabs] key, machine in
@@ -203,13 +202,15 @@ extension AgentTabStore {
             // Without the palette's actions: they fill in after the page shows (``NewTabPage/fillPaletteActions(_:)``).
             var page = NewTabPage.page(services, selected: tab, paletteActions: false)
             page.cwd = cwd ?? page.cwd
+            let pageCwd = tab == nil ? NewTerminalFolderPolicy.localPageFolder(page.cwd) : page.cwd
             NewTabPage.fillPaletteActions(services)
             // Keys typed since Cmd-N wait for this page's field (NewTabInputCoordinator, cx-kql5h);
             // the token comes per workspace (``firstPage(cwd:token:)``).
             let input = services.keyRouter.newTabInputCoordinator
-            var handler = NewTabPage.handler(services, cwd: cwd) { [weak services] key, request in
+            var handler = NewTabPage.handler(services, cwd: pageCwd) { [weak services] key, request in
                 guard let services, let (tab, pane) = services.locateTab(key, onMachine: beside?.machine ?? services.machines.local.machineID), let controller = services.paneController(for: pane) else { return }
-                NewTabPage.replace(key, with: request, cwd: request.cwd ?? tab.cwd, in: controller)
+                let resolved = NewTerminalFolderPolicy.resolvedFirstPageCwd(explicit: request.cwd, pageCwd: pageCwd, pickedAgentHome: services.agentTabs.pickedAgentHome(of: tab.id, machine: services.agentTabs.daemonListing(tab)?.machineID), uninherited: { NewTerminalStart.uninherited(.tab, services: services, daemon: controller.daemon, besides: tab) }, inherited: { NewTerminalStart.inherited(besides: tab, in: pane, services: services) }, tabCwd: tab.cwd)
+                NewTabPage.replace(key, with: request, cwd: resolved, in: controller)
             }
             handler.inputReady = { [weak input] key, token in input?.pageReady(token, key: key) }
             return (page, handler)
@@ -555,8 +556,6 @@ extension AgentTabStore {
             self?.agentAvatarChanged(session)
         }
         model.onChiefFace = { [weak self] chief in await self?.chiefFace?(chief) ?? [:] }
-        model.onMiniSubject = { [weak self] in self?.mini?.subject.chat?.session }
-        model.onShowInMini = { [weak self, weak model] session in if let model, let registry = self?.actionRegistry { self?.mini?.show(session: session, of: model, registry: registry) } }
     }
 
     /// Every agent page (tabs and standalone chats) asks for session `session`'s avatar again: a

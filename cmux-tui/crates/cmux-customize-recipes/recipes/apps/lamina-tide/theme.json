@@ -22,7 +22,7 @@
   "appearance.saturation": 1.1,
 
   // Chrome: cards with a one-point stroke, a subtle tone in the title area.
-  "appearance.chromeStyle": "card-outlined",
+  "appearance.chromeStyle": "shell",
   "appearance.borders": "default",
   "appearance.titleAreaTone": "subtleTone",
   "appearance.titleAreaContrast": 0.9,

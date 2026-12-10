@@ -144,6 +144,7 @@ extension PaneController {
             if homePlacement { HomeDockOpens.cancel(pane, services: services) }
             return
         }
+        let startCwd = cwd ?? NewTerminalStart.fallbackFolder(in: pane, on: daemon)
         let workspace = services.workspaceKey(of: pane)
         guard let connection = daemon.connection else {
             if homePlacement { HomeDockOpens.cancel(pane, services: services) }
@@ -153,7 +154,7 @@ extension PaneController {
         // The window's keys wait until the new terminal has the keyboard (cx-wb5.76); a creation that types its own text first keeps the keys where they are.
         let window = self.workspace == nil || text != nil || page != nil ? nil : view.window
         let size = newTerminalSize // the PTY starts at the grid this pane's view will fit, so the first frame is final (NewTerminalGrid)
-        let command = NewTerminalTabCommand(pane: handle, options: SpawnOptions(cwd: cwd, size: size, workspace: workspace, keep: keep))
+        let command = NewTerminalTabCommand(pane: handle, options: SpawnOptions(cwd: startCwd, size: size, workspace: workspace, keep: keep))
         if text == nil, page == nil, command.isOptimistic(on: daemon) {
             return newTerminalTabNow(command, agent: agent, intent: intent, window: window,
                                      selectHere: selectHere, homePlacement: homePlacement, then: then)
@@ -163,7 +164,7 @@ extension PaneController {
             var made: SurfaceID? // nil: refused, and the keys typed for the tab go with it
             defer { services.keyRouter.creationInputCoordinator.resolve(keys, landed: made != nil, in: window, madeTab: { [made] in made.flatMap { daemon.store.locatedTab(surface: $0)?.tab.id } }, madeSurface: made?.rawValue) } // a read that hears the tab list: the hold's wake-up
             do {
-                var start = cwd
+                var start = startCwd
                 if let agent, let agentCwd = await agent.workingContext()?.cwd, WorkingURL.isDirectory(agentCwd) { start = agentCwd }
                 let target = try await daemon.store.daemonTarget(handle)
                 // `program` (a Cloud v2 chat's machine terminal): the tab's own program, so `text` is never typed into a shell.

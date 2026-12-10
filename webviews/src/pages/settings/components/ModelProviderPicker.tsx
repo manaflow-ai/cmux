@@ -11,6 +11,7 @@ import { useScrollEdges } from "../../../ui/scrollEdges";
 import { Icon } from "../icons";
 import {
   canAddProvider,
+  listedInConnectPicker,
   providerDisabledReason,
   providerGroupName,
   providerName,
@@ -68,7 +69,7 @@ export function ModelProviderPicker({
           <span className="models-add-mark" aria-hidden="true">
             <Icon name="plus" />
           </span>
-          <span className="row-title">{t("settingsWindow.models.connect")}</span>
+          <span className="row-title">Connect providers</span>
         </span>
       </Button>
       <Popover
@@ -78,7 +79,7 @@ export function ModelProviderPicker({
         align="start"
         open={open && anchor !== null}
         onOpenChange={setOpen}
-        label={t("settingsWindow.models.connect")}
+        label="Connect providers"
         initialFocus={search}
         finalFocus={handingOff ? false : trigger}
       >
@@ -108,7 +109,11 @@ function ProviderOptions({
   const listId = useId();
   const optionId = (id: string) => `${listId}-${id}`;
   const matches = searchProviders(query).filter(
-    (provider) => provider.group !== "local" && canAddProvider(provider, cloud) && !providerDisabledReason(provider),
+    (provider) =>
+      provider.group !== "local" &&
+      canAddProvider(provider, cloud) &&
+      listedInConnectPicker(provider) &&
+      !providerDisabledReason(provider),
   );
   // Two columns: Plans (a subscription or a coding plan: both a monthly plan the person signs in with) and API keys
   // (a vendor's key or a gateway's: both a key the person pastes), the common keys first. A search filters both.

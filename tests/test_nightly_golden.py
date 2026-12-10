@@ -10,10 +10,8 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location("nightly_golden", ROOT / "scripts/ci/nightly_golden.py")
-golden = importlib.util.module_from_spec(spec)
-sys.modules["nightly_golden"] = golden
-spec.loader.exec_module(golden)
+sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import nightly_golden as golden  # noqa: E402
 
 SWIFT_ERROR = (
     "2026-12-04T03:33:30.1039050Z /Users/cmux/Library/Caches/cmux-nightly-next/one-job/host/src/Packages/macOS/"
@@ -87,6 +85,26 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(gh.call_args_list[0], gh.call_args_list[1])
         self.assertEqual(gh.call_args.args[0], f"repos/o/r/statuses/{sha}")
         self.assertEqual(move.call_args_list, [mock.call("o/r", sha)] * 2)
+
+    def test_verdict_can_record_status_and_advance_the_ref_separately(self):
+        sha = "c" * 40
+        source = ["--repo", "o/r", "--sha", sha]
+        with mock.patch.object(golden, "gh_call", return_value=True) as gh, \
+                mock.patch.object(golden, "move_golden", return_value=True) as move:
+            self.assertEqual(golden.main(["record", *source, "--result", "success", "--defer-ref"]), 0)
+            self.assertEqual(gh.call_args.args[0], f"repos/o/r/statuses/{sha}")
+            self.assertIn("state=success", gh.call_args.args)
+            move.assert_not_called()
+            self.assertEqual(golden.main(["advance-ref", *source]), 0)
+        move.assert_called_once_with("o/r", sha)
+        gh.assert_called_once()
+
+    def test_advancing_the_ref_requires_a_full_commit_sha(self):
+        with mock.patch.object(golden, "move_golden") as move, mock.patch("sys.stderr"):
+            with self.assertRaises(SystemExit) as exit:
+                golden.main(["advance-ref", "--sha", "feat-cmux-next"])
+            self.assertEqual(exit.exception.code, 2)
+        move.assert_not_called()
 
     def test_the_compact_diagnostic_is_used_without_a_log(self):
         line = "-" + golden.error_line(SWIFT_ERROR)
@@ -189,8 +207,18 @@ class MoveGoldenTest(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(self.pushes, [])
 
+    def test_push_ref_fetches_without_a_depth_into_a_full_clone(self):
+        with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "t"}), \
+                mock.patch.object(golden, "_is_shallow", return_value=False), \
+                mock.patch.object(golden.subprocess, "run",
+                                  return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
+            self.assertTrue(golden.push_ref("o/r", self.B, self.A))
+        fetch = run.call_args_list[0].args[0]
+        self.assertEqual(fetch, ["git", "fetch", "--no-tags", "https://github.com/o/r.git", self.A])
+
     def test_push_ref_leases_the_ref_and_keeps_the_token_off_the_command_line(self):
         with mock.patch.dict(golden.os.environ, {"GH_TOKEN": "tok-secret"}), \
+                mock.patch.object(golden, "_is_shallow", return_value=True), \
                 mock.patch.object(golden.subprocess, "run",
                                   return_value=subprocess.CompletedProcess([], 0, "", "")) as run:
             self.assertTrue(golden.push_ref("o/r", self.B, self.A))
@@ -246,18 +274,32 @@ class GhCallTest(unittest.TestCase):
         nap.assert_called_once_with(7)
 
     def test_another_failure_is_not_retried(self):
-        with mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, "HTTP 422 Validation Failed")) as run, \
-                mock.patch.object(golden.time, "sleep") as nap:
-            self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=60))
-        self.assertEqual(run.call_count, 1)
-        nap.assert_not_called()
+        for error in ("HTTP 422 Validation Failed", "HTTP 403 Resource not accessible by integration"):
+            with self.subTest(error=error), \
+                    mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, error)) as run, \
+                    mock.patch.object(golden.time, "sleep") as nap:
+                self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=60))
+                run.assert_called_once()
+                nap.assert_not_called()
 
     def test_the_wait_is_bounded(self):
-        with mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, "API rate limit exceeded")), \
+        with mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, "API rate limit exceeded")) as run, \
                 mock.patch.object(golden, "rate_reset_in", return_value=3600), \
-                mock.patch.object(golden.time, "sleep"):
-            self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=0))
+                mock.patch.object(golden.time, "sleep") as nap:
+            self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=10))
+        run.assert_called_once()
+        nap.assert_not_called()
 
+
+    def test_a_wait_past_the_jobs_deadline_gives_up_naming_the_reset(self):
+        # JOB_END_EPOCH (scripts/ci/job_deadline.py): a wait the runner would kill mid-sleep fails now instead.
+        with mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, "API rate limit exceeded")) as run, \
+                mock.patch.object(golden, "rate_reset_in", return_value=600), \
+                mock.patch.dict(golden.os.environ, {"JOB_END_EPOCH": str(int(golden.time.time()) + 120)}), \
+                mock.patch.object(golden.time, "sleep") as nap:
+            self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=1200))
+        run.assert_called_once()
+        nap.assert_not_called()
 
 class GhRunTransientTest(unittest.TestCase):
     """Every gh api call (reads, writes, the rate-limit probe) retries GitHub's transient 5xx and timeouts, bounded."""
@@ -368,12 +410,18 @@ class WorkflowWiringTest(unittest.TestCase):
         names = [step.get("name", "") for step in job["steps"]]
         asks = [i for i, step in enumerate(job["steps"]) if "cmux-tui-tree-request.yml" in step.get("run", "")]
         self.assertEqual(len(asks), 1, names)
-        self.assertGreater(asks[0], names.index("Record the verdict and alert on a failure"))
+        record = names.index("Record the verdict and alert on a failure")
+        advance = names.index("Advance the golden compile ref")
+        self.assertLess(record, asks[0])
+        self.assertLess(asks[0], advance)
+        self.assertIn("--defer-ref", job["steps"][record]["run"])
         step = job["steps"][asks[0]]
         self.assertIn('-f commit="$BUILD_SHA"', step["run"])
         self.assertIn("--ref feat-cmux-next", step["run"])
         self.assertIn("needs.compile.outputs.result == 'success'", step["if"])
         self.assertIn("steps.identity.outcome == 'success'", step["if"])
+        self.assertEqual(job["steps"][advance]["if"], step["if"])
+        self.assertIn('advance-ref --sha "$BUILD_SHA"', job["steps"][advance]["run"])
         self.assertIn("refs/heads/feat-cmux-next", job["if"])  # never from a PR branch's proof dispatch
         self.assertTrue(step.get("continue-on-error"))  # a refused request never reds the compile
         request = yaml.safe_load((ROOT / ".github/workflows/cmux-tui-tree-request.yml").read_text())
@@ -386,10 +434,17 @@ class WorkflowWiringTest(unittest.TestCase):
         compile_job = workflow["jobs"]["compile"]
         verdict = workflow["jobs"]["verdict"]
         self.assertEqual(verdict["needs"], "compile")
-        self.assertNotIn("needs", compile_job)
+        # The compile job waits only on the ci-stable scripts/ci overlay (RFD 0284), never on another verdict.
+        self.assertEqual(compile_job.get("needs", "ci-infra-overlay"), "ci-infra-overlay")
         self.assertEqual(verdict["runs-on"], "cmux-need-secret-nightly")
         self.assertIs(workflow["concurrency"]["cancel-in-progress"], False)
-        self.assertEqual(compile_job["permissions"], {"contents": "read", "statuses": "write"})
+        # actions: write only for the golden wake: one dispatch of main's nightly-next tick with this commit.
+        self.assertEqual(compile_job["permissions"], {"actions": "write", "contents": "read", "statuses": "write"})
+        actions_uses = [step.get("name") for step in compile_job["steps"] if "gh workflow run" in step.get("run", "")]
+        self.assertEqual(actions_uses, ["Wake main's nightly-next tick for the golden commit"])
+        wake = next(step for step in compile_job["steps"] if step.get("name") == actions_uses[0])
+        self.assertIn("--ref main -f ready_sha=\"$BUILD_SHA\"", wake["run"])
+        self.assertTrue(wake.get("continue-on-error"))
         for step in compile_job["steps"]:
             self.assertNotIn("nightly_golden.py record", step.get("run", ""))
             self.assertNotIn("create-github-app-token", step.get("uses", ""))
@@ -405,6 +460,38 @@ class WorkflowWiringTest(unittest.TestCase):
         record = next(step for step in verdict["steps"] if "nightly_golden.py record" in step.get("run", ""))
         self.assertEqual(record["env"]["DIAGNOSTIC"], "${{ needs.compile.outputs.diagnostic }}")
         self.assertIn('--diagnostic="$DIAGNOSTIC"', record["run"])
+
+    def test_the_compile_job_writes_the_green_status_itself(self):
+        # 2026-12-08: b1db0e50c compiled green at 03:32Z and its verdict waited 31 min for a runner, so the tick
+        # refused it until 04:03Z. The compile job is the status's second writer; the verdict still records it.
+        steps = self.workflow()["jobs"]["compile"]["steps"]
+        names = [step.get("name", "") for step in steps]
+        early = [i for i, step in enumerate(steps) if "context=nightly-golden/compile" in step.get("run", "")
+                 and "state=success" in step.get("run", "")]
+        self.assertEqual(len(early), 1, names)
+        step = steps[early[0]]
+        self.assertGreater(early[0], names.index("Release compile (the nightly's Xcode, defines and settings)"))
+        self.assertIn("steps.compile.outcome == 'success'", step["if"])
+        self.assertIn("refs/heads/feat-cmux-next", step["if"])
+        self.assertTrue(step.get("continue-on-error"))  # a lost early write never reds the compile
+        self.assertEqual(step["env"]["COMPILED_SHA"], "${{ steps.compile.outputs.sha }}")
+        self.assertIn(golden.STATUS_CONTEXT, step["run"])
+        for sha, writes in [("a" * 40, True), ("b" * 40, False), ("", False)]:
+            with self.subTest(sha=sha):
+                import os  # noqa: PLC0415
+                import tempfile  # noqa: PLC0415
+
+                with tempfile.TemporaryDirectory() as tmp:
+                    log = Path(tmp) / "gh.log"
+                    (Path(tmp) / "gh").write_text(f"#!/bin/sh\necho \"$*\" >> {log}\n")
+                    (Path(tmp) / "gh").chmod(0o755)
+                    env = {"PATH": f"{tmp}:{os.environ['PATH']}", "BUILD_SHA": "a" * 40, "COMPILED_SHA": sha,
+                           "GITHUB_REPOSITORY": "manaflow-ai/cmux", "RUN_URL": "https://example.invalid/run"}
+                    run = subprocess.run(["bash", "-ec", step["run"]], check=False, capture_output=True, env=env)
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertEqual(log.exists(), writes)
+                    if writes:
+                        self.assertIn("state=success", log.read_text())
 
     def test_verdict_rejects_a_different_or_missing_compiled_sha_before_checkout(self):
         verify = self.workflow()["jobs"]["verdict"]["steps"][0]

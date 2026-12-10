@@ -103,7 +103,33 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
 
     let plusButton = ComposerPlusButton(type: .system)
     private let plusGlass = makeGlassView(cornerRadius: ConversationTheme.plusButtonSize / 2, interactive: true, clipsContent: false)
-    let fieldGlass = makeGlassView(cornerRadius: ConversationTheme.composerFieldCornerRadius, interactive: false, clipsContent: false)
+    /// Interactive, as the terminal composer's field: it lights and grows under a finger.
+    let fieldGlass = makeGlassView(cornerRadius: ConversationTheme.composerFieldCornerRadius, interactive: true, clipsContent: false)
+    /// iOS 26 over a dark background: the one-line glass field's fill and rim at every height, behind
+    /// `fieldGlass` over the same frame while its glass is off (`updateFieldSurface()`). Liquid Glass
+    /// on iOS 26 draws a shape by its own height: this field read fill 19 and rim 46-47 at one line,
+    /// 28 and 58-60 at three, 16 and 54-55 from about nine on (iOS 26.5, over black). A finger on the
+    /// field lights it as the glass would (`fieldPressWatcher`, the terminal's drawn touch light).
+    let fieldSurface = ComposerFieldSurfaceView()
+    /// The field's touch watcher (`ComposerFieldPress.touchWatcher`): the drawn surface's light follows it.
+    private(set) lazy var fieldPressWatcher = ComposerFieldPress.touchWatcher { [weak self] point in
+        guard let self else { return }
+        self.fieldSurface.touch(at: point)
+        // Only the system glass grows (the drawn surface is behind the views over it, not under them).
+        if self.fieldGlass.effect != nil { self.glassFollow.start(held: point != nil) }
+    }
+    /// The placeholder, microphone and send button lie over the field's glass, not in it (they blend
+    /// as Messages' do, `applyInkCompositing()`), so the interactive glass's grow under a finger moves
+    /// the text and caret in it but not them: this moves them with the glass's edges while it does.
+    private(set) lazy var glassFollow = ComposerGlassFollow { [weak self] in self?.followGlassEdges() ?? false }
+    /// The field's frame as layout sets and animates it (`layoutRow()`), and never as the glass grows: an
+    /// empty view, so `followGlassEdges()` can tell the glass's own grow from a layout animation's motion.
+    private let fieldLayoutFrame = UIView()
+    /// Where the views over the glass rest (`layoutRow()`); `glassFollow` offsets them from here.
+    private var overGlassRest = ComposerOverGlassRest()
+    /// How far the glass's own grow moves each view over it now (zero at rest): set each frame while
+    /// `glassFollow` runs, and applied again by a layout in between.
+    private(set) var overGlassGrow = ComposerOverGlassGrow()
     /// TextKit 1, so the effect overlay can read glyph geometry.
     /// (Built on an explicit stack: the `usingTextLayoutManager:` factory
     /// bypasses Swift's stored-property initialization in subclasses.)
@@ -302,6 +328,21 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         plusButton.accessibilityIdentifier = "conversation.composer.plus"
 
         addSubview(fieldGlass)
+        insertSubview(fieldSurface, belowSubview: fieldGlass)
+        fieldLayoutFrame.isUserInteractionEnabled = false
+        insertSubview(fieldLayoutFrame, belowSubview: fieldSurface)
+        // Every touch on the field (its text, shelf, link card, chip), at its point in the field's
+        // space: the drawn surface lights under it. It takes none of them.
+        fieldGlass.addGestureRecognizer(fieldPressWatcher)
+        updateFieldSurface()
+        // The background behind the field follows the appearance, a sheet's level and a conversation
+        // background; the look follows Increase Contrast and Reduce Transparency.
+        registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitUserInterfaceLevel.self,
+                                 UITraitAccessibilityContrast.self, ConversationBackdropTrait.self]) { (self: Self, _: UITraitCollection) in
+            self.updateFieldSurface()
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(reduceTransparencyChanged),
+                                               name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
         // Liquid Glass draws its own rim; Messages' field has no stroke
         // (ChatKit `entryFieldBorderWidth` 0). The blur fallback needs one.
         if #unavailable(iOS 26.0) {
@@ -511,16 +552,22 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         // field's bottom padding; otherwise it drops the last line.
         let lineSlack = max(0, -ConversationTheme.composerLineLeading)
         textView.frame = CGRect(x: fieldTextInset, y: textTop, width: field.width - fieldTextInset - trailing, height: field.height - textTop + lineSlack)
-        placeholder.frame = CGRect(x: fieldTextInset, y: textTop + verticalPadding, width: textView.bounds.width, height: ConversationTheme.lineHeight)
+        overGlassRest.placeholder = CGRect(x: fieldTextInset, y: textTop + verticalPadding, width: textView.bounds.width, height: ConversationTheme.lineHeight)
             .offsetBy(dx: row.field.minX, dy: row.field.minY)
+        placeholder.frame = overGlassRest.placeholder.offsetBy(dx: overGlassGrow.placeholder.dx, dy: overGlassGrow.placeholder.dy)
         sendButton.bounds = CGRect(origin: .zero, size: sendSize)
-        sendButton.center = CGPoint(x: row.field.minX + row.send.midX, y: row.field.minY + row.send.midY)
+        overGlassRest.send = CGPoint(x: row.field.minX + row.send.midX, y: row.field.minY + row.send.midY)
+        sendButton.center = CGPoint(x: overGlassRest.send.x + overGlassGrow.send.dx, y: overGlassRest.send.y + overGlassGrow.send.dy)
         // Messages centers the glyph 21 pt in from the field's end, on the
         // plus's row and the pixel grid.
         let glyph = ComposerBarGeometry.recordGlyphFrame(
             fieldBottom: row.field.minY + field.height, fieldTrailing: row.field.minX + field.width, scale: traitCollection.displayScale
         )
-        micButton.frame = glyph.insetBy(dx: -6, dy: -9)
+        overGlassRest.mic = glyph.insetBy(dx: -6, dy: -9)
+        // A layout while the glass grows keeps them out by the grow last measured (`followGlassEdges()`
+        // measures only between frames, where the presentation is current); at rest that is zero, and
+        // they are exactly where this lays them.
+        micButton.frame = overGlassRest.mic.offsetBy(dx: overGlassGrow.mic.dx, dy: overGlassGrow.mic.dy)
         // A fixed 20 pt continuous corner, not a capsule: the field keeps it
         // when larger text makes it 68 pt tall (Messages, iOS 26.5 at AX3).
         // (The audio stage sets its own capsule radius below; setting this first
@@ -529,6 +576,10 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
             fieldGlass.layer.cornerRadius = min(fieldHeight / 2, ConversationTheme.composerFieldCornerRadius)
         }
         layoutAudioStage(resting: row, sideInset: sideInset)
+        // The drawn surface follows the field in this same pass, so the keyboard's or the audio
+        // stage's animation moves its rings with the field.
+        fieldSurface.follow(fieldGlass.frame, cornerRadius: fieldGlass.layer.cornerRadius)
+        fieldLayoutFrame.frame = fieldGlass.frame
         // The edge follows the glass: the plus and the field, the recording field's taller capsule too.
         // The plus from its center and bounds (the audio stage scales it; a frame under a transform is
         // undefined).
@@ -562,6 +613,48 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         audioFieldView?.apply(audio, stage: audioStage)
     }
 
+    /// Moves the placeholder, microphone and send button with the field glass's own grow under a finger:
+    /// the placeholder with the glass content's leading and top edge (where the text it stands for goes),
+    /// the microphone and send button with the field's trailing and bottom edge, the outermost of the
+    /// content's and the glass's own (its layer's bounds may grow while the content keeps its size and
+    /// moves with the glass's origin). A keyboard, line, shelf or audio-stage animation moves them and
+    /// `fieldLayoutFrame` alike, so their in-flight edges less `fieldLayoutFrame`'s are the grow alone; each
+    /// view's own layout animation plays on under it. At rest every view is exactly where `layoutRow()`
+    /// lays it. Returns whether the glass still stands out.
+    @discardableResult
+    func followGlassEdges() -> Bool {
+        let content = fieldGlass.contentView
+        var grow = ComposerOverGlassGrow()
+        // Only the system's glass grows (the drawn surface lights and grows behind the views, not under
+        // them); and without the presentations (not on screen, nothing committed yet) there is no grow to
+        // read: the views stay at rest.
+        if fieldGlass.effect != nil, let root = layer.presentation(), let moving = content.layer.presentation(),
+           let glass = fieldGlass.layer.presentation(), let laid = fieldLayoutFrame.layer.presentation() {
+            let layout = ComposerGlassFollow.Edges(model: fieldLayoutFrame.frame, shown: laid.convert(laid.bounds, to: root))
+            let text = ComposerGlassFollow.Edges(model: content.convert(content.bounds, to: self),
+                                                 shown: moving.convert(moving.bounds, to: root))
+            let field = ComposerGlassFollow.Edges(model: fieldGlass.frame, shown: glass.convert(glass.bounds, to: root))
+            let leading = CGVector(dx: text.leading - layout.leading, dy: text.top - layout.top)
+            let trailing = CGVector(dx: max(text.trailing, field.trailing) - layout.trailing,
+                                    dy: max(text.bottom, field.bottom) - layout.bottom)
+            grow = ComposerOverGlassGrow(placeholder: leading, mic: trailing, send: trailing).snapped
+        }
+        overGlassGrow = grow
+        placeholder.frame = overGlassRest.placeholder.offsetBy(dx: grow.placeholder.dx, dy: grow.placeholder.dy)
+        micButton.frame = overGlassRest.mic.offsetBy(dx: grow.mic.dx, dy: grow.mic.dy)
+        sendButton.center = CGPoint(x: overGlassRest.send.x + grow.send.dx, y: overGlassRest.send.y + grow.send.dy)
+        return !grow.isZero
+    }
+
+    /// Off screen the glass is at rest: the follower stops and the views over it go back to their places.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window == nil else { return }
+        glassFollow.stop()
+        overGlassGrow = ComposerOverGlassGrow()
+        setNeedsLayout()
+    }
+
     /// The recorded field's taller glass reaches above the row: its stop,
     /// play and send buttons still take touches there.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
@@ -576,6 +669,30 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         if traitCollection.changesTextMetrics(from: previousTraitCollection) {
             applyScaledFonts()
         }
+    }
+
+    /// The field's surface for the background behind it (the conversation's, or New Message's sheet's,
+    /// `ConversationTheme.background` in this view's traits): on iOS 26 over a dark one the drawn
+    /// one-line look with the glass off, else the system's glass (`ComposerFieldLook.current`). Over a
+    /// conversation background (a photo, a gradient) the glass stays: it takes its look from the
+    /// picture behind it, which no drawn color can follow. The text view and everything in the
+    /// glass's content view stay as they are, so the keyboard stays up through an appearance change.
+    func updateFieldSurface() {
+        let look = traitCollection.isOverConversationBackdrop ? nil : ComposerFieldLook.current(
+            over: ConversationTheme.background.resolvedColor(with: traitCollection),
+            reduceTransparency: UIAccessibility.isReduceTransparencyEnabled,
+            increasedContrast: traitCollection.accessibilityContrast == .high)
+        fieldSurface.look = look
+        guard #available(iOS 26.0, *) else { return }
+        if look != nil {
+            if fieldGlass.effect != nil { fieldGlass.effect = nil }
+        } else if fieldGlass.effect == nil {
+            fieldGlass.effect = makeGlassEffect(interactive: true)
+        }
+    }
+
+    @objc private func reduceTransparencyChanged() {
+        updateFieldSurface()
     }
 
     /// The placeholder and microphone blend into the field as Messages'
@@ -1188,6 +1305,112 @@ final class ComposerHostView: UIView {
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
         if super.point(inside: point, with: event) { return true }
         return subviews.contains { !$0.isHidden && $0.alpha > 0.01 && $0.point(inside: convert(point, to: $0), with: event) }
+    }
+}
+
+/// Where the views laid over the field's glass rest, before `ComposerGlassFollow` moves them.
+struct ComposerOverGlassRest {
+    var placeholder: CGRect = .zero
+    var mic: CGRect = .zero
+    var send: CGPoint = .zero
+}
+
+/// How far the glass's grow moves each view laid over it (pt).
+struct ComposerOverGlassGrow: Equatable {
+    var placeholder: CGVector = .zero
+    var mic: CGVector = .zero
+    var send: CGVector = .zero
+
+    /// Under a hundredth of a point on every axis: at rest.
+    var isZero: Bool {
+        [placeholder, mic, send].allSatisfy { abs($0.dx) < 0.01 && abs($0.dy) < 0.01 }
+    }
+
+    /// Exactly zero when at rest, so the views land on their resting frames to the bit, not a hair off.
+    var snapped: ComposerOverGlassGrow { isZero ? ComposerOverGlassGrow() : self }
+}
+
+/// Follows the field glass's own grow under a finger, frame by frame, for the views laid over it.
+/// Interactive Liquid Glass animates its content's bounds and position in this process as it stands
+/// out under a touch and settles back (iOS 27.2: the text view's leading edge 7.8 pt out); it runs from
+/// the touch until `step` says the glass is back at rest, then stops. Nothing runs at rest. At the
+/// display's full rate, as the glass's own animation is: it runs only while a finger is down and for
+/// 30 frames after.
+@MainActor
+final class ComposerGlassFollow {
+    /// How far each edge of the glass's content shows from its frame (pt; out is negative leading and
+    /// top, positive trailing and bottom).
+    struct Edges: Equatable {
+        var leading: CGFloat, top: CGFloat, trailing: CGFloat, bottom: CGFloat
+
+        init(model: CGRect, shown: CGRect) {
+            leading = shown.minX - model.minX
+            top = shown.minY - model.minY
+            trailing = shown.maxX - model.maxX
+            bottom = shown.maxY - model.maxY
+        }
+
+        /// Within a hundredth of a point of rest on every side.
+        var isZero: Bool { [leading, top, trailing, bottom].allSatisfy { abs($0) < 0.01 } }
+    }
+
+    private let step: @MainActor () -> Bool
+    private var link: CADisplayLink?
+    /// Frames in a row at rest since the finger lifted; it stops after a few, as the glass's settle can
+    /// pause on its way back.
+    private var quiet = 0
+    /// A finger is on the field: the glass may yet grow under it (a held finger sends no new touches).
+    private var held = false
+
+    init(step: @escaping @MainActor () -> Bool) {
+        self.step = step
+    }
+
+    var isRunning: Bool { link != nil }
+
+    /// From a touch on the field (`held` while the finger is down, false as it lifts): follow the glass
+    /// while the finger is down and until the glass is back at rest after.
+    func start(held: Bool) {
+        self.held = held
+        quiet = 0
+        guard link == nil else { return }
+        let link = CADisplayLink(target: Target(self), selector: #selector(Target.tick))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    fileprivate func tick() {
+        if step() || held {
+            quiet = 0
+        } else {
+            quiet += 1
+            if quiet >= 30 { stop() }
+        }
+    }
+
+    func stop() {
+        link?.invalidate()
+        link = nil
+        held = false
+    }
+
+    /// The display link holds its target: this one holds the follower weakly, so a composer that goes
+    /// away mid-press ends the link at its next frame.
+    private final class Target: NSObject {
+        weak var owner: ComposerGlassFollow?
+
+        init(_ owner: ComposerGlassFollow) {
+            self.owner = owner
+        }
+
+        @MainActor @objc func tick(_ link: CADisplayLink) {
+            guard let owner else {
+                link.invalidate()
+                return
+            }
+            owner.tick()
+        }
     }
 }
 #endif

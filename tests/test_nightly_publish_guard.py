@@ -132,7 +132,7 @@ class KnownBadCommandTests(unittest.TestCase):
         fake.chmod(0o755)
         result = subprocess.run([sys.executable, str(GUARD), "known-bad", "--repo", "o/r", "--sha", sha,
                                  "--list-file", list_file or str(self.work / "list.json"), "--github-output", str(output)],
-                                env=env, capture_output=True, text=True)
+                                env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         return result, dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)
 
     def test_a_tree_between_bad_and_fix_is_held(self):
@@ -179,7 +179,7 @@ class KnownBadCommandTests(unittest.TestCase):
         env = dict(os.environ, PATH=f"{self.work / 'nogh'}:{os.environ['PATH']}", NIGHTLY_KNOWN_BAD_LIST_FILE="")
         self.run_guard(self.commits["between"])  # makes the fake gh
         result = subprocess.run([sys.executable, str(GUARD), "known-bad", "--repo", "o/r", "--sha", self.commits["between"],
-                                 "--github-output", str(output)], env=env, capture_output=True, text=True)
+                                 "--github-output", str(output)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("skip=false", output.read_text())
         self.assertIn("known-bad list unreadable", result.stdout)
@@ -281,7 +281,7 @@ class GateTests(unittest.TestCase):
                        SHELF_CHECK=shelf, SHELF_CHECK_SHA=shelf_sha,
                        NIGHTLY_COMPONENT_GATES=gates,
                        NIGHTLY_KNOWN_BAD_LIST_FILE=str(work / "list.json"), NIGHTLY_KNOWN_BAD_GIT_URL="")
-            result = subprocess.run(["bash", "-c", gate["run"]], cwd=ROOT, env=env, capture_output=True, text=True)
+            result = subprocess.run(["bash", "-c", gate["run"]], cwd=ROOT, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             result.output = dict(l.split("=", 1) for l in output.read_text().splitlines() if "=" in l)  # type: ignore[attr-defined]
             return result
 
@@ -366,7 +366,9 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(checkout["with"]["ref"], "${{ needs.resolve-nightly-cmux-tui-client.outputs.build_sha }}")
         shelf = job["steps"][step_index(job, "Every Discover listing installs and shows something, on the build commit")]
         self.assertIn("scripts/ci/app-store-shelf-check.sh", shelf["run"])
+        self.assertTrue(shelf["continue-on-error"], "a shelf red is advisory and must not fail the nightly")
         self.assertIn("needs.resolve-nightly-cmux-tui-client.outputs.build_sha", job["outputs"]["sha"])
+        self.assertEqual(job["outputs"]["red"], "${{ steps.shelf.outcome == 'failure' || steps.shelf.outcome == 'cancelled' }}")
         # The App Store shelf workflow runs the same script, so the PR check and the nightly gate never drift.
         shelf_workflow = (ROOT / ".github/workflows/app-store-shelf.yml").read_text()
         self.assertIn("bash scripts/ci/app-store-shelf-check.sh", shelf_workflow)
@@ -386,7 +388,8 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotIn("shelf-verdict", gate)
         report = jobs()["report-nightly-shelf-red"]
         self.assertIn("check-nightly-app-store-shelf", report["needs"])
-        self.assertIn("needs.check-nightly-app-store-shelf.result == 'failure'", report["if"])
+        self.assertIn("needs.check-nightly-app-store-shelf.outputs.red == 'true'", report["if"])
+        self.assertNotIn("needs.check-nightly-app-store-shelf.result", report["if"])
 
     def test_the_legacy_order_step_skips_a_held_build(self):
         script = ROOT / "scripts/ci/nightly-steps/legacy-identity-publish-skip-published.sh"
@@ -394,7 +397,7 @@ class WorkflowTests(unittest.TestCase):
             output = Path(temp) / "output"
             env = dict(os.environ, KNOWN_BAD="true", NIGHTLY_BUILD="4900101", GITHUB_OUTPUT=str(output),
                        GITHUB_STEP_SUMMARY=str(Path(temp) / "summary"), NIGHTLY_NEXT_LEGACY_FEED_BASE="http://127.0.0.1:9")
-            result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
+            result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(output.read_text(), "skip=true\n")
 
@@ -412,7 +415,7 @@ class WorkflowTests(unittest.TestCase):
                            RUNNER_TEMP=temp, GITHUB_REPOSITORY="o/r", GITHUB_OUTPUT=str(Path(temp) / "out"),
                            GITHUB_STEP_SUMMARY=str(Path(temp) / "sum"), SOURCE="own", NIGHTLY_BUILD="1",
                            BUILD_SHA="abc", WRITER_READ_BACKOFF_SECONDS="0 0")
-                result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
+                result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
                 out = Path(temp) / "out"
                 calls = Path(temp) / "calls"
                 return result, out.read_text() if out.exists() else "", len(calls.read_text().split()) if calls.exists() else 0
@@ -451,7 +454,7 @@ class WorkflowTests(unittest.TestCase):
                        GITHUB_OUTPUT=str(out_file), GITHUB_STEP_SUMMARY=str(Path(temp) / "sum"),
                        SOURCE="own", NIGHTLY_BUILD="1", BUILD_SHA="abc", WRITER_READ_BACKOFF_SECONDS="0")
             env.pop("WRITER_TOKEN", None)
-            result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
+            result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(out_file.read_text(), "refused=true\n")
             self.assertIn("Publication stood down", result.stdout)
@@ -462,7 +465,7 @@ class WorkflowTests(unittest.TestCase):
             gh.write_text(f"#!/usr/bin/env bash\necho x >> {calls}\necho linux\n")
             out_file.unlink()
             env["WRITER_TOKEN"] = "t"
-            result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
+            result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(out_file.read_text(), "refused=true\n")
             self.assertIn("Publication stood down", result.stdout)
