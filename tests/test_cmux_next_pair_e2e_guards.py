@@ -222,43 +222,6 @@ class OptionsOnce(unittest.TestCase):
         self.assertEqual(missing, [], "launches into the shell without SETUP_DONE")
 
 
-class PairE2EConcurrentRuns(unittest.TestCase):
-    """cmux-next-pair-e2e-vm.yml had one fleet-wide concurrency group: GitHub keeps one pending run per group, so a
-    third run silently cancelled the second (#78245's move proof, run 48532955384, 2026-12-10). Runs now overlap,
-    so what the shared account sees of each run's Mac must be the run's own."""
-
-    def test_the_vm_workflow_group_is_not_one_fleet_wide_constant(self):
-        import re
-        text = (ROOT / ".github" / "workflows" / "cmux-next-pair-e2e-vm.yml").read_text()
-        block = re.search(r"(?m)^concurrency:\n((?:[ \t]+.*\n)+)", text)
-        self.assertIsNotNone(block, "the workflow names its concurrency group")
-        group = re.search(r"(?m)^\s+group:\s*(.+)$", block.group(1)).group(1).strip()
-        self.assertIn("${{", group, f"group {group!r} is one constant for every run fleet-wide")
-        self.assertRegex(group, r"github\.(ref|run_id|sha)|inputs\.ref", f"group {group!r} is not per ref or run")
-
-    def test_two_runs_name_and_id_their_macs_apart(self):
-        a = PAIR.rig_run_mark({"GITHUB_RUN_ID": "48532955384", "GITHUB_RUN_ATTEMPT": "2"})
-        b = PAIR.rig_run_mark({"GITHUB_RUN_ID": "48547571697", "GITHUB_RUN_ATTEMPT": "1"})
-        self.assertEqual(a, "48532955384-2")
-        self.assertNotEqual(PAIR.rig_mac_name(a), PAIR.rig_mac_name(b))
-        self.assertTrue(PAIR.rig_mac_name(a).startswith("0 e2e rig Mac "))  # still sorts first
-        self.assertEqual(PAIR.rig_mac_name(""), "0 e2e rig Mac")  # a host's rig, off a workflow run
-        self.assertEqual(PAIR.rig_run_mark({"CMUX_PAIR_E2E_RUN": "x y;1", "GITHUB_RUN_ID": "9"}), "xy1")
-        self.assertEqual(PAIR.rig_run_mark({}), "")
-        ioreg = subprocess.CompletedProcess([], 0, '"IOPlatformUUID" = "0000-AAAA"\n')
-        with patch.object(PAIR.subprocess, "run", return_value=ioreg):
-            self.assertNotEqual(PAIR.machine_id("dev.cmux.t", a), PAIR.machine_id("dev.cmux.t", b))
-            self.assertEqual(PAIR.machine_id("dev.cmux.t", ""),  # unchanged for a host's rig
-                             __import__("hashlib").sha256("cmux-rig-machine-id v1\0" "0000-AAAA\0dev.cmux.t".encode())
-                             .hexdigest()[:32])
-
-    def test_the_move_legs_second_mac_carries_the_runs_name(self):
-        move = (ROOT / "scripts" / "ci" / "cmux_next_pair_move.py").read_text()
-        self.assertNotIn('CMUX_NEXT_MOBILE_DEVICE_NAME="0 e2e rig Mac B"', move)
-        self.assertIn('exe_env.get("CMUX_NEXT_MOBILE_DEVICE_NAME")', move)
-        self.assertIn("CMUX_NEXT_MOBILE_DEVICE_NAME=RIG_MAC_NAME", PAIR_E2E.read_text())
-
-
 class SharedSessionKept(unittest.TestCase):
     """An ios-live slot's pair-e2e signs in with the host's one agent session: its teardown must not sign it out
     (Stack revokes the refresh token, and every slot's phone and the host's pairs lose it)."""

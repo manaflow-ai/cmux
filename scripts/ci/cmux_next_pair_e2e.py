@@ -76,28 +76,7 @@ from cmux_next_pair_move import move_leg  # noqa: E402
 # Settings, whose `iphone` card (`cmux.settings.host.lists`) lists the Mac's device id, its phones and
 # their waiting requests (cmux-next-ios/scripts/review_mac.py status).
 PAGE = "cmux.settings"
-
-
-def rig_run_mark(environ=None):
-    """This run's own mark for what the account sees of its Mac (its name, its machine id): CMUX_PAIR_E2E_RUN, else a
-    GitHub Actions run's id and attempt. Two runs signed in to the one account at once (cmux-next-pair-e2e-vm.yml
-    runs per ref, not one at a time) then never list two Macs of the same name, so one run's phone cannot take the
-    other run's Mac for its own (the upload probe and the Cloud leg pick the Mac by name). Empty off a workflow run:
-    a host's rig keeps its one name."""
-    environ = os.environ if environ is None else environ
-    raw = environ.get("CMUX_PAIR_E2E_RUN", "")
-    if not raw and environ.get("GITHUB_RUN_ID"):
-        raw = f"{environ['GITHUB_RUN_ID']}-{environ.get('GITHUB_RUN_ATTEMPT') or '1'}"
-    return re.sub(r"[^A-Za-z0-9-]", "", raw)[:40]
-
-
-def rig_mac_name(mark=None):
-    """The name phones list the rig's Mac by: it starts with "0 ", so it sorts first among the account's Macs."""
-    mark = rig_run_mark() if mark is None else mark
-    return f"0 e2e rig Mac {mark}" if mark else "0 e2e rig Mac"
-
-
-RIG_MAC_NAME = rig_mac_name()
+RIG_MAC_NAME = "0 e2e rig Mac"
 PAIRED = re.compile(r"phone (\w+) paired from the dev auto-approve")
 # The upload leg: past the old 100 MiB cap and not a multiple of LinkUpload's 192 KiB chunk.
 UPLOAD_BYTES = (150 << 20) + 12_345
@@ -649,15 +628,11 @@ def mac_session_refreshed(path):
         return False
 
 
-def machine_id(bundle_id, mark=None):
-    """This app's own machine id (mac.py rig_machine_id): the phone lists it apart from other builds here. A workflow
-    run's mark (rig_run_mark) goes in too: VMs cloned from one image may share an IOPlatformUUID, and two runs of one
-    commit may get one tag (the tag is the commit and a PID)."""
-    mark = rig_run_mark() if mark is None else mark
+def machine_id(bundle_id):
+    """This app's own machine id (mac.py rig_machine_id): the phone lists it apart from other builds here."""
     out = subprocess.run(["ioreg", "-rd1", "-c", "IOPlatformExpertDevice"], capture_output=True, text=True).stdout
     uuid = re.search(r'"IOPlatformUUID"\s*=\s*"([0-9A-Fa-f-]+)"', out).group(1).upper()
-    seed = f"cmux-rig-machine-id v1\0{uuid}\0{bundle_id}" + (f"\0{mark}" if mark else "")
-    return hashlib.sha256(seed.encode()).hexdigest()[:32]
+    return hashlib.sha256(f"cmux-rig-machine-id v1\0{uuid}\0{bundle_id}".encode()).hexdigest()[:32]
 
 
 class Stream:
