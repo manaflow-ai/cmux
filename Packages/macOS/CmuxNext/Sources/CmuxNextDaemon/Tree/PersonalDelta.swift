@@ -85,10 +85,12 @@ public struct PersonalDelta: Sendable, Hashable, Decodable {
         guard splice(&next.sessions, sessions), splice(&next.profiles, profiles), splice(&next.pins, pins),
               splice(&next.groups, groups), splice(&next.workspaces, workspaces), splice(&next.terminals, terminals),
               splice(&next.browserProfiles, browserProfiles) else { return nil }
-        if let workspaces {
+        if workspaces != nil {
             // A row placed or removed moves every later row's index (`index` is the position).
-            for position in workspaces.at..<next.workspaces.count where next.workspaces[position].index != position {
-                next.workspaces[position].index = position
+            next.workspaces = next.workspaces.enumerated().map { position, row in
+                var row = row
+                row.index = position
+                return row
             }
         }
         next.revision = revision
