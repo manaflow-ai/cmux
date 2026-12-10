@@ -1258,6 +1258,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_no_blacksmith_labels.py
 
+      - name: Validate that every workflow DMG download retries a reset and is bounded
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_feed_dmg_download_retries.py
+
       - name: Validate the trusted web complexity workflow
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_web_complexity_trusted_workflow.py
