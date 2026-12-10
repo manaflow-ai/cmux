@@ -249,7 +249,9 @@ public struct DaemonTree: Sendable {
                         guard var mapped = Self.tab(tab, id: id, agent: state, pending: agents.pending,
                                                     waitingFor: agents.waitingFor, chatTitles: agents.chatTitles,
                                                     bindings: &agentTabs) else { continue }
-                        if let pinned = tab["pinned"] as? Bool { mapped.pinned = pinned }
+                        // A row without its empty fields (`list-workspaces-omit-empty-v1`) leaves `pinned: false`
+                        // out: read as false, as the whole row says.
+                        mapped.pinned = tab["pinned"] as? Bool ?? false
                         mapped.hasCustomName = (tab["name"] as? String).map { !$0.isEmpty } ?? false
                         mapped.linkIDs = WorkspaceTab.LinkIDs(
                             tab: tab["tab_resource_id"] as? String, pane: pane["resource_id"] as? String,
