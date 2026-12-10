@@ -105,7 +105,11 @@ class WorkflowStructureTests(unittest.TestCase):
         self.assertIn("'glaeda-nightly-only-m4pro'", runs_on)
         self.assertNotIn("RUNNER_POOLS", runs_on)
         self.assertNotIn("macos-", runs_on)
-        self.assertEqual(workflow_jobs.secret_names(job), set())
+        # The only secret is the read token of the cmux-infra overlay step (live_ref_steps.py wires it after every
+        # cmux tree step), as in tests/test_nightly_runner_preflight.py.
+        overlay = [s for s in job["steps"] if s.get("name", "").startswith("Run cmux-infra's CI scripts at ci-stable")]
+        self.assertLessEqual(workflow_jobs.secret_names({**job, "steps": overlay}), {"CI_INFRA_READ_TOKEN"})
+        self.assertEqual(workflow_jobs.secret_names({**job, "steps": [s for s in job["steps"] if s not in overlay]}), set())
         # Each upload has a retry step for the same artifact (tests/test_nightly_artifact_uploads_retry.py).
         uploads = list(dict.fromkeys(step["with"]["name"] for step in job["steps"] if "upload-artifact" in step.get("uses", "")))
         self.assertEqual(uploads, ["cmux-nightly-web-bundles", "cmux-nightly-notices"])
@@ -150,7 +154,8 @@ class WorkflowStructureTests(unittest.TestCase):
         run = fetch["run"]
         self.assertIn('background_build.py start --state "$RUNNER_TEMP/nightly-helper-builds" chromium-engine --', run)
         command = run[run.index("chromium-engine --"):]
-        for script in ("ensure-cef.sh --optional\n", "ensure-cef.sh --optional --arch x86_64",
+        # Each engine slice goes through fetch_cef's retry (cmux-infra #3915); the host script runs once.
+        for script in ('ensure-cef.sh --optional "$@"', "fetch_cef arm64\n", "fetch_cef x86_64 --arch x86_64\n",
                        "ensure-remote-browser-host.sh --optional"):
             self.assertIn(script, command)
         self.assertIn("set -e", command)
@@ -174,7 +179,9 @@ class WorkflowStructureTests(unittest.TestCase):
             for script in ("ensure-cef.sh", "ensure-remote-browser-host.sh"):
                 stub = work / "scripts/cmux-next" / script
                 status = 1 if script == failing else 0
-                stub.write_text(f'#!/bin/bash\necho "{script} $*" >> "$RUNNER_TEMP/calls"\nexit {status}\n')
+                # A fetched engine prints its path; fetch_cef retries a slice that prints nothing.
+                printed = "" if status else f'echo "$RUNNER_TEMP/{script}"\n'
+                stub.write_text(f'#!/bin/bash\necho "{script} $*" >> "$RUNNER_TEMP/calls"\n{printed}exit {status}\n')
                 stub.chmod(0o755)
             # The step seeds its job's CEF cache from the host root cef-cache-root.sh prints, then hands the
             # job root on through GITHUB_ENV: the real script, an empty home and no fleet cache.
@@ -182,7 +189,9 @@ class WorkflowStructureTests(unittest.TestCase):
             root_script.write_bytes((ROOT / "scripts/cmux-next/cef-cache-root.sh").read_bytes())
             root_script.chmod(0o755)
             env = {**os.environ, "RUNNER_TEMP": str(work / "temp"), "GITHUB_ENV": str(work / "github_env"),
-                   "HOME": str(work / "home"), "CMUX_CEF_FLEET_CACHE_PARENT": str(work / "no-fleet-cache")}
+                   "HOME": str(work / "home"), "CMUX_CEF_FLEET_CACHE_PARENT": str(work / "no-fleet-cache"),
+                   # A configured source (the step's GH_TOKEN) makes a slice still missing fail; no retry waits.
+                   "GH_TOKEN": "stub", "CMUX_CEF_RETRY_UNIT": "0"}
             (work / "temp").mkdir()
             started = subprocess.run(["bash", "-e", "-c", self.step(CEF)["run"]], cwd=work, env=env,
                                      capture_output=True, text=True, stdin=subprocess.DEVNULL)
