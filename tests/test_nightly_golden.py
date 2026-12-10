@@ -293,6 +293,16 @@ class GhCallTest(unittest.TestCase):
         nap.assert_not_called()
 
 
+    def test_a_wait_past_the_jobs_deadline_gives_up_naming_the_reset(self):
+        # JOB_END_EPOCH (scripts/ci/job_deadline.py): a wait the runner would kill mid-sleep fails now instead.
+        with mock.patch.object(golden.subprocess, "run", return_value=self.proc(1, "API rate limit exceeded")) as run, \
+                mock.patch.object(golden, "rate_reset_in", return_value=600), \
+                mock.patch.dict(golden.os.environ, {"JOB_END_EPOCH": str(int(golden.time.time()) + 120)}), \
+                mock.patch.object(golden.time, "sleep") as nap:
+            self.assertFalse(golden.gh_call("repos/o/r/statuses/x", wait_s=1200))
+        run.assert_called_once()
+        nap.assert_not_called()
+
 class GhRunTransientTest(unittest.TestCase):
     """Every gh api call (reads, writes, the rate-limit probe) retries GitHub's transient 5xx and timeouts, bounded."""
 
