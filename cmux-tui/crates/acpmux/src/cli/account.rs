@@ -67,7 +67,29 @@ pub async fn run(cmd: AccountCmd, json_out: bool) -> Result<()> {
                 bail!("the daemon started no sign-in");
             };
             show_start(&started, json_out);
-            let code = if flag(&started, "needsCode") { Some(read_code(json_out)?) } else { None };
+            // No code (an empty line, a closed stdin) or Ctrl-C while it waits for one cancels the
+            // sign-in, so the daemon drops the account folder it made now, not when it expires.
+            let code = if flag(&started, "needsCode") {
+                let read = tokio::task::spawn_blocking(move || read_code(json_out));
+                let read = tokio::select! {
+                    read = read => read.map_err(anyhow::Error::from).and_then(|code| code),
+                    _ = tokio::signal::ctrl_c() => Err(anyhow::anyhow!("sign-in cancelled")),
+                };
+                match read {
+                    Ok(code) => Some(code),
+                    Err(e) => {
+                        let _ = client
+                            .request(
+                                method::MUX_ACCOUNT_SIGN_IN_CANCEL,
+                                json!({"loginId": login_id}),
+                            )
+                            .await;
+                        return Err(e);
+                    }
+                }
+            } else {
+                None
+            };
             let finish = json!({"loginId": login_id, "code": code});
             let done = tokio::select! {
                 done = client.request(method::MUX_ACCOUNT_SIGN_IN_FINISH, finish) => done?,
