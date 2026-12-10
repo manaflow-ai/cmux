@@ -964,6 +964,9 @@ public struct AgentChatBottomStack: View {
                 }
             }
             .modifier(DrawnHeightReporter(height: reportedHeight) { height in
+                #if DEBUG
+                ChatOpenProbe.log("CHATOPEN drawnHeight \(height)")
+                #endif
                 surface.drawnStackHeight = height
                 surface.stackHeightFrame?(height)
             })
