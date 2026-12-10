@@ -1,0 +1,2 @@
+ci-step local-cmux34-29947750-1-5b5b4e28c886: scripts/measure/chat-open-nightly.sh --last=24h --sessions=40 at 915ff1eab2d1c533ecda7bbd1f5062017f48ec7e: exit 0
+ci-step local-cmux34-29947750-1-5b5b4e28c886 exited 0
