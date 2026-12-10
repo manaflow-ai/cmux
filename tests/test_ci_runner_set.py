@@ -79,6 +79,8 @@ PINNED: dict[str, tuple[str, set[str]]] = {
      {'share'}),
     'pr-media-privacy.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'scan'}),
+    'base-red-fix-approve.yml': ('secret-bearing jobs on the one-job secret JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
+     {'approve'}),
     'red-autofix.yml': ('secret-bearing jobs on the one-job secret or repair JIT label: the fork-routing secret rule forbids a variable-movable runner (linux-pickers-gone)',
      {'fix', 'land-fix', 'land-revert', 'open-fix', 'revert', 'tell-culprit', 'triage'}),
     'ci.yml': ('credentialed PR-gate and repair jobs on the warm Blacksmith 4 vCPU literal: secret jobs may not read a variable-movable runner, and a one-job JIT VM would add 1-2 min to every PR gate (test_ci_secret_jobs_secret_jit PR_GATE_JOBS; linux-pickers-gone)',
@@ -220,6 +222,7 @@ WRITTEN_OUT: dict[str, set[str]] = {
     'ci-hosted-backlog-rescue.yml': {'backlog'},
     'ci-hosted-light-rescue.yml': {'rescue'},
     'ci-hosted-queue-rescue.yml': {'rescue'},
+    'ci-infra-overlay.yml': {'fetch'},  # RFD 0284: holds the cmux-infra read token
     'ci-main-full-suite.yml': {'report'},
     'ci-manual-dispatch-guard.yml': {'guard'},
     'ci-owned-pool-rescue.yml': {'rescue'},

@@ -1708,7 +1708,8 @@
     "community": "コミュニティ",
     "jobs": "採用情報",
     "pricing": "料金",
-    "github": "GitHub"
+    "github": "GitHub",
+    "classicDocs": "クラシック ドキュメント"
   },
   "footer": {
     "product": "プロダクト",
@@ -5077,6 +5078,10 @@
     "warning": "ナイトリービルドにはバグや未完成の機能が含まれる場合があります。問題が発生した場合は<githubLink>GitHub</githubLink>または<discordLink>Discordの#nightly-bugs</discordLink>で報告し、安定版に切り替えてください。"
   },
   "next": {
+    "pricing": {
+      "comingSoon": "近日公開。",
+      "classicLink": "従来の cmux のプランをお探しですか？<link>cmux classic の料金</link>をご覧ください。"
+    },
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "次期cmuxアプリのプレビュービルド",
     "metaTitle": "cmux — エージェントワークのためのOSSマルチプレクサ",
@@ -5085,6 +5090,7 @@
     "download": "Mac版 NEXT NIGHTLYをダウンロード",
     "warning": "NEXT NIGHTLYビルドにはバグや未完成の機能が含まれる場合があります。問題が発生した場合は<githubLink>GitHub</githubLink>または<discordLink>Discordの#nightly-bugs</discordLink>で報告し、安定版に切り替えてください。",
     "landing": {
+      "classicCallout": "<link>cmux classic</link>を試す",
       "tagline": "エージェントワークのための、オープンソースのマルチプレクサ。",
       "subtitle": "Ghosttyターミナル、エージェントチャット、Chromiumブラウザをひとつのアプリに。すべてをChiefがまとめます。縦タブ、エージェントが注意を必要とするときの通知リング、分割ペイン、プログラマビリティのためのCLIを搭載。",
       "requirements": "Apple silicon · macOS 14以降",
@@ -5092,39 +5098,39 @@
       "docsLink": "ドキュメントを読む",
       "showcases": {
         "split": {
-          "title": "エージェント、ターミナル、ブラウザをひとつのウィンドウに",
-          "body": "新規タブのコンポーザーから何でも始めて、作業中のものの隣に分割で開けます。",
+          "title": "ひとつのウィンドウに、すべてのエージェントを。",
+          "body": "ウィンドウを離れずに、質問も分割も実行も閲覧も。",
           "label": "cmux: エージェントチャットに質問し、ターミナルとブラウザを分割で開く",
           "points": {
-            "chats": {
-              "title": "エージェントチャット",
-              "body": "：Claude Code、Codex、OpenCode、Pi。それぞれ独自のモデルと推論レベルで"
+            "ask": {
+              "title": "何でも聞く",
+              "body": "新規タブに入力すれば、あとはエージェントが引き受けます。"
             },
-            "terminals": {
-              "title": "Ghosttyターミナル",
-              "body": "：codex --yolo のようなCLIエージェントをそのまま実行"
+            "split": {
+              "title": "分割する",
+              "body": "⌘Dで右に、⇧⌘Dで下にペインを開きます。"
             },
-            "browser": {
-              "title": "Chromiumタブ",
-              "body": "：Chrome拡張機能、履歴、ログイン状態もそのまま"
+            "terminal": {
+              "title": "どんなCLIでも",
+              "body": "Codex、Claude Codeなど何でも、Ghosttyターミナルで動きます。"
             },
-            "splits": {
-              "title": "分割",
-              "body": "：⌘Dで右に、⇧⌘Dで下に分割"
+            "models": {
+              "title": "モデルを選ぶ",
+              "body": "Opus、Gemini、GPTをチャットごとに選べます。"
             },
-            "columns": {
-              "title": "スクロールするカラム",
-              "body": "：Niri風のカラム、スクリーン、スペース"
+            "extensions": {
+              "title": "拡張機能もそのまま",
+              "body": "Chromeの拡張機能が使える本物のChromiumタブ。"
             },
-            "rings": {
-              "title": "通知リング",
-              "body": "：エージェントが待っているとサイドバーに青い点"
+            "keepGoing": {
+              "title": "手を止めない",
+              "body": "閲覧している間も、エージェントは回答を続けます。"
             }
           }
         },
         "chief": {
           "title": "Chiefに任せる",
-          "body": "やりたいことをChiefに伝えるだけ。専用のワークスペースでエージェントを起動し、リンク付きで報告します。",
+          "body": "やりたいことをChiefに伝えるだけ。あなたの仕事の進め方を覚え、専用のワークスペースでエージェントを起動し、リンク付きで報告します。",
           "label": "cmux: Chiefがエージェントを送り出し、ワークスペースの状況を報告",
           "points": {
             "status": {
@@ -5139,15 +5145,15 @@
               "title": "好きなハーネス",
               "body": "：ChiefをClaude CodeかCodexで、好きなモデルと推論レベルで実行"
             },
-            "home": {
-              "title": "ホーム",
-              "body": "：Chiefとすべてのエージェントのチャットをひとつのリストに"
+            "memory": {
+              "title": "メモリー",
+              "body": "：伝えたことをチャットをまたいで覚えておく。読んで編集できるプレーンなファイルに保存"
             }
           }
         },
         "use": {
-          "title": "ブラウザとMacを使うエージェント",
-          "body": "どのチャットでも @Browser Use か @Computer Use とメンションするだけ。エージェントはチャットの隣のブラウザ分割で、あるいはバックグラウンドで他のアプリを使って作業します。",
+          "title": "あなたのコンピューターとブラウザを使うエージェント",
+          "body": "どのチャットでも @Computer Use か @Browser Use とメンションするだけ。エージェントがアプリを開き、ブラウザ分割でサイトをクリックして進みます。バックグラウンドで動き、カーソルは奪いません。",
           "browserLabel": "cmux: エージェントがブラウザ分割でcmux.comを開き、ドキュメントを見つける",
           "computerLabel": "cmux: Computer Useがバックグラウンドで計算機を開き、9 + 10を計算",
           "points": {
@@ -5195,6 +5201,7 @@
       },
       "faqTitle": "よくある質問",
       "faqMore": "その他の質問",
+      "communityMore": "コミュニティの声をもっと見る",
       "faq": {
         "whatIs": {
           "q": "cmuxとは何ですか？",
@@ -5225,8 +5232,8 @@
           "a": "すべてです。ターミナルで動くエージェントなら、cmuxのターミナルで動作します。Claude Code、Codex、Gemini CLI、OpenCode、Amp、Aiderなどです。Claude Code、Codex、OpenCode、PiのようにAgent Client Protocolに対応したエージェントは、ツール呼び出しや差分を表示するチャットタブとしても実行できます。"
         },
         "orchestration": {
-          "q": "多数のエージェントを同時に動かせますか？",
-          "a": "はい。Home画面のアシスタントであるChiefが、エージェントを専用のワークスペースで起動し、見守り、対応が必要になったら知らせます。サブエージェントにも専用のワークスペースとチャットがあるので、ほかのエージェントと同じように開いて読み、停止できます。<code>cmux agent launch-claude-teams</code>と<code>launch-codex-teams</code>は、チームメイトをペインとして実行します。"
+          "q": "Chiefとは？",
+          "a": "Home画面のアシスタントであるChiefが、エージェントを専用のワークスペースで起動し、見守り、対応が必要になったら知らせます。サブエージェントにも専用のワークスペースとチャットがあるので、ほかのエージェントと同じように開いて読み、停止できます。<code>cmux agent launch-claude-teams</code>と<code>launch-codex-teams</code>は、チームメイトをペインとして実行します。"
         },
         "notifications": {
           "q": "通知はどのように動作しますか？",
@@ -5278,6 +5285,22 @@
         }
       },
       "ctaTitle": "エージェントに、もっといい居場所を。"
+    },
+    "tryInCmux": {
+      "title": "cmux で実際に試す",
+      "download": "Mac 版をダウンロード",
+      "notNow": "今はしない",
+      "chief": "このウィンドウはプレビューです。cmux では Chief が応答し、エージェントを起動します。",
+      "agent": "このウィンドウはプレビューです。cmux ではエージェントがこれを引き受けて作業を始めます。",
+      "unknownTitle": "{url} を cmux で開く",
+      "unknownDetail": "このプレビューにはいくつかのページしかありません。cmux ではすべてのタブが本物の Chromium で、ログインや拡張機能もそのまま使えます。",
+      "trail": {
+        "browserUse": "cmux では Browser Use でエージェントがこのようなページを操作します。",
+        "bookmarks": "ブックマーク、履歴、ログインは cmux にそのまま引き継がれます。",
+        "extensions": "Chrome 拡張機能は cmux のブラウザタブで動作します。",
+        "profiles": "cmux ではブラウザプロファイルごとにログインが保持されます。",
+        "menu": "Chromium のすべてのメニューは cmux にあります。"
+      }
     }
   },
   "languageSwitcher": {
@@ -5337,7 +5360,10 @@
     "subtext": "ダウンロードが始まらない場合は<link>こちら</link>をクリックしてください。"
   },
   "testimonialSubtitles": {
-    "steipete": "OpenClaw の開発者。PSPDFKit の創業者。"
+    "steipete": "OpenClaw の開発者。PSPDFKit の創業者。",
+    "mitchellh": "Ghostty の開発者、HashiCorp の創業者",
+    "schrockn": "Dagster の開発者。GraphQL の共同開発者。",
+    "egrefen": "Google DeepMind リサーチディレクター"
   },
   "brandAssets": {
     "metaTitle": "ブランドアセット",

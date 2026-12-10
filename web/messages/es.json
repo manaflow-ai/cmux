@@ -238,7 +238,8 @@
     "changelog": "Changelog",
     "community": "Comunidad",
     "jobs": "Empleos",
-    "github": "GitHub"
+    "github": "GitHub",
+    "classicDocs": "documentación clásica"
   },
   "footer": {
     "product": "Producto",
@@ -3546,6 +3547,10 @@
     "warning": "Las compilaciones nightly pueden contener errores o funciones incompletas. Si algo falla, repórtalo en <githubLink>GitHub</githubLink> o en <discordLink>#nightly-bugs en Discord</discordLink> y cambia a la versión estable."
   },
   "next": {
+    "pricing": {
+      "comingSoon": "Próximamente.",
+      "classicLink": "¿Buscas los planes de cmux clásico? Consulta los <link>precios de cmux classic</link>."
+    },
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Versiones preliminares de la próxima app de cmux",
     "metaTitle": "cmux — el multiplexor open source para agentes",
@@ -3554,6 +3559,7 @@
     "download": "Descargar NEXT NIGHTLY para Mac",
     "warning": "Las versiones NEXT NIGHTLY pueden contener errores o funciones incompletas. Si algo falla, repórtalo en <githubLink>GitHub</githubLink> o en <discordLink>#nightly-bugs en Discord</discordLink>, y vuelve a la versión estable.",
     "landing": {
+      "classicCallout": "Prueba <link>cmux classic</link>",
       "tagline": "El multiplexor open source para trabajar con agentes.",
       "subtitle": "Terminales Ghostty, chats de agentes y navegadores Chromium en una sola app, con Chief coordinándolo todo. Pestañas verticales, anillos de notificación cuando los agentes necesitan atención, paneles divididos y una CLI para programabilidad.",
       "requirements": "Apple silicon · macOS 14 o posterior",
@@ -3561,39 +3567,39 @@
       "docsLink": "Leer la documentación",
       "showcases": {
         "split": {
-          "title": "Agentes, terminales y navegadores en una sola ventana",
-          "body": "Empieza cualquier cosa desde el composer de la pestaña nueva y divídela junto a lo que estás haciendo.",
+          "title": "Una ventana. Todos tus agentes.",
+          "body": "Pregunta, divide, ejecuta y navega sin salir de ella.",
           "label": "cmux: una pregunta a un chat de agente y luego una terminal y un navegador en divisiones",
           "points": {
-            "chats": {
-              "title": "Chats de agentes",
-              "body": ": Claude Code, Codex, OpenCode y Pi, cada uno con su propio modelo y esfuerzo"
+            "ask": {
+              "title": "Pregunta lo que sea",
+              "body": "Escribe en una pestaña nueva y un agente se encarga."
             },
-            "terminals": {
-              "title": "Terminales Ghostty",
-              "body": ": ejecuta cualquier agente de CLI tal cual, como codex --yolo"
+            "split": {
+              "title": "Divide",
+              "body": "⌘D abre un panel a la derecha, ⇧⌘D debajo."
             },
-            "browser": {
-              "title": "Pestañas de Chromium",
-              "body": ": con tus extensiones de Chrome, tu historial y tus sesiones"
+            "terminal": {
+              "title": "Cualquier CLI",
+              "body": "Codex, Claude Code o lo que quieras, en una terminal Ghostty."
             },
-            "splits": {
-              "title": "Divisiones",
-              "body": ": ⌘D divide a la derecha, ⇧⌘D divide hacia abajo"
+            "models": {
+              "title": "Elige el modelo",
+              "body": "Opus, Gemini o GPT, por cada chat."
             },
-            "columns": {
-              "title": "Columnas con desplazamiento",
-              "body": ": columnas al estilo Niri, pantallas y espacios"
+            "extensions": {
+              "title": "Tus extensiones",
+              "body": "Pestañas reales de Chromium con tus extensiones de Chrome."
             },
-            "rings": {
-              "title": "Anillos de notificación",
-              "body": ": un punto azul en la barra lateral cuando un agente te necesita"
+            "keepGoing": {
+              "title": "Sigue adelante",
+              "body": "El agente sigue respondiendo mientras navegas."
             }
           }
         },
         "chief": {
           "title": "Delega en Chief",
-          "body": "Dile a Chief qué quieres hacer. Inicia agentes en sus propios espacios de trabajo y te responde con enlaces.",
+          "body": "Dile a Chief qué quieres hacer. Recuerda cómo trabajas, inicia agentes en sus propios espacios de trabajo y te responde con enlaces.",
           "label": "cmux: Chief enviando agentes e informando sobre los espacios de trabajo",
           "points": {
             "status": {
@@ -3608,15 +3614,15 @@
               "title": "Tu harness",
               "body": ": ejecuta Chief sobre Claude Code o Codex, con tu modelo y esfuerzo"
             },
-            "home": {
-              "title": "Inicio",
-              "body": ": una sola lista de chats para Chief y cada agente"
+            "memory": {
+              "title": "Memoria",
+              "body": ": recuerda lo que le dices entre chats, en archivos de texto que puedes leer y editar"
             }
           }
         },
         "use": {
-          "title": "Agentes que usan tu navegador y tu Mac",
-          "body": "Menciona @Browser Use o @Computer Use en cualquier chat. El agente trabaja en una división de navegador junto a su chat, o en tus otras apps en segundo plano.",
+          "title": "Agentes que usan tu ordenador y tu navegador",
+          "body": "Menciona @Computer Use o @Browser Use en cualquier chat. El agente abre tus apps y navega por sitios en un panel de navegador, en segundo plano, sin quitarte el cursor.",
           "browserLabel": "cmux: un agente abre cmux.com en una división de navegador y encuentra la documentación",
           "computerLabel": "cmux: Computer Use abre la Calculadora y suma 9 + 10 en segundo plano",
           "points": {
@@ -3664,6 +3670,7 @@
       },
       "faqTitle": "Preguntas frecuentes",
       "faqMore": "Más preguntas",
+      "communityMore": "Más de la comunidad",
       "faq": {
         "whatIs": {
           "q": "¿Qué es cmux?",
@@ -3694,8 +3701,8 @@
           "a": "Con todos. Cualquier agente que se ejecute en un terminal funciona en un terminal de cmux: Claude Code, Codex, Gemini CLI, OpenCode, Amp, Aider y los demás. Los agentes que hablan el Agent Client Protocol, como Claude Code, Codex, OpenCode y Pi, también pueden funcionar como pestañas de chat que muestran sus llamadas a herramientas y sus diffs."
         },
         "orchestration": {
-          "q": "¿Puede ejecutar muchos agentes a la vez?",
-          "a": "Sí. Chief, el asistente de la pantalla Home, inicia agentes en sus propios espacios de trabajo, los vigila y te avisa cuando uno te necesita. Cada subagente tiene su propio espacio de trabajo y chat, así que puedes abrirlo, leerlo y detenerlo como cualquier otro. <code>cmux agent launch-claude-teams</code> y <code>launch-codex-teams</code> ejecutan compañeros de equipo como paneles."
+          "q": "¿Qué es Chief?",
+          "a": "Chief, el asistente de la pantalla Home, inicia agentes en sus propios espacios de trabajo, los vigila y te avisa cuando uno te necesita. Cada subagente tiene su propio espacio de trabajo y chat, así que puedes abrirlo, leerlo y detenerlo como cualquier otro. <code>cmux agent launch-claude-teams</code> y <code>launch-codex-teams</code> ejecutan compañeros de equipo como paneles."
         },
         "notifications": {
           "q": "¿Cómo funcionan las notificaciones?",
@@ -3747,6 +3754,22 @@
         }
       },
       "ctaTitle": "Tus agentes merecen un hogar mejor."
+    },
+    "tryInCmux": {
+      "title": "Pruébalo de verdad en cmux",
+      "download": "Descargar para Mac",
+      "notNow": "Ahora no",
+      "chief": "Esta ventana es una vista previa. En cmux, Chief responde e inicia agentes por ti.",
+      "agent": "Esta ventana es una vista previa. En cmux, un agente se encarga y empieza a trabajar.",
+      "unknownTitle": "Abrir {url} en cmux",
+      "unknownDetail": "Esta vista previa tiene pocas páginas. En cmux cada pestaña es Chromium real, con tus inicios de sesión y extensiones.",
+      "trail": {
+        "browserUse": "Los agentes recorren páginas como esta con Browser Use en cmux.",
+        "bookmarks": "Marcadores, historial e inicios de sesión te acompañan en cmux.",
+        "extensions": "Tus extensiones de Chrome funcionan en las pestañas del navegador de cmux.",
+        "profiles": "Cada perfil del navegador conserva sus propios inicios de sesión en cmux.",
+        "menu": "El menú completo de Chromium está en cmux."
+      }
     }
   },
   "languageSwitcher": {
@@ -3806,7 +3829,10 @@
     "subtext": "Haz clic <link>aquí</link> si tu descarga no ha comenzado."
   },
   "testimonialSubtitles": {
-    "steipete": "Creador de OpenClaw. Fundador de PSPDFKit."
+    "steipete": "Creador de OpenClaw. Fundador de PSPDFKit.",
+    "mitchellh": "Creador de Ghostty y fundador de HashiCorp",
+    "schrockn": "Creador de Dagster. Cocreador de GraphQL.",
+    "egrefen": "Director de Investigación en Google DeepMind"
   },
   "brandAssets": {
     "metaTitle": "Recursos de marca",

@@ -238,7 +238,8 @@
     "changelog": "更新日誌",
     "community": "社群",
     "jobs": "職缺",
-    "github": "GitHub"
+    "github": "GitHub",
+    "classicDocs": "經典版文件"
   },
   "footer": {
     "product": "產品",
@@ -3546,6 +3547,10 @@
     "warning": "每夜建置可能包含錯誤或不完整的功能。如果遇到問題，請在 <githubLink>GitHub</githubLink> 或 <discordLink>Discord 的 #nightly-bugs</discordLink> 上回報，並切換回穩定版。"
   },
   "next": {
+    "pricing": {
+      "comingSoon": "即將推出。",
+      "classicLink": "在找經典版 cmux 的方案？請查看 <link>cmux classic 定價</link>。"
+    },
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "下一代 cmux 應用程式的預覽版本",
     "metaTitle": "cmux — 為代理工作打造的開源多工器",
@@ -3554,6 +3559,7 @@
     "download": "下載 Mac 版 NEXT NIGHTLY",
     "warning": "NEXT NIGHTLY 版本可能包含錯誤或未完成的功能。如果遇到問題，請在 <githubLink>GitHub</githubLink> 或 <discordLink>Discord 的 #nightly-bugs</discordLink> 回報，並切換回穩定版。",
     "landing": {
+      "classicCallout": "試用 <link>cmux classic</link>",
       "tagline": "為代理工作打造的開源多工器。",
       "subtitle": "Ghostty 終端機、代理聊天與 Chromium 瀏覽器集於一個 App，由 Chief 統籌一切。支援垂直分頁、代理需要注意時的通知環、分割窗格，以及用於可程式化的 CLI。",
       "requirements": "Apple silicon · macOS 14 或更新版本",
@@ -3561,39 +3567,39 @@
       "docsLink": "閱讀文件",
       "showcases": {
         "split": {
-          "title": "代理、終端機與瀏覽器，盡在一個視窗",
-          "body": "從新分頁的輸入框開始任何事，再把它分割放在你正在處理的東西旁邊。",
+          "title": "一個視窗，所有代理。",
+          "body": "提問、分割、執行、瀏覽，都不必離開它。",
           "label": "cmux：向代理聊天提問，接著以分割開啟終端機與瀏覽器",
           "points": {
-            "chats": {
-              "title": "代理聊天",
-              "body": "：Claude Code、Codex、OpenCode 和 Pi，各自使用自己的模型與推理強度"
+            "ask": {
+              "title": "儘管問",
+              "body": "在新分頁輸入，代理就會接手。"
             },
-            "terminals": {
-              "title": "Ghostty 終端機",
-              "body": "：原樣執行任何 CLI 代理，例如 codex --yolo"
-            },
-            "browser": {
-              "title": "Chromium 分頁",
-              "body": "：帶著你的 Chrome 擴充功能、瀏覽紀錄與登入狀態"
-            },
-            "splits": {
+            "split": {
               "title": "分割",
-              "body": "：⌘D 向右分割，⇧⌘D 向下分割"
+              "body": "⌘D 在右側開啟窗格，⇧⌘D 在下方。"
             },
-            "columns": {
-              "title": "捲動的欄",
-              "body": "：Niri 風格的欄、畫面與空間"
+            "terminal": {
+              "title": "執行任何 CLI",
+              "body": "Codex、Claude Code 或其他任何工具，都在 Ghostty 終端機裡執行。"
             },
-            "rings": {
-              "title": "通知環",
-              "body": "：代理需要你時，側邊欄出現藍點"
+            "models": {
+              "title": "選擇模型",
+              "body": "Opus、Gemini 或 GPT，每個聊天各自選。"
+            },
+            "extensions": {
+              "title": "帶上你的擴充功能",
+              "body": "真正的 Chromium 分頁，載入你的 Chrome 擴充功能。"
+            },
+            "keepGoing": {
+              "title": "繼續前進",
+              "body": "你瀏覽的同時，代理會繼續回答。"
             }
           }
         },
         "chief": {
           "title": "交給 Chief",
-          "body": "告訴 Chief 你想完成什麼。它會在各自的工作區啟動代理，並附上連結向你回報。",
+          "body": "告訴 Chief 你想完成什麼。它記得你的工作方式，會在各自的工作區啟動代理，並附上連結向你回報。",
           "label": "cmux：Chief 派出代理並回報工作區狀態",
           "points": {
             "status": {
@@ -3608,15 +3614,15 @@
               "title": "你的 harness",
               "body": "：讓 Chief 在 Claude Code 或 Codex 上執行，用你選的模型與推理強度"
             },
-            "home": {
-              "title": "首頁",
-              "body": "：Chief 與所有代理的聊天集中在一個清單"
+            "memory": {
+              "title": "記憶",
+              "body": "：跨聊天記住你告訴它的事，存成你能閱讀和編輯的一般檔案"
             }
           }
         },
         "use": {
-          "title": "會用瀏覽器和 Mac 的代理",
-          "body": "在任何聊天中提及 @Browser Use 或 @Computer Use。代理會在聊天旁的瀏覽器分割中工作，或在背景使用你的其他 App。",
+          "title": "會用你的電腦和瀏覽器的代理",
+          "body": "在任何聊天中提及 @Computer Use 或 @Browser Use。代理會開啟你的應用程式，並在瀏覽器分割畫面中點擊瀏覽網站，全程在背景進行，不占用你的游標。",
           "browserLabel": "cmux：代理在瀏覽器分割中開啟 cmux.com 並找到文件",
           "computerLabel": "cmux：Computer Use 在背景開啟計算機並計算 9 + 10",
           "points": {
@@ -3664,6 +3670,7 @@
       },
       "faqTitle": "常見問題",
       "faqMore": "更多問題",
+      "communityMore": "更多社群評價",
       "faq": {
         "whatIs": {
           "q": "cmux 是什麼？",
@@ -3694,8 +3701,8 @@
           "a": "全部。任何在終端機中執行的代理，都能在 cmux 終端機中使用：Claude Code、Codex、Gemini CLI、OpenCode、Amp、Aider 等。支援 Agent Client Protocol 的代理，例如 Claude Code、Codex、OpenCode 和 Pi，也能以對話分頁的形式執行，顯示工具呼叫和差異。"
         },
         "orchestration": {
-          "q": "可以同時執行多個代理嗎？",
-          "a": "可以。Home 畫面上的助理 Chief 會在各自的工作區中啟動代理，盯著它們，並在有代理需要你時通知你。子代理有自己的工作區和對話，你可以像其他代理一樣開啟、閱讀和停止它。<code>cmux agent launch-claude-teams</code> 和 <code>launch-codex-teams</code> 會以窗格形式執行隊友。"
+          "q": "Chief 是什麼？",
+          "a": "Home 畫面上的助理 Chief 會在各自的工作區中啟動代理，盯著它們，並在有代理需要你時通知你。子代理有自己的工作區和對話，你可以像其他代理一樣開啟、閱讀和停止它。<code>cmux agent launch-claude-teams</code> 和 <code>launch-codex-teams</code> 會以窗格形式執行隊友。"
         },
         "notifications": {
           "q": "通知是怎麼運作的？",
@@ -3747,6 +3754,22 @@
         }
       },
       "ctaTitle": "你的代理值得更好的家。"
+    },
+    "tryInCmux": {
+      "title": "在 cmux 中實際試試",
+      "download": "下載 Mac 版",
+      "notNow": "暫不",
+      "chief": "此視窗是預覽。在 cmux 中，Chief 會回答並為你啟動代理程式。",
+      "agent": "此視窗是預覽。在 cmux 中，代理程式會接手並開始工作。",
+      "unknownTitle": "在 cmux 中開啟 {url}",
+      "unknownDetail": "此預覽只有幾個頁面。在 cmux 中，每個分頁都是真正的 Chromium，帶有你的登入與擴充功能。",
+      "trail": {
+        "browserUse": "在 cmux 中，代理程式用 Browser Use 瀏覽這樣的頁面。",
+        "bookmarks": "書籤、瀏覽記錄和登入都會隨你進入 cmux。",
+        "extensions": "你的 Chrome 擴充功能在 cmux 的瀏覽器分頁中執行。",
+        "profiles": "在 cmux 中，每個瀏覽器設定檔都保留自己的登入。",
+        "menu": "完整的 Chromium 選單在 cmux 中。"
+      }
     }
   },
   "languageSwitcher": {
@@ -3806,7 +3829,10 @@
     "subtext": "如果下載沒有開始，請點擊<link>這裡</link>。"
   },
   "testimonialSubtitles": {
-    "steipete": "OpenClaw 建立者。PSPDFKit 創辦人。"
+    "steipete": "OpenClaw 建立者。PSPDFKit 創辦人。",
+    "mitchellh": "Ghostty 作者，HashiCorp 創辦人",
+    "schrockn": "Dagster 作者，GraphQL 共同作者。",
+    "egrefen": "Google DeepMind 研究總監"
   },
   "brandAssets": {
     "metaTitle": "品牌素材",
