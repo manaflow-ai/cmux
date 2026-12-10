@@ -2066,6 +2066,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_same_head_compile_wait.py
 
+      - name: Validate the head compile report cancels a no-verdict run past a spent REST bucket
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_head_compile_workflow.py
+
       - name: Validate a mirror checkout keeps history
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_mirror_checkout_keeps_history.py
@@ -3494,6 +3498,10 @@ jobs:
           python3 tests/test_ci_helper_prebuild_lifecycle.py
           python3 tests/test_ci_killpg_tolerates_eperm.py
 
+      - name: Validate the nightly refuses an update that could drop saved cookies or passwords
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: python3 tests/test_cmux_next_safe_storage_keys.py
+
       # A script fetched or checked out with a few files (a workflow's sparse list, a fleet probe's single-file
       # fetch in .github/standalone-files.json) loads with just those files (cmux#62040, #63419).
       - name: Validate single-file-run scripts carry what they read
@@ -3677,6 +3685,10 @@ jobs:
       - name: Validate release does not gate on iOS screenshot capture
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
         run: ./tests/test_ci_release_ios_screenshots_decoupled.sh
+
+      - name: Validate release runs only on release refs
+        if: ${{ !cancelled() && matrix.group == 'release-ios' }}
+        run: ./tests/test_ci_release_ref_guard.sh
 
       - name: Validate Sparkle monotonic guard modes
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
