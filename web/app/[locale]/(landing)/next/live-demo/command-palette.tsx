@@ -53,16 +53,16 @@ export const DEMO_BACKGROUNDS: BackgroundPreset[] = [
     thumb: "/next/live/dahl-cloud-study.avif",
   },
   {
-    id: "bierstadt-rockies",
-    title: "A Storm in the Rocky Mountains · Albert Bierstadt",
-    section: "Art",
-    thumb: "/next/live/bierstadt-storm-rockies.avif",
-  },
-  {
     id: "starry-night",
     title: "The Starry Night · Vincent van Gogh",
     section: "Art",
     thumb: "/next/live/starry-night.webp",
+  },
+  {
+    id: "bierstadt-rockies",
+    title: "A Storm in the Rocky Mountains · Albert Bierstadt",
+    section: "Art",
+    thumb: "/next/live/bierstadt-storm-rockies.avif",
   },
 ];
 

@@ -26,11 +26,6 @@ const link = (label: string, value: string): Line => [
   { text: label, bold: true },
   { text: `${" ".repeat(Math.max(1, 20 - label.length))}${value}`, dim: true },
 ];
-const run = (command: string, after: string): Line => [
-  { text: "  Run ", dim: true },
-  { text: command, bold: true },
-  { text: ` ${after}`, dim: true },
-];
 
 const WELCOME: Line[] = [
   plain(""),
@@ -62,8 +57,6 @@ const WELCOME: Line[] = [
     "GitHub",
     "https://github.com/manaflow-ai/cmux (please leave a star ⭐)",
   ),
-  plain(""),
-  run("cmux --help", "for all commands."),
   plain(""),
 ];
 
