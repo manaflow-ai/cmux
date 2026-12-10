@@ -5,10 +5,11 @@
 //! the prompt again, so a lane whose harness started slowly on a loaded machine sat idle with its
 //! prompt dropped until someone noticed.
 //!
-//! - Only a missed deadline is retried (`data.reason` `deadline_exceeded`, `data.wait`
-//!   `agent_start`), and an agent that came up without its models (`agent_unready`, an `agy`
-//!   whose account had not loaded: `held_mode.rs`). A start that failed (its harness exited, a refused key, no login) or whose
-//!   harness did no work (`harness_hung`) fails at once, as before.
+//! - A missed deadline (`data.reason` `deadline_exceeded`, `data.wait` `agent_start`), an agent
+//!   that came up without its models (`agent_unready`, an `agy` whose account had not loaded:
+//!   `held_mode.rs`), and an untyped transient process-start failure are retried. A start with
+//!   an explicit `retryable: false` or a typed auth, policy, credential, or spawn failure stays
+//!   terminal. A harness that did no work (`harness_hung`) is explicitly non-retryable.
 //! - A Stop of the turn while a retry's start runs ends that start, as a stop of the chat ends
 //!   any start (`stopped_during_retry`, raced by the cold start in `lifecycle.rs`): its agent is
 //!   ended and the turn ends cancelled.
@@ -39,9 +40,50 @@ fn first_wait(budget: Duration) -> Duration {
     (budget / 9).clamp(Duration::from_millis(100), Duration::from_secs(30))
 }
 
-/// Whether `e` is `agent_start`'s missed deadline (`RpcError::deadline_exceeded`), or a start
-/// whose agent came up without its models (`held_mode::agent_unready`): both are pending, not
-/// failed.
+/// Whether `e` is a transient failure of the agent-start boundary. Explicitly typed permanent
+/// failures (auth, policy, credentials, missing binaries) and `retryable: false` always win over
+/// message matching. Untyped process-close errors are the startup failures that used to strand
+/// the accepted prompt, so they stay pending long enough for a fresh harness to come up.
+pub(super) fn is_start_retryable(e: &RpcError) -> bool {
+    let field = |k: &str| e.data.as_ref().and_then(|d| d.get(k));
+    let reason = field("reason").and_then(Value::as_str);
+    let retryable = field("retryable").and_then(Value::as_bool);
+    if retryable == Some(false) {
+        return false;
+    }
+    if matches!(reason, Some("deadline_exceeded" | super::held_mode::AGENT_UNREADY))
+        && field("wait").and_then(Value::as_str) == Some("agent_start")
+    {
+        return true;
+    }
+    if retryable == Some(true) {
+        return field("wait").and_then(Value::as_str) == Some("agent_start");
+    }
+    // Recovery annotations are deliberately terminal: retrying a missing binary, refused
+    // credential, or launch policy would repeat the same failure and delay the useful repair.
+    if field("errorKind").is_some()
+        || matches!(
+            reason,
+            Some(
+                "agent.sign_in_required"
+                    | "credentials.invalid"
+                    | "credentials.refused"
+                    | "agent_launch_disabled"
+                    | "policy_unenforceable"
+            )
+        )
+    {
+        return false;
+    }
+    e.message == "agent process closed"
+        || e.message.starts_with("agent process closed (")
+        || e.message.starts_with("claude did not start: agent process closed")
+        || e.message == "agent host did not answer as its agent started"
+        || e.message == "agent process closed during pooled start"
+}
+
+/// Kept as a focused predicate for callers and tests that only need to identify the original
+/// deadline case.
 pub(super) fn is_start_deadline(e: &RpcError) -> bool {
     let field = |k: &str| e.data.as_ref().and_then(|d| d.get(k)).and_then(Value::as_str);
     matches!(field("reason"), Some("deadline_exceeded" | super::held_mode::AGENT_UNREADY))
@@ -148,7 +190,7 @@ impl Hub {
         let mut attempt = 0;
         loop {
             let e = match started {
-                Err(e) if is_start_deadline(&e) => e,
+                Err(e) if is_start_retryable(&e) => e,
                 done => return done,
             };
             // Registered before the checks: a Stop between them and the sleep still wakes it.
@@ -165,7 +207,7 @@ impl Hub {
             }
             attempt += 1;
             let delay_ms = u64::try_from(wait.as_millis()).unwrap_or(u64::MAX);
-            tracing::warn!(session = %session.id, attempt, delay_ms, "agent start missed its deadline; trying again: {}", e.message);
+            tracing::warn!(session = %session.id, attempt, delay_ms, "agent start failed transiently; trying again: {}", e.message);
             self.append(
                 session,
                 "mux",
