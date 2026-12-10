@@ -1101,17 +1101,59 @@ def _names(text: str, token: str) -> bool:
     return bool(re.search(rf"(?<![A-Za-z0-9_-]){re.escape(token)}(?![A-Za-z0-9_-])", _without_comments(text)))
 
 
-def _python_names(text: str, token: str, *, imports_only: bool = False, modules_only: bool = False) -> Optional[bool]:
+def _is_assertion(node: ast.AST) -> bool:
+    if isinstance(node, ast.Assert):
+        return True
+    if not isinstance(node, ast.Call):
+        return False
+    func = node.func
+    name = func.attr if isinstance(func, ast.Attribute) else func.id if isinstance(func, ast.Name) else ""
+    return name.startswith("assert") or name == "subTest"
+
+
+def _assertion_only_strings(tree: ast.AST) -> set[int]:
+    """The ids of string constants a test only checks: inside an `assert` or an
+    assert*() call, or in a `for` loop's literal whose variable the loop body
+    uses only in those (tests/test_cmux_next_checks_workflow.py asserts that
+    ci.yml lists tests/test_web_bundle_key_inputs.sh; it runs nothing)."""
+    checked: set[int] = set()
+
+    def strings_under(node: ast.AST) -> None:
+        for child in ast.walk(node):
+            if isinstance(child, ast.Constant) and isinstance(child.value, str):
+                checked.add(id(child))
+
+    for node in ast.walk(tree):
+        if _is_assertion(node):
+            strings_under(node)
+        elif (isinstance(node, ast.For) and isinstance(node.target, ast.Name)
+              and isinstance(node.iter, (ast.Tuple, ast.List, ast.Set))):
+            variable = node.target.id
+            inside_checks: set[int] = set()
+            for statement in node.body:
+                for child in ast.walk(statement):
+                    if _is_assertion(child):
+                        inside_checks.update(id(n) for n in ast.walk(child))
+            uses = [child for statement in node.body for child in ast.walk(statement)
+                    if isinstance(child, ast.Name) and child.id == variable]
+            if uses and all(id(use) in inside_checks for use in uses):
+                strings_under(node.iter)
+    return checked
+
+
+def _python_names(text: str, token: str, *, imports_only: bool = False, modules_only: bool = False,
+                  runs_only: bool = False) -> Optional[bool]:
     """Whether Python source imports `token` or names it in a string that is not
     a docstring (a path it runs), or None when it does not parse. A routing
     table's strings are paths it classifies, so there only imports count.
     `modules_only`: only an import or a string naming `token.py` (a module it
-    loads by file) counts (_RUNS_NO_SCRIPT_IT_NAMES)."""
+    loads by file) counts (_RUNS_NO_SCRIPT_IT_NAMES). `runs_only`: a string the
+    file only asserts on (_assertion_only_strings) is a path it checks, not runs."""
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
         return None
-    docstrings = set()
+    docstrings = _assertion_only_strings(tree) if runs_only else set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
             body = getattr(node, "body", [])
@@ -1142,7 +1184,7 @@ def _python_runner_names(root: Path, runner: str, test: str) -> Optional[bool]:
         text = (root / runner).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
-    return _python_names(text, test)
+    return _python_names(text, test, runs_only=True)
 
 
 def _shell_runner_names(root: Path, runner: str, test: str) -> Optional[bool]:
@@ -1179,6 +1221,11 @@ def _nothing_imports_test(root: Path, test: str) -> bool:
                 return False
             if _python_names(text, stem, imports_only=True) is False:
                 continue
+        # A shell script that names the test only in a comment (scripts/ci/
+        # feat-parity-check.sh: "Detector: tests/test_feat_parity_land_gates_
+        # base_tip.py") does not run it, as in the runner filter above.
+        elif namer.endswith((".sh", ".bash", ".zsh")) and _shell_runner_names(root, namer, test) is False:
+            continue
         return False
     return True
 
@@ -1280,6 +1327,10 @@ def ci_helper_areas(
     visited_tokens: set[str] = set()
     visited_files = {path}
     tokens = [Path(path).stem]
+    # Stems of tests/ helper modules (tests/real_git.py): Python imports them by
+    # stem, anything else runs them by file name, so a Rust test's own
+    # `fn real_git()` does not reach tests/real_git.py.
+    module_tokens: set[str] = set()
     referenced = False
     while tokens:
         token = tokens.pop()
@@ -1306,6 +1357,13 @@ def ci_helper_areas(
                 selected = selected | areas
                 referenced = True
                 continue
+            if token in module_tokens and not referrer.endswith(".py"):
+                try:
+                    text = (root / referrer).read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    return every_area(f"could not read {referrer}")
+                if not _names(text, f"{token}.py"):
+                    continue
             if referrer in visited_files:
                 continue
             visited_files.add(referrer)
@@ -1357,6 +1415,7 @@ def ci_helper_areas(
                     # tests/workflow_jobs.py) runs wherever those tests run:
                     # walk on through its importers, as for a script.
                     tokens.append(Path(referrer).stem)
+                    module_tokens.add(Path(referrer).stem)
                     continue
                 if is_unrouted_test(referrer, test_references):
                     _prefetch_naming(root, [referrer, *tokens])
