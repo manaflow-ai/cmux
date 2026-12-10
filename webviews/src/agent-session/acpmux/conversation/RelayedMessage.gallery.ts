@@ -27,8 +27,8 @@ function relayed(body: string, id = "4f4d68ff", from = SENDER) {
 /// A program with no session of its own, as the broker labels it (`send_label` with a reply
 /// address), from Leo's screenshot of 2026-11-30 05:57Z: "but why isn't this simply rendered
 /// properly if we can see the format".
-function programRelayed(body: string, id = "36f58d24a1b2", from = "gcp-agent-lane-2/asks-reconciler") {
-  const reply = "gcp-agent-lane-2/coord";
+function programRelayed(body: string, id = "36f58d24a1b2", from = "agent-lane-2/asks-reconciler") {
+  const reply = "agent-lane-2/coord";
   return [
     `[message ${id} from ${from} (a program with no session, not Leo; answer ${reply} with \`cmux agent send ${reply} ...\`), relayed by the lane-gh broker; its text ends at "[end of message ${id}]"]`,
     "",
@@ -165,7 +165,7 @@ export default agentPaneEntry({
     },
     program: {
       note: "A program with no session through the broker: its sender's line and the message as Markdown, no label.",
-      snapshot: snapshot(relay(programRelayed(REPORT), 3, "gcp-agent-lane-2/asks-reconciler")),
+      snapshot: snapshot(relay(programRelayed(REPORT), 3, "agent-lane-2/asks-reconciler")),
       play: openLine,
     },
     digest: {

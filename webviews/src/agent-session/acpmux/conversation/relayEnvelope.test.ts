@@ -169,7 +169,7 @@ test("a whole message that only starts like a head keeps its body; a cut preview
 /// we can see the format" (on this label drawn raw).
 function programRelayed(text: string, id = "36f58d24cb26") {
   return [
-    `[message ${id} from gcp-agent-lane-2/asks-reconciler (a program with no session, not Leo; answer gcp-agent-lane-1/coord-successor with \`cmux agent send gcp-agent-lane-1/coord-successor ...\`), relayed by the lane-gh broker; its text ends at "[end of message ${id}]"]`,
+    `[message ${id} from agent-lane-2/asks-reconciler (a program with no session, not Leo; answer agent-lane-1/coord-successor with \`cmux agent send agent-lane-1/coord-successor ...\`), relayed by the lane-gh broker; its text ends at "[end of message ${id}]"]`,
     "",
     text,
     "",
@@ -181,8 +181,8 @@ test("a program's label is read too, with the session to answer", () => {
   const text = "no PR after 2 h: ask-30e4a3c63d\nOpen the PR now.";
   expect(relayEnvelope(programRelayed(text))).toEqual({
     id: "36f58d24cb26",
-    sender: "gcp-agent-lane-2/asks-reconciler",
-    replyTo: "gcp-agent-lane-1/coord-successor",
+    sender: "agent-lane-2/asks-reconciler",
+    replyTo: "agent-lane-1/coord-successor",
     relay: "the lane-gh broker",
     body: text,
   });
@@ -196,7 +196,7 @@ test("a program's label is read too, with the session to answer", () => {
 
 test("a program's relayed message draws as its sender's card, not the raw label", () => {
   const text = "no PR after 2 h: ask-30e4a3c63d";
-  const named = { kind: "agent_message", from: "fromAgent", fromName: "gcp-agent-lane-2/asks-reconciler", to: "s-1" };
+  const named = { kind: "agent_message", from: "fromAgent", fromName: "agent-lane-2/asks-reconciler", to: "s-1" };
   const prompt = incomingPrompt(programRelayed(text), { _meta: { provenance: named }, client: "acpmux-cli#1@lane-2" });
   expect(prompt?.kind).toBe("message");
   if (prompt?.kind !== "message") return;
