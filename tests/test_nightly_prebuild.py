@@ -132,6 +132,20 @@ class Install(unittest.TestCase):
                 os.chdir(cwd)
 
 
+class PushCandidate(unittest.TestCase):
+    def test_next_push_selects_unsigned_production_build(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/nightly.yml").read_text()
+        push = workflow.split("  push:\n", 1)[1].split("\n  schedule:", 1)[0]
+        self.assertIn("      - feat-cmux-next", push)
+        self.assertIn("candidate_only: ${{ steps.decide.outputs.candidate_only }}", workflow)
+        build = workflow.split("  nightly-next-build:\n", 1)[1].split("\n  nightly-next-variant", 1)[0]
+        self.assertIn("needs.decide.outputs.candidate_only == 'true'", build)
+        self.assertIn("steps: *prebuild-steps", build)
+        signer = workflow.split("  nightly-next-one:\n", 1)[1].split("\n    environment:", 1)[0]
+        self.assertIn("needs.decide.outputs.candidate_only != 'true'", signer)
+
+
 class StoreSigning(unittest.TestCase):
     def test_the_signer_signs_the_guests_store_packages(self):
         root = Path(__file__).resolve().parents[1]
