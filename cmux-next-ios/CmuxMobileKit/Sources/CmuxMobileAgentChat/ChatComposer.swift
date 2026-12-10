@@ -192,6 +192,9 @@ struct ChatComposer: View {
             // shows the collapsed composer at once, not the empty chat's composer collapsing.
             // `openedOnHistory` outlives the events that follow the batch (`devswitch.chat.open`).
             let opened = (store.lastChangeWasReplay || store.openedOnHistory) && placedCollapsible == false && collapsible
+            #if DEBUG
+            ChatOpenProbe.log("CHATOPEN composer target=\(target) opened=\(opened) replay=\(store.lastChangeWasReplay) latched=\(store.openedOnHistory) shown=\(String(describing: shownCollapsed)) placed=\(String(describing: placedCollapsible)) collapsible=\(collapsible)")
+            #endif
             store.openedOnHistory = false
             placedCollapsible = collapsible
             guard shownCollapsed != target else { return }
@@ -1229,5 +1232,24 @@ struct ChatPromptSentAction {
 
 extension EnvironmentValues {
     @Entry var chatPromptSent = ChatPromptSentAction(run: {})
+}
+#endif
+
+#if DEBUG
+/// Probe (not for merge): where the open path's decisions and the drawn stack height go, in
+/// `Documents/chat-open.log` (read off the simulator after a bench launch).
+enum ChatOpenProbe {
+    static func log(_ line: String) {
+        NSLog("%@", line)
+        guard let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?.appending(path: "chat-open.log"),
+              let data = (String(format: "%.3f ", CACurrentMediaTime()) + line + "\n").data(using: .utf8) else { return }
+        if let handle = try? FileHandle(forWritingTo: url) {
+            handle.seekToEndOfFile()
+            handle.write(data)
+            try? handle.close()
+        } else {
+            try? data.write(to: url)
+        }
+    }
 }
 #endif
