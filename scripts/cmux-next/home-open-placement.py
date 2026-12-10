@@ -21,9 +21,13 @@ NX_ARTIFACTS. Without a GUI host, the same script runs against a downloaded flee
 """
 import json, os, shutil, socket, subprocess, sys, tempfile, time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bench_launch import socket_candidates  # noqa: E402
+
 APP, TAG = os.environ["NX_APP"], os.environ["NX_APP_TAG"]
 OUT, STOP = os.environ.get("NX_ARTIFACTS", "/tmp/home-open-placement"), os.environ.get("NX_APP_STOP", "")
-SOCK = "/tmp/cmux-debug-%s.sock" % TAG
+SOCKETS = socket_candidates(TAG)
+SOCK = SOCKETS[0]
 ACPMUX = os.path.join(APP, "Contents/Resources/bin/acpmux")
 os.makedirs(OUT, exist_ok=True)
 SCRATCH = tempfile.mkdtemp(prefix="h27627-", dir="/tmp")
@@ -152,13 +156,22 @@ env.update({"HOME": HOME, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_NO
             "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1500,940", "CMUX_NEXT_ONBOARDING_COMPUTER_USE": "mock",
             "CMUX_NEXT_CHIEF_HOME": CHIEF, "ACPMUX_AGENT_LAUNCH": "deny"})
 env.pop("CMUX_NEXT_CLASSIC_HOME", None)  # the default, docked Home
-if os.path.exists(SOCK):
-    os.unlink(SOCK)
+for path in SOCKETS:
+    if os.path.exists(path):
+        os.unlink(path)
 app = subprocess.Popen([os.path.join(APP, "Contents/MacOS/cmux DEV")], env=env, cwd=OUT, stdin=subprocess.DEVNULL,
                        stdout=open(os.path.join(OUT, "app.log"), "a"), stderr=subprocess.STDOUT, start_new_session=True)
 print("launched pid %d" % app.pid, flush=True)
 try:
-    poll(lambda: os.path.exists(SOCK) and (rpc("debug.windows") or {}).get("windows"), 240)
+    def socket_ready():
+        global SOCK
+        for path in SOCKETS:
+            if os.path.exists(path):
+                SOCK = path
+                return True
+        return False
+
+    poll(lambda: socket_ready() and (rpc("debug.windows") or {}).get("windows"), 240)
     poll(lambda: "error" not in run("home.show"), 120)
     check("the docked Home shows its Messages view", poll(lambda: ((rpc("debug.home") or {}).get("dock") or {}).get("mode") == "messages", 60),
           (rpc("debug.home") or {}).get("dock"))
