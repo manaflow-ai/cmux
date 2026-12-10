@@ -899,7 +899,8 @@ class WorkflowShapeTests(unittest.TestCase):
         steps = workflow["jobs"]["sweep"]["steps"]
         # Retry tooling is prepared before API work; its order is checked by
         # test_scheduled_workflow_gh_retry.py.
-        tooling = {"Checkout the GitHub API wait", "Wait through GitHub API rate limits and 5xx in this job"}
+        tooling = {"Checkout the GitHub API wait", "Wait through GitHub API rate limits and 5xx in this job",
+                   "Lay ci-stable scripts/ci (RFD 0284)"}  # RFD 0284: the overlay lay steps carry no API work
         steps = [step for step in steps if step.get("name") not in tooling]
         # Only the glaeda-route App mint comes first (it spends the App's budget, not
         # GITHUB_TOKEN's), so the freshness probe's one read is on the App's budget too.
