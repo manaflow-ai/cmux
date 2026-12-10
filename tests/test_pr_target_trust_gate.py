@@ -38,6 +38,13 @@ SAME_REPOSITORY_GATE = "github.event_name != 'pull_request_target' || " + PR_REP
 RUN_REPO_CHECK = "github.event.workflow_run.head_repository.full_name == github.repository"
 WORKFLOW_RUN_GATE = "github.event_name != 'workflow_run' || " + RUN_REPO_CHECK
 
+# Jobs that read a name as the data they act on, not to decide whom to trust. Each names why a fork may pass.
+NOT_A_TRUST_DECISION = {
+    # Adds the `thunderdome` label to a pull request whose title names it, fork pull requests included by design
+    # (its header); a convenience label nothing reads to hold or land, set on a GitHub-hosted runner for a fork.
+    ("thunderdome-label.yml", "label"): "labels by title; the label gates nothing",
+}
+
 # Values a fork's author chooses: branch names, titles, logins.
 PR_NAME_READ = re.compile(
     r"github\.head_ref\b|github\.event\.pull_request\.head\.ref\b|github\.event\.pull_request\.title\b"
@@ -159,7 +166,7 @@ def violations(name: str, doc: dict) -> list[str]:
         checks.append((RUN_NAME_READ, (RUN_REPO_CHECK, WORKFLOW_RUN_GATE), f"`{RUN_REPO_CHECK}`"))
     out = []
     for job_name, job in (doc.get("jobs") or {}).items():
-        if not isinstance(job, dict):
+        if not isinstance(job, dict) or (name, job_name) in NOT_A_TRUST_DECISION:
             continue
         job_if = job.get("if")
         reads = [("if", job_if)] + [
