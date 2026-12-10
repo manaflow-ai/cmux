@@ -375,6 +375,9 @@ class Result:
         # A display-named failure's issue files (ISSUE_SITE): {'"a name"': {"ATests.swift"}}. Empty for a test
         # whose name already says its suite (`a()`, `Suite.test()`), and for a log that prints no issue line.
         self.sites: dict = {}
+        # A unittest failure's offender units (offender_units): {"test_x (m.C.test_x)": {"tests/a.py"}}, the files and
+        # lint ids its message lists; an empty set for a failure whose message names none.
+        self.units: dict = {}
         self.crashes: list = []
         self.truncated: list = []
         # The runner lines that report more failures than its parsers name (unnamed_failures): with any, no failure of
@@ -393,8 +396,10 @@ class Verdict:
     """own: the head's own red. reasons: why (first the crashes, then truncation, then the new failures).
     shared: failing tests the base fails too."""
 
-    def __init__(self, own: bool, reasons: list, shared: list = ()):
+    def __init__(self, own: bool, reasons: list, shared: list = (), units_new: dict | None = None):
         self.own, self.reasons, self.shared = own, reasons, list(shared)
+        # A failing test the base fails too, here with offender units the base's message does not list: {name: units}.
+        self.units_new = dict(units_new or {})
 
 
 def echoed(lines: list[str]) -> set[int]:
@@ -912,6 +917,72 @@ def failed_in(log: str, unnamed: list | None = None) -> Counter:
     return failed_tests([text for section in steps for text in section], unnamed, steps)
 
 
+# Offender units: a lint test that fails once for every offender it finds (hq's "Skill policy tests": tests no workflow
+# runs, tailscale callers, hold_fences writers) is one unittest name on the head and on a red base, so comparing names
+# excused every new offender while the base was red (2026-12-09). Its message lists the offenders as paths, path:line
+# or path:rule; each one is a unit, and a head unit the base does not list is the head's own red. Line numbers are
+# masked (the same offender moved), and a line unittest elided (`[161 chars]`, `Diff is N characters long`) names
+# none. A failure whose message names no path on either side has no units: it compares by name as before.
+UNITTEST_FAILED = re.compile(r"^(?:FAIL|ERROR): (\S+ \([^)]+\)(?: .*\S)?)\s*$")
+UNIT_RULE = re.compile(r"^(?:={20,}|-{20,})\s*$")
+UNIT_RAN = re.compile(r"^Ran \d+ tests? in ")
+UNIT_PATH = re.compile(r"(?<![\w/.-])[\w.-]*(?:/[\w.-]+)*\.(?:py|sh|bash|zsh|ya?ml|json|toml|ts|tsx|js|mjs|swift|rs|go|"
+                       r"md|plist|txt|cfg|ini|service|timer|nix|rb|c|h|m|mm|cpp|hpp|kt|java)(?![\w/])")
+UNIT_ELIDED = re.compile(r"\[\d+ chars\]|^Diff is \d+ characters long")
+UNIT_QUOTED = re.compile(r"'([^'\n]+)'|\"([^\"\n]+)\"")
+_UNITS_UNAVAILABLE: set = set()
+
+
+def _unit(text: str) -> str:
+    """TEXT as one offender unit: run-to-run tokens, line numbers and runs of spaces masked."""
+    text = volatile(text.strip().strip("[](),;"))
+    text = re.sub(r"(?<=:)\d+(?=\b)", "N", text)
+    text = re.sub(r"\bline \d+", "line N", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def line_units(text: str) -> set:
+    """The offender units one message line of a failing unittest lists (offender_units)."""
+    if UNIT_ELIDED.search(text):
+        return set()
+    text = re.sub(r"^[-+?] ", "", text)
+    quoted = [one or two for one, two in UNIT_QUOTED.findall(text)]
+    if found := {_unit(part) for part in quoted if UNIT_PATH.search(part)}:
+        return found
+    if not UNIT_PATH.search(text):
+        return set()
+    parts = re.split(r"[,;]\s+", text) if len(UNIT_PATH.findall(text)) > 1 else [text]
+    return {_unit(part) for part in parts if UNIT_PATH.search(part)} - {""}
+
+
+def offender_units(lines: list[str]) -> dict:
+    """Each unittest failure's offender units in LINES (the message after its traceback): {name: set}."""
+    found: dict = {}
+    at = 0
+    while at < len(lines):
+        match = UNITTEST_FAILED.match(lines[at])
+        at += 1
+        if not match:
+            continue
+        units = found.setdefault(match.group(1), set())
+        while at < len(lines) and not UNIT_RULE.match(lines[at]) and not UNITTEST_FAILED.match(lines[at]):
+            at += 1
+        at += 1
+        frames = False
+        while at < len(lines) and not (UNIT_RULE.match(lines[at]) or UNIT_RAN.match(lines[at])
+                                       or UNITTEST_FAILED.match(lines[at])):
+            text = lines[at]
+            at += 1
+            if text.startswith("Traceback (most recent call last)"):
+                frames = True
+                continue
+            if frames and text[:1].isspace():
+                continue
+            frames = False
+            units |= line_units(text)
+    return found
+
+
 def issue_sites(lines: list[str]) -> dict:
     """The files each display-named failure in LINES recorded an issue in (ISSUE_SITE)."""
     found: dict = {}
@@ -1362,6 +1433,7 @@ def parse_log(log: str | None, bun: bool = True) -> Result:
         result.failed |= names
         result.ran = True
     result.sites = issue_sites(real)
+    result.units = offender_units(real)
     unfinished = started - {m.group(1) for text in lines for m in [FINISHED.search(text)] if m}
     # Each cut-into pass closes one start, the longest name it fits (fooBar(), not foo() too); a run's own
     # summary ("✔ Test run with 1 test ...") is never one, so it does not close a test named run().
@@ -1914,9 +1986,24 @@ def classify(head_log: str | None, base_log: str | None, job: str = "", base: st
                 f"on {base} in {', '.join(sorted(base_result.sites[name]))})" for name in elsewhere]
         reasons.append(f"{len(elsewhere)} display-named test(s) fail in different files on {base}, so the name is "
                        f"two tests, not one red: {'; '.join(said)[:600]}")
-    shared = sorted(head.failed & seen - set(differ) - set(elsewhere) - flaky.keys())
+    # A test failing on both sides fails as the base's only when the offenders its message lists are among the base's
+    # (offender_units). With no offender read on a side, the name decides as before, and stderr says so.
+    alike = sorted(head.failed & seen - set(differ) - set(elsewhere) - flaky.keys())
+    grown = {name: sorted(head.units[name] - base_result.units[name]) for name in alike
+             if head.units.get(name) and base_result.units.get(name) and head.units[name] - base_result.units[name]}
+    if grown:
+        said = [f"{name}: {', '.join(units)}" for name, units in grown.items()]
+        reasons.append(f"{len(grown)} test(s) fail here with offender(s) {base} does not list: {'; '.join(said)[:600]}")
+    blind = [name for name in alike if (name in head.units or name in base_result.units)
+             and not (head.units.get(name) and base_result.units.get(name))]
+    if blind and (key := (job, tuple(blind))) not in _UNITS_UNAVAILABLE:
+        _UNITS_UNAVAILABLE.add(key)
+        print(f"unit-level compare unavailable for {job or 'the job'}: {len(blind)} test(s) name no offender on "
+              f"{'both sides' if not any(head.units.get(n) or base_result.units.get(n) for n in blind) else 'one side'}"
+              f", compared by name: {', '.join(blind)[:300]}", file=sys.stderr)
+    shared = [name for name in alike if name not in grown]
     shared += [f"{name} ({why})" for name, why in sorted(flaky.items())]
-    return Verdict(bool(reasons), reasons, shared)
+    return Verdict(bool(reasons), reasons, shared, grown)
 
 
 def tap_flaky_names(log_dir: Path, state: dict, *, workflow: str, job: str) -> list[str]:
@@ -1958,9 +2045,13 @@ def classify_any(head_log: str | None, bases: list, job: str = "", *, flake_stat
         on.setdefault(name, why)
     new = sorted(head.failed - on.keys())
     labels = ", ".join(label for label, _ in verdicts)
+    grown = first.units_new
+    named = [f"{name} (offender(s) none of them lists: {', '.join(grown[name])})" if name in grown else name
+             for name in new]
     reasons = [f"{len(new)} failing test(s) pass, do not run or fail differently on each of {labels}: "
-               f"{'; '.join(new)[:600]}"] if new else []
-    return Verdict(bool(new), reasons, [f"{name} ({on[name]})" for name in sorted(on)])
+               f"{'; '.join(named)[:600]}"] if new else []
+    return Verdict(bool(new), reasons, [f"{name} ({on[name]})" for name in sorted(on)],
+                   {name: grown[name] for name in new if name in grown})
 
 # The webview tests (scripts/ci/run-webviews-tests.sh, bun), judged per test across jobs. One test file runs in
 # a head shard (`react-apps-check (N)`) and, when red, is replayed on the merge parent by `react-apps-base-check (N)`,
