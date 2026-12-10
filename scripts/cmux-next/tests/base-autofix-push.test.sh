@@ -750,4 +750,35 @@ for mode in FAKE_LOCKS_LEFT FAKE_LOCKS_STRAY; do
   if git -C "$tmp/remote.git" cat-file -e feat:cmux-tui/stray.rs 2>/dev/null; then fail "$mode: a stray fixer write landed"; fi
 done
 
+# A re-pin marker the regenerated action exports retire lands with them. On a tip that moved the actions
+# area the exports land as progress; the marker deletion (cmux-tui/..., the fmt area) used to wait when
+# cmux-tui moved too, so the candidate had exports without the row and the marker still naming it, and
+# swift_parity refused every repair (run 48414353889, 2026-12-09).
+marker=cmux-tui/crates/cmux-action-catalog/tests/awaiting-repin/removal/old.action
+setup
+lane_commit "lane: exports and a re-pin marker" plans/cmux-next/action-surfaces.json "surface old" \
+  plans/cmux-next/action-catalog.json "dump old" "$marker" ""
+rm -rf "$tmp/bot"; git clone -q --depth=1 -b feat "file://$tmp/remote.git" "$tmp/bot"
+base="$(git -C "$tmp/bot" rev-parse HEAD)"
+(cd "$tmp/bot" && echo "surface new" > plans/cmux-next/action-surfaces.json && echo "dump new" > plans/cmux-next/action-catalog.json \
+  && git rm -q "$marker" && git commit -q -am "chore(next): base autofix at ${base:0:12}")
+lane_commit "lane edits an action and the daemon" Packages/macOS/CmuxNext/Sources/CmuxNextActions/A.swift "action v2" \
+  cmux-tui/src/lib.rs "lib v2"
+run > "$tmp/out" 2>&1 || fail "a re-pin marker deletion did not land with its exports: $(cat "$tmp/out")"
+[[ "$(remote_show plans/cmux-next/action-surfaces.json)" == "surface new" ]] || fail "the action exports did not land as progress: $(cat "$tmp/out")"
+if git -C "$tmp/remote.git" cat-file -e "feat:$marker" 2>/dev/null; then fail "the exports landed without the marker deletion they carry"; fi
+# The exports and their marker wait together when a newer commit wrote the exports itself.
+setup
+lane_commit "lane: exports and a re-pin marker" plans/cmux-next/action-surfaces.json "surface old" \
+  plans/cmux-next/action-catalog.json "dump old" "$marker" ""
+rm -rf "$tmp/bot"; git clone -q --depth=1 -b feat "file://$tmp/remote.git" "$tmp/bot"
+base="$(git -C "$tmp/bot" rev-parse HEAD)"
+(cd "$tmp/bot" && echo "surface new" > plans/cmux-next/action-surfaces.json && echo "dump new" > plans/cmux-next/action-catalog.json \
+  && echo repaired > "$gen" && git rm -q "$marker" && git commit -q -am "chore(next): base autofix at ${base:0:12}")
+lane_commit "lane regenerates the exports" plans/cmux-next/action-surfaces.json "surface lane" \
+  plans/cmux-next/action-catalog.json "dump lane"
+run > "$tmp/out" 2>&1 || true
+[[ "$(remote_show plans/cmux-next/action-surfaces.json)" == "surface lane" ]] || fail "the repair overwrote the lane's own exports"
+git -C "$tmp/remote.git" cat-file -e "feat:$marker" 2>/dev/null || fail "the marker was deleted although its exports were dropped for the lane's: $(cat "$tmp/out")"
+
 echo "PASS: base autofix lands its repair on a moved feat-cmux-next; files whose inputs moved or that a newer commit wrote wait; the settings exports are regenerated on the newest tip, or land as progress"
