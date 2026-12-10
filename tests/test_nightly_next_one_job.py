@@ -187,7 +187,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertLess(claim, first_secret, "the claim script runs before any secret is in reach")
 
     def test_claim_script_exists_where_it_runs(self) -> None:
-        # Run 48451980253 (cmux32-glaeda): the claim ran `bash scripts/ci/signing-runner-claim.sh` before any
+        # Run 48451980253: the claim ran `bash scripts/ci/signing-runner-claim.sh` before any
         # checkout on an owned Mac (the build ref is checked out for hosted runners only) and exited 127.
         steps = self.job.get("steps") or []
         def index(pred):
