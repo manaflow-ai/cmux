@@ -76,7 +76,7 @@ async fn new_prompt_runs_on_the_selected_model_after_a_provider_requested_fallba
     use crate::hub::NewRequest;
 
     const SELECTED: &str = "gpt-6.2-sol";
-    const FALLBACK: &str = "gpt-6.1-sol";
+    const FALLBACK: &str = "gpt-6.2-astra";
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
     let mut config: crate::config::Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", fake], "env": {"MODEL": "${model}"}}},

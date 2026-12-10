@@ -508,8 +508,12 @@ pub fn model_named_in(error: &str) -> Option<String> {
 // the id is the catalog's newest model of that family, so a new Sonnet needs no code change.
 
 /// The family a sustained overload moves a chat to, by the family it runs: Opus and Fable go to
-/// Sonnet. Sonnet and Haiku are already the small ones: no move.
-const CAPACITY_FALLBACK: [(&str, &str); 2] = [("opus", "sonnet"), ("fable", "sonnet")];
+/// Sonnet. Sonnet and Haiku are already the small ones: no move. Codex's Sol goes to the newest
+/// Astra, never one Sol version back: Leo, 2026-12-10, "pls dont put them on 6.1 sol. they run
+/// out of capacity there. force 6.2 sol or 6.2 astra, not 6.1 for now. until next model drops."
+/// (`gpt-6.2-sol` -> `gpt-6.2-astra`; revisit when the next Sol ships.)
+const CAPACITY_FALLBACK: [(&str, &str); 3] =
+    [("opus", "sonnet"), ("fable", "sonnet"), ("sol", "astra")];
 
 /// The catalog id `name` is in `entry`: an id or alias as written, else the one id it folds to.
 /// `default` (Claude Code's own menu entry for its default) is the entry's default model.
@@ -558,9 +562,10 @@ pub fn asks_for_another_model(error: &str) -> bool {
 }
 
 /// The model a chat running `running` moves to when its provider's error asks for another
-/// ([`asks_for_another_model`]): its [`capacity_fallback`] when its family has one, else the
-/// newest catalog model of the same head and family words at a lower version (`gpt-6.2-sol` ->
-/// `gpt-6.1-sol`), which the provider serves from other capacity; with `running`'s suffix. None
+/// ([`asks_for_another_model`]): its [`capacity_fallback`] when its family has one (`gpt-6.2-sol`
+/// -> `gpt-6.2-astra`), else the newest catalog model of the same head and family words at a
+/// lower version (`gpt-6.2-astra` -> `gpt-6-astra`), which the provider serves from other
+/// capacity; with `running`'s suffix. None
 /// when the catalog does not know `running` or lists no such model.
 pub fn asked_fallback(entry: &crate::catalog::CatalogHarness, running: &str) -> Option<String> {
     if let Some(to) = capacity_fallback(entry, running) {
