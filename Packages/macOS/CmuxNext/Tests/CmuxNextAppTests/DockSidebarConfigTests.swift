@@ -218,11 +218,13 @@ struct DockSidebarConfigTests {
         let work = BackgroundWork()
         var logged: [String] = []
 
-        // 1. Nothing anywhere -> empty plan (one plain terminal).
+        // 1. Nothing anywhere -> empty plan (the New Tab page's composer).
         let empty = await DockSidebarSeed.plan(configDirectory: nextDir, classicConfigURL: classicURL,
                                                classicSessionsDirectory: classicSessions, home: "/Users/me",
                                                browsers: true, work: work, log: { logged.append($0) })
         #expect(empty.panes.isEmpty && empty.classicLayout == nil && !empty.broken && !empty.needsFill)
+        #expect(empty.opensComposer)
+        #expect(DockSidebarSeed.firstTerminal(empty) == nil)
 
         // 2. Classic session snapshot dock -> restored when no dock.json exists.
         try Data("""
@@ -240,6 +242,7 @@ struct DockSidebarConfigTests {
         #expect(fromSession.panes.isEmpty)
         #expect(fromSession.classicLayout == .pane([.terminal(cwd: "/work/classic"), .browser(url: "http://localhost:3000", engine: nil)]))
         #expect(fromSession.needsFill)
+        #expect(!fromSession.opensComposer)
         #expect(DockSidebarSeed.firstTerminal(fromSession)?.directory == "/work/classic")
         #expect(DockSidebarSeed.firstTerminal(fromSession)?.command == nil)
 
@@ -250,6 +253,7 @@ struct DockSidebarConfigTests {
                                                            browsers: true, work: work, log: { logged.append($0) })
         #expect(fromClassicConfig.classicLayout == nil)
         #expect(fromClassicConfig.panes.count == 1)
+        #expect(!fromClassicConfig.opensComposer)
         #expect(DockSidebarSeed.firstTerminal(fromClassicConfig)?.directory == "/work/repo")
         #expect(DockSidebarSeed.firstTerminal(fromClassicConfig)?.command == DockConfig.startupCommand)
 

@@ -9,13 +9,13 @@ public import Foundation
 /// 1. NEXT's `dock.json` beside the settings file (`~/.config/cmux-next/dock.json`)
 /// 2. Classic cmux's `dock.json` (`~/.config/cmux/dock.json`)
 /// 3. Classic cmux's newest saved session Dock (`Application Support/cmux/session-<bundle>.json` `window.dock`)
-/// 4. One plain terminal, as before.
-/// A broken `dock.json` opens one terminal too (the caller says so in a toast), so Cmd-Opt-B always opens the Dock.
+/// 4. The New Tab page's composer (Austin 2026-12-09: "it should open up a composer ... not a terminal").
+/// A broken `dock.json` opens the composer too (the caller says so in a toast), so Cmd-Opt-B always opens the Dock.
 public struct DockSidebarSeed {
     public init() {}
 
     /// What seeds the new right dock: `dock.json` controls (panes), a restored classic Dock layout blueprint,
-    /// or empty (one plain terminal).
+    /// or empty (the New Tab page's composer, ``opensComposer``).
     public nonisolated struct Plan: Sendable, Equatable {
         public var panes: [DockConfig.Pane]
         public var classicLayout: WorkspaceBlueprint.Node?
@@ -26,6 +26,9 @@ public struct DockSidebarSeed {
             self.classicLayout = classicLayout
             self.broken = broken
         }
+
+        /// Whether the dock opens on the New Tab page's composer: nothing (no `dock.json` pane, no classic Dock) seeds it.
+        public var opensComposer: Bool { panes.isEmpty && classicLayout == nil }
 
         /// Whether background daemon work is needed after creating the workspace's first terminal.
         public var needsFill: Bool {

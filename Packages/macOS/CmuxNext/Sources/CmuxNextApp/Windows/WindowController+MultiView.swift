@@ -93,7 +93,7 @@ extension WindowController {
         }
         let gap = Self.multiViewGap, geometry = WindowFrameGeometry(gap: Self.multiViewGap)
         let floating = Set(docks.visible.filter { $0.mode == .overlay }.map(\.workspace))
-        for (id, view) in views { view.applyDockedWorkspaceChrome(floating: floating.contains(id)) }
+        for (id, view) in views { view.applyDockedWorkspaceChrome(workspace: id, in: docks) }
         var front = Set(floating.compactMap { views[$0].map(ObjectIdentifier.init) })
         if panel != nil, let panelView = chiefPanelView { front.insert(ObjectIdentifier(panelView)) } // above every workspace
         host.stackFloatingDocks(front: front)
@@ -301,9 +301,9 @@ extension WindowController: WindowDockFrame {
         let key = WorkspaceKey.generate(), daemon = services.daemon, registry = services.registry
         dockState.reserve(key.rawValue, at: edge)
         let quiet = ActionRunScope(origin: ActionRunScope.current?.origin ?? .user, allowsViewChange: false)
-        var spawn = WorkspaceSpawn(cwd: cwd, name: edge == .right ? RefusalStrings.dockWorkspaceName : nil, key: key)
         let browsers = daemon.supports(DaemonCapability.frontendBrowserTabs.rawValue)
         let plan = edge == .right ? await DockSidebarSeed.plan(browsers: browsers, work: services.work, log: { daemon.logger.error("dock.json: \($0, privacy: .public)") }) : DockSidebarSeed.Plan()
+        var spawn = WorkspaceSpawn(cwd: cwd, name: edge == .right ? RefusalStrings.dockWorkspaceName : nil, newTabPage: edge == .right && plan.opensComposer, key: key)
         if plan.broken { registry.refuse(RefusalStrings.dockConfigBroken) }
         if let first = DockSidebarSeed.firstTerminal(plan) { (spawn.cwd, spawn.command, spawn.env) = (first.directory, first.command, first.env) }
         let id: String

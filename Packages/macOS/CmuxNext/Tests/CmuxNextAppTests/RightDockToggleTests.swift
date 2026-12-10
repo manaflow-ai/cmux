@@ -221,4 +221,44 @@ struct RightDockToggleTests {
         let legacy = try JSONDecoder().decode(ClassicMigrationPlan.Window.self, from: withoutDock)
         #expect(legacy.dock == nil)
     }
+
+    // MARK: - Dock rim
+
+    /// An edge-held dock (what Cmd-Opt-B opens) draws a hairline rim with rounded corners and no shadow; the
+    /// Floating look keeps its shadow; the stage and a view leaving the frame draw plainly (cmux#74660).
+    @Test func edgeDockDrawsBorderWithoutShadowAndStageStaysPlain() throws {
+        let view = NSView()
+        view.applyDockedWorkspaceChrome(floating: false, docked: true)
+        let layer = try #require(view.layer)
+        #expect(layer.borderWidth == 1)
+        #expect(layer.cornerRadius > 0)
+        #expect(layer.shadowOpacity == 0)
+
+        view.applyDockedWorkspaceChrome(floating: true)
+        #expect(layer.borderWidth == 1)
+        #expect(layer.shadowOpacity > 0)
+
+        view.applyDockedWorkspaceChrome(floating: false)
+        #expect(layer.borderWidth == 0)
+        #expect(layer.cornerRadius == 0)
+        #expect(layer.shadowOpacity == 0)
+
+        let stage = NSView()
+        stage.applyDockedWorkspaceChrome(floating: false, docked: false)
+        #expect(stage.layer?.borderWidth == 0)
+    }
+
+    /// The window frame's lookup: the right edge dock gets the rim, a Floating dock its shadow, the stage nothing.
+    @Test func dockChromeFollowsTheWindowDocks() throws {
+        var docks = WindowDocks()
+        docks.dock("right", at: .right)
+        docks.dock("float", at: .left, mode: .overlay)
+        let right = NSView(), float = NSView(), stage = NSView()
+        right.applyDockedWorkspaceChrome(workspace: "right", in: docks)
+        float.applyDockedWorkspaceChrome(workspace: "float", in: docks)
+        stage.applyDockedWorkspaceChrome(workspace: "stage", in: docks)
+        #expect(right.layer?.borderWidth == 1 && right.layer?.shadowOpacity == 0)
+        #expect(float.layer?.borderWidth == 1 && (float.layer?.shadowOpacity ?? 0) > 0)
+        #expect(stage.layer?.borderWidth == 0)
+    }
 }
