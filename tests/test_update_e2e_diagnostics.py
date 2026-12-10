@@ -30,6 +30,20 @@ class App:
         return {"error": "check refused"}
 
 
+class ClickStartItemTests(unittest.TestCase):
+    def test_two_item_feed_reuses_the_older_build(self):
+        target, previous = {"build": "300"}, {"build": "200"}
+        self.assertEqual(replay.click_start_item([target, previous], previous, target), previous)
+
+    def test_three_item_feed_prefers_a_distinct_older_build(self):
+        target, previous, oldest = ({"build": build} for build in ("300", "200", "100"))
+        self.assertEqual(replay.click_start_item([target, previous, oldest], previous, target), oldest)
+
+    def test_explicit_older_target_cannot_use_a_newer_click_source(self):
+        newest, target, previous = ({"build": build} for build in ("300", "200", "100"))
+        self.assertEqual(replay.click_start_item([newest, target, previous], previous, target), previous)
+
+
 class StagingEvidenceTests(unittest.TestCase):
     def run_stage(self, states, expected_build=None, installed="old", label="quit path"):
         def wait(predicate, *_):

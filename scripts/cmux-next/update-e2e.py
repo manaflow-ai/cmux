@@ -678,6 +678,12 @@ def stable_click_leg(app, path, to_item):
     raise StableDone()
 
 
+def click_start_item(items, from_item, to_item):
+    if len(items) <= 2:
+        return None
+    return next(item for item in items if item["build"] not in (to_item["build"], from_item["build"]))
+
+
 def main():
     preflight()
     before = snapshot()
@@ -812,9 +818,9 @@ def main():
             record("each prompt reached the agent exactly once", expected <= set(sent) and all(sent[k] == 1 for k in expected), str(sent))
             record("draft kept across the update", draft(acp, agent_session) == DRAFT, repr(draft(acp, agent_session)))
 
-        if opts.click and len(items) > 2:
+        old = click_start_item(items, from_item, to_item) if opts.click else None
+        if old is not None:
             app.quit()
-            old = next(i for i in items if i["build"] not in (to_item["build"], from_item["build"]))
             shutil.rmtree(path)
             path = install(old, apps)
             app = App(path, config)
