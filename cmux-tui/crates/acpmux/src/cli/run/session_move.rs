@@ -112,7 +112,7 @@ use steps::move_steps;
 mod target_ask;
 
 /// `--timeout`'s default: the longest an `--after-turn` move waits for the running turn.
-pub(crate) const DEFAULT_TURN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
+pub(crate) use crate::mesh_control::DEFAULT_TURN_TIMEOUT;
 
 /// How often a move that waits on something says what (`waiting`).
 const PROGRESS_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
