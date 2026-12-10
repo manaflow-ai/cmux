@@ -193,12 +193,15 @@ await requireBrowserLane("agent-pane-scrollbar-full-height.test.ts", async () =>
         Number(b.getAttribute("aria-posinset")) > Number(a.getAttribute("aria-posinset")) ? b : a,
       );
       const answer = rows.find((row) => row.textContent?.includes("Answer 40:"));
+      const position = last.getAttribute("aria-posinset");
+      const setSize = last.getAttribute("aria-setsize");
       return {
         trackGap: Math.round(main.bottom - view.bottom),
         rowAboveCard: Math.round(card.top - last.getBoundingClientRect().bottom),
         answerAboveCard: answer ? Math.round(card.top - answer.getBoundingClientRect().bottom) : null,
         // The chat has no older pages, so the transcript's last row is the last of the set.
-        lastIsLatest: last.getAttribute("aria-posinset") === last.getAttribute("aria-setsize"),
+        lastIsLatest: position === setSize,
+        latestRow: { position, setSize, id: last.dataset.rowId, text: last.textContent?.slice(0, 120) },
         fromEnd: Math.round(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight),
         cardHeight: Math.round(card.height),
         bar: Math.round(view.right - (view.left + scroller.clientWidth)),
@@ -214,7 +217,10 @@ await requireBrowserLane("agent-pane-scrollbar-full-height.test.ts", async () =>
     // The scroller, and so its scrollbar's track, reaches the pane's bottom edge.
     expect(Math.abs(drawn.trackGap)).toBeLessThanOrEqual(2);
     // Opened at its latest message: the view is at the end, the last row whole above the card.
-    expect({ fromEnd: drawn.fromEnd, lastIsLatest: drawn.lastIsLatest }).toEqual({ fromEnd: 0, lastIsLatest: true });
+    expect({ fromEnd: drawn.fromEnd, lastIsLatest: drawn.lastIsLatest }, JSON.stringify(drawn.latestRow)).toEqual({
+      fromEnd: 0,
+      lastIsLatest: true,
+    });
     expect(drawn.rowAboveCard).toBeGreaterThanOrEqual(-1);
     expect(drawn.answerAboveCard).toBeGreaterThanOrEqual(0);
 
@@ -880,7 +886,7 @@ await requireBrowserLane("agent-pane-scrollbar-full-height.test.ts", async () =>
       await painted(page, 12);
       // The latest row is above the grown card.
       const grown = await measure(page);
-      expect(grown.lastIsLatest).toBe(true);
+      expect(grown.lastIsLatest, JSON.stringify(grown.latestRow)).toBe(true);
       expect(grown.rowAboveCard).toBeGreaterThanOrEqual(-1);
       // The reader scrolls up: the first row comes into view.
       const view = (await page.locator(".acpmux-scroll").boundingBox())!;
