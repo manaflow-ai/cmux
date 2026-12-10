@@ -37,7 +37,7 @@ struct WorkspaceTodoRow: View {
                     .onTapGesture(count: 2) { actions.startEditing(item.id) }
             }
             if !item.attachments.isEmpty {
-                Label { Text(verbatim: "\(item.attachments.count)") } icon: { Image(systemName: "photo.on.rectangle") }
+                Label { Text(verbatim: "\(item.attachments.count)") } icon: { Image(systemName: "photo.stack") }
                     .labelStyle(.titleAndIcon)
                     .foregroundStyle(.secondary)
                     .themedHelp(item.attachments.map(\.name).joined(separator: ", "))
