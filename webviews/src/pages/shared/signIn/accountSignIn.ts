@@ -105,7 +105,7 @@ export type AccountRowWire = {
 };
 
 /** Why a step failed (the daemon's `reason`; anything else is `other`). */
-export type SignInFailure = "not_installed" | "expired" | "cancelled" | "shared_machine" | "other";
+export type SignInFailure = "not_installed" | "expired" | "cancelled" | "shared_machine" | "already_added" | "other";
 
 /** A started sign-in, checked: only a provider's own https page, and Claude's automatic page only
  * when its redirect names the port the daemon gave. */
@@ -206,6 +206,9 @@ export function signInFailure(error: unknown): SignInFailure {
       return "cancelled";
     case "shared_machine":
       return "shared_machine";
+    // acpmux account_sign_in.rs: the page signed in an account already listed (same email).
+    case "already_signed_in":
+      return "already_added";
     default:
       return "other";
   }

@@ -98,7 +98,9 @@ function statusLine(strings: Strings, family: SignInFamily, view: SignInView): s
           ? "signIn.failed.cancelled"
           : view.reason === "shared_machine"
             ? "signIn.failed.sharedMachine"
-            : "signIn.failed.other",
+            : view.reason === "already_added"
+              ? "signIn.failed.alreadyAdded"
+              : "signIn.failed.other",
       );
   }
 }
