@@ -1,0 +1,18 @@
+[step.live-mode-swift]
+job = "mac"
+class = "named"
+timeout = 7200
+reuse = false
+title = "Swift live mode in a tagged DEV app"
+about = "Check in-process patch and rollback and keep workspaces, tabs and terminal shells through both app swaps."
+inputs = [
+  "scripts/measure/live-mode-swift.sh",
+  "scripts/measure/live-mode-swift.py",
+]
+run = '''
+if [[ "${CMUX_CI_CONSOLE_SESSION:-}" != 1 ]]; then
+  echo "Swift live mode needs a display session. Run cmux-ci run --step live-mode-swift --display --ref SHA." >&2
+  exit 2
+fi
+bash scripts/measure/live-mode-swift.sh .build/live-mode-swift
+'''
