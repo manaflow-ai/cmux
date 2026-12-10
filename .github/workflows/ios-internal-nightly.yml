@@ -118,6 +118,8 @@ jobs:
         run: python3 scripts/ci/ios_internal_builder.py twin --sha "$SHA" --base "$BASE"
 
   archive:
+    # Reads secrets: they come only through the secrets-only environment, never off a pull_request.
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: Archive (unsigned, no secrets)
     # !cancelled(): a failed picker leaves its outputs empty and the archive takes the fallback.
     if: "!cancelled() && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder'"

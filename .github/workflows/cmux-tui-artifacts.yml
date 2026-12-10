@@ -285,6 +285,8 @@ jobs:
   # The dispatch joins the queue (inputs.queue): if a push already started the next build, it builds nothing.
   next-feat-build:
     name: build the feat-cmux-next head that landed during this build
+    # Reads secrets: they come only through the secrets-only environment, never off a pull_request.
+    environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     needs: [coalesce, coalesce-ended]
     if: ${{ always() && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && needs.coalesce.outputs.flight != '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-xl' || 'cmux-linux' }}

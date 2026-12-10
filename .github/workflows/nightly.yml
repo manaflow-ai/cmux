@@ -308,7 +308,7 @@ jobs:
             if [[ "$CI_INFRA_PIN" =~ ^[0-9a-f]{40}$ ]]; then how="frozen by vars.CI_INFRA_PIN"
             else echo "::warning::vars.CI_INFRA_PIN is not a full commit sha: this job runs its in-tree scripts/ci"; exit 0; fi
           fi
-          # Fail-soft (Leo, 2026-12-10: "WHY WOULD IT GIVE UP"): a missed fetch never fails the job; it runs its own
+          # Fail-soft (Leo, 2026-12-10: "WHY WOULD IT GIVE UP"): a missed download never fails the job; it runs its own
           # checkout's scripts/ci. Runs 48480828322 and others died here on one slow fetch.
           fail() { echo "::warning::$1: this job runs its in-tree scripts/ci"; exit 0; }
           work=$(mktemp -d "$RUNNER_TEMP/ci-infra.XXXXXXXX") || fail "no room for the cmux-infra tree"
