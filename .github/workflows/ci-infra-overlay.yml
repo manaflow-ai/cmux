@@ -87,8 +87,15 @@ jobs:
 
   fetch:
     name: cmux-infra scripts/ci at ci-stable
+    # Pushes, schedules and dispatches of a caller that is not public pass CI_INFRA_DEPLOY_KEY here (pull
+    # requests and inputs.public callers take fetch-public), so this job names an environment
+    # (tests/test_supplychain_security.py). ci-routing-agent has no branch policy or secrets; deployment: false records
+    # no deployment per run.
+    environment:
+      name: ci-routing-agent
+      deployment: false
     # Every other event of a caller that is not dispatchable (push, schedule, NIGHTLY's callers) keeps the key read on
-    # owned runners.
+    # owned runners. A fork's pull_request_target run starts neither job.
     if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && github.event_name != 'pull_request' && !inputs.public }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-gate' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 5

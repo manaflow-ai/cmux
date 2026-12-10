@@ -9,7 +9,7 @@ restore/record around their build; the fat legs restored a dependency-only rust-
 recompiled every workspace crate, 916-1008 s per build step (runs 43630816742, 43630990255).
 
 This pins the fat legs' wiring:
-- each shipped target mounts its own sticky disk on feat-cmux-next pushes, keyed apart from
+- each shipped target mounts its own sticky disk on feat-cmux-next pushes and queued dispatches, keyed apart from
   every thin disk (fat and thin objects never mix) and from the other targets;
 - no sticky disk step admits both LTO modes;
 - the rust-cache restore is skipped when the disk is mounted (restore refuses an existing target);
@@ -46,8 +46,7 @@ WARM = ROOT / "scripts" / "ci" / "machine-channel-warm-target.sh"
 MACOS_CROSS = ROOT / "scripts" / "ci" / "macos-cross.sh"
 STICKY = "useblacksmith/stickydisk@"
 SHIPPED = ("x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl", "aarch64-apple-darwin")
-NEXT_PUSH = "github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next'"
-# The pool darwin leg runs on the trees cmux-next dispatches, not only pushes (which skip it).
+# The run-to-completion dispatch runs on the same feat-cmux-next tree as its push.
 NEXT_TREE = "(github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next'"
 
 
@@ -74,7 +73,7 @@ def is_thin(cond: str) -> bool:
 
 
 def fat_mount_for(target: str) -> dict:
-    """The fat sticky disk step a feat-cmux-next push of TARGET mounts, with its key resolved."""
+    """The fat sticky disk step a feat-cmux-next build of TARGET mounts, with its key resolved."""
     found = []
     for s in sticky_steps():
         cond = str(s.get("if", ""))
@@ -95,12 +94,12 @@ def fat_mount_for(target: str) -> dict:
 
 
 class FatWarmWiring(unittest.TestCase):
-    def test_every_shipped_target_mounts_its_own_fat_disk_on_next_pushes(self) -> None:
+    def test_every_shipped_target_mounts_its_own_fat_disk_on_next_builds(self) -> None:
         keys = {}
         for target in SHIPPED:
             mount = fat_mount_for(target)
             cond = str(mount["if"])
-            self.assertIn(NEXT_PUSH, cond, f"{target}: only feat-cmux-next pushes write the disk")
+            self.assertIn(NEXT_TREE, cond, f"{target}: only feat-cmux-next pushes and queued dispatches write the disk")
             self.assertIn("startsWith(runner.name, 'blacksmith')", cond)
             self.assertIn("runner.os == 'Linux'", cond)
             self.assertTrue(mount.get("continue-on-error"), f"{target}: a failed mount is a cold build")
@@ -305,13 +304,7 @@ class ToolchainStamp(unittest.TestCase):
         # The steps after the build read target/<triple>/release, so record's prune must not
         # remove it, also when it is the oldest entry of a disk that is over the bound.
         self.warm("restore", None)
-        target = self.repo / "cmux-tui" / "target"
-        built = target / "aarch64-apple-darwin" / "release" / "cmux-tui"
-        host = target / "release" / "build" / "host.bin"
-        for path in (built, host):
-            path.parent.mkdir(parents=True)
-            path.write_bytes(b"\0" * 300_000)
-        os.utime(target / "aarch64-apple-darwin", (1, 1))
+        built, host = self.recorded_disk()
         self.env["MACHINE_CHANNEL_WARM_MAX_BYTES"] = "450000"
         out = self.warm("record", None)
         self.assertIn("warm target: prune bound 450000 bytes", out)
@@ -324,7 +317,8 @@ class ToolchainStamp(unittest.TestCase):
         self.warm("restore", None)
         built = self.repo / "cmux-tui" / "target" / "aarch64-apple-darwin" / "release" / "cmux-tui"
         built.parent.mkdir(parents=True)
-        built.write_bytes(b"\0" * 300_000)
+        # The limit uses allocated blocks, so the fixture must survive filesystem compression.
+        built.write_bytes(os.urandom(300_000))
         self.env["MACHINE_CHANNEL_WARM_MAX_BYTES"] = "100000"
         out = self.warm("record", None)
         self.assertFalse((self.disk / "target" / "aarch64-apple-darwin").exists(), out)
@@ -337,7 +331,7 @@ class ToolchainStamp(unittest.TestCase):
         host = target / "release" / "build" / "host.bin"
         for path in (triple, host):
             path.parent.mkdir(parents=True)
-            path.write_bytes(b"\0" * 300_000)
+            path.write_bytes(os.urandom(300_000))
         os.utime(target / "aarch64-apple-darwin", (1, 1))
         return triple, host
 
@@ -370,6 +364,9 @@ class PoolRunnerWarmTarget(ToolchainStamp):
         (self.tmp / "bin" / "mountpoint").write_text("#!/bin/sh\nexit 1\n")
         self.env["HOME"] = str(self.tmp / "home")
         self.env["RUNNER_NAME"] = "cmux-runner-pool-e1c-0137-3"
+        # Keep the fixture independent of the host's free space. The short-host test raises
+        # this floor explicitly to exercise the eviction path.
+        self.env["MACHINE_CHANNEL_WARM_POOL_MIN_FREE_BYTES"] = "1"
         self.disk = Path(self.pool_dir())
 
     def pool_dir(self, **env: str) -> str:
