@@ -10,6 +10,16 @@ import { removeDir, tempDir } from "./tmp.ts";
 // so production showed resume n=0 while people waited on exactly that. Every wake for someone's work now leaves one
 // sample: from the request to the agent taking the prompt, with the phases between (Control.resumeSamples).
 
+// The fake agents' delayed dials and turns: cleared when a test's plane stops, so none lands in a stopped plane.
+const timers = new Set<ReturnType<typeof setTimeout>>();
+function later(f: () => void, ms: number) {
+  const h = setTimeout(() => {
+    timers.delete(h);
+    f();
+  }, ms);
+  timers.add(h);
+}
+
 async function until<T>(f: () => T | undefined | false | null, ms = 10_000): Promise<T> {
   const end = Date.now() + ms;
   for (;;) {
@@ -29,7 +39,7 @@ function fakeLink(c: Control, machineId: string, turnMs = 0) {
     if (m.op === "ping" && self.alive) queueMicrotask(() => self.say({ op: "pong", at: m.at }));
     if (m.op === "session.prompt" && self.alive) {
       const p = m;
-      setTimeout(() => self.say({ op: "session.event", sessionId: p.sessionId, ev: { t: "turn_start", id: p.promptId } }), turnMs);
+      later(() => self.say({ op: "session.event", sessionId: p.sessionId, ev: { t: "turn_start", id: p.promptId } }), turnMs);
     }
   });
   self.say = (m) => c.onMachineMessage(machineId, link, m);
@@ -67,7 +77,16 @@ async function plane(onResume: () => void) {
     driver,
     env: { ...process.env, CLOUD_TS_LINK_PROBE_MS: "300" },
   });
-  return { app, seen, stop: () => (app.stop(), removeDir(dataDir)) };
+  return {
+    app,
+    seen,
+    stop: () => {
+      for (const h of timers) clearTimeout(h);
+      timers.clear();
+      app.stop();
+      removeDir(dataDir);
+    },
+  };
 }
 
 async function chatOn(c: Control) {
@@ -90,12 +109,13 @@ test("an idle-paused machine woken by a prompt yields one resume sample with ord
     let second: ReturnType<typeof fakeLink> | undefined;
     wake = () => {
       first.alive = false;
-      setTimeout(() => (second = fakeLink(c, machineId, 30)), 60);
+      later(() => (second = fakeLink(c, machineId, 30)), 60);
     };
     const asked = Date.now();
     await c.prompt(t.id, "again");
     await until(() => c.resumeSamples().length > 0);
     const [s, ...more] = c.resumeSamples();
+    if (!s) throw new Error("no resume sample");
     expect(more).toEqual([]);
     expect(second!.prompts().length).toBe(1);
     expect(s).toMatchObject({ machineId, threadId: t.id, via: "prompt" });
@@ -140,14 +160,36 @@ test("a machine woken through the API yields one sample, ready at its link", asy
     await c.pauseMachine(machineId);
     wake = () => {
       first.alive = false;
-      setTimeout(() => fakeLink(c, machineId), 40);
+      later(() => fakeLink(c, machineId), 40);
     };
     await c.resumeMachine(machineId);
     const [s, ...more] = await until(() => (c.resumeSamples().length ? c.resumeSamples() : undefined));
+    if (!s) throw new Error("no resume sample");
     expect(more).toEqual([]);
     expect(s).toMatchObject({ machineId, threadId: null, via: "machine" });
     expect(s.marks.linked).toBe(s.marks.ready!);
     expect(s.marks.provider_resumed).toBeLessThanOrEqual(s.marks.linked!);
+  } finally {
+    stop();
+  }
+}, 30_000);
+
+test("an agent that dials in before the provider answers still leaves the provider's mark on the sample", async () => {
+  const { app, stop } = await plane(() => {});
+  try {
+    const c = app.control;
+    const { machineId, first } = await chatOn(c);
+    await c.pauseMachine(machineId);
+    // The agent dials in while the provider's resume call is still out (the fake answers 20 ms after the ask).
+    first.alive = false;
+    later(() => fakeLink(c, machineId), 5);
+    await c.resumeMachine(machineId);
+    const s = await until(() => c.resumeSamples().find((r) => r.marks.provider_resumed !== undefined));
+    expect(c.resumeSamples().length).toBe(1);
+    expect(s).toMatchObject({ machineId, threadId: null, via: "machine" });
+    expect(s.marks.linked).toBe(s.marks.ready!);
+    expect(s.marks.provider_resumed).toBeGreaterThanOrEqual(s.marks.linked!);
+    expect(s.ready_ms).toBe(s.marks.ready!);
   } finally {
     stop();
   }
