@@ -10,7 +10,8 @@ import XCTest
 /// from accessibility; each case attaches its screen, light and dark.
 final class TopToastPlacementUITests: XCTestCase {
     override func setUp() {
-        continueAfterFailure = false
+        // Each look runs, so a failure still leaves both frames.
+        continueAfterFailure = true
     }
 
     @MainActor
