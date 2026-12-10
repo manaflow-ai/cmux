@@ -128,7 +128,7 @@ fn delivery_status_boundaries_preserve_retry_and_stop_policy() {
 #[cfg(unix)]
 #[tokio::test]
 async fn stalled_http_request_respects_the_configured_timeout() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let listener =
         tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.expect("bind local test endpoint");
     let address = listener.local_addr().expect("read local test endpoint address");
@@ -148,7 +148,7 @@ async fn stalled_http_request_respects_the_configured_timeout() {
 
 #[cfg(unix)]
 fn test_shared(url: String, cursor_path: PathBuf) -> (Shared, Arc<tokio::sync::Notify>) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let flush_wake = Arc::new(tokio::sync::Notify::new());
     let wake = Arc::clone(&flush_wake);
     let shared = Shared {
@@ -304,7 +304,7 @@ async fn pooled_flush_posts_two_sessions_in_one_body_and_acks_each_cursor() {
 #[cfg(unix)]
 #[tokio::test]
 async fn seeded_secrets_ride_only_in_authorization_and_the_body() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     let token = "SEEDjournalEventsToken-38e1";
     let prompt = "SEEDagentPrompt fix the login bug in /home/person/app-5c7d";

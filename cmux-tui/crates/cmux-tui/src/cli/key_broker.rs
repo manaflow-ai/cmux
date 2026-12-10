@@ -370,7 +370,7 @@ struct Live {
 
 impl Live {
     fn new() -> Result<Self, String> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

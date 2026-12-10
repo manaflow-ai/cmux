@@ -110,7 +110,7 @@ async fn a_socket_that_never_opens_ends_with_no_code() {
 /// `cmux_tui::cli::cloud_pair_invite_watch`.
 #[tokio::test]
 async fn seeded_watch_secret_rides_only_in_the_subprotocol() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     let secret = "SEEDpairWatchSecret-3e8f";
     let request = json!({

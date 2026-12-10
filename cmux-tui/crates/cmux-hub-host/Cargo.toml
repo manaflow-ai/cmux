@@ -12,7 +12,7 @@ workspace = true
 
 [dependencies]
 # The device key (P-256 ECDSA), SHA-256 and the hub's HTTPS and WebSocket over rustls with the
-# ring provider and the platform trust store.
+# aws-lc-rs provider (X25519MLKEM768 first) and the platform trust store.
 ring.workspace = true
 rustls.workspace = true
 rustls-native-certs = "0.8"

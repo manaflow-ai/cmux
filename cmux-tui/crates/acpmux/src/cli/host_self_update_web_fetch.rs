@@ -3,7 +3,7 @@ use super::{Fetch, profile_token};
 use futures::future::BoxFuture;
 
 /// A GET with no redirects, a timeout and a body cap, through the crate's
-/// reqwest and ring rustls provider (as `catalog/fetch.rs`).
+/// reqwest and aws-lc-rs rustls provider (X25519MLKEM768, as `catalog/fetch.rs`).
 pub(super) struct WebFetch {
     /// Refuse plain http: the R2 files and the binaries the controller's
     /// presigned URLs point at are HTTPS. The controller itself is plain
@@ -37,7 +37,7 @@ pub(super) const CONTROLLER_FETCH: WebFetch = WebFetch {
 
 impl WebFetch {
     async fn body(&self, url: &str, max: usize) -> Result<Vec<u8>, String> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let mut builder = crate::happy_dial::http_client();
         if self.profile_token {
             builder = builder.no_proxy(); // a token never goes through an http_proxy

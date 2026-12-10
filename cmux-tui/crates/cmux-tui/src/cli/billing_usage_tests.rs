@@ -265,7 +265,7 @@ fn a_failed_included_read_is_named_missing() {
 /// `cmux_tui::cli::billing_usage`.
 #[test]
 fn seeded_sign_in_rides_only_in_authorization() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     let sign_in = "SEEDbillingUsageBearer-6d1e";
     let source =

@@ -33,7 +33,7 @@ impl Network {
     pub fn in_space(version: &str, space: cmux_build_space::Resolved) -> Result<Self> {
         let space = space.map_err(|error| Error::rejected(error.to_string()))?;
         version.parse::<reqwest::header::HeaderValue>().map_err(|_| invalid())?;
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let http = cmux_egress::blocking_client_builder("cmux_server::pairing::network")
             .https_only(true)
             .redirect(reqwest::redirect::Policy::none())

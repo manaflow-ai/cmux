@@ -802,7 +802,7 @@ fn the_named_vm_api_and_platform_pass_the_gate() {
 #[tokio::test]
 async fn the_carrier_source_sends_its_bearer_and_team_only_in_their_headers() {
     use crate::carrier::answer::CarrierSource as _;
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     let bearer = "SEEDcarrierBearer-9d41";
     let team = "SEEDcarrierTeam-27fe";
@@ -858,7 +858,7 @@ async fn the_carrier_source_sends_its_bearer_and_team_only_in_their_headers() {
 /// for `cmux_tui::carrier::tunnel`.
 #[tokio::test]
 async fn the_tunnel_read_carries_only_its_signed_proof() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     let mut timing = quick();
     timing.refresh_every = Duration::from_millis(20);

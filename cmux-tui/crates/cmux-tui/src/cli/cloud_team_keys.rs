@@ -239,7 +239,7 @@ fn read_key(agent: &str, file: Option<&PathBuf>) -> Result<Zeroizing<String>, Ap
 }
 
 pub(super) fn run(command: &Command, target: &Target) -> Result<Value, ApiError> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let user_agent = concat!("cmux/", env!("CARGO_PKG_VERSION"));
     let (base, http) = cmux_cloud_client::http(
         &target.api,

@@ -18,6 +18,7 @@ mod lock;
 mod model;
 pub mod rate;
 mod report;
+pub mod tls;
 
 pub use anthropic::{session_key, AnthropicModel, AGENT_HEADER, SESSION_HEADER};
 pub use cap::cap_tool_result;

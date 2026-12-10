@@ -378,10 +378,29 @@ struct Worker {
     run: String,
 }
 
+fn tls_client_config() -> std::sync::Arc<rustls::ClientConfig> {
+    static CONFIG: std::sync::OnceLock<std::sync::Arc<rustls::ClientConfig>> =
+        std::sync::OnceLock::new();
+    std::sync::Arc::clone(CONFIG.get_or_init(|| {
+        let roots = rustls::RootCertStore {
+            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+        };
+        let config = rustls::ClientConfig::builder_with_provider(std::sync::Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .expect("aws-lc-rs supports TLS 1.2 and 1.3")
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+        std::sync::Arc::new(config)
+    }))
+}
+
 impl Worker {
     /// POST a JSON body; the status and the JSON answer (None: no answer).
     fn post(&self, body: &Value, timeout: Duration) -> Option<(u16, Option<Value>)> {
         let agent = ureq::AgentBuilder::new()
+            .tls_config(tls_client_config())
             .timeout(timeout)
             .redirects(0)
             .build();
@@ -773,5 +792,103 @@ mod tests {
         assert!(!safe_rel("/abs"));
         assert!(!safe_rel("a b"));
         assert!(!safe_rel(""));
+    }
+
+    #[test]
+    fn worker_post_offers_x25519mlkem768_first() {
+        use std::io::Read;
+        use std::net::TcpListener;
+
+        const X25519_MLKEM768: u16 = 0x11ec;
+        const X25519_KYBER768_DRAFT00: u16 = 0x6399;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let server = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().expect("accept");
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            loop {
+                let n = socket.read(&mut chunk).expect("read");
+                assert!(n > 0, "EOF before complete ClientHello");
+                buf.extend_from_slice(&chunk[..n]);
+                if buf.len() >= 5 && buf[0] == 0x16 {
+                    let mut pos = 0;
+                    let mut handshake = Vec::new();
+                    while pos + 5 <= buf.len() && buf[pos] == 0x16 {
+                        let len = u16::from_be_bytes([buf[pos + 3], buf[pos + 4]]) as usize;
+                        if pos + 5 + len > buf.len() {
+                            break;
+                        }
+                        handshake.extend_from_slice(&buf[pos + 5..pos + 5 + len]);
+                        pos += 5 + len;
+                    }
+                    if handshake.len() >= 4 && handshake[0] == 0x01 {
+                        let hs_len = ((handshake[1] as usize) << 16)
+                            | ((handshake[2] as usize) << 8)
+                            | (handshake[3] as usize);
+                        if handshake.len() >= 4 + hs_len {
+                            let body = &handshake[4..4 + hs_len];
+                            let mut i = 2 + 32;
+                            i += 1 + body[i] as usize;
+                            i += 2 + u16::from_be_bytes([body[i], body[i + 1]]) as usize;
+                            i += 1 + body[i] as usize;
+                            let ext_len = u16::from_be_bytes([body[i], body[i + 1]]) as usize;
+                            i += 2;
+                            let ext_end = i + ext_len;
+                            let mut groups = Vec::new();
+                            let mut shares = Vec::new();
+                            while i + 4 <= ext_end && i + 4 <= body.len() {
+                                let t = u16::from_be_bytes([body[i], body[i + 1]]);
+                                let l = u16::from_be_bytes([body[i + 2], body[i + 3]]) as usize;
+                                i += 4;
+                                let d = &body[i..i + l];
+                                i += l;
+                                if t == 0x000a && d.len() >= 2 {
+                                    let n = u16::from_be_bytes([d[0], d[1]]) as usize;
+                                    let mut j = 2;
+                                    while j + 2 <= 2 + n && j + 2 <= d.len() {
+                                        groups.push(u16::from_be_bytes([d[j], d[j + 1]]));
+                                        j += 2;
+                                    }
+                                } else if t == 0x0033 && d.len() >= 2 {
+                                    let n = u16::from_be_bytes([d[0], d[1]]) as usize;
+                                    let mut j = 2;
+                                    while j + 4 <= 2 + n && j + 4 <= d.len() {
+                                        let g = u16::from_be_bytes([d[j], d[j + 1]]);
+                                        let k = u16::from_be_bytes([d[j + 2], d[j + 3]]) as usize;
+                                        shares.push(g);
+                                        j += 4 + k;
+                                    }
+                                }
+                            }
+                            return (groups, shares);
+                        }
+                    }
+                }
+            }
+        });
+
+        let worker = Worker {
+            url: format!("https://127.0.0.1:{port}/notes"),
+            token: "test-token".into(),
+            run: "run_1".into(),
+        };
+        let _ = worker.post(&json!({"ping": true}), Duration::from_secs(5));
+        let (groups, shares) = server.join().expect("server");
+        assert_eq!(
+            groups.first().copied(),
+            Some(X25519_MLKEM768),
+            "supported_groups must prefer X25519MLKEM768 (0x11ec), got {groups:04x?}"
+        );
+        assert_eq!(
+            shares.first().copied(),
+            Some(X25519_MLKEM768),
+            "key_share must offer X25519MLKEM768 (0x11ec), got {shares:04x?}"
+        );
+        assert!(
+            !groups.contains(&X25519_KYBER768_DRAFT00),
+            "removed Kyber draft 0x6399 must not be offered"
+        );
     }
 }

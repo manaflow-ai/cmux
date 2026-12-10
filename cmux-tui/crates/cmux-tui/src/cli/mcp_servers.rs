@@ -586,7 +586,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         },
         _ => None,
     };
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(r) => r,
         Err(e) => {

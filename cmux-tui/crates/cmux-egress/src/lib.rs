@@ -709,9 +709,16 @@ fn gated_proxy_matcher(site: &'static str, env: Env) -> reqwest::Proxy {
     reqwest::Proxy::custom(move |url| gated_proxy(url, site, &env))
 }
 
+/// Installs rustls's aws-lc-rs provider as the process default, unless one is installed: it offers the
+/// post-quantum X25519MLKEM768 key exchange first. rustls is built with both the ring and aws-lc-rs
+/// providers, so a `ClientConfig::builder()` before a default is installed panics; reqwest and
+/// tokio-tungstenite (a `wss://` connect without a connector) both call it.
+pub fn install_tls_provider() {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+}
+
 fn install_crypto_provider() {
-    // reqwest is built without a default rustls provider; a client built before one is installed panics.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    install_tls_provider();
     // Every gated builder comes through here: the person's proxy is theirs to name.
     allow_proxy_env();
 }
@@ -857,6 +864,7 @@ pub mod ws {
         disable_nagle: bool,
         connector: Option<Connector>,
     ) -> Connected {
+        crate::install_tls_provider();
         if let Some((addr, tls)) = capture_route(&request) {
             let stream = TcpStream::connect(addr).await.map_err(WsError::Io)?;
             return tokio_tungstenite::client_async_tls_with_config(

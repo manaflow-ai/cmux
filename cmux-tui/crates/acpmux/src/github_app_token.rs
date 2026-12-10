@@ -460,7 +460,7 @@ async fn mint_in(
         tracing::warn!("github app token: {e}");
         app_error("build_space")
     })?;
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let client = crate::happy_dial::http_client()
         .default_headers(cmux_build_space::headers_for(space.as_ref()))
         .redirect(reqwest::redirect::Policy::none())

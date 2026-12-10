@@ -565,7 +565,7 @@ impl Platform {
         credential: String,
         timeout: Duration,
     ) -> Result<Self, Failure> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let internal = |e: &dyn std::fmt::Display| Failure::new("internal", e.to_string());
         let mut rt = tokio::runtime::Builder::new_current_thread();
         let runtime = rt.enable_all().build().map_err(|e| internal(&e))?;

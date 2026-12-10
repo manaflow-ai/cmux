@@ -113,7 +113,7 @@ impl HostedForum {
     /// The forum at `url` for `team`, signed in with the agent `key`.
     fn at(url: String, team: String, key: String) -> Slot {
         // reqwest is built without a default TLS provider (as `github_status.rs` does).
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let headers = cmux_build_space::headers()
             .map_err(|_| "The hosted forum is off: this build's space is unusable.".to_owned())?;
         let http = cmux_egress::client_builder("acpmux::hub::forum_hosted")

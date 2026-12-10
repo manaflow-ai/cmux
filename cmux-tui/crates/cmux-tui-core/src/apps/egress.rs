@@ -133,7 +133,7 @@ impl Fetcher for HttpFetcher {
             code: "operation.failed",
             message: e.to_string(),
         };
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

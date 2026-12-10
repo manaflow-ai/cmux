@@ -766,7 +766,7 @@ fn create_on_a_machine_without_client_sessions_still_fails() {
 /// gets no request (lens review 2026-11-05, finding 2).
 #[test]
 fn a_machine_from_another_backend_is_refused_before_any_request() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let (origin, seen) = fake(1);
     let here = Scope::new(&origin, Some("team_a")).unwrap();
     let elsewhere = Scope::new("https://cloud-api.cmux.dev", Some("team_a")).unwrap();
@@ -849,7 +849,7 @@ fn a_refused_cloud_api_names_nothing() {
 /// `cmux_tui::cli::cloud_client_session`.
 #[test]
 fn seeded_secrets_ride_only_in_authorization_the_team_header_and_the_exec_body() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     let credential = "SEEDclientSessionBearer-a5d1";
     let team = "SEEDclientSessionTeam-62f0";

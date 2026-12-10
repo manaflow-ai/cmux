@@ -187,9 +187,9 @@ pub async fn run(config: ServerConfig) -> Result<(), String> {
         MAX_ORPHAN_SCAN_ENTRIES,
     )
     .await;
-    // Ring keeps the mandatory sidecar build self-contained. Reqwest's default
-    // AWS-LC provider adds an undeclared CMake prerequisite to every Xcode build.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    // AWS-LC (`aws-lc-sys` via `cc`, no CMake or NASM) offers hybrid post-quantum
+    // X25519MLKEM768 first for outbound remote diff fetches.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
         .await
         .map_err(|error| error.to_string())?;

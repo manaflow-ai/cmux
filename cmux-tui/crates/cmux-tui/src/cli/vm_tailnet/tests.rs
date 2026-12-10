@@ -345,7 +345,7 @@ fn form_fields_are_escaped() {
 /// tests/egress_seeded.json names this test for the `cmux_tui::vm_tailnet` gate site.
 #[test]
 fn seeded_credentials_ride_only_to_the_server_that_mints() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     let oauth = Secret::new("tskey-client-SEEDid42-SEEDtailscaleOauthSecret8f3a");
     let api_key = Secret::new("SEEDheadscaleApiKey-5d2c");
