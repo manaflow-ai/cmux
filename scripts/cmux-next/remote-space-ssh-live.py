@@ -400,7 +400,7 @@ def chat_pane_of(opened, ws, before, exclude=()):
     def found():
         for pane in (tab.get("pane"), made.get("pane"), None):
             reply = replies[str(pane)] = chat("chat_state", pane=pane)
-            if "error" not in reply and (pane or reply.get("pane")) not in exclude:
+            if "error" not in reply and (pane or reply.get("pane")) not in exclude and (pane or reply.get("pane") or not exclude):
                 return pane or reply.get("pane") or "focused"
             fresh = [p for p in reply.get("agent_panes") or [] if p not in exclude]
             if pane is None and len(fresh) == 1:
@@ -671,7 +671,7 @@ def chat_lane():
     new_pane = wait(lambda: next((t["pane"] for t in tabs(workspaces().get(S["ws"])) if t["pane"] not in panes_before), None),
                     "the split's new pane", 30)
     opened = act("palette.newAgentChat", {"cwd": REMOTE_DIR, "harness": HARNESS}, target={"kind": "pane", "id": new_pane})
-    pane, shown = chat_pane_of(opened, S["ws"], set(S.get("other_chat_panes") or ()))
+    pane, shown = chat_pane_of(opened, S["ws"], set(), exclude=set(S.get("other_chat_panes") or ()))
     S["chat_pane"] = pane
     if not shown:
         raise RuntimeError("no pane shows the chat's agent view: debug.agent_pane cannot drive it")
@@ -887,7 +887,7 @@ def new_chat_beside_host(cid, why):
     opened = act("palette.newAgentChat", {"cwd": REMOTE_DIR, "harness": HARNESS}, target={"kind": "pane", "id": remote_tab["pane"]})
     reason = str(((opened.get("error") or {}).get("data") or {}).get("reason") or (opened.get("error") or {}).get("message") or "")
     made = (opened.get("result") or {}) if isinstance(opened.get("result"), dict) else {}
-    chat_tab = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t["id"] not in before
+    chat_tab = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t["id"] not in before and str(t["id"]).startswith("tab_")
                                   and t.get("kind") not in ("terminal", "pty", "browser", "remote-terminal")), None),
                     "the new chat tab", 10 if reason else 30)
     origin_after = rpc("debug.remote.origin", {"pane": remote_tab["pane"]})
@@ -920,7 +920,6 @@ def new_chat_beside_host(cid, why):
     if not state.get("sessionId"):
         note(f"{cid} new_chat", reply=chat("new_chat", pane=cpane, harness=HARNESS, cwd=REMOTE_DIR))
     session = trust_then_session(cpane)
-    S.setdefault("host_chats_here", []).append({"pane": cpane, "tab": chat_tab["id"], "session": session, "cid": cid})
     path, word = f"{REMOTE_DIR}/{cid}-edit.txt", f"{cid}-{random.randint(10**5, 10**6)}"
     sent = chat("send_prompt", pane=cpane, text=f"rs-proof: {path} {word} 3 100 {PORT}")
     replies = lambda: "".join(r.get("text") or "" for r in chat_state(cpane).get("transcript") or [] if r.get("kind") == "assistant")  # noqa: E731
@@ -928,8 +927,10 @@ def new_chat_beside_host(cid, why):
     fields = dict(re.findall(r"(host|pid|cwd)=(\S+)", said))
     on_host = ssh(f"ps -o pid=,args= -p {fields['pid']}") if fields.get("pid", "").isdigit() else ""
     content = ssh(f"cat {path}")
-    check("chat", cid, fields.get("host") == host_name and "agent.py" in on_host and content == word and not os.path.exists(path),
-          sent=sent, said=said[:200], ps_on_host=on_host, host_file=content, session=session, **evidence)
+    if check("chat", cid, fields.get("host") == host_name and "agent.py" in on_host and content == word and not os.path.exists(path),
+             sent=sent, said=said[:200], ps_on_host=on_host, host_file=content, session=session, **evidence):
+        # Only a chat that ran on the host is C7L's host chat.
+        S.setdefault("host_chats_here", []).append({"pane": cpane, "tab": chat_tab["id"], "session": session, "cid": cid})
 
 
 @owns("C6")
@@ -937,8 +938,10 @@ def mixed_chat_before():
     try:
         new_chat_beside_host("C6", "before the link drop")
     finally:
-        # No agent view keeps the focus: C1 finds its own chat's pane, never C6's (rs-chatp-diag drove C6's chat as C1's).
-        act("tab.focus", target={"kind": "tab", "id": S["local_term"]})
+        # Back where the browser lane left the window (the Space, its browser tab): C1 opens its chat there, and no
+        # agent view of C6 keeps the focus (rs-chatp-diag drove C6's chat as C1's).
+        act("space.switch", {"space": S["space"]})
+        act("tab.focus", target={"kind": "tab", "id": S["browser"]})
 
 
 @owns("C6b", "T8")
@@ -954,18 +957,20 @@ def mixed_chat_after():
     made = act("newSurface", {}, target={"kind": "tab", "id": remote_tab["id"]})
     new_tab = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t["id"] not in before
                                  and t.get("kind") in ("terminal", "pty", "remote-terminal")), None), "the new terminal tab", 30) or {}
-    marker = f"RSPROOF-T8-{random.randint(10**5, 10**6)}"
-    line, on_host = None, ""
+    # The new shell writes the host's name and its pid to a file: the file must be on the host, not on this Mac (the
+    # screen text of a reference tab is not read here; rs-chatp-diag2 read none).
+    path = f"{REMOTE_DIR}/t8-shell.txt"
     if new_tab.get("id"):
         act("tab.focus", target={"kind": "tab", "id": new_tab["id"]})
-        send(new_tab["id"], f"printf '{marker} host=%s pid=%s\\n' \"$(hostname)\" \"$$\"\n")
-        line = wait(lambda: next((l for l in terminal_text(new_tab["id"]).splitlines() if l.startswith(marker)), None), "T8 marker", 30)
-    fields = dict(part.split("=", 1) for part in (line or "").split()[1:] if "=" in part)
-    if fields.get("pid", "").isdigit():
-        on_host = ssh(f"ps -o pid=,comm= -p {fields['pid']}")
+        send(new_tab["id"], f"printf 'host=%s pid=%s\\n' \"$(hostname)\" \"$$\" > {path}\n")
+    content = wait(lambda: (lambda c: c if c.startswith("host=") else None)(ssh(f"cat {path} 2>/dev/null")), "the T8 shell's file on the host", 30) or ""
+    fields = dict(part.split("=", 1) for part in content.split() if "=" in part)
+    on_host = ssh(f"ps -o pid=,comm= -p {fields['pid']}") if fields.get("pid", "").isdigit() else ""
+    new_origin = rpc("debug.remote.origin", {"pane": new_tab.get("pane")}) if new_tab.get("pane") else {}
     check("terminal", "T8", new_tab.get("kind") == "remote-terminal" and fields.get("host") == host_name and bool(on_host)
-          and not on_host.startswith("ERROR") and local_terminals() == local_before, host_tab=remote_tab, host_tab_selected=selected,
-          origin=origin, made=made, new_tab=new_tab, line=line, ps_on_host=on_host,
+          and not on_host.startswith("ERROR") and not os.path.exists(path) and local_terminals() == local_before,
+          host_tab=remote_tab, host_tab_selected=selected, origin=origin, made=made, new_tab=new_tab, host_file=content,
+          ps_on_host=on_host, new_tab_origin=(new_origin.get("pane") or {}).get("tabs"),
           new_local_terminals=sorted(set(local_terminals()) - set(local_before)))
 
 
