@@ -17,6 +17,17 @@ on:
       - ".github/actions/**"
       - "scripts/ci/**"
       - "scripts/nightly-sim/**"
+      - ".github/workflows/cmux-next.yml"
+      - "scripts/dev-build.py"
+      - "scripts/cmux-next/dev_cas_seed.py"
+      - "tests/test_git_fetch_retry.py"
+      - "tests/test_fetch_run_artifact.py"
+      - "tests/test_cmux_next_dev_cas_seed.py"
+      - "tests/test_dev_release_product_reuse.py"
+      - "tests/test_dev_build_stop.py"
+      - "tests/test_nightly_next_notary_handoff.py"
+      - "tests/test_nightly_unsigned_resume.py"
+      - "tests/test_nightly_next_feed_rollback.py"
       - "scripts/cmux-next/lib/origin-net.sh"
   workflow_dispatch:
 
@@ -61,6 +72,10 @@ jobs:
       - name: Simulate every scenario
         timeout-minutes: 5
         run: python3 scripts/nightly-sim/sim.py -v
+
+      - name: Execute isolated NIGHTLY and DEV fault fixtures
+        timeout-minutes: 6
+        run: python3 scripts/nightly-sim/fault_matrix.py
 
       # Detector: the ref NIGHTLY's "Run cmux-infra's CI scripts" step reads (nightly.yml &ci-infra-scripts) exists, so
       # a rename or a stale vars.CI_INFRA_PIN fails this pull request, not the next NIGHTLY. Anonymous, as the step reads.
