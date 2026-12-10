@@ -16,19 +16,37 @@ final class AgentRaceStore {
     init(source: any AgentSessionSource) { self.source = source }
 
     func observe() async {
-        // Install the listener before the read, so an update during the RPC cannot be lost.
+        // Keep consuming live records while a list RPC is in flight. One refresh worker
+        // coalesces reconnect notices without creating a task for every event.
         let events = source.raceEvents()
-        await refresh()
-        for await event in events {
-            guard !Task.isCancelled else { return }
-            switch event {
-            case .changed(let race): receive(race)
-            case .refresh: await refresh()
+        let refreshes = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { @MainActor in
+                defer { refreshes.continuation.finish() }
+                // A source without live events still gets its initial list read.
+                refreshes.continuation.yield(())
+                for await event in events {
+                    guard !Task.isCancelled else { return }
+                    switch event {
+                    case .changed(let race): self.receive(race)
+                    case .refresh: refreshes.continuation.yield(())
+                    }
+                }
+            }
+            group.addTask { @MainActor in
+                for await _ in refreshes.stream {
+                    guard !Task.isCancelled else { return }
+                    await self.refresh()
+                }
+            }
+            for await _ in group {
+                if Task.isCancelled { group.cancelAll() }
             }
         }
     }
 
     func refresh() async {
+        guard !Task.isCancelled else { return }
         guard !refreshing else { refreshAgain = true; return }
         refreshing = true
         loading = races.isEmpty
@@ -38,6 +56,7 @@ final class AgentRaceStore {
             do {
                 let heldAtStart = Dictionary(uniqueKeysWithValues: races.map { ($0.id, $0) })
                 let listed = try await source.races()
+                guard !Task.isCancelled else { return }
                 // Keep a newer live update when a read started before it was persisted.
                 let heldByID = Dictionary(uniqueKeysWithValues: races.map { ($0.id, $0) })
                 let listedIDs = Set(listed.map(\.id))
@@ -49,7 +68,9 @@ final class AgentRaceStore {
                 } + races.filter { held in heldAtStart[held.id] != held && !listedIDs.contains(held.id) }
                 sort()
                 error = nil
-            } catch { self.error = UserFacingError.message(error) }
+            } catch {
+                if !Task.isCancelled { self.error = UserFacingError.message(error) }
+            }
         } while refreshAgain && !Task.isCancelled
     }
 

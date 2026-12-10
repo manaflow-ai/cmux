@@ -8,12 +8,20 @@ import Testing
         var listed: [AgentModelRace] = []
         var failure = false
         var onList: (() async -> Void)?
+        var listCount = 0
+        var activeLists = 0
+        var maxActiveLists = 0
+        var finishRaceEvents = false
         var starts: [(String, [AgentRaceTarget], AgentRaceTarget)] = []
         var cancellations: [String] = []
         var changed: AsyncStream<AgentRaceEvent>.Continuation?
         func events() -> AsyncStream<AgentSessionEvent> { AsyncStream { $0.finish() } }
         func send(_ intent: AgentClientIntent) {}
         func races() async throws -> [AgentModelRace] {
+            listCount += 1
+            activeLists += 1
+            maxActiveLists = max(maxActiveLists, activeLists)
+            defer { activeLists -= 1 }
             let snapshot = listed
             await onList?()
             if failure { throw AgentFeatureUnavailable("offline") }
@@ -30,7 +38,10 @@ import Testing
             return try AgentRaceTests.race(state: "cancelled", at: 2)
         }
         func raceEvents() -> AsyncStream<AgentRaceEvent> {
-            AsyncStream { changed = $0 }
+            AsyncStream {
+                changed = $0
+                if finishRaceEvents { $0.finish() }
+            }
         }
     }
 
@@ -130,6 +141,103 @@ import Testing
         source.onList = { model.receive(completed) }
         await model.refresh()
         #expect(model.races.first?.state == "completed")
+    }
+
+    @Test func observationConsumesLiveCompletionDuringItsInitialList() async throws {
+        let source = Source()
+        source.listed = [try Self.race()]
+        let release = AsyncStream<Void>.makeStream()
+        source.onList = { for await _ in release.stream { break } }
+        let model = AgentRaceStore(source: source)
+        let observer = Task { await model.observe() }
+        defer {
+            release.continuation.finish()
+            source.changed?.finish()
+            observer.cancel()
+        }
+        try await until { source.listCount == 1 }
+        source.changed?.yield(.changed(try Self.race(state: "completed")))
+        try await until { model.races.first?.state == "completed" }
+        #expect(model.loading)
+        source.changed?.finish()
+        release.continuation.finish()
+        await observer.value
+        #expect(model.races.first?.state == "completed")
+        #expect(!model.loading)
+    }
+
+    @Test func observationConsumesLiveCompletionAndCoalescesRefreshNoticesDuringAList() async throws {
+        let source = Source()
+        source.listed = [try Self.race()]
+        let release = AsyncStream<Void>.makeStream()
+        source.onList = {
+            if source.listCount == 2 { for await _ in release.stream { break } }
+        }
+        let model = AgentRaceStore(source: source)
+        let observer = Task { await model.observe() }
+        defer {
+            release.continuation.finish()
+            source.changed?.finish()
+            observer.cancel()
+        }
+        try await until { source.listCount == 1 && source.activeLists == 0 }
+        source.changed?.yield(.refresh)
+        try await until { source.listCount == 2 }
+        for _ in 0..<20 { source.changed?.yield(.refresh) }
+        source.changed?.yield(.changed(try Self.race(state: "completed")))
+        try await until { model.races.first?.state == "completed" }
+        #expect(source.activeLists == 1)
+        source.listed = [try Self.race(state: "completed")]
+        source.changed?.finish()
+        release.continuation.finish()
+        await observer.value
+        #expect(model.races.first?.state == "completed")
+        #expect(source.listCount == 3)
+        #expect(source.maxActiveLists == 1)
+    }
+
+    @Test func anAlreadyFinishedEventStreamStillReadsItsInitialList() async throws {
+        let source = Source()
+        source.listed = [try Self.race(state: "completed")]
+        source.finishRaceEvents = true
+        let model = AgentRaceStore(source: source)
+        await model.observe()
+        #expect(source.listCount == 1)
+        #expect(model.races.first?.state == "completed")
+    }
+
+    @Test func cancellingObservationCancelsItsSuspendedReadAndEventConsumer() async throws {
+        let source = Source()
+        source.listed = [try Self.race()]
+        let release = AsyncStream<Void>.makeStream()
+        source.onList = { for await _ in release.stream { break } }
+        let model = AgentRaceStore(source: source)
+        let observer = Task { await model.observe() }
+        defer {
+            release.continuation.finish()
+            source.changed?.finish()
+            observer.cancel()
+        }
+        try await until { source.activeLists == 1 }
+        observer.cancel()
+        await observer.value
+        #expect(source.activeLists == 0)
+        #expect(!model.loading)
+        #expect(model.races.isEmpty)
+        #expect(model.error == nil)
+        let events = try #require(source.changed)
+        guard case .terminated = events.yield(.refresh) else {
+            Issue.record("The cancelled observer kept its event consumer alive")
+            return
+        }
+    }
+
+    private func until(_ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !condition(), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(condition())
     }
 
     @Test func errorsRemainRetryableAndFreshDataClearsThem() async throws {
