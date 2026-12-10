@@ -112,7 +112,8 @@ public final class SettingsHarnesses {
             "problem": problem.map(JSONValue.string) ?? .null,
             "jobs": updateState(),
             "accounts": accountsState,
-            "harnesses": .array(rows.map { row -> JSONValue in
+            // The Cloud bridge is no harness a person set up (``AcpmuxHarnessRow/isCloudBridge``).
+            "harnesses": .array(rows.filter { !$0.isCloudBridge }.map { row -> JSONValue in
                 let health = health[row.id]
                 let update = health?["update"].flatMap { plan -> JSONValue? in
                     guard let command = plan["command"]?.stringValue else { return nil }
@@ -120,13 +121,15 @@ public final class SettingsHarnesses {
                 }
                 return [
                     "id": .string(row.id), "name": row.name.map(JSONValue.string) ?? .null, "kind": .string(row.kind),
-                    "source": .string(row.source), "problem": row.problem.map(JSONValue.string) ?? .null,
+                    "source": .string(row.source), "problem": Self.problem(row, health).map(JSONValue.string) ?? .null,
                     "version": health?["version"]?.stringValue.map(JSONValue.string) ?? .null,
                     "latest": health?["latest"]?.stringValue.map(JSONValue.string) ?? .null,
                     // Which install it is: two profiles of one binary get one update card.
                     "path": health?["path"]?.stringValue.map(JSONValue.string) ?? .null,
                     "package": health?["package"]?.stringValue.map(JSONValue.string) ?? .null,
                     "outdated": .bool(health?["outdated"]?.boolValue ?? false),
+                    // Below the floor cmux runs (acpmux `minimum.rs`): the only Update prompt a Connect dialog shows.
+                    "updateNeeded": .bool(health?["updateNeeded"]?.boolValue ?? false),
                     "auth": .string(health?["auth"]?.stringValue ?? "unknown"),
                     "update": update ?? .null,
                     // The update owner runs only npm, Bun and native installations; others show no Update.
