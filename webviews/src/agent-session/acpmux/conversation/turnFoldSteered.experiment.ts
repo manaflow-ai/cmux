@@ -6,10 +6,11 @@ import { defineExperiment } from "../../../experiments/experiment";
 /// folds for one turn (Leo, 2026-11-07: "there's two competing sort of folds in here", "this could have
 /// been, like, tucked inside the worked for", "when you open the worked for, that, like, finished two,
 /// whatever, that's already automatically expanded"). Compare in `agent-pane.one-fold-per-turn`.
-/// The default, `in-order`, folds each stretch where it ran: the turn's Worked for ends at a message
+/// The shipped `nested-open` arm keeps every run inside one Worked for and opens the nested run lines
+/// with it. The `in-order` arm folds each stretch where it ran: the turn's Worked for ends at a message
 /// that came in mid-turn (the person's steer, another agent's message) and the work after it folds
-/// under its own line below it. The other arms drew one Worked for at the turn's top, which pulled the
-/// work after the message up above it (Leo, 2026-11-11: "it sort of, like, steals commands that came
+/// under its own line below it. That arm drew one Worked for at the turn's top, which pulled the work
+/// after the message up above the steer (Leo, 2026-11-11: "it sort of, like, steals commands that came
 /// in, perhaps, like, in between something, and it just shunts them to the top, like it rewrites the
 /// transcript in a way").
 /// Two more arms for Leo's steered-turn pick (hq#18554 section 4, 2026-11-22: "these cases are maybe
@@ -63,5 +64,5 @@ export const turnFoldSteered = defineExperiment({
       description: "Before: the run lines around the steer's reply draw beside the closed Worked for.",
     },
   },
-  defaultArm: "in-order",
+  defaultArm: "nested-open",
 });

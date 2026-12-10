@@ -7,7 +7,7 @@
 // and the replies and the steer it never hides (cmux#37245), and no run line beside them; opened, its
 // run lines draw already open. A turn without a steer folds as before.
 // Gallery: agent-pane.one-fold-per-turn.
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
@@ -66,11 +66,8 @@ const view = (rows: AcpmuxRow[], family: string | undefined, open = false) =>
 /// A row that folds something away at the top level: the turn's Worked for or a run's line.
 const folds = (rows: AcpmuxRow[]) => rows.filter((shown) => shown.kind === WORKED || shown.kind === "activity");
 
-// The one-fold arms (turnFoldSteered `nested-open`, the default before the in-order fold); the
-// in-order default is turn-fold-in-order.test.ts's.
-beforeEach(() => {
-  globalThis.cmuxExperiments = { "turn-fold-steered": "nested-open" };
-});
+// The one-fold arm is the shipped default. The in-order alternative is covered separately in
+// turn-fold-in-order.test.ts with its arm selected explicitly.
 afterEach(() => {
   globalThis.cmuxExperiments = undefined;
 });
