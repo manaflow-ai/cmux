@@ -80,7 +80,7 @@ jobs:
     with:
       name: ios-beta-testflight
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # First, before anything builds or reads a secret: who started the run, and what it builds.
   guard:
