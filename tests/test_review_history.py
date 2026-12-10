@@ -91,6 +91,25 @@ class CollectFloorGuard(unittest.TestCase):
             self.assertFalse(cursor.exists(), "the cursor of a finished sweep was kept")
         self.assertFalse([q for q in calls if "search(" in q])
 
+    def test_a_quota_blocked_restart_keeps_the_cache_and_cursor(self):
+        def fake_graphql(query, variables):
+            self.assertNotIn("search(", query, "a search page was sent below the floor")
+            return {"rateLimit": {"cost": 1, "remaining": 6, "resetAt": "2026-01-01T00:00:00Z"}}
+
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / "cache.jsonl"
+            cursor = Path(directory) / "cache.jsonl.cursor"
+            cache.write_text('{"number": 1}\n')
+            cursor.write_text("2026-08-02 abc")
+            args = argparse.Namespace(
+                repo="manaflow-ai/cmux", since="2026-08-01", until="2026-08-05", window_days=2,
+                cache=str(cache), page=20, max_pages=5, floor=10, restart=True, command="collect",
+            )
+            with mock.patch.object(review_history, "graphql", fake_graphql), contextlib.redirect_stderr(io.StringIO()):
+                review_history.collect(args)
+            self.assertEqual(cache.read_text(), '{"number": 1}\n', "a quota-blocked restart emptied the cache")
+            self.assertEqual(cursor.read_text(), "2026-08-02 abc")
+
 
 if __name__ == "__main__":
     unittest.main()
