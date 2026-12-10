@@ -378,8 +378,15 @@ class NightlyNextOneJobTests(unittest.TestCase):
         one_steps = jobs["nightly-next-one"].get("steps") or []
         hand = next(step for step in one_steps if step.get("name") == "Hand the deltas job its inputs")
         self.assertEqual(hand.get("id"), "deltas-inputs")
+        self.assertEqual(
+            hand.get("run"),
+            "bash scripts/ci/nightly-steps/inline-27-hand-the-deltas-job-its-inputs.sh",
+        )
+        hand_script = (ROOT / "scripts/ci/nightly-steps/inline-27-hand-the-deltas-job-its-inputs.sh").read_text(
+            encoding="utf-8"
+        )
         for name in ("build", "dmg", "dmg_release", "appcast", "min_system"):
-            self.assertIn(f'echo "{name}=', hand.get("run", ""))
+            self.assertIn(f'echo "{name}=', hand_script)
         job = jobs["nightly-next-deltas"]
         self.assertIn("nightly-next-one", job.get("needs") or [])
         self.assertIn("needs.nightly-next-one.outputs.feed_written == 'true'", one_line(job.get("if")))
@@ -414,9 +421,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertLess(sdk, stray)
         self.assertIn("refuse_stray_processes.py", steps[stray].get("run", ""))
         secrets = [i for i, b in enumerate(blobs) if "secrets." in b]
-        # The pinned CI-infra bootstrap runs twice before publication; the hold above keeps both
-        # secret-backed bootstrap steps behind the whole-Mac claim as well.
-        self.assertEqual(secrets, [3, 5, read_r2, build, upload])
+        self.assertEqual(secrets, [read_r2, build, upload])
         self.assertEqual(
             set(re.findall(r"secrets\.([A-Za-z0-9_]+)", blobs[read_r2])),
             {"NIGHTLY_NEXT_R2_ACCESS_KEY_ID", "NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY", "NIGHTLY_NEXT_R2_ACCOUNT_ID"},
@@ -447,8 +452,12 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertEqual(one_line(steps[wipe].get("if")), "always()")
         prebuilt = next(s for s in steps if s.get("name") == "Point the deltas job at the keyless prebuild")
         self.assertLess(names.index(prebuilt['name']), build)
-        self.assertIn('echo "NIGHTLY_NEXT_PREBUILT=$HOME/.cmux-nightly-next-prebuilt" >> "$GITHUB_ENV"', prebuilt['run'])
-        self.assertIn('echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"', prebuilt['run'],
+        self.assertEqual(prebuilt.get("run"), "bash scripts/ci/nightly-steps/inline-29-point-the-deltas-job-at-the-ke.sh")
+        prebuilt_script = (ROOT / "scripts/ci/nightly-steps/inline-29-point-the-deltas-job-at-the-ke.sh").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('echo "NIGHTLY_NEXT_PREBUILT=$HOME/.cmux-nightly-next-prebuilt" >> "$GITHUB_ENV"', prebuilt_script)
+        self.assertIn('echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"', prebuilt_script,
                       "mktemp keys must be inside the final wipe even after an interrupted signer")
         # Its own directory only: the kept build workspace beside it stays as nightly-next-one left it.
         for step in steps:
@@ -580,10 +589,12 @@ class NightlyNextOneJobTests(unittest.TestCase):
         self.assertEqual(steps[probe]["env"]["KEY"], key)
         self.assertEqual(steps[mark]["env"]["KEY"], key)
         split = workflow()["jobs"]["build-nightly-ghostty-cli-helper"]["steps"]
+        zig_install_script = (ROOT / "scripts/ci/nightly-steps/inline-03-install-zig.sh").read_text(encoding="utf-8")
+        cache = 'export ZIG_TARBALL_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/cmux/zig-tarballs"'
+        self.assertLess(zig_install_script.index(cache), zig_install_script.index("./scripts/install-zig-ci.sh"))
         for install_steps in (steps, split):
             install = next(s for s in install_steps if s.get("name") == "Install Zig")["run"]
-            cache = 'export ZIG_TARBALL_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/cmux/zig-tarballs"'
-            self.assertLess(install.index(cache), install.index("./scripts/install-zig-ci.sh"))
+            self.assertEqual(install, "bash scripts/ci/nightly-steps/inline-03-install-zig.sh")
         self.assertGreater(int(self.job["env"]["ZIG_DOWNLOAD_BUDGET_SECONDS"]), 480)
         split_restore = next(s for s in split if s.get("name") == "Cache Zig packages")
         self.assertEqual(split_restore["with"], steps[restore]["with"])
