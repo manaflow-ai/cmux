@@ -8,127 +8,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Reported endpoint"
+            "value" : "Custom server"
           }
         },
         "ar" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "نقطة نهاية مُبلَغ عنها"
+          "stringUnit": {
+            "state": "translated",
+            "value": "خادم مخصص"
           }
         },
         "bs" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Prijavljena krajnja tačka"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prilagođeni server"
           }
         },
         "da" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Oplyst endepunkt"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Brugerdefineret server"
           }
         },
         "de" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Gemeldeter Endpunkt"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eigener Server"
           }
         },
         "es" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Endpoint informado"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Servidor personalizado"
           }
         },
         "fr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Point de terminaison indiqué"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Serveur personnalisé"
           }
         },
         "it" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Endpoint indicato"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server personalizzato"
           }
         },
         "ja" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "報告されたエンドポイント"
+          "stringUnit": {
+            "state": "translated",
+            "value": "カスタムサーバー"
           }
         },
         "km" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ចំណុចបញ្ចប់ដែលបានរាយការណ៍"
+          "stringUnit": {
+            "state": "translated",
+            "value": "ម៉ាស៊ីនមេផ្ទាល់ខ្លួន"
           }
         },
         "ko" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "보고된 엔드포인트"
+          "stringUnit": {
+            "state": "translated",
+            "value": "사용자 지정 서버"
           }
         },
         "nb" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Oppgitt endepunkt"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Egendefinert server"
           }
         },
         "pl" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Zgłoszony punkt końcowy"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Własny serwer"
           }
         },
         "pt-BR" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Endpoint informado"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Servidor personalizado"
           }
         },
         "ru" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Указанная конечная точка"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Свой сервер"
           }
         },
         "th" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "ปลายทางที่รายงาน"
+          "stringUnit": {
+            "state": "translated",
+            "value": "เซิร์ฟเวอร์แบบกำหนดเอง"
           }
         },
         "tr" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Bildirilen uç nokta"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Özel sunucu"
           }
         },
         "uk" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Повідомлена кінцева точка"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Власний сервер"
           }
         },
         "vi" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Điểm cuối đã báo cáo"
+          "stringUnit": {
+            "state": "translated",
+            "value": "Máy chủ tùy chỉnh"
           }
         },
         "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "已报告的端点"
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义服务器"
           }
         },
         "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "已回報的端點"
+          "stringUnit": {
+            "state": "translated",
+            "value": "自訂伺服器"
           }
         }
       }

@@ -1,4 +1,4 @@
-// l10n-allow-file: harness mode names and descriptions appear exactly as each harness's own app shows them (like model names), never reworded by cmux. Menu headings and the Recommended badge are pane strings (Localizable.xcstrings).
+// l10n-allow-file: harness mode names and descriptions appear exactly as each harness's own app shows them (like model names), never reworded by cmux. Menu headings and the Default badge are pane strings (Localizable.xcstrings).
 // The mode menu lists the harness's OWN modes, labels, descriptions and order (Leo 2026-10-21: "WHY ARE YOU HALLUCINATING THINGS?"). acpmux and the Codex bridge report mode ids; unlisted harnesses show what they report.
 
 import type { StringKey } from "./i18n";
@@ -10,8 +10,6 @@ export type HarnessModeRow = {
   id: string;
   name: string;
   description: string;
-  /** The harness marks this mode as its recommended one. */
-  recommended?: boolean;
   /** The row's icon as the harness's menu draws it; none means no icon column. */
   icon?: ModeIconName;
 };
@@ -37,7 +35,7 @@ export type HarnessModeMenu = {
 const CLAUDE: HarnessModeMenu = {
   numbered: true,
   rows: [
-    { id: "auto", name: "Auto", description: "Claude handles permission decisions", recommended: true },
+    { id: "auto", name: "Auto", description: "Claude handles permission decisions" },
     { id: "default", name: "Manual", description: "Always ask before making changes" },
     { id: "acceptEdits", name: "Accept edits", description: "Automatically accept all file edits" },
     { id: "plan", name: "Plan", description: "Create a plan before making changes" },
@@ -197,7 +195,8 @@ function familyMenu(family: string | undefined, harness: string | undefined): Ha
 }
 
 export type ReportedMode = { id: string; name: string; description?: string };
-export type ShownMode = ReportedMode & { recommended?: boolean; icon?: ModeIconName };
+/** `starts`: the mode a new chat starts in when nothing chose one (the menu's `highest`), which the Default badge marks. */
+export type ShownMode = ReportedMode & { starts?: boolean; icon?: ModeIconName };
 
 /** Rows to show for what the harness reported: the family's own rows in its order and labels, then other reported modes as reported (`hidden` ones only while `current`, so the button can name them). */
 export function shownModes(
@@ -213,7 +212,7 @@ export function shownModes(
       id: row.id,
       name: row.name,
       description: row.description,
-      ...(row.recommended ? { recommended: true } : {}),
+      ...(row.id === menu.highest ? { starts: true } : {}),
       ...(row.icon ? { icon: row.icon } : {}),
     }));
   const known = new Set(menu.rows.map((row) => row.id));
@@ -223,5 +222,5 @@ export function shownModes(
   return [...own, ...rest];
 }
 
-/** Badge on the mode the harness recommends, as Claude Code's menu labels Auto. */
-export const RECOMMENDED_BADGE: StringKey = "picker.modeRecommended";
+/** Badge on the mode a new chat starts in (`ShownMode.starts`). */
+export const DEFAULT_MODE_BADGE: StringKey = "picker.modeDefault";

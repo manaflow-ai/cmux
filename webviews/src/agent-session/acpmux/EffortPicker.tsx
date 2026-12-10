@@ -71,9 +71,7 @@ export function EffortPicker({
   const visibleEfforts = efforts.filter((choice) => !isDefaultChoice(choice));
   const selectedVisible = visibleEfforts.find((choice) => choice.id === current);
   const level =
-    ultracode && ultracode.current === ultracode.on
-      ? ultracode.title
-      : (selectedVisible?.name ?? t("picker.reasoning"));
+    ultracode && ultracode.current === ultracode.on ? ultracode.title : (selectedVisible?.name ?? t("picker.effort"));
   // One level is nothing to slide between: the list shows it as a single checked row.
   const sliding = slider && visibleEfforts.length > 1;
   const sliderStyle = requestedSliderStyle;
@@ -133,7 +131,7 @@ export function EffortPicker({
         <MenuPopup side={newTab ? "bottom" : "top"} align="start" className="acpmux-effort-menu">
           {sliding && (
             <ReasoningSlider
-              title={t("picker.reasoning")}
+              title={t("picker.effort")}
               efforts={visibleEfforts}
               current={selectedVisible?.id}
               shown={shown}
@@ -144,7 +142,7 @@ export function EffortPicker({
             />
           )}
           {!sliding && visibleEfforts.length > 0 && (
-            <MenuGroup label={t("picker.reasoning")}>
+            <MenuGroup label={t("picker.effort")}>
               <MenuRadioGroup
                 value={selectedVisible?.id ?? ""}
                 onValueChange={(next) => {

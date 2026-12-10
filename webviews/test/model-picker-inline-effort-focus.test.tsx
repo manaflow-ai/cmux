@@ -193,5 +193,5 @@ test("the separate reasoning chip leaves the model dialog to its model list", as
   await openPicker(["low", "high"], true, [], true, "separate");
   expect(document.querySelector(".acpmux-mp")).not.toBeNull();
   expect(document.querySelector("[data-reasoning-column]")).toBeNull();
-  expect(host.querySelector('[data-menu="Reasoning"]')).not.toBeNull();
+  expect(host.querySelector('[data-menu="Effort"]')).not.toBeNull();
 });

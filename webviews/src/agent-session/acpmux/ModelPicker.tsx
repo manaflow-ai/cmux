@@ -297,7 +297,7 @@ function quickRow(family: string, model: ModelChoice): QuickModel {
 }
 
 /// The rail's Starred tab (never a harness id).
-const STARRED = "\u0000starred";
+const STARRED = "\^@starred";
 
 /// Global launch configurations are distinct harness entries, never a Profile submenu. One whose
 /// own catalog entry lists models shows them; one with none launches from its tab. Never borrow
@@ -1651,7 +1651,7 @@ export function ModelPicker(given: ModelPickerProps) {
       ).map((model) => row(entry, model));
       for (const model of grouped) {
         const keys = [model.id];
-        if (tabKey && !model.provider) keys.push(`${tabKey}\u0000${model.name}`);
+        if (tabKey && !model.provider) keys.push(`${tabKey}\^@${model.name}`);
         const existing = keys.map((key) => seenStarred.get(key)).find((hit) => hit !== undefined);
         if (!existing) {
           const slot = { index: starred.length, rank };
@@ -2813,7 +2813,7 @@ export function ModelPicker(given: ModelPickerProps) {
           </div>
           {columnEffort && (
             <PickerChoiceGroup
-              label={t("picker.reasoning")}
+              label={t("picker.effort")}
               name={menuId + "-reasoning"}
               choices={columnEffort.levels.map((level) => ({ value: level.id, name: level.name }))}
               current={columnEffort.current}
@@ -2829,7 +2829,7 @@ export function ModelPicker(given: ModelPickerProps) {
     <>
       {modelPicker}
       <EffortPicker
-        label={t("picker.reasoning")}
+        label={t("picker.effort")}
         efforts={layoutEffort.levels}
         current={layoutEffort.current}
         onPick={layoutEffort.onPick}
