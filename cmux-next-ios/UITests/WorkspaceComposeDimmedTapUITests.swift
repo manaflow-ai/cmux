@@ -126,11 +126,13 @@ final class WorkspaceComposeDimmedTapUITests: XCTestCase {
                 app.terminate()
                 continue
             }
+            // The row's name before the tap: the element is a query of the list, gone once its page opens.
+            let rowID = row.identifier
             app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: target.x, dy: target.y)).tap()
-            let wsID = row.identifier.replacingOccurrences(of: "workspace.row.", with: "")
+            let wsID = rowID.replacingOccurrences(of: "workspace.row.", with: "")
             let opened = app.descendants(matching: .any)["workspace.\(wsID)"].firstMatch.waitForExistence(timeout: 5)
             attach(app, "compose-row-\(name)-plus")
-            XCTAssertTrue(opened, "\(name): a tap on \(row.identifier) beside the + opens its workspace\n\(app.debugDescription)")
+            XCTAssertTrue(opened, "\(name): a tap on \(rowID) beside the + opens its workspace\n\(app.debugDescription)")
             XCTAssertFalse(app.descendants(matching: .any)["workspaces.new.primary"].firstMatch.exists,
                            "\(name): a tap beside the + opened the + instead")
             app.terminate()
