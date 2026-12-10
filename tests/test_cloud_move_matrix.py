@@ -1,38 +1,70 @@
 #!/usr/bin/env python3
 """Verify how the signed Cloud move matrix scopes its bundled CLI."""
 
+import io
+import json
 import os
 import plistlib
 import tempfile
 import unittest
 from pathlib import Path
 from runpy import run_path
-from unittest.mock import Mock, call, patch
+from unittest.mock import Mock, patch
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/measure/cloud-move-matrix.py"
 
 
 class CloudMoveMatrixTests(unittest.TestCase):
-    def test_paused_rows_require_the_chat_machine_to_be_paused(self):
+    def test_paused_rows_require_the_chat_machine_to_pause_for_inactivity(self):
         matrix = run_path(str(SCRIPT))
         thread, machine = "th_chat", "machine_chat"
         for name in ("sc_paused_vm", "sc_paused_then_back"):
             with self.subTest(scenario=name):
                 cli = Mock()
-                cli.bridge.side_effect = [
-                    (0, {"thread_id": thread, "machine_id": machine}, ""),
-                    (0, {"machine_id": machine, "state": "pausing"}, "still pausing"),
-                ]
+                cli.bridge.return_value = (0, {"thread_id": thread, "machine_id": machine}, "")
+                cli.wait_for_idle_pause.return_value = ({"status": "paused"}, "machine paused for no recorded reason")
                 scenario = matrix["Scenario"](cli, "claude", name, Path("repo"), Path("out"), "other-machine")
                 scenario.move = Mock(return_value={"ok": True, "thread": thread})
                 matrix[name](scenario)
-                self.assertEqual(cli.bridge.call_args_list, [
-                    call(["cloud", "status", thread, "--json"], 60, "cloud-status"),
-                    call(["cloud", "machines", "pause", machine, "--json"], 120, "cloud-pause"),
-                ])
+                cli.bridge.assert_called_once_with(["cloud", "status", thread, "--json"], 60, "cloud-status")
+                cli.wait_for_idle_pause.assert_called_once_with(machine)
                 scenario.move.assert_called_once_with("other-machine")
                 cli.assert_not_called()
-                self.assertEqual(scenario.row["fail_step"], "pause the machine")
+                self.assertEqual(scenario.row["fail_step"], "observe the machine pause for inactivity")
+
+    def test_idle_pause_reads_the_same_machine_and_only_accepts_the_idle_reason(self):
+        matrix = run_path(str(SCRIPT))
+        cli_type = matrix["Cli"]
+        cli = cli_type.__new__(cli_type)
+        origin = "https://cloud.example.test"
+        cli.cloud_url, cli.env = f"{origin}/v1/cloud/v2", {}
+        auth = {"api_origin": origin, "access_token": "fixture-credential", "team": "fixture-team"}
+        machine = "machine_chat"
+        globals_ = cli_type.wait_for_idle_pause.__globals__
+        for observed_machine, reason, expected in ((machine, "idle", ""),
+                                                    (machine, None, "no recorded reason"),
+                                                    (machine, "no_report", "machine paused for no_report"),
+                                                    ("different_machine", "idle", "returned no row")):
+            with self.subTest(observed_machine=observed_machine, reason=reason):
+                running = {"id": machine, "status": "running"}
+                paused = {"id": observed_machine, "status": "paused", "pause_reason": reason}
+                responses = [io.BytesIO(json.dumps({"value": row}).encode()) for row in (running, paused)]
+                read = Mock(side_effect=responses)
+                with patch.object(cli_type, "__call__", return_value=(0, auth, "")) as mint:
+                    with patch.dict(globals_, {"urlopen": read}), patch.object(globals_["time"], "sleep"):
+                        observed, failure = cli.wait_for_idle_pause(machine)
+                    mint.assert_called_once_with(["--json", "auth", "token"], 35)
+                requests = read.call_args_list
+                self.assertEqual(len(requests), 2)
+                for request_call in requests:
+                    request = request_call.args[0]
+                    self.assertEqual(request.full_url, f"{origin}/v1/read")
+                    self.assertEqual(request.get_method(), "POST")
+                    self.assertEqual(json.loads(request.data), {"op": "cloud.machine.get", "params": {"machine": machine}})
+                self.assertEqual(bool(failure), bool(expected))
+                self.assertIn(expected, failure)
+                if not failure:
+                    self.assertEqual(observed["pause_reason"], "idle")
 
     def test_paused_send_requires_the_new_turn_to_reply(self):
         matrix = run_path(str(SCRIPT))

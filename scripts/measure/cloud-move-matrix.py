@@ -35,6 +35,8 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 # Variables that make the CLI act as an agent session (or another app's copy); the person's shell has none of them.
 FOREIGN_KEYS = ("CMUX_CI_SIGNIN_FILE", "CMUX_AGENT_SESSION", "CMUX_SESSION_ID", "CMUX_WORKSPACE_ID", "CMUX_SURFACE_ID")
@@ -71,6 +73,8 @@ PAUSED_REPLY = "paused-chat-resumed"
 PAUSED_PROMPT = f"Reply with exactly: {PAUSED_REPLY}"
 LONG_PROMPT = ("Run `sleep 45` in the shell, then reply with exactly: slept. Do nothing else.")
 SEND_S = 300
+IDLE_PAUSE_S = 360
+IDLE_READ_S = 10
 # A lap's reply here: the stub answers in under a second, so a turn past this is stuck, not slow (run 48251194150).
 LAP_SEND_S = int(os.environ.get("CMM_LAP_SEND_S", "90"))
 MOVE_S = 1500
@@ -141,6 +145,51 @@ class Cli:
             (self.log_dir / f"{self.n:02d}-{tag}.txt").write_text(
                 f"$ cmux-cloud-v2-bridge {' '.join(words[:6])} ...\nexit {code}\n{so[-4000:]}\n--- stderr\n{se[-4000:]}\n")
         return code, body_of(parsed(so)), (so + "\n" + se).strip()
+
+    def wait_for_idle_pause(self, machine: str) -> tuple[dict, str]:
+        """Read the moved chat's machine without waking it or changing its policy."""
+        # Keep the side copy's credential out of command arguments and artifacts.
+        code, auth, _ = self(["--json", "auth", "token"], 35)
+        origin = auth.get("api_origin")
+        token = auth.get("access_token")
+        cloud_url = self.env.get("CMUX_CLOUD_V2_URL", self.cloud_url)
+        if (code != 0 or not isinstance(token, str) or not token or not isinstance(origin, str)
+                or f"{origin.rstrip('/')}/v1/cloud/v2" != cloud_url.rstrip("/")):
+            return {}, "the side copy could not mint a token for the move's Cloud backend"
+
+        request = Request(f"{origin.rstrip('/')}/v1/read",
+                          json.dumps({"op": "cloud.machine.get", "params": {"machine": machine}}).encode(),
+                          headers={"Content-Type": "application/json"})
+        request.add_unredirected_header("Authorization", f"Bearer {token}")
+        if isinstance(auth.get("team"), str) and auth["team"]:
+            request.add_unredirected_header("X-Cmux-Team", auth["team"])
+
+        deadline = time.monotonic() + IDLE_PAUSE_S
+        observed: dict = {}
+        read_error = ""
+        while (remaining := deadline - time.monotonic()) > 0:
+            try:
+                with urlopen(request, timeout=min(remaining, 15)) as response:
+                    value = parsed(response.read().decode()).get("value")
+            except HTTPError as error:
+                read_error = f"cloud.machine.get answered HTTP {error.code}"
+                if error.code not in (408, 429) and error.code < 500:
+                    return observed, read_error
+            except (OSError, ValueError):
+                read_error = "cloud.machine.get did not return a readable response"
+            else:
+                if not isinstance(value, dict) or value.get("id") != machine:
+                    return observed, "cloud.machine.get returned no row for the moved chat's machine"
+                observed = {key: value.get(key) for key in ("id", "status", "pause_reason", "pause_policy")}
+                read_error = ""
+                if observed["status"] == "paused":
+                    if observed["pause_reason"] == "idle":
+                        return observed, ""
+                    return observed, f"machine paused for {observed['pause_reason'] or 'no recorded reason'}"
+                if observed["status"] in ("failed", "deleted"):
+                    return observed, f"machine reached {observed['status']} before it paused for inactivity"
+            time.sleep(max(0, min(IDLE_READ_S, deadline - time.monotonic())))
+        return observed, f"no inactivity pause within {IDLE_PAUSE_S}s" + (f" ({read_error})" if read_error else "")
 
     def place(self, session: str) -> dict | None:
         got = socket_call(self.socket, "cloud.place.get", {"session": session}) if self.socket else None
@@ -383,7 +432,7 @@ class Scenario:
             self.probe_acpmux(to if to != "here" else (self.where() or self.machine))
         return {"ok": ok, "machine": first.get("machine_id"), "thread": thread, "ms": ms, "text": text}
 
-    def pause_cloud_thread(self, thread: str | None) -> str | None:
+    def wait_for_cloud_thread_idle_pause(self, thread: str | None) -> str | None:
         t0 = time.monotonic()
         if not thread:
             self.step("find the moved chat's machine", False, why="the move returned no Cloud thread id")
@@ -397,11 +446,11 @@ class Scenario:
             return None
 
         t0 = time.monotonic()
-        code, ans, text = self.cli.bridge(["cloud", "machines", "pause", machine, "--json"], 120, "cloud-pause")
-        paused = code == 0 and ans.get("machine_id") == machine and ans.get("state") == "paused"
-        self.step("pause the machine", paused, round((time.monotonic() - t0) * 1000),
-                  machine=machine, state=ans.get("state"), why="" if paused else why(ans, text))
-        return machine if paused else None
+        observed, failure = self.cli.wait_for_idle_pause(machine)
+        self.step("observe the machine pause for inactivity", not failure, round((time.monotonic() - t0) * 1000),
+                  machine=machine, state=observed.get("status"), pause_reason=observed.get("pause_reason"),
+                  pause_policy=observed.get("pause_policy"), why=failure)
+        return machine if not failure else None
 
     def send_on_paused_cloud_thread(self, thread: str, machine: str) -> None:
         t0 = time.monotonic()
@@ -663,7 +712,7 @@ def sc_paused_vm(s):
     if not went["ok"]:
         return
     thread = went["thread"]
-    machine = s.pause_cloud_thread(thread)
+    machine = s.wait_for_cloud_thread_idle_pause(thread)
     if machine:
         s.send_on_paused_cloud_thread(thread, machine)
         s.move("here", label="bring back after sending on a paused machine")
@@ -673,7 +722,7 @@ def sc_paused_then_back(s):
     went = s.move(s.machine)
     if not went["ok"]:
         return
-    if s.pause_cloud_thread(went["thread"]) and s.move("here", label="bring back from a paused machine")["ok"]:
+    if s.wait_for_cloud_thread_idle_pause(went["thread"]) and s.move("here", label="bring back from a paused machine")["ok"]:
         s.send("here", PAUSED_PROMPT, expect_reply=PAUSED_REPLY)
 
 
