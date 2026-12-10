@@ -47,7 +47,6 @@ use crate::{mux::Mux, panic_free::RecoverPoison};
 #[path = "loopback_forward_egress.rs"]
 mod egress;
 pub use egress::REMOTE_EGRESS_CAPABILITY;
-#[cfg(test)]
 pub(crate) use egress::{classify_egress_host, egress_ip_allowed};
 
 pub const LOOPBACK_FORWARD_CAPABILITY: &str = "loopback-forward-v1";
@@ -903,22 +902,28 @@ fn connect_and_start(
     let started = Instant::now();
     let mut failure = OpenError::Refused;
     let mut connected = None;
-    let (candidates, peer_allowed): (_, fn(IpAddr) -> bool) = match target {
-        ForwardTarget::Loopback(loopback) => {
-            (loopback.candidates(port), |ip| ip.to_canonical().is_loopback())
-        }
-        ForwardTarget::RemoteEgress(ref name) => match egress::resolve_egress_addrs(name, port) {
-            Ok(addrs) => (addrs, egress_ip_allowed),
-            Err(()) => {
-                failure = OpenError::DeniedHost;
-                (Vec::new(), egress_ip_allowed)
+    let (candidates, is_loopback) = match target {
+        ForwardTarget::Loopback(loopback) => (loopback.candidates(port), true),
+        ForwardTarget::RemoteEgress(ref remote_host) => {
+            match egress::resolve_egress_addrs(remote_host, port) {
+                Ok(addrs) => (addrs, false),
+                Err(()) => {
+                    failure = OpenError::DeniedHost;
+                    (Vec::new(), false)
+                }
             }
-        },
+        }
     };
     for address in candidates {
         match TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) {
             Ok(socket) => {
-                let peer_ok = socket.peer_addr().is_ok_and(|peer| peer_allowed(peer.ip()));
+                let peer_ok = socket.peer_addr().is_ok_and(|peer| {
+                    if is_loopback {
+                        peer.ip().to_canonical().is_loopback()
+                    } else {
+                        egress_ip_allowed(peer.ip())
+                    }
+                });
                 if peer_ok {
                     connected = Some((socket, address));
                     break;
