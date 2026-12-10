@@ -390,9 +390,10 @@ extension MobileShellComposite {
 
                 if probeCurrentConnection, let expectedClient {
                     let epochAtProbeStart = self.foregroundResumeEpoch
-                    var healthy = await self.reloadWorkspaceListFromMac(
+                    let workspaceProbe = await self.reloadWorkspaceListProbe(
                         timeoutNanoseconds: self.runtime?.livenessProbeTimeoutNanoseconds
                     )
+                    var healthy = workspaceProbe.didRefresh || workspaceProbe.didAnswer
                     guard !Task.isCancelled,
                           self.connectionRecoveryOwner.isCurrent(attempt),
                           self.remoteClient === expectedClient,
@@ -400,7 +401,7 @@ extension MobileShellComposite {
                         self.releaseStaleProbe(attempt)
                         return
                     }
-                    if !healthy, unansweredProbeIsDead,
+                    if !workspaceProbe.didAnswer, unansweredProbeIsDead,
                        self.lastBackgroundedAt == nil,
                        self.foregroundResumeEpoch == epochAtProbeStart,
                        await expectedClient.isTransportClosed() == false {
@@ -1455,6 +1456,18 @@ extension MobileShellComposite {
     func reloadWorkspaceListFromMac(
         timeoutNanoseconds: UInt64? = nil
     ) async -> Bool {
+        await reloadWorkspaceListProbe(
+            timeoutNanoseconds: timeoutNanoseconds
+        ).didRefresh
+    }
+
+    /// Workspace-list/state-sync probe result used by foreground recovery.
+    /// Refresh application and transport liveness are intentionally separate:
+    /// a server RPC error is a failed refresh but an answered request.
+    @discardableResult
+    func reloadWorkspaceListProbe(
+        timeoutNanoseconds: UInt64? = nil
+    ) async -> MobileStateSyncFetchOutcome {
         let diagnosticStartedAt = appDiagnosticNow()
         let diagnosticCorrelationID = foregroundMacDeviceID
         recordAppEvent(
@@ -1468,7 +1481,7 @@ extension MobileShellComposite {
                 startedAt: diagnosticStartedAt,
                 failure: .offline
             )
-            return false
+            return .unanswered
         }
         // While state sync v2 owns the list, do not build/serialize/send the
         // legacy full list at all (the Computers screen refreshes through here
@@ -1477,19 +1490,20 @@ extension MobileShellComposite {
         // authoritative refresh, AWAITED so pull-to-refresh cannot report done
         // before state applied, with the caller's probe timeout honored.
         if stateSyncActive {
-            let refreshed = await performStateSyncFetch(
+            let outcome = await performStateSyncFetchOutcome(
                 client: client,
                 timeoutNanoseconds: timeoutNanoseconds
             )
             recordAppEvent(
-                refreshed ? .workspaceListRefreshSucceeded : .workspaceListRefreshFailed,
+                outcome.didRefresh ? .workspaceListRefreshSucceeded : .workspaceListRefreshFailed,
                 correlationID: diagnosticCorrelationID,
                 startedAt: diagnosticStartedAt,
-                failure: refreshed ? nil : .unknown,
-                count: refreshed ? workspaces.count : nil
+                failure: outcome.didRefresh ? nil : .unknown,
+                count: outcome.didRefresh ? workspaces.count : nil
             )
-            return refreshed
+            return outcome
         }
+        var didReceiveResponse = false
         do {
             let request = try MobileCoreRPCClient.requestData(
                 method: "mobile.workspace.list",
@@ -1499,6 +1513,7 @@ extension MobileShellComposite {
                 request,
                 timeoutNanoseconds: timeoutNanoseconds ?? runtime?.rpcRequestTimeoutNanoseconds
             )
+            didReceiveResponse = true
             let response = try MobileSyncWorkspaceListResponse.decode(data)
             guard !Task.isCancelled else {
                 recordAppEvent(
@@ -1507,7 +1522,7 @@ extension MobileShellComposite {
                     startedAt: diagnosticStartedAt,
                     failure: .cancelled
                 )
-                return false
+                return .unanswered
             }
             guard remoteClient === client, connectionState == .connected else {
                 recordAppEvent(
@@ -1516,7 +1531,7 @@ extension MobileShellComposite {
                     startedAt: diagnosticStartedAt,
                     failure: .superseded
                 )
-                return false
+                return .unanswered
             }
             // Re-check authority AFTER the await: negotiation can grant v2 in
             // the window while this legacy request was in flight, and applying
@@ -1530,7 +1545,7 @@ extension MobileShellComposite {
                     startedAt: diagnosticStartedAt,
                     count: workspaces.count
                 )
-                return true
+                return .answered(didRefresh: true)
             }
             applyRemoteWorkspaceList(response, preferActiveTicketTarget: false)
             syncSelectedTerminalForWorkspace()
@@ -1540,7 +1555,7 @@ extension MobileShellComposite {
                 startedAt: diagnosticStartedAt,
                 count: response.workspaces.count
             )
-            return true
+            return .answered(didRefresh: true)
         } catch {
             mobileShellLog.error(
                 "workspace list event refresh failed: \(String(describing: error), privacy: .private)"
@@ -1554,7 +1569,24 @@ extension MobileShellComposite {
                 startedAt: diagnosticStartedAt,
                 failure: DiagnosticFailureKind.classify(error)
             )
-            return false
+            if didReceiveResponse {
+                return .answered()
+            }
+            return Self.workspaceListProbeOutcome(for: error)
+        }
+    }
+
+    private static func workspaceListProbeOutcome(for error: Error) -> MobileStateSyncFetchOutcome {
+        guard let error = error as? MobileShellConnectionError else {
+            return .unanswered
+        }
+        switch error {
+        case .invalidResponse, .authorizationFailed, .accountMismatch, .rpcError:
+            return .answered()
+        case .connectionClosed, .requestTimedOut, .transportWriteTimedOut,
+             .routeCleanupBlocked, .connectAttemptGated, .insecureManualRoute,
+             .attachTicketExpired:
+            return .unanswered
         }
     }
 
