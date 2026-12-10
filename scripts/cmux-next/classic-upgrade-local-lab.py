@@ -1519,9 +1519,33 @@ def switch_lab_bundle(lab_dir: Path, target: str, *, fresh: bool = False, launch
     return result
 
 
+def require_stable_cmux_quit_for_restore() -> None:
+    if find_running_stable_processes():
+        raise RuntimeError("Quit Classic and the upgrade lab app before restoring. No files were changed.")
+
+
+def restore_classic_session(sess: Path, backup: Path | None) -> bool:
+    """Replace only a lab fixture or a missing session; an equal backup needs no write."""
+    if backup is not None and not backup.is_file():
+        raise FileNotFoundError("The recorded Classic session backup is missing. No files were changed.")
+    if sess.exists():
+        if backup is not None and sha256_file(sess) == sha256_file(backup):
+            return False
+        if not is_seeded_classic_session(sess):
+            raise RuntimeError("The current Classic session differs from the lab backup. No files were changed.")
+    if backup is not None:
+        sess.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(backup, sess)
+        return True
+    if sess.is_file():
+        sess.unlink()
+        return True
+    return False
+
+
 def use_real_classic_session(lab_dir: Path) -> dict[str, Any]:
-    """Restore backed-up real classic session (keeping the backup intact) after stopping stable cmux."""
-    stop_stable_cmux_instances()
+    """Restore the saved Classic session after the app has quit, keeping the backup intact."""
+    require_stable_cmux_quit_for_restore()
     manifest_path = lab_dir / "backup" / "manifest.json"
     if not manifest_path.is_file():
         raise FileNotFoundError("no backup manifest found; already using current classic session")
@@ -1530,8 +1554,7 @@ def use_real_classic_session(lab_dir: Path) -> dict[str, Any]:
     if not manifest.get("had_classic_session") or not backup_file.is_file():
         raise FileNotFoundError("no real classic session backup found")
     sess = classic_session_path()
-    sess.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(backup_file, sess)
+    restore_classic_session(sess, backup_file)
     sha = sha256_file(sess)
     (lab_dir / "pre-upgrade-session.sha256").write_text(sha + "\n", encoding="utf-8")
     exp = extract_expected_from_classic_session(json.loads(sess.read_text(encoding="utf-8")))
@@ -1761,21 +1784,18 @@ def cmd_menubar(args: argparse.Namespace) -> int:
 
 def cmd_restore(args: argparse.Namespace) -> int:
     lab_dir = Path(args.lab_dir).expanduser().resolve()
-    stopped = stop_stable_cmux_instances()
-    if stopped:
-        print(f"Stopped lab stable cmux / cmux-app processes: {stopped}")
+    require_stable_cmux_quit_for_restore()
     manifest_path = lab_dir / "backup" / "manifest.json"
     if manifest_path.is_file():
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         sess = classic_session_path()
         if "had_classic_session" in manifest:
-            if manifest["had_classic_session"] and Path(manifest["classic_session_backup"]).is_file():
-                sess.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(manifest["classic_session_backup"], sess)
-                print(f"Restored classic session: {sess}")
-            elif not manifest["had_classic_session"] and sess.is_file():
-                sess.unlink()
-                print(f"Removed seeded classic session: {sess}")
+            backup = None
+            if manifest["had_classic_session"]:
+                backup = Path(manifest.get("classic_session_backup") or "")
+            if restore_classic_session(sess, backup):
+                action = "Restored classic session" if backup is not None else "Removed seeded classic session"
+                print(f"{action}: {sess}")
 
         mig = next_migration_dir()
         if "had_next_migration" in manifest:
