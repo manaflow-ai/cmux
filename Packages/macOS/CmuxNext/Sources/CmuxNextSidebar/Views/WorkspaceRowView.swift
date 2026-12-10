@@ -75,8 +75,8 @@ final class WorkspaceRowView: SidebarRowView {
     /// when the same workspace's work finishes (`configureBadges`), never on a first configure or a
     /// row the pool hands to another workspace (cleared in `prepareForReuse`).
     var shownBadges: (workspace: WorkspaceID, states: [StatusIndicatorState])?
-    /// The state a waiting row's glow stands in for, and its halo (WorkspaceRowView+NeedsYouGlow).
-    var needsYouTone: StatusIndicatorState?, needsYouGlowLayer: CALayer?
+    /// The state a waiting row's glow stands in for, its halo (WorkspaceRowView+NeedsYouGlow), its list's kept badge rules.
+    var needsYouTone: StatusIndicatorState?, needsYouGlowLayer: CALayer?, badgeRules: WorkspaceRowBadgeRules?
     /// The glow cleared the marks (`hideMarksForNeedsYouGlow`): the layout brings them back once it stops.
     var marksHiddenForGlow = false
     /// The window is on screen and not covered, as the list tracks it for the rows' indicators
@@ -319,7 +319,7 @@ final class WorkspaceRowView: SidebarRowView {
         var fontSize: CGFloat
         var iconSize: CGFloat
         var agentMark: SidebarAgentMarkVariant, presenceDots: Bool, driveIndicator: SidebarDriveIndicatorVariant
-        var rowBadge: SidebarRowBadgeStyle, stackLimit: Int
+        var rowBadge: SidebarRowBadgeStyle, stackLimit: Int, busyUnreadMark: SidebarBusyUnreadMark
         var rowTitle: SidebarRowTitleMode, rowTitleSingleChat: Bool
         var agentBadges: AgentBadgesExperiment
         /// The badge or glow (`notifications.attention.mark`) and the glow's breath (WorkspaceRowView+NeedsYouGlow).
@@ -329,7 +329,7 @@ final class WorkspaceRowView: SidebarRowView {
         var signature: SidebarAgentSignature?
     }
 
-    func configure(_ ws: SidebarWorkspace, row: SidebarRow, badgeStyle: SidebarRowBadgeStyle? = nil) {
+    func configure(_ ws: SidebarWorkspace, row: SidebarRow, badgeStyle: SidebarRowBadgeStyle? = nil, busyUnreadMark: SidebarBusyUnreadMark? = nil) {
         lastConfiguration = (ws, row, badgeStyle)
         let tunables = observedTunables()
         // Off: no lookup, no request (`SidebarAgentSignatures` returns nil before touching anything).
@@ -337,7 +337,7 @@ final class WorkspaceRowView: SidebarRowView {
         let content = Content(
             ws: ws, group: row.group,
             fontSize: SidebarStyle.titleFont.pointSize, iconSize: SidebarStyle.leadingGlyphSide,
-            agentMark: tunables.agentMark, presenceDots: tunables.presenceDots, driveIndicator: tunables.driveIndicator, rowBadge: badgeStyle ?? tunables.rowBadge, stackLimit: tunables.stackCap.limit,
+            agentMark: tunables.agentMark, presenceDots: tunables.presenceDots, driveIndicator: tunables.driveIndicator, rowBadge: badgeStyle ?? tunables.rowBadge, stackLimit: tunables.stackCap.limit, busyUnreadMark: busyUnreadMark ?? tunables.busyUnreadMark,
             rowTitle: tunables.rowTitle, rowTitleSingleChat: tunables.rowTitleSingleChat,
             agentBadges: tunables.agentBadges,
             row: row.content, signature: signatureGlyph
@@ -440,7 +440,7 @@ final class WorkspaceRowView: SidebarRowView {
         statusHeight = statusBlock.isHidden ? 0 : SidebarLayoutMetrics.standard.statusHeight(shown)
         rowBadgeStyle = content.rowBadge
         statusLeads = shown.statusLeads
-        configureBadges(ws, shown: shown, style: content.rowBadge, stackLimit: content.stackLimit)
+        configureBadges(ws, shown: shown, style: content.rowBadge, stackLimit: content.stackLimit, busyUnreadMark: content.busyUnreadMark)
         if pill != nil {
             shownBadges = (ws.id, [])
             rowBadge.configure([], look: .plain)

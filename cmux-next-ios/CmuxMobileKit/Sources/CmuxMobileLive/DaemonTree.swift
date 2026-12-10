@@ -185,7 +185,7 @@ public struct DaemonTree: Sendable {
         for case let ws as [String: Any] in data["workspaces"] as? [Any] ?? [] {
             // The Mac's home workspace (`kind` "home", `workspace-kind-v1`) is what
             // its sidebar's Home item shows, not a workspace row (`SidebarMapping`
-            // filters it the same way). The phone has its own Home tab, so it is
+            // filters it the same way). The phone has its own Chief tab, so it is
             // never a Workspaces row (`homeWorkspaces`). Matched by kind, never by
             // name: a renamed home stays out, a workspace named "Home" stays in.
             let isHome = ws["kind"] as? String == Self.homeKind
@@ -249,7 +249,9 @@ public struct DaemonTree: Sendable {
                         guard var mapped = Self.tab(tab, id: id, agent: state, pending: agents.pending,
                                                     waitingFor: agents.waitingFor, chatTitles: agents.chatTitles,
                                                     bindings: &agentTabs) else { continue }
-                        if let pinned = tab["pinned"] as? Bool { mapped.pinned = pinned }
+                        // A row without its empty fields (`list-workspaces-omit-empty-v1`) leaves `pinned: false`
+                        // out: read as false, as the whole row says.
+                        mapped.pinned = tab["pinned"] as? Bool ?? false
                         mapped.hasCustomName = (tab["name"] as? String).map { !$0.isEmpty } ?? false
                         mapped.linkIDs = WorkspaceTab.LinkIDs(
                             tab: tab["tab_resource_id"] as? String, pane: pane["resource_id"] as? String,

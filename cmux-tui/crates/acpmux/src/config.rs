@@ -1845,32 +1845,29 @@ pub struct Config {
     /// `laneGhCarrier`: the machines (names in the hub's address book, in order of preference)
     /// whose lane-gh broker this lane machine reaches over the held carrier link instead of the
     /// broker's `ssh -R` forward (RFD 0060 Weft move 3). Set, the daemon holds the forward
-    /// `acpmux machine broker-forward` runs, at [`crate::cli::host_broker_forward::held_socket_path`]
+    /// `acpmux machine broker-forward` runs, at [`crate::host_broker_forward::held_socket_path`]
     /// (`~/.cache/lane-gh/carrier.sock`), and an agent session it starts gets `LANE_GH_SOCKET` set
     /// to it while one owner's broker answered its last progress check; with none answering, a new
     /// session keeps `lane-gh`'s default (the `ssh -R` socket). Unset (the default): nothing
     /// changes. Set with `acpmux config --set lane_gh_carrier=OWNER[,OWNER...]`; a restart applies it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lane_gh_carrier: Option<Vec<String>>,
-    /// `directPort`: the TCP port of this machine's direct carrier path (Weft move 2,
-    /// `hub_carrier_direct.rs`). Set, the carrier also listens on it and dials the person's other
-    /// machines on it first when their name resolves to a private address (one GCP region's VPC),
-    /// with the relay as the fallback. The same Noise XX and node keys as a relay circuit admit a
-    /// connection, so it lets in no one the relay would not. Unset (the default): no dial by name,
-    /// but the carrier listens on a port of its own and punches a direct path to a machine on
-    /// another network (`hub_carrier_punch.rs`), the relay meanwhile and when no punch connects;
-    /// 0: relay only (so does `ACPMUX_DIRECT_PUNCH=0`).
+    /// `laneGhFallback`: on a lane-gh broker client (`~/.cache/lane-gh/` exists), the daemon
+    /// serves `~/.cache/lane-gh/broker.sock` over the carrier once it has had no listener for two
+    /// reads 30 s apart, and yields it when the broker's `ssh -R` forward rebinds it
+    /// (`cli/host_broker_forward.rs`, `fallback`). Owners: `laneGhCarrier`, else the peers whose
+    /// ticket advertises the broker service. Unset: on there; `false` turns it off. Set with
+    /// `acpmux config --set lane_gh_fallback=true|false|none`; a restart applies it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lane_gh_fallback: Option<bool>,
+    /// `directPort`: the carrier's direct TCP path. Set, peers on a private network use it before
+    /// the relay and the carrier also punches toward peers on other networks. Unset enables
+    /// punching only; `0` disables direct paths. See `hub_carrier_direct.rs`.
     /// Set with `acpmux config --set direct_port=PORT`; the carrier takes it at its start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub direct_port: Option<u16>,
-    /// `irohDirect`: the hub carrier's iroh path (`hub_carrier_iroh.rs`), for two machines with
-    /// no private network between them. On, the carrier binds one iroh endpoint (both ends dial
-    /// out over QUIC, hole punched where the NATs let it), and a machine's dials upgrade to it
-    /// once its kept circuit there is open, with the relay as the first dial's path and the
-    /// fallback. The same Noise XX and node keys as a relay circuit admit it. Unset: on where
-    /// `directPort` names a port (a machine that already opted into direct links, as every
-    /// lane VM has), else off; `false` turns it off there too ([`Self::iroh_on`]). Set with
-    /// `acpmux config --set iroh_direct=true|false|none`; the carrier takes it at its start.
+    /// `irohDirect`: the carrier's QUIC path for peers without a private route. Unset follows
+    /// `directPort`; `false` disables it. See `hub_carrier_iroh.rs` and [`Self::iroh_on`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub iroh_direct: Option<bool>,
     /// `hubByName`: a saved peer with no hub `daemonId` in its config (a plain `ssh://`
@@ -2162,8 +2159,9 @@ mod codex_adapter;
 mod discover;
 pub use codex_adapter::{CODEX_ACP_PACKAGE, adapter_package_launch, resolve_adapter_package_bin};
 pub use discover::{
-    CHIEF_FAMILY, CHIEF_PROFILE, CLOUD_V2_PROFILE, UNIICHAT_PROFILE, add_chief, bundled_cloud_v2,
-    discover_harnesses, discover_harnesses_from, discoverable,
+    CHIEF_FAMILY, CHIEF_PROFILE, CLOUD_V2_PROFILE, CMUX_MODELS_DEFAULT_MODEL, CMUX_MODELS_PROFILE,
+    UNIICHAT_PROFILE, add_chief, add_cmux_models, bundled_cloud_v2, discover_harnesses,
+    discover_harnesses_from, discoverable,
 };
 mod peer;
 pub use peer::PeerConfig;

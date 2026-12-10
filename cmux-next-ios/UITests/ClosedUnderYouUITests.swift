@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// T50 (Aziz, 2026-12-05): "when a tab I'm using or workspace I'm using closes while I'm using it on
@@ -54,8 +55,10 @@ final class ClosedUnderYouUITests: XCTestCase {
             XCTAssertTrue(field.waitForExistence(timeout: 30), "\(mode): the terminal page opened\n\(app.debugDescription)")
             XCTAssertEqual(selectedTab(app), "t-strip-solo", "\(mode): it opened on “server”, the first tab of its pane")
             attach(app, "next-\(mode)-1-before")
-            XCTAssertTrue(closeNotice(app).waitForExistence(timeout: 12), "\(mode): the close is said at once")
-            XCTAssertTrue(text(app, "“server” was closed on Mac Studio").exists, "\(mode): what closed\n\(app.debugDescription)")
+            // One query for the notice's words: a notice with no unsent text goes after 6 s, and on a
+            // loaded simulator host a second query can come after it went.
+            XCTAssertTrue(text(app, "“server” was closed on Mac Studio").waitForExistence(timeout: 12),
+                          "\(mode): the close is said at once, what closed\n\(app.debugDescription)")
             XCTAssertTrue(waitFor(5) { self.selectedTab(app) == "t-strip-tests" }, "\(mode): the next tab of the pane, not \(self.selectedTab(app) ?? "none")")
             XCTAssertTrue(waitFor(5) { field.exists && field.isHittable }, "\(mode): the landed page draws its composer\n\(app.debugDescription)")
             XCTAssertTrue(app.buttons["terminal.key.keyboard"].exists, "\(mode): and its key row")
@@ -76,8 +79,8 @@ final class ClosedUnderYouUITests: XCTestCase {
             XCTAssertTrue(page.waitForExistence(timeout: 30), "\(mode): the cmux workspace opened\n\(app.debugDescription)")
             XCTAssertTrue(waitFor(10) { self.selectedTab(app) == "t-claude" }, "\(mode): it opened on the Claude chat")
             attach(app, "chat-\(mode)-1-approval")
-            XCTAssertTrue(closeNotice(app).waitForExistence(timeout: 10), "\(mode): the close is said at once")
-            XCTAssertTrue(text(app, "“Claude” was closed on Mac Studio").exists, "\(mode): what closed\n\(app.debugDescription)")
+            XCTAssertTrue(text(app, "“Claude” was closed on Mac Studio").waitForExistence(timeout: 10),
+                          "\(mode): the close is said at once, what closed\n\(app.debugDescription)")
             XCTAssertNotEqual(selectedTab(app), "t-claude", "\(mode): the page left the closed chat")
             XCTAssertFalse(chipExists(app, "t-claude"), "\(mode): the closed chat left the strip")
             XCTAssertFalse(app.staticTexts["Tab closed"].exists, "\(mode): no closed card")
@@ -97,9 +100,8 @@ final class ClosedUnderYouUITests: XCTestCase {
             XCTAssertTrue(page.waitForExistence(timeout: 30), "\(mode): the strip workspace opened\n\(app.debugDescription)")
             attach(app, "workspace-\(mode)-1-open")
             // The list's notice shows only once the page has gone back (`WorkspacesScreen`).
-            let notice = closeNotice(app)
-            XCTAssertTrue(notice.waitForExistence(timeout: 15), "\(mode): back to Workspaces, which says what closed\n\(app.debugDescription)")
-            XCTAssertTrue(text(app, "“strip” was closed on Mac Studio").exists, "\(mode): in its words")
+            XCTAssertTrue(text(app, "“strip” was closed on Mac Studio").waitForExistence(timeout: 15),
+                          "\(mode): back to Workspaces, which says what closed, in its words\n\(app.debugDescription)")
             XCTAssertTrue(waitGone(page, 5), "\(mode): the closed workspace's page went back")
             attach(app, "workspace-\(mode)-2-back")
             XCTAssertTrue(waitGone(app.buttons["workspace.row.ws-strip"], 5), "\(mode): its row left the list")
@@ -117,8 +119,8 @@ final class ClosedUnderYouUITests: XCTestCase {
             let page = app.descendants(matching: .any)["workspace.ws-design"].firstMatch
             XCTAssertTrue(page.waitForExistence(timeout: 30), "\(mode): the design workspace opened\n\(app.debugDescription)")
             attach(app, "last-tab-\(mode)-1-open")
-            XCTAssertTrue(closeNotice(app).waitForExistence(timeout: 15), "\(mode): back to Workspaces, which says what closed\n\(app.debugDescription)")
-            XCTAssertTrue(text(app, "“design system” was closed on Mac Studio").exists, "\(mode): the workspace, by name\n\(app.debugDescription)")
+            XCTAssertTrue(text(app, "“design system” was closed on Mac Studio").waitForExistence(timeout: 15),
+                          "\(mode): back to Workspaces, which names the workspace\n\(app.debugDescription)")
             XCTAssertTrue(waitGone(page, 5), "\(mode): the page went back")
             XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Opening a")).firstMatch.exists,
                            "\(mode): no new tab was opened to fill it")
@@ -211,7 +213,7 @@ final class ClosedUnderYouUITests: XCTestCase {
     /// a shell that exited (close on exit), scrolled back, a browser page, the overview grid, the
     /// workspace closed on a chat page, with a draft, under a sheet (rename, palette, new tab), a
     /// tab then its workspace in a burst, a close missed while reconnecting, this phone's own close
-    /// (says nothing) and a chat opened from Home.
+    /// (says nothing) and a chat opened over the Chief tab's root (from Home until 2026-12-06).
     @MainActor func testEveryOtherPermutationLandsAndSaysSo() {
         continueAfterFailure = true
         struct Scene {
@@ -279,7 +281,110 @@ final class ClosedUnderYouUITests: XCTestCase {
         }
     }
 
+    /// T64 (Aziz, 2026-12-07): "the symbol next to the top toast notification is better off being a
+    /// triangle /!\ as it's simpler and more familiar". Every close notice leads with the warning
+    /// triangle, read as "Warning" by VoiceOver (never the symbol's name), wherever it shows: a tab
+    /// on its page, the workspace on the list, a program that ended, one holding unsent text (Copy
+    /// Text), the overview grid, and the app's top toast over the Chief tab. Light and dark; each
+    /// saves the screen and a crop of the toast.
+    @MainActor func testEveryNoticeLeadsWithTheWarningTriangle() {
+        continueAfterFailure = true
+        let scenes: [(demo: String, name: String, line: String)] = [
+            ("closed-terminal-next", "tab", "“server” was closed on Mac Studio"),
+            ("closed-workspace-tab", "workspace", "“strip” was closed on Mac Studio"),
+            ("closed-terminal-exit", "program-exited", "“server” closed when its process exited"),
+            ("closed-terminal-draft", "copy-text", "“server” was closed on Mac Studio"),
+            ("closed-overview", "grid", "“server” was closed on Mac Studio"),
+            ("closed-agent-home", "app-toast", "“Claude” was closed on Mac Studio"),
+        ]
+        for scene in scenes {
+            for dark in [false, true] {
+                let name = "\(scene.name)-\(dark ? "dark" : "light")"
+                let app = launch(scene.demo, dark: dark)
+                // One query for the words: a notice with no unsent text goes after 6 s.
+                let said = text(app, scene.line)
+                guard said.waitForExistence(timeout: 20) else {
+                    XCTFail("\(name): says \(scene.line)\n\(app.debugDescription)")
+                    app.terminate()
+                    continue
+                }
+                let notice = closeNotice(app)
+                let toast = notice.exists ? notice : said
+                attachToast(app, toast, "triangle-\(name)")
+                assertLeadsWithWarning(app, toast, name)
+                if scene.name == "copy-text" {
+                    XCTAssertTrue(app.buttons["closed.notice.copy"].exists, "\(name): Copy Text beside the triangle")
+                }
+                app.terminate()
+            }
+        }
+    }
+
+    /// The other toasts that warn (T64), the same triangle read as "Warning": a chat's send that did
+    /// not go (it used a circle), Chief that could not start (a speech bubble), and a terminal whose
+    /// Mac is offline (already the triangle; now read as "Warning"). Light and dark, with crops.
+    @MainActor func testOtherWarningToastsLeadWithTheSameTriangle() {
+        continueAfterFailure = true
+        let scenes: [(demo: String, name: String, id: String, extra: [String])] = [
+            ("page-notice-agent-error", "chat-send-failed", "agentChat.clientError", []),
+            ("chief-unavailable", "chief-unavailable", "chief.unavailable", ["-cmuxMobile.chief.aiSharingConsent", "YES"]),
+            ("page-notice-terminal-offline", "terminal-mac-offline", "terminal.connectionLine", []),
+        ]
+        for scene in scenes {
+            for dark in [false, true] {
+                let name = "\(scene.name)-\(dark ? "dark" : "light")"
+                let app = launch(scene.demo, dark: dark, extra: scene.extra)
+                let toast = app.descendants(matching: .any)[scene.id].firstMatch
+                if !toast.waitForExistence(timeout: 12) { app.passFirstRunSetup(appearTimeout: 2) }
+                guard toast.waitForExistence(timeout: 30) else {
+                    XCTFail("\(name): the toast \(scene.id) shows\n\(app.debugDescription)")
+                    app.terminate()
+                    continue
+                }
+                attachToast(app, toast, "triangle-\(name)")
+                assertLeadsWithWarning(app, toast, name)
+                app.terminate()
+            }
+        }
+    }
+
     // MARK: Helpers
+
+    /// The toast's leading symbol is the triangle labeled "Warning": the toast that combines its
+    /// lines reads "Warning, …"; one with a button holds it as its own element; the app's one-line
+    /// toast puts it beside the text. No element reads the symbol's name.
+    @MainActor
+    private func assertLeadsWithWarning(_ app: XCUIApplication, _ toast: XCUIElement, _ name: String) {
+        let warning = NSPredicate(format: "label == %@ OR label BEGINSWITH %@", "Warning", "Warning,")
+        let reads = toast.label.hasPrefix("Warning") || toast.descendants(matching: .any).matching(warning).firstMatch.exists
+            || app.images.matching(warning).firstMatch.exists
+        XCTAssertTrue(reads, "\(name): the toast leads with the triangle, read as Warning (toast: \(toast.label))\n\(app.debugDescription)")
+        let named = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", "exclamation")).firstMatch
+        XCTAssertFalse(named.exists, "\(name): VoiceOver never reads the symbol's name")
+    }
+
+    /// The screen, and a full-width band of it around the toast (the toast in place, for the PR).
+    @MainActor
+    private func attachToast(_ app: XCUIApplication, _ toast: XCUIElement, _ name: String) {
+        // Past the toast's entrance (snappy, 0.35 s), well inside its 6 s.
+        Thread.sleep(forTimeInterval: 0.6)
+        let frame = toast.frame
+        let window = app.windows.firstMatch.frame
+        let shot = app.screenshot()
+        let screen = XCTAttachment(screenshot: shot)
+        screen.name = "\(name)-screen"
+        screen.lifetime = .keepAlways
+        add(screen)
+        guard let image = shot.image.cgImage, !frame.isEmpty, window.width > 0 else { return }
+        let scale = CGFloat(image.width) / window.width
+        let top = max(0, frame.minY - 16)
+        let band = CGRect(x: 0, y: top * scale, width: CGFloat(image.width), height: (min(window.maxY, frame.maxY + 16) - top) * scale).integral
+        guard let cropped = image.cropping(to: band) else { return }
+        let crop = XCTAttachment(image: UIImage(cgImage: cropped))
+        crop.name = "\(name)-toast"
+        crop.lifetime = .keepAlways
+        add(crop)
+    }
 
     @MainActor
     private func attachText(_ name: String, _ text: String) {

@@ -174,7 +174,8 @@ async fn unused_following(
     if super::managed_by_acpmux_unit() {
         return std::future::pending().await;
     }
-    let own_home = !super::uses_shared_home();
+    // A shared-looking home under a scratch `$HOME` (a script's or test's daemon) is its own.
+    let own_home = !super::uses_shared_home() || !super::home_is_accounts();
     let grace = grace().filter(|_| own_home);
     #[cfg(unix)]
     let retirable = grace.is_some() && !memory_store && super::prune::enabled();

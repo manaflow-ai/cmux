@@ -180,6 +180,10 @@ jobs:
 
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
+        with:
+          # Installed with the toolchain: a read-only shared toolchain volume without them makes this job use a
+          # private RUSTUP_HOME (run 47560008107), and the target add below then finds them installed.
+          targets: aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios aarch64-apple-darwin x86_64-apple-darwin
 
       - name: Install Apple targets
         run: |
@@ -486,6 +490,8 @@ jobs:
 
       - name: Set up pinned Rust
         uses: ./.github/actions/setup-cmux-tui-rust
+        with:
+          targets: aarch64-linux-android x86_64-linux-android
 
       - name: Install Android targets
         run: rustup target add aarch64-linux-android x86_64-linux-android

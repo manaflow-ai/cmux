@@ -144,6 +144,8 @@ on:
         options: [chat, github-connect, cloud-first-chat, github-pr-app]
 
 permissions:
+  # actions: read lets a proof job read the resolve job's artifact again by REST when download-artifact fails.
+  actions: read
   contents: read
 
 concurrency:
@@ -161,7 +163,7 @@ jobs:
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 10
     steps:
       - name: Checkout cmux
@@ -214,7 +216,7 @@ jobs:
     environment:
       name: cmux-next-cloud-journey
       deployment: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 10
     steps:
       - name: Checkout cmux
@@ -310,7 +312,7 @@ jobs:
     environment:
       name: cmux-next-cloud-journey
       deployment: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 60
     steps:
       - name: Checkout cmux
@@ -383,7 +385,7 @@ jobs:
     environment:
       name: cmux-next-cloud-journey
       deployment: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
     timeout-minutes: 5
     steps:
       - name: Checkout cmux
@@ -618,7 +620,22 @@ jobs:
             ghostty_source=ghostty-next
           fi
           ghostty_sha="$(git rev-parse "HEAD:$ghostty_source")"
-          PROBE="$probe" VERSION="$version" EXPECTED_COMMIT="$client_commit" EXPECTED_GHOSTTY="$ghostty_sha" python3 - <<'PYVERIFY'
+          # The commit path is an alias of a tree-addressed build: the client under cmux-tui/<client_commit>/
+          # may have been built at another commit with the same cmux-tui and Ghostty trees, and it reports that
+          # commit (reload-build.yml has the same rule; run 43685975924: 1c111e8b439's client is 45ad74a874d's
+          # build). Run 46857805735 (2026-12-02) stopped here: the client for tree afa4f431a88 reports
+          # 36ea0e907a, so the proof refused a client that is this tree's. Any other identity is still refused.
+          identity="$(printf '%s' "$probe" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("build_identity") or "")')"
+          expected_identity="$client_commit"
+          if [[ "$identity" != "$client_commit" && "$identity" =~ ^[0-9a-f]{40}$ ]]; then
+            git cat-file -e "$identity^{commit}" 2>/dev/null || git fetch --no-recurse-submodules -q --depth=1 origin "$identity" || true
+            if git cat-file -e "$identity^{commit}" 2>/dev/null \
+              && git diff --quiet "$identity" HEAD -- cmux-tui ghostty ghostty-next; then
+              echo "The cmux-tui client published for $client_commit was built at $identity, with the same cmux-tui and Ghostty trees."
+              expected_identity="$identity"
+            fi
+          fi
+          PROBE="$probe" VERSION="$version" EXPECTED_COMMIT="$expected_identity" EXPECTED_GHOSTTY="$ghostty_sha" python3 - <<'PYVERIFY'
           import json
           import os
 
@@ -653,12 +670,73 @@ jobs:
           cp "$out/active.env" "$HOME/.secrets/cmuxterm-dev.env"
           echo "CMUX_PROOF_CREDENTIALS=$out/active.env" >> "$GITHUB_ENV"
 
-      - name: Download the pinned NEXT DEV zip the resolve job kept
+      # The resolve job's 335 MB zip came through the Actions artifact store in 6 min 20 s on one fleet Mac (run
+      # 48195994091) and failed on another after 5 whole restarts in 13 min (run 48195997781): download-artifact
+      # never resumes. The same bytes come first from this host's own copy, then from the release URL (19 MB/s to a
+      # fleet Mac) while its sha256 is still the pin, and only then from the artifact store, resumably.
+      - name: Fetch the pinned NEXT DEV zip from this host's copy or the release
+        id: app-fetch
         if: env.CMUX_PROOF_BUILD == 'published'
+        env:
+          ASSET_SHA256: ${{ needs.resolve.outputs.asset_sha256 }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/published"
+          mkdir -p "$dir"
+          zip="$dir/app.zip"
+          held="/Users/Shared/cmux-build-fleet/cache/published-app/$ASSET_SHA256.zip"
+          pinned() { [ -s "$zip" ] && [ "$(shasum -a 256 "$zip" | cut -d' ' -f1)" = "$ASSET_SHA256" ]; }
+          if [ -s "$held" ]; then cp "$held" "$zip" || true; fi
+          if pinned; then echo "from=host" >> "$GITHUB_OUTPUT"; echo "the pinned zip came from this host's copy"; exit 0; fi
+          rm -f "$zip"
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/cmux-next-dev/cmux-NEXT-DEV.zip"
+          if curl -fsSL --retry 3 --retry-all-errors --connect-timeout 20 --speed-limit 262144 --speed-time 60 \
+               --max-time 600 -o "$zip" "$url" && pinned; then
+            echo "from=release" >> "$GITHUB_OUTPUT"; echo "the pinned zip came from the release (still the pin)"; exit 0
+          fi
+          rm -f "$zip"
+          echo "from=" >> "$GITHUB_OUTPUT"
+          echo "the release moved past the pin; reading the resolve job's artifact"
+
+      - name: Download the pinned NEXT DEV zip the resolve job kept
+        id: app-artifact
+        if: env.CMUX_PROOF_BUILD == 'published' && steps.app-fetch.outputs.from == ''
+        continue-on-error: true
+        timeout-minutes: 8
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: cloud-chat-proof-published-app
           path: ${{ runner.temp }}/published
+
+      # download-artifact starts over on every retry; this reads the same artifact again, resuming from the bytes
+      # kept, with a fresh signed URL per read (each lasts minutes).
+      - name: Read the pinned zip's artifact again, resumably
+        if: env.CMUX_PROOF_BUILD == 'published' && steps.app-fetch.outputs.from == '' && steps.app-artifact.outcome != 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/published"
+          mkdir -p "$dir"
+          part="$dir/artifact.zip"
+          id="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=cloud-chat-proof-published-app" \
+            -q '.artifacts[0].id')"
+          for attempt in 1 2 3 4 5 6 7 8; do
+            if [ -s "$part" ] && python3 -I -m zipfile -t "$part" > /dev/null 2>&1; then break; fi
+            if [ "$attempt" -eq 8 ]; then
+              echo "::error::the pinned zip's artifact $id could not be read whole in 7 resumed reads"; exit 1
+            fi
+            signed="$(curl -fsS -o /dev/null -w '%{redirect_url}' -H "Authorization: Bearer $GH_TOKEN" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" || true)"
+            if [ -n "$signed" ]; then
+              curl -fsS -C - --connect-timeout 20 --speed-limit 262144 --speed-time 60 --max-time 600 \
+                -o "$part" "$signed" || echo "read $attempt stopped at $(stat -f %z "$part" 2>/dev/null || echo 0) bytes; resuming"
+            fi
+            sleep $((attempt * 5))
+          done
+          rm -f "$dir/app.zip"
+          ditto -x -k "$part" "$dir"
+          rm -f "$part"
 
       - name: Install, sign in and launch the published NEXT DEV app
         if: env.CMUX_PROOF_BUILD == 'published'
@@ -672,6 +750,14 @@ jobs:
           mkdir -p "$dir"
           # The release zip the resolve job pinned and kept (its artifact), verified against its sha256 again.
           echo "$ASSET_SHA256  $dir/app.zip" | shasum -a 256 -c -
+          # This host keeps the newest 3 pinned zips, so the next proof job here reads none of it again.
+          if [ -d /Users/Shared/cmux-build-fleet ]; then
+            held=/Users/Shared/cmux-build-fleet/cache/published-app
+            if mkdir -p "$held" && [ ! -s "$held/$ASSET_SHA256.zip" ]; then
+              cp "$dir/app.zip" "$held/.$ASSET_SHA256.$$" && mv "$held/.$ASSET_SHA256.$$" "$held/$ASSET_SHA256.zip" || true
+            fi
+            ls -t "$held"/*.zip 2>/dev/null | tail -n +4 | while IFS= read -r old; do rm -f "$old"; done
+          fi
           ditto -x -k "$dir/app.zip" "$dir"
           app="$(find "$dir" -maxdepth 2 -name '*.app' -type d | head -n 1)"
           if [ -z "$app" ]; then echo "::error::the release zip holds no app"; exit 1; fi
@@ -796,7 +882,9 @@ jobs:
           dry=""
           if [ -z "$CMUX_GITHUB_TEST_LOGIN" ]; then dry=--dry-run; fi
           # The frames become one video when ffmpeg is there; without it the frames are the recording.
-          command -v ffmpeg >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg >/dev/null 2>&1 \
+          # Homebrew only for a user who owns it: fleet Macs run CI as separate users (tests/test_ci_workflow_fleet_mac_brew.py).
+          brew_own() { [ -w "$(brew --prefix 2>/dev/null)/Cellar" ]; }  # this user owns Homebrew (GitHub-hosted: yes)
+          command -v ffmpeg >/dev/null || { brew_own && HOMEBREW_NO_AUTO_UPDATE=1 brew install ffmpeg >/dev/null 2>&1; } \
             || echo "::warning::no ffmpeg: the recording is the frames folder"
           python3 -I scripts/cmux-next/cloud-github-main-path.py --app "$CMUX_PROOF_APP" --tag "$CMUX_PROOF_TAG" \
             --credentials-file "$CMUX_PROOF_CREDENTIALS" --out "$out" --model-stub $dry

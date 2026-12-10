@@ -23,7 +23,6 @@ on:
     paths:
       - "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/**"
       - "Packages/macOS/CmuxNext/Sources/CmuxNextAgentLanes/**"
-      - "Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/**"
       - "Packages/macOS/CmuxNext/Sources/CmuxNextBridge/SidebarMapping*"
       - "Packages/macOS/CmuxNext/Sources/CmuxNextApp/SidebarBridge*"
       - "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Home/HomeService*"

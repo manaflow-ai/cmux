@@ -1,0 +1,11 @@
+{
+  "date": "2026-12-07",
+  "row": "app_lines",
+  "allow": 90,
+  "why": "debug.sidebar_conformance (DEBUG and bench builds only, never in a release app): the comparison, the params and the list's verbs live in CmuxNextSidebar (SidebarView+DebugConformance.swift) and the fixture snapshot in CmuxNextDaemon (DaemonChurnFixture). The App keeps only what needs App-internal types: the window loop, the oracle pass through SidebarBridge.passSections, and the fixture SSH machines (SSHMachineSession, MachineRegistry.add, WindowManager.claim).",
+  "author": "claude session for azooz2003-bit (sidebar conformance suite)",
+  "owner": "azooz2003-bit (moves the pass when SidebarBridge leaves CmuxNextApp, Sidebar row of the destination map)",
+  "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at c73dbcd0e66961cef7da3c7883a8755b070069a1",
+  "expiry": "2027-03-01",
+  "applied_sha": "cb3ab87aa9033ad6c0096c857a4365f1a4b91052"
+}

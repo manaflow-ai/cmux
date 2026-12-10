@@ -128,6 +128,28 @@ public final class ViewerAnnotationRelay {
         return true
     }
 
+    /// Sends a viewer's `annotations` (each valid in `scope`) as one message from chat page `view`
+    /// (session `session`): one another chat holds leaves that chat first, then every one but the last
+    /// goes into this chat's draft and the last one's send takes them all (a viewer's send dock).
+    public func send(_ annotations: [JSONValue], scope: ViewerAnnotationScope, to view: AgentPaneView, session: String?) -> Bool {
+        let ids = annotations.map { Self.checkedId(of: ["op": "put", "annotation": $0], scope: scope) }
+        guard let last = annotations.last, view.model.hasHandshake, !ids.contains(nil) else { return false }
+        for case let id? in ids {
+            for (held, chat) in chats where held != session && chat.list.contains(where: { $0["id"]?.stringValue == id }) {
+                if let other = chat.view, other.model.hasHandshake { push(["op": "remove", "id": .string(id)], session: held, to: other) }
+            }
+        }
+        for annotation in annotations.dropLast() { push(["op": "put", "annotation": annotation], session: session, to: view) }
+        push(["op": "send", "annotation": last, "with": .array(ids.dropLast().compactMap { $0.map(JSONValue.string) })],
+             session: session, to: view)
+        return true
+    }
+
+    /// Takes annotations `ids` in `scope` off every chat that holds them (a viewer sent them elsewhere).
+    public func drop(_ ids: [String], scope: ViewerAnnotationScope) {
+        for id in ids { _ = annotate(["op": "remove", "id": .string(id)], scope: scope, owner: nil) }
+    }
+
     private func push(_ change: JSONValue, session: String?, to view: AgentPaneView) {
         var routed = change.objectValue ?? [:]
         if let session { routed["sessionId"] = .string(session) }

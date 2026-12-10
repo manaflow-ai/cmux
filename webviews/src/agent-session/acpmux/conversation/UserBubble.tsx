@@ -43,7 +43,10 @@ import { liftInlineImages, withoutDataUris } from "../inlineImages";
 import { PendingDelivery } from "./PromptDelivery";
 import { resendsItself, usePendingShown } from "./promptDeliveryModel";
 import { ImageIcon, Pencil } from "./icons";
+import { Button } from "../../../ui/Button";
+import { Tooltip } from "../../../ui/Tooltip";
 import { ImageViewerContext } from "./imageViewerContext";
+import { useUnsettledHeight } from "./unsettledHeights";
 import { useStableImage } from "./imageEntries";
 import { PromptText } from "./PromptText";
 import { InlinePromptContent, PromptFile } from "./InlinePromptContent";
@@ -60,7 +63,7 @@ import { FileAttachment, type FileAttachmentInfo } from "../FileAttachment";
 
 import { SourceBadge } from "../composer/SourceBadge";
 import { useSourceLabel, withSourceLabel } from "../composer/sourceBadgeModel";
-import { ForkButton, MessageCopy, MessageTime, PinButton, RewindButton } from "./MessageActions";
+import { ForkButton, MessageCopy, MessageTime, PinButton } from "./MessageActions";
 import { RowSlots } from "./RowSlots";
 import { forkWithFeedback, ROW_ICON } from "./messageActionsModel";
 import { TurnActionsContext, type QueuedActions } from "./turnActions";
@@ -379,7 +382,6 @@ export function UserBubble({
                   {keepsEdit && <UnavailableEdit reason={t("turn.afterTurnEnds")} />}
                   {forkButton}
                   {keepsFork && <ForkButton onFork={() => undefined} unavailable={t("turn.afterTurnEnds")} />}
-                  <RewindButton rowId={row.id} />
                   <PinButton rowId={row.id} bookmark />
                 </>
               }
@@ -407,20 +409,22 @@ function shownSkills(row: AcpmuxRow, skills: SkillCatalog): AcpmuxRow {
 }
 
 /// Edit before it can be used: the Edit button's box and glyph, dimmed, its tooltip saying why
-/// (`reason`), as ForkButton's `unavailable` draws Fork. Nothing happens on a click.
+/// (`reason`, ui/Tooltip), as ForkButton's `unavailable` draws Fork. Nothing happens on a click.
 function UnavailableEdit({ reason }: { reason: string }) {
   const t = useT();
   return (
-    <button
-      type="button"
-      className="cv-iconbtn cv-iconbtn--compact cv-message-edit"
-      aria-label={`${t("message.edit")}: ${reason}`}
-      title={reason}
-      aria-disabled="true"
-      data-edit-state="unavailable"
-    >
-      <Pencil size={ROW_ICON} />
-    </button>
+    <Tooltip label={reason}>
+      <Button
+        bare
+        type="button"
+        className="cv-iconbtn cv-iconbtn--compact cv-message-edit"
+        aria-label={`${t("message.edit")}: ${reason}`}
+        aria-disabled="true"
+        data-edit-state="unavailable"
+      >
+        <Pencil size={ROW_ICON} />
+      </Button>
+    </Tooltip>
   );
 }
 
@@ -481,6 +485,12 @@ export const SentImage = memo(function SentImage({
   const openImage = useContext(ImageViewerContext);
   // Bytes the row holds (this pane's own send) draw at once; acpmux cannot read a composer id.
   const shown = useStableImage(image.src ? { src: image.src } : { id: image.id, read: read ?? promptImage }, image);
+  const unsizedPending =
+    (shown.width === undefined || shown.height === undefined) &&
+    shown.src === undefined &&
+    shown.status !== "missing" &&
+    shown.status !== "failed";
+  useUnsettledHeight(unsizedPending);
   const [failed, setFailed] = useState<string>();
   // The source app, at the thumbnail's top-right corner (composer/SourceBadge.tsx).
   const from = useSourceLabel(image.source);

@@ -1,10 +1,9 @@
 name: Accounts NIGHTLY probe
 
+# Manual only: its hourly schedule never fired (the file is not on the default branch, 0 scheduled runs on record).
 # Non-gating evidence run: it exercises the published signed NIGHTLY and uploads the person-path receipt.
 # It never promotes, rolls back, or changes the NIGHTLY feed.
 on:
-  schedule:
-    - cron: '17 * * * *'
   workflow_dispatch:
     inputs:
       build:

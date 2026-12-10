@@ -68,7 +68,7 @@
 
   // The window: a soft separate sidebar shade beside one curved card. The sidebar keeps the
   // window's frosted glass (no surface override); the chat and terminals are near-solid paper.
-  "appearance.chromeStyle": "two-tone",
+  "appearance.chromeStyle": "shell",
   "appearance.sidebarSurface": "separate",
   "appearance.surfaces.agentPane.opacity": 0.97,
   "appearance.surfaces.terminal.opacity": 0.95,

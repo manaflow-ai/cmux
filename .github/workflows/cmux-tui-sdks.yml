@@ -235,6 +235,7 @@ on:
       - "scripts/ci/cargo_target_strip.py"
       - "scripts/ci/toolchain-r2.sh"
       - "scripts/ci/warnings_policy.py"
+      - "schemas/settings/source/agent-pane-display.json"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
     paths:
@@ -455,6 +456,7 @@ on:
       - "scripts/ci/cargo_target_strip.py"
       - "scripts/ci/toolchain-r2.sh"
       - "scripts/ci/warnings_policy.py"
+      - "schemas/settings/source/agent-pane-display.json"
   workflow_dispatch:
 
 concurrency:
@@ -567,7 +569,9 @@ jobs:
             venv="$RUNNER_TEMP/python"
             if command -v uv >/dev/null 2>&1 && uv venv --seed --python 3.15 "$venv" >/dev/null 2>&1; then
               echo "::warning::setup-python failed; using uv's Python 3.15"
-            elif python3 -m venv "$venv" >/dev/null 2>&1; then
+            # From python3's real file: a venv made through a linked python3 cannot find its standard library.
+            elif "$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$(command -v python3)")" \
+                -m venv "$venv" >/dev/null 2>&1; then
               echo "::warning::setup-python failed; using the runner's $(python3 --version) in a venv"
             else
               # No venv module (no ensurepip): the runner's own Python, for this user.
@@ -1568,7 +1572,10 @@ jobs:
               sudo apt-get install -y bubblewrap
             fi
           fi
-          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+          # Only when the host still restricts them: an owned elastic runner host already
+          # has 0 and gives its runner user no sudo, so an unconditional sudo failed the job.
+          userns=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
+          if [ -e "$userns" ] && [ "$(cat "$userns")" != 0 ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
           bwrap --unshare-all --ro-bind / / true

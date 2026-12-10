@@ -286,3 +286,87 @@ fn a_chat_back_from_a_hub_machine_is_the_one_its_id_names_before_that_machine_he
     let reply = hub.locate(other, false, true).expect("a hub row of another id");
     assert_eq!(reply["session"]["peer"], "machine-b", "{reply}");
 }
+
+/// `_acpmux/resolve` took 0.36-0.46 s for a live chat's exact name and 1.5-7 s for a name no
+/// chat has on Lawrence's Mac (5,034 chats, 2026-12-07): it built every chat's row here before
+/// its matchers read four fields of each (the rows of the closed ones too, on a miss), and
+/// listed every closed chat's row again for the close names. A peer's row is judged before it
+/// is copied (`may_name`); a row here is judged from its record the same way, so a lookup builds
+/// only the rows it could name, at 300 chats and at 3,000.
+#[test]
+fn a_lookup_builds_only_the_rows_it_could_name() {
+    let mut times = Vec::new();
+    for n in [300_usize, 3_000] {
+        let hub = Hub::new(Config::default(), Box::new(crate::store::MemoryStore::default()));
+        for i in 0..n {
+            let mut meta = json!({
+                "schema": crate::store::META_SCHEMA,
+                "id": format!("id-{i:05}"),
+                "name": format!("chat-{i}"),
+                "harness": "claude",
+                "family": "claude",
+                "cwd": "/tmp",
+                // One chat in ten is live, as on a Mac that has run a while.
+                "status": if i % 10 == 0 { "idle" } else { "closed" },
+                "agentSessionId": format!("native-{i}"),
+                "createdAt": i + 1,
+                "updatedAt": i + 1
+            });
+            meta["tags"] = json!({ crate::beads::tag_key(&format!("cx-b{i}")): {"value": "1"} });
+            hub.insert_test_session(serde_json::from_value(meta).unwrap());
+        }
+        let solo = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "zz-unique-0001", "name": "team/solo-lane",
+            "harness": "claude", "family": "claude", "cwd": "/tmp", "status": "closed",
+            "createdAt": 1, "updatedAt": 1
+        }))
+        .unwrap();
+        hub.insert_test_session(solo);
+        let lonely = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "yy-other-0001", "name": "lonely-name",
+            "harness": "claude", "family": "claude", "cwd": "/tmp", "status": "idle",
+            "createdAt": 1, "updatedAt": 1
+        }))
+        .unwrap();
+        hub.insert_test_session(lonely);
+        let built = || LOCATED_OWN_ROWS.with(|c| c.get());
+        let mut look = |query: &str| {
+            let before = built();
+            let start = std::time::Instant::now();
+            let reply = hub.locate(query, false, true);
+            times.push((n, query.to_owned(), start.elapsed().as_secs_f64() * 1000.0));
+            (reply, built() - before)
+        };
+        // A live chat's exact name, a closed chat's, its id, its native id and a miss.
+        let (reply, rows) = look("chat-250");
+        assert_eq!(reply.unwrap()["session"]["sessionId"], "id-00250");
+        assert!(rows <= 12, "{n} chats: a live name built {rows} rows");
+        let (reply, rows) = look("chat-251");
+        assert_eq!(reply.unwrap()["session"]["sessionId"], "id-00251");
+        assert!(rows <= 12, "{n} chats: a closed name built {rows} rows");
+        let (reply, rows) = look("id-00251");
+        assert_eq!(reply.unwrap()["session"]["name"], "chat-251");
+        assert!(rows <= 2, "{n} chats: an id built {rows} rows");
+        let (reply, rows) = look("native-251");
+        assert_eq!(reply.unwrap()["session"]["sessionId"], "id-00251");
+        assert!(rows <= 2, "{n} chats: a native id built {rows} rows");
+        let (reply, rows) = look("cx-b251");
+        assert_eq!(reply.unwrap()["session"]["sessionId"], "id-00251");
+        assert!(rows <= 2, "{n} chats: a bead built {rows} rows");
+        let (reply, rows) = look("nobody-here");
+        assert!(reply.is_err());
+        assert_eq!(rows, 0, "{n} chats: a miss built {rows} rows");
+        // An id's prefix, a whole name, a short name and a name's prefix still find theirs.
+        for (query, id) in [
+            ("zz-uniq", "zz-unique-0001"),
+            ("team/solo-lane", "zz-unique-0001"),
+            ("solo-lane", "zz-unique-0001"),
+            ("lonely-n", "yy-other-0001"),
+        ] {
+            let (reply, rows) = look(query);
+            assert_eq!(reply.unwrap()["session"]["sessionId"], id, "{query}");
+            assert!(rows <= 4, "{n} chats: {query} built {rows} rows");
+        }
+    }
+    println!("PERF resolve {times:?} (chats, query, ms)");
+}

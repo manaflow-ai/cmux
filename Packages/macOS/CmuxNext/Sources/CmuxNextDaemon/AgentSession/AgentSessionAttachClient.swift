@@ -756,16 +756,18 @@ public actor AgentSessionAttachClient {
     /// `agent-session-view` (`agent-session-presence-v1`): whether the person's window shows the
     /// attached chat now. A daemon without the verb keeps counting the attach as shown. Newer
     /// daemons also accept `attending` and `seenSeq` (`agent-session-attention-v1`) so a shown chat
-    /// left while the person is away keeps the person's read cutover.
-    public func view(_ visible: Bool, attending: Bool? = nil, seenSeq: UInt64? = nil) async throws {
+    /// left while the person is away keeps the person's read cutover. Answers acpmux's answer to
+    /// `_acpmux/view` (`{lastReturn?, readThrough?}`), `{}` from a daemon without the verb.
+    @discardableResult
+    public func view(_ visible: Bool, attending: Bool? = nil, seenSeq: UInt64? = nil) async throws -> Data {
         _ = try await liveTransport()
-        guard served.presence else { return }
+        guard served.presence else { return Data("{}".utf8) }
         var params: [String: any Sendable] = ["visible": visible]
         if served.attention {
             if let attending { params["attending"] = attending }
             if let seenSeq { params["seen_seq"] = seenSeq }
         }
-        _ = try await call("agent-session-view", params)
+        return try await call("agent-session-view", params)
     }
 
     /// The code the setting verbs throw for a daemon without `agent-session-settings-v1`.

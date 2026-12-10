@@ -6,8 +6,8 @@ import Foundation
 import Testing
 
 /// Catalog request rows (cmux-action-catalog `Action::request`): the app decodes a row's request
-/// and an `op:` list from the catalog JSON, resolves each param, reads a list's rows, refuses a
-/// relayed run, and binds every request row that no other handler took.
+/// and an `op:` list from the catalog JSON, resolves each param, reads a list's rows, sends a run from
+/// any origin, and binds every request row that no other handler took.
 @MainActor
 struct CatalogRequestHandlersTests {
     /// The app form of a request row, as `json::app_action` writes it.
@@ -88,11 +88,22 @@ struct CatalogRequestHandlersTests {
         #expect(CatalogRequestHandlers.confirmation(for: handWritten) == nil)
     }
 
-    /// Default deny: a run relayed from another device never sends a catalog request.
-    @Test func aRelayedRunIsRefused() {
-        #expect(CatalogRequestHandlers.refusal(ActionInvocation(origin: .remote)) == CatalogRequestStrings.remote)
-        for origin in ActionOrigin.allCases where origin != .remote {
-            #expect(CatalogRequestHandlers.refusal(ActionInvocation(origin: origin)) == nil, "\(origin)")
+    /// T45 (Aziz, 2026-12-06: "everything should be allowed by default"): a run from another device
+    /// (`ActionOrigin.remote`) sends its catalog request as a run on this Mac does; it was refused with
+    /// "this action does not run from another device".
+    @Test func aRunFromAnotherDeviceSendsItsRequestAsOnThisMac() throws {
+        _ = NSApplication.shared
+        let services = AppServices(environment: AppEnvironment.current([:]))
+        let row: [String: Any] = [
+            "id": "test.acpmuxRequest", "category": "window", "surfacePlan": ["palette": "offered"],
+            "request": ["lane": "acpmux", "operation": "test.op", "params": [Any]()],
+        ]
+        let request = try #require(RustActionCatalog.catalogRequests([row]).0["test.acpmuxRequest"])
+        let descriptor = try #require(RustActionCatalog.descriptor(row))
+        for origin in ActionOrigin.allCases {
+            let effect = CatalogRequestHandlers.effect(request, descriptor: descriptor, invocation: ActionInvocation(origin: origin), host: services)
+            let sent = if case .appliedResult = effect.kind { true } else { false }
+            #expect(sent, "\(origin): \(effect.kind)")
         }
     }
 

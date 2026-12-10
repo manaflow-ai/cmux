@@ -34,6 +34,29 @@ GUARD = re.compile(r"tests/test_[A-Za-z0-9_]+\.sh")
 PATH = re.compile(r"(?<![\w./-])(?:\.?/)?((?:[A-Za-z0-9_.-]+/)+[A-Za-z0-9_.-]+)")
 VAR_PREFIX = re.compile(r"\$\{?[A-Za-z_][A-Za-z0-9_]*\}?\"?/")
 FOLLOWED = (".sh", ".bash")
+# A submodule a guard reads (`"$ROOT_DIR/ghostty/build.zig.zon"`) is not in the step's checkout: ci-guards.yml
+# initializes it before the guard (its "Initialize Ghostty for Zig version guard" step), so this step does too. Without
+# it, tests/test_ghostty_zig_version_sync.sh failed every pull request that reached it (sed: can't read
+# ghostty/build.zig.zon, exit 2; base red 2026-12-07, run 47726843953).
+def submodules(root: Path) -> list[str]:
+    try:
+        text = (root / ".gitmodules").read_text(encoding="utf-8")
+    except OSError:
+        return []
+    return re.findall(r"^\s*path\s*=\s*(\S+)\s*$", text, re.M)
+
+
+def needed_submodules(guard: str, root: Path = ROOT) -> list[str]:
+    """The submodules GUARD spells a file in whose work tree is not checked out here."""
+    try:
+        text = VAR_PREFIX.sub(" ", (root / guard).read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return []
+    spelled_paths = {m.group(1) for m in PATH.finditer(text)}
+    return [sub for sub in submodules(root)
+            if any(p.startswith(sub + "/") for p in spelled_paths) and not any((root / sub).iterdir() if (root / sub).is_dir() else [])]
+
+
 # One guard may not eat the step: a hang fails that guard, and the rest still run.
 GUARD_TIMEOUT = int(os.environ.get("SHELL_GUARD_TIMEOUT", "240"))
 
@@ -134,8 +157,13 @@ def main(argv: list[str]) -> int:
     status = 0
     for guard, _ in chosen:
         print(f"::group::{guard}", flush=True)
+        code = 0
+        for sub in needed_submodules(guard):
+            print(f"{guard} reads the {sub} submodule: bash scripts/ci/init-submodule.sh {sub}", flush=True)
+            code = code or subprocess.run(["bash", "scripts/ci/init-submodule.sh", sub], cwd=ROOT).returncode
         try:
-            code = subprocess.run(["bash", guard], cwd=ROOT, timeout=GUARD_TIMEOUT).returncode
+            if not code:
+                code = subprocess.run(["bash", guard], cwd=ROOT, timeout=GUARD_TIMEOUT).returncode
         except subprocess.TimeoutExpired:
             print(f"{guard} ran past {GUARD_TIMEOUT}s", flush=True)
             code = 124

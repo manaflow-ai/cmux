@@ -47,5 +47,19 @@ class NoSocketMessageTests(unittest.TestCase):
         self.assertIn("/tmp/s.sock is absent", message())
 
 
+
+class GateNamesItsSocketTests(unittest.TestCase):
+    """The gate hands the app the socket it polls (CMUX_NEXT_SOCKET_PATH) instead of guessing it from the copy's name:
+    the build fleet's app (`com.cmuxterm.app.debug.ci.scheme.<hash>`) keeps its own socket under a renamed copy, and
+    run 47231268137 read that as "first frame never drew" on ultra2-glaeda-8 while the window was up."""
+
+    def test_launch_env_sets_the_socket_override(self):
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "cmux-next",
+                            "crash-ends-app-gate.py")
+        with open(path, encoding="utf-8") as file:
+            source = file.read()
+        self.assertIn('"CMUX_NEXT_SOCKET_PATH": sock', source)
+
+
 if __name__ == "__main__":
     unittest.main()

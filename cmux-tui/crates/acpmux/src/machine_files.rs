@@ -232,7 +232,8 @@ pub(crate) fn read_grants_path() -> Option<std::path::PathBuf> {
 
 /// A short random id for a grant or an ask.
 pub(crate) fn new_id() -> String {
-    uuid::Uuid::new_v4().simple().to_string()[..12].to_owned()
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    id.get(..12).unwrap_or(&id).to_owned()
 }
 
 /// Change this machine's read-grant store, under its consent authority's write lock (waiting a
@@ -245,11 +246,7 @@ pub(crate) fn with_store<T>(
     let root = authority.root().to_owned();
     #[cfg(unix)]
     {
-        use std::os::unix::fs::DirBuilderExt;
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(&root)
+        crate::home_fs::create_dir_all(&root, 0o700)
             .map_err(|e| format!("cannot make {}: {e}", root.display()))?;
     }
     let _lock = crate::cli::consent_grant::lock_waiting(&authority)
@@ -285,6 +282,9 @@ pub(crate) async fn ask_read(asker: Asker, params: &Value) -> RpcError {
     let shown = folder.display().to_string();
     let asked = tokio::task::spawn_blocking(move || {
         with_store(|store, now| {
+            if store.covering(&asker.machine, &folder, now).is_some() {
+                return None;
+            }
             let ask = Ask {
                 id: new_id(),
                 kind: AskKind::Read,
@@ -297,14 +297,22 @@ pub(crate) async fn ask_read(asker: Asker, params: &Value) -> RpcError {
                 call: String::new(),
                 at: now,
             };
-            store.ask(ask, now)
+            Some(store.ask(ask, now))
         })
     })
     .await
     .map_err(|e| e.to_string())
     .and_then(|asked| asked);
     match asked {
-        Ok(_) => refused(
+        Ok(None) => refused(
+            NOT_GRANTED,
+            format!(
+                "a read grant already covers {shown} for this machine, but the path this call \
+                 names does not resolve inside it here (not there yet, or a link out of it): \
+                 nothing new to ask the person there"
+            ),
+        ),
+        Ok(Some(_)) => refused(
             NOT_GRANTED,
             format!(
                 "no read grant covers this for this machine. cmux on that machine now asks the \

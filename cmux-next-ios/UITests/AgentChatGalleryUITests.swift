@@ -105,6 +105,47 @@ final class AgentChatGalleryUITests: XCTestCase {
         }
     }
 
+    /// A disclosure row with nothing under it draws no chevron and opens nothing (Aziz, 2026-12-06:
+    /// a chevron there sends the reader into nothing): a search that returned nothing is no enabled
+    /// button and a tap on it shows no "No output." body and moves no row, while the read under it
+    /// still opens. Native rows (default size) and SwiftUI rows (the largest text size), light and dark.
+    @MainActor
+    func testNothingToOpen() {
+        func row(_ app: XCUIApplication, _ start: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", start)).firstMatch
+        }
+        for size in ["default", "ax5"] {
+            for look in ["light", "dark"] {
+                XCUIDevice.shared.appearance = look == "dark" ? .dark : .light
+                let app = launch("tool-nothing-to-open", size: size, look: look)
+                let empty = row(app, "Searched")
+                guard empty.waitForExistence(timeout: 10) else {
+                    XCTFail("\(size) \(look): no row for the call with no output\n\(app.debugDescription)")
+                    app.terminate()
+                    continue
+                }
+                let full = row(app, "Read")
+                XCTAssertTrue(full.exists, "\(size) \(look): no row for the call with output")
+                XCTAssertFalse(empty.elementType == .button && empty.isEnabled, "\(size) \(look): a call with no output is a button")
+                XCTAssertTrue(full.elementType == .button && full.isEnabled, "\(size) \(look): the call with output is no button")
+                shot(app, "chatgallery__tool-nothing-to-open__\(size)__\(look)")
+                let before = full.frame
+                empty.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+                Thread.sleep(forTimeInterval: 1.2)
+                XCTAssertFalse(app.staticTexts["No output."].exists, "\(size) \(look): a call with no output opened")
+                XCTAssertEqual(full.frame.minY, before.minY, accuracy: 0.5, "\(size) \(look): a tap on the call with no output moved the row under it")
+                shot(app, "chatgallery__tool-nothing-to-open-tapped__\(size)__\(look)")
+                // The call with output still opens (the tap is its own, where it is hittable).
+                if full.isHittable {
+                    full.tap()
+                    Thread.sleep(forTimeInterval: 1.5)
+                    shot(app, "chatgallery__tool-nothing-to-open-other-open__\(size)__\(look)")
+                }
+                app.terminate()
+            }
+        }
+    }
+
     /// The animated states, for the recording (`video`): when each starts and ends (Unix seconds, the
     /// simulator shares the host's clock) goes into the `chatgallery-motion-times` attachment, so the
     /// run's video is cut per state.

@@ -102,6 +102,10 @@ pub(crate) fn pack_folder(ssh: Option<&str>, dir: &Path) -> Result<Packed> {
     }
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(lines.next().unwrap_or_default().trim())?;
+    eprintln!(
+        "move: the folder's files are packed: {}",
+        super::progress::megabytes(bytes.len() as u64)
+    );
     Ok(Packed::Files(bytes))
 }
 
@@ -133,7 +137,14 @@ fn unpack_with(script: &str, host: &str, cwd: &str, pack: &[u8]) -> Result<Strin
     let out = if host.is_empty() {
         run_here(script, &input)?
     } else {
-        crate::cli::hosts::Remote::exec(&crate::cli::hosts::SshRemote(host), script, Some(&input))?
+        super::progress::begin("the folder's files", input.len() as u64);
+        let out = crate::cli::hosts::Remote::exec(
+            &crate::cli::hosts::SshRemote(host),
+            script,
+            Some(&input),
+        );
+        super::progress::end();
+        out?
     };
     let host = if host.is_empty() { "this machine" } else { host };
     if !out.ok {

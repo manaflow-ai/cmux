@@ -20,7 +20,7 @@ struct GlassMenuRow {
         else { return nil }
         let relevant: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
         let flags = event.modifierFlags.intersection(relevant)
-        for item in menu.items where !item.isHidden && !item.isSeparatorItem {
+        for item in menu.items where !item.isHidden && !item.isAlternate && !item.isSeparatorItem {
             if let submenu = item.submenu {
                 submenu.update()
                 if let found = Self.item(matching: event, in: submenu) { return found }
@@ -61,7 +61,7 @@ struct GlassMenuRow {
         let hidden, separator, hasView: Bool
 
         @MainActor init(_ item: NSMenuItem) {
-            hidden = item.isHidden
+            hidden = item.isHidden || item.isAlternate
             separator = item.isSeparatorItem
             hasView = item.view != nil
         }

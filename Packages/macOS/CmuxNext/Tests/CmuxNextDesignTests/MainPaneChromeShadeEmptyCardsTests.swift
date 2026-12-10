@@ -16,10 +16,10 @@ import Testing
         let design = DesignSettings.shared
         let before = (design.chromeStyle, design.titleAreaContrast, design.titleAreaTone)
         defer { (design.chromeStyle, design.titleAreaContrast, design.titleAreaTone) = before }
-        design.chromeStyle = .floating
+        design.chromeStyle = .shell
         design.titleAreaContrast = 1
         design.titleAreaTone = .subtleTone
-        #expect(Metrics.floatingPanes)
+        #expect(CornerFlush.current.isOn)
 
         let shade = MainPaneChromeShadeView(frame: CGRect(x: 0, y: 0, width: 600, height: 500))
         let card = CGRect(x: 100, y: 40, width: 400, height: 320)

@@ -54,6 +54,11 @@ APP_TOKEN_EXEMPT = {
         "a manual nightly-next restore (#62726) under release-next: restores archived notes and verifies the public "
         "signed pair behind the R2 publish lease; its github.token holds only actions/contents: read, no App key"
     ),
+    "shadow-release-publisher": (
+        "a shadow run (#75046, RFD 0217) under the release environment: reads the nightly-next R2 keys to pick "
+        "the release from git and the manifest store and write the shadow feed; it writes nothing to a release "
+        "and sends no github.token"
+    ),
     "nightly-next-deltas": (
         "builds and uploads the nightly-next deltas after the feed with the Sparkle key and the nightly-next "
         "R2 keys; it writes nothing to a release and sends no github.token"
@@ -61,6 +66,14 @@ APP_TOKEN_EXEMPT = {
     "nightly-next-variant-from-r2": (
         "reads the tested DMG back from R2 with the nightly-next R2 keys and uploads the variant artifact; "
         "it writes nothing to a release and sends no github.token"
+    ),
+    "admit-nightly-next-source": (
+        "reserves the Nightly build source in R2 with the nightly-next R2 keys under release-next "
+        "(nightly_next_signer_admission.py) and checks the appcasts; it writes nothing to a release"
+    ),
+    "release-unadopted-nightly-next-source": (
+        "releases that R2 reservation with the nightly-next R2 keys when the signer did not adopt it; "
+        "it writes nothing to a release"
     ),
 }
 RELEASE_APP_SECRETS = ("CMUX_RELEASE_APP_ID", "CMUX_RELEASE_APP_KEY")
@@ -194,9 +207,11 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(steps["Prune old nightly release assets"]["env"]["GH_APP_TOKEN"],
                          "${{ steps.gh-app-token.outputs.token }}")
         for name in ("Publish verified nightly release metadata", "Record verified nightly publication"):
-            # nightly-next's GH_TOKEN is already the release App's, with Workflows write.
+            # nightly-next's GH_TOKEN is already the release App's, with Workflows write; #76360 gave the rc
+            # track the same token, so neither mints a second one here.
             self.assertEqual(steps[name]["env"]["GH_APP_TOKEN"],
-                             "${{ needs.decide.outputs.track != 'nightly-next' && steps.gh-app-token.outputs.token || '' }}")
+                             "${{ needs.decide.outputs.track != 'nightly-next' && needs.decide.outputs.track != 'rc' "
+                             "&& steps.gh-app-token.outputs.token || '' }}")
 
     def test_the_wrapper_comes_from_the_workflow_commit(self) -> None:
         for name in APP_JOBS:

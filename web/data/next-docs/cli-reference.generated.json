@@ -5649,13 +5649,6 @@
           "mcpTool": "app_terminal_clear_screen_keep_scrollback"
         },
         {
-          "command": "cmux terminal clear-theme",
-          "title": "Reset Terminal Theme",
-          "id": "terminal.clearTheme",
-          "mcp": true,
-          "mcpTool": "app_terminal_clear_theme"
-        },
-        {
           "command": "cmux terminal fix-last-command",
           "title": "Fix Last Command with Agent",
           "id": "terminal.fixLastCommand",
@@ -5724,13 +5717,6 @@
           "id": "resumeCommandSet",
           "mcp": true,
           "mcpTool": "app_terminal_set_resume_command"
-        },
-        {
-          "command": "cmux terminal set-theme",
-          "title": "Set Terminal Theme…",
-          "id": "terminal.setTheme",
-          "mcp": true,
-          "mcpTool": "app_terminal_set_theme"
         }
       ]
     },
