@@ -33,6 +33,17 @@ non-admin guest user that cannot reach the signing keys, while the previous run 
 
 Every wait here is a PATCH (root fix: a compile-only runner class with its own reserved units, so a guest job never
 queues behind a signer); each ends in the same fallback, nightly-next-one compiling itself. Nothing here cancels a run.
+
+take reads its own run without the REST API when it can (cmuxterm-hq
+docs/handbook/own-run-state-read-over-the-shared-rest-bucket.md: "a job learns its own run's state without the REST
+API"). Started from a JavaScript step (the workflow's actions/github-script), it has the job's runtime token, so it asks
+the artifact service download-artifact uses whether the hand-off is there and downloads it from there (OwnRun,
+fetch_run_artifact.py): no call on the repository's one installation bucket. Run 48530621169 (2026-12-10) waited 1503 s
+on "API rate limit exceeded for installation" (X-RateLimit-Remaining 0, reset 12:03Z) for an archive its prebuild had
+uploaded at 11:22Z, and failed. The producer job's status is still a REST read (a sibling job that is still running,
+the handbook's patch case), asked at most once a JOBS_EVERY_SECONDS and never needed to see the archive; a refused one
+keeps the last answer. Its tokens go by headroom (cmuxterm-hq docs/handbook/one-app-drained-while-others-idle.md: what is
+left divided by the seconds until that bucket resets, floor 60 s), github.token last.
 """
 
 from __future__ import annotations
@@ -40,12 +51,14 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import random
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Callable
@@ -92,6 +105,11 @@ POLL_SECONDS = 15
 # 48230210811 (a 403, the bucket spent) and run 48234275559 (one 500) each compiled on the signer for 17 and 22 min
 # while their prebuild uploaded its app 10 and 15 min into the wait.
 API_ERROR_WAIT_SECONDS = 15 * 60
+# With the artifact service answering whether the archive is there, the producer job's status (a REST read) is asked at
+# most this often, and every poll while the producer has not started (START_WAIT_SECONDS decides on it).
+JOBS_EVERY_SECONDS = 60
+# The headroom rule's floor: an hour that resets sooner than this is worth its count over this many seconds.
+HEADROOM_FLOOR_SECONDS = 60
 
 
 # The build-anywhere rule: refs whose builds may be signed (and whose builds alone write the caches trusted builds read).
@@ -174,13 +192,36 @@ def reset_at(headers, now: float) -> float:
     return now + 60
 
 
+# What each token's last answer said of its hour: token -> (calls left, reset epoch). open_json and Tokens record it.
+SEEN: dict[str, tuple[int, float]] = {}
+
+
+def note_hour(token: str, headers) -> None:
+    left, reset = (headers or {}).get("X-RateLimit-Remaining"), (headers or {}).get("X-RateLimit-Reset")
+    if str(left or "").strip().isdigit() and str(reset or "").strip().isdigit():
+        SEEN[token] = (int(left), float(reset))
+
+
+def headroom(token: str, now: float) -> float | None:
+    """Calls left per second until the token's hour resets (floor HEADROOM_FLOOR_SECONDS); None before any reading."""
+    seen = SEEN.get(token)
+    if seen is None:
+        return None
+    left, reset = seen
+    if reset <= now:
+        return None  # the hour has reset since: as good as a fresh token
+    return left / max(float(HEADROOM_FLOOR_SECONDS), reset - now)
+
+
 def open_json(path: str, token: str) -> dict:
     request = urllib.request.Request(
         os.environ.get("GITHUB_API_URL", "https://api.github.com") + path,
         headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
     )
     # One read a poll: the wait loop asks again, so gh_http does not (tries=1, budget_s=0).
-    return json.loads(gh_http.request(request, 30, raise_errors=True, tries=1, budget_s=0)[1])
+    _, body, headers = gh_http.request(request, 30, raise_errors=True, tries=1, budget_s=0)
+    note_hour(token, headers)
+    return json.loads(body)
 
 
 class Tokens:
@@ -189,10 +230,11 @@ class Tokens:
     limit) is dropped. When none is left to try, fetch raises QuotaWait with the earliest reset, and makes no call
     until then."""
 
-    def __init__(self, tokens: list[str], opener=open_json, now=time.time):
+    def __init__(self, tokens: list[str], opener=open_json, now=time.time, seed: int = 0):
         self.tokens = list(dict.fromkeys(t for t in tokens if t))
         self.opener = opener
         self.now = now
+        self.seed = seed
         self.spent_until: dict[str, float] = {}
         self.dead: set[str] = set()
         self.last = "no token"
@@ -201,7 +243,31 @@ class Tokens:
     def from_env(cls) -> "Tokens":
         spares = (os.environ.get("GH_TOKEN_SPARES") or "").split()
         job = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
-        return cls([*[t for t in spares if t != job], job])
+        run = os.environ.get("GITHUB_RUN_ID", "")
+        return cls([*[t for t in spares if t != job], job], seed=int(run) if run.isdigit() else 0)
+
+    def order(self, live: list[str]) -> list[str]:
+        """The headroom rule (cmuxterm-hq docs/handbook/one-app-drained-while-others-idle.md): the pool tokens in a
+        draw weighted by calls left per second until their reset, so concurrent runs spread over every App instead of
+        herding onto the best one; before every token has a reading, a rotation by run id. The last token (github.token,
+        the repository's shared hour) stays last."""
+        if len(live) < 2:
+            return live
+        last = self.tokens[-1]
+        pool = [t for t in live if t != last]
+        tail = [last] if last in live else []
+        if not pool:
+            return tail
+        now = self.now()
+        rates = [headroom(t, now) for t in pool]
+        if None in rates or len(set(rates)) == 1:
+            start = self.seed % len(pool)
+            return pool[start:] + pool[:start] + tail
+        draw, rest, out = random.Random(self.seed + int(now)), list(zip(pool, rates)), []
+        while rest:
+            pick = draw.choices(range(len(rest)), weights=[max(rate, 1e-9) for _, rate in rest])[0]
+            out.append(rest.pop(pick)[0])
+        return out + tail
 
     def _waiting(self) -> QuotaWait | None:
         resets = [self.spent_until[t] for t in self.tokens if t not in self.dead and t in self.spent_until]
@@ -211,7 +277,7 @@ class Tokens:
 
     def __call__(self, path: str) -> dict:
         now = self.now()
-        live = [t for t in self.tokens if t not in self.dead and self.spent_until.get(t, 0) <= now]
+        live = self.order([t for t in self.tokens if t not in self.dead and self.spent_until.get(t, 0) <= now])
         for token in live:
             try:
                 return self.opener(path, token)
@@ -221,6 +287,7 @@ class Tokens:
                 except Exception:  # noqa: BLE001 - an unreadable body still names the status and headers
                     body = b""
                 headers = error.headers or {}
+                note_hour(token, headers)
                 self.last = f"HTTP {error.code} ({refusal(body, headers)})"
                 if rate_limited(error.code, headers, body):
                     self.spent_until[token] = reset_at(headers, self.now())
@@ -248,6 +315,85 @@ def api_fetch(path: str) -> dict:
     if _tokens is None:
         _tokens = Tokens.from_env()
     return _tokens(path)
+
+
+class OwnRun:
+    """This run's artifacts over the artifact service download-artifact uses, on the job's runtime token: no REST call,
+    so no call on the repository's shared installation hour. A run step has no runtime token; the workflow starts
+    take from an actions/github-script step, which hands its environment to this process only."""
+
+    def __init__(self, api):
+        self.api = api
+
+    @classmethod
+    def from_env(cls, env=None) -> "OwnRun | None":
+        env = os.environ if env is None else env
+        token, url = env.get("ACTIONS_RUNTIME_TOKEN", ""), env.get("ACTIONS_RESULTS_URL", "")
+        if not (token and url):
+            return None
+        import fetch_run_artifact
+
+        try:
+            return cls(fetch_run_artifact.Api(url, token))
+        except fetch_run_artifact.Failed as error:
+            print(f"::warning title=nightly prebuild::the artifact service is unusable ({error}); reading the run over "
+                  "REST", file=sys.stderr)
+            return None
+
+    def has(self, name: str) -> bool:
+        """The artifact is finalized (listed with a size) and the by-name lookup download-artifact makes finds it
+        (run 48125247813: the plain list showed an archive 0.5 s before the filtered lookup did)."""
+        import fetch_run_artifact
+
+        if self.api.listed().get(name, 0) <= 0:
+            return False
+        try:
+            self.api.artifact(name)
+        except fetch_run_artifact.Failed:
+            return False
+        return True
+
+
+class OwnRunFetch:
+    """take's Fetch with the artifact service in front: the archive read never goes to REST; the producer job's status
+    (REST, the handbook's patch case) is read at most once a JOBS_EVERY_SECONDS, every poll while the producer has not
+    started, and a refused read keeps the last answer. An artifact service that fails falls back to REST for that poll."""
+
+    def __init__(self, fetch: Fetch, own: OwnRun, clock=time.monotonic, every: float = JOBS_EVERY_SECONDS):
+        self.fetch, self.own, self.clock, self.every = fetch, own, clock, every
+        self.cached: dict | None = None
+        self.at = 0.0
+
+    def _settled(self) -> bool:
+        if self.cached is None:
+            return False
+        _, job = producer_job({j.get("name"): j for j in self.cached.get("jobs", [])})
+        return job is not None and job.get("status") in ("in_progress", "completed")
+
+    def __call__(self, path: str) -> dict:
+        if "/artifacts?name=" in path:
+            name = urllib.parse.unquote(path.split("/artifacts?name=", 1)[1].split("&", 1)[0])
+            try:
+                ready = self.own.has(name)
+            except Exception as error:  # noqa: BLE001 - the service failed this poll: REST answers it instead
+                print(f"::warning title=nightly prebuild::the artifact service failed ({describe(error)}); asking REST "
+                      "this poll", file=sys.stderr)
+                return self.fetch(path)
+            return {"artifacts": [{"name": name, "expired": False}] if ready else []}
+        if "/jobs?" in path:
+            now = self.clock()
+            if self._settled() and now - self.at < self.every:
+                return self.cached
+            try:
+                self.cached, self.at = self.fetch(path), now
+            except Exception as error:  # noqa: BLE001 - QuotaWait included: the archive's own read does not need it
+                if self.cached is None:
+                    raise
+                self.at = now  # a refused read is not asked again each poll: that is what drained the hour
+                print(f"::notice title=nightly prebuild::the producer's status read was refused ({describe(error)}); "
+                      "keeping its last answer, the archive is still read from the artifact service", file=sys.stderr)
+            return self.cached
+        return self.fetch(path)
 
 
 def jobs(fetch: Fetch, repo: str, run_id: str) -> dict[str, dict]:
@@ -454,17 +600,44 @@ def emit(name: str, value: str) -> None:
     print(f"{name}={value}")
 
 
+def service_download(run_id: str, download: Path, timeout: float) -> bool:
+    """Download the hand-off from the artifact service on the runtime token (fetch_run_artifact.py: ranged, digest
+    checked, no REST read); False when there is no runtime token or it failed, and download-run-artifact.py (REST)
+    takes over with the same timeout."""
+    if not (os.environ.get("ACTIONS_RUNTIME_TOKEN") and os.environ.get("ACTIONS_RESULTS_URL")):
+        return False
+    try:
+        done = subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("fetch_run_artifact.py")), "--name", artifact_name(run_id),
+             "--dest", str(download), "--budget", str(max(30, int(timeout) - 10))],
+            check=False, timeout=timeout, env={**os.environ, "TMPDIR": str(download)},
+        )
+    except subprocess.TimeoutExpired:
+        print("::warning title=nightly prebuild::the artifact service download timed out; REST downloads it",
+              file=sys.stderr)
+        return False
+    return done.returncode == 0
+
+
 def stage_archive(run_id: str, workdir: Path, timeout: float) -> None:
     import nightly_release_product_reuse as reuse
 
     workdir.mkdir(parents=True, exist_ok=True)
     # Own the downloader's temporary files too so a killed downloader cannot leave a partial archive on the signer.
     with tempfile.TemporaryDirectory(dir=workdir.resolve()) as download:
-        subprocess.run(
-            [sys.executable, str(Path(__file__).with_name("download-run-artifact.py")),
-             "--name", artifact_name(run_id), "--out", download],
-            check=True, timeout=timeout, env={**os.environ, "TMPDIR": download},
-        )
+        started = time.monotonic()
+        if not service_download(run_id, Path(download), timeout):
+            if os.environ.get("ACTIONS_RUNTIME_TOKEN"):
+                timeout = timeout - (time.monotonic() - started)  # the service's try came out of the same budget
+                shutil.rmtree(download, ignore_errors=True)
+                Path(download).mkdir()
+                if timeout <= 0:
+                    raise subprocess.TimeoutExpired("fetch_run_artifact.py", 0)
+            subprocess.run(
+                [sys.executable, str(Path(__file__).with_name("download-run-artifact.py")),
+                 "--name", artifact_name(run_id), "--out", download],
+                check=True, timeout=timeout, env={**os.environ, "TMPDIR": download},
+            )
         manifest = check_handoff(Path(download), run_id, source_sha(), os.environ.get("PREBUILT_APP_SHA256", "").strip())
         print(f"::notice title=nightly prebuild::hand-off verified: sha256 {manifest['sha256']}, source "
               f"{manifest['source_sha']}, built by {manifest.get('producer_job')} on {manifest.get('producer_runner')} "
@@ -533,10 +706,19 @@ def main(argv: list[str] | None = None) -> int:
         emit("source_sha", manifest["source_sha"])
         return 0
     shutil.rmtree(STAGING, ignore_errors=True)  # a cancelled run's leftover would make install's rename fail
-    verdict, why = take_wait(api_fetch, repo, run_id)
+    fetch: Fetch = api_fetch
+    own = OwnRun.from_env()
+    if own is not None:
+        fetch = OwnRunFetch(api_fetch, own)
+        print("::notice title=nightly prebuild::reading the hand-off from the artifact service on the runtime token "
+              f"(no REST read); the producer's status over REST at most once a {JOBS_EVERY_SECONDS}s")
+    else:
+        print("::warning title=nightly prebuild::no runtime token (start take from an actions/github-script step): "
+              "the hand-off is read over REST, on the repository's shared hour", file=sys.stderr)
+    verdict, why = take_wait(fetch, repo, run_id)
     signer_only = None
     if verdict == "ready":
-        signer_only = sign_only(api_fetch, repo, run_id)
+        signer_only = sign_only(fetch, repo, run_id)
         if signer_only:
             verdict, why = download_until_verified(run_id, Path(args.workdir))
     if verdict == "ready" and not signer_only:
@@ -558,7 +740,7 @@ def main(argv: list[str] | None = None) -> int:
         emit("hit", "true")
         with open(os.environ["GITHUB_ENV"], "a") as handle:
             handle.write("CMUX_PREBUILT_APP=1\n")
-    elif signer_only if signer_only is not None else sign_only(api_fetch, repo, run_id):
+    elif signer_only if signer_only is not None else sign_only(fetch, repo, run_id):
         # Leo, 2026-12-08: signer Macs do nothing but sign. vars.NIGHTLY_NEXT_BUILD_OFF_SIGNER=off brings back the
         # signer compile.
         print(f"::error title=nightly prebuild::no verified app from {BUILD_JOB} ({why}); the signer does not compile. "

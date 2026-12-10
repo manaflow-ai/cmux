@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""cmux_tui_channel_heal --lag-alarm: a channel past its bound goes red with no GitHub call.
+
+2026-12-09 the heal ticks held on the GITHUB_TOKEN floor (0 of 5000 left) and stayed green while the Cloud machine
+channel sat behind newer cmux-tui builds for about 2 h; 2026-12-08/10 feat-cmux-next.json sat on 50f274197 for 46 h
+(no daemon-tested tree) behind the same silent green ticks. (Ported from cmux #78707, which tested a copy the
+ci-stable overlay replaces.)
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts", "ci"))
+import cmux_tui_channel_heal as heal  # noqa: E402
+
+
+class LagAlarm(unittest.TestCase):
+    BOUNDS = {"Cloud machine": 90.0, "acpmux": 180.0}
+
+    def test_fresh_channels_say_nothing(self):
+        self.assertEqual(heal.lag_alarm_lines({"Cloud machine": 10.0, "acpmux": 0.0}, self.BOUNDS), [])
+
+    def test_cloud_machine_past_its_bound_is_an_error(self):
+        lines = heal.lag_alarm_lines({"Cloud machine": 130.0, "acpmux": 5.0}, self.BOUNDS)
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("::error title=Cloud machine channel behind"))
+
+    def test_acpmux_past_three_hours_names_the_daemon_tests(self):
+        # 46 h on 50f274197: the alarm names what holds the point job.
+        lines = heal.lag_alarm_lines({"Cloud machine": 0.0, "acpmux": 46 * 60.0}, self.BOUNDS)
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("::error title=acpmux channel behind"))
+        self.assertIn("46.0 h old", lines[0])
+        self.assertIn("daemon tests", lines[0])
+
+    def test_just_under_the_bound_is_quiet(self):
+        self.assertEqual(heal.lag_alarm_lines({"acpmux": 179.0}, self.BOUNDS), [])
+
+    def test_unknown_lag_warns_not_fails(self):
+        lines = heal.lag_alarm_lines({"Cloud machine": None}, self.BOUNDS)
+        self.assertTrue(lines[0].startswith("::warning"))
+
+    def test_a_zero_bound_turns_a_channel_off(self):
+        self.assertEqual(heal.lag_alarm_lines({"acpmux": 999.0}, {"acpmux": 0.0}), [])
+
+    def test_main_takes_the_flag_before_any_github_call(self):
+        called = []
+        orig_alarm, orig_gh = heal.lag_alarm_main, heal.gh
+        heal.lag_alarm_main = lambda: called.append("alarm") or 1
+        heal.gh = lambda *a, **k: self.fail("--lag-alarm called GitHub")
+        argv = sys.argv
+        try:
+            sys.argv = ["x", "--lag-alarm"]
+            self.assertEqual(heal.main(), 1)
+        finally:
+            sys.argv, heal.lag_alarm_main, heal.gh = argv, orig_alarm, orig_gh
+        self.assertEqual(called, ["alarm"])
+
+
+if __name__ == "__main__":
+    unittest.main()
