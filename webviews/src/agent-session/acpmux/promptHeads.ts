@@ -349,7 +349,10 @@ export const PromptHeads = {
     // Every added prompt newer than the last kept one (a window's shed prompts after the index's): splice the
     // columns, a head object only for each added prompt. 2.2 ms a shed at 10k prompts as heads (RFD 0199 §1).
     const added = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
-    const baseLength = Math.max(0, logicalLength(heads) - (heads.length - end) - start);
+    // A nonzero start selects a range from the retained columns, so an omitted count-only
+    // prefix is outside the result.  Starting at zero keeps that prefix in the logical range.
+    const baseLength =
+      start === 0 ? Math.max(0, logicalLength(heads) - (heads.length - end)) : Math.max(0, end - start);
     if (end === start || added.length === 0 || added[0]!.seq > heads.seqs[end - 1]!)
       return withTotalLength(spliced(heads, start, end, replies, added), baseLength + added.length);
     const list: PromptHead[] = [];

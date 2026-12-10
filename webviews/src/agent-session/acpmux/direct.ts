@@ -746,6 +746,10 @@ export const OLDER_REST_PAGE_BYTES = 256 * 1024;
 export const OLDER_REST_PAGE_RECORDS = 400;
 /// `loadPromptIndex` cap: with `includeReplies: false`, 2 MiB carries ~10,000 prompt heads in one RPC.
 const PROMPT_INDEX_BYTES = 2 * 1024 * 1024;
+/// The rail keeps a bounded named tail when a reader walks past an unbounded chat. The omitted
+/// prefix remains a logical count on `PromptHeads`, so geometry and jumps keep their place without
+/// retaining one head object (Leo, 2026-11-12: "infinitely long chats ... feels as if you had nothing").
+export const MAX_HELD_PROMPT_HEADS = 4_000;
 /// `readOlderAhead`: next top ask answers from memory.
 const OLDER_AHEAD_PAGES = 4;
 /// `loadThrough` parallel pages, one stretch each (`readWindow`): a far jump costs ~one round trip.
@@ -2119,7 +2123,13 @@ export class AcpmuxDirectClient {
   /// Newest records shed (`shedNewerHeld`) until `loadNewer` or `returnToLatest`. Held ends at `after`;
   /// `live` is newest seq heard. `fold`: fold state at held end (`FOLD_TURN_KEYS`; undefined between turns),
   /// for reads forward. `prompts`: changed prompts for the rail (`shownLaterPrompts`).
-  private newerLeft?: { after: number; live: number; fold?: Record<string, unknown>; prompts: InternalPromptHead[] };
+  private newerLeft?: {
+    after: number;
+    live: number;
+    fold?: Record<string, unknown>;
+    prompts: InternalPromptHead[];
+    promptTotal: number;
+  };
   /// `loadNewer`/`returnToLatest` in flight.
   private loadingNewer?: Promise<void>;
   /// Shed prompts, oldest first; the rail keeps ticks. Columns, not a head object a prompt: a grown chat's 50k shed
@@ -8547,7 +8557,12 @@ export class AcpmuxDirectClient {
       const base = omitSeqs.size > 0 ? omitPromptSeqs(this.shedPrompts, omitSeqs) : this.shedPrompts;
       const incomingSteers = new Set<string>();
       for (const head of incoming) if (head.steer && head.promptId) incomingSteers.add(head.promptId);
-      this.shedPrompts = mergeWithoutDuplicateSteers(base, incoming, incomingSteers, -Infinity, Infinity);
+      this.shedPrompts = PromptHeads.tail(
+        mergeWithoutDuplicateSteers(base, incoming, incomingSteers, -Infinity, Infinity),
+        MAX_HELD_PROMPT_HEADS,
+      );
+      for (const [promptId, seq] of this.shedSteerByPromptId)
+        if (PromptHeads.indexOfSeq(this.shedPrompts, seq) < 0) this.shedSteerByPromptId.delete(promptId);
       for (const head of incoming) {
         if (head.steer && head.promptId && PromptHeads.indexOfSeq(this.shedPrompts, head.seq) >= 0) {
           this.shedSteerByPromptId.set(head.promptId, head.seq);
@@ -8606,8 +8621,13 @@ export class AcpmuxDirectClient {
     if (left) {
       left.after = after;
       left.fold = undefined;
-      left.prompts = dedupPromptHeadsByPromptId([...prompts, ...left.prompts.filter((head) => head.seq > after)]);
-    } else this.newerLeft = { after, live: heard, prompts };
+      const next = dedupPromptHeadsByPromptId([...prompts, ...left.prompts.filter((head) => head.seq > after)]);
+      left.prompts = next.slice(-MAX_HELD_PROMPT_HEADS);
+      left.promptTotal = next.length;
+    } else {
+      const next = dedupPromptHeadsByPromptId(prompts);
+      this.newerLeft = { after, live: heard, prompts: next.slice(-MAX_HELD_PROMPT_HEADS), promptTotal: next.length };
+    }
     this.emit("history");
   }
 
@@ -8645,7 +8665,9 @@ export class AcpmuxDirectClient {
           this.withdrawnSteerIds.add(pid);
           this.withdrawnSteerVersion += 1;
         }
+        const before = left.prompts.length;
         left.prompts = left.prompts.filter((head) => !(head.steer && head.promptId === pid));
+        if (left.prompts.length !== before) left.promptTotal = Math.max(0, left.promptTotal - (before - left.prompts.length));
       }
     } else if (startsTurn(event) || isPersonSteerEvent(event, { raw: true, context: this.incomingContext() })) {
       const promptId = typeof event.msg?.promptId === "string" ? event.msg.promptId : undefined;
@@ -8658,7 +8680,11 @@ export class AcpmuxDirectClient {
       };
       if (promptId && left.prompts.some((prior) => prior.promptId === promptId))
         left.prompts = [...left.prompts.filter((prior) => prior.promptId !== promptId), head];
-      else left.prompts.push(head);
+      else {
+        left.prompts.push(head);
+        left.promptTotal += 1;
+      }
+      if (left.prompts.length > MAX_HELD_PROMPT_HEADS) left.prompts = left.prompts.slice(-MAX_HELD_PROMPT_HEADS);
     }
     this.emitInFrame(event.kind, false);
   }
@@ -8737,6 +8763,7 @@ export class AcpmuxDirectClient {
       left.after = this.lastSeq;
       Object.assign(this, live, kept);
       left.prompts = left.prompts.filter((head) => head.seq > left.after);
+      left.promptTotal = left.prompts.length;
     }
     this.shedWindowTop();
     this.emit("history");
