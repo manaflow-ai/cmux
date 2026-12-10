@@ -578,6 +578,8 @@ EXPLAINED = {
     ".github/scripts/cmux-tui-clippy-changed.py": "cmux#42257",
     "scripts/cmux-next/rust_panic_ratchet.py": "cmux#42257",
 }
+# scripts/ci is cmux-infra's overlay (RFD 0284): a script that lives only there is named without its path here.
+OVERLAY = "scripts/ci/"
 # Each reason says where the reader sees cargo's own error, or why the printed cause is not about cargo.
 PASSES_THROUGH = {
     "scripts/cmux-next/cargo-locks.py": "the explainer; its left: lines are its own fix's",
@@ -588,7 +590,7 @@ PASSES_THROUGH = {
     "scripts/ci/chief-first-turn-cost.sh": "set -e stops at the cargo build, its stderr in the log",
     "scripts/ci/cmux-tui-focused-test.sh": "set -e stops at cargo; the ::error lines judge a listing",
     "scripts/ci/cmux-tui-rust-check.sh": "step() streams cargo; FAIL rows give its exit code",
-    "scripts/ci/feat-parity-check.sh": "step() streams cargo; FAIL rows give its exit code",
+    OVERLAY + "feat-parity-check.sh": "step() streams cargo; FAIL rows give its exit code",
     "scripts/ci/macos-cross.sh": "set -e stops at cargo; FAIL lines compare built outputs",
     "scripts/ci/tests/feat-parity-check.test.sh": "a test of feat-parity-check.sh; FAIL is its own",
     "scripts/cmux-next/tests/fast-tier.test.sh": "a test of fast-tier.py; FAIL is its own",

@@ -11,7 +11,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / "scripts/ci/check_short_timeouts.py"
+SCRIPT = ROOT / "scripts" / "ci" / "check_short_timeouts.py"  # cmux-infra overlay (RFD 0284)
 SPEC = importlib.util.spec_from_file_location("short_timeout_guard", SCRIPT)
 assert SPEC and SPEC.loader
 guard = importlib.util.module_from_spec(SPEC)
