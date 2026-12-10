@@ -214,6 +214,8 @@ jobs:
         timeout-minutes: 110
         env:
           PAIR_WORDS: ${{ inputs.words }}
+          # This run's own Mac name and machine id on the shared account (cmux_next_pair_e2e.py rig_run_mark).
+          CMUX_PAIR_E2E_RUN: ${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           set -euo pipefail
           if [[ -z "${ZIG:-}" && -n "${CMUX_VT_ZIG:-}" ]]; then export ZIG="$CMUX_VT_ZIG"; fi
