@@ -152,9 +152,16 @@ fn each_personal_changed_carries_what_list_personal_moved_by() {
     mux.resource_create_empty_workspace(Some("API".into()), None, None, &mutation).unwrap();
     let created = serde_json::to_value(mux.personal_snapshot().unwrap()).unwrap();
     assert_ne!(created["personal_revision"], after_room["personal_revision"], "no personal row");
-    mux.emit_personal_changed(0);
+    // The create's commit states its own personal row (TRY-7: nothing did, so the next event's base missed).
     let changes = personal_changes(&events);
+    assert_eq!(
+        changes.len(),
+        1,
+        "the create's personal row sent {} personal-changed",
+        changes.len()
+    );
     let (revision, delta) = changes.last().cloned().unwrap();
+    assert_eq!(json!(revision), created["personal_revision"]);
     let delta = delta.expect("a created workspace carries its row");
     assert_eq!(delta["workspaces"]["insert"].as_array().unwrap().len(), 1, "{delta}");
     assert_eq!(delta["workspaces"]["remove"], 0);
