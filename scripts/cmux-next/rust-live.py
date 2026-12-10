@@ -1036,9 +1036,9 @@ class Swapper:
         staged.chmod(0o755)
         self.swap_in(staged, target)  # the running owner keeps the file it mapped
         self.marks["linked"] = time.monotonic()
-        if self.owner_takes_over():
-            # RFD 0082 path 8: an owner that advertises daemon-takeover-v1 is replaced by `server restart`, which
-            # starts the new owner beside it and hands over the listener and the session: no SIGTERM, no poll.
+        if self.owner_takes_over(pid):
+            # RFD 0082 path 8: `server restart` starts the new owner beside the old one and
+            # hands over the listener and the session.
             restart = self.restart_app_owner(target, pid, timeout=APP_OWNER_SECS)
             self.marks["takeover"] = time.monotonic()
             if restart.returncode == 0 and (self.owner_pid(target, timeout=APP_OWNER_SECS) or pid) != pid:
@@ -1048,7 +1048,7 @@ class Swapper:
             os.replace(before, target)  # the old owner kept the session: only the file goes back
             raise RuntimeError(f"server restart did not take over from {pid}: "
                                f"{(restart.stderr or restart.stdout).strip()[:200]}; {target} is back as it was")
-        # An owner without take-over (an older build) keeps the cold path.
+        # The app starts the successor with its own launch configuration.
         self.terminate_owner(new, pid)
         self.marks["sigterm"] = time.monotonic()
         if self.wait_for_new_owner(new, pid) is None:
@@ -1063,8 +1063,8 @@ class Swapper:
             raise RuntimeError(f"no new daemon answered {APP_OWNER_SECS} s after the handoff; {target} is back as it was")
         before.unlink(missing_ok=True)
 
-    def owner_takes_over(self) -> bool:
-        """The running owner's `identify` lists daemon-takeover-v1 (cmux-tui server restart then hands over warm)."""
+    def owner_takes_over(self, pid: int) -> bool:
+        """Whether the CLI can take over without losing the app's launch configuration."""
         sock = self.owner_sock or self.sock
         if not sock:
             return False
@@ -1072,7 +1072,18 @@ class Swapper:
             caps = request(Path(sock), {"cmd": "identify"}, timeout=1.0).get("capabilities") or []
         except (OSError, RuntimeError, ValueError, TypeError):
             return False
-        return "daemon-takeover-v1" in caps
+        if "daemon-takeover-v1" not in caps:
+            return False
+        # The app passes its install key through a private descriptor. CLI restart carries argv and
+        # selected environment values, so it cannot pass that key to the successor. Let the app
+        # launch the successor when the old owner received a key or its launch cannot be read.
+        try:
+            command = run(["ps", "-ww", "-p", str(pid), "-o", "command="], timeout=1)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        args = command.stdout.split()
+        key_flags = {"--owner-install-key-fd", "--owner-install-key-stdin"}
+        return command.returncode == 0 and bool(args) and key_flags.isdisjoint(args)
 
     def handoff_to_file(self, pid: int, target: Path) -> int | None:
         """SIGTERM to the owner `pid`; the app's reconnect starts the next one from `target`. Returns
