@@ -152,6 +152,40 @@ struct ChiefComposerFieldSurfaceTests {
         }
     }
 
+    /// The views laid over the field's glass (placeholder, microphone, send) follow its edges as the
+    /// interactive glass grows: the leading and top edge for the placeholder, the trailing and bottom one
+    /// for the others; a glass at rest moves nothing.
+    @Test func theViewsOverTheGlassFollowItsEdges() {
+        let model = CGRect(x: 72, y: 554, width: 318, height: 40)
+        let grown = ComposerGlassFollow.Edges(model: model, shown: model.insetBy(dx: -7.8, dy: -1.2))
+        #expect(abs(grown.leading + 7.8) < 1e-9 && abs(grown.trailing - 7.8) < 1e-9)
+        #expect(abs(grown.top + 1.2) < 1e-9 && abs(grown.bottom - 1.2) < 1e-9)
+        #expect(!grown.isZero)
+        #expect(ComposerGlassFollow.Edges(model: model, shown: model).isZero)
+        #expect(ComposerGlassFollow.Edges(model: model, shown: model.offsetBy(dx: 0.004, dy: 0)).isZero)
+
+        // At rest a layout puts every view over the glass where it was, and the follower runs only from
+        // a touch.
+        let controller = ConversationViewController(store: ConversationStore(backend: SurfaceQuietBackend()))
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = controller
+        window.isHidden = false
+        controller.view.layoutIfNeeded()
+        let composer = controller.composer
+        composer.layoutIfNeeded()
+        let placeholder = composer.placeholder.frame
+        #expect(!composer.glassFollow.isRunning)
+        composer.setNeedsLayout()
+        composer.layoutIfNeeded()
+        #expect(composer.placeholder.frame == placeholder)
+        composer.glassFollow.start()
+        #expect(composer.glassFollow.isRunning)
+        composer.glassFollow.stop()
+        #expect(!composer.glassFollow.isRunning)
+        window.isHidden = true
+        controller.store.stop()
+    }
+
     /// The drawn rings are a pixel each, so the surface's edges sit on the pixel grid.
     @Test func theSurfaceSitsOnThePixelGrid() {
         let aligned = ComposerFieldSurfaceView.pixelAligned(CGRect(x: 72, y: 554.712890625, width: 316, height: 40.57421875), scale: 3)

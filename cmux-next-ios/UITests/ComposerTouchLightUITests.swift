@@ -16,7 +16,8 @@ import XCTest
 /// `FieldHold`; XCUITest takes no screenshot while its own press runs), and once more after the lift.
 /// It reads the field beside the finger, the field's left edge and the whole field in each frame
 /// against the frame before the touch: the field must light (or grow) under the finger and not stay
-/// lit after the lift.
+/// lit after the lift. Where the field keeps the system's glass and it grows, Chief's placeholder, laid
+/// over the glass, moves out with the text it stands for and is back in place after the lift.
 /// Every frame and its numbers are attachments (`touch-SURFACE-LOOK-PHASE-MS`), for the PR's crops.
 final class ComposerTouchLightUITests: XCTestCase {
     override func setUp() {
@@ -46,6 +47,13 @@ final class ComposerTouchLightUITests: XCTestCase {
     /// The frames there must be while the finger is down: a screenshot takes about 0.12 s, so a 0.4 s
     /// press gets 4 or 5; fewer means the frames came too slowly to read the light.
     static let minHeldFrames = 2
+    /// Where the field keeps the system's glass and it grows under the finger, its placeholder moves
+    /// out with the text it stands for: at least this far (pt) toward the field's leading edge. The
+    /// interactive glass moves the text view (and its caret) about 6.7 pt there (iOS 27.2); a placeholder
+    /// left over the glass stayed where it was (0), the caret sliding off it.
+    static let minPlaceholderShift: Double = 1
+    /// After the lift the placeholder is back where it was, within this (pt).
+    static let placeholderRestDrift: Double = 0.67
 
     // MARK: The terminal composer, the reference
 
@@ -132,7 +140,10 @@ final class ComposerTouchLightUITests: XCTestCase {
         // the send button sits in its last 46 pt once there is a draft.
         let frame = field.frame
         let glass = CGRect(x: frame.minX - 16, y: frame.minY, width: frame.width + 32, height: frame.height)
-        try press(app, surface: surface, look: look, glass: glass, darkBacking: appearance == .dark)
+        // Chief's empty field shows its placeholder ("Message Chief") from the text view's leading edge;
+        // New Message's shows none.
+        try press(app, surface: surface, look: look, glass: glass, darkBacking: appearance == .dark,
+                  placeholderStart: newMessage ? nil : frame.minX)
     }
 
     // MARK: The press
@@ -151,17 +162,21 @@ final class ComposerTouchLightUITests: XCTestCase {
         var edge: Double
         /// The mean luma change over the field, against the frame before the touch.
         var fieldDiff: Double
+        /// How far the placeholder's text has moved from where it was before the touch (pt; negative:
+        /// toward the leading edge), or nil where the field shows no placeholder.
+        var placeholderShift: Double?
     }
 
     /// `darkBacking`: the field sits on a dark backing (a dark Mac theme, or the conversation in dark
     /// mode), where on iOS 26 it draws its own surface (`ComposerFieldLook.current`).
     @MainActor
-    private func press(_ app: XCUIApplication, surface: String, look: String, glass: CGRect, darkBacking: Bool) throws {
+    private func press(_ app: XCUIApplication, surface: String, look: String, glass: CGRect, darkBacking: Bool,
+                       placeholderStart: CGFloat? = nil) throws {
         let window = app.windows.firstMatch.frame
         // Right of the placeholder and the caret, left of the send button.
         let finger = CGPoint(x: glass.minX + glass.width * 0.62, y: glass.midY)
         let name = "touch-\(surface)-\(look)"
-        guard let rest = shoot(name, "0-rest", t: 0, window: window, glass: glass, finger: finger, reference: nil) else {
+        guard let rest = shoot(name, "0-rest", t: 0, window: window, glass: glass, finger: finger, placeholderStart: placeholderStart, reference: nil) else {
             XCTFail("\(name): no frame before the touch"); return
         }
         var frames: [Frame] = [rest.frame]
@@ -173,7 +188,7 @@ final class ComposerTouchLightUITests: XCTestCase {
         while !hold.isDone, Date().timeIntervalSince(sent) < 8 {
             let t = Date().timeIntervalSince(sent)
             if let shot = shoot(name, String(format: "1-held-%04.0f", t * 1000), t: t, window: window, glass: glass,
-                                finger: finger, reference: rest.pixels) {
+                                finger: finger, placeholderStart: placeholderStart, reference: rest.pixels) {
                 frames.append(shot.frame)
             }
         }
@@ -181,12 +196,12 @@ final class ComposerTouchLightUITests: XCTestCase {
         let lifted = Date().timeIntervalSince(sent)
         Thread.sleep(forTimeInterval: 0.1)
         if let shot = shoot(name, "2-lifting", t: Date().timeIntervalSince(sent), window: window, glass: glass,
-                            finger: finger, reference: rest.pixels) {
+                            finger: finger, placeholderStart: placeholderStart, reference: rest.pixels) {
             frames.append(shot.frame)
         }
         Thread.sleep(forTimeInterval: 0.9)
         let after = shoot(name, "3-after", t: Date().timeIntervalSince(sent), window: window, glass: glass,
-                          finger: finger, reference: rest.pixels)
+                          finger: finger, placeholderStart: placeholderStart, reference: rest.pixels)
         if let after { frames.append(after.frame) }
         // A drawn surface (iOS 26 over a dark backing) must show the light itself beside the finger, and
         // grow unless Reduce Motion is on: the grow alone would pass with no light drawn. Where the field
@@ -202,10 +217,14 @@ final class ComposerTouchLightUITests: XCTestCase {
         let lift = held.map { $0.nearFinger - rest.frame.nearFinger }.max() ?? 0
         let grow = held.map { rest.frame.edge - $0.edge }.max() ?? 0
         let change = held.map(\.fieldDiff).max() ?? 0
+        // The placeholder where the field stood out most: the held frame whose edge moved out furthest.
+        let widest = held.max { (rest.frame.edge - $0.edge) < (rest.frame.edge - $1.edge) }
+        let placeholderShift = widest?.placeholderShift
         let summary = String(format: "%@ rest=%.1f lift=%.1f grow=%.2f change=%.1f held-frames=%d after=%.1f lifted=%.2f drawn=%d reduce-motion=%d",
                              name, rest.frame.nearFinger, lift, grow, change, held.count, after?.frame.nearFinger ?? -1, lifted,
                              drawn ? 1 : 0, reduceMotion ? 1 : 0)
-        print("CMUX_TOUCH_LIGHT \(summary)")
+        let placeholderNote = placeholderShift.map { String(format: " placeholder-shift=%.2f after=%.2f", $0, after?.frame.placeholderShift ?? .nan) } ?? ""
+        print("CMUX_TOUCH_LIGHT \(summary)\(placeholderNote)")
         let note = XCTAttachment(string: summary + "\n" + frames.map {
             String(format: "%@ t=%.3f nearFinger=%.1f edge=%.2f fieldDiff=%.2f", $0.phase, $0.t, $0.nearFinger, $0.edge, $0.fieldDiff)
         }.joined(separator: "\n"))
@@ -230,6 +249,12 @@ final class ComposerTouchLightUITests: XCTestCase {
                                             "\(name): the drawn field does not grow under the finger: edge out \(String(format: "%.2f", grow)) pt (\(summary))")
             }
         } else {
+            // The glass moves its own content (the text view, its caret) as it grows; the placeholder,
+            // laid over the glass, has to go with it.
+            if let placeholderShift, grow >= Self.minGrow {
+                XCTAssertLessThanOrEqual(placeholderShift, -Self.minPlaceholderShift,
+                                         "\(name): the field grew \(String(format: "%.2f", grow)) pt under the finger but its placeholder moved \(String(format: "%.2f", placeholderShift)) pt: it stays behind the text it stands for (\(summary))")
+            }
             XCTAssertTrue(lift >= Self.minLift || grow >= Self.minGrow || change >= Self.minFieldChange,
                           "\(name): the field does not light under the finger: +\(Int(lift)) beside the finger, edge out \(String(format: "%.2f", grow)) pt, field changed \(String(format: "%.1f", change)) (\(summary))")
         }
@@ -238,12 +263,16 @@ final class ComposerTouchLightUITests: XCTestCase {
         }
         XCTAssertLessThanOrEqual(after.frame.nearFinger - rest.frame.nearFinger, Self.restDrift,
                                  "\(name): the light stays after the lift (\(summary))")
+        if let shift = after.frame.placeholderShift {
+            XCTAssertLessThanOrEqual(abs(shift), Self.placeholderRestDrift,
+                                     "\(name): the placeholder is \(String(format: "%.2f", shift)) pt from its place after the lift (\(summary))")
+        }
     }
 
     /// A frame of the screen now, attached as `NAME-PHASE`, and its reading.
     @MainActor
     private func shoot(_ name: String, _ phase: String, t: Double, window: CGRect, glass: CGRect, finger: CGPoint,
-                       reference: TouchPixels?) -> (frame: Frame, pixels: TouchPixels)? {
+                       placeholderStart: CGFloat? = nil, reference: TouchPixels?) -> (frame: Frame, pixels: TouchPixels)? {
         let screen = XCUIScreen.main.screenshot()
         let shot = XCTAttachment(screenshot: screen)
         shot.name = "\(name)-\(phase)"
@@ -280,7 +309,14 @@ final class ComposerTouchLightUITests: XCTestCase {
                 }
             }
         }
-        return (Frame(phase: phase, t: t, nearFinger: sum / count, edge: Double(edge), fieldDiff: samples > 0 ? diff / samples : 0), pixels)
+        var placeholderShift: Double?
+        if let placeholderStart {
+            placeholderShift = reference.map {
+                TouchPixels.textShift(from: $0, to: pixels, x: placeholderStart, y: glass.midY, scale: CGFloat(scale))
+            } ?? 0
+        }
+        return (Frame(phase: phase, t: t, nearFinger: sum / count, edge: Double(edge), fieldDiff: samples > 0 ? diff / samples : 0,
+                      placeholderShift: placeholderShift), pixels)
     }
 }
 
@@ -356,6 +392,27 @@ struct TouchPixels {
         }
         guard drawn else { return nil }
         data = bytes
+    }
+
+    /// How far the text on the row at `y` has moved from `reference` to `now`, in points (negative: left):
+    /// the shift that best lines up the two rows' luma-gradient profiles from 8 to 80 pt right of `x`
+    /// (clear of a caret at `x`, which blinks), over -12...+4 pt. A gradient profile, so a soft light
+    /// over the field does not move it.
+    static func textShift(from reference: TouchPixels, to now: TouchPixels, x: CGFloat, y: CGFloat, scale: CGFloat) -> Double {
+        let x0 = Int((x + 8) * scale), x1 = Int((x + 80) * scale)
+        let rows = Array(Int((y - 5) * scale)...Int((y + 5) * scale))
+        func profile(_ p: TouchPixels, _ from: Int, _ to: Int) -> [Double] {
+            (from...to).map { px in rows.reduce(0) { $0 + abs(p.luma(px + 1, $1) - p.luma(px - 1, $1)) } }
+        }
+        let low = Int(-12 * scale), high = Int(4 * scale)
+        let base = profile(reference, x0, x1)
+        var best = 0, bestCost = Double.infinity
+        for k in low...high {
+            let moved = profile(now, x0 + k, x1 + k)
+            let cost = zip(base, moved).reduce(0) { $0 + abs($1.0 - $1.1) }
+            if cost < bestCost { bestCost = cost; best = k }
+        }
+        return Double(best) / Double(scale)
     }
 
     func luma(_ x: Int, _ y: Int) -> Double {
