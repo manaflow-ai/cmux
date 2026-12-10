@@ -18,6 +18,19 @@ sys.path.insert(0, str(ROOT / "scripts/ci"))
 import ios_verify  # noqa: E402
 import proof_record as pr  # noqa: E402
 
+# ios_verify refuses every named worker when it read no fleet registry: it cannot tell Leo's GUI Macs from fleet minis
+# (workers_from fails closed). These tests name fleet workers on a runner with no registry, so they run with a stand-in.
+_FORBIDDEN = mock.patch.object(ios_verify, "FORBIDDEN_WORKERS", ios_verify.FORBIDDEN_WORKERS or {"leo-gui-mac"})
+
+
+def setUpModule():
+    _FORBIDDEN.start()
+
+
+def tearDownModule():
+    _FORBIDDEN.stop()
+
+
 HEAD = "a" * 40
 OTHER = "b" * 40
 RECORD = {
