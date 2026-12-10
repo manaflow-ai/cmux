@@ -24,8 +24,10 @@
 set -euo pipefail
 case "${1:-}" in
   paths)
-    python3 -c 'import json, sys; sys.exit(json.loads(sys.argv[1]) != ["arm64"])' "$VARIANTS" \
-      || { echo "nightly-next-one builds arm64 only, not $VARIANTS" >&2; exit 1; }
+    # One thin variant per job: arm64, or x86_64 for the Intel NIGHTLY NEXT that follows it (Leo, 2026-12-10:
+    # "we want cmux next to build an intel nightly").
+    python3 -c 'import json, sys; sys.exit(json.loads(sys.argv[1]) not in (["arm64"], ["x86_64"]))' "$VARIANTS" \
+      || { echo "nightly-next-one builds one thin variant (arm64 or x86_64), not $VARIANTS" >&2; exit 1; }
     { echo "CHANNEL_APP_PATH=build-universal/Build/Products/Release/$APP_NAME.app"; echo "TMPDIR=$RUNNER_TEMP"; } >> "$GITHUB_ENV"
     # The keyless prebuild's deltas outlive this job for nightly-next-deltas, the job after the feed that signs them
     # when it lands on this Mac (its `done` names the build and the DMG's digest; anything else is rebuilt there).
@@ -130,7 +132,7 @@ case "${1:-}" in
     while IFS= read -r line; do
       export "${line?}"
       printf '%s\n' "$line" >> "${GITHUB_ENV:-/dev/null}"
-    done <<< "$lines"
+    done < <(printf '%s\n' "$lines")
     python3 "$(dirname "$0")/../background_build.py" start --state "$RUNNER_TEMP/nightly-helper-builds" verify-final-dmg \
       -- bash "$(dirname "$0")/verify-final-dmg.sh"
     ;;
