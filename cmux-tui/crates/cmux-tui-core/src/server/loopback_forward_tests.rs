@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::loopback_forward::{
     DAEMON_RECEIVE_WINDOW, LoopbackForwardPolicy, LoopbackTarget, MAX_FRAME_BYTES,
-    classify_egress_host, classify_target, egress_ip_allowed,
+    REMOTE_EGRESS_CAPABILITY, classify_egress_host, classify_target, egress_ip_allowed,
 };
 use super::*;
 use crate::server::loopback_forward::MuxLoopbackForwardExt;
