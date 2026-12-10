@@ -127,7 +127,7 @@ extension AgentPaneView {
 
 extension AgentPaneScrollAnchor {
     /// The place as the page reads it (`chat.scrollAnchor.get`, the adopt event): `seq` only when kept.
-    var pageObject: [String: JSONValue] {
+    nonisolated var pageObject: [String: JSONValue] {
         var object: [String: JSONValue] = ["rowId": .string(rowId), "offset": .number(offset)]
         if let seq { object["seq"] = .number(Double(seq)) }
         return object
