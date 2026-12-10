@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 894,
+  "count": 895,
   "sections": [
     {
       "id": "general",
@@ -1047,6 +1047,14 @@
           "kind": "toggle",
           "default": true,
           "group": "Tabs"
+        },
+        {
+          "key": "app.warnBeforeQuitShortcut",
+          "title": "Warn Before Quitting with ⌘Q",
+          "help": "⌘Q asks before quitting; press it again to quit. The Quit menu item and the Dock quit at once.",
+          "kind": "toggle",
+          "default": true,
+          "group": "Quitting"
         },
         {
           "key": "appearance.metrics.tabFontSize",

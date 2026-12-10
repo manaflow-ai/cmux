@@ -1493,6 +1493,12 @@
       "title" : "Warn Before Closing a Running Program",
       "type" : "boolean"
     },
+    "app.warnBeforeQuitShortcut" : {
+      "default" : true,
+      "description" : "⌘Q asks before quitting; press it again to quit. The Quit menu item and the Dock quit at once.",
+      "title" : "Warn Before Quitting with ⌘Q",
+      "type" : "boolean"
+    },
     "appearance.accent" : {
       "default" : "neutral",
       "description" : "The color of selection, focus and the Send button.",
