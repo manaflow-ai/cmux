@@ -505,6 +505,8 @@ impl Mux {
         let rows: Vec<(TerminalPublicId, String, Vec<SurfaceId>, Arc<Surface>, bool)> = {
             let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
             let mut by_terminal: HashMap<TerminalPublicId, Vec<SurfaceId>> = HashMap::new();
+            #[cfg(test)]
+            crate::walk_counters::park_scan_visited(state.resource_indexes.content_ids.len());
             for (surface, content) in &state.resource_indexes.content_ids {
                 if let ContentPublicId::Terminal(id) = content {
                     by_terminal.entry(id.clone()).or_default().push(*surface);
@@ -538,7 +540,8 @@ impl Mux {
                 let mut all_views = views.to_vec();
                 all_views.extend(surfaces.iter().copied());
                 let (attached, attach_epoch) = self.clients.attach_observation(&all_views);
-                let command_running = runtime.terminal_command_activity().is_some();
+                let activity = runtime.terminal_command_activity();
+                let command_running = activity.is_some();
                 let pid = runtime.process_id();
                 let shell = match runtime.spawn_argv().and_then(|argv| argv.into_iter().next()) {
                     Some(program) => park_eligibility::is_shell_program(&program),
@@ -558,6 +561,10 @@ impl Mux {
                         saved_state_ready: park_eligibility::saved_state_ready(&runtime),
                         program_reported: runtime.shown_program_status().is_some(),
                         command_running,
+                        interactive_command: matches!(
+                            activity,
+                            Some((crate::terminal_activity::CommandActivity::InUse, _))
+                        ),
                         prompt_since_ms: runtime.terminal_prompt_since(),
                         children: None,
                         used: command_running
