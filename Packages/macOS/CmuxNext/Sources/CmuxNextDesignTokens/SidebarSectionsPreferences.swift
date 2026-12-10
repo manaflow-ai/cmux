@@ -91,6 +91,9 @@ public nonisolated struct SidebarSectionsPreferences: Hashable, Sendable {
     /// maybe toggle somewhere omnipresent... say the bottom left of the sidebar area"). Off by default
     /// (Lawrence 2026-11-25: "keep things as minimal as possible"); off hides the button only.
     public var showLiveToggle = false
+    /// `sidebar.showUsage`: the footer's plan usage readout after the profile avatar (Leo 2026-12-10: "the
+    /// bottom left i wanted the usage as an option"). On by default; off hides the readout only.
+    public var showUsage = true
     /// `presence.live`: whether this Mac is live to teammates and agents. The Live button shows and flips it.
     public var presenceLive = false
     /// `sidebar.showNewWorkspaceChooser`: the titlebar's chevron beside the + that opens the New

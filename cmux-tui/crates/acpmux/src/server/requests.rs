@@ -3139,7 +3139,7 @@ async fn dispatch_method(
         name if super::account_sign_in::METHODS.contains(&name) => {
             heap(|| super::account_sign_in::handle(hub, conn, name, &params)).await
         }
-        method::MUX_ACCOUNTS | method::MUX_ACCOUNT_SET | method::MUX_ACCOUNT_USAGE => {
+        name if super::accounts::METHODS.contains(&name) => {
             let reply = heap(|| super::accounts::handle(hub, conn.origin, m, &params)).await;
             if reply.is_ok() && super::connections::changes_connections(m) {
                 super::connections::announce_later(hub);

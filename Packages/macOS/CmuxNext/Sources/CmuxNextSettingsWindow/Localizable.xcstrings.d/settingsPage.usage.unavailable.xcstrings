@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settingsPage.usage.unavailable" : {
+      "comment" : "Settings > Usage: the running agent service is older and does not report usage",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This agent service does not report usage yet. Update cmux to see it here."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "خدمة الوكيل هذه لا تُبلغ عن الاستخدام بعد. حدّث cmux لعرضه هنا."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ova usluga agenta još ne prijavljuje korištenje. Ažurirajte cmux da biste ga vidjeli ovdje."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne agenttjeneste rapporterer endnu ikke forbrug. Opdater cmux for at se det her."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dieser Agentendienst meldet noch keine Nutzung. Aktualisiere cmux, um sie hier zu sehen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este servicio de agentes aún no informa del uso. Actualiza cmux para verlo aquí."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ce service d’agents ne signale pas encore l’utilisation. Mettez cmux à jour pour la voir ici."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo servizio agenti non segnala ancora l’utilizzo. Aggiorna cmux per vederlo qui."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このエージェントサービスはまだ使用状況を報告しません。ここに表示するには cmux をアップデートしてください。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "សេវាភ្នាក់ងារនេះមិនទាន់រាយការណ៍ការប្រើប្រាស់នៅឡើយទេ។ ធ្វើបច្ចុប្បន្នភាព cmux ដើម្បីមើលវានៅទីនេះ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 에이전트 서비스는 아직 사용량을 보고하지 않습니다. 여기에서 보려면 cmux를 업데이트하세요."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Denne agenttjenesten rapporterer ikke bruk ennå. Oppdater cmux for å se den her."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ta usługa agentów nie zgłasza jeszcze użycia. Zaktualizuj cmux, aby je tu zobaczyć."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este serviço de agentes ainda não informa o uso. Atualize o cmux para vê-lo aqui."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Эта служба агентов пока не сообщает об использовании. Обновите cmux, чтобы видеть его здесь."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "บริการเอเจนต์นี้ยังไม่รายงานการใช้งาน อัปเดต cmux เพื่อดูที่นี่"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bu ajan hizmeti henüz kullanım bildirmiyor. Burada görmek için cmux’u güncelleyin."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ця служба агентів ще не повідомляє про використання. Оновіть cmux, щоб бачити його тут."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dịch vụ tác tử này chưa báo cáo mức sử dụng. Hãy cập nhật cmux để xem tại đây."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此代理服务尚不报告用量。更新 cmux 后即可在此查看。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此代理服務尚不回報用量。更新 cmux 後即可在此查看。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

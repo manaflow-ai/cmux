@@ -17,6 +17,8 @@ const AGENT_LOGIN: &str = include_str!("../../src/server/agent_login.rs");
 const HARNESS_ADMIN: &str = include_str!("../../src/server/harness_admin.rs");
 const CONNECTIONS: &str = include_str!("../../src/server/connections.rs");
 const ACCOUNT_SIGN_IN: &str = include_str!("../../src/server/account_sign_in.rs");
+const ACCOUNTS: &str = include_str!("../../src/server/accounts.rs");
+const MACHINE_RELAYS: &str = include_str!("../../src/server/machine_relays.rs");
 const WIREGUARD: &str = include_str!("../../src/peer_wg_learn.rs");
 const CONTROLS: &str = include_str!("../../src/server/controls.rs");
 const BROWSER_WORKSPACES: &str = include_str!("../../src/server/browser_workspaces.rs");
@@ -33,7 +35,9 @@ pub fn methods() -> BTreeSet<String> {
         for (token, source, start) in [
             ("composer::handles(m)", COMPOSER, "fn handles("),
             ("queued::handles(m)", QUEUED, "fn handles("),
+            ("machine_relays::handles(m)", MACHINE_RELAYS, "fn handles("),
             ("account_sign_in::METHODS", ACCOUNT_SIGN_IN, "const METHODS"),
+            ("accounts::METHODS", ACCOUNTS, "const METHODS"),
             ("connections::METHODS", CONNECTIONS, "const METHODS"),
             ("agent_login::METHODS", AGENT_LOGIN, "const METHODS"),
             ("harness_admin::METHODS", HARNESS_ADMIN, "const METHODS"),
@@ -140,7 +144,8 @@ fn method_heads(function: &str) -> Vec<String> {
         {
             continue;
         }
-        let known = ["method::", "| ", "\"", "super::", "crate::", "m if ", "name if ", "other"];
+        let known =
+            ["method::", "| ", "\"", "super::", "crate::", "m if ", "m @ (", "name if ", "other"];
         assert!(
             known.iter().any(|p| code.starts_with(p)),
             "an arm head this test cannot read (teach arms_in_source.rs): {code:?}"

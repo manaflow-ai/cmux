@@ -31,7 +31,17 @@ use crate::hub::Hub;
 use crate::routes::{self, Route, RouteKind};
 use crate::rpc::{RpcError, method};
 
+mod summary;
 mod usage;
+
+/// The methods this module answers (`server/requests.rs`); `MUX_ACCOUNTS_USAGE`, every account's usage at once
+/// for the sidebar footer and Settings > Usage, is `summary.rs`'s.
+pub(super) const METHODS: &[&str] = &[
+    method::MUX_ACCOUNTS,
+    method::MUX_ACCOUNT_SET,
+    method::MUX_ACCOUNT_USAGE,
+    method::MUX_ACCOUNTS_USAGE,
+];
 
 /// The listed id of the Claude Code CLI's own login (not a route).
 pub(super) const CLAUDE_LOGIN_ID: &str = "claude-login";
@@ -44,6 +54,9 @@ pub(super) async fn handle(
 ) -> Result<Value, RpcError> {
     if m == method::MUX_ACCOUNT_USAGE {
         return usage::handle(hub, origin, params).await;
+    }
+    if m == method::MUX_ACCOUNTS_USAGE {
+        return summary::handle(hub, origin).await;
     }
     if origin.web_class() {
         return Err(RpcError::invalid_params(

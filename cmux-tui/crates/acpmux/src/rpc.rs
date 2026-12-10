@@ -994,12 +994,12 @@ pub mod method {
     pub const MUX_ROUTE_TEST: &str = "_acpmux/route/test";
     pub const MUX_ROUTE_DEFAULT_SET: &str = "_acpmux/route/default.set";
     pub const MUX_CHAT_ROUTE_SET: &str = "_acpmux/chat/route.set";
-    // Accounts: the subscription logins and whether routing may move a chat
-    // onto each (server/accounts.rs). list: also the local app; set: the
-    // unix socket only. Never Web or peer.
+    // Accounts (server/accounts.rs; all of them: accounts/summary.rs): logins, routing, usage.
+    // list and usage: also the local app; set: the unix socket only. Never Web or peer.
     pub const MUX_ACCOUNTS: &str = "_acpmux/accounts";
     pub const MUX_ACCOUNT_SET: &str = "_acpmux/account/set";
     pub const MUX_ACCOUNT_USAGE: &str = "_acpmux/account/usage";
+    pub const MUX_ACCOUNTS_USAGE: &str = "_acpmux/accounts/usage";
     // Signing an account in, adding one, switching and removing, for Codex, Claude and GitHub
     // (server/account_sign_in.rs): the unix socket and the local app. Never Web or peer.
     pub const MUX_ACCOUNT_SIGN_IN: &str = "_acpmux/account/sign_in";

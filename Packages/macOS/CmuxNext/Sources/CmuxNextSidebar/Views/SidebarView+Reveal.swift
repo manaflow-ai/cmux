@@ -18,6 +18,7 @@ extension SidebarViewComponents {
         // after the pointer leaves for the menu (Leo, 2026-10-26).
         let revealed = revealed || chromeMenuHolds > 0
         let changed = revealed != isChromeRevealed
+        if changed, revealed { usageFeed.refresh() } // the usage readout reads again when stale
         isChromeRevealed = revealed
         for region in bandRegions { region.chromeRevealed = revealed }
         if changed { onChromeRevealChange?(revealed) }
@@ -41,6 +42,7 @@ extension SidebarViewComponents {
             searchButton.animator().alphaValue = target.footer
             liveButton.animator().alphaValue = target.footer * (live.isLive ? 1 : 0.7)
             liveModeBadge?.animator().alphaValue = target.footer
+            usageView.animator().alphaValue = target.footer
             for view in minimalChromeViews where free(view) { view.animator().alphaValue = target.rest }
         }
         fadeLine(aboveLine, to: target.topBand)
@@ -93,7 +95,7 @@ extension SidebarViewComponents {
     /// view, edit mode's bar) and the controls with their own piece of ``SidebarChromeReveal``.
     private var revealExemptViews: [NSView] {
         [edgeFade, aboveFade, belowFade, priorityPanelView, footer, footerRegion, profileBar,
-         newButton, newWorkspaceOptionsButton, searchButton, liveButton] + [liveModeBadge, editBar, spaceComposerView, leavingComposer].compactMap { $0 }
+         newButton, newWorkspaceOptionsButton, searchButton, liveButton, usageView] + [liveModeBadge, editBar, spaceComposerView, leavingComposer].compactMap { $0 }
     }
 
     /// Every other view in the sidebar: the cards, the card stack, the Update Available button,

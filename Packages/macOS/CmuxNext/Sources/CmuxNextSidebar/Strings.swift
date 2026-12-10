@@ -3,6 +3,18 @@ import Foundation
 
 /// Localized strings. Keys live in Resources/Localizable.xcstrings (en, ja).
 enum Strings {
+    /// The footer usage readout's name (SidebarUsageView).
+    static var usageTitle: String { String(localized: "sidebar.usage.title", defaultValue: "Plan usage", bundle: .localizedModule) }
+    /// An account in the usage tooltip with no window and no note.
+    static var usageNone: String { String(localized: "sidebar.usage.none", defaultValue: "No usage reported", bundle: .localizedModule) }
+    /// A window's reset in the usage tooltip: "resets in 2h 14m".
+    static func usageResetsIn(_ value: String) -> String {
+        String(localized: "sidebar.usage.resetsIn", defaultValue: "resets in \(value)", bundle: .localizedModule)
+    }
+    /// The usage tooltip's last line.
+    static var usageOpenSettings: String {
+        String(localized: "sidebar.usage.openSettings", defaultValue: "Click for Settings > Usage", bundle: .localizedModule)
+    }
     static func tabDropRefusal(_ reason: SidebarTabDropRefusal) -> String {
         switch reason {
         case .otherMachine:

@@ -10,7 +10,7 @@ import CmuxNextDesign
 /// page's own job or the titlebar's Go Back (SidebarFooterHasNoBackTests).
 @MainActor
 final class SidebarFooterBand {
-    private weak var host: SidebarView?
+    weak var host: SidebarView?
     /// Opens the profile menu over its anchor (tests swap it).
     lazy var profileMenuPresenter: @MainActor (NSMenu, NSView?) -> Void = { [weak self] in self?.popUpProfileMenu($0, from: $1) }
     /// The account menu open now on the glass (``GlassMenu``): a second click on the control closes it.
@@ -97,7 +97,7 @@ final class SidebarFooterBand {
         // Swift live mode's mark follows the avatar; the dots and the update button start after it.
         // The Live toggle comes first, right after the avatar; the badge follows it.
         let liveMaxX = placeLiveToggle(before: searchMinX)
-        let leadMaxX = placeLiveBadge(before: searchMinX, after: liveMaxX) ?? liveMaxX
+        let leadMaxX = placeUsage(before: searchMinX, after: placeLiveBadge(before: searchMinX, after: liveMaxX) ?? liveMaxX)
         let trailing = placeUpdateAvailable(before: searchMinX, after: leadMaxX ?? bandFirstRow?.itemsMaxX ?? 0) ?? searchMinX
         if host.spacesPosition == .top {
             if bar.superview !== host { host.addSubview(bar) }

@@ -59,6 +59,12 @@ pub(super) async fn handle(
         .and_then(Value::as_str)
         .ok_or_else(|| RpcError::invalid_params("id is required"))?
         .to_owned();
+    read_one(hub, id).await
+}
+
+/// Account `id`'s `{id, usageLimits, skipped?}`, as `_acpmux/account/usage` answers it; the caller
+/// has checked who asks (also `_acpmux/accounts/usage`, `summary.rs`, once per account).
+pub(super) async fn read_one(hub: &Arc<Hub>, id: String) -> Result<Value, RpcError> {
     let (dir, configured) = {
         let config = hub.config.read().await;
         let home = dirs::home_dir().unwrap_or_default();
