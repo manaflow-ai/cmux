@@ -23,6 +23,8 @@ repo="$tmp/repo"
 store="$tmp/releases"
 mkdir -p "$repo/scripts/cmux-next" "$repo/scripts/ci" "$repo/Packages/macOS/CmuxNext" "$store"
 cp "$here/nightly-app-ffi-tip-pin.sh" "$here/check-app-ffi-pin.sh" "$here/repin-app-ffi.sh" "$repo/scripts/cmux-next/"
+# Source-plan checks the selected commit carries a builder. It must never invoke it.
+printf '%s\n' "#!/bin/bash" "exit 99" > "$repo/scripts/cmux-next/build-app-ffi.sh"
 cp "$pin_reader" "$repo/scripts/ci/app_ffi_pin.py"
 cp "$here/../ci/swiftpm_prefetch_binary_artifacts.py" "$repo/scripts/ci/"
 mkdir -p "$repo/cmux-tui/crates/cmux-app-ffi/src" "$repo/cmux-tui/crates/cmux-unrelated/src"
@@ -100,6 +102,20 @@ out="$(CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS=0 CMUX_NIGHTLY_APP_FFI_FROM_SOURCE=0 ru
 out="$(CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS=0 run --check-only)" && fail "check-only passed with no release: $out"
 [[ "$(pinned)" == "$v1 "* ]] || fail "check-only moved the pin: $(pinned)"
 [[ ! -e "$tmp/from-source-ran" ]] || fail "check-only compiled"
+
+# With the exact checkout available, admission can plan the existing source build without fetching a release,
+# compiling, mutating the pin or claiming compile evidence. Older checkout and disabled fallback remain refusals.
+out="$(run --rev "$u2" --check-source-plan)" || fail "exact source plan refused: $out"
+[[ "$out" == *"exact source plan for $u2 (FFI inputs at $v2)"* ]] || fail "wrong source plan: $out"
+[[ "$(pinned)" == "$v1 "* && ! -e "$tmp/from-source-ran" ]] || fail "source plan mutated the pin or compiled"
+out="$(CMUX_NIGHTLY_APP_FFI_FROM_SOURCE=0 run --rev "$u2" --check-source-plan)" && fail "disabled source plan passed: $out"
+out="$(run --rev "$v2" --check-source-plan)" && fail "different checkout source plan passed: $out"
+# A partially printed inventory is not proof of the complete input closure.
+cp "$repo/scripts/cmux-next/check-app-ffi-pin.sh" "$tmp/check-app-ffi-pin.saved"
+printf '%s\n' "#!/bin/bash" "echo cmux-tui" "exit 1" > "$repo/scripts/cmux-next/check-app-ffi-pin.sh"
+out="$(run --rev "$u2" --check-source-plan)" && fail "failed inventory accepted: $out"
+[[ "$out" == *"cannot discover FFI inputs"* ]] || fail "missing inventory diagnostic: $out"
+cp "$tmp/check-app-ffi-pin.saved" "$repo/scripts/cmux-next/check-app-ffi-pin.sh"
 
 # The nightly's default: no release compiles this checkout, seeds SwiftPM, and pins the FFI-input commit.
 # That commit's FFI sources match HEAD, so --check-modified cannot report stale-in-pin, and the linked zip is
