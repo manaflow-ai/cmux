@@ -34,18 +34,30 @@ export function RacePanel({
   }, [initialRace]);
   useEffect(() => {
     let active = true;
-    const merge = (incoming: RaceRecord[], fromFetch = false) => {
+    const liveRevisions = new Map<string, number>();
+    const merge = (incoming: RaceRecord[], fromFetch = false, fetchRevisions?: Map<string, number>) => {
       if (!active) return;
       setRaces((previous) => {
         const byId = new Map(previous.map((race) => [race.id, race]));
-        for (const next of incoming)
-          if (next.parent === parent) byId.set(next.id, newerRace(byId.get(next.id), next, fromFetch));
+        for (const next of incoming) {
+          if (next.parent !== parent) continue;
+          const fetchedRevision = fetchRevisions?.get(next.id) ?? 0;
+          const liveRevision = liveRevisions.get(next.id) ?? 0;
+          byId.set(
+            next.id,
+            newerRace(byId.get(next.id), next, fromFetch, fromFetch && liveRevision !== fetchedRevision),
+          );
+        }
         return [...byId.values()].sort((a, b) => b.createdAt - a.createdAt);
       });
     };
-    const unsubscribe = client.watchRaces((race) => merge([race]));
+    const unsubscribe = client.watchRaces((race) => {
+      liveRevisions.set(race.id, (liveRevisions.get(race.id) ?? 0) + 1);
+      merge([race]);
+    });
+    const fetchRevisions = new Map(liveRevisions);
     void client.listRaces(parent).then(
-      (next) => merge(next, true),
+      (next) => merge(next, true, fetchRevisions),
       (reason: unknown) => {
         if (active) setError(String(reason));
       },

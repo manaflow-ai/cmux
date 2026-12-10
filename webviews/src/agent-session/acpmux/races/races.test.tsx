@@ -76,10 +76,24 @@ test("older fetches cannot overwrite a newer reviewer decision", () => {
   ).toBe("completed");
 });
 
-test("an equal-millisecond fetch preserves the event while the next live event can advance it", () => {
+test("an equal-millisecond fetch only preserves a live event received during the read", () => {
   const running = { ...raceFixture, state: "running" as const };
-  expect(newerRace(raceFixture, running, true).state).toBe("completed");
+  expect(newerRace(running, raceFixture, true).state).toBe("completed");
+  expect(newerRace(running, raceFixture, true, true).state).toBe("running");
   expect(newerRace(running, raceFixture).state).toBe("completed");
+});
+
+test("an equal-timestamp completion returned by the initial read repairs the start snapshot", async () => {
+  const container = mount();
+  const running = { ...raceFixture, state: "running" as const };
+  const client = {
+    ...fixtureRaceClient(running),
+    getRace: async () => raceFixture,
+  };
+  await act(async () =>
+    root!.render(<RaceCompareView parent={running.parent} raceId={running.id} initialRace={running} client={client} />),
+  );
+  expect(container.textContent).toContain(raceFixture.reason!);
 });
 
 test("comparison shows real replies and reviewer winner without manufactured build evidence", () => {
@@ -120,7 +134,7 @@ test("only a completed winner opens its daemon-provided chat", async () => {
   expect(container.textContent).not.toContain("Open chat");
 });
 
-test("live event wins over delayed get and cleanup removes subscription", async () => {
+test("live equal-timestamp event wins over delayed get and cleanup removes subscription", async () => {
   const container = mount();
   let resolve!: (race: RaceRecord) => void;
   let listener: ((race: RaceRecord) => void) | undefined;
@@ -148,7 +162,6 @@ test("live event wins over delayed get and cleanup removes subscription", async 
       state: "running",
       winnerId: undefined,
       reason: undefined,
-      updatedAt: raceFixture.updatedAt - 1,
     }),
   );
   expect(container.textContent).toContain(raceFixture.reason!);

@@ -21,16 +21,21 @@ export function RaceCompareView({
   const [cancelling, setCancelling] = useState(false);
   useEffect(() => {
     let active = true;
+    let liveRevision = 0;
     setRace(initialRace?.id === raceId && initialRace.parent === parent ? initialRace : undefined);
     setError(undefined);
-    const receive = (next: RaceRecord, fromFetch = false) => {
+    const receive = (next: RaceRecord, fromFetch = false, fetchRevision = liveRevision) => {
       if (!active || next.id !== raceId || next.parent !== parent) return;
-      setRace((previous) => newerRace(previous, next, fromFetch));
+      setRace((previous) => newerRace(previous, next, fromFetch, fromFetch && liveRevision !== fetchRevision));
       setError(undefined);
     };
-    const unsubscribe = client.watchRaces(receive);
+    const unsubscribe = client.watchRaces((next) => {
+      if (next.id === raceId && next.parent === parent) liveRevision++;
+      receive(next);
+    });
+    const fetchRevision = liveRevision;
     void client.getRace(parent, raceId).then(
-      (next) => receive(next, true),
+      (next) => receive(next, true, fetchRevision),
       (reason: unknown) => {
         if (active) setError(String(reason));
       },
