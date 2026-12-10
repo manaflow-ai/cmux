@@ -223,6 +223,7 @@ export type PaneBodyDeps = NewTabShown &
     setPaneMain: (element: HTMLDivElement | null) => void;
     setToastTop: React.Dispatch<React.SetStateAction<HTMLDivElement | null>>;
     harnessesOpen: boolean;
+    postOnboardingAgentsNode?: React.ReactNode;
     newTabApp: string | undefined;
     setNewTab: React.Dispatch<React.SetStateAction<NewTabHost | undefined>>;
     folderAskView: React.JSX.Element | null;
@@ -572,6 +573,7 @@ export function drawPaneBody({
   setPaneMain,
   setToastTop,
   harnessesOpen,
+  postOnboardingAgentsNode,
   newTab,
   newTabApp,
   setNewTab,
@@ -1155,6 +1157,7 @@ export function drawPaneBody({
                         <>
                           <DictationNotice dictation={dictation} />
                           {sandboxUncheckedNotice && sandboxUnchecked}
+                          {postOnboardingAgentsNode}
                         </>
                       }
                       startNotice={trustQuestion}
