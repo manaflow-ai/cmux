@@ -643,6 +643,32 @@ test("opened before its read answers, the note draws its final card and the outp
   ]);
 });
 
+test("opened on a read that failed, the note keeps its box but draws no endless placeholder", async () => {
+  const reader: BackgroundTaskOutputReader = {
+    sessionId: "s-down",
+    source: {
+      listProcesses: async () => {
+        throw new Error("daemon busy");
+      },
+      tailProcess: async () => ({ data: "", fromByte: 0 }),
+    },
+  };
+  const container = await render(
+    <BackgroundTaskOutputContext.Provider value={reader}>
+      <BackgroundTaskNote task={{ toolCallId: "bg-down", command: "make", state: "failed" }} />
+    </BackgroundTaskOutputContext.Provider>,
+  );
+  await click(container.querySelector("button.cv-bgtask")!);
+  await act(async () => await new Promise((resolve) => setTimeout(resolve, OPEN_HOLD_MS + 50)));
+  await settle();
+  const body = container.querySelector(".cv-shell__body")!;
+  // Still unsettled (the hook reads again, a bounded number of times), so the room stays held...
+  expect(body.hasAttribute("data-reserve")).toBe(true);
+  // ...but the answer came, so no bars pulse for an output that may never come.
+  expect(body.querySelector(".cv-shell__pending")).toBeNull();
+  expect(body.hasAttribute("aria-busy")).toBe(false);
+});
+
 test("a drag across the note's line does not open it", async () => {
   const { reader } = registry([]);
   const container = await render(

@@ -113,6 +113,10 @@ export function BackgroundTaskNote({ task }: { task: AcpmuxBackgroundTask }) {
   const [reserved, setReserved] = useState(false);
   if (pending && !reserved) setReserved(true);
   if (!fold.present && reserved) setReserved(false);
+  // The placeholder shows only while no answer has come. A read that failed or found the task still
+  // running is not final either, but its re-reads are bounded (BACKGROUND_REREAD_LIMIT), so bars there
+  // could pulse forever: the reserved box stays, empty, and a later answer still lands in it.
+  const waiting = pending && !read.unread && !read.running;
   return (
     <div className="cv-tools">
       <button
@@ -164,7 +168,7 @@ export function BackgroundTaskNote({ task }: { task: AcpmuxBackgroundTask }) {
             cut={read.cut}
             exitCode={exitCode}
             took={duration}
-            pending={pending}
+            pending={waiting}
             reserve={reserved}
             holdExit={reserved && state === "failed"}
             footer={
