@@ -430,7 +430,7 @@ export function startBoxTracker(
     // A play setting `cmuxMotionTrace` on its window logs each judged frame (undeclared-run.sh TRACE=1).
     if ((view as unknown as { cmuxMotionTrace?: boolean }).cmuxMotionTrace) {
       const all = [...samples].filter(([, sample]) => sample.surface === "transcript-row");
-      const rows = all.length > 8 ? [...all.slice(0, 4), ...all.slice(-4)] : all;
+      const rows = all.length > 12 ? all.slice(-12) : all;
       const flags = (sample: (typeof rows)[number][1]) =>
         `${sample.targeted ? "T" : ""}${sample.folding ? "F" : ""}${sample.animating ? "A" : ""}`;
       console.log(
@@ -438,7 +438,12 @@ export function startBoxTracker(
           .map((each) => `${each.event}/${each.scope}${each.strict ? "!" : ""}`)
           .join(
             ",",
-          )}] ${rows.map(([id, sample]) => `${id}:${sample.box.y.toFixed(1)}/${sample.box.height.toFixed(1)}${flags(sample)}`).join(" ")}`,
+          )}] ${rows.map(([id, sample]) => `${id}=${sample.label.replace(/^article\.acpmux-row\[row /, "").slice(0, 22)}:${sample.box.y.toFixed(1)}/${sample.box.height.toFixed(1)}${flags(sample)}`).join(" ")} dock=${[
+          ...samples,
+        ]
+          .filter(([, s]) => s.surface !== "transcript-row")
+          .map(([, s]) => `${s.label.slice(0, 20)}:${s.box.y.toFixed(1)}/${s.box.height.toFixed(1)}`)
+          .join(",")} scrollTop=${doc.querySelector(".acpmux-scroll")?.scrollTop.toFixed(1)}`,
       );
     }
   };
