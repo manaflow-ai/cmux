@@ -23,6 +23,7 @@ on:
       - cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLinkFFILinuxTests/**
       - .github/workflows/ios-link-ffi-linux.yml
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - .github/actions/tree-result/action.yml
       - scripts/ci/apt-retry.sh
       - scripts/ci/mobile-pair-skew.sh
       - scripts/ci/ios_link_ffi_inputs_key.py
@@ -40,37 +41,56 @@ env:
   BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: ios-link-ffi-linux
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   linkage:
     name: Swift to Rust FFI on Linux
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # Swift 6.2 comes from scripts/ci/ensure-swift.sh (the owned-ci image's baked copy, else the pinned swift.org tarball), not a job container: plain cmux-linux, no Docker needed.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 40
-    container: public.ecr.aws/docker/library/swift:6.2-noble@sha256:d6f8f6112e9a63da0a4a151d6b93acd16699d35c0b82531ac1a245f5af210197
     defaults:
       run:
         shell: bash
     env:
       CARGO_TERM_COLOR: never
       CARGO_INCREMENTAL: "0"
+    needs: ci-infra-overlay
     steps:
       # The input key below reads the commit through git; without git in the container, checkout downloads a tarball.
       - name: Install git (the input key reads the commit)
         if: ${{ github.event_name == 'pull_request' }}
         continue-on-error: true
-        timeout-minutes: 3
+        timeout-minutes: 4
         run: |
-          (apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates) >/dev/null 2>&1 || true
+          # Before the checkout, so not the apt-retry script: each apt-get is bounded at 40 s and a failed try (a mirror
+          # mid-sync, or the 40 s bound cut dpkg mid-unpack) finishes dpkg (60 s) and updates again, so both tries fit
+          # the step's 4 minutes (tests/test_ci_workflow_apt_mirror_sync.py); apt-retry.sh finishes dpkg first too.
+          for try in 1 2; do timeout 40 sudo -n apt-get update -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20 && timeout 40 sudo -n apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 -o Acquire::http::Timeout=20 git ca-certificates && break; [ "$try" = 2 ] || { timeout 60 sudo -n dpkg --configure -a || true; sleep 10; }; done >/dev/null 2>&1 || true
           git config --global --add safe.directory '*' 2>/dev/null || true
 
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
+      - name: Swift 6.2 toolchain
+        run: bash scripts/ci/ensure-swift.sh
 
       - name: Install build tools
         run: |
           bash scripts/ci/apt-retry.sh -y -qq --no-install-recommends ca-certificates curl build-essential pkg-config libssl-dev python3
           # rust-toolchain.toml pins the version; rustup installs it on first cargo call.
-          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          curl -fsSL https://sh.rustup.rs | RUSTUP_INIT_SKIP_SUDO_CHECK=yes sh -s -- -y --profile minimal --default-toolchain none
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       # A green result of the same inputs is this job's verdict again: a base merge whose merged-in commits touch
@@ -115,23 +135,27 @@ jobs:
   # channel must answer. Leo, 11-27: "i mean we cant connect to phone anyways right now lol".
   pair-skew:
     name: iPhone link vs NIGHTLY Mac host
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    # Swift 6.2 comes from scripts/ci/ensure-swift.sh (the owned-ci image's baked copy, else the pinned swift.org tarball), not a job container: plain cmux-linux, no Docker needed.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 40
-    container: public.ecr.aws/docker/library/swift:6.2-noble@sha256:d6f8f6112e9a63da0a4a151d6b93acd16699d35c0b82531ac1a245f5af210197
     defaults:
       run:
         shell: bash
     env:
       CARGO_TERM_COLOR: never
       CARGO_INCREMENTAL: "0"
+    needs: ci-infra-overlay
     steps:
       # The input key below reads the commit through git; without git in the container, checkout downloads a tarball.
       - name: Install git (the input key reads the commit)
         if: ${{ github.event_name == 'pull_request' }}
         continue-on-error: true
-        timeout-minutes: 3
+        timeout-minutes: 4
         run: |
-          (apt-get update -qq && apt-get install -y -qq --no-install-recommends git ca-certificates) >/dev/null 2>&1 || true
+          # Before the checkout, so not the apt-retry script: each apt-get is bounded at 40 s and a failed try (a mirror
+          # mid-sync, or the 40 s bound cut dpkg mid-unpack) finishes dpkg (60 s) and updates again, so both tries fit
+          # the step's 4 minutes (tests/test_ci_workflow_apt_mirror_sync.py); apt-retry.sh finishes dpkg first too.
+          for try in 1 2; do timeout 40 sudo -n apt-get update -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20 && timeout 40 sudo -n apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 -o Acquire::http::Timeout=20 git ca-certificates && break; [ "$try" = 2 ] || { timeout 60 sudo -n dpkg --configure -a || true; sleep 10; }; done >/dev/null 2>&1 || true
           git config --global --add safe.directory '*' 2>/dev/null || true
 
       - name: Checkout
@@ -139,10 +163,16 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Install build tools
         run: |
           bash scripts/ci/apt-retry.sh -y -qq --no-install-recommends ca-certificates curl build-essential pkg-config libssl-dev python3 git
-          curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+          curl -fsSL https://sh.rustup.rs | RUSTUP_INIT_SKIP_SUDO_CHECK=yes sh -s -- -y --profile minimal --default-toolchain none
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: The commit the NEXT nightly was built from
@@ -183,6 +213,14 @@ jobs:
           path: .nightly-tree
           persist-credentials: false
         if: ${{ steps.inputs.outputs.hit != 'true' }}
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: .nightly-tree/scripts/ci
+      - name: Swift 6.2 toolchain
+        run: bash scripts/ci/ensure-swift.sh
 
       - name: Dial the nightly's Mac host with this head's link
         id: tested

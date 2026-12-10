@@ -148,6 +148,18 @@ class EmitterTests(unittest.TestCase):
         self.assertIn('case "quiet": self = .quiet', out)
         self.assertIn("dataCorruptedError", out)
 
+    def test_a_case_leaves_out_the_fields_the_app_does_not_read(self) -> None:
+        decodes = {"swift": "Rules.Warning", "conforms": ["Decodable", "Equatable", "Sendable"]}
+        out = self.render({"close::Warning": {**decodes, "cases": {"Programs": {"omit": ["unanswered"]}}}})
+        self.assertIn("case programs(programs: [String])", out)
+        self.assertNotIn("unanswered", out)
+        with self.assertRaises(BindingError):  # a name that is no field of the case
+            self.render({"close::Warning": {**decodes, "cases": {"Programs": {"omit": ["unread"]}}}})
+        with self.assertRaises(BindingError):  # a label for the omitted field too
+            self.render({"close::Warning": {**decodes, "cases": {"Programs": {"labels": ["programs", "unanswered"], "omit": ["unanswered"]}}}})
+        with self.assertRaises(BindingError):  # the app encodes it, and Rust needs the field
+            self.render({"close::Warning": {"swift": "Rules.Warning", "cases": {"Programs": {"omit": ["unanswered"]}}}})
+
     def test_a_string_enum_with_other_falls_back(self) -> None:
         out = self.render({"close::Fit": {"swift": "Rules.Fit"}})
         self.assertIn('case nativeSize', out)

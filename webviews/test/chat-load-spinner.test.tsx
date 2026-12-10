@@ -1,6 +1,6 @@
 // l10n-allow-file: regression fixture text, not shipped UI.
 // cmux#48605: a chat still reading its rows showed an empty pane with no sign it was loading.
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, jest, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
 import type { AcpmuxRow } from "../src/agent-session/acpmux/model";
 import { teardownDom } from "./support/domTeardown";
@@ -49,6 +49,7 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { VirtualTranscript } = await import("../src/agent-session/acpmux/App");
 const { setPaneLanguage } = await import("../src/agent-session/acpmux/i18n");
+const { PANE_MARK_DELAY_MS } = await import("../src/agent-session/acpmux/paneLoadingTiming");
 
 afterAll(async () => {
   setPaneLanguage("en");
@@ -94,4 +95,68 @@ test("a read chat with no rows (a new chat) shows no spinner", async () => {
   );
   expect(marks()).toEqual([]);
   await act(async () => root.unmount());
+});
+
+// Leo, 2026-12-01: "the whole loading spinner or whatever just seems to pop up way too much, where you could
+// instead just simply like not flicker the spinner like that. Just show what should be there."
+const spinnersDrawn = () => document.querySelectorAll(".acpmux-transcript-loading .cv-spinner").length;
+const transcript = (rows: AcpmuxRow[], loading: boolean, sessionId: string) => (
+  <VirtualTranscript
+    rows={rows}
+    sessionId={sessionId}
+    loading={loading}
+    onToggleActivity={() => {}}
+    expanded={new Set()}
+  />
+);
+
+test("switching to a chat whose rows come in within the pane's beat never draws a spinner", async () => {
+  const root = createRoot(document.getElementById("root")!);
+  // Count every spinner that mounts in the loading mark, however briefly.
+  let mounts = 0;
+  const watch = new MutationObserver((records) => {
+    for (const record of records)
+      for (const node of record.addedNodes)
+        if (node instanceof dom.window.Element && (node.matches(".cv-spinner") || node.querySelector(".cv-spinner")))
+          mounts += 1;
+  });
+  watch.observe(document.getElementById("root")!, { childList: true, subtree: true });
+  // The pane's beat is the behavior under test: fake timers move the clock, so a loaded runner
+  // that wakes late can neither fail this nor hide a spinner drawn early.
+  jest.useFakeTimers();
+  try {
+    for (const chat of ["a", "b", "c"]) {
+      await act(async () => root.render(transcript([], true, chat)));
+      expect(marks()).toEqual(["Loading chat…"]);
+      await act(async () => void jest.advanceTimersByTime(120));
+      await act(async () => root.render(transcript([reply], false, chat)));
+    }
+    await act(async () => void jest.advanceTimersByTime(PANE_MARK_DELAY_MS + 100));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    watch.disconnect();
+    expect(mounts).toBe(0);
+    await act(async () => root.unmount());
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test("a chat still loading past the pane's beat shows its spinner", async () => {
+  const root = createRoot(document.getElementById("root")!);
+  jest.useFakeTimers();
+  try {
+    await act(async () => root.render(transcript([], true, "slow")));
+    expect(spinnersDrawn()).toBe(0);
+    await act(async () => void jest.advanceTimersByTime(PANE_MARK_DELAY_MS - 1));
+    expect(spinnersDrawn()).toBe(0);
+    await act(async () => void jest.advanceTimersByTime(1));
+    expect(spinnersDrawn()).toBe(1);
+    await act(async () => root.render(transcript([reply], false, "slow")));
+    expect(spinnersDrawn()).toBe(0);
+    await act(async () => root.unmount());
+  } finally {
+    jest.useRealTimers();
+  }
 });

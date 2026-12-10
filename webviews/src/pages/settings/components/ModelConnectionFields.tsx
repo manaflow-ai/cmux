@@ -198,6 +198,7 @@ export function ConnectionFooter({
   loading = false,
   danger = false,
   connectAction,
+  secondary,
 }: {
   onClose(): void;
   disabled?: boolean;
@@ -207,25 +208,30 @@ export function ConnectionFooter({
   loading?: boolean;
   danger?: boolean;
   connectAction?: string;
+  /** A quiet other way in (a link, never a second button), at the row's start. */
+  secondary?: ReactNode;
 }) {
   return (
-    <footer className="models-footer-buttons">
-      <DialogButton className="ui-button ui-btn" data-variant="subtle" dialogKey="escape" onClick={onClose}>
-        {t("settingsWindow.cancel")}
-      </DialogButton>
-      <DialogButton
-        className="ui-button ui-btn"
-        data-variant="solid"
-        data-danger={danger ? "" : undefined}
-        dialogKey="return"
-        type="submit"
-        data-models-action={connectAction}
-        disabled={disabled || busy || loading}
-      >
-        {loading && <Spinner size={14} loading />}
-        {label ?? t(failed ? "settingsWindow.models.tryAgain" : "settingsWindow.models.connect")}
-      </DialogButton>
-    </footer>
+    <>
+      <footer className="models-footer-buttons">
+        <DialogButton className="ui-button ui-btn" data-variant="subtle" dialogKey="escape" onClick={onClose}>
+          {t("settingsWindow.cancel")}
+        </DialogButton>
+        <DialogButton
+          className="ui-button ui-btn"
+          data-variant="solid"
+          data-danger={danger ? "" : undefined}
+          dialogKey="return"
+          type="submit"
+          data-models-action={connectAction}
+          disabled={disabled || busy || loading}
+        >
+          {loading && <Spinner size={14} loading />}
+          {label ?? t(failed ? "settingsWindow.models.tryAgain" : "settingsWindow.models.connect")}
+        </DialogButton>
+      </footer>
+      {secondary && <div className="models-footer-secondary">{secondary}</div>}
+    </>
   );
 }
 

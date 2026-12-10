@@ -198,6 +198,8 @@ pub(crate) async fn call(daemon: &Arc<Client>, session: &str, name: &str, args: 
     let reply = match tokio::time::timeout(BG_CALL_BOUND, daemon.request(m, params)).await {
         Ok(reply) => reply,
         Err(_) => {
+            // retry-prompt-ok: an MCP tool result the agent reads; a bg_start or bg_stop that did
+            // not answer may have applied, so calling it again is the agent's choice.
             return error_result(format!(
                 "{name} did not answer within {} s; try again, or read the task with bg_list",
                 BG_CALL_BOUND.as_secs()

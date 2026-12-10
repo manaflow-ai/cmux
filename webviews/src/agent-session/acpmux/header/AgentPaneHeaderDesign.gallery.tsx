@@ -20,7 +20,7 @@ const TITLE_MENU = [
   ["action.edit", "Rename"],
   [FORK_ICON, "Fork"],
   ["app.open.external", "Open in", true],
-  ["view.list", "Transcript view", true],
+  ["view.list", "Transcript View", true],
   ["code", "Output style", true],
   ["inbox", "Archive"],
   ["action.delete", "Delete"],

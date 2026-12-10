@@ -374,7 +374,7 @@ fn two_turns_and_two_nodes_through_local_acp() {
     };
     session_dir::write(&paths, &setup).unwrap();
     let system = system_text(None, &tools);
-    let turn_preset_name = format!("optchat-chief-{}", home_id(&home));
+    let turn_preset_name = optchat_chief::host::turn_preset_name(&home, family);
     let mut preset = turn_preset(&paths, &home, &harness, family, true, &system).unwrap();
     assert_eq!(preset.name, turn_preset_name);
     let mut presets = compactor_presets(&paths, &home, &harness, family);

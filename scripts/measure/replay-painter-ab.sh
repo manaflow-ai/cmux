@@ -27,7 +27,7 @@ while [ $# -gt 0 ]; do
 done
 [[ "$runs" =~ ^[1-9][0-9]*$ ]] || { echo "replay-painter-ab.sh: --runs takes a positive count" >&2; exit 2; }
 mkdir -p "$dir"
-IFS=, read -r -a arm_list <<<"$arms"
+IFS=, read -r -a arm_list < <(printf '%s\n' "$arms")
 for ((round = 1; round <= runs; round++)); do
   for arm in "${arm_list[@]}"; do
     echo "replay-painter-ab: round $round arm $arm" >&2

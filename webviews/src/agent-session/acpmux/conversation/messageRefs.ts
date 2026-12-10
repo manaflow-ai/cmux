@@ -56,7 +56,7 @@ function dedupeLine(line: string, repository?: string): string {
   // The last mention of each reference so far.
   const last = new Map<string, (typeof refs)[number]>();
   for (const ref of refs) {
-    const key = ref.href.toLowerCase();
+    const key = (ref.href || ref.text).toLowerCase();
     const before = last.get(key);
     last.set(key, ref);
     if (!before || !BETWEEN.test(prose.slice(before.end, ref.start))) continue;

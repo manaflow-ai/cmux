@@ -100,7 +100,11 @@ fi
 body="Pins Packages/Shared/CmuxMobileFFI (the package ios/CmuxiOS links) to [$tag](https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag), checksum \`$CHECKSUM\`, with the bindings generated from the same build. Through this pull request because $why. Opened by cmux-mobile-ffi.yml's repin job (scripts/cmux-next/publish-mobile-ffi-repin.sh)."
 existing="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$pr_branch" --base "$branch" --state open --json number --jq '.[0].number // empty')"
 if [[ -n "$existing" ]]; then
-  gh pr edit "$existing" --repo "$GITHUB_REPOSITORY" --title "chore(next): pin CmuxMobileFFIFFI to $tag" --body "$body"
+  # REST, not `gh pr edit`: gh's edit reads repository.pullRequest.projectCards, which GitHub now refuses with
+  # "Projects (classic) is being deprecated", so the job failed after its push (run 46992028951). The app FFI
+  # repin made the same move (publish-app-ffi-repin.sh); tests/test_mobile_ffi_pin.py holds the whole class.
+  gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$existing" -f title="chore(next): pin CmuxMobileFFIFFI to $tag" \
+    -f body="$body" --jq '.number' >/dev/null
   say "updated https://github.com/$GITHUB_REPOSITORY/pull/$existing"
 else
   gh pr create --repo "$GITHUB_REPOSITORY" --base "$branch" --head "$pr_branch" \

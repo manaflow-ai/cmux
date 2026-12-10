@@ -25,15 +25,14 @@ extension BrowserChromeView {
         if !hidden { toolbar.isHidden = false; separator.isHidden = false }
         accessoryBar.isHidden = hidden
         applyAccessoryHeight()
+        toolbarAnimationGeneration += 1; let gen = toolbarAnimationGeneration
         Motion.overlays.animateTimed(hidden ? .disappear : .appear, in: self, {
             // Outside a window no display runs the animation, so set the constant directly.
             (self.window == nil ? self.toolbarHeight : Motion.animator(self.toolbarHeight, in: self)).constant = height
             self.layoutSubtreeIfNeeded()
-        }, completion: {
-            if self.isToolbarHidden {
-                self.toolbar.isHidden = true
-                self.separator.isHidden = true
-            }
+        }, completion: { [weak self] in
+            guard let self, self.toolbarAnimationGeneration == gen, self.isToolbarHidden else { return }
+            self.toolbar.isHidden = true; self.separator.isHidden = true
         })
     }
 }

@@ -42,3 +42,46 @@ for (const count of [1_000, 10_000]) {
     }),
   );
 }
+
+// RFD 0199 4(b): the card's fallback read for turns the index carried no reply head for (an older daemon).
+// 10k hovers over the last 1k turns (a sweep back and forth, each tick hovered in bursts of 3, as a pointer
+// crossing a tick fires enter, focus and move), before (a read per hover, every answer kept) and after
+// (TurnPreviews: in-flight reads collapsed, an LRU of 256).
+{
+  const { TurnPreviews, TURN_PREVIEWS } = await import("../../src/agent-session/acpmux/direct/turnPreviews");
+  const hovers: number[] = [];
+  for (let at = 0; hovers.length < 10_000; at += 1) {
+    const tick = Math.floor(Math.abs(Math.sin(at * 0.013)) * 1_000);
+    hovers.push(tick, tick, tick);
+  }
+  hovers.length = 10_000;
+  const read = async (seq: number) => `reply ${seq}`;
+  let beforeReads = 0;
+  const kept = new Map<number, string>();
+  for (let at = 0; at < hovers.length; at += 3) {
+    const burst = hovers.slice(at, at + 3);
+    const out = burst.map((seq) => {
+      beforeReads += 1;
+      return read(seq);
+    });
+    const texts = await Promise.all(out);
+    burst.forEach((seq, index) => kept.set(seq, texts[index]!));
+  }
+  let afterReads = 0;
+  const previews = new TurnPreviews(async (seq) => {
+    afterReads += 1;
+    return read(seq);
+  });
+  for (let at = 0; at < hovers.length; at += 3)
+    await Promise.all(hovers.slice(at, at + 3).map((s) => previews.load(s)));
+  console.log(
+    JSON.stringify({
+      fallbackHovers: hovers.length,
+      readsBefore: beforeReads,
+      readsAfter: afterReads,
+      retainedBefore: kept.size,
+      retainedAfter: previews.size,
+      cap: TURN_PREVIEWS,
+    }),
+  );
+}

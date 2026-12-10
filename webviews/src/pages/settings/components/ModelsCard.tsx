@@ -17,12 +17,14 @@ import { revealRow } from "../keyboard";
 import { CLOUD_MODELS_ADD_FOCUS, CLOUD_MODELS_FOCUS, MODELS_ADD_FOCUS, type SettingsSearch } from "../router";
 import { t } from "../strings";
 import { GroupHeader } from "./GroupHeader";
+import { IncludedModelsSection } from "./IncludedModelsSection";
 import { EmptyCallout } from "./EmptyCallout";
 import { ModelConnectionDialog } from "./ModelConnectionDialog";
 import { ModelConnectionRow, ModelRow, type RowAction } from "./ModelConnectionRow";
 import { ModelProviderPicker } from "./ModelProviderPicker";
-import { MembersSection, OrganizationSection, sharedModelKeyName } from "./ModelsTeamSections";
+import { MembersSection } from "./ModelsTeamSections";
 import { SettingsErrorRow } from "./SettingsErrorRow";
+import { useReleaseFlag } from "../../../experiments/releaseFlags";
 import {
   isCloudSubscription,
   isLocalOnlyPlan,
@@ -48,6 +50,8 @@ export function CloudModelsCard({ focus, reveal }: { focus: string | null; revea
 
 function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; cloud: boolean; reveal?: boolean }) {
   const { models, modelsSettled } = useSettingsState();
+  // Included models (Particle) are left out while their release flag is off.
+  const particleOn = useReleaseFlag("particleInferenceRelease");
   const search = useSearch({ strict: false }) as SettingsSearch;
   const { open } = search;
   const fromSend = cloud && search.fromSend;
@@ -88,7 +92,6 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
         c.provider === "openrouter"),
   );
   const routeRows = cloud ? cloudRows : connections.filter((c) => c.kind !== "native-login");
-  const cloudTeamKeys = cloud && models?.organization.team ? models.organization.keys.filter((key) => key.set) : [];
   const cloudClaude = models?.cloudClaudeLogin;
   const namedVisit = machineName ? request : null;
   const explicitVisit = machine ? request : null;
@@ -444,7 +447,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
               />
             </div>
           )}
-          {available && cloud && !unsupported && displayed.length === 0 && cloudTeamKeys.length === 0 && (
+          {available && cloud && !unsupported && displayed.length === 0 && (
             <div className="row row-callout">
               <EmptyCallout
                 icon="models"
@@ -498,16 +501,6 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
                 />
               );
             })}
-          {available &&
-            cloudTeamKeys.map(({ agent }) => (
-              <div className="row accounts-row" key={agent}>
-                <ModelRow
-                  mark={{ agent }}
-                  label={sharedModelKeyName(agent)}
-                  detail={t("settingsWindow.models.org.keySet")}
-                />
-              </div>
-            ))}
           {available && (
             <ModelProviderPicker
               cloud={cloud}
@@ -554,6 +547,8 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
       />
       {!cloud && (
         <>
+          {/* Included models sit directly under Your connections on Models, not under Cloud. */}
+          {particleOn && <IncludedModelsSection />}
           <section className="group" data-models-section="policy">
             <GroupHeader title={t("settingsWindow.models.catalog.policy")} />
             <div className="rows models-rows">
@@ -575,9 +570,6 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
               </div>
             </div>
           </section>
-          {models && (
-            <OrganizationSection key={models.organization.team?.id} models={models} busy={locked} run={rowRun} />
-          )}
           {models?.organization.team && models.members?.canEdit && (
             <MembersSection members={models.members} busy={locked} run={rowRun} />
           )}

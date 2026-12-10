@@ -120,6 +120,8 @@ extension CEFSparePageSuites {
             runtime.usePageSpareWindow(profile: profile)
             let pages = try #require(runtime.pageSpareWindow)
             defer { pages.drop(runtime: runtime) }
+            // The adopted page's commit check never fires into a later test's records.
+            defer { CEFSparePageSuites.CEFPageSpareWindowTests.closeBrowsers(runtime) }
 
             #expect(pages.prepare(runtime: runtime))
             let spare = try #require(pages.host)
@@ -144,6 +146,10 @@ extension CEFSparePageSuites {
             #expect(SpareSpy.loads.isEmpty, "must not load URL before the frozen placeholder thaws")
 
             for _ in 0..<20 { await Task.yield() }
+            #expect(SpareSpy.loads.isEmpty, "no load before Chromium answered the thaw")
+            // Chromium answers the thaw, as in the other spare-page tests: SpareSpy answers no DevTools call itself,
+            // so without this the load waited for the DevTools timeout (5 s), past the test's end.
+            await CEFSparePageSuites.CEFPageSpareWindowTests.thawAnswers(runtime, 101)
 
             let thawIndex = try #require(SpareSpy.log.firstIndex(of: "thaw 101 devtools"))
             let loadIndex = try #require(SpareSpy.log.firstIndex(of: "load 101"))

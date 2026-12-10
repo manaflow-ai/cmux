@@ -1,5 +1,5 @@
 use super::*;
-use crate::cli::process_owner::Marks;
+use crate::process_owner::Marks;
 
 fn owned(
     pid: u32,

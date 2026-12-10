@@ -12,7 +12,7 @@
 //! a fleet run hung here with three daemons up (2026-11-20). Then the loser asked the winner to
 //! hand over as well, a second dark socket per install; now it yields to a winner of its own build.
 //!
-//! Leo: "BRO CANT YOU JUST LIKE SUSPEND SHIT AFTER A TOOL CALL/TURN THEN JUST GO AND AUTOUPDATE".
+//! Leo: "Bro cant you just like suspend stuff after a tool call/turn then just go and autoupdate".
 
 use super::*;
 

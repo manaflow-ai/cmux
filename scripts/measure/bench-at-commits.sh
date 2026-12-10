@@ -32,6 +32,6 @@ for sha in ${shas[@]+"${shas[@]}"}; do
   cp "$root/webviews/$bench" "$tree/webviews/$bench"
   echo "BENCH-AT $full $(git -C "$root" log -1 --format=%s "$full" 2>/dev/null | cut -c1-80)"
   (cd "$tree/webviews" && { bun install --frozen-lockfile >/dev/null 2>&1 || bun install >/dev/null 2>&1; }
-   env ${ENV:+$(tr ',' ' ' <<< "$ENV")} bun "$bench" "$@") || status=$?
+   env ${ENV:+$(tr ',' ' ' < <(printf '%s\n' "$ENV"))} bun "$bench" "$@") || status=$?
 done
 exit "$status"

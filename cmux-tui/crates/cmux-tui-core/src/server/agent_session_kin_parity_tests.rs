@@ -147,6 +147,35 @@ fn without_the_v2_list_the_kin_readers_read_v1() {
     }
 }
 
+/// cmux#74023: the attach worker read its chat's kin on a thread of [`THREAD_STACK_BYTES`]. The list
+/// read's futures went to tokio's `block_on` by value, each scheduler layer kept a copy on the stack,
+/// and a Cloud machine's daemon aborted with "thread 'mux-agent-attach' has overflowed its stack" at
+/// every attach of a chat with kin, so the chat never reconnected. The read, hot and cold, and rows
+/// by id run here on the worker's stack ([`WORKER_STACK_BYTES`]) in a debug build, whose frames are
+/// larger than a shipped build's.
+#[test]
+fn the_kin_read_fits_the_attach_workers_stack() {
+    let runtime =
+        tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().unwrap();
+    let daemon = runtime.block_on(list_daemon::serve(Serves::List, fixture)).unwrap();
+    let path = daemon.path.clone();
+    let worker = std::thread::Builder::new()
+        .name("mux-agent-attach".into())
+        .stack_size(super::WORKER_STACK_BYTES)
+        .spawn(move || {
+            let link = AcpmuxLink::connect(&path, |_| {}).unwrap();
+            let mut source = kin_source(&path, &link).unwrap().expect("the daemon serves v2");
+            let hot = kin_ids(&mut source, "root", false).unwrap();
+            let cold = v2_ids(&path, &link, "root").unwrap();
+            let rows = rows_by_id(&link, cold.clone(), CALL_TIMEOUT).unwrap();
+            (hot.len(), cold.len(), rows.len())
+        })
+        .unwrap();
+    let (hot, cold, rows) =
+        worker.join().expect("the kin read ran to its end on the worker's stack");
+    assert!(hot > 0 && cold >= hot && rows == cold, "hot {hot}, cold {cold}, rows {rows}");
+}
+
 /// `root`'s kin through the v2 list, cold kin too (the children verb's read); `None` without it.
 fn v2_ids(socket: &std::path::Path, link: &AcpmuxLink, root: &str) -> Option<Vec<String>> {
     let mut source = kin_source(socket, link).unwrap()?;

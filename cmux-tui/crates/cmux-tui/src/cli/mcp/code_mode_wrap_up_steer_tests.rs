@@ -1,12 +1,14 @@
 use super::*;
 
-/// A chat with acpmux's `wrap_up` is told to end a turn with it in `cmux_exec`'s own
+/// A chat with acpmux's `wrap_up` is told when to call it in `cmux_exec`'s own
 /// description, since code mode shows no other tool; one without it is not.
 #[test]
 fn the_exec_description_names_wrap_up_only_where_it_is() {
     let with = descriptors(&[json!({"name": WRAP_UP})], false);
     let text = with[0]["description"].as_str().unwrap();
     assert!(text.contains("cmux.acpmux_wrap_up({recap, ask, actions})"), "{text}");
+    assert!(text.contains("does not block"), "{text}");
+    assert!(!text.contains("in place of AskUserQuestion"), "{text}");
     let without = descriptors(&[json!({"name": "pane_split"})], false);
     assert!(!without[0]["description"].as_str().unwrap().contains("wrap_up"));
 }

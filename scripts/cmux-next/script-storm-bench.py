@@ -72,7 +72,8 @@ import threading, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-from bench_cli_storm import MAX_PTY_LIMIT, daemon_socket, ptys_in_use  # noqa: E402
+# uptime: one clock for this process, the script process and the app's probe.
+from bench_cli_storm import MAX_PTY_LIMIT, daemon_socket, ptys_in_use, uptime  # noqa: E402
 from state_wait import wait_stable, wait_until  # noqa: E402
 
 # Validity of a phase. A storm that applied less than 90% of an asked rate (over the person's window, or in any one
@@ -97,11 +98,6 @@ SIGNPOSTS_STOP_DEADLINE_S = 30.0
 # needs the probe change (TypingLatencyProbe); debug.frames' missed vsyncs and main-thread busy are the frame evidence.
 KEY_COLUMN = "contents_ms"
 SESSION_SHAPE = {"light": "light", "stress": "STRESS-busy-elsewhere"}
-
-
-def uptime():
-    """Seconds since boot (CLOCK_UPTIME_RAW): one clock for this process, the script process and the app's probe."""
-    return time.clock_gettime(time.CLOCK_UPTIME_RAW)
 
 
 def pct(values):
@@ -640,7 +636,7 @@ class Keys:
             params["modifiers"] = modifiers
         rid = self.next_id
         self.next_id += 1
-        params["timestamp"] = time.clock_gettime(time.CLOCK_UPTIME_RAW)
+        params["timestamp"] = uptime()
         self.sock.sendall((json.dumps({"id": rid, "method": "debug.key", "params": params}) + "\n").encode())
         while b"\n" not in self.buffer:
             chunk = self.sock.recv(1 << 16)

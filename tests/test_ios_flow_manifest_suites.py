@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Every test suite cmux-next-ios/FlowSuite/flows.json names exists in the tree.
+"""Every test suite cmux-next-ios/FlowSuite/flows.json (and flows/<id>.json) names exists in the tree.
 
 `cmux ios verify` and cmux/ios-fast run the suites flows.json picks for a diff. A suite the manifest names but the
 tree no longer has makes cmux-next-ios-sim.sh exit 2 before it builds ("no UI test suite class ..."), so every PR
@@ -12,7 +12,6 @@ in no CI job and reads the Cargo graph (minutes). This runs the same check witho
 Run: python3 -I tests/test_ios_flow_manifest_suites.py
 """
 import importlib.util
-import json
 import unittest
 from pathlib import Path
 
@@ -25,7 +24,7 @@ spec.loader.exec_module(select_flows)
 
 
 def manifest_without_cargo_read() -> dict:
-    manifest = json.loads((FLOWS / "flows.json").read_text())
+    manifest = select_flows.load_manifest(FLOWS / "flows.json")
     manifest.get("compile", {}).pop("ffi_closure", None)
     return manifest
 

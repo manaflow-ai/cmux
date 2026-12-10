@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextCompat
 public import CmuxNextDesign
 import CmuxNextTerminalGeometry
 import CmuxNextWakeups
@@ -22,6 +23,8 @@ public final class TerminalSurfaceView: NSView {
     private(set) var surface: ghostty_surface_t?
     /// The light/dark scheme last given to this surface (diagnostics).
     var colorSchemeIsDark = false
+    /// Strong owner keeping `bridge` alive until `deinit` even if `TerminalSurfaceTeardown.run()` releases Ghostty's retain early.
+    private let bridgeOwner: SurfaceBridge
     let bridge: Unmanaged<SurfaceBridge>
     /// Serial lane for output and other process_output-ordered calls.
     private(set) var lane: TerminalOutputLane?
@@ -53,6 +56,9 @@ public final class TerminalSurfaceView: NSView {
         let coalescer = gridReports.coalescer
         guard let dropped = coalescer.pending else { return }
         coalescer.cancel()
+        #if DEBUG || CMUX_BENCH_HOOKS
+        frameOwnership.gridTrace.dropped()
+        #endif
         if dropped != coalescer.lastSent { resendsShownGrid = true }
     }
 
@@ -125,14 +131,16 @@ public final class TerminalSurfaceView: NSView {
         inputs.inWindow && !inputs.hidden && !inputs.parked && !inputs.suspended && window?.isVisible == true
     }
     private(set) var pause: SurfacePause? = .notInWindow // why it does not draw (nil: draws)
-    /// The presented frame made volatile while the surface does not draw (`holdPresentedFrame`).
-    private var volatileFrame: IOSurface?
+    var volatileFrame: IOSurface?
     /// A frame another view shows now (``giveAway(_:)``): never made volatile here again.
     private var givenAwayFrame: IOSurface?
     /// The last frame pictured as the surface paused (``pausedPicture``): which surface and its seed.
     private var pausedPictureSource: (frame: ObjectIdentifier, seed: UInt32)?
     /// The paused frame being pictured now: it turns volatile only once its picture is taken.
-    private var picturing: IOSurface?
+    var picturing: IOSurface?
+    var presentation = TerminalPresentationTracker()
+    nonisolated let teardownSlot = TerminalSurfaceTeardownSlot()
+    public var presentationPhase: SurfacePresentationPhase { presentation.phase }
 
     /// A downscaled picture (at most ``pausedPictureSide`` px) of the frame the surface showed when it last paused.
     ///
@@ -144,7 +152,7 @@ public final class TerminalSurfaceView: NSView {
     private(set) var pausedPicture: CGImage?
     nonisolated static let pausedPictureSide: CGFloat = 640
     private var lastFocus: Bool?
-    private var windowObservers: [any NSObjectProtocol] = []
+    private var windowObservers: [MainActorObservation] = []
     /// The display scale last given to Ghostty (``updateContentScale()``); nil before it was set.
     private(set) var appliedContentScale: NSSize?
     private var appliedDisplayID: UInt32?
@@ -178,11 +186,16 @@ public final class TerminalSurfaceView: NSView {
 
     /// `prediction`: the session's predictive echo engine, fed this surface's input and parsed output.
     init(io mode: ghostty_surface_io_mode_e, input: TerminalInputSink, session: TerminalSession?,
-         prediction: TerminalEchoPrediction? = nil) {
+         prediction: TerminalEchoPrediction? = nil, initialFrame: NSRect? = nil, initialScale: CGFloat? = nil) {
         let bridge = SurfaceBridge(input: input, prediction: prediction)
+        self.bridgeOwner = bridge
         self.bridge = Unmanaged.passRetained(bridge)
         self.session = session
-        super.init(frame: NSRect(x: 0, y: 0, width: 800, height: 600))
+        let frame = initialFrame ?? .zero
+        super.init(frame: frame)
+        presentation.explicitBackingScale = initialScale
+        presentation.hasValidLayout = frame.width >= 1 && frame.height >= 1
+        teardownSlot.set(teardown: TerminalSurfaceTeardown(surface: nil, bridge: self.bridge), lane: nil, viewID: ObjectIdentifier(self))
         bridge.view = self
         createSurface(mode: mode)
         #if DEBUG || CMUX_BENCH_HOOKS
@@ -195,22 +208,29 @@ public final class TerminalSurfaceView: NSView {
         fatalError("init(coder:) is not supported")
     }
 
-    // cx-t7hu: not an isolated deinit; its runtime hop traps when released inside an action's task-local scope.
+    // cx-t7hu: nonisolated deinit drains teardownSlot safely on any thread; observers self-remove.
     nonisolated deinit {
-        guard Thread.isMainThread else { return } // main-proof: returns off the main thread
-        MainActor.assumeIsolated {
-            for observer in windowObservers { NotificationCenter.default.removeObserver(observer) }
-            TerminalSecureInput.release(self)
-            guard let surface else {
-                bridge.release()
-                return
-            }
-            // The lane frees the surface after its chunk in flight; this never waits for it
-            // (``TerminalOutputLane/close(then:)``).
-            let teardown = TerminalSurfaceTeardown(surface: surface, bridge: bridge)
-            if let lane { lane.close(then: teardown) } else { teardown.run() }
-        }
+        teardownSlot.drainOnDeinit()
     }
+
+    @MainActor func tearDownSurface() { TerminalSurfaceReveal.tearDown(self) }
+    func clearSurfaceHandles() { surface = nil; lane = nil }
+    func setShown(_ shown: Bool) { isShown = shown }
+    func forceNextGridReport() { geometry.forceNextReport() }
+    func setLastOcclusionVisible(_ visible: Bool) { lastOcclusionVisible = visible }
+    func setPauseState(_ nextPause: SurfacePause?, inputs: SurfaceDrawInputs) {
+        pause = nextPause
+        let shows = Self.showsForLaunchFrame(inputs, window: window)
+        if shows != lastShowsForLaunchFrame { lastShowsForLaunchFrame = shows; session?.frameChanges.wake() }
+    }
+    var resolvedBackingScale: CGFloat {
+        if let scale = backingScaleOverride, scale > 0 { return scale }
+        if let scale = window?.backingScaleFactor, scale > 0 { return scale }
+        if let scale = presentation.explicitBackingScale, scale > 0 { return scale }
+        return 2
+    }
+    func prepareForReveal(targetRect: CGRect, scale: CGFloat) { TerminalSurfaceReveal.prepare(self, targetRect: targetRect, scale: scale) }
+    var isVolatileFramePurged: Bool { TerminalSurfaceReveal.isVolatilePurged(self) }
 
     /// `ghostty_surface_new` with embedder-owned IO (ghostty.h:548-559,
     /// :627-629). `GHOSTTY_SURFACE_IO_MANUAL_MIRROR` for the daemon,
@@ -228,7 +248,7 @@ public final class TerminalSurfaceView: NSView {
         config.platform_tag = GHOSTTY_PLATFORM_MACOS
         config.platform = ghostty_platform_u(macos: ghostty_platform_macos_s(nsview: Unmanaged.passUnretained(self).toOpaque()))
         config.userdata = userdata
-        config.scale_factor = Double(NSScreen.main?.backingScaleFactor ?? 2)
+        config.scale_factor = Double(resolvedBackingScale)
         config.context = GHOSTTY_SURFACE_CONTEXT_WINDOW
         config.io_mode = mode
         config.io_write_cb = ghosttyIOWrite
@@ -238,22 +258,18 @@ public final class TerminalSurfaceView: NSView {
             return
         }
         self.surface = surface
-        // Before anything can draw: every frame the layer shows is reported (``TerminalPresents``).
         bridge.takeUnretainedValue().presents.install(on: surface, layer: layer.map(ObjectIdentifier.init), userdata: userdata)
-        // The drawable follows the size this view sets (`setFrameSize`), not
-        // its layer's bounds: one synchronous frame per size change at the
-        // next display pass, no draw for a bounds change alone.
         ghostty_surface_set_host_sized(surface, true)
-        // Its window's commit presents every new size (FRAME OWNER S4; cmux-ad m19: no switch).
         ownFramesByCommit()
         TerminalFontScale(self).installCallback()
-        // Light/dark themes (default Apple System Colors) follow the app.
         GhosttyRuntime.shared.registerColorScheme(of: self)
-        lane = TerminalOutputLane(surface: surface, label: "com.cmuxterm.next.terminal.output",
-                                  frameLayer: layer.map(ObjectIdentifier.init), prediction: bridge.takeUnretainedValue().prediction)
+        let outputLane = TerminalOutputLane(surface: surface, label: "com.cmuxterm.next.terminal.output",
+                                            frameLayer: layer.map(ObjectIdentifier.init), prediction: bridge.takeUnretainedValue().prediction)
+        lane = outputLane
+        teardownSlot.set(teardown: TerminalSurfaceTeardown(surface: surface, bridge: bridge), lane: outputLane, viewID: ObjectIdentifier(self))
         registerForDraggedTypes([.fileURL, .URL, .string, .png, .tiff])
-        updateContentScale()
-        updateSurfaceSize(forceReport: true)
+        if presentation.hasValidLayout { updateContentScale() }
+        pendingForcedReport = true
         updateOcclusion()
         updateFocus()
     }
@@ -284,7 +300,7 @@ public final class TerminalSurfaceView: NSView {
         super.viewWillMove(toWindow: newWindow)
         observeWindow(false)
         // Leaving its window gets no mouseExited: the modifier watcher and underlines go here.
-        if newWindow == nil { linkPointer.exited() }
+        if newWindow == nil { linkPointer.exited(); flushRevealRedraws() }
     }
 
     public override func viewDidMoveToWindow() {
@@ -301,9 +317,10 @@ public final class TerminalSurfaceView: NSView {
         isShown = false
         cancelGridReport()
         dropAheadForHide()
-        // A hidden terminal gets no mouseExited: its link hover and modifier watcher end here.
         linkPointer.exited()
         observeWindow(false)
+        presentation.didHide(pendingForcedReport: pendingForcedReport, resendsGrid: resendsShownGrid)
+        flushRevealRedraws()
         updateOcclusion()
     }
 
@@ -314,46 +331,12 @@ public final class TerminalSurfaceView: NSView {
 
     /// Shown in a window: observe it and apply its current scale, screen, size, occlusion and key
     /// state (each a no-op when unchanged). Parked counts as hidden (``ParkingContainer``).
-    private func syncWindowState() {
-        let shown = window != nil && !isHiddenOrHasHiddenAncestor && !isParkedOrHasParkedAncestor
-        isShown = shown
-        observeWindow(shown)
-        if !shown {
-            linkPointer.exited()
-            cancelGridReport()
-            dropAheadForHide()
-        }
-        // Out of its window, no drag's end may reach it (its layout root can go before it): it stops following, so
-        // its next shown size reports as any other, never held for a drag that is gone.
-        if window == nil { stopFollowingResizeGesture() }
-        if shown {
-            updateContentScale()
-            // A view that joins a pane on a layout spring sends the grid the spring rests at, once; its first
-            // report (held while it was not shown) would be a size no frame rests at.
-            if pendingForcedReport, isInPaneMotion { geometry.forceNextReport() } // a join's final grid carries it
-            let joined = isInPaneMotion && joinPaneMotion()
-            updateSurfaceSize(forceReport: pendingForcedReport && !joined, justShown: true)
-            pendingForcedReport = false
-            // A join sent the grid its spring rests at; else a grid a hide dropped goes (``resendShownGrid(atRest:)``).
-            if joined { resendsShownGrid = false } else { resendShownGrid(atRest: !isInPaneMotion && !isFollowingResizeGesture) }
-            requestPresentIfNeeded()
-        }
-        updateOcclusion()
-        updateFocus()
-    }
-
-    /// Shown in a window, not hidden or parked (``syncWindowState()``). A layout change of a terminal
-    /// that is not shown records its size only (PL-script A3: a hidden workspace's layout sized every
-    /// warm terminal's surface and resized its PTY); showing it applies the last size once.
+    private func syncWindowState() { TerminalSurfaceReveal.syncWindowState(self) }
     private(set) var isShown = false
-    /// A forced grid report asked for while the view was not shown (`TerminalSession.init`, a new owner):
-    /// it goes when the view is shown.
-    private var pendingForcedReport = false
+    var pendingForcedReport = false
 
-    private func observeWindow(_ observe: Bool) {
+    func observeWindow(_ observe: Bool) {
         guard observe == windowObservers.isEmpty else { return }
-        let center = NotificationCenter.default
-        for observer in windowObservers { center.removeObserver(observer) }
         windowObservers.removeAll()
         guard observe, let window else { return }
         let names: [Notification.Name] = [
@@ -362,11 +345,8 @@ public final class TerminalSurfaceView: NSView {
             NSWindow.didResignKeyNotification,
             NSWindow.didChangeScreenNotification,
         ]
-        for name in names {
-            windowObservers.append(center.addObserver(forName: name, object: window, queue: .main) { [weak self] note in
-                let name = note.name
-                MainActor.assumeIsolated { self?.windowStateChanged(name) } // main-proof: observer on queue: .main
-            })
+        windowObservers = names.map { name in
+            MainActorObservation(name, object: window) { [weak self] in self?.windowStateChanged(name) }
         }
     }
 
@@ -411,9 +391,13 @@ public final class TerminalSurfaceView: NSView {
     public override func setFrameSize(_ newSize: NSSize) {
         let resized = newSize != frame.size
         super.setFrameSize(newSize)
+        if newSize.width >= 1, newSize.height >= 1 { presentation.noteValidLayout() }
         if resized { session?.frameChanges.bump() } // its kept frame has another size now (TerminalLaunchFrameKeeper)
         // Taking the size Ghostty already shows (``landRequestedFrame()``) asks for no new size.
-        if resized, isShown, !frameOwnership.landing { updateSurfaceSize() }
+        if resized, isShown, !frameOwnership.landing {
+            let sized = updateSurfaceSize(forceReport: pendingForcedReport)
+            if sized { pendingForcedReport = false }
+        }
         // A landing runs under the Core Animation lock: its cursor box follows after it (``frameDidLand()``).
         if !frameOwnership.landing { copyMode.syncCursor() }
     }
@@ -421,7 +405,7 @@ public final class TerminalSurfaceView: NSView {
     /// `ghostty_surface_set_content_scale` + `ghostty_surface_set_display_id`
     /// (ghostty.h:1440, :1821).
     /// Applies only what changed since the last call (a terminal shown again calls it).
-    private func updateContentScale() {
+    func updateContentScale() {
         guard let surface else { return }
         let scale = toBacking(NSSize(width: 1, height: 1))
         if scale != appliedContentScale {
@@ -506,82 +490,63 @@ public final class TerminalSurfaceView: NSView {
     ///   spring (a tab switch mid-hold) the grid of these bounds then waits for the refresh, and the layout's grid replaces it;
     ///   sent at once (RESIZE P0 7's first grid of a refresh), it reached the PTY as a grid its pane never showed (RESIZE P0
     ///   8, item 0: a tab switch mid-hold sent 99x34, then 80x44).
-    /// - Parameter drawingAhead: The call gives Ghostty a size drawn ahead (``applyAhead()``): the shown frame did not
-    ///   change, so the copy-mode cursor box stays.
+    /// - Parameter drawingAhead: The call gives Ghostty a size drawn ahead (``applyAhead(unshown:)``): the shown frame did
+    ///   not change, so the copy-mode cursor box stays.
     /// - Parameter replacingAhead: That size replaces a size drawn ahead whose frame will not show (a key press retargeted
     ///   the spring): its grid goes at once (``TerminalGridReporter/coalesced(_:waitsForRefresh:replacesUnshown:)``).
+    @discardableResult
     func updateSurfaceSize(forceReport: Bool = false, justShown: Bool = false, drawingAhead: Bool = false,
-                           replacingAhead: Bool = false) {
-        guard let surface else { return }
-        // Not shown (made, hidden or parked): no size and no report now; the view sizes and reports once it
-        // is shown (`syncWindowState`), a forced report included.
+                           replacingAhead: Bool = false, revealResized: Bool = false) -> Bool {
+        guard let surface else { return false }
         guard isShown else {
             pendingForcedReport = pendingForcedReport || forceReport
-            return
+            return false
         }
-        // The size asked of Ghostty and not shown yet, else the size drawn ahead for the next refresh (a call here must
-        // not take Ghostty back to the shown size and drop that frame), else the view's (``place(_:anchor:)``).
         let pixels = toBacking(frameOwnership.inFlight ?? frameOwnership.ahead ?? bounds.size)
-        guard pixels.width >= 1, pixels.height >= 1 else { return }
+        guard pixels.width >= 1, pixels.height >= 1 else {
+            // Never lose a pending forced report while bounds are still zero before layout.
+            pendingForcedReport = pendingForcedReport || forceReport
+            return false
+        }
         defer { if !drawingAhead { copyMode.syncCursor() } }
         setSurfacePixels(pixels, on: surface)
         let size = ghostty_surface_size(surface)
-        // The PTY's grid. In a key resize it is the grid of the size asked of Ghostty (`inFlight`, else the size drawn
-        // ahead for the next refresh, `ahead`): RESIZE P0 11, cause E (Lawrence m55, "terminals: zero lag"). Chromium
-        // sends a renderer its new size before the compositor needs the frame, and shows that size with the frame the
-        // renderer drew for it; the program is the renderer of a terminal's contents, so it gets the grid before the pass
-        // that presents the frame, and redraws at it in the refresh between (its output parsed about 3.5 ms after the
-        // send, a 120 Hz refresh is 8.3 ms). Sent only when the size showed (STATUS 14461), the program redrew after its
-        // frame was on screen, and every drawn-ahead frame showed the program's picture of the previous grid, clipped or
-        // banded at the new edge (diag 2b50b18e, cmux21, macOS 26, 1x 120 Hz, px-keys-held-2-s1r: 35 of 37 judged edge
-        // frames). A retarget can leave one such grid unshown; the next refresh sends the grid it asks for. Elsewhere it
-        // is the grid the view's committed bounds fit (a split's, close's or zoom's spring holds its grid to the landing),
-        // and the landing calls this again with the new bounds (``frameDidLand()``). A divider drag follows the same rule
-        // as a key resize (RESIZE P0 12, m55): its grid goes with the size asked, and the presenter holds that size's
-        // frame for the program's redraw (``programHoldTicks``). It went only once its size showed (cmux-ad m29), so the
-        // program redrew a refresh after the divider and every drag frame showed its previous picture clipped.
+        #if DEBUG || CMUX_BENCH_HOOKS
+        frameOwnership.gridTrace.asked(frameOwnership.inFlight ?? frameOwnership.ahead ?? bounds.size, grid: Self.grid(fitting: size))
+        #endif
         let keyResize = followsKeyResize
-        let asksGrid = keyResize || isFollowingResizeGesture
+        let coalescedLive = keyResize || isFollowingResizeGesture || TerminalFramePresenter.ridesCommitMotion(self)
+        let sizeFitsWanted = frameOwnership.inFlight == nil || frameOwnership.inFlight == frameOwnership.wanted?.size
+        let revealEarlyGrid = (revealResized || presentation.isSizeChangedReveal) && sizeFitsWanted
+        let asksGrid = coalescedLive || revealEarlyGrid
         let reported = asksGrid ? Self.grid(fitting: size) : shownGrid(on: surface, fallback: size)
-        guard let desired = reported else { return publish(size: size, grid: nil) }
+        guard let desired = reported else { publish(size: size, grid: nil); return true }
         publish(size: size, grid: desired)
-        // A pane on a layout spring (Cmd-Shift-Enter zoom, split, close) resizes this view on every display
-        // frame: the surface draws each size (the reflow preview), and the grid goes to the owner once the
-        // spring lands (`paneMotionDidSettle`), one PTY resize instead of one per frame. A key resize whose host
-        // follows its pane (cmux-ad m18) and a drag (its release's spring too, cmux-ad m29) are live instead: their
-        // grids go coalesced (``TerminalGridReporter``), at most once per refresh (the first at once, RESIZE P0 7), ending at the landing's.
-        let live = asksGrid
-        // A size whose frame is not drawn yet and is no longer the one wanted (FRAME OWNER S4: the pane
-        // moved on, or its spring landed, while the frame waited) reports nothing: the wanted size
-        // reports its grid when its frame lands. The landing's release sized from such a size and sent its stale grid,
-        // then the final grid again (review of #35470, F1).
         let stale = frameOwnership.inFlight.map { $0 != frameOwnership.wanted?.size } ?? false
         let report = geometry.viewSized(desired, force: forceReport,
-                                        holding: stale || (!forceReport && isInPaneMotion && !live))
-        // In the same main-thread turn as set_size: the frame of the new size draws at the next display pass, already
-        // reflowed. A held or coalesced grid is reported later: the preview draws it meanwhile.
+                                        holding: stale || (!forceReport && isInPaneMotion && !asksGrid))
         updateReflowPreview(reporting: report != nil || geometry.held || gridReports.isWaiting)
         guard let report else {
-            // At rest at the grid that waits in the coalescer's window (a gesture ended there): it goes now.
-            if !live { gridReports.flush() }
-            return
+            if !coalescedLive { gridReports.flush() }
+            return true
         }
-        if forceReport || !live {
+        gridGoes(report)
+        if forceReport || !coalescedLive {
             gridReports.now(report)
         } else {
-            // A key spring's or a drag's grid: the size asked of Ghostty, coalesced; a just-shown view's waits for the refresh.
             gridReports.coalesced(report, waitsForRefresh: justShown, replacesUnshown: replacingAhead)
         }
+        return true
     }
 
     /// Whether a key resize drives this view's size (``updateSurfaceSize(forceReport:justShown:drawingAhead:)``): its host
-    /// follows its pane's key hold, or the key's turn drew the press's first size ahead or the hold's end asked its final
-    /// size (``TerminalHostView`` `aheadOfKeyResize`, never a snapped split's, close's or zoom's) and that size is with
+    /// follows its pane's key hold, or a press drew its size ahead or its snap asked it (``TerminalHostView``
+    /// `aheadOfKeyResize`, `frameOwnership.keyResize`; never a split's, close's or zoom's) and that size is with
     /// Ghostty. A drag that began meanwhile is not a key resize (it sends the same asked grid, ``isFollowingResizeGesture``).
     var followsKeyResize: Bool {
         guard !isFollowingResizeGesture, let host = superview as? TerminalHostView else { return false }
         return host.surfaceFollowsArea
-            || (host.aheadOfKeyResize && (frameOwnership.ahead != nil || frameOwnership.inFlight != nil))
+            || frameOwnership.followsKeyResize(hostMark: host.aheadOfKeyResize)
     }
 
     /// The grid Ghostty fits to the size it was given; nil when no whole cell fits.
@@ -589,12 +554,12 @@ public final class TerminalSurfaceView: NSView {
         size.columns > 0 && size.rows > 0 ? TerminalGridSize(columns: Int(size.columns), rows: Int(size.rows)) : nil
     }
 
-    /// `ghostty_surface_set_size`, unless Ghostty already has `pixels` (the size a landing shows, the size drawn ahead): a
-    /// second call at the same size would drop the frame Ghostty drew for it.
+    /// `ghostty_surface_set_size`, unless Ghostty already has `pixels` (a second call would drop its drawn frame).
     func setSurfacePixels(_ pixels: NSSize, on surface: ghostty_surface_t) {
         let size = (width: UInt32(pixels.width), height: UInt32(pixels.height))
         guard lastSurfacePixels?.width != size.width || lastSurfacePixels?.height != size.height else { return }
         lastSurfacePixels = size
+        frameOwnership.resizeGeneration &+= 1
         ghostty_surface_set_size(surface, size.width, size.height)
     }
 
@@ -660,31 +625,18 @@ public final class TerminalSurfaceView: NSView {
 
     // MARK: Occlusion
 
-    /// `ghostty_surface_set_occlusion` (ghostty.h:1442) per ``WindowDrawPolicy``. Paused surfaces
-    /// keep parsing output; Ghostty draws the current content on its `.visible` message.
     func updateOcclusion() {
         guard let surface else { return }
         let inputs = WindowDrawPolicy.inputs(for: self, suspended: isRenderingSuspended, forced: mirrorDemand > 0)
-        pause = inputs.pause
-        // The keeper's own "on screen" (``showsForLaunchFrame``) can change while drawing does not (a hover mirror
-        // forces drawing; an automation launch draws occluded windows): it is told of either change.
-        let shows = Self.showsForLaunchFrame(inputs, window: window)
-        if shows != lastShowsForLaunchFrame {
-            lastShowsForLaunchFrame = shows
-            session?.frameChanges.wake()
-        }
+        setPauseState(inputs.pause, inputs: inputs)
         let drawing = pause == nil
         guard drawing != lastOcclusionVisible else { return }
         lastOcclusionVisible = drawing
-        session?.frameChanges.wake() // drawn or paused (a window shown, minimized, occluded): its kept frame follows
+        session?.frameChanges.wake()
         let saved = holdPresentedFrame(volatile: pause != nil)
         ghostty_surface_set_occlusion(surface, drawing)
-        // A surface can parse a renderer-affecting OSC action (for example Copilot's OSC 11
-        // background update) before its view has ever joined a window. The visibility message
-        // normally starts the next frame, but a first display after that off-window parse can
-        // otherwise retain an empty IOSurface. Explicitly refresh the reveal edge so the state
-        // already parsed off-screen is presented (#22282, related to #16706/#18432).
         if drawing {
+            if saved == .purged, let picture = pausedPicture, let session, !session.frameHold.isHolding { session.frameHold.begin(lastFrame: .image(picture), over: self, in: session.view, deadline: TerminalFrameHold.limit) }
             ghostty_surface_refresh(surface)
             frameOwnershipDidReveal()
             if isShown { session?.surfaceRevealed(self, saved: saved) }
@@ -693,12 +645,8 @@ public final class TerminalSurfaceView: NSView {
         }
     }
 
-    /// A paused surface keeps the frame its layer shows, volatile until it shows again
-    /// (``TerminalFramePurgeability``): shown again, it is non-volatile before the next commit, and a
-    /// purged one leaves the layer empty until Ghostty's next frame, as before.
-    /// Returns what became of the kept frame when the surface draws again (``TerminalRevealReport/SavedFrame``).
     @discardableResult
-    private func holdPresentedFrame(volatile: Bool) -> TerminalRevealReport.SavedFrame {
+    func holdPresentedFrame(volatile: Bool) -> TerminalRevealReport.SavedFrame {
         if volatile {
             volatileFrame = presentedFrame === givenAwayFrame ? nil : presentedFrame
             if let frame = volatileFrame { pictureThenMakeVolatile(frame) }
@@ -781,7 +729,7 @@ public final class TerminalSurfaceView: NSView {
 
     /// Focus is first responder in the key window. Ghostty uses it for cursor
     /// style and for focus reports (mode 1004) to the program.
-    private func updateFocus(firstResponder: Bool? = nil) {
+    func updateFocus(firstResponder: Bool? = nil) {
         guard let surface else { return }
         let focused = (firstResponder ?? isFirstResponder) && (window?.isKeyWindow ?? false)
         guard focused != lastFocus else { return }
