@@ -223,7 +223,8 @@ import Testing
                 try await Self.passUsualLimit(clock)
                 if waits { try await clock.waitForSleeper() } else { _ = await Blank.settles { new.alphaValue == 1 } }
             }
-            if zip(made, pages).contains(where: { Self.showsEmpty($0, $1) }) { bareShows += 1 }
+            // Only the workspaces the keys so far put in the window: one not made yet is no bare show.
+            if zip(made, pages).prefix(key + 1).contains(where: { Self.showsEmpty($0, $1) }) { bareShows += 1 }
             if waits { #expect(!old.isHidden && old.alphaValue == 1, "the workspace before left at key \(key + 1)") }
         }
         #expect(bareShows == (waits ? 0 : 3), "\(bareShows) of 3 keys left a new workspace on screen with nothing drawn (waits: \(waits))")
