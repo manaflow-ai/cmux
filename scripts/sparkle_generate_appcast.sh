@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+{ set +x; } 2>/dev/null  # signing/notary secrets: never in an xtrace (tests/test_secret_scripts_never_trace.py)
 
 if [[ $# -lt 2 ]]; then
   echo "Usage: $0 <dmg-path> <tag> [output-path]" >&2
