@@ -446,7 +446,7 @@
   }
 }
 
-/* Keep the window aligned with the hero copy and FAQ. */
+/* Keep the window aligned with the hero copy and FAQ on smaller screens. */
 .next-hero-stage {
   padding-block: 28px 16px;
 }
@@ -459,6 +459,8 @@
 
 @media (min-width: 1024px) {
   .next-hero-stage {
+    /* Grow equally past both sides of the text column, up to 72rem wide. */
+    margin-inline: max(calc((100% - 72rem) / 2), calc(32rem - 50vw));
     padding-block: 44px 24px;
   }
 }
