@@ -76,7 +76,7 @@ public final class PanePaintHold {
     /// How many frames of the host's screen a hold lasts at most; nil: ``limit``.
     private let frames: Int?
     /// The longest a hold with `frames` keeps the view before one that has drawn nothing (``drewNothing(_:)``), in
-    /// place of ``limit``, at which that view showed as an empty pane. Nil: ``limit``. Not read yet.
+    /// place of ``limit``, at which that view showed as an empty pane. Nil: ``limit``.
     public var firstDrawLimit: Duration? = PanePaintHold.firstDrawDefault
     /// Lies over the content while a hold is past ``limit``: a loading mark, and the pointer (``PaintHoldWaitCover``).
     private var waitCover: PaintHoldWaitCover?
@@ -130,7 +130,8 @@ public final class PanePaintHold {
 
     /// `frames`: a hold ends after that many frames of its host's screen (two for the window's workspace swap: 33 ms at
     /// 60 Hz, 17 ms at 120 Hz) when every page still waiting in the incoming view then shows its picture
-    /// (``PaneFirstPaintGated/standInUntilPainted()``); one without a picture keeps it to ``limit``. Nil: ``limit``.
+    /// (``PaneFirstPaintGated/standInUntilPainted()``); one without a picture keeps it to ``limit``, and one that has
+    /// drawn nothing to ``firstDrawLimit``. Nil: ``limit``.
     /// `journal`: bench and DEBUG builds give it one line per hold's begin and end; other builds never call it.
     public init(owner: String, frames: Int? = nil, journal: (@MainActor (String) -> Void)? = nil) {
         self.owner = owner
@@ -197,13 +198,26 @@ public final class PanePaintHold {
     }
 
     /// The short limit passed before `incoming` painted: the pages still waiting in it stand in with their pictures
-    /// (``standsIn(_:)``) and it shows now, in one frame. When one has no picture, it shows when it paints or after `rest`.
+    /// (``standsIn(_:)``) and it shows now, in one frame. When one has no picture, it shows when it paints, or `rest`
+    /// later as ``limitPassed(_:)`` says.
     private func firstLimitPassed(_ token: UInt64, rest: Duration) {
         guard holding, self.token == token, let incoming else { return }
         guard Self.standsIn(incoming) || rest <= .zero else {
-            return deadline.schedule(after: rest) { @MainActor [weak self] in self?.end(token) }
+            return deadline.schedule(after: rest) { @MainActor [weak self] in self?.limitPassed(token) }
         }
         end(token)
+    }
+
+    /// ``limit`` passed before `incoming` painted. One that has drawn nothing would show now as an empty pane or a
+    /// page's loading cover: a hold with `frames` keeps the view before it until it draws, ``firstDrawLimit`` at most,
+    /// under a cover that shows a loading mark and takes the pointer (``PaintHoldWaitCover``), its unpainted pages
+    /// drawing out of sight from here on (``drawUnpaintedUnseen(in:)``). Any other shows as it is, as before.
+    private func limitPassed(_ token: UInt64) {
+        guard holding, self.token == token, frames != nil, let incoming, let host = incoming.superview,
+              let bound = firstDrawLimit, bound > Self.limit, Self.drewNothing(incoming) else { return end(token) }
+        waitCover = PaintHoldWaitCover.lay(over: incoming, in: host)
+        drawUnpaintedUnseen(in: incoming)
+        deadline.schedule(after: bound - Self.limit) { @MainActor [weak self] in self?.end(token) }
     }
 
     /// Whether every page still waiting in `view` shows a picture of itself now (asking each that never painted,
