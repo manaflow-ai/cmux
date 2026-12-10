@@ -113,9 +113,6 @@ public final class ImmersiveOnboardingController {
     private var splashPointerTask: Task<Void, Never>?
     private var splashPrewarmFallbackTask: Task<Void, Never>?
     private var windowRecoveryTask: Task<Void, Never>?
-    private var lifecycleObservers: [MainActorObservation] = []
-    private var featuredCloseObserver: MainActorObservation?
-    private weak var observedCloseWindow: NSWindow?
     private var isAnimatingSplashExpansion = false
     private var isLanguageMenuOpen = false
     private var layoutGeneration: Int = 0
@@ -347,7 +344,6 @@ public final class ImmersiveOnboardingController {
         }
         installKeyMonitor()
         installRightClickMonitor()
-        installWindowLifecycleObservers()
         FocusRoute(.person, "immersive onboarding present").activateApp()
         state.start(at: stage, beat: beat)
 
@@ -427,7 +423,6 @@ public final class ImmersiveOnboardingController {
         splashPrewarmFallbackTask = nil
         windowRecoveryTask?.cancel()
         windowRecoveryTask = nil
-        removeWindowLifecycleObservers()
         opticalScaler.cancel(resetWindow: true)
         opticalScaler.reset(window: featuredAppWindow)
         if let appWindow = featuredAppWindow {
@@ -1681,7 +1676,6 @@ public final class ImmersiveOnboardingController {
     }
 
     private func lockFeaturedAppWindow(_ appWindow: NSWindow) {
-        watchFeaturedWindowClose(appWindow)
         if savedAppWindowFrame == nil { savedAppWindowFrame = appWindow.frame }
         if savedAppWindowLevel == nil { savedAppWindowLevel = appWindow.level }
         if savedAppWindowMovable == nil { savedAppWindowMovable = appWindow.isMovable }
@@ -1790,6 +1784,19 @@ public final class ImmersiveOnboardingController {
     public func handleWindowGeometryEvent(_ window: NSWindow) {
         guard isPresented, window === featuredAppWindow else { return }
         enforceFeaturedAppWindowLock()
+    }
+
+    /// Called by `WindowController.windowWillClose` if the featured cmux window somehow closes mid-onboarding.
+    public func handleWindowWillClose(_ window: NSWindow) {
+        guard isPresented, window === featuredAppWindow else { return }
+        featuredAppWindow = nil
+        recoverFeaturedAppWindowIfNeeded()
+    }
+
+    /// Called by `AppDelegate.applicationDidUnhide` after Cmd+H / Hide.
+    public func handleAppDidUnhide() {
+        guard isPresented else { return }
+        ensureFeaturedWindowVisibleIfNeeded()
     }
 
     /// Called by `WindowController.windowDidResignKey` and `ImmersiveStageWindow.resignKey`.
@@ -1907,36 +1914,6 @@ public final class ImmersiveOnboardingController {
             return current
         }
         return host?.realAppWindow()
-    }
-
-    private func installWindowLifecycleObservers() {
-        removeWindowLifecycleObservers()
-        lifecycleObservers = [
-            MainActorObservation(NSWorkspace.activeSpaceDidChangeNotification, center: NSWorkspace.shared.notificationCenter) { [weak self] in
-                self?.ensureFeaturedWindowVisibleIfNeeded()
-            },
-            MainActorObservation(NSApplication.didUnhideNotification) { [weak self] in
-                self?.ensureFeaturedWindowVisibleIfNeeded()
-            },
-        ]
-    }
-
-    private func removeWindowLifecycleObservers() {
-        lifecycleObservers.removeAll()
-        featuredCloseObserver = nil
-        observedCloseWindow = nil
-    }
-
-    private func watchFeaturedWindowClose(_ appWindow: NSWindow) {
-        guard observedCloseWindow !== appWindow else { return }
-        observedCloseWindow = appWindow
-        featuredCloseObserver = MainActorObservation(NSWindow.willCloseNotification, object: appWindow) { [weak self, weak appWindow] in
-            guard let self, self.isPresented, let appWindow, self.featuredAppWindow === appWindow else { return }
-            self.featuredAppWindow = nil
-            self.observedCloseWindow = nil
-            self.featuredCloseObserver = nil
-            self.recoverFeaturedAppWindowIfNeeded()
-        }
     }
 
     private func ensureFeaturedWindowVisibleIfNeeded() {

@@ -583,7 +583,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidResignActive(_ notification: Notification) { services?.onboarding.immersiveController?.handleAppDidResignActive() }
-    func applicationDidBecomeActive(_ notification: Notification) { services?.onboarding.immersiveController?.handleAppDidBecomeActive() }
+    func applicationDidBecomeActive(_ notification: Notification) { services?.onboarding.immersiveController?.handleAppDidBecomeActive() }; func applicationDidUnhide(_ notification: Notification) { services?.onboarding.immersiveController?.handleAppDidUnhide() }
     func applicationDidChangeScreenParameters(_ notification: Notification) { services?.onboarding.immersiveController?.handleScreenParametersChanged() }
 
     func applicationWillTerminate(_ notification: Notification) {

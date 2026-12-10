@@ -62,16 +62,6 @@ public final class ImmersiveOnboardingHostImpl: ImmersiveOnboardingHost {
         adapter.realAppWindow()
     }
 
-    public func recoverFeaturedWindow() async -> NSWindow? {
-        if let existing = adapter.realAppWindow() { return existing }
-        if let recovered = await adapter.ensureOnboardingWindow() { return recovered }
-        for _ in 0..<40 {
-            if let win = adapter.realAppWindow() { return win }
-            await OnboardingClock.pause(milliseconds: 50, reason: "recover-window")
-        }
-        return adapter.realAppWindow()
-    }
-
     public var ownsDedicatedOnboardingWindow: Bool {
         adapter.ownsDedicatedOnboardingWindow
     }
