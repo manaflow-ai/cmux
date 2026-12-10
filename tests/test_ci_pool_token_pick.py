@@ -23,7 +23,8 @@ import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketser
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts/ci/pool-token-pick.sh"
 WORKFLOWS = ROOT / ".github/workflows"
-LEFT = {"tok-a": 4200, "tok-b": 4900, "tok-low": 300}
+LEFT = {"tok-a": 4200, "tok-b": 4900, "tok-low": 300, "tok-late": 4000, "tok-soon": 3000}
+RESET: dict[str, int] = {}
 
 
 class _RateLimit(http.server.BaseHTTPRequestHandler):
@@ -33,7 +34,7 @@ class _RateLimit(http.server.BaseHTTPRequestHandler):
             self.send_response(401)
             self.end_headers()
             return
-        body = json.dumps({"resources": {"core": {"limit": 5000, "remaining": LEFT[token], "reset": 1},
+        body = json.dumps({"resources": {"core": {"limit": 5000, "remaining": LEFT[token], "reset": RESET.get(token, 1)},
                                          "graphql": {"remaining": 1}}, "rate": {"remaining": LEFT[token]}}, indent=2)
         self.send_response(200)
         self.end_headers()
@@ -62,6 +63,15 @@ class PoolTokenPickTest(unittest.TestCase):
 
     def test_the_pool_token_with_the_most_core_calls_left_wins(self):
         self.assertEqual(self.pick("tok-a tok-b tok-low"), "token=tok-b\n")
+
+    def test_an_hour_that_resets_soon_is_worth_less_than_its_count(self):
+        import time
+        now = int(time.time())
+        RESET.update({"tok-soon": now + 3000, "tok-late": now + 300})
+        try:
+            self.assertIn("token=tok-late", self.pick("tok-soon tok-late"))
+        finally:
+            RESET.clear()
 
     def test_none_over_the_floor_or_unreadable_leaves_no_token_so_the_mint_runs(self):
         self.assertEqual(self.pick("tok-low revoked"), "")

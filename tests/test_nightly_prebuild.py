@@ -83,7 +83,10 @@ class Take(unittest.TestCase):
         self.assertLessEqual(pb.RUN_WAIT_SECONDS, 30 * 60)
 
     def test_download_timeout_compiles_and_discards_partial_archive(self):
-        for waited, expected_timeout in [(0, pb.DOWNLOAD_WAIT_SECONDS), (pb.RUN_WAIT_SECONDS - 10, 10)]:
+        # A prebuild that finished at the end of the wait still gets the whole download budget (run 48510828754 gave
+        # it the 43 s left of the wait and compiled for 31 min).
+        for waited, expected_timeout in [(0, pb.DOWNLOAD_WAIT_SECONDS), (pb.RUN_WAIT_SECONDS - 10, pb.DOWNLOAD_WAIT_SECONDS),
+                                         (pb.RUN_WAIT_SECONDS + 60, pb.DOWNLOAD_WAIT_SECONDS)]:
             with self.subTest(waited=waited), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 output, github_env = root / "output", root / "env"
@@ -102,7 +105,7 @@ class Take(unittest.TestCase):
                     patch.object(pb, "STAGING", stage),
                     patch.object(pb, "take_wait", return_value=("ready", "")),
                     patch.object(pb, "sign_only", return_value=False),
-                    patch.object(pb.time, "monotonic", side_effect=[0, waited]),
+                    patch.object(pb.time, "monotonic", return_value=waited),
                     patch.object(pb.subprocess, "run", side_effect=stall) as run,
                     contextlib.redirect_stdout(log),
                 ):
@@ -115,6 +118,28 @@ class Take(unittest.TestCase):
                 self.assertFalse(stage.exists())
                 self.assertEqual(list(workdir.iterdir()), [])
 
+
+    def test_sign_only_download_gets_the_long_budget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            seen = []
+
+            def stall(command, *, check, timeout, env):
+                seen.append(timeout)
+                raise subprocess.TimeoutExpired(command, timeout)
+
+            with (
+                patch.dict(os.environ, GITHUB_OUTPUT=str(root / "output"), GITHUB_ENV=str(root / "env")),
+                patch.object(pb, "STAGING", root / "staging"),
+                patch.object(pb, "take_wait", return_value=("ready", "")),
+                patch.object(pb, "sign_only", return_value=True),
+                patch.object(pb.subprocess, "run", side_effect=stall),
+                contextlib.redirect_stdout(io.StringIO()) as log,
+            ):
+                self.assertEqual(pb.main(["take", "--workdir", str(root / "downloads")]), 1)
+            self.assertEqual(seen, [pb.SIGN_ONLY_DOWNLOAD_WAIT_SECONDS])
+            self.assertGreater(pb.SIGN_ONLY_DOWNLOAD_WAIT_SECONDS, pb.DOWNLOAD_WAIT_SECONDS)
+            self.assertIn("the signer does not compile", log.getvalue())
 
 class SignerOnly(unittest.TestCase):
     """Leo, 2026-12-08: signer Macs do nothing but sign; builds and compiles go elsewhere."""
@@ -147,6 +172,73 @@ class SignerOnly(unittest.TestCase):
                 self.assertEqual(pb.main(["take"]), 1)
             self.assertIn("the signer does not compile", log.getvalue())
             self.assertEqual(output.read_text(), "hit=false\n")
+
+
+class SignOnlyDownload(unittest.TestCase):
+    """Run 48486480319 (2026-12-10): the prebuild stalled in xcodebuild, rebuilt, and uploaded its app; the take found
+    it, 3 of 16 ranges were reset, and one failed try ended the run. A sign-only take has no compile to fall back on, so a
+    download that fails outright is tried again within the sign-only budget."""
+
+    def run_take(self, tries, spend=60):
+        clock = {"t": 0.0}
+        seen = []
+
+        def download(command, *, check, timeout, env):
+            seen.append(timeout)
+            outcome = tries[min(len(seen), len(tries)) - 1]
+            if outcome == "timeout":
+                clock["t"] += timeout
+                raise subprocess.TimeoutExpired(command, timeout)
+            clock["t"] += spend
+            if outcome == "exit":
+                raise subprocess.CalledProcessError(1, command)
+
+        def sleep(seconds):
+            clock["t"] += seconds
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            output, github_env = root / "output", root / "env"
+            log, err = io.StringIO(), io.StringIO()
+            with (
+                patch.dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_ENV=str(github_env)),
+                patch.object(pb, "STAGING", root / "staging"),
+                patch.object(pb, "take_wait", return_value=("ready", "")),
+                patch.object(pb, "sign_only", return_value=True),
+                patch.object(pb, "check_handoff", return_value={"sha256": "x", "source_sha": "y"}),
+                patch.object(pb, "source_sha", return_value="y"),
+                patch("nightly_release_product_reuse.unpack"),
+                patch.object(pb.time, "monotonic", side_effect=lambda: clock["t"]),
+                patch.object(pb.time, "sleep", side_effect=sleep),
+                patch.object(pb.subprocess, "run", side_effect=download),
+                contextlib.redirect_stdout(log),
+                contextlib.redirect_stderr(err),
+            ):
+                code = pb.main(["take", "--workdir", str(root / "downloads")])
+            return code, output.read_text(), log.getvalue() + err.getvalue(), seen, clock["t"]
+
+    def test_a_failed_download_is_tried_again_and_takes_the_app(self):
+        code, output, log, seen, _ = self.run_take(["exit", "ok"])
+        self.assertEqual(code, 0)
+        self.assertEqual(output, "hit=true\n")
+        self.assertEqual(len(seen), 2)
+        self.assertLess(seen[1], seen[0])  # the second try gets only what is left of the budget
+        self.assertIn("download try 1: downloading the archive exited 1", log)
+
+    def test_the_retries_stay_inside_the_sign_only_budget_and_fail_with_the_reason(self):
+        code, output, log, seen, spent = self.run_take(["exit"])
+        self.assertEqual(code, 1)
+        self.assertEqual(output, "hit=false\n")
+        self.assertIn("downloading the archive exited 1", log)
+        self.assertIn("the signer does not compile", log)
+        self.assertGreater(len(seen), 1)
+        self.assertLessEqual(spent, pb.SIGN_ONLY_DOWNLOAD_WAIT_SECONDS + pb.POLL_SECONDS + 60)
+
+    def test_a_timed_out_try_spent_the_budget_and_is_not_repeated(self):
+        code, _, log, seen, _ = self.run_take(["timeout"])
+        self.assertEqual(code, 1)
+        self.assertEqual(seen, [pb.SIGN_ONLY_DOWNLOAD_WAIT_SECONDS])
+        self.assertIn("timed out", log)
 
 
 class HandoffContract(unittest.TestCase):

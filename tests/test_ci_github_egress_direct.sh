@@ -113,6 +113,13 @@ for a in "$@"; do
   prev="$a"
 done
 if [ "${FAIL_KIND:-proxy}" = compile ]; then echo "/x/A.swift:1:1: error: cannot find 'x' in scope"; exit 65; fi
+# A binary-target download that timed out (golden run 48471380662, 2026-12-09): the first
+# TIMEOUT_FAILS calls fail on it, later calls resolve.
+if [ "${FAIL_KIND:-proxy}" = timeout ] && [ "$n" -le "${TIMEOUT_FAILS:-99}" ]; then
+  echo "xcodebuild: error: Could not resolve package dependencies:"
+  echo "  failed downloading 'https://github.com/getsentry/sentry-cocoa/releases/download/9.28.0/Sentry.xcframework.zip' which is required by binary target 'Sentry': downloadError(\"The request timed out.\")"
+  exit 74
+fi
 if [ -n "$(git config --get-urlmatch http.proxy https://github.com/)" ]; then
   echo "xcodebuild: error: Could not resolve package dependencies:"
   echo "  Failed to clone repository https://github.com/getsentry/sentry-cocoa.git:"
@@ -163,3 +170,27 @@ set -e
 [ "$code" -eq 65 ] || fail "wrapper: a compile error exited $code, expected 65"
 [ "$(cat "$TMP_DIR/calls")" -eq 1 ] || fail "wrapper: a compile error ran $(cat "$TMP_DIR/calls") build(s), expected 1"
 echo "PASS: a compile error is not rerun"
+
+# 8. A binary-target download that timed out is tried again after each delay of
+# CMUX_SWIFTPM_RESOLVE_RETRY_DELAYS (the shared resolve retry), then builds.
+: > "$TMP_DIR/gitconfig"
+rm -rf "$TMP_DIR/calls" "$TMP_DIR/attempt-1.xcresult"
+"${clean_env[@]}" CALLS="$TMP_DIR/calls" FAIL_KIND=timeout TIMEOUT_FAILS=2 CMUX_GITHUB_EGRESS_PROBE=0 \
+  CMUX_SWIFTPM_RESOLVE_RETRY_DELAYS="0 0" CMUX_XCODEBUILD_HEARTBEAT_SECONDS=30 RUNNER_TEMP="$TMP_DIR" \
+  "$WRAPPER" -- "$TMP_DIR/bin/fake-fetch" -resultBundlePath "$TMP_DIR/attempt-1.xcresult" > "$TMP_DIR/out" 2>&1 \
+  || fail "wrapper: a timed-out binary-target download was not retried"
+[ "$(cat "$TMP_DIR/calls")" -eq 3 ] || fail "wrapper: a timed-out download ran $(cat "$TMP_DIR/calls") build(s), expected 3"
+grep -q 'package download failed on the network' "$TMP_DIR/out" || fail "wrapper: no network-retry line"
+echo "PASS: a timed-out binary-target download is retried and builds"
+
+# 8b. The retry is bounded: a download that keeps timing out fails after 1 + the delays' count tries.
+rm -f "$TMP_DIR/calls"
+set +e
+"${clean_env[@]}" CALLS="$TMP_DIR/calls" FAIL_KIND=timeout CMUX_GITHUB_EGRESS_PROBE=0 \
+  CMUX_SWIFTPM_RESOLVE_RETRY_DELAYS="0 0" RUNNER_TEMP="$TMP_DIR" \
+  "$WRAPPER" -- "$TMP_DIR/bin/fake-fetch" > "$TMP_DIR/out" 2>&1
+code=$?
+set -e
+[ "$code" -eq 74 ] || fail "wrapper: a download that always times out exited $code, expected 74"
+[ "$(cat "$TMP_DIR/calls")" -eq 3 ] || fail "wrapper: a download that always times out ran $(cat "$TMP_DIR/calls") build(s), expected 3"
+echo "PASS: the network retry is bounded"

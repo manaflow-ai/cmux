@@ -26,6 +26,11 @@ cat > "$FAKE_BIN/create-dmg" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 printf 'create-dmg %s\n' "$*" >> "$CMUX_TEST_CALL_LOG"
+# The DMG holds the app as it is when packaged: a staple added later is not inside it.
+if [ -n "${CMUX_TEST_DMG_APP_SNAPSHOT:-}" ]; then
+  rm -rf "$CMUX_TEST_DMG_APP_SNAPSHOT"
+  cp -R "$2" "$CMUX_TEST_DMG_APP_SNAPSHOT"
+fi
 printf 'create-dmg-umask %s\n' "$(umask)" >> "$CMUX_TEST_CALL_LOG"
 output_dir="${@: -1}"
 mkdir -p "$output_dir"
@@ -61,6 +66,13 @@ cat > "$FAKE_BIN/xcrun" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 printf 'xcrun %s\n' "$*" >> "$CMUX_TEST_CALL_LOG"
+# stapler writes an app's ticket into Contents/CodeResources, and validate finds it only there.
+if [ -n "${CMUX_TEST_DMG_APP_SNAPSHOT:-}" ] && [ "${1:-}" = stapler ] && [[ "${3:-}" == *.app ]]; then
+  if [ "${2:-}" = validate ] && [ ! -f "$3/Contents/CodeResources" ]; then
+    echo "$(basename "$3") does not have a ticket stapled to it." >&2
+    exit 65
+  fi
+fi
 # CMUX_TEST_STAPLE_FAILS=N: the first N `stapler staple` calls fail with Error 73, the way stapler
 # answers when Apple accepted the submission but its ticket is not readable yet (run 47269332043).
 if [ -n "${CMUX_TEST_STAPLE_FAILS:-}" ] && [ "${1:-} ${2:-}" = "stapler staple" ]; then
@@ -70,6 +82,9 @@ if [ -n "${CMUX_TEST_STAPLE_FAILS:-}" ] && [ "${1:-} ${2:-}" = "stapler staple" 
     echo "The staple and validate action failed! Error 73." >&2
     exit 73
   fi
+fi
+if [ "${1:-} ${2:-}" = "stapler staple" ] && [[ "${3:-}" == *.app ]]; then
+  : > "$3/Contents/CodeResources"
 fi
 if [ "${1:-}" = "notarytool" ]; then
   key="" key_id="" issuer="" prev=""
@@ -143,7 +158,11 @@ case "${1:-}" in
     ;;
   attach)
     mount_dir="${@: -1}"
-    cp -R "$CMUX_TEST_SOURCE_APP" "$mount_dir/cmux NIGHTLY.app"
+    if [ -n "${CMUX_TEST_DMG_APP_SNAPSHOT:-}" ] && [ -d "$CMUX_TEST_DMG_APP_SNAPSHOT" ]; then
+      cp -R "$CMUX_TEST_DMG_APP_SNAPSHOT" "$mount_dir/cmux NIGHTLY.app"
+    else
+      cp -R "$CMUX_TEST_SOURCE_APP" "$mount_dir/cmux NIGHTLY.app"
+    fi
     ;;
   detach)
     if [ "${2:-}" != "-force" ] && [ ! -f "$CMUX_TEST_DETACH_STATE" ]; then
@@ -164,6 +183,10 @@ printf '%s %s\n' "$(basename "$0")" "$*" >> "$CMUX_TEST_CALL_LOG"
 [ "${CMUX_TEST_FAIL_TOOL:-}" != "$(basename "$0")" ]
 EOF
 done
+cat >> "$FAKE_BIN/spctl" <<'EOF'
+echo "${@: -1}: accepted" >&2
+echo "source=${CMUX_TEST_SPCTL_SOURCE:-Notarized Developer ID}" >&2
+EOF
 
 chmod +x "$FAKE_BIN"/*
 
@@ -171,6 +194,9 @@ FIXTURE_P8_BASE64="$(printf 'fixture-p8' | base64)"
 
 run_helper() {
   local app="${1:-$APP}" dmg="${2:-$DMG}" immutable="${3:-$IMMUTABLE}"
+  # Each run starts from a freshly signed app with no ticket.
+  rm -f "$app/Contents/CodeResources"
+  CMUX_TEST_DMG_APP_SNAPSHOT="$TMP_DIR/dmg-app-snapshot" \
   CMUX_TEST_CALL_LOG="$LOG" \
   CMUX_TEST_SOURCE_APP="$app" \
   CMUX_TEST_DETACH_STATE="$TMP_DIR/detach-retried" \
@@ -256,13 +282,17 @@ app_staple_line="$(line_of "xcrun stapler staple $APP")"
 dmg_staple_line="$(line_of "xcrun stapler staple $DMG")"
 attach_line="$(line_of "hdiutil attach $DMG")"
 mounted_spctl_line="$(line_of "spctl -a -vv --type execute $TMP_DIR/cmux-nightly-mount")"
-mounted_stapler_line="$(line_of "xcrun stapler validate $TMP_DIR/cmux-nightly-mount/cmux NIGHTLY.app")"
 if ! [ "$submit_line" -lt "$app_staple_line" ] \
   || ! [ "$app_staple_line" -lt "$dmg_staple_line" ] \
   || ! [ "$dmg_staple_line" -lt "$attach_line" ] \
-  || ! [ "$attach_line" -lt "$mounted_stapler_line" ] \
-  || ! [ "$mounted_stapler_line" -lt "$mounted_spctl_line" ]; then
+  || ! [ "$attach_line" -lt "$mounted_spctl_line" ]; then
   echo "FAIL: notarization, ticket, and delivered-DMG checks ran out of order" >&2
+  exit 1
+fi
+# One round packages the DMG before the ticket exists, so the app inside it is unstapled (nightly-next run
+# 48510828754 failed exit 65 asking it for a staple); Gatekeeper must still call it notarized, online.
+if grep -Fq "xcrun stapler validate $TMP_DIR/cmux-nightly-mount/cmux NIGHTLY.app" "$LOG"; then
+  echo "FAIL: one-round mode asked the app packaged before its ticket for a staple" >&2
   exit 1
 fi
 
@@ -396,6 +426,16 @@ if [ "$(grep -cxF "$dmg_signature" "$LOG" || true)" != 1 ] || grep -q '^xcrun no
   exit 1
 fi
 echo "PASS: the DMG's signature survives one failed timestamp and fails at once on any other codesign error"
+
+: > "$LOG"
+rm -rf "$TMP_DIR/cmux-nightly-mount" "$TMP_DIR/detach-retried" "$IMMUTABLE" "$DMG.notarization.state"
+if CMUX_TEST_SPCTL_SOURCE="Developer ID" run_helper >/dev/null 2>"$TMP_DIR/not-notarized.err" \
+  || ! grep -q "but not as notarized" "$TMP_DIR/not-notarized.err"; then
+  echo "FAIL: one-round mode shipped a mounted app Gatekeeper did not call notarized" >&2
+  cat "$TMP_DIR/not-notarized.err" >&2
+  exit 1
+fi
+echo "PASS: one-round mode checks the unstapled delivered app as notarized online"
 
 # The shipped DMG carries the stapled app (CMUX_STAPLE_APP_IN_DMG=true, the
 # default). After Apple accepts the first DMG, the app is stapled from that

@@ -30,6 +30,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -384,6 +385,27 @@ class FreshHomeLaunchSmokeTest(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def test_standalone_validator_copies_app_without_clone_helper(self):
+        validator = self.dir / SCRIPT.name
+        shutil.copyfile(SCRIPT, validator)
+        app = make_app(self.dir / "source", "healthy")
+        root = self.dir / "isolated"
+        root.mkdir()
+        caller = (
+            "from pathlib import Path\n"
+            "import runpy, sys\n"
+            "copy_app = runpy.run_path(sys.argv[1])['copy_app']\n"
+            "copy_app(Path(sys.argv[2]), Path(sys.argv[3]))\n"
+        )
+        result = subprocess.run(
+            [sys.executable, "-I", "-c", caller, str(validator), str(app), str(root)],
+            capture_output=True, text=True, timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        copied = root / "app" / app.name / "Contents"
+        self.assertEqual((copied / "Resources" / "mode").read_text(), "healthy")
+        self.assertTrue((copied / "Resources" / "bin" / "cmux-tui").is_symlink())
 
     def run_smoke(self, mode: str, *extra: str, env: dict | None = None, ready: str = "",
                   setup: str = "", computer_use: dict | None = None) -> tuple[int, str, dict]:

@@ -37,7 +37,7 @@ CARRIED = SIDE
 # #68244 retired the blacksmith-* labels: a fork PR takes a hosted one-job Mac.
 FORK_MAC = "macos-26"
 NIGHTLY_POOL = "glaeda-trusted-light-xcode-26.6"
-NIGHTLY_RUNNER = "glaeda-runner-cmux22-nightly-next"
+NIGHTLY_RUNNER = "glaeda-runner-host22-nightly-next"
 # The GUI suites take the owned pool's gui label, never the generic side label.
 GUI = "glaeda-gui-std-xcode-26.6"
 # #61222 (RFD 0185): the workflow routes read the unified mac-* labels; the runners above keep the old ones too.
@@ -559,12 +559,12 @@ class Decide(unittest.TestCase):
             self.assertEqual(placement.decide(env(SIDE_LABEL=label), idle)[:2], ((), ()), label)
 
     def test_dedicated_nightly_runner_requires_online_idle_exact_labels(self):
-        dedicated = runner("mini-n", labels=(NIGHTLY_POOL, NIGHTLY_RUNNER, "glaeda-trusted-next-nightly"))
+        dedicated = runner("host22", labels=(NIGHTLY_POOL, NIGHTLY_RUNNER, "glaeda-trusted-next-nightly"))
         route = {"NIGHTLY_POOL": NIGHTLY_POOL, "NIGHTLY_RUNNER": NIGHTLY_RUNNER}
         self.assertTrue(placement.nightly_runner_ready(route, [dedicated]))
         self.assertFalse(placement.nightly_runner_ready(route, [{**dedicated, "busy": True}]))
         self.assertFalse(placement.nightly_runner_ready(
-            route, [runner("mini-n", labels=(NIGHTLY_POOL, "other-runner"))]))
+            route, [runner("host22", labels=(NIGHTLY_POOL, "other-runner"))]))
 
     def test_it_reuses_the_main_pickers_idle_placement(self):
         # One rule for both callers: pr_runner_pool.idle_placement().

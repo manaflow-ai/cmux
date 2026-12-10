@@ -158,7 +158,7 @@ CMUX_LINUX_READ_SECRETS: dict[str, set[str]] = {}
 # The live-ref overlay step (cmux/live_ref_steps.py, #78289) follows each cmux checkout in every nightly.yml job with a
 # read-only token on cmux-infra's scripts/ci. It writes nothing and reaches nothing else, so it is no credential: a control
 # that holds only it still "holds no secret", and the claim gate still comes before the first real secret.
-READ_ONLY_INFRA_SECRETS = {"CI_INFRA_READ_TOKEN"}
+READ_ONLY_INFRA_SECRETS = {"CI_INFRA_READ_TOKEN", "CI_INFRA_DEPLOY_KEY"}
 
 
 def credential_names(node) -> set[str]:

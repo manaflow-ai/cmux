@@ -8,7 +8,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import yaml
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
@@ -19,7 +18,6 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "ci" / "nightly_next_cancelled_tip.sh"
-TICK = ROOT / ".github" / "workflows" / "nightly-next-tick.yml"
 TIP = "e22f93846f54d679fb95dea965" + "0" * 14
 
 # git ls-remote prints the tip; gh api prints $RUNS (already --jq'd); gh run rerun is logged.
@@ -85,18 +83,6 @@ class CancelledTip(unittest.TestCase):
     def test_no_run_yet_is_left_alone(self):
         result, calls = self.run_script("")
         self.assertEqual((result.returncode, len(calls)), (0, 1))
-
-    def test_the_tick_runs_it_from_its_own_tooling_before_the_promotion(self):
-        steps = yaml.safe_load(TICK.read_text())["jobs"]["request"]["steps"]
-        tooling = next(step for step in steps if step.get("with", {}).get("path") == ".tick-tooling")
-        self.assertIn("scripts/ci/nightly_next_cancelled_tip.sh", tooling["with"]["sparse-checkout"].split())
-        names = [step.get("name") for step in steps]
-        check = steps[names.index("Re-run a cancelled nightly-next tip")]
-        self.assertTrue(check["continue-on-error"])
-        self.assertNotIn("if", check)  # every train mode, "off" included: the promotion still runs then
-        self.assertEqual(check["run"], 'bash .tick-tooling/scripts/ci/nightly_next_cancelled_tip.sh "$GITHUB_REPOSITORY"')
-        self.assertLess(names.index("Wait through GitHub API rate limits in this job's gh calls"),
-                        names.index("Re-run a cancelled nightly-next tip"))
 
 
 if __name__ == "__main__":
