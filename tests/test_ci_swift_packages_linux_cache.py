@@ -103,7 +103,7 @@ class SwiftLinuxPackagesCacheTests(unittest.TestCase):
                 return subprocess.check_output(["git", "-C", str(root), *args], text=True).strip()
 
             git("init", "--quiet")
-            for name in ("ensure-swift.sh", "timeout.sh"):
+            for name in ("ensure-swift.sh", "apt-retry.sh", "timeout.sh"):
                 target = root / "scripts/ci" / name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes((ROOT / "scripts/ci" / name).read_bytes())
@@ -116,11 +116,11 @@ class SwiftLinuxPackagesCacheTests(unittest.TestCase):
             self.assertFalse((root / "excluded").exists())
 
             # No overlay is laid down. A cached compiler avoids downloads, while missing system
-            # packages exercise ensure-swift's timeout.sh dependency through harmless apt stubs.
+            # packages exercise the bootstrap's apt and timeout helpers through harmless stubs.
             tools = root / "bin"
             tools.mkdir()
             calls = root / "apt-calls"
-            stubs = {"dpkg": "exit 1", "id": "echo 0",
+            stubs = {"dpkg": "exit 1", "dpkg-query": "exit 1", "id": "echo 0",
                      "apt-get": 'echo "$*" >> "$APT_CALLS"',
                      "curl": "exit 99"}
             for name, body in stubs.items():
