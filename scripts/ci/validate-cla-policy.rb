@@ -1667,6 +1667,7 @@ def run_action_transition_regression_matrix!
   current = CLA_ACTION_CURRENT_BASE_REF
   previous, previous_digest = CLA_ACTION_REVIEWED_MAIN_PINS.fetch(-2)
   successor_ref, successor_from, successor_to = CLA_ACTION_RUNNER_SUCCESSOR_PINS.fetch(0)
+  lane_allowlist_ref, lane_allowlist_from, lane_allowlist_to = CLA_ACTION_RUNNER_SUCCESSOR_PINS.fetch(2)
   read_from_ref, read_from, read_to_ref, read_to = CLA_ACTION_PINNED_SUCCESSORS.fetch(0)
   wait_from_ref, wait_from, wait_to_ref, wait_to = CLA_ACTION_PINNED_SUCCESSORS.fetch(-1)
   quota_from_ref, quota_from, quota_to_ref, quota_to = CLA_ACTION_PINNED_SUCCESSORS.fetch(1)
@@ -1700,6 +1701,9 @@ def run_action_transition_regression_matrix!
     ["runner successor no-op", successor_ref, successor_ref, false, successor_to, nil, nil, true],
     ["runner successor to final", successor_ref, final, true, successor_to, nil, nil, true],
     ["runner successor reverted", successor_ref, successor_ref, true, successor_to, nil, nil, false, successor_from],
+    ["lanes allowlist successor", lane_allowlist_ref, lane_allowlist_ref, true, lane_allowlist_from, nil, nil, true, lane_allowlist_to],
+    ["lanes allowlist no-op", lane_allowlist_ref, lane_allowlist_ref, false, lane_allowlist_to, nil, nil, true],
+    ["lanes allowlist reverted", lane_allowlist_ref, lane_allowlist_ref, true, lane_allowlist_to, nil, nil, false, lane_allowlist_from],
     ["unpinned runner-only edit", successor_ref, successor_ref, true, successor_from, nil, nil, false, "0" * 64],
     ["runner successor without candidate bytes", successor_ref, successor_ref, true, successor_from, nil, nil, false],
     ["runner successor from unreviewed bytes", successor_ref, successor_ref, true, "0" * 64, nil, nil, false, successor_to],
