@@ -1,8 +1,14 @@
 import { visibleLayoutRange, layoutGeometry } from "../model";
 
 /// Where a chat's transcript rests: the row at the top of the view and how far into it; null is the
-/// latest message, which a reopened chat follows anyway.
-export type ScrollAnchor = { rowId: string; offset: number };
+/// latest message, which a reopened chat follows anyway. `seq`: the record the row was made by, when
+/// known, so a reopen reads the page around it before anything draws (direct.ts `openAround`); a
+/// place kept before it was carried has none and opens as before.
+export type ScrollAnchor = { rowId: string; offset: number; seq?: number };
+
+/// The `seq` a kept place carries, when it is a usable record number (pure).
+export const anchorSeq = (seq: unknown): { seq: number } | Record<string, never> =>
+  typeof seq === "number" && Number.isSafeInteger(seq) && seq > 0 ? { seq } : {};
 
 /// Where a transcript scrolled to `top` rests: null at its latest message.
 export function restingAnchor(
