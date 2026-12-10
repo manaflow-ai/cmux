@@ -27,7 +27,7 @@ sys.path.insert(0, str(ROOT / "scripts/ci"))
 import webviews_test_history as history  # noqa: E402
 import one_linux_label  # noqa: E402
 # Leo, 2026-12-06: Linux CI is owned first and overflows through vars.CI_OVERFLOW_LINUX (#75392, #76204). cmux-infra#3491
-# put the switch in CANONICAL; this repository's pinned copy follows at the next ci-infra pin bump, so the routed
+# put the switch in CANONICAL; this repository's copy follows at the next ci-infra sync, so the routed
 # form is built from the copy's own parts and holds before and after it.
 ROUTED_LINUX = (f"${{{{ {one_linux_label.OWNER_GUARD} || {one_linux_label.FORK_PR} || "
                 f"{getattr(one_linux_label, 'OVERFLOW', 'vars.CI_OVERFLOW_LINUX')} || '{one_linux_label.LABEL}' }}}}")

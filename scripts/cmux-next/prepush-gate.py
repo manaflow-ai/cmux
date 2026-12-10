@@ -2617,9 +2617,8 @@ def main_twin_drift(repo: Path, base: str, head: str, main_ref: str = MAIN_TWIN_
 
 # scripts/ci/** and the CI guard tests are a copy of manaflow-ai/cmux-infra's cmux/ folder; tests/test_scripts_ci_moved_to_cmux_infra.py
 # refuses an edit at land. Say so before the push. Local only, like the job-bounds check; git objects only.
-INFRA_COPY_CHECK = "scripts/ci is a copy of manaflow-ai/cmux-infra (edit it there; its pin bump brings it here)"
+INFRA_COPY_CHECK = "scripts/ci is a copy of manaflow-ai/cmux-infra (edit it there; its sync brings it here)"
 INFRA_MANIFEST = ".github/ci-infra.manifest"
-INFRA_PIN = ".github/ci-infra.pin"
 
 
 def _infra_copy_digest(repo: Path, head: str, path: str) -> str | None:
@@ -2647,11 +2646,12 @@ def _same_blob(repo: Path, head: str, other: str | None, path: str) -> bool:
 
 def infra_copy_drift(repo: Path, base: str, head: str) -> list[str]:
     """What head adds to INFRA_COPY_CHECK: an edit or deletion of a file the manifest lists, or a new file under
-    scripts/ci/, when base..head does not also rewrite the manifest or pin (the pin bump itself does)."""
+    scripts/ci/, when base..head does not also rewrite the manifest (cmux-infra's sync itself does; RFD 0284 dropped the
+    pin file)."""
     changed = git(repo, "diff", "--name-only", "--no-renames", "-z", base, head, "--", "scripts/ci", "tests",
-                  INFRA_MANIFEST, INFRA_PIN, check=False).decode(errors="replace").split("\0")
+                  INFRA_MANIFEST, check=False).decode(errors="replace").split("\0")
     changed = [c for c in changed if c]
-    if not changed or INFRA_MANIFEST in changed or INFRA_PIN in changed:
+    if not changed or INFRA_MANIFEST in changed:
         return []
     done = subprocess.run(["git", "-C", str(repo), "show", f"{head}:{INFRA_MANIFEST}"], capture_output=True)
     if done.returncode != 0:
@@ -2677,7 +2677,7 @@ def infra_copy_drift(repo: Path, base: str, head: str) -> list[str]:
             continue
         if path in listed:
             problems.append(f"{path}: edited here; edit cmux/{path} in manaflow-ai/cmux-infra and land it there, "
-                            "the pin bump (cmux/sync_to_cmux.py) brings it here")
+                            "cmux-infra's sync (cmux/sync_to_cmux.py) brings it here")
         elif path.startswith("scripts/ci/") and "__pycache__" not in path:
             exists = subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{head}:{path}"],
                                     capture_output=True).returncode == 0
