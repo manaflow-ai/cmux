@@ -91,7 +91,10 @@ struct ListSnapshot {
 impl ListSnapshot {
     /// The ids of this snapshot's rows, in the order its pages have.
     fn ids_in_order(&self) -> Vec<WorkspaceId> {
-        self.order.iter().map(|index| self.state.workspaces[*index].id).collect()
+        self.order
+            .iter()
+            .filter_map(|index| self.state.workspaces.get(*index).map(|workspace| workspace.id))
+            .collect()
     }
 
     fn idle(&self, now: Instant) -> bool {
@@ -265,7 +268,10 @@ pub(in crate::server) fn catch_up_order(
     let order = SidebarOrder::read(mux)?;
     let ids = mux.with_state(|state| {
         let (indices, _) = order.page(state, 0, usize::MAX, None);
-        indices.into_iter().map(|index| state.workspaces[index].id).collect::<Vec<_>>()
+        indices
+            .into_iter()
+            .filter_map(|index| state.workspaces.get(index).map(|workspace| workspace.id))
+            .collect::<Vec<_>>()
     });
     let digest_now = order_digest(&ids);
     let of_mux = std::ptr::from_ref(mux) as usize;
@@ -332,7 +338,7 @@ impl ListSnapshot {
         let (mut reply, taken) = tree_json::workspaces_json_at(
             &self.state,
             &self.decorations,
-            &self.order[from..to],
+            self.order.get(from..to).unwrap_or_default(),
             total,
             LIST_WORKSPACES_PAGE_BYTES,
             shape,
