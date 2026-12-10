@@ -3655,6 +3655,16 @@ def _pins_a_checkout_has(with_: dict) -> tuple[set[str], str]:
     return present, f"a no-cone sparse checkout of {patterns}"
 
 
+def _step_shell(step: dict) -> str:
+    """A step's shell: its run body, or the repository script a one-line `bash scripts/...sh` body runs (#79079 moved
+    nightly.yml's inline bodies into scripts/ci/nightly-steps verbatim), so the step is judged by what it runs."""
+    run = str(step.get("run", ""))
+    called = re.fullmatch(r'\s*bash\s+"?(?:\$GITHUB_WORKSPACE/)?(scripts/[\w./-]+\.sh)"?\s*', run)
+    if called and (ROOT / called.group(1)).is_file():
+        return (ROOT / called.group(1)).read_text(encoding="utf-8")
+    return run
+
+
 def _run_pin_step(script: str, pin: str, value: str | None) -> dict[str, str]:
     """Run a pin step's shell in a scratch tree, with `pin` holding `value` (or absent), and return the
     outputs it wrote. The step is judged by what it does, so any wording that reads the pin passes."""
@@ -3705,7 +3715,7 @@ def _assert_setup_node_reads_a_pin_file(workflows: Path, minimum: int = 100) -> 
                              if step.get("id") == source_job]
                 else:
                     steps = (jobs.get(source_job) or {}).get("steps") or []
-                source = "\n".join(str(step.get("run", "")) for step in steps if f"{output}=" in str(step.get("run", "")))
+                source = "\n".join(_step_shell(step) for step in steps if f"{output}=" in _step_shell(step))
                 pin = ".node-version-22" if output.endswith("_22") else ".node-version"
                 assert _run_pin_step(source, pin, "1.2.3").get(output) == "1.2.3", (
                     f"{rel}:{number}: job {source_job} must read output {output} from {pin}"
