@@ -530,9 +530,6 @@ def main():
     # The screens leg (the commit's Pair-E2E-Screens: 1 trailer, ask-02dd2cc9ee): with the Mac linked, Home, Workspaces,
     # the terminal, Chief and Chief's settings, each screenshotted, and none may say the Mac is offline.
     ap.add_argument("--screens", action="store_true")
-    ap.add_argument("--flaps", type=flap_spec, default=None,
-                    help="flip the link through a pf anchor (ask-7a463b923d): N flips, or "
-                         "duration:S,every:A-B (flips for S s, each block and each gap A..B s, jittered)")
     # The web pane leg (cmux-next-ios-sim.sh pair-e2e's webpane word): only that leg after pairing.
     ap.add_argument("--web-pane", action="store_true")
     # The always-on pair (scripts/ios-live pairs): pair, write STATE (JSON: the Mac app's pid, socket, tag and
@@ -702,7 +699,6 @@ def main():
         ask_ok = restart_ok = uploaded = live_ok = reconnect_ok = flaps_ok = True
         signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(SystemExit(0)))
     screens_ok = not a.screens
-    flaps_ok = not a.flaps
     keychain = RigKeychain(a.mac_app)
     try:
         note(f"- Keychain: {keychain.start()}")

@@ -13,7 +13,7 @@ impl Config {
     /// (`set_permission_mode`), `remote_daemon` (a loopback `host:port`, or `none`),
     /// `remote_pipe.ssh` (`true`/`false`),
     /// `lane_gh_broker` (the broker's socket path, or `none`), `lane_gh_carrier` (owners, comma
-    /// separated, or `none`), `transport.wireguard` (`true`/`false`), `hub_by_name` (`true`/`false`), else a
+    /// separated, or `none`), `transport.wireguard` (`true`/`false`), else a
     /// session resource limit (`set_session_resource`).
     ///
     /// The whole resulting config must pass the daemon's start check
@@ -101,17 +101,6 @@ impl Config {
                 "false" | "off" | "0" => Some(false),
                 "" | "none" | "unset" => None,
                 _ => anyhow::bail!("iroh_direct must be true, false or none"),
-            };
-            return Ok(());
-        }
-        if matches!(
-            key.trim().replace('-', "_").to_ascii_lowercase().as_str(),
-            "hub_by_name" | "hubbyname"
-        ) {
-            self.hub_by_name = match value.trim().to_ascii_lowercase().as_str() {
-                "true" | "on" | "1" => true,
-                "false" | "off" | "0" | "none" | "clear" | "default" => false,
-                _ => anyhow::bail!("hub_by_name must be true or false"),
             };
             return Ok(());
         }

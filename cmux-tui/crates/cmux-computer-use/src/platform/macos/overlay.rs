@@ -305,9 +305,8 @@ impl CursorSink for Overlay {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Op {
     /// Put the tip at this point (global desktop points, top-left origin) and show it,
-    /// z-ordered directly above `window_id` when set (hidden if occluded or off-screen),
-    /// or floating above every window only when `spotlight` is true.
-    Show { tip: Point, window_id: Option<u32>, spotlight: bool },
+    /// z-ordered directly above `window_id` when set (hidden if occluded or off-screen).
+    Show { tip: Point, window_id: Option<u32> },
     Hide,
 }
 
@@ -384,7 +383,6 @@ fn glide_loop(rx: Receiver<Msg>) {
     let mut last_event = Instant::now();
     let mut session_windows: HashMap<String, u32> = HashMap::new();
     let mut active_window: Option<u32> = None;
-    let mut active_spotlight = false;
     loop {
         let wait = match (glide_to.is_some(), track.shown()) {
             (true, _) => FRAME,
@@ -415,26 +413,21 @@ fn glide_loop(rx: Receiver<Msg>) {
                 let target_window = session_windows.get(&session).copied();
                 match track.apply(&event) {
                     Draw::Glide(at) => {
-                        // Only Show Cursor's spotlight floats above every window. Any other
-                        // action stays pinned to its target window (or the window under `at`
-                        // for screen-coordinate calls) and hides if none is resolved.
-                        active_spotlight = session.starts_with(SPOTLIGHT_PREFIX);
-                        active_window = if active_spotlight {
-                            None
-                        } else {
-                            target_window.or_else(|| {
+                        // No window named (e.g. a click by screen coordinates): pin to the
+                        // window under the point so it stays on that window's layer instead
+                        // of floating over unrelated apps. Only Show Cursor's spotlight floats.
+                        active_window = target_window.or_else(|| {
+                            if session.starts_with(SPOTLIGHT_PREFIX) {
+                                None
+                            } else {
                                 window_at(at, &cgwindows::on_screen(), std::process::id() as i32)
-                            })
-                        };
+                            }
+                        });
                         match tip {
                             // First show: appear at the point, no glide from nowhere.
                             None => {
                                 tip = Some(at);
-                                on_main(Op::Show {
-                                    tip: at,
-                                    window_id: active_window,
-                                    spotlight: active_spotlight,
-                                });
+                                on_main(Op::Show { tip: at, window_id: active_window });
                             }
                             Some(now) => {
                                 glide_from = now;
@@ -447,7 +440,6 @@ fn glide_loop(rx: Receiver<Msg>) {
                         tip = None;
                         glide_to = None;
                         active_window = None;
-                        active_spotlight = false;
                         on_main(Op::Hide);
                     }
                     Draw::Nothing => {
@@ -468,15 +460,13 @@ fn glide_loop(rx: Receiver<Msg>) {
                     session_windows.clear();
                     tip = None;
                     active_window = None;
-                    active_spotlight = false;
                     on_main(Op::Hide);
                 } else if glide_to.is_none()
                     && track.shown()
-                    && !active_spotlight
                     && let (Some(at), Some(window_id)) = (tip, active_window)
                 {
                     // At rest: follow the window's visibility and z-order (REPLACE).
-                    on_main(Op::Show { tip: at, window_id: Some(window_id), spotlight: false });
+                    on_main(Op::Show { tip: at, window_id: Some(window_id) });
                 }
             }
             Err(RecvTimeoutError::Disconnected) => {
@@ -487,7 +477,7 @@ fn glide_loop(rx: Receiver<Msg>) {
         if let Some((to, start)) = glide_to {
             let (at, settled) = codex_glide(glide_from, to, start.elapsed());
             tip = Some(at);
-            on_main(Op::Show { tip: at, window_id: active_window, spotlight: active_spotlight });
+            on_main(Op::Show { tip: at, window_id: active_window });
             if settled {
                 glide_to = None;
             }
@@ -531,19 +521,12 @@ fn apply(op: Op) {
                     }
                 }
             }
-            Op::Show { tip, window_id, spotlight } => {
-                let placement = if spotlight {
-                    Placement::AlwaysOnTop
-                } else {
-                    match window_id {
-                        Some(_) => placement_for(
-                            tip,
-                            window_id,
-                            &cgwindows::on_screen(),
-                            std::process::id() as i32,
-                        ),
-                        None => Placement::Hidden,
+            Op::Show { tip, window_id } => {
+                let placement = match window_id {
+                    Some(_) => {
+                        placement_for(tip, window_id, &cgwindows::on_screen(), std::process::id() as i32)
                     }
+                    None => Placement::AlwaysOnTop,
                 };
                 if placement == Placement::Hidden {
                     if let Some(p) = panel.as_deref() {

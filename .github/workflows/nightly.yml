@@ -7804,8 +7804,6 @@ jobs:
     # Why: docs/ci/nightly-workflow-notes/2026-11-28-build-live-code-variant-comments.md
     outputs:
       built: ${{ steps.live-code-built.outputs.built }}
-      overlay_id: ${{ steps.upload-live-code.outputs.artifact-id || steps.upload-live-code-retry.outputs.artifact-id }}
-      overlay_digest: ${{ steps.upload-live-code.outputs.artifact-digest || steps.upload-live-code-retry.outputs.artifact-digest }}
     env:
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
@@ -7831,7 +7829,6 @@ jobs:
           retention-days: 1  # retention-class: handoff
           overwrite: true
       - name: Upload the live code overlay (retry)
-        id: upload-live-code-retry
         if: "!cancelled() && steps.upload-live-code.outcome == 'failure'"
         uses: *a-upload
         with: *live-code-upload
@@ -7853,7 +7850,6 @@ jobs:
     timeout-minutes: ${{ vars.CI_NIGHTLY_MINI != '' && 270 || 160 }}
     permissions:
       contents: read
-      actions: read # the overlay's artifact ZIP, over parallel range requests
     env:
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: ${{ contains(vars.CMUX_CI_XCODE_APP_MACOS_26, 'Xcode_27') && '27' || '26' }}
@@ -7871,26 +7867,14 @@ jobs:
       - *set-up-node
       - name: Install create-dmg
         run: bash scripts/ci/nightly-steps/install-create-dmg.sh
-      # Why: docs/ci/nightly-workflow-notes/2026-12-01-live-code-overlay-parallel-download.md
-      - name: Download the live code overlay (parallel ranges)
-        id: live-code-parallel
-        continue-on-error: true
-        timeout-minutes: 8
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ARTIFACT_PRODUCT_KIND: live-code
-          ARTIFACT_ID: ${{ needs.build-live-code-variant.outputs.overlay_id }}
-          ARTIFACT_PROVIDER_DIGEST: ${{ needs.build-live-code-variant.outputs.overlay_digest }}
-        run: python3 scripts/ci/parallel_artifact_download.py
       - name: Download the live code overlay
-        if: steps.live-code-parallel.outputs.hit != 'true'
         timeout-minutes: 25
         uses: *a-download
         with:
           name: live-code-${{ needs.nightly-next-one.outputs.build }}
-          path: ${{ runner.temp }}/live-code
+          path: live-code
       - name: Graft the overlay into the published nightly's app
-        run: bash scripts/ci/nightly-steps/live-code-variant.sh prepare "${{ needs.decide.outputs.dmg_prefix }}" "$BUILD" "$RUNNER_TEMP/live-code"
+        run: bash scripts/ci/nightly-steps/live-code-variant.sh prepare "${{ needs.decide.outputs.dmg_prefix }}" "$BUILD" live-code
       - name: Import the Developer ID certificate
         env:
           APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
@@ -7925,7 +7909,7 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
-        run: bash scripts/ci/nightly-steps/live-code-variant.sh publish "$BUILD" "$COMMIT" "$LIVE_CODE_DMG_IMMUTABLE" "$RUNNER_TEMP/live-code/live-code-modules-$COMMIT.tar.gz" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: bash scripts/ci/nightly-steps/live-code-variant.sh publish "$BUILD" "$COMMIT" "$LIVE_CODE_DMG_IMMUTABLE" "live-code/live-code-modules-$COMMIT.tar.gz" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Why: docs/ci/nightly-workflow-notes.md#note-22
   published-build:
