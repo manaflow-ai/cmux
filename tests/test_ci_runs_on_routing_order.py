@@ -30,6 +30,10 @@ BLACKSMITH_LITERAL = re.compile(r"'blacksmith-[^']*'")
 BLACKSMITH_POOL = re.compile(r"fromJSON\(vars\.RUNNER_POOLS\)\.linux_\d+")
 NAMESPACE_LABEL = re.compile(r"'nscloud-[^']*'")
 ALLOW_LIST = re.compile(r"contains\(fromJSON\('\[[^\]]*\]'\),\s*vars\.[A-Z0-9_]+\)")
+# A re-run (attempt 2 and later) may go to the vendor gate at once (cmux#78052): the first placement stays on our
+# servers, and a re-run that waits on a held label costs wall time, which is worth more than the runner it saves.
+RERUN_RUNG = re.compile(r"github\.run_attempt\s*>\s*1\s*&&\s*\(vars\.CI_GATE_LINUX\s*\|\|\s*"
+                        r"fromJSON\(vars\.RUNNER_POOLS\)\.linux_\d+\)")
 
 
 def runs_on_values() -> list[tuple[str, str, str]]:
@@ -49,7 +53,7 @@ def runs_on_values() -> list[tuple[str, str, str]]:
 
 def order_breaks(runs_on: str) -> list[str]:
     """What in `runs-on` puts Blacksmith ahead of our servers or Namespace."""
-    route = ALLOW_LIST.sub("", runs_on)
+    route = RERUN_RUNG.sub("", ALLOW_LIST.sub("", runs_on))
     broken = [f"Blacksmith literal {m.group(0)}" for m in BLACKSMITH_LITERAL.finditer(route)]
     first_namespace = NAMESPACE_LABEL.search(route)
     for pool in BLACKSMITH_POOL.finditer(route):
@@ -90,7 +94,12 @@ class RunsOnRoutingOrderTests(unittest.TestCase):
                    "vars.CI_TRUSTED_RUNNER || github.run_attempt == 1 && 'cmux-need-gate' || "
                    "'nscloud-ubuntu-24.04-amd64-2x4' }}",
             fork + "'nscloud-ubuntu-24.04-amd64-16x32' || fromJSON(vars.RUNNER_POOLS).linux_16 }}",
+            fork + "github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || "
+                   "'cmux-lane-host-linux' }}",
         ]
+        # The rung is for a re-run only: the same pool read on attempt 1 is Blacksmith ahead of our servers.
+        self.assertTrue(order_breaks(fork + "github.run_attempt == 1 && fromJSON(vars.RUNNER_POOLS).linux_4 || "
+                                            "'cmux-lane-host-linux' }}"))
         for value in kept:
             self.assertEqual(order_breaks(value), [], value)
 
