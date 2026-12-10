@@ -110,7 +110,9 @@ class WriteTokenJitLabelTests(unittest.TestCase):
                 named.add(path.name)
                 self.assertIn(path.name, QUEUE_WORKFLOWS, f"{path.name}:{number} names the reserved queue label")
                 self.assertTrue(QUEUE_OPERAND in line or QUEUE_LITERAL in line
-                                or line.strip() == "runs-on: " + QUEUE_LABEL,
+                                or line.strip() == "runs-on: " + QUEUE_LABEL
+                                # A queue workflow's ci-infra-overlay call hands its own label in as the runner input.
+                                or line.strip() == "runner: " + QUEUE_LABEL,
                                 f"{path.name}:{number} names it outside its on switch")
         self.assertEqual(named, QUEUE_WORKFLOWS)
 
