@@ -213,6 +213,19 @@ def find_surface(c: Conn, terminal_id: str) -> int | None:
     return walk(c.req({"cmd": "list-workspaces"}))
 
 
+def named_tab(tree: dict, workspace: str, name: str) -> dict | None:
+    """The first tab called `name` in the workspace called `workspace` of a `list-workspaces` tree."""
+    for w in tree.get("workspaces", []):
+        if w.get("name") != workspace:
+            continue
+        for sc in w.get("screens", []):
+            for p in sc.get("panes", []):
+                for t in p.get("tabs", []):
+                    if t.get("name") == name:
+                        return t
+    return None
+
+
 class Terminal:
     """One terminal on the host, driven through `send`; output is read from an attach-surface byte stream."""
 
@@ -393,12 +406,10 @@ class Link:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait(10)
-            for pid in kids:  # an ssh the dead client started and nobody ends: recorded, ended in cleanup
-                try:
-                    os.kill(pid, 0)
-                    self.leaked.append(pid)
-                except OSError:
-                    pass
+            # An ssh the dead client started and nobody ends: recorded, ended in cleanup. The client's
+            # ssh ends after it (its tether's watchdog reads end of file, then kills the group), so
+            # each recorded PID gets LEAK_GRACE to exit, waited on as an exit event.
+            self.leaked.extend(still_running(kids, LEAK_GRACE))
 
     def end_leaked(self) -> list[int]:
         """End the ssh processes a killed client left running (PIDs recorded at the kill, no pattern match)."""
@@ -423,6 +434,44 @@ class Link:
             return (self.workdir / "connect.log").read_text(errors="replace")[-600:].replace("\n", " | ")
         except OSError:
             return ""
+
+
+LEAK_GRACE = 2.0
+
+
+def still_running(pids: list[int], limit: float) -> list[int]:
+    """The PIDs that have not exited within `limit` seconds, each waited on as an exit event (Linux: a pidfd;
+    macOS: kqueue NOTE_EXIT), not polled. A PID that is already gone counts as exited."""
+    import select
+    deadline = mono() + limit
+    left = []
+    for pid in pids:
+        remaining = max(0.0, deadline - mono())
+        try:
+            if hasattr(os, "pidfd_open"):
+                fd = os.pidfd_open(pid)
+                try:
+                    poller = select.poll()
+                    poller.register(fd, select.POLLIN)
+                    if not poller.poll(int(remaining * 1000)):
+                        left.append(pid)
+                finally:
+                    os.close(fd)
+            else:
+                kq = select.kqueue()
+                try:
+                    ev = select.kevent(pid, filter=select.KQ_FILTER_PROC, flags=select.KQ_EV_ADD | select.KQ_EV_ONESHOT,
+                                       fflags=select.KQ_NOTE_EXIT)
+                    if not kq.control([ev], 1, remaining):
+                        left.append(pid)
+                finally:
+                    kq.close()
+        except (ProcessLookupError, FileNotFoundError):
+            continue
+        except OSError as e:  # ESRCH from kevent: gone
+            if e.errno != 3:
+                raise
+    return left
 
 
 def wrapper_ssh(workdir: Path, real_ssh: str) -> str:
@@ -1220,18 +1269,28 @@ def posix_matrix(args, host: Host, res: Results, workdir: Path):
             if state.get("state") != "connected":
                 raise RuntimeError(f"no link {dt:.0f}s after the reboot after {starts} client starts: {state}")
             after_ws = summarize_workspaces(link)
+            # Lazy start (terminal_respawn/lazy.rs): a plain shell of a workspace nobody shows is
+            # parked after the reboot, not respawned: its tab has no terminal id until its first
+            # need. Find the tab by its name, then read it through its surface: the read is a
+            # need (server.rs get_surface wakes it), as the app's showing the workspace is.
+            c = handshake(link.sock)
+            parked = named_tab(c.req({"cmd": "list-workspaces"}), "remote-host-matrix", "shell")
+            c.close()
+            sb = ""
+            if parked is not None and parked.get("surface") is not None:
+                t1.surface = parked["surface"]
+                sb = t1.scrollback()
             c = handshake(link.sock)
             surface = find_surface(c, t1.terminal_id)
             c.close()
-            sb = ""
-            if surface is not None:
-                t1.surface = surface
-                sb = t1.scrollback()
             lines_ok = f"rsm-line-{LINES}\n" in sb
+            restored = "session restored" in sb
+            how = "parked, woken by a read" if parked is not None and parked.get("terminal_id") is None else "respawned"
             ok = state.get("state") == "connected" and after_ws.get("names") == before_ws.get("names") and lines_ok
             res.add("PASS" if ok else "FAIL", "host-reboot",
                     f"ssh back {back:.0f}s, link {state.get('state')} {dt:.0f}s after reboot after {starts} client start(s); before {before_ws}; after {after_ws}; "
-                    f"old terminal {'listed' if surface is not None else 'NOT listed'}; scrollback {'kept' if lines_ok else 'LOST'}")
+                    f"shell tab {'not found' if parked is None else how}; same terminal id {surface is not None}; "
+                    f"scrollback {'kept' if lines_ok else 'LOST'}; restored line {restored}")
         except Exception as e:
             res.add("FAIL", "host-reboot", str(e)[:300])
     else:
