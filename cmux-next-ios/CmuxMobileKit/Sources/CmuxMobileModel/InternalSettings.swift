@@ -57,15 +57,15 @@ public enum InternalSettings {
     /// `UserDefaults` key: what the chat transcript's scroll indicator shows its place in.
     public static let chatIndicatorKey = "cmuxMobile.internal.chatIndicator"
     /// The choice when nothing is stored: every build's (`ChatIndicatorMode.standard`).
-    public static let chatIndicatorDefault = "app"
+    public static let chatIndicatorDefault = "pages"
     /// What the section offers, in picker order. `app`: cmux draws the indicator, at the place in
     /// the whole chat. `length`: the system's own, on a list as long as the whole chat. `pages`:
     /// the system's, at the place in the turns the list holds. The whole-chat ones are the steady
     /// list's (`ChatListEngine`); the classic list has the system's on the turns it holds.
     public static let chatIndicators: [(value: String, title: String)] = [
+        ("pages", "System, on the Loaded Turns (default)"),
         ("app", "Drawn by cmux"),
         ("length", "System, on the Full-Length List"),
-        ("pages", "System, on the Loaded Turns"),
     ]
 
     /// The stored choice, where the section is offered and the value is one it offers. Read as

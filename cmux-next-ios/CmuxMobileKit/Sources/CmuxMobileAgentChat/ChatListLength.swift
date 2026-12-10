@@ -7,14 +7,17 @@ import UIKit
 enum ChatIndicatorMode: String {
     /// cmux draws it (`ListScrollKnob`), at the place in the whole chat, and a finger on it goes
     /// through the whole chat (`ChatTranscriptList.seek(toPlace:)`). The list keeps the turns it
-    /// holds and its own length.
+    /// holds and its own length. Selectable (Settings > Internal, the `chat.indicator` switch);
+    /// not the default.
     case app
     /// The system's, on a list as long as the whole chat (`ChatListLength`'s room).
     case length
     /// The system's, on the list as long as the turns it holds: the place in those.
     case pages
 
-    static let standard: Self = .app
+    /// The indicator of every build until another is proven no worse in every scenario: the system's,
+    /// on the turns the list holds (what the TestFlight build has).
+    static let standard: Self = .pages
     /// The developer switch's name (`DevSwitch.chatIndicator`).
     static let switchName = "chat.indicator"
 
