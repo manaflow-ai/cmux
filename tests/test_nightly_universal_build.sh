@@ -629,7 +629,11 @@ fi
 # resolve-exact, cx-urd.9.1); the nightly ships the newest published cmux-tui
 # tree and builds the app at that commit (pin-cmux-tui.sh
 # resolve-newest-published; tests/test_nightly_cmux_tui_resolve.py).
-if ! grep -Fq 'resolved="$(scripts/cmux-next/pin-cmux-tui.sh resolve-exact)"' "$RELEASE_WORKFLOW_FILE" \
+# Since #78003 release.yml runs scripts/cmux-next/release-resolve-cmux-tui-client.sh, which calls resolve-exact.
+RELEASE_RESOLVE_SCRIPT="$ROOT_DIR/scripts/cmux-next/release-resolve-cmux-tui-client.sh"
+if ! { grep -Fq 'resolved="$(scripts/cmux-next/pin-cmux-tui.sh resolve-exact)"' "$RELEASE_WORKFLOW_FILE" \
+       || { grep -Fq 'run: scripts/cmux-next/release-resolve-cmux-tui-client.sh' "$RELEASE_WORKFLOW_FILE" \
+            && grep -Eq '^resolved="\$\(.*bash "\$pin" resolve-exact\)"' "$RELEASE_RESOLVE_SCRIPT"; }; } \
     || ! grep -Fq 'cmux_tui_commit="$CMUX_TUI_CLIENT_COMMIT"' "$RELEASE_WORKFLOW_FILE"; then
   echo "FAIL: release.yml must install its own commit's cmux-tui tree (resolve-exact)"
   exit 1
