@@ -144,8 +144,11 @@ fn an_sr2_wrapper_on_path_is_a_working_route() {
 fn a_wrapper_setting_model_provider_is_a_working_route() {
     let dir = wrapper_dir("provider");
     let codex = dir.join("codex");
-    std::fs::write(&codex, "#!/bin/sh\nexec /opt/codex/bin/codex -c model_provider=router \"$@\"\n")
-        .unwrap();
+    std::fs::write(
+        &codex,
+        "#!/bin/sh\nexec /opt/codex/bin/codex -c model_provider=router \"$@\"\n",
+    )
+    .unwrap();
     let route = wrapper_route(&codex, |_| false).expect("a model_provider override routes Codex");
     assert!(route.contains("model_provider"), "{route}");
     let _ = std::fs::remove_dir_all(dir);
@@ -163,8 +166,11 @@ fn codex_itself_and_comment_only_mentions_are_no_route() {
     assert_eq!(wrapper_route(&npm, |_| true), None);
     // A router or provider named only in a comment runs nothing.
     let commented = dir.join("commented");
-    std::fs::write(&commented, "#!/bin/sh\n# once ran sr2 with model_provider\nexec codex \"$@\"\n")
-        .unwrap();
+    std::fs::write(
+        &commented,
+        "#!/bin/sh\n# once ran sr2 with model_provider\nexec codex \"$@\"\n",
+    )
+    .unwrap();
     assert_eq!(wrapper_route(&commented, |_| true), None);
     assert_eq!(wrapper_route(&dir.join("missing"), |_| true), None);
     let _ = std::fs::remove_dir_all(dir);

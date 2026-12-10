@@ -422,8 +422,11 @@ fn a_routing_codex_wrapper_is_signed_in_without_a_chatgpt_login() {
     let bin = home.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
     let codex = bin.join("codex");
-    std::fs::write(&codex, "#!/bin/sh\nexec /opt/codex/bin/codex -c model_provider=router \"$@\"\n")
-        .unwrap();
+    std::fs::write(
+        &codex,
+        "#!/bin/sh\nexec /opt/codex/bin/codex -c model_provider=router \"$@\"\n",
+    )
+    .unwrap();
     std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
     let program = codex.display().to_string();
     let profile = serde_json::from_value(json!({
