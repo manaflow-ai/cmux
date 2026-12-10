@@ -206,6 +206,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: tests
       # A workflow whose reusable-workflow call asks for more permissions than its caller grants fails at startup on
       # every run, and a startup failure posts no check: #55503 merged green over two such calls to base-coalesce.yml
       # (cmux-tui-artifacts.yml coalesce-failed, cmux-next.yml pure-checks-coalesce), and from 19:08Z 2026-11-25 every
@@ -1245,6 +1251,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: tests
       - name: Post the verdict
         working-directory: .ci-sparse/pr-router-ios-fast-status
         env:
@@ -1388,6 +1400,12 @@ jobs:
           pattern: ci-infra-overlay-*
           merge-multiple: true
           path: scripts/ci
+      - name: Lay ci-stable copied tests (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-tests-*
+          merge-multiple: true
+          path: tests
       - name: Post the verdict
         env:
           T_BOT: ${{ steps.bot-token.outputs.token }}

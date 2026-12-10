@@ -299,6 +299,7 @@ class ProfileBudget(unittest.TestCase):
         mid = self.put("incremental/cmux_tui-bbb/s-1", 4, 2)
         new = self.put("deps/libnew-ccc.rlib", 4, 0.1)
         binary = self.put("cmux-tui", 4, 5)
+        (self.prof / loop.LIVE_STAMP).write_text(f"{loop.time.time() - 3 * 60}\n")  # a build marked its units
         report = []
         freed = loop.budget_profile(self.p, report, cap_gb=12 / 1024)  # 12 MiB budget, 16 MiB present
         self.assertFalse(old.exists())
@@ -307,6 +308,18 @@ class ProfileBudget(unittest.TestCase):
         self.assertTrue(binary.exists())
         self.assertGreaterEqual(freed, 8 << 20)
         self.assertEqual(len(report), 1)
+        self.assertEqual([e.name for e in self.target.iterdir()], ["try"])
+
+    def test_unmarked_profile_is_kept(self):
+        # No build has marked its live units (the profile predates the mark, or every push since skipped cargo):
+        # oldest-first would drop the dependency units the next build reuses.
+        dep = self.put("deps/libserde-aaaaaaaaaaaaaaaa.rlib", 4, 30)
+        own = self.put("deps/cmux_tui-bbbbbbbbbbbbbbbb", 4, 0.1)
+        report = []
+        self.assertEqual(loop.budget_profile(self.p, report, cap_gb=4 / 1024), 0)
+        self.assertTrue(dep.exists())
+        self.assertTrue(own.exists())
+        self.assertEqual(report, [])
         self.assertEqual([e.name for e in self.target.iterdir()], ["try"])
 
     def test_under_budget_touches_nothing(self):
