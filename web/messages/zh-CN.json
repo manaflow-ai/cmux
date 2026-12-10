@@ -3562,33 +3562,33 @@
       "docsLink": "阅读文档",
       "showcases": {
         "split": {
-          "title": "agent、终端和浏览器，尽在一个窗口",
-          "body": "从新标签页的输入框开始任何事，然后把它分屏放在你正在做的事情旁边。",
+          "title": "一个窗口，所有 agent。",
+          "body": "提问、分屏、运行、浏览，都不用离开它。",
           "label": "cmux：向 agent 聊天提问，然后分屏打开终端和浏览器",
           "points": {
-            "chats": {
-              "title": "agent 聊天",
-              "body": "：Claude Code、Codex、OpenCode 和 Pi，各自使用自己的模型和推理强度"
+            "ask": {
+              "title": "随便问",
+              "body": "在新标签页里输入，agent 就会接手。"
             },
-            "terminals": {
-              "title": "Ghostty 终端",
-              "body": "：原样运行任何 CLI agent，比如 codex --yolo"
-            },
-            "browser": {
-              "title": "Chromium 标签页",
-              "body": "：带着你的 Chrome 扩展、历史记录和登录状态"
-            },
-            "splits": {
+            "split": {
               "title": "分屏",
-              "body": "：⌘D 向右分屏，⇧⌘D 向下分屏"
+              "body": "⌘D 在右侧打开窗格，⇧⌘D 在下方。"
             },
-            "columns": {
-              "title": "可滚动的列",
-              "body": "：Niri 风格的列、屏幕和空间"
+            "terminal": {
+              "title": "运行任意 CLI",
+              "body": "Codex、Claude Code 或其他任何工具，都在 Ghostty 终端里运行。"
             },
-            "rings": {
-              "title": "通知环",
-              "body": "：agent 需要你时，侧边栏出现蓝点"
+            "models": {
+              "title": "选择模型",
+              "body": "Opus、Gemini 或 GPT，每个聊天单独选。"
+            },
+            "extensions": {
+              "title": "带上你的扩展",
+              "body": "真正的 Chromium 标签页，装着你的 Chrome 扩展。"
+            },
+            "keepGoing": {
+              "title": "继续工作",
+              "body": "你浏览的时候，agent 会继续回答。"
             }
           }
         },
