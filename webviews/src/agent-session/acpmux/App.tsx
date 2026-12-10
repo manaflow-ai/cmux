@@ -1502,6 +1502,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       paneNotices({
         transcript: () => directClient.current,
         toasts: paneToasts,
+        showMachines: () => callNative("action.run", { id: "openSettings", section: "machines" }),
         native: postNativePaneToast,
       }),
     [paneToasts],

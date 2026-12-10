@@ -8,11 +8,11 @@
 //   that bottom toast area"). The same text twice is one toast with a count (NoticeStack). A click
 //   that failed (`failed`) is the same toast drawn as an error, so it never reads as plain news.
 //
-// In the app the toast is the app's own native toast (`pane.toast`), so it takes the toast style picked
-// in the Toast Playground like every other toast (Lawrence, 2026-11-13). The page's own stack draws it
-// only without a native host (the browser dev page) or when the host refuses it.
+// Ordinary feedback uses the app's native toast (`pane.toast`) and its Toast Playground style.
+// The pane stack draws actionable toasts and feedback that the native host cannot show.
 import { anchorMemory } from "../../ui/anchors";
-import { createNoticeQueue, type NoticeQueue } from "../../ui/NoticeStack";
+import { createNoticeQueue, type NoticeQueue, type ToastSpec } from "../../ui/NoticeStack";
+import { sayActionRefusal } from "./actionRefusal";
 import { translate } from "./i18n";
 import { hasNativeHost, postNative } from "./native";
 
@@ -26,6 +26,8 @@ export interface PaneNoticeSinks {
   transcript(): TranscriptNotices | null | undefined;
   /** The pane's toast queue. */
   toasts: NoticeQueue;
+  /** Opens the app's Machines settings on the user's click. */
+  showMachines(): Promise<unknown>;
   /** Shows the toast natively; resolves false when the host cannot (the page then draws it). */
   native?: (toast: NativePaneToast) => Promise<boolean>;
 }
@@ -68,17 +70,24 @@ export function createPaneToasts(): NoticeQueue {
   return createNoticeQueue(PANE_TOAST_LIMIT, { anchors: anchorMemory(PANE_TOAST_ANCHOR_PREFIX) });
 }
 
-/**
- * The sender-missing line (P4, name the thing and what to check): a peer's `HOST/NAME` names the chat
- * and its machine, with the two likely causes ("It may have ended, or build-box is offline");
- * a bare name keeps the short line.
- */
+/** A peer's `HOST/NAME` names both the chat and its machine. */
 export function senderMissingText(ref: string): string {
   const slash = ref.indexOf("/");
   if (slash > 0 && slash < ref.length - 1) {
     return translate("message.senderNotFoundOnHost", { name: ref.slice(slash + 1), host: ref.slice(0, slash) });
   }
   return translate("message.senderNotFound", { name: ref });
+}
+
+export function senderMissingToast(ref: string, showMachines: () => void): ToastSpec {
+  return {
+    message: senderMissingText(ref),
+    group: "senderMissing",
+    actions: [
+      { id: "show-machines", label: translate("toast.showMachines"), primary: true, onSelect: showMachines },
+      { id: "dismiss", label: translate("toast.dismiss") },
+    ],
+  };
 }
 
 export function paneNotices(sinks: PaneNoticeSinks): PaneNotices {
@@ -100,6 +109,11 @@ export function paneNotices(sinks: PaneNoticeSinks): PaneNotices {
     transcript,
     transient: (text, group) => transient(text, group),
     failed: (text) => transient(text, "feedback", "error"),
-    senderMissing: (name) => transient(senderMissingText(name), "senderMissing"),
+    senderMissing: (name) =>
+      void sinks.toasts.show(
+        senderMissingToast(name, () => {
+          void sinks.showMachines().catch(sayActionRefusal(transient, () => translate("error.nativeUnavailable")));
+        }),
+      ),
   };
 }

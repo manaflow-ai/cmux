@@ -8,127 +8,127 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "تعذّر العثور على محادثة {name} على {host}. ربما انتهت، أو أن {host} غير متصل."
+            "value" : "تعذّر العثور على المحادثة «{name}» على {host}."
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nije moguće pronaći chat {name} na {host}. Možda je završen ili je {host} van mreže."
+            "value" : "Nije moguće pronaći chat „{name}“ na {host}."
           }
         },
         "da" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Kan ikke finde chatten {name} på {host}. Den kan være afsluttet, eller {host} er offline."
+            "value" : "Kan ikke finde chatten »{name}« på {host}."
           }
         },
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Chat {name} auf {host} nicht gefunden. Er wurde vielleicht beendet, oder {host} ist offline."
+            "value" : "Chat „{name}“ auf {host} nicht gefunden."
           }
         },
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Can't find {name}'s chat on {host}. It may have ended, or {host} is offline."
+            "value" : "Can't find the chat '{name}' on {host}."
           }
         },
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No se encuentra el chat de {name} en {host}. Puede que haya terminado o que {host} esté sin conexión."
+            "value" : "No se encuentra el chat «{name}» en {host}."
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Impossible de trouver le chat de {name} sur {host}. Il est peut-être terminé, ou {host} est hors ligne."
+            "value" : "Impossible de trouver le chat « {name} » sur {host}."
           }
         },
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Impossibile trovare la chat di {name} su {host}. Potrebbe essere terminata, oppure {host} è offline."
+            "value" : "Impossibile trovare la chat «{name}» su {host}."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{host} に {name} のチャットが見つかりません。終了したか、{host} がオフラインの可能性があります。"
+            "value" : "{host} にチャット「{name}」が見つかりません。"
           }
         },
         "km" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "រកមិនឃើញការជជែករបស់ {name} នៅលើ {host} ទេ។ វាអាចបានបញ្ចប់ ឬ {host} មិនមានអ៊ីនធឺណិត។"
+            "value" : "រកមិនឃើញការជជែក «{name}» នៅលើ {host} ទេ។"
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{host}에서 {name}의 채팅을 찾을 수 없습니다. 종료되었거나 {host}이(가) 오프라인일 수 있습니다."
+            "value" : "{host}에서 ‘{name}’ 채팅을 찾을 수 없습니다."
           }
         },
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Finner ikke chatten {name} på {host}. Den kan være avsluttet, eller {host} er frakoblet."
+            "value" : "Finner ikke chatten «{name}» på {host}."
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nie można znaleźć czatu {name} na {host}. Mógł się zakończyć albo {host} jest offline."
+            "value" : "Nie można znaleźć czatu „{name}” na {host}."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Não foi possível encontrar o chat de {name} em {host}. Ele pode ter terminado, ou {host} está offline."
+            "value" : "Não foi possível encontrar o chat «{name}» em {host}."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Не удаётся найти чат {name} на {host}. Возможно, он завершён или {host} не в сети."
+            "value" : "Не удаётся найти чат «{name}» на {host}."
           }
         },
         "th" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ไม่พบแชตของ {name} บน {host} แชตอาจจบไปแล้ว หรือ {host} ออฟไลน์อยู่"
+            "value" : "ไม่พบแชต “{name}” บน {host}"
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "{host} üzerinde {name} sohbeti bulunamıyor. Sohbet bitmiş olabilir ya da {host} çevrimdışı."
+            "value" : "{host} üzerinde “{name}” sohbeti bulunamadı."
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Не вдається знайти чат {name} на {host}. Можливо, він завершився або {host} не в мережі."
+            "value" : "Не вдається знайти чат «{name}» на {host}."
           }
         },
         "vi" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Không tìm thấy cuộc trò chuyện của {name} trên {host}. Có thể nó đã kết thúc, hoặc {host} đang ngoại tuyến."
+            "value" : "Không tìm thấy cuộc trò chuyện “{name}” trên {host}."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在 {host} 上找不到 {name} 的对话。它可能已结束，或 {host} 处于离线状态。"
+            "value" : "在 {host} 上找不到聊天“{name}”。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "在 {host} 上找不到 {name} 的對話。它可能已結束，或 {host} 處於離線狀態。"
+            "value" : "在 {host} 上找不到聊天「{name}」。"
           }
         }
       }

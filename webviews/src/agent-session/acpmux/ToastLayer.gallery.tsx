@@ -46,9 +46,13 @@ import type { DeckAlign, DragFeel } from "../../ui/NoticeDeck";
 import { toastsV2, type ToastLook } from "../../ui/toastsV2.experiment";
 import { ToastLayer } from "./ToastLayer";
 import { movedToast, type LandedLook, type MoveLanded } from "./MoveLanded";
+import { senderMissingToast } from "./paneToasts";
 
 type Toasts =
   | "single"
+  | "missing-chat"
+  | "missing-local-chat"
+  | "missing-chat-repeat"
   | "stack"
   | "count"
   | "persistent"
@@ -176,6 +180,9 @@ const COPIED_NOTHING: MoveLanded = { how: "copied", headline: "Copied, not clone
 
 const FIXTURES: Record<Toasts, ToastSpec[]> = {
   single: [{ message: "Can't find mux-rs's chat on build-box. It may have ended, or build-box is offline." }],
+  "missing-chat": [senderMissingToast("build-box/mux-rs", noop)],
+  "missing-local-chat": [senderMissingToast("mux-rs", noop)],
+  "missing-chat-repeat": [senderMissingToast("build-box/mux-rs", noop), senderMissingToast("build-box/mux-rs", noop)],
   stack: [
     { message: "Copied the link." },
     { message: "Move to Cloud wasn't run. Try again from the chat's menu." },
@@ -377,6 +384,18 @@ export default componentEntry<Props>({
     ]),
   variants: {
     single: { props: { toasts: "single" }, note: "One toast over the chat's foot, above the composer." },
+    "missing-chat": {
+      props: { toasts: "missing-chat" },
+      note: "An unavailable chat on another machine offers Show machines and Dismiss.",
+    },
+    "missing-local-chat": {
+      props: { toasts: "missing-local-chat" },
+      note: "The same actions when the sender names a chat without a machine.",
+    },
+    "missing-chat-repeat": {
+      props: { toasts: "missing-chat-repeat" },
+      note: "Repeated clicks on the same unavailable chat count on one toast.",
+    },
     stacked: {
       props: { toasts: "stack" },
       note: "Shipped: three toasts gathered, newest in front, two edges peeking above it.",

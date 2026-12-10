@@ -2,11 +2,11 @@
 // Leo, 2026-11-07, after a click on a sender with no chat put two identical lines in the
 // transcript: transient feedback goes to the toast stack, never the transcript, and the same
 // notice twice is one toast with a count.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, mock, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
-import { createNoticeQueue } from "../../ui/NoticeStack";
+import { createNoticeQueue, NoticeStack } from "../../ui/NoticeStack";
 import type { AcpmuxActivity } from "./model";
 import { resetSessionRefs, senderRef, setSessionRefResolver } from "./conversation/sessionRefs";
 import { resetTranscriptDisclosure } from "./conversation/transcriptDisclosureModel";
@@ -86,11 +86,18 @@ async function render(node: ReactNode): Promise<HTMLElement> {
   return container;
 }
 
-test("a click on a sender with no chat adds no transcript line; a second click counts on the same toast", async () => {
+test("an unavailable sender adds one actionable toast, counts repeats, and leaves the transcript alone", async () => {
   setSessionRefResolver(async () => null);
   const lines: string[] = [];
   const toasts = createNoticeQueue();
-  const notices = paneNotices({ transcript: () => ({ notice: (text: string) => lines.push(text) }), toasts });
+  const showMachines = mock(async () => undefined);
+  const native = mock(async () => true);
+  const notices = paneNotices({
+    transcript: () => ({ notice: (text: string) => lines.push(text) }),
+    toasts,
+    showMachines,
+    native,
+  });
   const item: AcpmuxActivity = {
     kind: "tool",
     text: "mcp__acpmux__who_else",
@@ -101,19 +108,32 @@ test("a click on a sender with no chat adds no transcript line; a second click c
       value={{ store: new SubsessionStore(), open: () => undefined, senderMissing: notices.senderMissing }}
     >
       <WhoElseCard item={item} call={whoElseCall(item)!} />
+      <NoticeStack queue={toasts} />
     </SubsessionContext.Provider>,
   );
   const chip = page.querySelector<HTMLButtonElement>(".cv-agent-tag.is-open")!;
   await act(async () => chip.click());
   expect(lines).toEqual([]);
   expect(toasts.snapshot().map((entry) => [entry.spec.message, entry.count])).toEqual([
-    ["Can't find mux-rs's chat on build-box. It may have ended, or build-box is offline.", 1],
+    ["Can't find the chat 'mux-rs' on build-box.", 1],
   ]);
   await act(async () => chip.click());
   expect(lines).toEqual([]);
   expect(toasts.snapshot().map((entry) => [entry.spec.message, entry.count])).toEqual([
-    ["Can't find mux-rs's chat on build-box. It may have ended, or build-box is offline.", 2],
+    ["Can't find the chat 'mux-rs' on build-box.", 2],
   ]);
+  expect(native).not.toHaveBeenCalled();
+  const action = (id: string) => page.querySelector<HTMLButtonElement>(`[data-notice-action="${id}"]`)!;
+  expect(action("show-machines").textContent).toBe("Show machines");
+  expect(action("dismiss").textContent).toBe("Dismiss");
+  await act(async () => action("show-machines").click());
+  expect(showMachines).toHaveBeenCalledTimes(1);
+  expect(toasts.snapshot()).toEqual([]);
+
+  await act(async () => chip.click());
+  await act(async () => action("dismiss").click());
+  expect(showMachines).toHaveBeenCalledTimes(1);
+  expect(toasts.snapshot()).toEqual([]);
 });
 
 test("a sender that named itself is looked up without acpmux's unauthenticated label", () => {
@@ -133,6 +153,7 @@ test("with a native host, feedback and failures are native toasts and the page d
   const notices = paneNotices({
     transcript: () => undefined,
     toasts,
+    showMachines: async () => undefined,
     native: async (toast) => {
       posted.push(toast);
       return true;
@@ -150,15 +171,20 @@ test("with a native host, feedback and failures are native toasts and the page d
 
 test("a host that refuses the toast leaves it to the page's own stack", async () => {
   const toasts = createNoticeQueue();
-  const notices = paneNotices({ transcript: () => undefined, toasts, native: async () => false });
+  const notices = paneNotices({
+    transcript: () => undefined,
+    toasts,
+    showMachines: async () => undefined,
+    native: async () => false,
+  });
   notices.transient("Copied the link");
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(toasts.snapshot().map((entry) => entry.spec.message)).toEqual(["Copied the link"]);
 });
 
-test("a missing sender's line names the chat and its machine, and what to check", () => {
+test("a missing sender's line names the chat and its machine", () => {
   expect(senderMissingText("build-box/mux-rs")).toBe(
-    "Can't find mux-rs's chat on build-box. It may have ended, or build-box is offline.",
+    "Can't find the chat 'mux-rs' on build-box.",
   );
   // A bare name (this Mac's) keeps the short line; a slash at either end is not a machine.
   expect(senderMissingText("mux-rs")).toBe("Can't find mux-rs's chat");
