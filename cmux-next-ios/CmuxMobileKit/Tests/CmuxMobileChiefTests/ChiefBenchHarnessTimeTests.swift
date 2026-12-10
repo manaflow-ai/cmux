@@ -4,7 +4,7 @@ import Testing
 @testable import CmuxMobileChief
 
 /// The bench takes the UI test harness's own main-thread time out of a frame
-/// (`ChiefBenchStackSampler.takeHarnessShare()`). It knows the harness by the
+/// (`ChiefBenchStackSampler.takeFrame()`). It knows the harness by the
 /// address range of its library's code in this process.
 /// On the main actor: the sampler is made there (it samples the thread that makes it).
 @Suite @MainActor struct ChiefBenchHarnessTimeTests {
@@ -21,7 +21,7 @@ import Testing
 
     @Test func nothingSampledIsNoHarnessTime() {
         // No phase records: the recorder takes nothing out of a frame.
-        #expect(ChiefBenchStackSampler().takeHarnessShare() == 0)
+        #expect(ChiefBenchStackSampler().takeFrame().harnessShare == 0)
     }
 
     /// A UI test turns accessibility on, and the app then broadcasts every change to the runner:

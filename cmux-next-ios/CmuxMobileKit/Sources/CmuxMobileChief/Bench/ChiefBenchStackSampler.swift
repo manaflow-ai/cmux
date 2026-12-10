@@ -17,7 +17,7 @@ import MachO
 /// out. `chief-bench.py --stacks` sums them by function.
 ///
 /// It also says how much of the main thread's time was the UI test harness's own
-/// (`takeHarnessShare()`): a UI test drives the app through a library loaded into it
+/// (`takeFrame()`): a UI test drives the app through a library loaded into it
 /// (XCTAutomationSupport), which reads the screen before each touch and follows every animation
 /// to its end on the main thread. A finger does neither. In the bench's flings that library was
 /// on the stack in 35 to 48% of the busy samples, and it was most of the one late frame at the
@@ -55,9 +55,14 @@ final class ChiefBenchStackSampler: @unchecked Sendable {
     /// The UI test harness's code in this process, as address ranges: its library, and the
     /// accessibility framework that broadcasts to it. Empty when no UI test drives the app.
     private let harness: [Range<UInt>]
-    /// Samples since `takeHarnessShare()` was last asked, and those with the harness on the stack.
+    /// Samples since `takeFrame()` was last asked, and those with the harness on the stack.
     private var samplesSinceAsked = 0
     private var harnessSamplesSinceAsked = 0
+    /// Those samples themselves (as `samples`), at most `frameSamplesKept` of them: a frame that
+    /// ran late says where it was (`ChiefBenchPhase.LateFrame.stacks`).
+    private var frameSamples: [UInt] = []
+    private var frameSamplesHeld = 0
+    static let frameSamplesKept = 150
 
     /// Call on the main thread: it is the thread sampled.
     @MainActor
@@ -104,15 +109,19 @@ final class ChiefBenchStackSampler: @unchecked Sendable {
         return nil
     }
 
-    /// The share of the samples since this was last asked that had the UI test harness on the
-    /// main thread's stack (0 when no UI test drives the app, or nothing was sampled).
-    func takeHarnessShare() -> Double {
+    /// Since this was last asked (a display frame ago): the share of the samples that had the UI
+    /// test harness on the main thread's stack (0 when no UI test drives the app, or nothing was
+    /// sampled), and the samples themselves, for `folded(_:innermost:top:)`.
+    func takeFrame() -> (harnessShare: Double, samples: [UInt]) {
         lock.lock()
         defer { lock.unlock() }
         let share = samplesSinceAsked > 0 ? Double(harnessSamplesSinceAsked) / Double(samplesSinceAsked) : 0
         samplesSinceAsked = 0
         harnessSamplesSinceAsked = 0
-        return share
+        let taken = frameSamples
+        frameSamples = []
+        frameSamplesHeld = 0
+        return (share, taken)
     }
 
     /// Starts sampling (a second start while one runs does nothing).
@@ -124,6 +133,8 @@ final class ChiefBenchStackSampler: @unchecked Sendable {
         samples = []
         samplesSinceAsked = 0
         harnessSamplesSinceAsked = 0
+        frameSamples = []
+        frameSamplesHeld = 0
         let done = DispatchSemaphore(value: 0)
         self.done = done
         let thread = Thread { [self] in
@@ -166,6 +177,11 @@ final class ChiefBenchStackSampler: @unchecked Sendable {
             let go = isRunning
             samplesSinceAsked += 1
             if inHarness { harnessSamplesSinceAsked += 1 }
+            if go, count > 0, frameSamplesHeld < Self.frameSamplesKept {
+                frameSamples.append(UInt(count))
+                frameSamples.append(contentsOf: frames[0..<count])
+                frameSamplesHeld += 1
+            }
             lock.unlock()
             if !go { break }
             if count > 0 {
@@ -219,8 +235,9 @@ final class ChiefBenchStackSampler: @unchecked Sendable {
     // MARK: Names
 
     /// Folds samples into `outer;...;inner count` lines, the most sampled first, leaving out
-    /// the samples of a main thread waiting for work.
-    static func folded(_ samples: [UInt]) -> String {
+    /// the samples of a main thread waiting for work. `innermost`: only that many frames of
+    /// each stack, from the innermost out (a late frame's stacks, short enough for a result).
+    static func folded(_ samples: [UInt], innermost: Int? = nil, top: Int = stacksWritten) -> String {
         var names: [UInt: String] = [:]
         func name(_ address: UInt, isReturnAddress: Bool) -> String {
             // A return address is the instruction after the call: the call itself is one before.
@@ -241,14 +258,14 @@ final class ChiefBenchStackSampler: @unchecked Sendable {
             if isWaiting(leaf) { continue }
             var parts: [String] = []
             parts.reserveCapacity(count)
-            for offset in stride(from: count - 1, through: 1, by: -1) {
+            for offset in stride(from: min(count, innermost ?? count) - 1, through: 1, by: -1) {
                 parts.append(name(samples[start + offset], isReturnAddress: true))
             }
             parts.append(leaf)
             counts[parts.joined(separator: ";"), default: 0] += 1
         }
         return counts.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
-            .prefix(stacksWritten)
+            .prefix(top)
             .map { "\($0.key) \($0.value)" }
             .joined(separator: "\n")
     }

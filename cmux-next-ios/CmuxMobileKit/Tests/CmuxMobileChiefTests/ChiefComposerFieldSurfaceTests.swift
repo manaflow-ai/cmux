@@ -105,6 +105,8 @@ struct ChiefComposerFieldSurfaceTests {
         defer { window.isHidden = true }
         controller.beginAppearanceTransition(true, animated: false)
         controller.endAppearanceTransition()
+        // Not in front for the theme once this test is over (other suites read the theme's size).
+        defer { ConversationThemeOwners.disappeared(controller) }
         store.apply(.connected(info: .init(id: "chief", title: "Chief", kind: .group, participants: []), meID: "me", lagged: false))
         try await waitUntil("the messages to show") {
             controller.view.layoutIfNeeded()

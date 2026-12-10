@@ -148,6 +148,21 @@ Per phase:
   too, only while the harness's library is loaded (2 to 12% of the busy samples of the phases that
   land messages or pages). No assistive technology and no test: nothing is broadcast. A VoiceOver
   user pays for that broadcast, and the bench does not measure it.
+- **The host** (`hostWaitMsPerSecond`, `hostPerformanceShare`; a traced frame's `wait` and `p`): CPU
+  time is the app's own work only on a machine that runs it at once and on a fast core. A simulator's
+  host is shared. While it builds for somebody else, the app's threads wait for a core, or run on an
+  efficiency core at a fraction of the speed, and the same work reads two or three times as long (one
+  commit's first status-bar tap, 2026-12-10: 12 ms in its longest frame on a quiet host, 66 ms on one
+  running three builds, with frames 134 ms apart that held 35 ms of main thread). The kernel keeps
+  both figures for the process: how long its threads were ready to run without a core (ms per second
+  of the phase), and the share of its CPU time that ran on performance cores (`ChiefBenchHostLoad`).
+  They are reported, never judged: a late frame on a busy host is still a miss, and the figures say
+  which run to repeat.
+- **Late frames** (`lateFrames`): each frame that took more main-thread time than a 60 Hz frame has:
+  when, how long, the interval it closed, whether it was the phase's response, the host's two figures
+  for that frame, and the call stacks the main thread was sampled in during it (the first twelve late
+  frames of a phase; the four most sampled stacks, sixteen functions deep). `chief-bench.py --late`
+  prints them, and `--check` does when a target is missed.
 - **Response** (`cpuLeadMs`, `cpuLeadLate60Ms`, `cpuLeadOver60Frames`): the phase's frames up to the
   first one that shows something moved (a row, the offset, the composer, an update; in a phase that
   opens the conversation, the first frame that shows it), at most the phase's first second. A traced

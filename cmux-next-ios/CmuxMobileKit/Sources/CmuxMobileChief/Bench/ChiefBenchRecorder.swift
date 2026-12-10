@@ -49,7 +49,7 @@ public struct ChiefBenchPhase: Codable, Sendable {
     /// Main-thread time (ms) that was the UI test harness's own and is in none of the `cpu*`
     /// figures: the library a UI test loads into the app reads the screen before each touch
     /// and follows every animation to its end on the main thread; a finger does neither
-    /// (`ChiefBenchStackSampler.takeHarnessShare()`).
+    /// (`ChiefBenchStackSampler.takeFrame()`).
     public var cpuHarnessMs = 0.0
     /// The phase's response: its frames up to the first one that shows something moved (rows,
     /// the offset, the composer, an update; in a phase that opens the conversation, the first
@@ -60,6 +60,36 @@ public struct ChiefBenchPhase: Codable, Sendable {
     public var cpuLeadMs = 0.0
     public var cpuLeadLate60Ms = 0.0
     public var cpuLeadOver60Frames = 0
+    /// What the host did to the app during the phase (`ChiefBenchHostLoad`): how long the
+    /// process's threads waited for a core, per second (ms/s), and the share of its CPU time
+    /// that ran on performance cores (nil: no figure). A shared simulator host that is busy
+    /// with other work shows here, and the frames it stretched are in `lateFrames`.
+    public var hostWaitMsPerSecond: Double?
+    public var hostPerformanceShare: Double?
+    /// Each frame that took more main-thread time than a 60 Hz frame has, with what the host
+    /// did during it.
+    public var lateFrames: [LateFrame] = []
+
+    public struct LateFrame: Codable, Sendable, Equatable {
+        /// Seconds into the phase, the frame's main-thread time and the interval it closed (ms).
+        public var t: Double
+        public var ms: Double
+        public var intervalMs: Double
+        /// A frame of the phase's response (`cpuLeadMs`).
+        public var response: Bool
+        /// During the frame: the process's threads waited this long for a core (ms), and this
+        /// share of its CPU time ran on performance cores (nil: too little to say, or no figure).
+        public var hostWaitMs: Double?
+        public var hostPerformanceShare: Double?
+        /// Where the main thread was during the frame: its most sampled call stacks, each the
+        /// innermost `lateStackDepth` functions, outermost first, then the sample count (2 ms
+        /// each). Kept for the phase's first `lateStacksKept` late frames.
+        public var stacks: [String]?
+    }
+
+    public static let lateStacksKept = 12
+    public static let lateStackDepth = 16
+    public static let lateStacksPerFrame = 4
 
     // Transcript updates (`ConversationViewController.apply`).
     public var updates = 0
@@ -166,6 +196,16 @@ final class ChiefBenchRecorder {
         var lastTimestamp: CFTimeInterval?
         var lastCPU: Double?
         var lastTickAt = CACurrentMediaTime()
+        /// The host's figures when the phase began and at the last frame, and the last frame's own.
+        var hostStart = ChiefBenchHostLoad.read()
+        var lastHost: ChiefBenchHostLoad.Reading?
+        var frameHost: ChiefBenchHostLoad.Span?
+        var frameAt = 0.0
+        var frameInterval = 0.0
+        /// The stack samples of the last frame, and those of the late frames kept so far (in
+        /// `phase.lateFrames`' order).
+        var frameSamples: [UInt] = []
+        var lateSamples: [[UInt]] = []
         var harnessSeconds = 0.0
         /// The response is still running: nothing has moved yet (`cpuLeadMs`).
         var leadOpen = true
@@ -221,6 +261,10 @@ final class ChiefBenchRecorder {
         observed = nil
         ConversationBenchSections.record = nil
         var phase = open.phase
+        for (index, samples) in open.lateSamples.enumerated() where index < phase.lateFrames.count && !samples.isEmpty {
+            let folded = ChiefBenchStackSampler.folded(samples, innermost: ChiefBenchPhase.lateStackDepth, top: ChiefBenchPhase.lateStacksPerFrame)
+            phase.lateFrames[index].stacks = folded.split(separator: "\n").map { Self.shortStack(String($0)) }
+        }
         phase.sectionsMs = sectionSeconds.mapValues { Self.round($0 * 1000) }
         phase.sectionCalls = sectionCalls
         phase.seconds = Self.round(CACurrentMediaTime() - open.started, 3)
@@ -249,6 +293,11 @@ final class ChiefBenchRecorder {
         phase.cpuLate60MsPerSecond = Self.round(late60 / duration)
         phase.cpuLate60Ms = Self.round(late60)
         phase.cpuSeconds = Self.round(duration, 3)
+        if let start = open.hostStart, let end = ChiefBenchHostLoad.read() {
+            let whole = ChiefBenchHostLoad.span(from: start, to: end)
+            phase.hostWaitMsPerSecond = Self.round(whole.waitingMs / max(0.001, phase.seconds))
+            phase.hostPerformanceShare = whole.performanceShare.map { Self.round($0) }
+        }
         phase.cpuHarnessMs = Self.round(open.harnessSeconds * 1000)
         phase.cpuLeadMs = Self.round(phase.cpuLeadMs)
         phase.cpuLeadLate60Ms = Self.round(phase.cpuLeadLate60Ms)
@@ -332,18 +381,41 @@ final class ChiefBenchRecorder {
         return "{" + longest.map { "\"\($0.key)\":\(String(format: "%.1f", $0.value * 1000))" }.joined(separator: ",") + "}"
     }
 
+    /// A folded stack line (`a;b;c 3`) with each function's name cut to `limit` characters: a
+    /// late frame's stacks go into the phase's result, and generic names run long.
+    static func shortStack(_ line: String, limit: Int = 72) -> String {
+        guard let space = line.lastIndex(of: " ") else { return line }
+        let names = line[..<space].split(separator: ";", omittingEmptySubsequences: false)
+            .map { $0.count > limit ? String($0.prefix(limit)) + "…" : String($0) }
+        return names.joined(separator: ";") + line[space...]
+    }
+
+    /// What the host did during a frame, as a trace line carries it: `wait` (ms the process's
+    /// threads waited for a core) and `p` (the share of its CPU time on performance cores).
+    static func traceHost(_ span: ChiefBenchHostLoad.Span?) -> String {
+        guard let span else { return "\"wait\":null,\"p\":null" }
+        return "\"wait\":\(String(format: "%.2f", span.waitingMs)),\"p\":\(span.performanceShare.map { String(format: "%.2f", $0) } ?? "null")"
+    }
+
     private func tick(_ tick: FrameClock.Tick) {
         guard var open else { return }
         defer { self.open = open }
         if tick.nominal > 0.001 { open.expected = tick.nominal }
         let cpu = Self.mainThreadCPUSeconds()
         let now = CACurrentMediaTime()
-        let harnessShare = sampler?.takeHarnessShare() ?? 0
+        let host = ChiefBenchHostLoad.read()
+        open.frameHost = host.flatMap { host in (open.lastHost ?? open.hostStart).map { ChiefBenchHostLoad.span(from: $0, to: host) } }
+        open.lastHost = host
+        let sampled = sampler?.takeFrame()
+        let harnessShare = sampled?.harnessShare ?? 0
+        open.frameSamples = sampled?.samples ?? []
         var interval = 0.0
         var counted = false
         var harnessMs = 0.0
+        open.frameAt = tick.timestamp - open.started
         if let last = open.lastTimestamp {
             interval = tick.timestamp - last
+            open.frameInterval = interval
             open.intervals.append(interval)
             if let lastCPU = open.lastCPU {
                 // The harness's part of this frame: its share of the samples since the last
@@ -370,7 +442,7 @@ final class ChiefBenchRecorder {
             if open.traced {
                 trace.append("{\"t\":\(String(format: "%.4f", tick.timestamp - open.started)),\"dt\":\(String(format: "%.2f", interval * 1000)),"
                     + "\"cpu\":\(String(format: "%.2f", (open.cpu.last ?? 0) * 1000)),\"xct\":\(String(format: "%.2f", harnessMs)),"
-                    + "\"lead\":\(open.leadOpen),\"screen\":false}")
+                    + "\"lead\":\(open.leadOpen),\"screen\":false,\(Self.traceHost(open.frameHost))}")
             }
             lead(&open, counted: counted, ended: tick.timestamp - open.started > Self.leadLimitSeconds)
             return
@@ -484,7 +556,7 @@ final class ChiefBenchRecorder {
                 + "\"first\":\"\(first?.id ?? "")\",\"firstTop\":\(f(first?.top ?? 0)),\"last\":\"\(last?.id ?? "")\","
                 + "\"lastTop\":\(f(last?.top ?? 0)),\"lastBottom\":\(f(last?.bottom ?? 0)),"
                 + "\"vis\":\(f(frame.visibleFraction)),"
-                + "\"common\":\(common.map { f($0) } ?? "null"),\"sec\":\(Self.traceSections(frameSections))}")
+                + "\"common\":\(common.map { f($0) } ?? "null"),\(Self.traceHost(open.frameHost)),\"sec\":\(Self.traceSections(frameSections))}")
             frameSections.removeAll(keepingCapacity: true)
         }
         open.updatedThisFrame = false
@@ -496,6 +568,15 @@ final class ChiefBenchRecorder {
     /// A frame of the phase's response (`cpuLeadMs`): counted while nothing has moved, the frame
     /// that shows the first movement included (the work that moved it ran before it).
     private func lead(_ open: inout Open, counted: Bool, ended: Bool) {
+        if counted, let spent = open.cpu.last, spent * 1000 > 1000.0 / 60 {
+            open.phase.lateFrames.append(ChiefBenchPhase.LateFrame(
+                t: Self.round(open.frameAt, 3), ms: Self.round(spent * 1000), intervalMs: Self.round(open.frameInterval * 1000),
+                response: open.leadOpen, hostWaitMs: open.frameHost.map { Self.round($0.waitingMs) },
+                hostPerformanceShare: open.frameHost?.performanceShare.map { Self.round($0) }))
+            if open.lateSamples.count < ChiefBenchPhase.lateStacksKept, open.lateSamples.count == open.phase.lateFrames.count - 1 {
+                open.lateSamples.append(open.frameSamples)
+            }
+        }
         guard open.leadOpen else { return }
         if counted, let spent = open.cpu.last {
             let ms = spent * 1000

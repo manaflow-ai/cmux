@@ -158,6 +158,10 @@ struct ChiefConversationHooksTests {
             ConversationThemeOwners.disappeared(controller)
             controller.store.stop(); window.isHidden = true
         }
+        // The theme follows the conversation in front, and another suite's conversation can come to
+        // the front while `loaded` waits for the first page (this test read 17 pt after asking for
+        // 28, 2026-12-10). In front again here; nothing below waits.
+        ConversationThemeOwners.appeared(controller)
         let system = ConversationTheme.bubbleFont.pointSize
         #expect(ConversationTheme.textSizeTraits == nil)
         controller.textSize = .accessibilityMedium
