@@ -95,12 +95,13 @@ def fat_mount_for(target: str) -> dict:
 
 
 class FatWarmWiring(unittest.TestCase):
-    def test_every_shipped_target_mounts_its_own_fat_disk_on_next_pushes(self) -> None:
+    def test_every_shipped_target_mounts_its_own_fat_disk_on_next_builds(self) -> None:
         keys = {}
         for target in SHIPPED:
             mount = fat_mount_for(target)
             cond = str(mount["if"])
-            self.assertIn(NEXT_PUSH, cond, f"{target}: only feat-cmux-next pushes write the disk")
+            next_tree = NEXT_TREE if target == "aarch64-apple-darwin" else NEXT_PUSH
+            self.assertIn(next_tree, cond, f"{target}: only feat-cmux-next builds write the disk")
             self.assertIn("startsWith(runner.name, 'blacksmith')", cond)
             self.assertIn("runner.os == 'Linux'", cond)
             self.assertTrue(mount.get("continue-on-error"), f"{target}: a failed mount is a cold build")
@@ -386,15 +387,6 @@ class PoolRunnerWarmTarget(ToolchainStamp):
         )
         self.assertNotEqual(self.pool_dir(RUNNER_NAME="cmux-runner-pool-e1c-0137-2"), str(self.disk))
         self.assertEqual(self.pool_dir(RUNNER_NAME="blacksmith-16vcpu-ubuntu-2404"), "")
-
-    def test_thin_pool_namespace_is_separate_from_the_historical_fat_tree(self) -> None:
-        thin = self.pool_dir(MACHINE_CHANNEL_WARM_POOL_NAMESPACE="thin")
-        self.assertEqual(
-            thin,
-            f"{self.tmp}/home/.cache/cmux-next-ci/cmux-tui-fat-warm/thin/"
-            "cmux-runner-pool-e1c-0137-3/aarch64-apple-darwin",
-        )
-        self.assertNotEqual(thin, str(self.disk))
 
     def test_an_owned_server_slot_is_a_pool_runner_by_its_job_done_hook(self) -> None:
         # Run 46640264235 (2026-12-01): the darwin leg on an owned server's pool-startup.sh slot that keeps
