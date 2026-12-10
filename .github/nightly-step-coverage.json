@@ -76,6 +76,7 @@
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
         "Every routing label has an online runner": {"pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly runner preflight fails a run whose routing label has no online runner", "note": "tests/test_nightly_runner_preflight.py runs scripts/ci/nightly_runner_preflight.py on the 2026-11-10 census and variables"}},
       "decide": {
+        "Refuse an update that could drop saved cookies or passwords": {"pr": "ci-guards.yml:workflow-guard-tests:Validate the nightly refuses an update that could drop saved cookies or passwords"},
         "Take a CI pool token over the routing App (decide-spare-token)": {"plumbing": true},
         "Routing read token (decide-spare-token)": {"plumbing": true},
         "Record the job's deadline for rate-limit waits": {"plumbing": true},
@@ -128,6 +129,9 @@
         "libghostty-vt Zig packages are covered by the notices": {"pr": "cmux-next-guards.yml:static-checks:The nightly's Ghostty license checks pass on fixtures", "note": "check_ghostty_vt_notices.py --license-manifest on fixture manifests; the real manifests come from the source archive"},
         "Strip the Ghostty CLI helper": {"nightly_only": "Apple strip -S -x of the Zig-built helper (the pass prepare-nightly-variant made, now on Linux); only the nightly builds this helper for macOS"}},
       "build-nightly-app": {
+        "Take a CI pool token over the routing App (golden-shadow-token)": {"plumbing": true},
+        "Mint the golden shadow's read token": {"nightly_only": "mints the golden shadow's read-only App token with the bot App key; continue-on-error, feeds a shadow compare that gates nothing, and pull requests hold no App key"},
+        "App token (golden-shadow-token)": {"plumbing": true},
         "Bring the mirror-checkout action for the warm checkout's script": {"plumbing": true, "note": "archives the local mirror-checkout action from the host's git mirror so the warm checkout's script can run (#70344); continue-on-error, no product check"},
         "Checkout publication tooling at the workflow commit (host git mirror)": {"plumbing": true, "note": "checks out the workflow commit's scripts from the host's git mirror (continue-on-error; the actions/checkout step after it is the fallback); no product check"},
         "Verify Xcode 27.2": {"nightly_only": "checks xcodebuild -version is Xcode 27.2 (27B52) on the Mac a verify_xcode_27_2 NIGHTLY NEXT dispatch picked (#69631); a pull request has no dispatch inputs and builds no nightly app"},
@@ -445,6 +449,8 @@
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {"plumbing": true, "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"},
         "Every supported macOS passed on a host of the pool": {"nightly_only": "aggregates the macOS matrix legs' verdicts on this run's signed DMG; a pull request has no signed DMG or matrix legs"}},
       "publish-nightly": {
+        "Hold .publish-tooling outside the workspace during the publish-ref checkout": {"plumbing": true},
+        "Put .publish-tooling back": {"plumbing": true},
         "Mint the private-names read token": {"nightly_only": "mints a GitHub App token with contents read on the private cmuxterm-hq repository for the release notes' private-names checker (#70739); continue-on-error, and a pull request gets no App key"},
         "Fetch the private-names checker for the notes": {"nightly_only": "reads the private-names checker from the private cmuxterm-hq repository with that token (#70739); a pull request has no token for it, and the step exits 0 on any failure. release-notes.py --private-names runs on fixtures in tests/test_cmux_next_release_notes.py"},
         "Write the build manifest for this app-input digest": {"nightly_only": "writes the published build's manifest for its app-input digest to the nightly R2 bucket with the publish credentials; continue-on-error"},
@@ -707,6 +713,7 @@
         "Build nightly app (Release)": {"nightly_only": "xcodebuild Release of the cmux scheme with the CMUX_NEXT_REQUIRE_* helpers and both architectures on a Mac; PR CI covers parts of it in cmux-next.yml release-compile (CmuxNextApp Release) and cmux-scheme-compile (cmux scheme, Debug)"}
       },
       "nightly-next-build": {
+        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {"plumbing": true, "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its warm checkout (tests/test_nightly_overlay_after_warm_checkout.py); no check of its own"},
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
         "Restore pinned Node from the CI cache bucket": {"plumbing": true, "note": "local script: restores the pinned toolchain from the CI cache bucket (scripts/ci/toolchain-r2.sh), continue-on-error, the setup action after it still installs; no product check"},
         "Read the build tree's Node pin (cmux-next web bundles)": {"plumbing": true, "note": "Reads .node-version from the build tree, or the pre-pin Node web-bundle-key.py keys a tree without it"},
@@ -775,6 +782,7 @@
         "Pick the release from git and the manifest store, write the shadow feed and the comparison row": {"nightly_only": "shadow-runs the release publisher on git and the manifest store, writing a shadow feed; pull requests publish no release"}
       },
       "nightly-next-prebuild": {
+        "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {"plumbing": true, "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its warm checkout (tests/test_nightly_overlay_after_warm_checkout.py); no check of its own"},
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
         "Restore pinned Node from the CI cache bucket": {"plumbing": true, "note": "local script: restores the pinned toolchain from the CI cache bucket (scripts/ci/toolchain-r2.sh), continue-on-error, the setup action after it still installs; no product check"},
         "Read the build tree's Node pin (cmux-next web bundles)": {"plumbing": true, "note": "Reads .node-version from the build tree, or the pre-pin Node web-bundle-key.py keys a tree without it"},
@@ -847,6 +855,7 @@
         "Run cmux-infra's CI scripts at ci-stable (vars.CI_INFRA_PIN freezes it)": {"plumbing": true, "note": "lays cmux-infra's ci-stable scripts/ci over the job's cmux checkouts, once after its last one (cmux-infra cmux/live_ref_steps.py); no check of its own"},
         "Rebuild the variant artifact from R2": {"pr": "ci-guards.yml:workflow-guard-tests:Validate the variant artifact rebuilt from R2 requires the tested DMG", "note": "scripts/ci/nightly-steps/variant-from-r2.sh with a stand-in downloader (tests/test_nightly_next_variant_from_r2.py); the R2 read itself needs the nightly's keys"}},
       "nightly-next-one": {
+        "Claim the whole Mac for signing (before the publication tooling)": {"nightly_only": "claims the signing Mac before any secret-backed step of the job that signs and publishes; a pull request signs nothing (the claim gate and the publication-tooling claim are tested by ci-guards.yml:workflow-guard-tests)"},
         "Mint the private-names read token": {"nightly_only": "mints a GitHub App token with contents read on the private cmuxterm-hq repository for the release notes' private-names checker (#70739); continue-on-error, and a pull request gets no App key"},
         "Fetch the private-names checker for the notes": {"nightly_only": "reads the private-names checker from the private cmuxterm-hq repository with that token (#70739); a pull request has no token for it, and the step exits 0 on any failure. release-notes.py --private-names runs on fixtures in tests/test_cmux_next_release_notes.py"},
         "Bring the mirror-checkout action from the host's git mirror": {"plumbing": true},
@@ -1126,6 +1135,9 @@
         "File the lint-class reds in the fix-forward issue": {"nightly_only": "opens, updates or closes the nightly fix-forward issue with the run's token; its logic is unit-tested in tests/test_nightly_lint_fix_forward.py"}},
       "report-nightly-shelf-red": {
         "Open or update the App Store shelf issue": {"nightly_only": "opens or updates the NIGHTLY App Store shelf issue with an issues: write token after the nightly shelf check fails; a pull request files no issue"}}},
+    "ci-infra-overlay.yml": {
+      "fetch": {
+        "Fetch cmux-infra's cmux/scripts/ci at ci-stable (vars.CI_INFRA_PIN freezes it)": {"plumbing": true, "note": "fetches the overlay tree once per run for the jobs' overlay step; fail-soft, no check of its own"}}},
     "nightly-compilation-cache.yml": {
       "refresh-compilation-cache": {
         "Give git this job's token (self-hosted Macs get 403 on anonymous reads)": {"nightly_only": "gives git the job token on the self-hosted Macs, which get 403 on anonymous reads; pull requests run on hosted runners (tests/test_nightly_git_token_env.py)"},
