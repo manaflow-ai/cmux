@@ -34,9 +34,10 @@ FAKE_PIN = textwrap.dedent(
       key) echo {KEY} ;;
       verify-key) [[ -f "$state/dispatched" ]] && {{ echo commit={PUBLISHER}; exit 0; }}; exit 1 ;;
       active-publisher) [[ -f "$state/dispatched" ]] && echo {PUBLISHER}; exit 0 ;;
-      resolve-exact)
+      resolve-newest-published)
+        [[ "$CMUX_TUI_TREE_REQUIRE_X86_64:$CMUX_TUI_TREE_SEARCH_COMMITS" == 1:1 ]] || exit 4
         [[ -f "$state/dispatched" ]] || {{ echo "waited 2700 s for tree {KEY}" >&2; exit 1; }}
-        printf 'commit={PUBLISHER}\\nkey={KEY}\\nsource_commit=%s\\ntip_key={KEY}\\nbehind=0\\nbehind_hours=0\\n' "$CMUX_TUI_TREE_PUBLISHER_SHA" ;;
+        printf 'commit={PUBLISHER}\\nkey={KEY}\\nsource_commit=%s\\ntip_key={KEY}\\nbehind=0\\nbehind_hours=0\\n' "$RELEASE_SHA" ;;
       *) exit 2 ;;
     esac
     """
@@ -91,7 +92,7 @@ class ResolveReleaseClientTest(unittest.TestCase):
         lines = calls.splitlines()
         request = f"gh workflow run cmux-tui-tree-request.yml --repo manaflow-ai/cmux --ref feat-cmux-next -f commit={SHA}"
         self.assertIn(request, lines)
-        self.assertLess(lines.index(request), lines.index("pin resolve-exact"), calls)
+        self.assertLess(lines.index(request), lines.index("pin resolve-newest-published"), calls)
         self.assertNotIn("cmux-tui-artifacts.yml", calls, "the request published the tree; no branch dispatch")
         self.assertIn(f"source_commit={SHA}", output.splitlines())
         self.assertIn(f"key={KEY}", output.splitlines())
@@ -110,7 +111,7 @@ class ResolveReleaseClientTest(unittest.TestCase):
         self.assertRegex(job, r"(?m)^      actions: write$")
         self.assertIn("run: scripts/cmux-next/release-resolve-cmux-tui-client.sh", job)
         self.assertRegex(job, r"GH_TOKEN: \$\{\{ github\.token \}\}")
-        self.assertNotIn("pin-cmux-tui.sh resolve-exact", job, "the job must not wait without requesting")
+        self.assertNotIn("pin-cmux-tui.sh resolve-newest-published", job, "the job must not wait without requesting")
 
 
 if __name__ == "__main__":

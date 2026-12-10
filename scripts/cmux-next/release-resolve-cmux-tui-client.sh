@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# release.yml resolve-release-cmux-tui-client: this commit's own cmux-tui tree (pin-cmux-tui.sh resolve-exact),
+# release.yml resolve-release-cmux-tui-client: this commit's own universal cmux-tui tree,
 # requested first when nothing publishes it.
 #
 # Release macOS app 48193442812 (2026-12-08, a dry run dispatched at e7f058f, not the branch tip) failed after
@@ -7,7 +7,7 @@
 # builds skipped, run 48193212283), so tree b152dae was never published and nothing was going to publish it.
 # The step only waited; it never asked for the tree, and with no GH_TOKEN its run check could not tell that no
 # run was active. Now it asks first (request-tree-publish.sh: cmux-tui-tree-request.yml, which re-runs a
-# coalesced or failed run of the commit, then cmux-tui-artifacts.yml on feat-cmux-next), and resolve-exact waits
+# coalesced or failed run of the commit, then cmux-tui-artifacts.yml on feat-cmux-next), and the resolver waits
 # on that publisher with a token, so it fails fast when the requested run ends without publishing.
 #
 # Env: RELEASE_SHA (the commit), GH_TOKEN (actions: write), CMUX_TUI_TREE_WAIT_SECONDS, GITHUB_OUTPUT.
@@ -26,12 +26,17 @@ if [[ "${GITHUB_EVENT_NAME:-}" == pull_request* ]]; then
   echo "release cmux-tui client: a pull request does not request tree $key" >&2
 # request-tree-publish.sh returns at once when the tree is published or a run is publishing it.
 elif ! bash "$request" "$key" "$sha"; then
-  echo "::warning title=cmux-tui client::no publisher of tree $key could be started; resolve-exact waits for a push run and fails fast when none is active"
+  echo "::warning title=cmux-tui client::no publisher of tree $key could be started; the resolver waits for a push run and fails fast when none is active"
 fi
 
 # Prints commit=, key=, source_commit= (this commit), tip_key=, behind=0 and behind_hours=0 lines and writes
 # them to the step summary.
-resolved="$(CMUX_TUI_TREE_PUBLISHER_SHA="$sha" bash "$pin" resolve-exact)"
+# The shared tree marker may have been written by an arm64-only Nightly. The
+# universal resolver also checks this commit's own manifest. Search exactly
+# one source commit: never backdate the app or use an arm64-only CLI.
+resolved="$(CMUX_TUI_TREE_REQUIRE_X86_64=1 CMUX_TUI_TREE_SEARCH_COMMITS=1 \
+  CMUX_TUI_TREE_TIP_WAIT_SECONDS="${CMUX_TUI_TREE_WAIT_SECONDS:-2700}" \
+  bash "$pin" resolve-newest-published)"
 printf '%s\n' "$resolved"
 grep -Eq '^commit=[0-9a-f]{40}$' < <(printf '%s\n' "$resolved")
 grep -Eq '^key=[0-9a-f]{40}$' < <(printf '%s\n' "$resolved")

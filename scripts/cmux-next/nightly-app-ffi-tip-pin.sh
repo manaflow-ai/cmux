@@ -49,16 +49,18 @@
 # CMUX_SWIFTPM_ARTIFACT_STORE (tests: the checksum-keyed store; unset uses the host's).
 set -euo pipefail
 
-rev=HEAD check_only=0
+rev=HEAD check_only=0 universal=0
 while (( $# )); do
   case "$1" in
     --rev) rev="${2:?--rev needs a commit}"; shift ;;
     --check-only) check_only=1 ;;
-    *) echo "usage: $0 [--rev REV] [--check-only]" >&2; exit 2 ;;
+    --universal) universal=1 ;;
+    *) echo "usage: $0 [--rev REV] [--check-only | --universal]" >&2; exit 2 ;;
   esac
   shift
 done
 [[ "$rev" == HEAD || "$check_only" == 1 ]] || { echo "error: --rev pins nothing; pass --check-only" >&2; exit 2; }
+(( ! universal || ! check_only )) || { echo "error: --universal builds and pins the working checkout" >&2; exit 2; }
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
@@ -68,6 +70,11 @@ manifest=Packages/macOS/CmuxNext/Package.swift
 release_base="${CMUX_APP_FFI_RELEASE_BASE:-https://github.com/manaflow-ai/cmux/releases/download}"
 wait_s="${CMUX_NIGHTLY_APP_FFI_WAIT_SECONDS:-0}"
 built_index="${CMUX_APP_FFI_BUILT_INDEX:-${HOME:-/tmp}/Library/Caches/cmux-app-ffi-built}"
+if (( universal )); then
+  # Do not reuse the arm64-only artifact built for the same sources by Nightly.
+  built_index="$built_index/universal"
+  export CMUX_NIGHTLY_APP_FFI_ARCHS=arm64,x86_64
+fi
 (( check_only )) && wait_s=0
 poll_s="${CMUX_NIGHTLY_APP_FFI_POLL_SECONDS:-30}"
 remote=origin
@@ -84,6 +91,9 @@ compile_app_ffi_zip() {
     export PATH="$HOME/.cargo/bin:$PATH"
   fi
   command -v cargo >/dev/null 2>&1 || { echo "error: cargo is not available to build CCmuxAppFFI from source" >&2; exit 1; }
+  if (( universal )); then
+    (cd cmux-tui && rustup target add aarch64-apple-darwin x86_64-apple-darwin) >&2
+  fi
   out="${CMUX_NIGHTLY_APP_FFI_OUT:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/nightly-app-ffi-$$}"
   rm -rf "$out"
   mkdir -p "$out"
@@ -91,6 +101,11 @@ compile_app_ffi_zip() {
     CMUX_APP_FFI_ARCHS="${CMUX_NIGHTLY_APP_FFI_ARCHS:-arm64}" \
     CMUX_APP_FFI_PERSIST_TARGET="${CMUX_APP_FFI_PERSIST_TARGET:-1}" \
     bash scripts/cmux-next/build-app-ffi.sh >&2
+  if (( universal )); then
+    for arch in arm64 x86_64; do
+      lipo "$out/macos/libcmux_app_ffi.dylib" -verify_arch "$arch" >&2
+    done
+  fi
   bash scripts/cmux-next/stamp-app-ffi-mtimes.sh "$out/CCmuxAppFFI.xcframework" "$last" >&2
   zip_path="$out/$asset"
   (cd "$out" && ditto -c -k --keepParent CCmuxAppFFI.xcframework "$(basename "$zip_path")")
@@ -103,7 +118,11 @@ compile_app_ffi_zip() {
 pin_built_from_source() {
   local build_out zip_path checksum url
   build_out="$(mktemp)"
-  echo "app FFI tip pin: no release of cmux-app-ffi-${last:0:12} was published within ${wait_s} s; building CCmuxAppFFI from this checkout" >&2
+  if (( universal )); then
+    echo "app FFI tip pin: building or reusing verified arm64 + x86_64 CCmuxAppFFI for ${last:0:12}" >&2
+  else
+    echo "app FFI tip pin: no release of cmux-app-ffi-${last:0:12} was published within ${wait_s} s; building CCmuxAppFFI from this checkout" >&2
+  fi
   local kept="$built_index/$last" kept_sum=""
   [[ -f "$kept/checksum" && -f "$kept/$asset" ]] && kept_sum="$(tr -d '[:space:]' < "$kept/checksum")"
   if [[ "$kept_sum" =~ ^[0-9a-f]{64}$ && "$(shasum -a 256 "$kept/$asset" | awk '{print $1}')" == "$kept_sum" ]]; then
@@ -142,7 +161,7 @@ PY
     python3 -I scripts/ci/swiftpm_prefetch_binary_artifacts.py --install-built "$url" "$zip_path" "$checksum" >&2
   fi
   bash scripts/cmux-next/repin-app-ffi.sh "$last" "$checksum" "$pin_file" "$manifest"
-  echo "app FFI tip pin: no release of cmux-app-ffi-$last was published; this build compiles CCmuxAppFFI from that commit and links it ($checksum); nothing committed"
+  echo "app FFI tip pin: this build compiles CCmuxAppFFI from that commit and links it ($checksum); nothing committed"
 }
 
 specs=()
@@ -165,6 +184,12 @@ done
 [[ "$last" =~ ^[0-9a-f]{40}$ ]] || { echo "error: no commit on HEAD's history changed the FFI inputs" >&2; exit 1; }
 git diff --quiet "$last" "$rev" -- "${specs[@]}" \
   || { echo "error: the FFI sources at $rev are not those of ${last:0:12}" >&2; exit 1; }
+
+if (( universal )); then
+  # A matching source revision alone does not prove the pinned library has an Intel slice.
+  pin_built_from_source
+  exit 0
+fi
 
 if [[ "$rev" == HEAD ]]; then
   pinned="$(python3 -I scripts/ci/app_ffi_pin.py read-pin-file "$pin_file" "$manifest" | awk '{print $1}')"
