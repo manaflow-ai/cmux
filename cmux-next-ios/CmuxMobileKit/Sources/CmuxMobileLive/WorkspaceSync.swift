@@ -429,13 +429,10 @@ public final class WorkspaceSync {
                     // {} fields (about half a tab's bytes), each read here as the value it left out
                     // (`DaemonTree`); `list-workspaces-slim-v1` also leaves out the fields the phone never
                     // reads (every tab stays). A daemon that knows only the first sends that shape; an older
-                    // one drops both names and sends the whole shape. `list-workspaces-large-pages-v1`:
-                    // the first page stays 64 KiB of rows (the first rows as soon as before) and later
-                    // pages carry up to 256 KiB, a quarter of the round trips (the mobile host that
-                    // ships with that daemon deflates them to about 70 KB, well inside the reply deadline
-                    // on a 20 KB/s relay).
+                    // one drops both names and sends the whole shape. Pages after the first are sized
+                    // by the phone (`ListPageSizer`), not by a capability.
                     "capabilities": ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1",
-                                     Self.omitEmptyCapability, Self.slimRowsCapability, Self.largePagesCapability],
+                                     Self.omitEmptyCapability, Self.slimRowsCapability],
                 ]),
                 ("identify", [:]),
                 ("subscribe", ["tree_events": "deltas"]),
@@ -1202,9 +1199,9 @@ public final class WorkspaceSync {
         let resume: WholeListResume? = freshResume
         let saved: @Sendable (WholeListResume?) async -> Void = resumeSaver(for: client)
         let firstRows: (@Sendable (Data) async -> Void)? = firstRowsHandler(for: client)
-        let page: @Sendable (Data) async throws -> Data = { json in
-            let asked: [String: Any] = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
-            return try await client.requestReceiving("list-workspaces", params: asked).data
+        let sizer: ListPageSizer? = daemonCapabilities?.contains(Self.pageBytesCapability) == true ? ListPageSizer() : nil
+        let page: @Sendable (Data) async throws -> Data = ListPageSizer.sizing(sizer) { asked in
+            try await client.requestReceiving("list-workspaces", params: asked).data
         }
         return try await Self.wholeList(params: params, pages: true, snapshots: snapshots, first: first, resume: resume,
                                         macID: macID, saved: saved, firstRows: firstRows, request: page)
@@ -1368,9 +1365,9 @@ public final class WorkspaceSync {
                     // Typed one by one, as in `firstList` (the one-expression form crashed the type checker).
                     let resume: WholeListResume? = freshResume
                     let saved: @Sendable (WholeListResume?) async -> Void = resumeSaver(for: client)
-                    let page: @Sendable (Data) async throws -> Data = { json in
-                        let asked: [String: Any] = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
-                        return try await client.requestReceiving("list-workspaces", params: asked).data
+                    let sizer: ListPageSizer? = daemonCapabilities?.contains(Self.pageBytesCapability) == true ? ListPageSizer() : nil
+                    let page: @Sendable (Data) async throws -> Data = ListPageSizer.sizing(sizer) { asked in
+                        try await client.requestReceiving("list-workspaces", params: asked).data
                     }
                     // Pages cut from one snapshot when the Mac says it makes them (`snapshotList`).
                     let snapshots: Bool = daemonCapabilities?.contains(Self.snapshotCapability) == true
@@ -1496,9 +1493,6 @@ public final class WorkspaceSync {
     /// The client capability that asks for slim `list-workspaces` rows: every workspace, screen, pane and
     /// tab with only the fields `DaemonTree` and `WorkspaceProjection` read (cmux-tui `tree_json::slim_fields`).
     nonisolated static let slimRowsCapability = "list-workspaces-slim-v1"
-    /// The client capability that asks for `list-workspaces` pages after the first of up to 256 KiB of rows
-    /// instead of 64 KiB (cmux-tui `LIST_WORKSPACES_LARGE_PAGE_BYTES`).
-    nonisolated static let largePagesCapability = "list-workspaces-large-pages-v1"
 
     /// The daemon's capability for `known` on `list-workspaces`.
     nonisolated static let knownCapability = "list-workspaces-known-v1"
@@ -1507,6 +1501,8 @@ public final class WorkspaceSync {
     /// The daemon's capability for `snapshot` pages and the `since` catch-up of `list-workspaces`
     /// (`WorkspaceSync.snapshotList`). An older daemon refuses both fields, so neither is sent to it.
     nonisolated static let snapshotCapability = "list-workspaces-snapshot-v1"
+    /// The daemon's capability for `page_bytes` on a page of `list-workspaces` (``ListPageSizer``).
+    nonisolated static let pageBytesCapability = "list-workspaces-page-bytes-v1"
 
     /// `list-workspaces`' params: the held tree as `known` (`{}` before a revision) when the
     /// daemon takes it, else none. Built off the main actor so the dictionary starts in its own

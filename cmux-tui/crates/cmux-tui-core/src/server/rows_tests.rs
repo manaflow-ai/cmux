@@ -61,6 +61,7 @@ impl Wire {
                 after: None,
                 since: None,
                 snapshot: None,
+                page_bytes: None,
             },
             &self.writer,
         )

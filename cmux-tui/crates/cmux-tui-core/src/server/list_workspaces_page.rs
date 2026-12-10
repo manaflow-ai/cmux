@@ -42,6 +42,17 @@ pub const LIST_WORKSPACES_LARGE_PAGES_CAPABILITY: &str = "list-workspaces-large-
 /// The rows one `limit` page carries at most for a connection that declared
 /// [`LIST_WORKSPACES_LARGE_PAGES_CAPABILITY`]: still well under the 4 MiB frame cap.
 pub const LIST_WORKSPACES_LARGE_PAGE_BYTES: usize = 1024 * 1024;
+
+/// The daemon's capability for `page_bytes` on a `limit` page of `list-workspaces`: the client
+/// names each page's budget of row bytes, so a phone sizes pages to its link (a large page on a
+/// fast link, a small one on a slow relay, where a long reply holds every other request behind it).
+pub const LIST_WORKSPACES_PAGE_BYTES_CAPABILITY: &str = "list-workspaces-page-bytes-v1";
+
+/// A client's `page_bytes`, kept within [`LIST_WORKSPACES_PAGE_BYTES`] and
+/// [`LIST_WORKSPACES_LARGE_PAGE_BYTES`] (the reply stays well under the 4 MiB frame).
+pub(super) fn clamp_page_bytes(bytes: usize) -> usize {
+    bytes.clamp(LIST_WORKSPACES_PAGE_BYTES, LIST_WORKSPACES_LARGE_PAGE_BYTES)
+}
 /// A client capability (`set-client-info`): this connection's `list-workspaces` rows leave out
 /// their empty fields (`tree_json::omit_empty_fields`): on a real Mac a tab's 40 fields are
 /// mostly null or false, about half its bytes. A connection that does not declare it, and every

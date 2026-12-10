@@ -244,6 +244,11 @@ struct Link {
     /// The longest any one reply took from its ask to the phone, and the most wire bytes of one.
     longest: f64,
     largest: usize,
+    /// The adaptive arm (`list-workspaces-page-bytes-v1`): each page after the first names its
+    /// `page_bytes`, sized from the last reply's throughput for this many seconds of transfer.
+    adaptive: Option<f64>,
+    /// The last reply's wire and text bytes and its time from ask to phone.
+    last: (usize, usize, f64),
 }
 
 impl Link {
@@ -269,7 +274,22 @@ impl Link {
             inflating: 0.0,
             longest: 0.0,
             largest: 0,
+            adaptive: None,
+            last: (0, 0, 0.0),
         }
+    }
+
+    /// What the phone measures and asks with on the adaptive arm: the last reply's bytes over its
+    /// time (round trip included: the phone cannot tell it apart), times the seconds it wants a
+    /// page to take, in row text at that reply's deflate ratio.
+    fn next_page_bytes(&self, request: &mut Value) {
+        let Some(target) = self.adaptive else { return };
+        let (wire, text, took) = self.last;
+        if wire == 0 || took <= 0.0 {
+            return;
+        }
+        let text_bytes = wire as f64 / took * target * (text as f64 / wire as f64);
+        request["page_bytes"] = json!(text_bytes as usize);
     }
 
     fn transmit(&self, bytes: usize) -> f64 {
@@ -283,6 +303,7 @@ impl Link {
         let arrives = self.up_free + self.profile.rtt / 2.0;
         let (at, reply) = self.serve(churn, arrives, request);
         self.longest = self.longest.max(at - now);
+        self.last.2 = at - now;
         (at, reply)
     }
 
@@ -304,6 +325,7 @@ impl Link {
         self.down_free = down_start + self.transmit(wire);
         self.bytes_down += wire;
         self.largest = self.largest.max(wire);
+        self.last = (wire, text.len() + 1, 0.0);
         self.text_down += text.len() + 1;
         self.replies += 1;
         let landed = self.down_free + self.profile.rtt / 2.0;
@@ -340,6 +362,7 @@ fn pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
         let mut request = json!({"cmd": "list-workspaces", "known": {}, "limit": 100_000});
         if let Some(after) = after {
             request = json!({"cmd": "list-workspaces", "limit": 100_000, "after": after});
+            link.next_page_bytes(&mut request);
         }
         let (at, reply) = link.send(churn, now, request);
         now = at;
@@ -379,8 +402,12 @@ fn snapshot_pages(link: &mut Link, churn: &mut Churn, start: f64) -> Run {
     let mut landed: Vec<f64> = Vec::new();
     loop {
         let request = match (&snapshot, after) {
-            (Some(id), Some(after)) => json!({"cmd": "list-workspaces", "limit": 100_000,
-                                              "after": after, "snapshot": id}),
+            (Some(id), Some(after)) => {
+                let mut request = json!({"cmd": "list-workspaces", "limit": 100_000,
+                                         "after": after, "snapshot": id});
+                link.next_page_bytes(&mut request);
+                request
+            }
             _ => json!({"cmd": "list-workspaces", "known": {}, "limit": 100_000,
                         "snapshot": true}),
         };
@@ -635,6 +662,9 @@ fn list_deflate_bench() {
     let mut clock = 0.0;
     let runs = knob("CMUX_LIST_SYNC_BENCH_RUNS").and_then(|v| v.parse().ok()).unwrap_or(1usize);
     let stream = knob("CMUX_LIST_SYNC_BENCH_STREAM").as_deref() == Some("1");
+    // `CMUX_LIST_SYNC_BENCH_ADAPTIVE=2` (seconds a page should take): the adaptive arm, run with
+    // the 64 KiB page spec (its first page), every later page sized by the phone.
+    let adaptive = knob("CMUX_LIST_SYNC_BENCH_ADAPTIVE").and_then(|v| v.parse::<f64>().ok());
     for (rate, profile) in CHANGES_PER_SECOND
         .into_iter()
         .filter(|rate| listed("CMUX_LIST_SYNC_BENCH_RATES", &rate.to_string()))
@@ -654,22 +684,28 @@ fn list_deflate_bench() {
             {
                 for (first_kib, kib) in page_kibs() {
                     // Paging modes: serial (0), a window of K pages in flight, streamed.
-                    let mut modes = vec![(0usize, false)];
+                    let mut modes = vec![(0usize, false, None)];
+                    if let Some(target) = adaptive.filter(|_| (first_kib, kib) == (64, 64)) {
+                        modes.push((0, false, Some(target)));
+                    }
                     if variant.snapshot {
-                        modes.extend(windows().into_iter().map(|k| (k, false)));
+                        modes.extend(windows().into_iter().map(|k| (k, false, None)));
                         if stream {
-                            modes.push((0, true));
+                            modes.push((0, true, None));
                         }
                     }
-                    for (window, streamed) in modes {
+                    for (window, streamed, target) in modes {
                         for run_index in 0..runs {
                             let mut link = Link::new(&mux, profile, variant, clock);
                             link.writer.set_list_page_bytes(first_kib * 1024, kib * 1024);
                             link.stream = streamed;
                             link.window = window;
+                            link.adaptive = target;
                             let run = pages(&mut link, &mut churn, clock);
                             clock += run.whole + 1.0;
-                            let mode = if streamed {
+                            let mode = if let Some(target) = target {
+                                format!("adaptive{target}s")
+                            } else if streamed {
                                 "stream".to_string()
                             } else if window > 0 {
                                 format!("k{window}")
@@ -771,6 +807,39 @@ fn large_pages_keep_the_first_page_small_and_grow_the_rest() {
     assert_eq!(pages.len(), 2, "the rest fits one 1 MiB page: {pages:?}");
     assert_eq!(pages.iter().map(|(rows, _)| rows).sum::<usize>(), 600);
     assert!(pages[1].1 <= LIST_WORKSPACES_LARGE_PAGE_BYTES + 4096);
+    mux.shutdown();
+    drop(mux);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// `list-workspaces-page-bytes-v1`: a page's `page_bytes` sizes it, clamped to 64 KiB..1 MiB, and a
+/// page without it keeps the connection's budget.
+#[test]
+fn page_bytes_sizes_a_page_within_its_bounds() {
+    let root = std::env::temp_dir().join(format!("cmux-list-page-bytes-{}", std::process::id()));
+    let mux = open(&root);
+    for index in 0..600 {
+        mux.new_workspace(Some(format!("Workspace {index}: a task")), Some((80, 24))).unwrap();
+    }
+    let client = mux.local_test_client(0);
+    let writer = writer(RowShape::Full);
+    let page = |page_bytes: Option<usize>| {
+        let mut ask = json!({"cmd": "list-workspaces", "known": {}, "limit": 100_000});
+        if let Some(page_bytes) = page_bytes {
+            ask["page_bytes"] = json!(page_bytes);
+        }
+        let reply =
+            handle_command(&mux, client, serde_json::from_value(ask).unwrap(), &writer).unwrap();
+        let rows = reply["workspaces"].as_array().unwrap();
+        (rows.len(), serde_json::to_string(rows).unwrap().len())
+    };
+    let (default_rows, default_bytes) = page(None);
+    assert!(default_bytes <= LIST_WORKSPACES_PAGE_BYTES + 4096);
+    assert_eq!(page(Some(1)).0, default_rows, "below 64 KiB reads as 64 KiB");
+    let (rows, bytes) = page(Some(200 * 1024));
+    assert!(rows > default_rows * 2 && bytes <= 200 * 1024 + 4096, "{rows} rows, {bytes} bytes");
+    let (rows, bytes) = page(Some(64 * 1024 * 1024));
+    assert!(bytes <= LIST_WORKSPACES_LARGE_PAGE_BYTES + 4096, "{rows} rows, {bytes} bytes");
     mux.shutdown();
     drop(mux);
     let _ = std::fs::remove_dir_all(&root);
