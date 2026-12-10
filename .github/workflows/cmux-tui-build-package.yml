@@ -882,6 +882,26 @@ jobs:
           echo "pool warm target: $hit at $disk"
           { echo "disk=$disk"; echo "hit=$([[ "$hit" == hit ]] && echo true || echo false)"; } >> "$GITHUB_OUTPUT"
 
+      # Persistent pool runners keep HOME between jobs. Give every Linux cross leg its own
+      # target tree there; thin and fat use separate namespaces because their release profiles
+      # produce incompatible Cargo fingerprints. A non-pool runner prints no disk and continues
+      # through the existing sticky-disk or R2 paths.
+      - name: Locate the pool warm target (Linux cross)
+        id: pool-warm-target
+        if: ${{ (matrix.cross == true && runner.os == 'Linux' && !matrix.darwin_on_linux) && steps.stored.outputs.hit != 'true' }}
+        continue-on-error: true
+        env:
+          WARM_TARGET: ${{ matrix.build_target }}
+          MACHINE_CHANNEL_WARM_POOL_NAMESPACE: ${{ inputs.lto == 'thin' && 'thin' || 'fat' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          disk="$(scripts/ci/machine-channel-warm-target.sh pool-dir "$WARM_TARGET")"
+          [[ -n "$disk" ]] || exit 0
+          hit="$(scripts/ci/machine-channel-warm-target.sh probe "$disk" "$WARM_TARGET")"
+          echo "pool warm target: $hit at $disk"
+          { echo "disk=$disk"; echo "hit=$([[ "$hit" == hit ]] && echo true || echo false)"; } >> "$GITHUB_OUTPUT"
+
       # Warm start for the Linux musl legs (.github/warm-sources.json: actions-cache):
       # dependency builds keyed by the toolchain and Cargo.lock, so a new commit
       # recompiles only the workspace crates (cmux-tui's group took 346 s cold,
@@ -907,7 +927,7 @@ jobs:
       # of a 22.6 min aarch64 leg in run 45443556021 (2026-11-24), which the channel point waits for.
       - name: Key the cargo build in R2
         id: r2-cargo-key
-        if: ${{ (github.repository == 'manaflow-ai/cmux' && !startsWith(runner.name, 'blacksmith') && runner.os == 'Linux' && ((matrix.cross == true && !matrix.darwin_on_linux) || matrix.darwin_on_linux) && steps.fat-warm-x86_64.outcome != 'success' && steps.fat-warm-aarch64.outcome != 'success' && steps.fat-warm-darwin-aarch64.outcome != 'success' && steps.pool-warm-darwin.outputs.hit != 'true') && steps.stored.outputs.hit != 'true' }}
+        if: ${{ (github.repository == 'manaflow-ai/cmux' && !startsWith(runner.name, 'blacksmith') && runner.os == 'Linux' && ((matrix.cross == true && !matrix.darwin_on_linux) || matrix.darwin_on_linux) && steps.fat-warm-x86_64.outcome != 'success' && steps.fat-warm-aarch64.outcome != 'success' && steps.fat-warm-darwin-aarch64.outcome != 'success' && steps.pool-warm-darwin.outputs.hit != 'true' && steps.pool-warm-target.outputs.hit != 'true') && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         env:
           LEG: ${{ matrix.target }}-${{ inputs.lto }}
@@ -1118,6 +1138,10 @@ jobs:
           LTO: ${{ inputs.lto }}
           RELEASE_PROFILE: ${{ inputs.release_profile }}
           BUILD_CMUX_RD: ${{ inputs.build_cmux_rd }}
+          WARM_TARGET: ${{ matrix.build_target }}
+          WARM_DISK: ${{ steps.pool-warm-target.outputs.disk }}
+          MACHINE_CHANNEL_WARM_SEED_EXACT: ${{ steps.r2-cargo-target.outputs.cache-hit == 'true' }}
+          MACHINE_CHANNEL_WARM_POOL_NAMESPACE: ${{ inputs.lto == 'thin' && 'thin' || 'fat' }}
         working-directory: cmux-tui
         shell: bash
         run: |
@@ -1186,8 +1210,11 @@ jobs:
           # "Stage binary", prunes and records it, never this step: run on exit here, the prune
           # removed target/<triple> before staging read it. Without a mounted disk restore does
           # nothing.
-          disk=/home/runner/cmux-tui-fat-warm
-          [[ "$LTO" != thin ]] || disk=/home/runner/machine-channel-warm
+          disk="$WARM_DISK"
+          if [[ -z "$disk" ]]; then
+            disk=/home/runner/cmux-tui-fat-warm
+            [[ "$LTO" != thin ]] || disk=/home/runner/machine-channel-warm
+          fi
           ../scripts/ci/machine-channel-warm-target.sh restore "$disk" "$t" \
             || echo "warning: warm target restore failed; building as is" >&2
           # With build_cmux_rd, cmux-rd (its own Cargo workspace) is one more group: a glibc
@@ -1611,7 +1638,8 @@ jobs:
           DARWIN_ON_LINUX: ${{ matrix.darwin_on_linux }}
           # The stamp "Build the macOS binaries on Linux" restored against.
           DARWIN_TOOLCHAIN: ${{ steps.darwin-cross.outputs.key }}-${{ hashFiles('scripts/ci/macos-cross.sh', 'scripts/ci/macos-stubs/**') }}
-          POOL_DISK: ${{ steps.pool-warm-darwin.outputs.disk }}
+          POOL_DISK: ${{ steps.pool-warm-target.outputs.disk || steps.pool-warm-darwin.outputs.disk }}
+          MACHINE_CHANNEL_WARM_POOL_NAMESPACE: ${{ inputs.lto == 'thin' && 'thin' || 'fat' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1868,11 +1896,12 @@ jobs:
       # R2 dependency save). Dropped in "Record the warm target", the darwin leg saved neither
       # (job 140189679068). scripts/ci/machine-channel-warm-target.sh release.
       - name: Release the pool warm target
-        if: ${{ (always() && steps.pool-warm-darwin.outputs.disk != '') && steps.stored.outputs.hit != 'true' }}
+        if: ${{ (always() && (steps.pool-warm-target.outputs.disk != '' || steps.pool-warm-darwin.outputs.disk != '')) && steps.stored.outputs.hit != 'true' }}
         continue-on-error: true
         env:
           WARM_TARGET: ${{ matrix.build_target }}
-          POOL_DISK: ${{ steps.pool-warm-darwin.outputs.disk }}
+          POOL_DISK: ${{ steps.pool-warm-target.outputs.disk || steps.pool-warm-darwin.outputs.disk }}
+          MACHINE_CHANNEL_WARM_POOL_NAMESPACE: ${{ inputs.lto == 'thin' && 'thin' || 'fat' }}
         shell: bash
         run: scripts/ci/machine-channel-warm-target.sh release "$POOL_DISK" "$WARM_TARGET"
 
