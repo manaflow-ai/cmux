@@ -21,6 +21,7 @@ two cannot drift apart.
 
 from __future__ import annotations
 
+import json
 import re
 from functools import cache
 from pathlib import Path
@@ -112,6 +113,60 @@ def _owned_pattern() -> re.Pattern[str]:
 
 
 POOL_ORDER_VARIABLE = "CI_PR_POOL_ORDER"
+# A MACOS_RUNNER_* variable may name an owned pull request Mac pool: the guard's owned shape
+# (glaeda-std-xcode-26.6), its GUI pool (glaeda-gui-std-xcode-26.6) or the iOS simulator pool (glaeda-ios-sim).
+# Or the same pools under glaeda's version-free labels (cmuxterm-hq RFD 0185; Leo, 2026-11-27: "install xcode 27.2
+# across everything and not bother with the old versions again and unify labels to simplify things"): mac-std,
+# mac-light, mac-gui, mac-sim. glaeda folds a mini's root, side and pool runners into mac-std (and mac-light), so
+# under those labels a MACOS_RUNNER_* variable and a side lane variable name the same runners; what still holds is
+# never a runner name (glaeda-runner-*), a versioned side lane label (glaeda-side-*), a trusted pool's label
+# (glaeda-trusted-*, mac-trusted-*) or a GitHub-hosted image. Every job that reads one of these on a pull request
+# keeps forks off it with its own guard (head.repo.full_name).
+MACOS_RUNNER_PREFIX = "MACOS_RUNNER_"
+OWNED_MAC_LABEL = re.compile(
+    r"glaeda-(aws-)?(gui-)?(xl|std|light)-xcode-[0-9]+(\.[0-9]+)*|glaeda-ios-sim|mac-(?:std|light|gui|sim)")
+# The version-free labels, by who may hold them. The guard script's `owned` pattern (_owned_pattern()) stays the
+# versioned shape: it judges workflow text, and these labels reach a job only through a variable's value. The whole
+# set mirrors scripts/ci/pr_runner_pool.py VERSION_FREE_LABEL (the pickers' reading of the same labels).
+SIDE_MAC_LABEL = re.compile(r"mac-(?:std|light)")
+TRUSTED_MAC_LABEL = re.compile(r"mac-trusted-(?:xl|std|light|gui)")
+GATEWAY_MAC_LABEL = "mac-gateway"
+GATEWAY_VARIABLE = re.compile(r"CI_[A-Z0-9_]+_GATEWAY")
+VERSION_FREE_LABEL = re.compile(
+    r"mac-(?:std|light|gui|gateway|sim|trusted-(?:xl|std|light|gui)|(?:nightly|dev|fast)(?:-(?:xl|light))?)")
+# Anything spelled like one of them (GitHub matches labels without regard to case). `mac-mini` and `mac4` are the
+# guard's own single-host labels and never get here as fine: forbidden_reason() refuses them first or after.
+MAC_NAMESPACE = re.compile(r"mac-[a-z0-9._-]*", re.I)
+
+
+GATEWAY_REFUSED = re.compile(r"glaeda-(?:runner|trusted)-.*", re.I)
+
+
+def gateway_reason(label: str) -> str | None:
+    """Why a gateway variable may not name this label, or None. Additive to what it took before: the versioned
+    gateway label (glaeda-gateway-xcode-<v>), mac-gateway, a cloud label and an unset value all stay fine."""
+    if GATEWAY_REFUSED.fullmatch(label):
+        return "is a runner's name or a trusted pool's label, which a gateway variable never names"
+    return version_free_reason(label, None, "a gateway variable")
+
+
+def version_free_reason(label: str, allowed: re.Pattern[str] | None, holder: str) -> str | None:
+    """Why a mac-* label is not allowed in this variable, or None when the label is fine or is not a mac-* label.
+
+    `allowed` is the variable's own set (None: any version-free label that is not a trusted pool's). The guard's
+    fleet pattern knows nothing of the mac-* names, so without this every runner variable would take any of them:
+    a trusted pool's label in a pull request variable, or a label no runner carries (mac-xl), which queues forever.
+    """
+    if not MAC_NAMESPACE.fullmatch(label):
+        return None
+    if allowed is not None:
+        return None if allowed.fullmatch(label) else (
+            f"is not a version-free label {holder} may name ({allowed.pattern})")
+    if label.lower().startswith("mac-trusted"):
+        return "is a trusted pool's label, which only a trusted pool variable may name"
+    if not VERSION_FREE_LABEL.fullmatch(label):
+        return f"is not a version-free owned Mac label ({VERSION_FREE_LABEL.pattern}); no runner carries it"
+    return None
 
 
 def pool_order_reason(order: str) -> str | None:
@@ -149,15 +204,59 @@ def side_lane_reason(label: str) -> str | None:
     The picker-less side lanes (ci-owned-pool-rescue.yml lists them) read these
     variables as their whole runs-on, so they are the runner variables that may
     name an owned side label, glaeda-side-<class>-xcode-<version>: the side
-    runners a pool keeps beside its root runners. Anything else is held to the
-    workflow policy like every other runner variable.
+    runners a pool keeps beside its root runners. Or the version-free mac-std
+    or mac-light (SIDE_MAC_LABEL), where glaeda folds those side runners in
+    with the root and pool runners; no other mac-* label. Anything else is
+    held to the workflow policy like every other runner variable.
     """
-    for prefix in (SIDE_LANE_PREFIX, "glaeda-aws-side-"):
+    if SIDE_MAC_LABEL.fullmatch(label):
+        return None
+    reason = version_free_reason(label, SIDE_MAC_LABEL, "a side lane variable")
+    if reason is not None:
+        return reason
+    for prefix in (SIDE_LANE_PREFIX,):
         if label.startswith(prefix):
             candidate = "glaeda-" + label[len(prefix):]
             if _owned_pattern().fullmatch(candidate):
                 return None
     return forbidden_reason(label)
+
+
+# The side lane as what a job needs, not one pool: a JSON label array that every runs-on reading
+# vars.CI_SIDE_LANE_RUNNER takes first, when set (tests/test_ci_side_lane_capability_labels.py keeps every
+# reader on it). It holds one side pool label (glaeda-side-<class>-xcode-<v>, or glaeda-side-xcode-<v>: every
+# side runner with that Xcode, whatever its class; or the version-free mac-std or mac-light, which carry no Xcode
+# version at all) and the capability tiers the job needs. GitHub gives a job
+# a runner carrying every label, so `["glaeda-side-xcode-26.6", "glaeda-ram-48"]` reaches any 48 GiB+ side
+# runner with Xcode 26.6. The tiers are the ones cmuxterm-hq build-fleet/mini-ops/runner_labels.py
+# CAPABILITY_LABELS gives every root, side, gui and session runner from its host's measured shape.
+SIDE_LANE_LABELS_VARIABLE = "CI_SIDE_LANE_LABELS"
+SHARED_SIDE_LABEL = re.compile(r"glaeda-side-xcode-[0-9]+(?:\.[0-9]+)*")
+CAPABILITY_LABEL = re.compile(r"glaeda-(?:ram-(?:16|48|96)|cores-(?:10|12|14|30)|display)")
+
+
+def side_lane_labels_reason(value: str) -> str | None:
+    """Why a CI_SIDE_LANE_LABELS value is not allowed, or None when it is fine (empty is off)."""
+    if not value.strip():
+        return None
+    try:
+        labels = json.loads(value)
+    except (TypeError, ValueError):
+        return "is not valid JSON; it must be a JSON array of runner labels"
+    if not isinstance(labels, list) or not labels or not all(isinstance(label, str) for label in labels):
+        return "must be a non-empty JSON array of runner label strings"
+    if len(set(labels)) != len(labels):
+        return "names a label twice"
+    pools = [label for label in labels if SHARED_SIDE_LABEL.fullmatch(label) or SIDE_MAC_LABEL.fullmatch(label) or (
+        label.startswith(SIDE_LANE_PREFIX) and side_lane_reason(label) is None)]
+    if len(pools) != 1:
+        return ("must name exactly one side pool label (glaeda-side-<class>-xcode-<version>, "
+                f"glaeda-side-xcode-<version>, mac-std or mac-light), not {len(pools)}")
+    for label in labels:
+        if label not in pools and not CAPABILITY_LABEL.fullmatch(label):
+            return (f"`{label}` is not a capability label every host of a tier carries "
+                    "(glaeda-ram-16|48|96, glaeda-cores-10|12|14|30, glaeda-display)")
+    return None
 
 
 TRUSTED_POOL_VARIABLE = "CI_SEED_TRUSTED_POOL"
@@ -170,19 +269,43 @@ def trusted_pool_reason(label: str) -> str | None:
     seed-derived-data.yml seeds on this pool and nightly.yml's app build asks
     for it beside CI_NIGHTLY_TRUSTED_RUNNER on attempt 1, both with the
     ci-cache-writer R2 keys, and the app build's product is signed and shipped. So it may name only the trusted
-    owned pool, glaeda-trusted-<class>-xcode-<version>: minis with no pull
+    owned pool, glaeda-trusted-<class>-xcode-<version>, or its version-free
+    name mac-trusted-<class> (TRUSTED_MAC_LABEL): minis with no pull
     request runners, whose hook admits only main's push and schedule jobs.
-    A pull request pool label (glaeda-std-...) would put those credentials and
+    A pull request pool label (glaeda-std-..., mac-std) would put those credentials and
     that build on machines that run pull request code. Empty is fine (off).
     """
-    if not label:
+    if not label or TRUSTED_MAC_LABEL.fullmatch(label):
         return None
     if label.startswith(TRUSTED_POOL_PREFIX) and _owned_pattern().fullmatch(
         "glaeda-" + label[len(TRUSTED_POOL_PREFIX):]
     ):
         return None
     return (f"`{label}` is not a trusted owned pool label "
-            f"({TRUSTED_POOL_PREFIX}<class>-xcode-<version>)")
+            f"({TRUSTED_POOL_PREFIX}<class>-xcode-<version> or mac-trusted-<class>)")
+
+
+NIGHTLY_SLOT_VARIABLE = "CI_NIGHTLY_NEXT_BUILD_RUNNER"
+NIGHTLY_SLOT_PREFIX = "glaeda-nightly-"
+
+
+def nightly_slot_reason(label: str) -> str | None:
+    """Why CI_NIGHTLY_NEXT_BUILD_RUNNER is not allowed, or None when it is fine.
+
+    The nightly slot: glaeda's one runner per mini whose hook admits only nightly jobs, labelled
+    glaeda-nightly-<class>-xcode-<version>. nightly.yml's decide and the scheduled nightly-next canary and
+    launch smoke take it whole as runs-on behind a startsWith('glaeda-nightly-') bound, and their failure jobs
+    hold Actions and issues write tokens, so any other owned or self-hosted label is refused here. Empty is
+    fine (those jobs take Blacksmith).
+    """
+    if not label:
+        return None
+    if label.startswith(NIGHTLY_SLOT_PREFIX) and _owned_pattern().fullmatch(
+        "glaeda-" + label[len(NIGHTLY_SLOT_PREFIX):]
+    ):
+        return None
+    return (f"`{label}` is not a nightly slot label "
+            f"({NIGHTLY_SLOT_PREFIX}<class>-xcode-<version>)")
 
 
 NIGHTLY_RUNNER_VARIABLE = "CI_NIGHTLY_TRUSTED_RUNNER"
@@ -244,6 +367,13 @@ def forbidden_reason(label: str) -> str | None:
     return None
 
 
+# The classic nightly's one-mini switch (Lawrence, 2026-11-04: nightlies build on a single Mac mini): each may
+# name only its cmux15 label, which no other runner carries (cmuxterm-hq build-fleet/nightly_mini_policy_test.py).
+CLASSIC_NIGHTLY_MINI_VARIABLES = {
+    "CI_CLASSIC_NIGHTLY_MINI": "glaeda-nightly-mini",
+}
+
+
 def drifted_runner_variables(
     variables: dict[str, str],
 ) -> list[tuple[str, str, str]]:
@@ -258,14 +388,39 @@ def drifted_runner_variables(
             continue
         if name == POOL_ORDER_VARIABLE:
             reason = pool_order_reason(value.strip())
+        elif name in CLASSIC_NIGHTLY_MINI_VARIABLES:
+            # The classic one-mini nightly (tests/test_classic_nightly_one_mini.py): only cmux15's own label.
+            label = CLASSIC_NIGHTLY_MINI_VARIABLES[name]
+            reason = (None if value.strip() in ("", label) else
+                      f"must name the one nightly mini's label ({label}) or be unset")
         elif name in SIDE_LANE_VARIABLES:
             reason = side_lane_reason(value.strip())
+        elif name == SIDE_LANE_LABELS_VARIABLE:
+            reason = side_lane_labels_reason(value)
         elif name in (TRUSTED_POOL_VARIABLE, "CI_NIGHTLY_NEXT_TRUSTED_POOL"):
             reason = trusted_pool_reason(value.strip())
+        elif name == NIGHTLY_SLOT_VARIABLE:
+            reason = nightly_slot_reason(value.strip())
         elif name in (NIGHTLY_RUNNER_VARIABLE, "CI_NIGHTLY_NEXT_TRUSTED_RUNNER"):
             reason = nightly_runner_reason(value.strip())
         elif "RUNNER" not in name:
-            continue
+            # A gateway variable (CI_*_GATEWAY) is checked for what a pull request job's runs-on must never be
+            # (ci-macos.yml reads CI_SWIFT_PACKAGE_TESTS_STEP_GATEWAY as one): a runner's name, a trusted pool's
+            # label in either spelling, or a mac-* label no runner carries (mac-gateway is the one its jobs want).
+            # Every other value of it, and every other variable, is not this report's to judge.
+            if not GATEWAY_VARIABLE.fullmatch(name) or value.strip() == GATEWAY_MAC_LABEL:
+                continue
+            reason = gateway_reason(value.strip())
+        elif name.startswith(MACOS_RUNNER_PREFIX) and OWNED_MAC_LABEL.fullmatch(value.strip()):
+            # Owned Macs first is the settled routing (Leo, 2026-11-19: Linux first, then owned Macs; the cloud
+            # is an overflow switch nothing depends on). A signing job's variable is still held to an ephemeral
+            # label by check_repo_variables.py (signing_runner_variables.allowed_value).
+            reason = None
+        elif name.startswith(MACOS_RUNNER_PREFIX):
+            # Of the mac-* labels: never a trusted pool's, never one no runner carries. The rest of the
+            # version-free set (mac-gateway, mac-nightly, ...) is as it was before these labels were named here.
+            reason = (version_free_reason(value.strip(), None, "a MACOS_RUNNER_* variable")
+                      or forbidden_reason(value.strip()))
         else:
             reason = forbidden_reason(value.strip())
         if reason is not None:

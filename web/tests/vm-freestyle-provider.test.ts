@@ -8,6 +8,7 @@ import { Freestyle, FreestyleApiError } from "freestyle";
 import {
   FREESTYLE_CREATE_ATTEMPT_METADATA_KEY,
   FREESTYLE_NETWORK_FIREWALL_RULES,
+  FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS,
   FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS,
   FreestyleProvider,
   PORT_OPEN_LEASE_TTL_SECONDS,
@@ -83,9 +84,15 @@ function fakeFreestyle(input: { readonly probeExit: number; readonly guestCliExi
   return { client, creates, execs, execUsers, writes, deletes };
 }
 
-function providerWith(fake: { readonly client: Freestyle }): FreestyleProvider {
+const PRODUCTION = { VERCEL_ENV: "production" } as const;
+
+function providerWith(
+  fake: { readonly client: Freestyle },
+  environment: { readonly VERCEL_ENV?: string; readonly VERCEL_PROJECT_ID?: string } = PRODUCTION,
+): FreestyleProvider {
   return new FreestyleProvider({
     client: () => fake.client,
+    environment,
   });
 }
 
@@ -1026,12 +1033,99 @@ describe("FreestyleProvider resume policy", () => {
     const client = { vms: { ref: () => vm } } as unknown as Freestyle;
     const provider = new FreestyleProvider({
       client: () => client,
+      environment: PRODUCTION,
     });
 
     const handle = await provider.resume(VM_ID);
 
     expect(handle.status).toBe("running");
     expect(updates).toEqual([{ idleTimeoutSeconds: FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS }]);
+  });
+
+  test("outside production a wake keeps the provider idle timeout", async () => {
+    const updates: unknown[] = [];
+    const vm = {
+      start: async () => ({
+        id: VM_ID,
+        state: "running" as const,
+        snapshotId: "sh-devbox",
+        resources: { cpu: 2, memory: 4096, storage: 16384 },
+        idleTimeoutSeconds: FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS,
+        vpcs: [{ ipv4: "10.4.0.7", ipv6: "fd00:4::7" }],
+      }),
+      update: async (options: unknown) => {
+        updates.push(options);
+        return {};
+      },
+      exec: async () => ({ statusCode: 0, stdout: "", stderr: "" }),
+    };
+    const client = { vms: { ref: () => vm } } as unknown as Freestyle;
+    const provider = new FreestyleProvider({ client: () => client, environment: {} });
+
+    const handle = await provider.resume(VM_ID);
+
+    expect(handle.status).toBe("running");
+    expect(updates).toEqual([]);
+  });
+});
+
+// Dec 2, 2026: 106 Freestyle VMs tagged only `cmux: cloud` had no row in the
+// production or staging database; 77 of them ran for 35 to 84 days with no
+// idle timeout. A dev backend or preview deployment creates its machines with
+// the shared key, and its own vm-idle-pause cron stops with the stack, so
+// nothing ever paused them. Outside production the provider's idle timer is the
+// backstop, and every machine names the deployment that made it.
+describe("FreestyleProvider deployment idle backstop", () => {
+  test.each([{}, { VERCEL_ENV: "preview" }, { VERCEL_ENV: "development" }])(
+    "a machine created outside production pauses on the provider's idle timer: %j",
+    async (environment) => {
+      const fake = fakeFreestyle({ probeExit: 0 });
+      await providerWith(fake, environment).create({ image: "sh-devbox" });
+
+      expect(fake.creates[0]).toMatchObject({
+        idleTimeoutSeconds: FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS,
+        metadata: { cmux: "cloud", cmuxDeployment: environment.VERCEL_ENV ?? "development" },
+      });
+      expect(FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS).toBeGreaterThan(0);
+    },
+  );
+
+  test("a restore outside production gets the same backstop", async () => {
+    const fake = fakeFreestyle({ probeExit: 0 });
+    await providerWith(fake, { VERCEL_ENV: "preview" }).restore("snap-1");
+
+    expect(fake.creates[0]).toMatchObject({
+      idleTimeoutSeconds: FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS,
+      metadata: { cmux: "cloud", cmuxDeployment: "preview" },
+    });
+  });
+
+  test("staging runs as a Vercel production deployment: persistent, and tagged staging", async () => {
+    const fake = fakeFreestyle({ probeExit: 0 });
+    await providerWith(fake, { VERCEL_ENV: "production", VERCEL_PROJECT_ID: "prj_804LTAUdOwulMvEfcmfnU8bvGo3T" }).create({ image: "sh-devbox" });
+
+    expect(fake.creates[0]).toMatchObject({
+      idleTimeoutSeconds: FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS,
+      metadata: { cmux: "cloud", cmuxDeployment: "staging" },
+    });
+  });
+
+  test("the backstop catches a leak within a day without cutting an afternoon of quiet work", () => {
+    expect(FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS).toBeGreaterThanOrEqual(6 * 3600);
+    expect(FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS).toBeLessThanOrEqual(24 * 3600);
+  });
+
+  test("a production machine stays persistent and is tagged production", async () => {
+    const fake = fakeFreestyle({ probeExit: 0 });
+    await providerWith(fake).create({ image: "sh-devbox" });
+    await providerWith(fake).restore("snap-1");
+
+    for (const create of fake.creates) {
+      expect(create).toMatchObject({
+        idleTimeoutSeconds: FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS,
+        metadata: { cmux: "cloud", cmuxDeployment: "production" },
+      });
+    }
   });
 });
 

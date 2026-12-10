@@ -73,6 +73,39 @@ export const MAX_PRICING_USD = {
 } as const satisfies MonthlyOrYearlyPlanPricing;
 
 /**
+ * cmux NEXT Cloud plans, sold monthly only. Their Stripe Prices come from
+ * STRIPE_PRICE_NEXT_PLUS_MONTHLY / STRIPE_PRICE_NEXT_PRO_MONTHLY /
+ * STRIPE_PRICE_NEXT_MAX_MONTHLY; with a variable unset that plan is not for
+ * sale (see services/billing/nextPlans.ts).
+ */
+export const NEXT_PLUS_PRICING_USD = {
+  month: {
+    billedAmount: 10,
+    monthlyEquivalent: 10,
+    discountPercent: 0,
+    lookupKey: "cmux-next-plus-monthly-10",
+  },
+} as const satisfies MonthlyOnlyPlanPricing;
+
+export const NEXT_PRO_PRICING_USD = {
+  month: {
+    billedAmount: 50,
+    monthlyEquivalent: 50,
+    discountPercent: 0,
+    lookupKey: "cmux-next-pro-monthly-50",
+  },
+} as const satisfies MonthlyOnlyPlanPricing;
+
+export const NEXT_MAX_PRICING_USD = {
+  month: {
+    billedAmount: 200,
+    monthlyEquivalent: 200,
+    discountPercent: 0,
+    lookupKey: "cmux-next-max-monthly-200",
+  },
+} as const satisfies MonthlyOnlyPlanPricing;
+
+/**
  * New checkouts default to monthly. Pro and Max also sell yearly Prices; Go
  * and Team stay monthly, and their historical annual subscriptions remain
  * valid.
@@ -109,6 +142,7 @@ export function isPortalSwitchableLookupKey(lookupKey: string | null | undefined
  */
 export const LEGACY_PRICE_LOOKUP_KEYS = [
   "cmux-starter-monthly-20", // $20/mo; existing Plus subscriptions only
+  "cmux-next-plus-monthly-20", // $20/mo; existing cmux NEXT Plus subscriptions only
   "cmux-go-monthly-10", // $10/mo; existing Go subscriptions only
   "cmux-pro-monthly", // $30/mo
   "cmux-pro-yearly", // $240/yr

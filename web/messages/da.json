@@ -80,6 +80,11 @@
       "message": "Denne maskine starter, sættes på pause eller kører ikke, så den kan ikke gøre dette lige nu.",
       "action": "Vent et øjeblik, og prøv igen. Tjek maskinens status med cmux vm ls, og genoptag den først, hvis den er sat på pause."
     },
+    "hostRecovery": {
+      "title": "Maskinens vært bliver gendannet",
+      "message": "Denne maskines disk ligger på en Cloud-vært, der er ved at blive gendannet, så den kan ikke starte endnu. Dens filer bevares.",
+      "action": "Prøv igen om et par minutter. Slet eller genopret ikke maskinen: dens disk bevares og kommer tilbage med den. Hvis den stadig ikke starter efter en time, så kontakt support med sporings-id'et."
+    },
     "networkRuleCapacity": {
       "title": "Netværksregler har nået kapaciteten",
       "message": "Din netværkspolitik er gemt, men blev ikke anvendt: cmux Cloud har nået sin kapacitet for netværksregler.",
@@ -199,7 +204,10 @@
     "signupPendingBody": "Hvis du allerede har en konto, skal du logge ind med den metode, du brugte før. Hvis du lige har oprettet en konto, skal du bekræfte din e-mail, før du logger ind.",
     "genericTitle": "Login kunne ikke gennemføres",
     "genericBody": "Prøv igen. Kontakt support, hvis problemet fortsætter.",
-    "backToSignIn": "Tilbage til login"
+    "backToSignIn": "Tilbage til login",
+    "chatgptLinkTitle": "Log ind én gang for at forbinde ChatGPT",
+    "chatgptLinkBody": "Denne e-mail har allerede en cmux-konto. Log ind med den metode, du brugte før, så bliver ChatGPT forbundet til kontoen.",
+    "chatgptEmailUnverifiedBody": "E-mailen på din ChatGPT-konto er ikke bekræftet. Bekræft den hos OpenAI, eller log ind på en anden måde."
   },
   "cloudPublicationAccess": {
     "title": "Du har ikke adgang",
@@ -211,7 +219,8 @@
     "footer": "Adgang administreres af cmux."
   },
   "common": {
-    "downloadForMac": "Download til Mac",
+    "downloadAccessibleName": "Download til Mac",
+    "download": "Download",
     "viewOnGitHub": "Se på GitHub",
     "closeMenu": "Luk menu",
     "openMenu": "Åbn menu",
@@ -372,6 +381,7 @@
     "typingCodingAgents": "kodningsagenter",
     "typingMultitasking": "multitasking",
     "subtitle": "Gratis og open source nativ macOS-terminal bygget på Ghostty. Lodrette faner, notifikationsringe når agenter har brug for opmærksomhed, delte paneler og en <cliLink>CLI</cliLink> til programmerbarhed.",
+    "nextCallout": "Nyt: Prøv <link>cmux NEXT</link>, en forhåndsvisning af den næste cmux.",
     "features": "Funktioner",
     "faq": "FAQ",
     "communitySection": "Fællesskab",
@@ -509,7 +519,18 @@
         "grantedBody": "cmux-teamet har givet {team} adgang til Team. Der er intet abonnement at administrere.",
         "seatsUsed": "{members} af {seats} brugt",
         "overSeat": "{team} har {members} medlemmer og {seats} betalte pladser. Pladser følger antallet af medlemmer, så abonnementet opdateres af sig selv.",
-        "addSeats": "Tilføj pladser"
+        "addSeats": "Tilføj pladser",
+        "enterprise": {
+          "current": "Nuværende plan",
+          "body": "{team} har en tilpasset plan aftalt med cmux-teamet. Kontakt cmux-teamet for at ændre den.",
+          "price": "Pris",
+          "perMonth": "{amount}/måned",
+          "machines": "Cloud-maskiner",
+          "pool": "Delte vCPU'er / hukommelse",
+          "largest": "Største maskine",
+          "size": "{vcpus} vCPU / {gb} GB",
+          "noLimit": "Ingen grænse"
+        }
       },
       "teamList": {
         "heading": "Faktureringsområder",
@@ -965,7 +986,12 @@
         "deleteConfirmBody": "Dette kan ikke fortrydes og sletter alle data, der er knyttet til din konto.",
         "deleteAcknowledge": "Jeg forstår, at min konto og dens data bliver slettet permanent.",
         "deleteConfirm": "Slet konto",
-        "deleteError": "Kontoen kunne ikke slettes. Prøv igen."
+        "deleteError": "Kontoen kunne ikke slettes. Prøv igen.",
+        "deleteErrorPending": "Din konto er allerede ved at blive slettet. Prøv igen om et øjeblik.",
+        "deleteErrorRetryable": "Sletningen af kontoen kunne ikke gennemføres. Tjek din forbindelse, og prøv igen.",
+        "deleteAppStoreTitle": "Dit App Store-abonnement fortsætter med at blive fornyet",
+        "deleteAppStoreBody": "Sletning af din cmux-konto opsiger ikke dit App Store-abonnement. Apple bliver ved med at opkræve betaling, indtil du opsiger det i App Store.",
+        "deleteAppStoreManage": "Administrer abonnement i App Store"
       }
     },
     "teams": {
@@ -1243,7 +1269,10 @@
           "failed": "mislykkedes",
           "paused": "sat på pause",
           "destroyed": "slettet"
-        }
+        },
+        "wake": "Væk",
+        "waking": "Vækker…",
+        "wakeError": "Kunne ikke vække denne maskine. Prøv igen."
       },
       "network": {
         "open": "Netværk",
@@ -3517,11 +3546,206 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Forhåndsversioner af den næste cmux-app",
-    "metaTitle": "cmux NEXT NIGHTLY — Forhåndsversioner",
-    "metaDescription": "Download cmux NEXT NIGHTLY, en forhåndsvisning af den næste cmux-app, bygget automatisk fra det seneste commit. Kører ved siden af cmux med egne automatiske opdateringer.",
+    "metaTitle": "cmux — open source-multiplexeren til agentisk arbejde",
+    "metaDescription": "cmux: Open source-multiplexeren til agentisk arbejde. Ghostty-terminaler, agentchats og Chromium-browsere i én app, med Chief til at koordinere det hele.",
     "description": "cmux NEXT NIGHTLY er en forhåndsvisning af den næste version af cmux, bygget automatisk fra det seneste commit. Den installeres som cmux NIGHTLY (bundle-ID com.cmuxterm.app.nightly), så den erstatter cmux NIGHTLY og kører ved siden af cmux. Kræver en Mac med Apple silicon.",
     "download": "Download NEXT NIGHTLY til Mac",
-    "warning": "NEXT NIGHTLY-builds kan indeholde fejl eller ufærdige funktioner. Hvis noget går i stykker, så rapportér det på <githubLink>GitHub</githubLink> eller i <discordLink>#nightly-bugs på Discord</discordLink>, og skift tilbage til den stabile version."
+    "warning": "NEXT NIGHTLY-builds kan indeholde fejl eller ufærdige funktioner. Hvis noget går i stykker, så rapportér det på <githubLink>GitHub</githubLink> eller i <discordLink>#nightly-bugs på Discord</discordLink>, og skift tilbage til den stabile version.",
+    "landing": {
+      "tagline": "Open source-multiplexeren til agentisk arbejde.",
+      "subtitle": "Ghostty-terminaler, agentchats og Chromium-browsere i én app, med Chief til at koordinere det hele. Lodrette faner, notifikationsringe når agenter har brug for opmærksomhed, delte paneler og en CLI til programmerbarhed.",
+      "requirements": "Apple silicon · macOS 14 eller nyere",
+      "heroAlt": "cmux: Ghostty-terminalkolonner i en strimmel, der ruller sidelæns, med farvede arbejdsområdegrupper i sidebjælken",
+      "docsLink": "Læs dokumentationen",
+      "showcases": {
+        "split": {
+          "title": "Ét vindue. Alle agenter.",
+          "body": "Spørg, del, kør og browse uden at forlade det.",
+          "label": "cmux: et spørgsmål til en agentchat, derefter en terminal og en browser i opdelinger",
+          "points": {
+            "ask": {
+              "title": "Spørg om alt",
+              "body": "Skriv i en ny fane, så tager en agent den derfra."
+            },
+            "split": {
+              "title": "Del op",
+              "body": "⌘D åbner et panel til højre, ⇧⌘D nedenunder."
+            },
+            "terminal": {
+              "title": "Enhver CLI",
+              "body": "Codex, Claude Code eller hvad som helst i en Ghostty-terminal."
+            },
+            "models": {
+              "title": "Vælg modellen",
+              "body": "Opus, Gemini eller GPT, valgt for hver chat."
+            },
+            "extensions": {
+              "title": "Dine udvidelser",
+              "body": "Rigtige Chromium-faner med dine Chrome-udvidelser."
+            },
+            "keepGoing": {
+              "title": "Bliv ved",
+              "body": "Agenten svarer videre, mens du browser."
+            }
+          }
+        },
+        "chief": {
+          "title": "Uddeleger til Chief",
+          "body": "Fortæl Chief, hvad du vil have gjort. Den starter agenter i deres egne arbejdsområder og melder tilbage med links.",
+          "label": "cmux: Chief sender agenter afsted og rapporterer om arbejdsområder",
+          "points": {
+            "status": {
+              "title": "Status når du vil",
+              "body": ": spørg, hvad der venter på dig, og få PR'er, checks og næste skridt"
+            },
+            "images": {
+              "title": "Skærmbilleder",
+              "body": ": indsæt et, og Chief giver det videre til den agent, den starter"
+            },
+            "harness": {
+              "title": "Dit harness",
+              "body": ": kør Chief på Claude Code eller Codex med din model og indsats"
+            },
+            "home": {
+              "title": "Hjem",
+              "body": ": én chatliste til Chief og alle agenter"
+            }
+          }
+        },
+        "use": {
+          "title": "Agenter, der bruger din browser og din Mac",
+          "body": "Nævn @Browser Use eller @Computer Use i en hvilken som helst chat. Agenten arbejder i en browseropdeling ved siden af sin chat eller i dine andre apps i baggrunden.",
+          "browserLabel": "cmux: en agent åbner cmux.com i en browseropdeling og finder dokumentationen",
+          "computerLabel": "cmux: Computer Use åbner Lommeregner og lægger 9 + 10 sammen i baggrunden",
+          "points": {
+            "chromium": {
+              "title": "Rigtig Chromium",
+              "body": ": de samme faner, logins og udvidelser, som du bruger"
+            },
+            "badge": {
+              "title": "Altid synlig",
+              "body": ": et mærke på siden viser, hvilken agent der styrer"
+            },
+            "background": {
+              "title": "I baggrunden",
+              "body": ": den tager aldrig din mus, dit tastatur eller dit fokus"
+            },
+            "apps": {
+              "title": "Enhver app",
+              "body": ": Lommeregner her, eller Xcode, Figma og Systemindstillinger"
+            },
+            "sidebar": {
+              "title": "Fremskridt i sidepanelet",
+              "body": ": en spinner mens den arbejder, en ring når den er færdig"
+            }
+          }
+        },
+        "sessions": {
+          "title": "Chats, der taler sammen",
+          "body": "Nævn én chat i en anden, så læser agenten den, og arbejdet flytter sig mellem agenter uden kopiér og indsæt.",
+          "label": "cmux: to agentchats side om side, hvor den ene læser og svarer den anden",
+          "points": {
+            "models": {
+              "title": "Enhver model pr. chat",
+              "body": ": Claude i den ene, Gemini i den anden, side om side"
+            },
+            "linked": {
+              "title": "Forbundne chats",
+              "body": ": nævn en chat ved navn for at hente dens kontekst ind"
+            },
+            "running": {
+              "title": "Kører altid",
+              "body": ": chats og terminaler overlever lukning, opdateringer og nedbrud"
+            }
+          }
+        }
+      },
+      "faqTitle": "Ofte stillede spørgsmål",
+      "faqMore": "Flere spørgsmål",
+      "faq": {
+        "whatIs": {
+          "q": "Hvad er cmux?",
+          "a": "Open source-multiplexeren til agentisk arbejde og den næste version af cmux. Én indbygget Mac-app, skrevet i Swift på en Rust-kerne, samler dine agenter, Ghostty-terminaler og Chromium-browserfaner, på denne Mac, dine egne maskiner eller i cmux Cloud, koordineret af Chief."
+        },
+        "os": {
+          "q": "Er cmux et operativsystem?",
+          "a": "Nej. cmux er en app, du kører på din Mac ved siden af din editor og alt det andet. Den samler det, du allerede bruger, dine agenter, terminaler, browserfaner og maskiner, i ét vindue og holder dem kørende i baggrunden, når vinduet lukkes."
+        },
+        "ghostty": {
+          "q": "Hvordan hænger cmux sammen med Ghostty?",
+          "a": "cmux er ikke en fork af Ghostty. Den tegner hver terminal med <ghosttyLink>libghostty</ghosttyLink>, biblioteket inde i Ghostty, på samme måde som apps bruger WebKit til webvisninger. Den læser din Ghostty-konfiguration (<code>~/.config/ghostty/config</code>), så temaer, skrifttyper, farver, markøren og dine genvejstaster følger med."
+        },
+        "browser": {
+          "q": "Er browseren rigtig Chrome?",
+          "a": "Browserfaner kører Chromium, open source-motoren som Chrome er bygget på, inde i cmux. Du kan installere udvidelser fra Chrome Web Store: adgangskodeadministratorer, annonceblokkere og udviklerværktøjer virker, mens nogle få udvidelser, der kræver Chrome-funktioner, som cmux endnu ikke har, ikke gør. DevTools, profiler og import af cookies fra Chrome virker også. Enhver fane eller hjemmeside kan bruge WebKit i stedet, og nogle få streamingtjenester gør det som standard."
+        },
+        "layout": {
+          "q": "Hvordan hænger arbejdsområder, faner, kolonner, skærme og rum sammen?",
+          "a": "Et rum indeholder vinduer og arbejdsområder. Arbejdsområder stables ned ad sidebjælken. Et arbejdsområde har en eller flere skærme. En skærm er en stribe af kolonner, der ruller sidelæns, en kolonne er en stak af rækker, der ruller nedad, og en række indeholder ruder delt side om side eller stablet. Hver rude har sin egen fanebjælke. Grupper samler arbejdsområder, skærme eller faner under et navn og en farve. Se <layoutLink>Layout</layoutLink>."
+        },
+        "platform": {
+          "q": "Hvad kører den på?",
+          "a": "En Mac med Apple silicon og macOS 14 Sonoma eller nyere. Den kan også køre arbejdsområder på dine egne Mac- og Linux-maskiner via SSH og på cmux Cloud-maskiner. En iPhone-app er i beta."
+        },
+        "agents": {
+          "q": "Hvilke kodeagenter virker den med?",
+          "a": "Dem alle. Enhver agent, der kører i en terminal, virker i en cmux-terminal: Claude Code, Codex, Gemini CLI, OpenCode, Amp, Aider og resten. Agenter, der taler Agent Client Protocol, som Claude Code, Codex, OpenCode og Pi, kan også køre som chatfaner, der viser deres værktøjskald og diffs."
+        },
+        "orchestration": {
+          "q": "Kan den køre mange agenter på én gang?",
+          "a": "Ja. Chief, assistenten på Home-skærmen, starter agenter i deres egne arbejdsområder, holder øje med dem og siger til, når en har brug for dig. En subagent får sit eget arbejdsområde og sin egen chat, så du kan åbne den, læse den og stoppe den som enhver anden. <code>cmux agent launch-claude-teams</code> og <code>launch-codex-teams</code> kører holdkammerater som ruder."
+        },
+        "notifications": {
+          "q": "Hvordan virker notifikationer?",
+          "a": "Når en terminal eller agent har brug for opmærksomhed, får dens rude en notifikationsring, og dens fane, dens række i arbejdsområdelisten, skærmbjælken og Dock-mærket viser den som ulæst. De udløses af de almindelige terminalnotifikationskoder (OSC 9, 99 og 777), af agent-hooks eller af <code>cmux notify</code>. Et klik eller et tastetryk i ruden fjerner den, ⇧⌘U springer til den seneste, og du vælger, hvornår ringe forsvinder, og om macOS-bannere vises. Se <notificationsLink>Notifikationsringe</notificationsLink>."
+        },
+        "scriptable": {
+          "q": "Er cmux programmerbar?",
+          "a": "Ja. Omkring 900 kommandoer dækker hver handling i appen, og de fleste er også MCP-værktøjer: opret arbejdsområder og kolonner, del ruder, send input, læs en terminals skærm, tag skærmbilleder og styr browserfaner. Kør <code>cmux --help</code> i en cmux-terminal, eller se <cliLink>CLI- og MCP-referencen</cliLink>."
+        },
+        "remote": {
+          "q": "Kan jeg bruge den med fjernmaskiner?",
+          "a": "Ja. Tilføj en Mac mini, en Linux-maskine eller en server via SSH eller Tailscale, og dens arbejdsområder vises i din sidebjælke under dens navn. Agenter der bliver ved med at køre, når din bærbare sover, og browserfaner i et fjernarbejdsområde kan åbne den maskines localhost-porte. cmux Cloud-maskiner virker på samme måde."
+        },
+        "sessions": {
+          "q": "Hvad sker der, når appen lukker eller opdaterer?",
+          "a": "Dine terminaler og agenter bliver ved med at køre. De lever i baggrundsprocesser, ikke i appvinduet, så hverken lukning, en opdatering eller et nedbrud afslutter dem, og den nye build samler dem op med deres scrollback. Afslut og afslut sessioner stopper dem, når du vil."
+        },
+        "shortcuts": {
+          "q": "Kan jeg ændre tastaturgenveje?",
+          "a": "Ja. Enhver handling kan have en genvej. Skift dem i Indstillinger eller under <code>shortcuts.bindings</code> i <code>~/.config/cmux/cmux-next.json</code>. ⌘J og derefter ? søger i alle genveje, og genvejstasterne i din Ghostty-konfiguration gælder stadig. Se <shortcutsLink>standardgenvejene</shortcutsLink>."
+        },
+        "customize": {
+          "q": "Kan jeg tilpasse cmux?",
+          "a": "Ja. Indstillinger (⌘,) har alle muligheder, og hver af dem er også en nøgle i <code>~/.config/cmux/cmux-next.json</code>. Hvert rum kan have sit eget tema og egne terminalstandarder, sidebjælken tager dine egne sektioner, og med <code>cmux customize</code> kan du bede om en ændring med almindelige ord, se den live og derefter anvende eller kassere den."
+        },
+        "tmux": {
+          "q": "Hvordan er den sammenlignet med tmux?",
+          "a": "tmux multiplexer terminaler; cmux multiplexer agentisk arbejde: terminaler, agentchats, browserfaner og maskiner, med en indbygget Mac-app ovenpå. Den samme session vises i appen, i et terminal-UI (kør <code>cmux</code>) og fra dine andre maskiner. Den beholder tmux-forkortelser som <code>splitw</code> og <code>send-keys</code> (<code>cmux help shorthands</code>). Mange kører stadig tmux i cmux-terminaler, og det virker som normalt."
+        },
+        "skills": {
+          "q": "Har cmux skills til agenter?",
+          "a": "Ja. <code>cmux skill show</code> udskriver agentguiden til CLI'en, bygget ud fra CLI'en selv, og agenter, du starter i cmux, får cmux-værktøjerne som standard. Flere skills findes i den åbne <skillsLink>cmux-skills</skillsLink>-samling."
+        },
+        "free": {
+          "q": "Er cmux gratis?",
+          "a": "Ja. Appen, CLI'en, terminaler, browserfaner, fjernmaskiner og Home er gratis, og agenter, der bruger dit eget Claude Code- eller Codex-login eller din egen API-nøgle, koster ikke ekstra. cmux-credits betaler kun for det, cmux kører for dig: modeller via cmux og tid på Cloud-maskiner. Kildekoden ligger på <githubLink>GitHub</githubLink>."
+        },
+        "ios": {
+          "q": "Findes der en iPhone-app?",
+          "a": "Ja, i beta: svar på en agents tilladelsesforespørgsel fra din telefon. Tidlig adgang følger med <proLink>cmux Pro</proLink>."
+        },
+        "support": {
+          "q": "Hvordan kan jeg støtte cmux?",
+          "a": "cmux er gratis og open source og vil altid være det. Vil du støtte projektet og få tidlig adgang til det næste, blandt andet Cloud-maskiner og iPhone-appen, så få <proLink>cmux Pro</proLink>."
+        },
+        "feature": {
+          "q": "Jeg har fundet en fejl eller har en idé",
+          "a": "Sig til. Opret et <issuesLink>issue</issuesLink> eller en <prLink>pull request</prLink> på GitHub, skriv i <discordLink>#nightly-bugs på Discord</discordLink>, eller <mailLink>send os en e-mail</mailLink>."
+        }
+      },
+      "ctaTitle": "Dine agenter fortjener et bedre hjem."
+    }
   },
   "languageSwitcher": {
     "label": "Sprog"

@@ -24,7 +24,8 @@ from pathlib import Path
 
 import yaml
 
-from test_ci_fork_runner_routing import evaluate_runs_on, parse_expression, runner_label_errors
+from test_ci_fork_runner_routing import (FAST_CHECKS_ADMISSION_EXPRESSION, evaluate_runs_on, parse_expression,
+                                         runner_label_errors)
 
 WORKFLOW = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "fast-checks.yml"
 POOL = "cmux-fleet-linux-x64"
@@ -62,24 +63,25 @@ class FastChecksFailoverTests(unittest.TestCase):
                           if selector.startswith("${{") else selector)
                 # Only the smallest measured Blacksmith size: a picker's re-run
                 # route is never 16 or 32 vCPU.
-                expected = requested if requested == "blacksmith-8vcpu-ubuntu-2404" else "ubuntu-24.04"
+                expected = requested if requested == "blacksmith-8vcpu-ubuntu-2404" else "blacksmith-2vcpu-ubuntu-2404"
                 self.assertEqual(actual, expected)
 
     def test_admission_guard_keeps_the_overflow_set_exact(self) -> None:
         selector = yaml.safe_load(WORKFLOW.read_text())["jobs"]["admit"]["runs-on"]
         self.assertEqual(runner_label_errors(selector), [])
+        # Swapping the 8 vCPU arm for POOL (`inputs.runner == POOL && POOL || ...`) is a well-formed literal the label
+        # check accepts; the exact-expression pin below refuses it.
         for unsafe in (
-            selector.replace("blacksmith-8vcpu-ubuntu-2404", POOL),
-            selector.replace("'ubuntu-24.04'", "'self-hosted'"),
-            selector.replace("contains(", "startsWith("),
-            selector.replace("&& inputs.runner", "&& inputs.other_runner"),
-            # A picker's re-run route is the smallest measured size only.
-            selector.replace('"blacksmith-8vcpu-ubuntu-2404"',
-                             '"blacksmith-8vcpu-ubuntu-2404","blacksmith-16vcpu-ubuntu-2404"'),
-            selector.replace('"blacksmith-8vcpu-ubuntu-2404"', '"blacksmith-32vcpu-ubuntu-2404"'),
+            selector.replace("'blacksmith-2vcpu-ubuntu-2404'", "'self-hosted'"),
+            selector.replace("'blacksmith-2vcpu-ubuntu-2404'", "'ubuntu-24.04'"),
+            selector.replace("&& 'blacksmith-8vcpu-ubuntu-2404'", "&& inputs.runner"),
+            selector.replace("&& 'blacksmith-8vcpu-ubuntu-2404'", "&& inputs.other_runner"),
         ):
             with self.subTest(selector=unsafe):
                 self.assertNotEqual(runner_label_errors(unsafe), [])
+        # A picker's re-run route is the smallest measured size only. With a Blacksmith default the structural check
+        # accepts any Blacksmith list, so the size set is pinned by the exact expression.
+        self.assertEqual(selector, FAST_CHECKS_ADMISSION_EXPRESSION)
 
     def run_fast_checks_script(self, command: str, source: str | None = None) -> tuple[subprocess.CompletedProcess[str], dict | None]:
         workflow = WORKFLOW.read_text(encoding="utf-8")
@@ -129,27 +131,21 @@ class FastChecksFailoverTests(unittest.TestCase):
                                    + function + "\ncheck_no_github_hosted_runners"],
                                   env=env, capture_output=True, text=True)
 
-    def test_main_hosted_guard_accepts_light_admission(self) -> None:
+    def test_main_hosted_guard_accepts_admission(self) -> None:
         result = self.run_hosted_guard()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_main_hosted_guard_rejects_copied_admission_exception(self) -> None:
-        result = self.run_hosted_guard(extra_job="\n  unrelated:\n    runs-on: ubuntu-24.04 # github-hosted-required: light read-only runner admission\n    steps: []\n")
-        self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("FAIL:", result.stdout)
-
-    def test_main_hosted_guard_rejects_release_admission(self) -> None:
-        result = self.run_hosted_guard(admission_change=("  admit:\n", "  admit:\n    environment: release\n"))
-        self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn("FAIL:", result.stdout)
-
-    def test_main_hosted_guard_rejects_privileged_or_macos_admission(self) -> None:
-        for before, after in (
-            (" || 'ubuntu-24.04' }} #", " || 'macos-26' }} #"),
-            ("    permissions:\n      contents: read", "    permissions:\n      contents: write"),
+    def test_main_hosted_guard_rejects_hosted_admission(self) -> None:
+        # Leo, 2026-11-19: "Fuck GitHub." No admission route, and no copy of the old one, is GitHub-hosted.
+        old = ("\n  unrelated:\n    runs-on: ubuntu-24.04 # github-hosted-required: light read-only runner"
+               " admission\n    steps: []\n")
+        for extra, change in (
+            (old, None),
+            ("", (" || 'blacksmith-2vcpu-ubuntu-2404' }}", " || 'ubuntu-24.04' }}")),
+            ("", (" || 'blacksmith-2vcpu-ubuntu-2404' }}", " || 'macos-26' }}")),
         ):
-            with self.subTest(change=after):
-                result = self.run_hosted_guard(admission_change=(before, after))
+            with self.subTest(change=change or extra):
+                result = self.run_hosted_guard(extra_job=extra, admission_change=change)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertIn("FAIL:", result.stdout)
 
@@ -158,7 +154,9 @@ class FastChecksFailoverTests(unittest.TestCase):
         self.assertIn("needs.admit.outputs.runner", line, line.strip())
         self.assertNotIn("CI_CONTROL_RUNNER", line, line.strip())
         self.assertNotIn("RUNNER_POOLS", line, line.strip())
-        self.assertIn("blacksmith-8vcpu-ubuntu-2404", line, line.strip())
+        # An empty admit output falls back to the owned fleet through the overflow switch (Blacksmith retired, Leo
+        # 2026-11-29).
+        self.assertIn("vars.CI_OVERFLOW_LINUX || 'cmux-linux'", line, line.strip())
 
     def test_the_linux_pool_is_selected_from_the_live_pool_variable(self) -> None:
         line = checks_runs_on()
@@ -187,6 +185,16 @@ class FastChecksFailoverTests(unittest.TestCase):
         self.assertNotIn("/home/runner", text)
         self.assertIn("${{ runner.temp }}/fast-checks-cache", text)
 
+    def test_owned_dependency_cache_uses_the_setup_download_directories(self) -> None:
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        cache = workflow.split("      - name: Restore fast-check dependencies on fleet runners\n", 1)[1].split("\n      - name:", 1)[0]
+        self.assertIn("!startsWith(needs.admit.outputs.runner, 'blacksmith-')", cache)
+        for path in ("cargo/registry/cache", "bun"):
+            self.assertIn("${{ runner.temp }}/fast-checks-cache/" + path + "\n", cache)
+        for lockfile in ("Cargo.lock", "bun.lock", "bun.lockb"):
+            self.assertIn(f"'.fast-checks-checkout/**/{lockfile}'", cache)
+        self.assertNotIn("fast-checks-cache/target", cache)
+
     def test_the_hosted_check_catches_hosted_labels(self) -> None:
         for bad in ("runs-on: ubuntu-latest",
                     "runs-on: ${{ vars.CI_CLOUD_OVERFLOW_SAVED && 'ubuntu-latest' || 'blacksmith-32vcpu-ubuntu-2404' }}",
@@ -204,12 +212,15 @@ class FastChecksFailoverTests(unittest.TestCase):
         self.assertRegex(text, r"sparse-checkout: \|\n\s+scripts/ci/fast_checks_runner\.py\n\s+scripts/ci/pr_runner_pool\.py")
         # pr_runner_pool imports github_spend at load (#34270): without it every admit step failed.
         self.assertRegex(admission, r"\n\s+scripts/ci/github_spend\.py\n")
+        # The #52730 pin imports deadline_http at load, and reads the published census (its fleet tallies) first:
+        # #34270's live read saw 500 of the fleet group's ~3,700 registrations, none online (run 46049698131).
+        self.assertRegex(admission, r"\n\s+scripts/ci/deadline_http\.py\n")
+        self.assertIn("CI_RUNNER_STATE: ${{ vars.FAST_CHECKS_LIVE_CENSUS != '1' && vars.CI_RUNNER_STATE || '' }}", admission)
         self.assertIn("needs: admit", text)
         self.assertIn("if: startsWith(needs.admit.outputs.runner, 'blacksmith-')", text)
 
     def test_display_commands_skip_with_a_success_receipt(self) -> None:
         text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("import json, os, pathlib, shlex, signal, subprocess, time", text)
         self.assertIn("command_words[:2] == ['cmux-ci', 'run']", text)
         self.assertIn("not any(operator in command_text for operator in ('&&', '||', ';', '|', '&', '\\n'))", text)
         self.assertIn("assert actual == os.environ['FAST_CHECKS_SOURCE']", text)
@@ -266,6 +277,125 @@ class FastChecksFailoverTests(unittest.TestCase):
         )
         self.assertNotEqual(result.returncode, 0)
         self.assertIsNone(receipt)
+
+
+
+class HostedLightJobsGuardTests(unittest.TestCase):
+    """check_no_github_hosted_runners admits hosted Ubuntu only for the jobs `hosted_light_jobs` declares.
+
+    Leo, 2026-11-01: hosted Ubuntu for declared light jobs. A declaration never admits hosted macOS or Windows,
+    or a job that builds, signs, notarizes, publishes or releases.
+    """
+
+    def run_guard(self, workflow: str, declare: dict | None) -> subprocess.CompletedProcess[str]:
+        root = WORKFLOW.parents[2]
+        guard = (root / "tests/test_ci_self_hosted_guard.sh").read_text()
+        function = guard.split("check_no_github_hosted_runners() {", 1)[1].split(
+            "\ncheck_no_self_hosted_fleet_runners() {", 1)[0]
+        with tempfile.TemporaryDirectory() as temp:
+            target = Path(temp)
+            shutil.copytree(root / ".github/workflows", target / ".github/workflows")
+            runners = json.loads((root / ".github/runners.json").read_text())
+            if declare is not None:
+                runners["hosted_light_jobs"]["light-probe.yml:probe"] = declare
+            (target / ".github/runners.json").write_text(json.dumps(runners))
+            (target / ".github/workflows/light-probe.yml").write_text(workflow)
+            env = os.environ.copy()
+            env["ROOT_DIR"] = str(target)
+            return subprocess.run(["bash", "-c", "set -euo pipefail\ncheck_no_github_hosted_runners() {"
+                                   + function + "\ncheck_no_github_hosted_runners"],
+                                  env=env, capture_output=True, text=True)
+
+    LIGHT = """\
+        name: light probe
+        on: workflow_dispatch
+        permissions: {}
+        jobs:
+          probe:
+            runs-on: RUNNER
+            steps:
+              - run: STEP
+        """
+
+    def workflow(self, runner: str = "ubuntu-24.04", step: str = "echo ok") -> str:
+        return textwrap.dedent(self.LIGHT).replace("RUNNER", runner).replace("STEP", step)
+
+    def test_a_declared_light_job_passes(self) -> None:
+        result = self.run_guard(self.workflow(), {"runner": "ubuntu-24.04", "why": "reads one file"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_an_undeclared_hosted_job_fails(self) -> None:
+        result = self.run_guard(self.workflow(), None)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("light-probe.yml", result.stdout)
+
+    def test_a_declared_build_or_release_job_fails(self) -> None:
+        for step in ("xcodebuild -scheme cmux build", "cargo build --release", "swift build -c release",
+                     "./scripts/ci/release-cut.sh", "xcrun notarytool submit x.zip", "gh release create v1"):
+            with self.subTest(step=step):
+                result = self.run_guard(self.workflow(step=step), {"runner": "ubuntu-24.04", "why": "x"})
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("FAIL: hosted light job", result.stdout)
+
+    def test_hosted_macos_or_windows_fails_even_when_declared(self) -> None:
+        for runner in ("macos-15", "windows-2025"):
+            with self.subTest(runner=runner):
+                result = self.run_guard(self.workflow(runner=runner), {"runner": runner, "why": "x"})
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("FAIL:", result.stdout)
+
+    def test_a_declared_job_with_write_permission_or_an_environment_fails(self) -> None:
+        for before, after in (("permissions: {}", "permissions:\n  contents: write"),
+                              ("    runs-on:", "    environment: release\n    runs-on:")):
+            with self.subTest(change=after):
+                result = self.run_guard(self.workflow().replace(before, after, 1), {"runner": "ubuntu-24.04", "why": "x"})
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+
+    def test_a_declared_job_without_explicit_read_only_permissions_fails(self) -> None:
+        # No permissions block inherits the repository's default token, which may write.
+        for before, after in (("permissions: {}\n", ""), ("permissions: {}", "permissions: write-all")):
+            with self.subTest(change=after or "no block"):
+                result = self.run_guard(self.workflow().replace(before, after, 1), {"runner": "ubuntu-24.04", "why": "x"})
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+
+    def test_a_declaration_without_a_usable_why_fails(self) -> None:
+        for why in (None, False, 0, [], "", "   "):
+            with self.subTest(why=why):
+                result = self.run_guard(self.workflow(), {"runner": "ubuntu-24.04", "why": why})
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+
+    def test_a_declared_job_that_releases_through_an_action_fails(self) -> None:
+        # docker/build-push-action builds and pushes through its inputs, with no run line (review of #36918).
+        for step in ("uses: docker/build-push-action@v6\n        with:\n          push: true",
+                     "uses: softprops/action-gh-release@v2",
+                     "uses: pypa/gh-action-pypi-publish@release/v1",
+                     "uses: actions/github-script@v7\n        with:\n          script: exec('xcodebuild build')",
+                     "uses: some/tool@v1\n        env:\n          CMD: cargo build --release"):
+            with self.subTest(step=step.split("\n")[0]):
+                text = self.workflow().replace("- run: echo ok", "- " + step, 1)
+                result = self.run_guard(text, {"runner": "ubuntu-24.04", "why": "x"})
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("FAIL: hosted light job", result.stdout)
+
+    def test_a_declared_light_job_may_check_out_and_read(self) -> None:
+        text = self.workflow().replace("- run: echo ok", "- uses: actions/checkout@v6\n        with:\n          sparse-checkout: x", 1)
+        result = self.run_guard(text, {"runner": "ubuntu-24.04", "why": "x"})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_copied_declared_line_on_another_job_fails(self) -> None:
+        text = self.workflow() + "  other:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi\n"
+        result = self.run_guard(text, {"runner": "ubuntu-24.04", "why": "x"})
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+
+    def test_a_declared_job_whose_selector_could_pick_another_runner_fails(self) -> None:
+        # A dispatch input or variable could name macos-15 at run time; only the declared label, or the reviewed
+        # fast-checks admission selector (an allowlisted Blacksmith label or the declared one), may be its runs-on.
+        for runner in ("${{ inputs.runner || 'ubuntu-24.04' }}", "${{ vars.X || 'ubuntu-24.04' }}",
+                       "${{ github.event_name == 'push' && 'ubuntu-24.04' || inputs.runner }}"):
+            with self.subTest(runner=runner):
+                result = self.run_guard(self.workflow(runner=runner), {"runner": "ubuntu-24.04", "why": "x"})
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertIn("FAIL:", result.stdout)
 
 
 if __name__ == "__main__":

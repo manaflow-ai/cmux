@@ -33,6 +33,11 @@ import {
   isDevelopmentProAccessEnabled,
   PRO_PLAN_ID,
 } from "../billing/pro";
+import {
+  teamEntitlementOverrideFromMetadata,
+  withEntitlementOverride,
+  type TeamEntitlementOverride,
+} from "./teamEntitlementOverride";
 
 export type AuthedUser = {
   id: string;
@@ -50,6 +55,8 @@ export type AuthedUser = {
   billingPlanId: string | null;
   /** Paid seats on the resolved billing team; null for user billing or unknown. */
   billingSeats: number | null;
+  /** The resolved billing team's custom Cloud VM deal (`cmuxEntitlementOverride`); absent means none. */
+  billingEntitlementOverride?: TeamEntitlementOverride | null;
 };
 
 export type AuthedTeam = {
@@ -57,6 +64,8 @@ export type AuthedTeam = {
   displayName: string | null;
   billingPlanId: string | null;
   billingSeats: number | null;
+  /** The team's custom Cloud VM deal (`cmuxEntitlementOverride`); absent means none. */
+  entitlementOverride?: TeamEntitlementOverride | null;
 };
 
 export class SubrouterAuthorizationConfigurationError extends Error {
@@ -825,6 +834,30 @@ export async function verifyRequestIdentity(
 }
 
 /**
+ * Resolve a user the server already identified by other means (an MCP OAuth
+ * grant), with the same team, plan and account-deletion rules as
+ * `verifyRequest`. The team list is complete so a grant's team is checked
+ * against real membership. Returns null for an unknown or deleting account.
+ */
+export async function verifyStackUserById(
+  userId: string,
+  options: { readonly requestedTeamId?: string | null } = {},
+): Promise<AuthedUser | null> {
+  if (!isStackConfigured()) return null;
+  const user = await stackAuthorizationCall(
+    () => getStackServerApp().getUser(userId),
+    undefined,
+    "get_user_by_id",
+  );
+  if (!user) return null;
+  const resolved = await authedUserFromStackUser(user as unknown as StackUserLike, {
+    requestedTeamId: options.requestedTeamId,
+    forceCompleteTeamList: true,
+  });
+  return resolved?.user ?? null;
+}
+
+/**
  * A user resolved from Stack, plus whether the team list backing it is the
  * user's complete membership. Only a complete list may be snapshotted.
  */
@@ -938,7 +971,9 @@ async function authedUserFromStackUser(
       ? PRO_PLAN_ID
       : billingPlanIdFromMetadata(team.clientReadOnlyMetadata),
     billingSeats: billingSeatsFromMetadata(team.clientReadOnlyMetadata),
+    ...withEntitlementOverride("entitlementOverride", teamEntitlementOverrideFromMetadata(team.clientReadOnlyMetadata)),
   }));
+  const billingEntitlementOverride = teamEntitlementOverrideFromMetadata(billingTeam?.clientReadOnlyMetadata);
 
   return {
     user: {
@@ -955,6 +990,7 @@ async function authedUserFromStackUser(
       userBillingPlanId,
       billingPlanId,
       billingSeats,
+      ...withEntitlementOverride("billingEntitlementOverride", billingEntitlementOverride),
     },
     completeTeamList,
   };

@@ -14,12 +14,10 @@ jobs:
     # Every suite must publish the stable required context, including metadata edits.
     name: CLA policy guard
     # This control-plane workflow parses attacker-controlled YAML and shell
-    # bytes, so it runs only on a VM destroyed after one job. CI_TRUSTED_RUNNER
-    # can pick only GitHub-hosted ubuntu-24.04 or a Blacksmith Ubuntu VM (any
-    # other value falls back to Blacksmith), so a repository variable cannot
-    # redirect it to a persistent or contributor-controlled machine, and either
-    # provider can carry this required check while the other is down.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('["ubuntu-24.04","blacksmith-2vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}
+    # bytes, so it runs only on a VM destroyed after one job: the required
+    # gates' reserved one-job JIT label, which reads no repository variable and
+    # names no owned host; a fork's own copy gets GitHub-hosted.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }}
     timeout-minutes: 10
     permissions:
       contents: read
@@ -35,11 +33,15 @@ jobs:
           sparse-checkout: scripts/ci/validate-cla-policy.rb
           sparse-checkout-cone-mode: false
 
-      - name: Require GitHub-hosted or Blacksmith runner
-        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-')) || contains(runner.name, 'glaeda')
+      # Gate JIT VMs and the owned one-job runners report self-hosted. The
+      # owned ones (<box>-oc-<n> containers, <box>-el-<n> elastic runners)
+      # take one job and are gone after it. Refuse any other runner, and any
+      # persistent owned host (glaeda).
+      - name: Require GitHub-hosted, Blacksmith, gate JIT or one-job container runner
+        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-') && !startsWith(runner.name, 'cmux-gha-runner-gt-') && !contains(runner.name, '-oc-') && !contains(runner.name, '-el-')) || contains(runner.name, 'glaeda')
         run: |
           set -euo pipefail
-          echo "::error::CLA policy requires a GitHub-hosted or Blacksmith runner"
+          echo "::error::CLA policy requires a GitHub-hosted, Blacksmith, gate JIT or one-job container runner"
           exit 1
 
       - name: Verify trusted checkout
@@ -58,9 +60,14 @@ jobs:
       # read-only and scoped to this repository. The key reaches only this
       # pinned action, never the validation step, and a skipped or failed mint
       # leaves GITHUB_TOKEN, so the guard is never worse off than before.
+      # A fork head's run (and a comment, whose head the event does not name)
+      # mints only on a GitHub-hosted runner: no App token on a box we own for
+      # an outsider's event (Leo: "For these approvals, I mostly want to just
+      # make sure no outsiders can somehow hijack the things"). A skipped mint
+      # leaves GITHUB_TOKEN, as before.
       - name: Mint the glaeda-route read token
         id: glaeda-token
-        if: vars.GLAEDA_ROUTE_APP_ID != ''
+        if: vars.GLAEDA_ROUTE_APP_ID != '' && (runner.environment == 'github-hosted' || github.event.pull_request.head.repo.full_name == github.repository)
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0

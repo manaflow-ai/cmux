@@ -239,6 +239,11 @@
       "message": "This machine is starting, pausing, or not running, so it can't do this right now.",
       "action": "Wait a moment and try again. Check the machine's status with cmux vm ls, and resume it first if it is paused."
     },
+    "hostRecovery": {
+      "title": "Machine's host is being recovered",
+      "message": "This machine's disk is on a Cloud host that is being recovered, so it can't start yet. Its files are kept.",
+      "action": "Try again in a few minutes. Don't delete or recreate the machine: its disk is kept and comes back with it. If it still won't start after an hour, contact support with the trace ID."
+    },
     "networkRuleCapacity": {
       "title": "Network rules at capacity",
       "message": "Your network policy is saved but was not applied: cmux Cloud has reached its network rule capacity.",
@@ -419,7 +424,10 @@
     "signupPendingBody": "If you already have an account, sign in with the method you used before. If you just created an account, verify your email before signing in.",
     "genericTitle": "Sign-in could not be completed",
     "genericBody": "Please try again. If the problem continues, contact support.",
-    "backToSignIn": "Back to sign in"
+    "backToSignIn": "Back to sign in",
+    "chatgptLinkTitle": "Sign in once to connect ChatGPT",
+    "chatgptLinkBody": "This email already has a cmux account. Sign in with the method you used before, and ChatGPT will be connected to that account.",
+    "chatgptEmailUnverifiedBody": "The email on your ChatGPT account is not verified. Verify it with OpenAI, or sign in another way."
   },
   "cloudPublicationAccess": {
     "title": "You don't have access",
@@ -431,7 +439,8 @@
     "footer": "Access is managed by cmux."
   },
   "common": {
-    "downloadForMac": "Download for Mac",
+    "downloadAccessibleName": "Download for Mac",
+    "download": "Download",
     "viewOnGitHub": "View on GitHub",
     "closeMenu": "Close menu",
     "openMenu": "Open menu",
@@ -514,7 +523,10 @@
           "failed": "Failed",
           "paused": "Paused",
           "destroyed": "Deleted"
-        }
+        },
+        "wake": "Wake",
+        "waking": "Waking…",
+        "wakeError": "Could not wake this machine. Try again."
       },
       "network": {
         "open": "Network",
@@ -754,7 +766,8 @@
         "team_admin_required": "Only team admins can manage this team's billing.",
         "team_not_found": "That team is not available. You may have left it, or it was deleted.",
         "authorization_unavailable": "Team permissions could not be checked. Try again shortly.",
-        "personal_team_not_upgradable_to_team": "Your personal account uses Pro or Max. Create a team to buy Team."
+        "personal_team_not_upgradable_to_team": "Your personal account uses Pro or Max. Create a team to buy Team.",
+        "plan_unavailable": "That plan is not available yet."
       },
       "free": {
         "name": "Free",
@@ -832,7 +845,18 @@
         "grantedBody": "Team access was granted to {team} by the cmux team. There is no subscription to manage.",
         "seatsUsed": "{members} of {seats} used",
         "overSeat": "{team} has {members} members and {seats} paid seats. Seats follow the member count, so the subscription updates on its own.",
-        "addSeats": "Add seats"
+        "addSeats": "Add seats",
+        "enterprise": {
+          "current": "Current plan",
+          "body": "{team} is on a custom plan arranged with the cmux team. Contact the cmux team to change it.",
+          "price": "Price",
+          "perMonth": "{amount}/month",
+          "machines": "Cloud machines",
+          "pool": "Shared vCPUs / memory",
+          "largest": "Largest machine",
+          "size": "{vcpus} vCPU / {gb} GB",
+          "noLimit": "No limit"
+        }
       },
       "teamList": {
         "heading": "Billing scopes",
@@ -949,6 +973,32 @@
         "title": "Billed through the App Store",
         "body": "Your plan was purchased in the cmux iPhone app and is billed by Apple. Change or cancel it in your App Store subscriptions.",
         "manage": "Manage in the App Store"
+      },
+      "nextCloud": {
+        "heading": "cmux NEXT Cloud",
+        "currentPlan": "Current cmux NEXT plan: {plan}",
+        "granted": "(granted by cmux)",
+        "none": "None",
+        "current": "Current plan",
+        "perMonth": "per month",
+        "names": {
+          "next_plus": "cmux NEXT Plus",
+          "next_pro": "cmux NEXT Pro",
+          "next_max": "cmux NEXT Max"
+        },
+        "features": {
+          "includedMinutes": "{minutes, number} machine minutes included each month",
+          "running": "Up to {count} machines running at once",
+          "kept": "Up to {count} machines kept, running or paused",
+          "snapshots": "Up to {count} saved snapshots",
+          "largest": "Machines up to {vcpus} vCPU and {memory} GiB RAM",
+          "disk": "Disks up to {disk} GiB per machine"
+        },
+        "subscribe": "Subscribe to {plan}",
+        "upgrade": "Upgrade to {plan}",
+        "comingSoon": "Coming soon",
+        "usageNote": "Included machine minutes reset each month and do not roll over. Machines pause when they run out; a paused machine costs only its disk.",
+        "machineMinuteNote": "A machine minute is one vCPU for one minute while a machine is awake: a 2 vCPU machine uses 2 a minute, an 8 vCPU machine 8. A paused machine uses none."
       }
     },
     "testflight": {
@@ -1317,7 +1367,12 @@
         "deleteConfirmBody": "This is irreversible and deletes all data associated with your account.",
         "deleteAcknowledge": "I understand my account and its data will be deleted permanently.",
         "deleteConfirm": "Delete account",
-        "deleteError": "Could not delete the account. Try again."
+        "deleteError": "Could not delete the account. Try again.",
+        "deleteErrorPending": "Your account is already being deleted. Try again in a moment.",
+        "deleteErrorRetryable": "Account deletion couldn't finish. Check your connection and try again.",
+        "deleteAppStoreTitle": "Your App Store subscription will keep renewing",
+        "deleteAppStoreBody": "Deleting your cmux account doesn't cancel your App Store subscription. Apple keeps charging you until you cancel it in the App Store.",
+        "deleteAppStoreManage": "Manage subscription in the App Store"
       }
     },
     "teams": {
@@ -1821,7 +1876,7 @@
     "free": {
       "name": "Free",
       "price": "$0",
-      "cta": "Download for Mac",
+      "cta": "Download",
       "featuresLead": "Includes:",
       "features": [
         "Native macOS terminal built on Ghostty, fully open source",
@@ -2151,6 +2206,7 @@
     "typingProgrammability": "programmability",
     "taglineStatic": "The terminal built for multitasking, organization, and programmability.",
     "subtitle": "Free and open source native macOS terminal built on Ghostty. Vertical tabs, notification rings when agents need attention, split panes, and a <cliLink>CLI</cliLink> for programmability.",
+    "nextCallout": "New: try <link>cmux NEXT</link>, a preview of the next cmux.",
     "features": "Features",
     "faq": "FAQ",
     "communitySection": "Community",
@@ -4338,12 +4394,68 @@
       "envTmuxPane": "Fake tmux pane identifier mapped to the current cmux pane",
       "envSocket": "Path to the cmux control socket for the shim to connect to"
     },
+    "mainThread": {
+      "title": "How cmux stays responsive",
+      "metaTitle": "How cmux stays responsive: the top fixes and Chrome's main-thread model",
+      "metaDescription": "The four main-thread fixes that keep cmux responsive while Claude Code and Codex run in it, the Chrome threading model they follow, and the checks that keep them fixed.",
+      "intro": "cmux runs many Claude Code and Codex sessions side by side, and the window has to keep up with all of them. A hang, a spinning cursor, or a row that stutters as it opens almost always has one cause: something ran on the main thread and had to wait. These are the fixes that mattered most.",
+      "fixesTitle": "The top fixes",
+      "fixStdin": "A pipe write can block for minutes. Sending a prompt to a Claude Code or Codex process waits when the agent stops reading its input. Done on the main thread, that froze a Nightly for 391 seconds. The write now runs off the main thread (#39998).",
+      "fixHibernation": "Small loops grow. Putting idle workspaces to sleep walked every listed chat once for every tab, a 3 to 4.6 second hang with many Claude Code and Codex chats open. One index built per pass fixed it (#40031).",
+      "fixSpawn": "Starting a process is a blocking call too. Spawning one while closing a screen stalled the main thread for 807 ms. Process launches now go through the same checked seams as file and socket reads.",
+      "fixWrites": "Saving state wrote files on the main thread. Every store now writes through one background writer that keeps only the newest bytes for each file, writes once per window, and flushes at quit (#54456).",
+      "chromeTitle": "What we borrowed from Chrome",
+      "chromeUiThread": "The UI thread never blocks. Chrome's browser UI thread handles input and paints. Disk, network, waits on other processes and long computation run elsewhere, because time the UI thread spends busy is time the person sees.",
+      "chromeTasks": "Work is posted, and the answer comes back as a task. Chrome posts work to sequences that run one task at a time on whichever pool thread is free. PostTaskAndReply runs the work there and posts the reply back to the thread that asked. Messages take the place of shared memory and locks.",
+      "chromeEnforced": "The rule is checked in code. ScopedBlockingCall marks every call that may block, ThreadRestrictions asserts in debug builds when one runs on a thread that must not block, and HangWatcher reports hangs with their stacks.",
+      "chromeProcesses": "A slow process can't freeze the browser. Renderer, GPU and utility processes run on their own, and the browser process never waits on one synchronously.",
+      "ruleTitle": "The rule behind them",
+      "ruleIntro": "The main thread dispatches input, makes the smallest change to visible state, and commits the frame. Disk, network, child processes, waits and long work run on named lanes off the main thread, and their results come back to it as a message, the way Chrome's PostTaskAndReply does:",
+      "ruleCodeNote": "Each lane has an owner, a priority and a bound, so a slow disk or a busy agent queues work instead of freezing the window.",
+      "keepTitle": "How they stay fixed",
+      "keepDesc": "Blocking calls go through checked seams that record any call made on the main thread, a watchdog reports stalls and hangs, and a pre-push check refuses new blocking calls in main-thread code. Nightly builds keep the seam checks on, so a hang someone hits points at the line that caused it.",
+      "debugTitle": "Seeing a hang in a cmux NEXT Nightly?",
+      "debugDesc": "Stream the blocking log while you reproduce it, then attach the lines to your report:",
+      "readMoreTitle": "Further reading",
+      "readThreading": "Threading and Tasks in Chrome",
+      "readFaq": "Threading and Tasks in Chrome: FAQ",
+      "readScopedBlocking": "scoped_blocking_call.h",
+      "readHangWatcher": "hang_watcher.h",
+      "readRepoDoc": "The main thread: borrowing Chrome's model (contributor notes in the cmux repository)"
+    },
     "navItems": {
+      "mainThread": "How cmux Stays Responsive",
+      "engineeringSection": "Engineering",
       "computerUse": "Computer Use",
       "gettingStarted": "Getting Started",
       "tui": "cmux TUI",
       "concepts": "Concepts",
       "base": "Base",
+      "nextSection": "cmux-next",
+      "nextGettingStarted": "Getting started",
+      "nextStart": "Start here",
+      "nextUpdates": "Install and update",
+      "nextHome": "Home and Chief",
+      "nextAgents": "Agents and subagents",
+      "nextOwnKeys": "Your own API keys",
+      "nextAgentSpend": "Agent spend",
+      "nextOpenModels": "Open-weight models",
+      "nextWorkspaces": "Workspaces, panes, tabs",
+      "nextLayout": "Layout",
+      "nextBrowser": "Browser",
+      "nextNotifications": "Notification rings",
+      "nextMarkdown": "Markdown and files",
+      "nextCloud": "Cloud machines",
+      "nextShortcuts": "Keyboard shortcuts",
+      "nextCli": "CLI and MCP reference",
+      "nextMcp": "MCP server",
+      "nextSpaces": "Spaces and columns",
+      "nextPalette": "Command palette",
+      "nextRemote": "Remote machines and Tailscale",
+      "nextServer": "cmux server",
+      "nextPlans": "Plans and credits",
+      "nextSettings": "Settings reference",
+      "nextArchitecture": "Architecture",
       "workspaceGroups": "Workspace Groups",
       "configuration": "Configuration",
       "sessionRestore": "Session Restore",
@@ -5083,8 +5195,15 @@
       "fallback": "If cmux does not open, install cmux and click Open in cmux again. cmux opens the session only if this Mac can already reach it.",
       "nameLabel": "Name: {value}",
       "hostLabel": "Host: {value}",
-      "harnessLabel": "Harness: {value}",
-      "reference": "This link names an agent session by a private reference, not by its machine or session. It does not open from this page; team members look the reference up with their own tools."
+      "harnessLabel": "Harness: {value}"
+    },
+    "screen": {
+      "metaTitle": "Open Mac screen in cmux",
+      "metaDescription": "Open a Mac's screen in cmux, view-only, from the web, with install fallback when cmux is not available.",
+      "title": "Open Mac screen",
+      "intro": "This link shows a Mac's screen in cmux, view-only. cmux opens it only if this device can already reach that Mac. The link itself grants no access.",
+      "fallback": "If cmux does not open, install cmux and click Open in cmux again. cmux shows the screen only if you are signed in to the account that owns that Mac.",
+      "ignoredParams": "cmux ignores parameters it does not use: {params}. The screen still opens."
     }
   },
   "download": {
@@ -5167,11 +5286,235 @@
   "next": {
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Preview builds of the next cmux app",
-    "metaTitle": "cmux NEXT NIGHTLY — Preview Builds",
-    "metaDescription": "Download cmux NEXT NIGHTLY, a preview of the next cmux app built automatically from its latest commit. Runs alongside cmux with its own auto-updates.",
+    "metaTitle": "cmux — the open-source multiplexer for agentic work",
+    "metaDescription": "cmux: The open-source multiplexer for agentic work. Ghostty terminals, agent chats, and Chromium browsers in one app with Chief coordinating it all.",
     "description": "cmux NEXT NIGHTLY is a preview of the next version of cmux, built automatically from its latest commit. It installs as cmux NIGHTLY (bundle ID com.cmuxterm.app.nightly), so it replaces cmux NIGHTLY and runs alongside cmux. It requires a Mac with Apple silicon.",
     "download": "Download NEXT NIGHTLY for Mac",
-    "warning": "NEXT NIGHTLY builds may contain bugs or incomplete features. If something breaks, report it on <githubLink>GitHub</githubLink> or in <discordLink>#nightly-bugs on Discord</discordLink>, and switch back to the stable release."
+    "warning": "NEXT NIGHTLY builds may contain bugs or incomplete features. If something breaks, report it on <githubLink>GitHub</githubLink> or in <discordLink>#nightly-bugs on Discord</discordLink>, and switch back to the stable release.",
+    "landing": {
+      "tagline": "The open-source multiplexer for agentic work.",
+      "taglineCycle": {
+        "before": "The open-source ",
+        "after": " multiplexer for agentic work.",
+        "words": [
+          "coding",
+          "chat",
+          "Chrome",
+          "Claude",
+          "Codex",
+          "Cursor",
+          "Chief of Staff",
+          "co-pilot",
+          "collaborative",
+          "collective",
+          "companion",
+          "context",
+          "compute",
+          "core",
+          "canvas",
+          "cowork",
+          "company",
+          "customizable",
+          "continual",
+          "cloud",
+          "CLI",
+          "CI/CD",
+          "computer-use"
+        ]
+      },
+      "subtitle": "Ghostty terminals, agent chats, and Chromium browsers in one app with Chief coordinating it all. Vertical tabs, notification rings when agents need attention, split panes, and a CLI for programmability.",
+      "requirements": "Apple silicon · macOS 14 or later",
+      "heroAlt": "cmux: Ghostty terminal columns in a strip that scrolls sideways, with colored workspace groups in the sidebar",
+      "docsLink": "Read the docs",
+      "showcases": {
+        "split": {
+          "title": "One window. Every agent.",
+          "body": "Ask, split, run and browse without leaving it.",
+          "label": "cmux: asking an agent chat a question, then opening a terminal and a browser in splits",
+          "points": {
+            "ask": {
+              "title": "Ask anything",
+              "body": "Type in a New Tab and an agent takes it from there."
+            },
+            "split": {
+              "title": "Split it",
+              "body": "⌘D opens a pane to the right, ⇧⌘D below."
+            },
+            "terminal": {
+              "title": "Run any CLI",
+              "body": "Codex, Claude Code or anything else, in a Ghostty terminal."
+            },
+            "models": {
+              "title": "Pick the model",
+              "body": "Opus, Gemini or GPT, chosen per chat."
+            },
+            "extensions": {
+              "title": "Bring your extensions",
+              "body": "Real Chromium tabs with your Chrome extensions."
+            },
+            "keepGoing": {
+              "title": "Keep going",
+              "body": "The agent keeps answering while you browse."
+            }
+          }
+        },
+        "chief": {
+          "title": "Delegate to Chief",
+          "body": "Tell Chief what you want done. It starts agents in their own workspaces and reports back with links.",
+          "label": "cmux: Chief sending agents off and reporting on workspaces",
+          "points": {
+            "status": {
+              "title": "Status on demand",
+              "body": ": ask what needs you and get PRs, checks and next steps"
+            },
+            "images": {
+              "title": "Screenshots",
+              "body": ": paste one and Chief hands it to the agent it starts"
+            },
+            "harness": {
+              "title": "Your harness",
+              "body": ": run Chief on Claude Code or Codex, with your model and effort"
+            },
+            "home": {
+              "title": "Home",
+              "body": ": one chat list for Chief and every agent"
+            }
+          }
+        },
+        "use": {
+          "title": "Agents that use your browser and your Mac",
+          "body": "Mention @Browser Use or @Computer Use in any chat. The agent works in a browser split beside its chat, or in your other apps in the background.",
+          "browserLabel": "cmux: an agent opening cmux.com in a browser split and finding the docs",
+          "computerLabel": "cmux: Computer Use opening Calculator and adding 9 + 10 in the background",
+          "points": {
+            "chromium": {
+              "title": "Real Chromium",
+              "body": ": the same tabs, logins and extensions you use"
+            },
+            "badge": {
+              "title": "Always visible",
+              "body": ": a badge on the page shows which agent is driving"
+            },
+            "background": {
+              "title": "In the background",
+              "body": ": it never takes your mouse, keyboard or focus"
+            },
+            "apps": {
+              "title": "Any app",
+              "body": ": Calculator here, or Xcode, Figma and System Settings"
+            },
+            "sidebar": {
+              "title": "Progress in the sidebar",
+              "body": ": a spinner while it works, a ring when it is done"
+            }
+          }
+        },
+        "sessions": {
+          "title": "Chats that talk to each other",
+          "body": "Mention one chat in another and the agent reads it, so work moves between agents without copy and paste.",
+          "label": "cmux: two agent chats side by side, one reading and answering the other",
+          "points": {
+            "models": {
+              "title": "Any model per chat",
+              "body": ": Claude in one, Gemini in the other, side by side"
+            },
+            "linked": {
+              "title": "Linked chats",
+              "body": ": mention a chat by name to bring in its context"
+            },
+            "running": {
+              "title": "Always running",
+              "body": ": chats and terminals survive quits, updates and crashes"
+            }
+          }
+        }
+      },
+      "faqTitle": "FAQ",
+      "faqMore": "More questions",
+      "faq": {
+        "whatIs": {
+          "q": "What is cmux?",
+          "a": "The open-source multiplexer for agentic work, and the next version of cmux. One native Mac app, written in Swift on a Rust core, holds your agents, Ghostty terminals and Chromium browser tabs, on this Mac, your own machines or cmux Cloud, with Chief to coordinate them."
+        },
+        "os": {
+          "q": "Is cmux an operating system?",
+          "a": "No. cmux is an app you run on your Mac beside your editor and everything else. It multiplexes what you already use, your agents, terminals, browser tabs and machines, into one window, and keeps them running in the background when the window closes."
+        },
+        "ghostty": {
+          "q": "How does cmux relate to Ghostty?",
+          "a": "cmux is not a fork of Ghostty. It draws every terminal with <ghosttyLink>libghostty</ghosttyLink>, the library inside Ghostty, the same way apps use WebKit for web views. It reads your Ghostty config (<code>~/.config/ghostty/config</code>), so themes, fonts, colors, the cursor and your keybindings carry over."
+        },
+        "browser": {
+          "q": "Is the browser real Chrome?",
+          "a": "Browser tabs run Chromium, the open-source engine Chrome is built on, inside cmux. You can install extensions from the Chrome Web Store: password managers, ad blockers and developer tools work, and a few extensions that need Chrome features cmux does not have yet do not. DevTools, profiles and cookie import from Chrome work too. Any tab or site can use WebKit instead, and a few streaming sites do by default."
+        },
+        "layout": {
+          "q": "How do workspaces, tabs, columns, screens and spaces fit together?",
+          "a": "A space holds windows and workspaces. Workspaces stack down the sidebar. A workspace has one or more screens. A screen is a strip of columns that scrolls sideways, a column is a stack of rows that scrolls down, and a row holds panes split side by side or stacked. Each pane has its own row of tabs. Groups gather workspaces, screens or tabs under a name and a color. See <layoutLink>Layout</layoutLink>."
+        },
+        "platform": {
+          "q": "What does it run on?",
+          "a": "A Mac with Apple silicon and macOS 14 Sonoma or later. It can also run workspaces on your own Mac and Linux machines over SSH, and on cmux Cloud machines. An iPhone app is in beta."
+        },
+        "agents": {
+          "q": "Which coding agents does it work with?",
+          "a": "All of them. Any agent that runs in a terminal works in a cmux terminal: Claude Code, Codex, Gemini CLI, OpenCode, Amp, Aider and the rest. Agents that speak the Agent Client Protocol, such as Claude Code, Codex, OpenCode and Pi, can also run as chat tabs that show their tool calls and diffs."
+        },
+        "orchestration": {
+          "q": "Can it run many agents at once?",
+          "a": "Yes. Chief, the assistant on the Home screen, starts agents in their own workspaces, watches them and tells you when one needs you. A subagent gets its own workspace and chat, so you can open it, read it and stop it like any other. <code>cmux agent launch-claude-teams</code> and <code>launch-codex-teams</code> run teammates as panes."
+        },
+        "notifications": {
+          "q": "How do notifications work?",
+          "a": "When a terminal or agent needs attention, its pane gets a notification ring, and its tab, its workspace row, the screen bar and the Dock badge show it as unread. They fire from the standard terminal notification codes (OSC 9, 99 and 777), from agent hooks, or from <code>cmux notify</code>. A click or a keystroke in the pane clears it, ⇧⌘U jumps to the latest one, and you choose when rings clear and whether macOS banners show. See <notificationsLink>Notification rings</notificationsLink>."
+        },
+        "scriptable": {
+          "q": "Is cmux programmable?",
+          "a": "Yes. About 900 commands cover every action in the app, and most are also MCP tools: make workspaces and columns, split panes, send input, read a terminal's screen, take screenshots and drive browser tabs. Run <code>cmux --help</code> in a cmux terminal, or see the <cliLink>CLI and MCP reference</cliLink>."
+        },
+        "remote": {
+          "q": "Can I use it with remote machines?",
+          "a": "Yes. Add a Mac mini, a Linux box or a server over SSH or Tailscale, and its workspaces show in your sidebar under its name. Agents there keep running when your laptop sleeps, and browser tabs in a remote workspace can open that machine's localhost ports. cmux Cloud machines work the same way."
+        },
+        "sessions": {
+          "q": "What happens when the app quits or updates?",
+          "a": "Your terminals and agents keep running. They live in background processes, not in the app window, so quitting, an update or a crash does not end them, and the new build picks them up with their scrollback. Quit and End Sessions stops them when you want."
+        },
+        "shortcuts": {
+          "q": "Can I change keyboard shortcuts?",
+          "a": "Yes. Any action can have a shortcut. Change them in Settings, or under <code>shortcuts.bindings</code> in <code>~/.config/cmux/cmux-next.json</code>. ⌘J then ? searches every shortcut, and the keybindings in your Ghostty config still apply. See the <shortcutsLink>default shortcuts</shortcutsLink>."
+        },
+        "customize": {
+          "q": "Can I customize cmux?",
+          "a": "Yes. Settings (⌘,) has every option, and each one is also a key in <code>~/.config/cmux/cmux-next.json</code>. Each space can have its own theme and terminal defaults, the sidebar takes your own sections, and <code>cmux customize</code> lets you ask for a change in plain words, preview it live, then apply or discard it."
+        },
+        "tmux": {
+          "q": "How does it compare to tmux?",
+          "a": "tmux multiplexes terminals; cmux multiplexes agentic work: terminals, agent chats, browser tabs and machines, with a native Mac app on top. The same session shows in the app, in a terminal UI (run <code>cmux</code>), and from your other machines. It keeps tmux-style shorthands such as <code>splitw</code> and <code>send-keys</code> (<code>cmux help shorthands</code>). Plenty of people still run tmux inside cmux terminals, and that works as usual."
+        },
+        "skills": {
+          "q": "Does cmux have skills for agents?",
+          "a": "Yes. <code>cmux skill show</code> prints the agent guide to the CLI, built from the CLI itself, and agents you start in cmux get the cmux tools by default. More skills are in the open <skillsLink>cmux-skills</skillsLink> collection."
+        },
+        "free": {
+          "q": "Is cmux free?",
+          "a": "Yes. The app, the CLI, terminals, browser tabs, remote machines and Home are free, and agents that use your own Claude Code or Codex sign-in or your own API key cost nothing extra. cmux credits pay only for what cmux runs for you: models through cmux and Cloud machine time. The source is on <githubLink>GitHub</githubLink>."
+        },
+        "ios": {
+          "q": "Is there an iPhone app?",
+          "a": "Yes, in beta: answer an agent's permission prompt from your phone. Early access comes with <proLink>cmux Pro</proLink>."
+        },
+        "support": {
+          "q": "How can I support cmux?",
+          "a": "cmux is free and open source, and always will be. To back it and get early access to what's next, including Cloud machines and the iPhone app, get <proLink>cmux Pro</proLink>."
+        },
+        "feature": {
+          "q": "I found a bug or have an idea",
+          "a": "Tell us. Open an <issuesLink>issue</issuesLink> or a <prLink>pull request</prLink> on GitHub, post in <discordLink>#nightly-bugs on Discord</discordLink>, or <mailLink>email us</mailLink>."
+        }
+      },
+      "ctaTitle": "Your agents deserve a better home."
+    }
   },
   "languageSwitcher": {
     "label": "Language"
@@ -7307,6 +7650,11 @@
       "sessionsTitle": "Headless sessions and attach",
       "sessionsIntro": "Headless mode keeps the mux backend and its terminals running without a local interface. Attach from another terminal when you need the UI.",
       "sessionsBody": "The default session is main. Named sessions use separate Unix sockets. Detaching leaves a headless server running, so a later attach restores the same tree and terminal state.",
+      "serverTitle": "Keep a session running as a service",
+      "serverIntro": "cmux server install keeps the main session running as a service, so it starts again after a reboot, with no one logged in. On Linux it writes a systemd user unit and turns on lingering; on macOS it writes a LaunchAgent. It needs no sudo, and the session listens only on a Unix socket that only your account can open.",
+      "serverSsh": "To set up another machine that you reach with SSH, give it as ssh://[user@]host[:port]. cmux installs itself there with the install script, starts the service, checks that the session answers, and adds the machine to the cmux app here. It shows each command and asks before it runs it; --yes runs every step without asking. Host-key checking stays as your SSH config has it, and agent, X11 and port forwarding are off.",
+      "serverOptions": "--user starts the service when you log in and stops it when you log out, and leaves lingering as it is. --channel stable or --channel nightly picks the build that goes on the other machine. On a machine where you already are, the install script does the same with --server:",
+      "serverNote": "The service commands ship in cmux NIGHTLY builds. install stops when a cmux-server unit or LaunchAgent that cmux did not write is in the way, and uninstall leaves such a unit as it is.",
       "remoteTitle": "Remote machines",
       "remoteIntro": "Enable the machine rail to switch between the current session and configured Unix-socket or SSH targets.",
       "remoteBody": "The remote machine must already run a headless cmux session, and noninteractive SSH must find the cmux binary. cmux uses strict host-key checking and disables agent forwarding and port forwarding.",
@@ -7577,5 +7925,117 @@
     "dbUpdated": "Database: {time}",
     "noOwner": "No cmux owner",
     "none": "None."
+  },
+  "extensions": {
+    "section": "Extensions",
+    "setupsSection": "Setups",
+    "metaTitle": "cmux extensions: plugins, themes and snippets for cmux",
+    "metaDescription": "Browse community plugins, themes, snippets and setups for cmux, the macOS app for AI coding agents. Each lives in its creator's git repo and installs in one click.",
+    "setupsMetaTitle": "cmux setups: whole cmux customizations from git",
+    "setupsMetaDescription": "Browse cmux setups: a theme, sidebar, keymap, widgets and extensions from one git repo, reviewed and installed into the cmux Mac app in one step.",
+    "title": "Extensions",
+    "intro": "Plugins, themes, snippets and whole setups for cmux, built in the open. Each one lives in its creator's git repo, is listed by a reviewed pull request, and installs at a pinned release.",
+    "setupsTitle": "Setups",
+    "setupsIntro": "A whole cmux customization in one git repo: theme, sidebar, keymap, widgets and extensions. Reviewed, pinned to a release, and installed in one step.",
+    "tierAll": "All",
+    "tierPlugin": "Plugins",
+    "tierTheme": "Themes",
+    "tierSnippet": "Snippets",
+    "tierSetup": "Setups",
+    "tierPluginOne": "Plugin",
+    "tierThemeOne": "Theme",
+    "tierSnippetOne": "Snippet",
+    "tierSetupOne": "Setup",
+    "searchPlaceholder": "Search",
+    "sortLabel": "Sort",
+    "sortPopular": "Most downloaded",
+    "sortUpdated": "Recently updated",
+    "sortName": "Name",
+    "noMatches": "Nothing matches that search.",
+    "emptyTitle": "No listings yet",
+    "emptyBody": "Be the first: list your repo below.",
+    "unavailableTitle": "The listings could not be loaded right now",
+    "unavailableBody": "Try again in a minute. You can still list your own repo below.",
+    "listTitle": "List your extension",
+    "listSetupTitle": "List your setup",
+    "listStep1": "Put <code>cmux-app.v2.json</code> (a plugin), a theme file or a snippet in a public git repo, with a README.",
+    "listSetupStep1": "Put <code>cmux-setup.json</code> at the root of a public git repo, with a README.",
+    "scaffoldHint": "Start one with <code>{command}</code>.",
+    "listStep2": "Publish a release: <code>cmux ext publish</code> prints the command that attaches the package.",
+    "listStep3": "Open a pull request adding an entry to <code>{file}</code> in <code>{repo}</code>. Once it is merged, the listing shows here and in the app.",
+    "listOpenPr": "Add to {file}",
+    "by": "by {publisher}",
+    "install": "Install",
+    "downloads": "{count, plural, one {# download} other {{display} downloads}}",
+    "stars": "{count, plural, one {# star} other {{display} stars}}",
+    "updatedOn": "updated {date}",
+    "requires": "Requires cmux {version} or later",
+    "viewSourceOn": "View source on {host}",
+    "forkAndCustomize": "Fork and customize",
+    "license": "License",
+    "publisher": "Publisher",
+    "categories": "Categories",
+    "type": "Type",
+    "latestRelease": "Latest release",
+    "downloadsLabel": "Downloads",
+    "version": "Commit",
+    "updated": "Last updated",
+    "readme": "README",
+    "details": "Details",
+    "setupContents": "What this setup installs",
+    "badgeTitle": "Get the badge",
+    "badgeBody": "Add this to your README so people can find and install it from cmux.com.",
+    "copy": "Copy",
+    "copied": "Copied",
+    "moreBy": "More by {owner}",
+    "authorTitle": "{owner} on cmux",
+    "authorIntro": "Plugins, themes, snippets and setups by {owner}, installable in one click.",
+    "installTitle": "Install {name}",
+    "installIntro": "Opening cmux to install {name}. cmux shows what it can access before anything runs.",
+    "installOpen": "Open in cmux",
+    "installNoCmux": "Don't have cmux yet?",
+    "installDownload": "Download cmux",
+    "installDownloadBody": "Download cmux for macOS and open it, then come back to this page: it hands {name} to cmux, which asks before installing.",
+    "installBack": "Back to {name}",
+    "installCommand": "Or install it from the command line:",
+    "pinned": "Pinned to the reviewed release.",
+    "remixTitle": "Fork and customize {name}",
+    "remixIntro": "Opening cmux with an agent ready to copy {name} into a repo of your own and change it the way you want.",
+    "notListed": "{name} is not listed on cmux.com, so the cmux team has not reviewed it. cmux shows what it can access before you install it.",
+    "listOrLink": "Or skip the pull request: link your repo from GitHub and it gets its page now, kept up to date from the repo.",
+    "linkYourRepo": "Link your repo",
+    "linkMetaTitle": "Link your repo | cmux extensions",
+    "linkTitle": "Link your repo",
+    "linkIntro": "Pick one of your public GitHub repos with a cmux-app.json manifest, or a cmux-theme.json, cmux-snippet.json or cmux-setup.json at its root. It gets its own page on cmux.com right away and refreshes itself from the repo.",
+    "linkUnreviewed": "Linked repos are community listings: cmux has not reviewed them. To be reviewed, open a pull request to {repo}.",
+    "linkUnavailableTitle": "cmux sign-in could not be checked",
+    "linkUnavailableBody": "Try again in a minute.",
+    "linkRetry": "Try again",
+    "linkLoading": "Loading…",
+    "linkConnectTitle": "Connect GitHub",
+    "linkConnectBody": "cmux reads the repos your GitHub account can see through the cmux GitHub App. Only public repos can be linked.",
+    "linkConnect": "Connect GitHub",
+    "linkConnectUnavailable": "GitHub cannot be connected from here right now. Try again in a minute.",
+    "linkConnectedAs": "Connected to GitHub as {login}",
+    "linkSearch": "Search your repos",
+    "linkEmpty": "No public repos found.",
+    "linkHiddenPrivate": "Private repos hidden: {count}. Only public repos can be linked.",
+    "linkMore": "Load more",
+    "linkAction": "Link",
+    "linking": "Linking…",
+    "linkRefresh": "Refresh",
+    "linkView": "View page",
+    "linkUnlink": "Unlink",
+    "unlinking": "Unlinking…",
+    "linkReviewedBadge": "Reviewed",
+    "linkCommunityBadge": "Community",
+    "linkDone": "{repo} is linked. Its page:",
+    "linkAlreadyReviewed": "{repo} is already listed and reviewed. Its page:",
+    "linkProblem": "{repo} is linked, but its page is not shown yet:",
+    "linkProblemHint": "Fix it in the repo and press Link again.",
+    "linkUnlinked": "{repo} is no longer listed.",
+    "linkErrorNoMarker": "No manifest at the root of {repo}: add cmux-app.json (a plugin), cmux-theme.json, cmux-snippet.json or cmux-setup.json, then press Link again.",
+    "linkErrorNotOwner": "{repo} is not one cmux can see through your GitHub connection, or it is private.",
+    "linkErrorUnavailable": "The extension registry could not be reached. Try again in a minute."
   }
 }

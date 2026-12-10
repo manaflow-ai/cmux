@@ -29,7 +29,7 @@ from cmux.raw._generated.metadata import COMMANDS, EVENTS, IR_SHA256
 class GeneratedProtocolTests(unittest.TestCase):
     def test_protocol_inventory_is_exhaustive(self) -> None:
         self.assertEqual(MUX_PROTOCOL, 12)
-        self.assertEqual(len(COMMANDS), 118)
+        self.assertEqual(len(COMMANDS), 119)
         self.assertEqual(set(COMMANDS), set(SCHEMA["commands"]))
         self.assertEqual(set(EVENTS), set(SCHEMA["events"]))
         self.assertEqual(len(IR_SHA256), 64)
@@ -152,12 +152,12 @@ class GeneratedProtocolTests(unittest.TestCase):
         digest = "e538a84493067947f7376110a6f695dd3db062b67eee939c3660c07f3f47dce2"
         with patch.dict(
             os.environ,
-            {"XDG_RUNTIME_DIR": "/run/user/501", "TMPDIR": ""},
+            {"XDG_RUNTIME_DIR": "/r", "TMPDIR": ""},
             clear=True,
         ):
             self.assertEqual(
                 default_socket_path(session),
-                f"/run/user/501/cmux-tui-hashed-{os.getuid()}/{digest}.sock",
+                f"/r/cmux-tui-hashed-{os.getuid()}/{digest}.sock",
             )
 
         with patch.dict(
@@ -173,10 +173,10 @@ class GeneratedProtocolTests(unittest.TestCase):
     def test_non_ascii_long_session_hash_uses_utf8_bytes(self) -> None:
         session = "名前" * 100
         digest = "0d3fd777d54547652e50e049becfce29b81513bc248da9d22bbd37593f0d52e3"
-        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": "/run/user/501"}, clear=True):
+        with patch.dict(os.environ, {"XDG_RUNTIME_DIR": "/r"}, clear=True):
             self.assertEqual(
                 default_socket_path(session),
-                f"/run/user/501/cmux-tui-hashed-{os.getuid()}/{digest}.sock",
+                f"/r/cmux-tui-hashed-{os.getuid()}/{digest}.sock",
             )
 
     def test_invalid_session_default_path_is_isolated_but_validation_is_strict(self) -> None:

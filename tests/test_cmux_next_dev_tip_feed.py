@@ -99,7 +99,7 @@ check('python3 scripts/ci/tip_appcast_linux.py SPARKLE_PRIVATE_KEY "tip-new/cmux
 sign = workflow[workflow.index("\n  sign:\n"):workflow.index("\n  verify:\n")]
 verify = workflow[workflow.index("\n  verify:\n"):workflow.index("\n  publish:\n")]
 # The signer runs on Linux (rcodesign): no keychain, no DMG and no notarization there.
-check("runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }}" in sign
+check("runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret' }}" in sign
       and "./scripts/ci/rcodesign-sign-bundle-dev.sh" in sign, "the sign job signs on Linux with rcodesign")
 sign_code = "\n".join(line for line in sign.splitlines() if not line.lstrip().startswith("#"))
 check(all(word not in sign_code for word in ("keychain", "notarytool", "--no-wait", "hdiutil", "/usr/bin/", "PlistBuddy", "swift ")),
@@ -129,7 +129,7 @@ for job, label, needs in ((publish, "publish", "needs: [sign, verify]"), (tip, "
           f"{label} needs verify to succeed with verified 'true'")
 runner = workflow[workflow.index("\n  runner:\n"):workflow.index("\n  verify:\n")]
 check("python3 scripts/ci/e2e_runner_pool.py" in runner and "--queue-rounds" not in runner
-      and "glaeda-*) ;;" in runner and "environment: release" in runner,
+      and "glaeda-*|mac-std|mac-light|mac-gui) ;;" in runner and "environment: release" in runner,
       "the placement job offers an owned Mac only when one is free now, with protected credentials")
 # The checkout runs on every attempt (the Blacksmith pick reads the same helpers); the token and
 # the owned pick are main's own first attempt only.
@@ -149,8 +149,6 @@ check("tip" not in publish.split("needs:")[1].split("\n")[0], "the rolling prere
 check(all("12vcpu" not in line for job in (sign, tip_dmg_build, tip_dmg, tip, tip_deltas) for line in job.splitlines() if line.strip().startswith("runs-on:")),
       "sign and tip never queue on blacksmith-12vcpu-macos-26")
 check("concurrency:" not in sign.split("steps:")[0], "no concurrency group evicts a newer DEV handoff while a signer waits")
-# No group anywhere in the publisher (a group replaces a pending run): the newest write wins instead.
-check("concurrency:" not in workflow, "no concurrency group in the DEV publisher evicts a pending run")
 upload = tip[tip.index("Upload the tip feed to R2"):]
 # Codex (2026-10-26): a retry after the write cannot stop a rollback; the write itself is conditional.
 check(upload.index("r2_cas.py get") < upload.index("tip_feed.py newest") < upload.index("tip_feed.py merge") < upload.index("r2_cas.py put")
@@ -176,7 +174,19 @@ check("--write-once" in tip, "tip archives and deltas are write-once, so a feed'
 # notarizes while verify runs; tip, the only R2 writer, still needs verify.
 import json
 import yaml
-jobs = yaml.safe_load(workflow)["jobs"]
+publisher = yaml.safe_load(workflow)
+jobs = publisher["jobs"]
+check(
+    publisher["concurrency"] == {
+        "group": (
+            "${{ inputs.pr_head_sha == '' && format('cmux-next-dev-publish-source-{0}', inputs.source_run_id)"
+            " || format('cmux-next-dev-publish-candidate-{0}', github.run_id) }}"
+        ),
+        "cancel-in-progress": False,
+    }
+    and all("concurrency" not in job for job in jobs.values()),
+    "only copies of the same source serialize, without canceling active publication or evicting another source",
+)
 build_job, dmg_job, feed_job = jobs["tip-dmg-build"], jobs["tip-dmg"], jobs["tip"]
 check(build_job["needs"] == ["sign", "runner"] and "verify" not in build_job["if"]
       and "needs.runner" not in build_job["if"], "tip-dmg-build starts right after sign, alongside verify")
@@ -195,7 +205,7 @@ check(jobs["runner"]["outputs"]["owned"] == "${{ steps.pool.outputs.owned }}",
 runner_job = jobs["runner"]
 pick = next(step for step in runner_job["steps"] if step.get("id") == "pool")
 check(runner_job["outputs"]["dmg_label"] == "${{ steps.pool.outputs.dmg_label }}"
-      and 'label="$(pick 2 --wait-owned)"' in pick["run"] and 'glaeda-*) dmg_label="$label" ;;' in pick["run"]
+      and 'label="$(pick 2 --wait-owned)"' in pick["run"] and 'glaeda-*|mac-std|mac-light|mac-gui) dmg_label="$label" ;;' in pick["run"]
       and 'label="$(pick 1 --wait-owned)"' in pick["run"] and '--jobs "$1"' in pick["run"],
       "dmg_label is an owned pool with two machines free, or waited on when Blacksmith has no two free, moving slots")
 # The picker counts Blacksmith room only on the label these jobs fall back to (their runs-on).
@@ -775,15 +785,24 @@ with tempfile.TemporaryDirectory() as tmp:
 # Our signer is built without secrets alongside sign; sign and tip-dmg run only the binary whose
 # sha256 that job reported. The binary is cached under the hash of the build script and the patch.
 signer_job = jobs["rcodesign"]
+publication_check, signer_checkout, *_ = signer_job["steps"]
+check(
+    publication_check["id"] == "publication"
+    and publication_check["continue-on-error"] is True
+    and publication_check["if"] == "inputs.pr_head_sha == '' && github.run_attempt == 1"
+    and all("steps.publication.outputs.published != 'true'" in step.get("if", "") for step in signer_job["steps"][1:])
+    and "needs.rcodesign.outputs.sha256 != ''" in jobs["sign"]["if"],
+    "a proven duplicate skips signer work and fan-out, while read failures, retries and candidates can still sign",
+)
 cache_step = next(step for step in signer_job["steps"] if "actions/cache@" in str(step.get("uses", "")))
 check("environment" not in signer_job and "secrets." not in json.dumps(signer_job)
-      and signer_job["permissions"] == {"contents": "read"} and "concurrency" not in signer_job
+      and signer_job["permissions"] == {"actions": "read", "contents": "read"} and "concurrency" not in signer_job
       and "ubuntu" in signer_job["runs-on"] and "macos" not in signer_job["runs-on"],
       "the signer is built on Linux with no environment, secret or concurrency group")
 check("hashFiles('scripts/ci/build-rcodesign.sh', 'scripts/ci/rcodesign-0.29.0-dmg.patch')" in cache_step["with"]["key"]
       and cache_step["with"]["path"] == "${{ runner.temp }}/rcodesign",
       "the cached signer is keyed by the build script and the patch")
-check(signer_job["steps"][0]["with"]["ref"] == "${{ github.sha }}"
+check(signer_checkout["with"]["ref"] == "${{ github.sha }}"
       and not any("setup-cmux-tui-rust" in str(step.get("uses", "")) or "sh.rustup.rs" in step.get("run", "")
                   for step in signer_job["steps"]),
       "the signer builds from the dispatched commit with the image's rustup, never a fetched installer")

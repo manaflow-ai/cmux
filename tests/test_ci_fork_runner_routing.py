@@ -5,10 +5,14 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 import unittest
 
 import yaml
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
+from owned_linux_spill import unrung  # noqa: E402  (attempt 1's label; the Namespace re-run is owned_linux_spill's)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,6 +33,8 @@ MACOS_15_FORK_JOBS = {
     ("ci-macos-compat.yml", "compat-tests"),
     # Exists to exercise the paste worker on macOS 15.
     ("plain-paste-worker.yml", "paste-worker-macos-15"),
+    # Runs under Xcode 16.2, which only the macOS 15 image carries.
+    ("relay-tls.yml", "system-keychain"),
     # Seeds the macOS 15 pool's SwiftPM manifest cache, keyed on its Xcode.
     ("seed-swiftpm-manifests.yml", "seed"),
 }
@@ -71,6 +77,14 @@ OWNER_ONLY_JOB_IF = "if: github.repository_owner == 'manaflow-ai'"
 # The repository check is stricter than the owner check (manaflow-ai/cmux implies owner manaflow-ai), so a job
 # behind it never runs outside manaflow-ai either (fast-checks.yml's checks job since #30529).
 OWNER_ONLY_JOB_IFS = frozenset({OWNER_ONLY_JOB_IF, "if: github.repository == 'manaflow-ai/cmux'"})
+
+
+def owner_only_if(line: str) -> bool:
+    """LINE is an owner-only job `if:`, alone or `&&`-joined with more terms (no `||`, which could run it elsewhere):
+    fast-checks.yml's `admit` and `checks` add `&& inputs.setup != 'kernel-free'` (cmux#56909)."""
+    return any(line == guard or (line.startswith(guard + " && ") and "||" not in line) for guard in OWNER_ONLY_JOB_IFS)
+
+
 EXPRESSION = re.compile(r"\$\{\{(.*?)\}\}")
 JOB_HEADER = re.compile(r"^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$")
 INPUT_HEADER = re.compile(r"^      ([A-Za-z0-9_-]+):\s*$")
@@ -78,6 +92,9 @@ INPUT_HEADER = re.compile(r"^      ([A-Za-z0-9_-]+):\s*$")
 UNGATED_BLACKSMITH_ALLOWED = {
     ("reload-build.yml", "macOS runner label to build on. Blacksmith (blacksmith-6vcpu-macos-26),"): (
         "description text of the runner input, not a value"
+    ),
+    ("seed-swiftpm-manifests.yml", "if: github.repository_owner == 'manaflow-ai' && github.ref == 'refs/heads/main' && !contains(toJSON(fromJSON(vars.RUNNER_POOLS || '{}')._dead), 'blacksmith-6vcpu-macos-15')"): (
+        "an `if:` that starts with the owner check and only names the label to read the dead-pool list, not a runs-on value"
     ),
     ("ci-health-report.yml", "MACOS_RUNNER_BACKGROUND=${{ vars.MACOS_RUNNER_BACKGROUND || 'blacksmith-6vcpu-macos-15' }}"): (
         "report text that prints the lane's effective label, not a runs-on value"
@@ -107,36 +124,100 @@ HOSTED_LITERAL_RUNNER = re.compile(
 )
 # The one runner selector a trusted-token job may use. CI_TRUSTED_RUNNER can
 # only choose among ephemeral labels listed here, in the base-branch workflow:
-# GitHub-hosted, or a Blacksmith VM that runs one job and is destroyed. Any
+# GitHub-hosted, a Blacksmith VM that runs one job and is destroyed, or the
+# owned one-job GCP JIT label (cmux-need-secret: one VM per job, deleted
+# after it; Leo, 2026-11-19, on Blacksmith: "stop ... relying on it"). Any
 # other value, including a persistent mini's label, falls back to Blacksmith,
 # and a fork running its own CI gets GitHub-hosted. Either provider can then
 # carry the merge-gating checks while the other is down.
-TRUSTED_RUNNER_LABELS = ("ubuntu-24.04", "blacksmith-2vcpu-ubuntu-2404", "blacksmith-4vcpu-ubuntu-2404", "blacksmith-8vcpu-ubuntu-2404")
+TRUSTED_JIT_LABEL = "cmux-need-secret"
+# No GitHub-hosted label (Leo, 2026-11-19: "F*** GitHub."); a fork running its own CI still gets ubuntu-24.04.
+TRUSTED_RUNNER_LABELS = ("blacksmith-2vcpu-ubuntu-2404", "blacksmith-4vcpu-ubuntu-2404",
+                         "blacksmith-8vcpu-ubuntu-2404", TRUSTED_JIT_LABEL)
 TRUSTED_RUNNER_EXPRESSION = (
     "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('"
     + json.dumps(list(TRUSTED_RUNNER_LABELS), separators=(",", ":"))
     + "'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}"
 )
-# CLA's trusted base validator pins its older selector and runner-name guard.
-# Keep that policy valid while other trusted jobs adopt the measured BS8 size.
-CLA_TRUSTED_RUNNER_EXPRESSION = TRUSTED_RUNNER_EXPRESSION.replace(',"blacksmith-8vcpu-ubuntu-2404"', '')
-TRUSTED_RUNNER_EXPRESSIONS = (TRUSTED_RUNNER_EXPRESSION, CLA_TRUSTED_RUNNER_EXPRESSION)
+# CLA's trusted base validator (scripts/ci/validate-cla-policy.rb) pins its older selector, hosted label
+# included, and cla.yml's bytes; that changes only as its own reviewed CLA policy change.
+CLA_TRUSTED_RUNNER_EXPRESSION = (
+    "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('"
+    '["ubuntu-24.04","blacksmith-2vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404"]'
+    "'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}"
+)
+# The same selector without the 8 vCPU size, which the jobs that used to share the CLA selector keep.
+SMALL_TRUSTED_RUNNER_EXPRESSION = TRUSTED_RUNNER_EXPRESSION.replace(',"blacksmith-8vcpu-ubuntu-2404"', '')
+# The required merge gates' reserved one-job label (cmuxterm-hq gha_runners.py GATE_JIT_LABEL): served only by the
+# fleet reconciler's JIT VMs (no service account, deleted after the one job), created first in a tick under its own
+# cap with a warm floor, and named only by the jobs behind main's required checks (tests/test_ci_required_gate_label.py).
+# On 2026-11-20 #47869's required CLA policy guard jobs 136180710145 and 136182264409 sat queued with no runner from
+# 08:41Z on hosted ubuntu-24.04. The operand leads the trusted selector, after the fork branch; CI_GATE_SKIP_FLEET=1
+# turns it off and the selector after it is unchanged, so it can only ever add that one literal label.
+GATE_JIT_LABEL = "cmux-need-gate"
+GATE_FIRST_OPERAND = "vars.CI_GATE_SKIP_FLEET != '1' && '" + GATE_JIT_LABEL + "' || "
+GATE_TRUSTED_RUNNER_EXPRESSION = TRUSTED_RUNNER_EXPRESSION.replace(
+    "'ubuntu-24.04' || ", "'ubuntu-24.04' || " + GATE_FIRST_OPERAND, 1)
+GATE_CLA_TRUSTED_RUNNER_EXPRESSION = CLA_TRUSTED_RUNNER_EXPRESSION.replace(
+    "'ubuntu-24.04' || ", "'ubuntu-24.04' || " + GATE_FIRST_OPERAND, 1)
+GATE_SMALL_TRUSTED_RUNNER_EXPRESSION = SMALL_TRUSTED_RUNNER_EXPRESSION.replace(
+    "'ubuntu-24.04' || ", "'ubuntu-24.04' || " + GATE_FIRST_OPERAND, 1)
+# The pull-request and issue bots (risk tier, welcome, labels, triage, media, freeze...) hold write tokens and may be
+# started by an outsider's event, so they lead with the PR control label (cmux-need-gate-control: one-job JIT
+# VMs, deleted after the job, no persistent runner registers it) after the fork branch, behind their own switch. The
+# repair workflows lead with the repair label the same way. Either operand turns off with its variable and leaves the
+# trusted selector unchanged after it, so it can only ever add that one literal label.
+PR_CONTROL_FIRST_OPERAND = "vars.CI_PR_CONTROL_SKIP_FLEET != '1' && 'cmux-need-gate-control' || "
+REPAIR_FIRST_OPERAND = "vars.CI_REPAIR_SKIP_FLEET != '1' && 'cmux-need-secret-repair' || "
+# Secret-bearing Linux jobs lead with the secret one-job JIT label (tests/test_ci_secret_jobs_secret_jit.py).
+SECRET_FIRST_OPERAND = "vars.CI_SECRET_SKIP_FLEET != '1' && 'cmux-need-secret' || "
+JIT_FIRST_TRUSTED_RUNNER_EXPRESSIONS = tuple(
+    base.replace("'ubuntu-24.04' || ", "'ubuntu-24.04' || " + operand, 1)
+    for operand in (PR_CONTROL_FIRST_OPERAND, REPAIR_FIRST_OPERAND, SECRET_FIRST_OPERAND)
+    for base in (TRUSTED_RUNNER_EXPRESSION, CLA_TRUSTED_RUNNER_EXPRESSION, SMALL_TRUSTED_RUNNER_EXPRESSION))
+TRUSTED_RUNNER_EXPRESSIONS = (TRUSTED_RUNNER_EXPRESSION, CLA_TRUSTED_RUNNER_EXPRESSION,
+                              SMALL_TRUSTED_RUNNER_EXPRESSION,
+                              GATE_TRUSTED_RUNNER_EXPRESSION, GATE_CLA_TRUSTED_RUNNER_EXPRESSION,
+                              GATE_SMALL_TRUSTED_RUNNER_EXPRESSION,
+                              *JIT_FIRST_TRUSTED_RUNNER_EXPRESSIONS)
 # Fast checks admission accepts only the smallest measured Blacksmith size (a
-# picker's one re-run route, never 16 or 32 vCPU), with the same hosted
-# default. No input can select a persistent runner.
+# picker's one re-run route, never 16 or 32 vCPU), else Blacksmith 2 vCPU, never
+# GitHub-hosted. No input can select a persistent runner: the input is compared with
+# the one size, and the label it yields is that literal, not the input.
 FAST_CHECKS_ADMISSION_EXPRESSION = (
-    "${{ contains(fromJSON('[\"blacksmith-8vcpu-ubuntu-2404\"]'), inputs.runner) && inputs.runner || 'ubuntu-24.04' }}"
+    "${{ inputs.runner == 'blacksmith-8vcpu-ubuntu-2404' && 'blacksmith-8vcpu-ubuntu-2404' || 'blacksmith-2vcpu-ubuntu-2404' }}"
 )
 TRUSTED_RUNNER_LINE = re.compile(
     r"^\s*runs-on:\s*(?:" + "|".join(map(re.escape, TRUSTED_RUNNER_EXPRESSIONS)) + r")\s*(?:#.*)?$"
 )
+# An outsider-triggered job that reads untrusted source may also take the PR control one-job JIT VM, which no
+# persistent runner registers (web-complexity-trusted.yml); a fork running its own copy keeps hosted Ubuntu.
+# A pull_request_target run's fork head takes GitHub-hosted, never an owned label: GitHub hands a queued job to any idle
+# runner whose labels cover it, and fork pull_request_target runs landed on owned -el runners on 2026-12-06/07 (Leo:
+# "For these approvals, I mostly want to just make sure no outsiders can somehow hijack the things"). The test is
+# startsWith(github.event_name, 'pull_request'), so it covers pull_request_target as well as pull_request.
+FORK_HEAD_TEST = ("startsWith(github.event_name, 'pull_request') && "
+                  "github.event.pull_request.head.repo.full_name != github.repository")
+FORK_HEAD_HOSTED_OPERAND = FORK_HEAD_TEST + " && 'ubuntu-24.04' || "
+PR_CONTROL_JIT_LINE = re.compile(
+    r"^\s*runs-on:\s*" + re.escape("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || ")
+    + "(?:" + re.escape(FORK_HEAD_HOSTED_OPERAND) + ")?"
+    + re.escape("'cmux-need-gate-control' }}") + r"\s*(?:#.*)?$")
+# A trusted selector written out as the label it resolves to: the fork branch, then one Blacksmith or one-job JIT
+# literal (OWNED_EPHEMERAL_LABELS, checked where it is used), and no variable.
+LITERAL_EPHEMERAL_LINE = re.compile(
+    r"^\s*runs-on:\s*" + re.escape("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || ")
+    + "(?:" + re.escape(FORK_HEAD_HOSTED_OPERAND) + ")?"
+    + r"'(blacksmith-\d+vcpu-ubuntu-2404|cmux-linux-\d+vcpu|cmux-need-(?:secret|gate|build-l|build-highmem|quiet-m|throwaway-m|xl|l|hq-m)[a-z0-9-]*|cmux-gcp-gate-jit-x64|cmux-gcp-pr-control-jit-x64)' \}\}\s*(?:#.*)?$")
 # Merge-gating checks: a ruleset requires them, so they must not depend on one runner provider.
 TRUSTED_RUNNER_JOBS = (
     ("backend-migrations.yml", "plan"),
     ("backend-migrations.yml", "apply-staging"),
     ("backend-migrations.yml", "apply-production"),
     ("backend-migrations.yml", "gate"),
-    ("web-complexity-trusted.yml", "complexity"),
+    # web-complexity-trusted.yml's complexity job is not here: it reads untrusted pull request source, and
+    # the persistent Linux pool registers every Blacksmith Linux label, so it runs on GitHub-hosted
+    # ubuntu-24.04 (run 44801662760 landed on a pool VM). It is not a required check on main.
 )
 
 # A job that holds a GitHub App private key (a `create-github-app-token` step or a
@@ -147,7 +228,8 @@ TRUSTED_RUNNER_JOBS = (
 # (a fork outside manaflow-ai may get a hosted one), or the exact CI_TRUSTED_RUNNER
 # selector. #27022 let CI_CONTROL_RUNNER move the overflow watch, which mints
 # GLAEDA_ROUTE_APP_KEY; LINUX_RUNNER moved a dozen more such jobs (#27540, #27557).
-APP_KEY_MARKER = re.compile(r"create-github-app-token@|^\s*private-key:", re.MULTILINE)
+# .github/actions/app-token-spread takes the keys as route-private-key and bot-private-key.
+APP_KEY_MARKER = re.compile(r"create-github-app-token@|app-token-spread|^\s*(?:route-|bot-)?private-key:", re.MULTILINE)
 # The one selector a key-holding Linux job may read a variable through: LINUX_RUNNER only
 # when it names one of these Blacksmith Linux sizes (.github/runners.json), else 4 vCPU.
 # So a 4 vCPU stall can move these jobs (the overflow switch or a person sets LINUX_RUNNER),
@@ -158,19 +240,78 @@ BOUNDED_LINUX_SELECTOR = (
     "contains(fromJSON('" + json.dumps(list(BOUNDED_LINUX_LABELS), separators=(",", ":"))
     + "'), vars.LINUX_RUNNER) && vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404'"
 )
+# The selector written out as the label it yields today (LINUX_RUNNER names none of the sizes, so 4 vCPU): no variable
+# is read, so no value can move the job at all.
+BOUNDED_LINUX_FROZEN = "'blacksmith-4vcpu-ubuntu-2404' }}"
 # The key-holding Linux jobs that follow LINUX_RUNNER through it (#27557 pinned them to 4 vCPU,
-# so a 4 vCPU stall left them queued). nightly-next-launch-smoke's pick keeps its own literal
-# pair (16 vCPU, 32 vCPU while the overflow record exists); nightly jobs read no shared variable.
+# so a 4 vCPU stall left them queued). Nightly jobs read no shared variable.
 BOUNDED_SELECTOR_JOBS = {
     ("ci-cla-quota-rerun.yml", "cla-quota-rerun"), ("ci-compile-attribution.yml", "analyze"),
     ("ci-guard-attribution.yml", "analyze"), ("ci-hosted-queue-rescue.yml", "rescue"),
     ("ci-macos.yml", "admission-placement"), ("ci-macos.yml", "late-placement"),
-    ("ci-queue-janitor.yml", "sweep"), ("ci.yml", "changes"), ("cmux-next-dev-daily-dispatch.yml", "dispatch"),
+    ("ci-main-full-suite.yml", "report"), ("ci.yml", "changes"),
+    ("cmux-next-dev-daily-dispatch.yml", "dispatch"), ("cmux-tui-release-delivery.yml", "delivery"),
     ("dogfood-artifact-publish.yml", "capture-inputs"), ("dogfood-artifact-publish.yml", "capture-report"),
     ("iroh-release-gate.yml", "runner"), ("nightly-next-train.yml", "pick-train-runner"),
+    ("required-checks-drift.yml", "reconcile"),
     ("sdk-release-cut.yml", "cut-tags"), ("test-e2e.yml", "runner"), ("test-ios.yml", "runner"),
 }
 HOSTED_LITERAL_LABEL = re.compile(r"ubuntu-latest|ubuntu-\d{2}\.\d{2}(?:-arm)?|macos-\d+(?:-intel)?|windows-\d{4}")
+# Our own one-job Linux label: the fleet reconciler boots one cloud VM per queued job with a
+# JIT config, no service account, and deletes it after that job, so a key held there leaves with the VM as on a
+# Blacksmith one. Accepted only as a literal operand: no variable may name it, and no other owned label is.
+# The queue janitors take it first so they never queue on the hosted pools they drain (2026-11-19: about 28,700
+# queued jobs, the janitors among them).
+FLEET_EPHEMERAL_LABELS = frozenset({"cmux-fleet-linux-x64"})
+# The janitors' fleet-first operand, exactly: a switch-off variable compared with a literal, an optional
+# schedule-or-dispatch event test, then the fleet literal. Placed after the fork branch of an otherwise accepted
+# expression (the trusted selector included), it can only ever add that one label.
+# Our one-job JIT labels (cmuxterm-hq runner_pool.py JIT_ONLY_LABELS), each with the switch variable that turns
+# its operand off, so a write-token job leads with its own label and falls back to the Blacksmith selector after it:
+# the repair label for the CI repair and attribution workflows, the PR control label for the pull-request and
+# issue bots. Each switch is paired with its label here, so a job cannot lead with a label under another's switch.
+JIT_FIRST_OPERANDS = {
+    "CI_REPAIR_SKIP_FLEET": "cmux-need-secret-repair",
+    "CI_PR_CONTROL_SKIP_FLEET": "cmux-need-gate-control",
+    "CI_SECRET_SKIP_FLEET": "cmux-need-secret",
+}
+FLEET_FIRST_OPERAND = re.compile(
+    r"(?:\(github\.event_name == 'schedule' \|\| github\.event_name == 'workflow_dispatch' && !inputs\.run_id\) && )?"
+    r"(?:vars\.CI_REPAIR_SKIP_FLEET != '1' && '(?:" + "|".join(map(re.escape, sorted(FLEET_EPHEMERAL_LABELS | {JIT_FIRST_OPERANDS["CI_REPAIR_SKIP_FLEET"]}))) + r")'"
+    r"|vars\.CI_PR_CONTROL_SKIP_FLEET != '1' && '" + re.escape(JIT_FIRST_OPERANDS["CI_PR_CONTROL_SKIP_FLEET"]) + r"'"
+    r"|vars\.CI_SECRET_SKIP_FLEET != '1' && '" + re.escape(JIT_FIRST_OPERANDS["CI_SECRET_SKIP_FLEET"]) + r"') \|\| "
+)
+FORK_BRANCH_PREFIX = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+# The queue-management jobs' on switch for the reserved queue label (tests/test_ci_write_token_jit_label.py
+# QUEUE_WORKFLOWS): a variable compared with a literal, then that one literal, before their own first operand.
+QUEUE_FIRST_OPERAND = "vars.CI_QUEUE_RESERVED == '1' && 'cmux-need-gate-queue' || "
+
+
+def without_fleet_first(runs_on: str) -> str:
+    """RUNS_ON with the janitors' fleet-first operand removed, when it sits right after the fork branch."""
+    if runs_on.startswith(FORK_BRANCH_PREFIX):
+        rest = runs_on[len(FORK_BRANCH_PREFIX):].removeprefix(QUEUE_FIRST_OPERAND)
+        matched = FLEET_FIRST_OPERAND.match(rest)
+        if matched:
+            return FORK_BRANCH_PREFIX + rest[matched.end():]
+    return runs_on
+# Ephemeral by construction like a Blacksmith label: only cmuxterm-hq's gha-runners reconciler serves it, one JIT VM
+# per job (no service account, no ingress, deleted after the job), and no persistent runner registers it
+# (cmuxterm-hq build-fleet/swift-linux-builder/gha-runners/README.md). The nightly's App-key control jobs take it on
+# attempt 1, ahead of the PR queue (Leo, 2026-11-19: "why isn't nightly getting priority then? on the linux things").
+OWNED_EPHEMERAL_LABELS = frozenset({
+    "cmux-need-secret-nightly", "cmux-need-secret-repair", "cmux-need-gate-control", "cmux-need-secret-deploy",
+    "cmux-need-gate-queue", "cmux-need-secret",
+    # The required merge gates' label (GATE_JIT_LABEL): the same one-job JIT VMs, which backend-migrations' trusted
+    # jobs now name as a literal.
+    "cmux-need-gate",
+    # The same gate carriers under the gate's old name: cla.yml and cla-policy-guard.yml keep it until a reviewed CLA
+    # policy PR moves them (scripts/ci/validate-cla-policy.rb pins both files byte for byte from base).
+    "cmux-gcp-gate-jit-x64",
+    # web-complexity-trusted.yml's control label: a trusted policy file the complexity gate lets move only in its own
+    # reviewed update.
+    "cmux-gcp-pr-control-jit-x64",
+})
 # Values the selector test tries for LINUX_RUNNER: owned and hosted labels, case and list forms.
 ADVERSARIAL_VARIABLE_VALUES = (
     "", "glaeda-std-xcode-26.6", "glaeda-gui-xcode-26.6", "self-hosted", "cmux-lawrence", "ubuntu-24.04",
@@ -270,6 +411,16 @@ def _bounded_pick(conditions: list[tuple], picked: tuple) -> list[str]:
     return []
 
 
+def _is_fork_branch(operand: tuple) -> bool:
+    """`github.repository_owner != 'manaflow-ai' && '<label>'`, which never yields in manaflow-ai."""
+    if operand[0] != "and" or len(operand[1]) != 2 or _string(operand[1][1]) is None:
+        return False
+    condition = operand[1][0]
+    return (condition[0] == "cmp" and condition[1] == "!="
+            and sorted((side[0], _refs(side)[0] if side[0] == "ref" else _string(side)) for side in condition[2:])
+            == [("literal", "manaflow-ai"), ("ref", "github.repository_owner")])
+
+
 def runner_label_errors(runs_on: str) -> list[str]:
     """Why a runs-on could put a secret on a machine it does not name; [] when it never can.
 
@@ -280,24 +431,39 @@ def runner_label_errors(runs_on: str) -> list[str]:
     ends with a literal, so it never yields a falsy value. The one exception is the fork branch
     `github.repository_owner != 'manaflow-ai' && '<hosted label>'`, first, which never runs in
     manaflow-ai. The exact CI_TRUSTED_RUNNER selector is accepted too: its list is ephemeral.
+    After that fork branch, the last operand may be a GitHub-hosted literal: a hosted VM is
+    ephemeral too, and check_no_github_hosted_runners rules on its cost (the queue janitor's
+    sweep runs there, off the pools it judges).
     """
     if runs_on in (*TRUSTED_RUNNER_EXPRESSIONS, FAST_CHECKS_ADMISSION_EXPRESSION):
         return []
+    if without_fleet_first(runs_on) in TRUSTED_RUNNER_EXPRESSIONS:
+        return []
     expression = re.fullmatch(r"\$\{\{(.*)\}\}", runs_on.strip(), re.DOTALL)
     if expression is None:
-        if re.fullmatch(r"blacksmith-[a-z0-9-]+", runs_on) or HOSTED_LITERAL_LABEL.fullmatch(runs_on):
-            return []  # One fixed ephemeral label: a Blacksmith VM or a GitHub-hosted one.
+        if (re.fullmatch(r"blacksmith-[a-z0-9-]+", runs_on) or HOSTED_LITERAL_LABEL.fullmatch(runs_on)
+                or runs_on in OWNED_EPHEMERAL_LABELS):
+            return []  # One fixed ephemeral label: a Blacksmith VM, a GitHub-hosted one or a one-job JIT VM of ours.
         return [f"{runs_on!r} is not an ephemeral label"]
     try:
         chain = _alternatives(parse_expression(expression.group(1)))
     except ExpressionSyntaxError as error:
         return [f"cannot parse {runs_on!r}: {error}"]
     blacksmith = re.compile(r"blacksmith-[a-z0-9-]+", re.IGNORECASE)
+    # A Namespace label (nscloud-ubuntu-24.04-amd64-<vCPU>x<GB>): a fresh Namespace VM for one job, and no owned runner
+    # registers one (cmuxterm-hq runner_pool.py POOL_LABELS), so it is ephemeral like a Blacksmith label. It is the
+    # re-run rung of a one-job owned Linux label (scripts/ci/owned_linux_spill.py).
+    namespace = re.compile(r"nscloud-ubuntu-\d+\.\d+-amd64-\d+x\d+")
     errors: list[str] = []
     for index, operand in enumerate(chain):
         conditions, result = (operand[1][:-1], operand[1][-1]) if operand[0] == "and" else ([], operand)
         label = _string(result)
-        if label is not None and blacksmith.fullmatch(label):
+        if label is not None and (blacksmith.fullmatch(label) or label in FLEET_EPHEMERAL_LABELS
+                                  or label in OWNED_EPHEMERAL_LABELS or namespace.fullmatch(label)):
+            continue
+        # A fork pull request's branch to a GitHub-hosted label: a one-job VM, and outside every
+        # label the persistent pool registers (POOL_REGISTERED_LABELS).
+        if label is not None and HOSTED_LITERAL_LABEL.fullmatch(label) and _is_fork_pull_request_branch(operand):
             continue
         if (label is not None and index == 0 and HOSTED_LITERAL_LABEL.fullmatch(label) and len(conditions) == 1
                 and conditions[0][0] == "cmp" and conditions[0][1] == "!="
@@ -305,8 +471,11 @@ def runner_label_errors(runs_on: str) -> list[str]:
                            for side in conditions[0][2:])
                 == [("literal", "manaflow-ai"), ("ref", "github.repository_owner")]):
             continue
+        if (label is not None and index == len(chain) - 1 and index > 0 and not conditions
+                and HOSTED_LITERAL_LABEL.fullmatch(label) and _is_fork_branch(chain[0])):
+            continue
         picked = _bounded_pick(conditions, result) if label is None else []
-        if picked and all(blacksmith.fullmatch(item) for item in picked):
+        if picked and all(blacksmith.fullmatch(item) or item in OWNED_EPHEMERAL_LABELS for item in picked):
             continue
         errors.append(f"{runs_on!r}: operand {index + 1} can yield something other than a Blacksmith label it names")
     if not errors and _string(chain[-1]) is None:
@@ -320,9 +489,6 @@ def runner_label_errors(runs_on: str) -> list[str]:
 # job that runs on a reused owned machine by design and still holds a secret there: each needs
 # its secret moved to a separate job on an ephemeral label, as #27622 did for the dogfood capture.
 SECRET_RUNNER_EXCEPTIONS = {
-    ("nightly.yml", "generate-nightly-deltas"):
-        "pick-classic-sign-runner's output, which names only Blacksmith macOS labels "
-        "(classic_nightly_build_runner.py), else the literal Blacksmith fallback",
     ("nightly.yml", "build-sign-notarize-nightly"):
         "the same picker as generate-nightly-deltas: only Blacksmith macOS labels",
     ("cmux-next-dev-daily.yml", "tip-deltas"):
@@ -425,6 +591,14 @@ FORK_PULL_REQUEST_CONDITIONS = frozenset(
 # `github.event_name == 'pull_request' && '<label>'` alone also works: it
 # sends every pull request, fork or not, to the label.
 PULL_REQUEST_CONDITION = ("==", "github.event_name", "'pull_request'")
+# The same fork test written to cover pull_request_target too (FORK_HEAD_TEST).
+FORK_PULL_REQUEST_TARGET_CONDITIONS = frozenset(
+    {
+        ("startsWith", "github.event_name", "'pull_request'"),
+        ("!=", "github.event.pull_request.head.repo.full_name", "github.repository"),
+    }
+)
+FORK_CONDITION_SETS = (FORK_PULL_REQUEST_CONDITIONS, FORK_PULL_REQUEST_TARGET_CONDITIONS)
 FORK_PULL_REQUEST_LABEL = re.compile(
     r"blacksmith-\d+vcpu-(?:macos|ubuntu)-[a-z0-9.]+|macos-\d+|ubuntu-[a-z0-9.-]+"
 )
@@ -441,7 +615,30 @@ FORK_PULL_REQUEST_LABEL = re.compile(
 # `vars.X`; _refs normalizes the index form before matching.
 # CI_SIDE_LANE_RUNNER and CI_LIGHT_LANE_RUNNER name owned side labels outright
 # (runner_label_policy.side_lane_reason), so every read of them is gated too.
-OWNED_RUNNER_NAME = r"(?:MACOS_RUNNER_\w+|LINUX_RUNNER|LINUX_ARM64_RUNNER|CI_SIDE_LANE_RUNNER|CI_LIGHT_LANE_RUNNER)"
+OWNED_RUNNER_NAME = r"(?:MACOS_RUNNER_\w+|LINUX_RUNNER|LINUX_ARM64_RUNNER|CI_SIDE_LANE_RUNNER|CI_SIDE_LANE_LABELS|CI_LIGHT_LANE_RUNNER)"
+# A literal label served by persistent (reused) machines; gated like a runner variable. Quoted in an
+# expression or bare (`runs-on: cmux-linux`), so a bare label outside any expression fails the gate.
+PERSISTENT_POOL_LITERAL = r"'cmux-linux'|(?<![\w'.-])cmux-linux(?![\w'.-])"
+# Every label the persistent Linux pool's runners register with: cmuxterm-hq
+# skills/infra/linux-runner-pool/pool.sh (POOL_LABELS, hq#15393) registers each pool VM with
+# cmux-linux, cmux-fleet-linux-x64 and blacksmith-{2,4,8,16,32}vcpu-ubuntu-2404 (Leo, 2026-11-20
+# 11:32Z: "4V CPU, 8, 16, 32, who gives a shit? Just send it somewhere."). A job naming any of them
+# can land on a reused VM, so a Blacksmith label is no longer ephemeral by name. A fork pull
+# request takes a label outside this set (GitHub-hosted ubuntu-24.04), #47956 review.
+POOL_REGISTERED_LABELS = frozenset(
+    {"cmux-linux", "cmux-fleet-linux-x64"} | {f"blacksmith-{n}vcpu-ubuntu-2404" for n in (2, 4, 8, 16, 32)}
+)
+# (workflow, job) -> (the `if` clause that keeps a fork pull request out of the job, why). The job
+# may name a pool label after its owner branch because no fork PR ever evaluates its runs-on.
+FORK_UNREACHABLE_JOBS = {
+    ("labels-sync.yml", "apply"): ("github.event_name != 'pull_request'", "pull requests only plan"),
+    ("nightly-next-canary.yml", "verdict"): ("github.event_name == 'schedule'", "scheduled runs only"),
+    ("nightly-next-canary.yml", "failed"): ("github.event_name != 'pull_request'", "never on a pull request"),
+    ("nightly-next-launch-smoke.yml", "pick"): (
+        "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)",
+        "same-repository pull requests only",
+    ),
+}
 OWNED_RUNNER_VARIABLE = re.compile(
     rf"\bvars(?:\.{OWNED_RUNNER_NAME}\b|\[\s*'{OWNED_RUNNER_NAME}'\s*\])", re.IGNORECASE
 )
@@ -449,7 +646,10 @@ OWNED_RUNNER_SELECTOR = re.compile(
     OWNED_RUNNER_VARIABLE.pattern
     + r"|\bmatrix(?:\.pr_runner\b|\[\s*'pr_runner'\s*\])"
     + r"|\binputs(?:\.pr_runner\b|\[\s*'pr_runner'\s*\])"
-    + r"|\bneeds\.changes\.outputs\.macos_pr_runner\b",
+    + r"|\bneeds\.changes\.outputs\.macos_pr_runner\b"
+    # The persistent Linux pool's label: its machines outlive a job, so fork PR code never reaches
+    # them. Gated like a runner variable: only after a fork pull-request branch.
+    + r"|" + PERSISTENT_POOL_LITERAL,
     re.IGNORECASE,
 )
 # (workflow, stripped line) -> why a runner variable read there picks no runner.
@@ -666,6 +866,8 @@ def _refs(node: tuple) -> list[str]:
         return _refs(node[2]) + _refs(node[3])
     if kind == "call":
         return [ref for arg in node[2] for ref in _refs(arg)]
+    if kind == "literal" and re.fullmatch(PERSISTENT_POOL_LITERAL, node[1]):
+        return [node[1]]
     return []
 
 
@@ -674,6 +876,9 @@ def _owned(node: tuple, selector: re.Pattern[str]) -> list[str]:
 
 
 def _condition_key(node: tuple) -> tuple[str, str, str] | None:
+    if (node[0] == "call" and len(node) == 3 and node[1] == "startsWith" and len(node[2]) == 2
+            and node[2][0] == ("ref", "github.event_name") and node[2][1] == ("literal", "'pull_request'")):
+        return ("startsWith", "github.event_name", "'pull_request'")
     if node[0] != "cmp" or node[2][0] not in ("ref", "literal") or node[3][0] not in ("ref", "literal"):
         return None
     return (node[1], node[2][1], node[3][1])
@@ -725,11 +930,11 @@ def _is_fork_pull_request_branch(node: tuple) -> bool:
     if node[0] == "and" and node[1] and _blacksmith_pick(node[1][-1]):
         conditions = node[1][:-1]
         keys = [_condition_key(condition) for condition in conditions]
-        if None not in keys and set(keys) == FORK_PULL_REQUEST_CONDITIONS:
+        if None not in keys and frozenset(keys) in FORK_CONDITION_SETS:
             return True
         return (
             None not in keys[:2]
-            and set(keys[:2]) == FORK_PULL_REQUEST_CONDITIONS
+            and frozenset(keys[:2]) in FORK_CONDITION_SETS
             and len(conditions) == 3
             and _trusted_fork_exclusion(conditions[2])
         )
@@ -738,12 +943,12 @@ def _is_fork_pull_request_branch(node: tuple) -> bool:
         return False
     conditions, label = guarded
     keys = [_condition_key(condition) for condition in conditions]
-    if None not in keys and set(keys) == FORK_PULL_REQUEST_CONDITIONS:
+    if None not in keys and frozenset(keys) in FORK_CONDITION_SETS:
         return bool(FORK_PULL_REQUEST_LABEL.fullmatch(label))
     if (
         len(conditions) == 3
         and None not in keys[:2]
-        and set(keys[:2]) == FORK_PULL_REQUEST_CONDITIONS
+        and frozenset(keys[:2]) in FORK_CONDITION_SETS
         and _trusted_fork_exclusion(conditions[2])
     ):
         return bool(FORK_PULL_REQUEST_LABEL.fullmatch(label))
@@ -815,6 +1020,85 @@ def fork_pull_request_gate_error(
     return None
 
 
+def _labels_in(node: tuple) -> list[str]:
+    """Every string literal under NODE, with the items of a JSON list literal ('["a","b"]')."""
+    if node[0] == "literal":
+        value = _string(node)
+        if value is None:
+            return []
+        try:
+            items = json.loads(value)
+        except ValueError:
+            return [value]
+        return [str(item) for item in items] if isinstance(items, list) else [value]
+    if node[0] in ("or", "and"):
+        return [label for child in node[1] for label in _labels_in(child)]
+    if node[0] == "not":
+        return _labels_in(node[1])
+    if node[0] == "cmp":
+        return _labels_in(node[2]) + _labels_in(node[3])
+    if node[0] == "call":
+        return [label for arg in node[2] for label in _labels_in(arg)]
+    return []
+
+
+def fork_pull_request_labels(runs_on: str) -> list[str]:
+    """The literal labels a fork pull request into manaflow-ai could take from RUNS_ON.
+
+    A bare label is itself. In one `${{ }}`, the top-level || chain is read in order: the
+    owner branch (`github.repository_owner != 'manaflow-ai' && ...`) never runs in manaflow-ai,
+    and the first fork pull-request branch is where a fork stops, so only its label counts.
+    Every literal in an operand before that branch (or in the whole chain, with no fork branch)
+    is reachable. Text outside one expression counts every literal in it, so it fails closed.
+    """
+    text = runs_on.strip()
+    expression = re.fullmatch(r"\$\{\{(.*)\}\}", text, re.DOTALL)
+    if "${{" not in text:
+        return [word for word in re.split(r"[\s,\[\]]+", text) if word]
+    # Every quoted word, for a form the chain reading below does not cover: fails closed.
+    every_literal = re.findall(r"[\"']([A-Za-z0-9._-]+)[\"']", text) + [
+        word for word in re.split(r"[\s,\[\]]+", EXPRESSION.sub(" ", text)) if word
+    ]
+    if expression is None or "${{" in expression.group(1):
+        return every_literal
+    try:
+        chain = _alternatives(parse_expression(expression.group(1)))
+    except ExpressionSyntaxError:
+        return every_literal
+    labels: list[str] = []
+    for operand in chain:
+        guarded = _guarded_literal(operand)
+        if guarded and len(guarded[0]) == 1 and _condition_key(guarded[0][0]) in (
+            ("!=", "github.repository_owner", "'manaflow-ai'"),
+            ("!=", "'manaflow-ai'", "github.repository_owner"),
+        ):
+            continue
+        if _is_fork_pull_request_branch(operand):
+            return labels + (_labels_in(operand[1][-1]) if operand[0] == "and" else _labels_in(operand))
+        labels.extend(_labels_in(operand))
+    return labels
+
+
+def pool_label_errors(runs_on: str) -> list[str]:
+    """Pool-registered labels (POOL_REGISTERED_LABELS) a fork pull request could reach in RUNS_ON."""
+    return [label for label in fork_pull_request_labels(runs_on) if label.lower() in POOL_REGISTERED_LABELS]
+
+
+def _job_runner_values(job: dict) -> list[str]:
+    """runs-on as strings: a scalar, each item of a list, or a group/labels mapping's values."""
+    runs_on = job.get("runs-on")
+    if isinstance(runs_on, str):
+        return [runs_on]
+    if isinstance(runs_on, list):
+        return [str(item) for item in runs_on]
+    if isinstance(runs_on, dict):
+        values = []
+        for value in runs_on.values():
+            values.extend(str(item) for item in (value if isinstance(value, list) else [value]))
+        return values
+    return []
+
+
 def pull_request_workflows() -> list[Path]:
     result: list[Path] = []
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
@@ -847,18 +1131,93 @@ def outsider_triggered_workflows() -> list[Path]:
     ]
 
 
+# One persistent-pool line an outsider-triggered workflow may hold: backend-migrations.yml's gate-no-change, the
+# required `backend migrations applied` once an ephemeral plan job found no migration change. Admitted only for a job
+# that can hold nothing a persistent machine could leak or a PR could steer (inert_job): permissions {}, no
+# environment, no container or services, and steps that are each a literal `run` with no expression. 2026-11-25
+# 21:22-21:50Z: 96 of 127 queued one-job gate jobs were this echo and gate jobs waited about 14 min for a VM.
+INERT_POOL_RUNNER = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+                     "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")
+# The same line with the pull_request_target fork-head operand: a fork head's run takes GitHub-hosted.
+INERT_POOL_RUNNERS = (INERT_POOL_RUNNER, INERT_POOL_RUNNER.replace(
+    "'ubuntu-24.04' || ", "'ubuntu-24.04' || " + FORK_HEAD_HOSTED_OPERAND, 1))
+INERT_POOL_RUNNER_LINE = re.compile(
+    r"^\s*runs-on:\s*(?:" + "|".join(map(re.escape, INERT_POOL_RUNNERS)) + r")\s*(?:#.*)?$")
+
+
+def inert_job(job: object) -> bool:
+    """A job with no token, no secrets, no environment and only literal shell steps."""
+    if not isinstance(job, dict) or job.get("permissions") != {}:
+        return False
+    if any(key in job for key in ("environment", "container", "services", "uses", "secrets", "env", "defaults")):
+        return False
+    steps = job.get("steps")
+    if not isinstance(steps, list) or not steps:
+        return False
+    for step in steps:
+        if not isinstance(step, dict) or set(step) - {"name", "run"} or "run" not in step:
+            return False
+        if "${{" in str(step.get("run")) or "${{" in str(step.get("name", "")):
+            return False
+    return True
+
+
+def inert_pool_lines(text: str) -> set[int]:
+    """Line numbers of INERT_POOL_RUNNER runs-on lines whose job is inert_job (every such job must be)."""
+    lines = [n for n, line in enumerate(text.splitlines(), start=1) if INERT_POOL_RUNNER_LINE.match(line)]
+    if not lines:
+        return set()
+    jobs = (yaml.safe_load(text) or {}).get("jobs") or {}
+    users = [job for job in jobs.values() if isinstance(job, dict) and job.get("runs-on") in INERT_POOL_RUNNERS]
+    return set(lines) if len(users) == len(lines) and all(inert_job(job) for job in users) else set()
+
+
 def outsider_runner_errors(name: str, text: str) -> list[str]:
     """Every runner must be a hosted literal or the trusted ephemeral selector."""
     errors: list[str] = []
+    inert = inert_pool_lines(text)
     for number, line in enumerate(text.splitlines(), start=1):
-        if line.lstrip().startswith("#"):
+        if line.lstrip().startswith("#") or number in inert:
             continue
         if OWNED_RUNNER_SELECTOR.search(line):
             errors.append(f"{name}:{number} reads a runner selector: {line.strip()}")
         elif (re.match(r"^\s*runs-on:", line) and not HOSTED_LITERAL_RUNNER.match(line)
-              and not TRUSTED_RUNNER_LINE.match(line)):
+              and not TRUSTED_RUNNER_LINE.match(line)
+              and not PR_CONTROL_JIT_LINE.match(line)
+              and not ((m := LITERAL_EPHEMERAL_LINE.match(line))
+                       and (m.group(1).startswith("blacksmith-") or m.group(1) in OWNED_EPHEMERAL_LABELS))):
             errors.append(f"{name}:{number} is not a GitHub-hosted label: {line.strip()}")
     return errors
+
+
+def pull_request_target_fork_errors(name: str, text: str) -> list[str]:
+    """A pull_request_target workflow's runs-on must send a fork head to GitHub-hosted first.
+
+    `github.event_name == 'pull_request'` is false on pull_request_target, so a fork test written that way lets a
+    fork head's run fall through to an owned label. Every runs-on that is not a hosted literal leads, after the owner
+    branch, with FORK_HEAD_HOSTED_OPERAND; no fork test in the file names only 'pull_request'.
+    cla.yml and cla-policy-guard.yml are pinned by scripts/ci/validate-cla-policy.rb and change only as a reviewed
+    CLA policy change (PULL_REQUEST_TARGET_FORK_PENDING)."""
+    if not re.search(r"(?<![\w-])pull_request_target(?![\w-])", triggers_block(text)):
+        return []
+    errors: list[str] = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        if line.lstrip().startswith("#"):
+            continue
+        if re.search(r"github\.event_name\s*==\s*'pull_request'\s*&&\s*github\.event\.pull_request\.head\.repo", line):
+            errors.append(f"{name}:{number} tests a fork head with event_name == 'pull_request', which misses "
+                          f"pull_request_target: {line.strip()}")
+        elif (re.match(r"^\s*runs-on:", line) and not HOSTED_LITERAL_RUNNER.match(line)
+              and FORK_HEAD_HOSTED_OPERAND not in line):
+            errors.append(f"{name}:{number} gives a pull_request_target fork head no GitHub-hosted branch: "
+                          f"{line.strip()}")
+    return errors
+
+
+# Pinned workflows: their fork-head branch lands as its own reviewed change. The CLA pair is pinned by
+# scripts/ci/validate-cla-policy.rb; web-complexity-trusted.yml is a trusted policy file the complexity gate refuses
+# to see changed beside anything else.
+PULL_REQUEST_TARGET_FORK_PENDING = {"cla.yml", "cla-policy-guard.yml", "web-complexity-trusted.yml"}
 
 
 def fork_exercised_workflows(roots: list[Path] | None = None) -> list[Path]:
@@ -918,7 +1277,7 @@ def ungated_blacksmith_labels(name: str, text: str) -> list[str]:
         header = JOB_HEADER.match(raw)
         if header:
             job = header.group(1)
-        elif job and raw.strip() in OWNER_ONLY_JOB_IFS and raw.startswith("    if:"):
+        elif job and raw.startswith("    if:") and owner_only_if(raw.strip()):
             owner_only_jobs.add(job)
 
     def input_is_translated(input_name: str) -> bool:
@@ -1077,6 +1436,9 @@ class ForkRunnerRoutingTests(unittest.TestCase):
                 " || vars.MACOS_RUNNER_TESTS || 'blacksmith-6vcpu-macos-26', 'tart-') }}"
             ),
             "no selector": "runs-on: ${{ inputs.runner || 'macos-15' }}",
+            "persistent pool after the fork branch": (
+                "runs-on: ${{ " + owner + " || " + clause + " && 'ubuntu-24.04' || 'cmux-linux' }}"
+            ),
         }
         rejected = {
             "linux ungated": (
@@ -1107,6 +1469,13 @@ class ForkRunnerRoutingTests(unittest.TestCase):
                 "runs-on: ${{ github.repository_owner == 'manaflow-ai' && 'tart-macos-15' || "
                 + clause + " && 'macos-26' || vars.MACOS_RUNNER_26 }}"
             ),
+            "persistent pool behind the owner branch only": (
+                "runs-on: ${{ " + owner + " || 'cmux-linux' }}"
+            ),
+            # Bare YAML: unconditional persistent routing, outside any gated expression (CodeRabbit, #47956).
+            "persistent pool as a bare label": "runs-on: cmux-linux",
+            "persistent pool bare after an expression": "runs-on: ${{ " + clause + " && 'ubuntu-24.04' || 'x' }} cmux-linux",
+            "persistent pool in a bare list": "runs-on: [self-hosted, cmux-linux]",
             "second expression on the line": (
                 "run-name: ${{ " + clause + " && 'macos-26' || vars.MACOS_RUNNER_26 }}"
                 " on ${{ vars.MACOS_RUNNER_26 }}"
@@ -1179,6 +1548,75 @@ class ForkRunnerRoutingTests(unittest.TestCase):
                     failures.append(f"{path.name}:{number} {error}: {line.strip()}")
         self.assertEqual(failures, [])
         self.assertGreater(checked, 0)
+
+    def test_fork_pull_requests_never_name_a_label_the_persistent_pool_registers(self) -> None:
+        """A fork PR's code never reaches a reused pool VM through a label alias (#47956 review).
+
+        The pool registers Blacksmith size labels too (POOL_REGISTERED_LABELS), so a fork branch
+        naming blacksmith-4vcpu-ubuntu-2404 could land on a VM that keeps its disk for the next
+        trusted job. Every runs-on a fork pull request can evaluate must leave that set.
+        """
+        checked = 0
+        failures = []
+        seen_exempt = set()
+        for path in fork_exercised_workflows():
+            jobs = (yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader) or {}).get("jobs") or {}
+            for name, job in jobs.items():
+                if not isinstance(job, dict):
+                    continue
+                exempt = FORK_UNREACHABLE_JOBS.get((path.name, name))
+                if exempt is not None:
+                    seen_exempt.add((path.name, name))
+                    # The reason holds only while the job's `if` still says it.
+                    self.assertIn(exempt[0], str(job.get("if", "")), f"{path.name}:{name}")
+                    continue
+                for value in _job_runner_values(job):
+                    checked += 1
+                    errors = pool_label_errors(value)
+                    if errors:
+                        failures.append(f"{path.name}:{name} can take {sorted(set(errors))}: {value}")
+        self.assertEqual(failures, [], "\n" + "\n".join(failures))
+        self.assertEqual(seen_exempt, set(FORK_UNREACHABLE_JOBS), "stale FORK_UNREACHABLE_JOBS entry")
+        self.assertGreater(checked, 100)
+
+    def test_pool_label_reading_follows_the_fork_branch(self) -> None:
+        owner = "github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04'"
+        fork = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name"
+                " != github.repository")
+        accepted = (
+            "ubuntu-24.04",
+            "blacksmith-6vcpu-macos-26",
+            "${{ " + owner + " || " + fork + " && 'ubuntu-24.04' || 'cmux-linux' }}",
+            "${{ " + owner + " || " + fork + " && 'ubuntu-24.04' || vars.LINUX_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}",
+            "${{ " + owner + " || " + fork + " && !contains(fromJSON(inputs.owned_head_repos), "
+            "github.event.pull_request.head.repo.full_name) && 'ubuntu-24.04' || 'cmux-linux' }}",
+            "${{ github.repository_owner != 'manaflow-ai' && 'blacksmith-4vcpu-ubuntu-2404' || "
+            + fork + " && 'ubuntu-24.04' || 'cmux-linux' }}",
+        )
+        rejected = {
+            "bare pool label": "cmux-linux",
+            "bare Blacksmith alias": "blacksmith-4vcpu-ubuntu-2404",
+            "owner branch only": "${{ " + owner + " || 'cmux-linux' }}",
+            "fork branch names a Blacksmith alias": (
+                "${{ " + owner + " || " + fork + " && 'blacksmith-4vcpu-ubuntu-2404' || 'cmux-linux' }}"
+            ),
+            "fork branch names the fleet label": "${{ " + owner + " || " + fork + " && 'cmux-fleet-linux-x64' || 'x' }}",
+            "pool label ahead of the fork branch": (
+                "${{ " + owner + " || vars.X == '1' && 'cmux-linux' || " + fork + " && 'ubuntu-24.04' || 'x' }}"
+            ),
+            "trusted selector, no fork branch": TRUSTED_RUNNER_EXPRESSION,
+            "upper-case alias": "${{ " + owner + " || 'BLACKSMITH-8VCPU-UBUNTU-2404' }}",
+            "two expressions": "${{ " + owner + " }}-${{ 'cmux-linux' }}",
+            "list form": "[self-hosted, cmux-linux]",
+        }
+        for runs_on in accepted:
+            with self.subTest(accepted=runs_on):
+                self.assertEqual(pool_label_errors(runs_on), [])
+        for case, runs_on in rejected.items():
+            with self.subTest(rejected=case):
+                self.assertNotEqual(pool_label_errors(runs_on), [])
+        self.assertEqual(_job_runner_values({"runs-on": ["self-hosted", "cmux-linux"]}), ["self-hosted", "cmux-linux"])
+        self.assertEqual(_job_runner_values({"runs-on": {"group": "g", "labels": ["cmux-linux"]}}), ["g", "cmux-linux"])
 
     def test_pull_request_xcode_pin_follows_the_same_repository_lane(self) -> None:
         """A fork PR leaves MACOS_RUNNER_PR, so it must leave its Xcode pin too.
@@ -1258,7 +1696,9 @@ class ForkRunnerRoutingTests(unittest.TestCase):
                 )
 
                 with self.subTest(workflow=path.name, line=number):
-                    if "vars.LINUX_RUNNER" in line:
+                    # LINUX_RUNNER pickers are leaving (goal linux-pickers-gone); the overflow
+                    # variable that replaces them must keep the hosted fork branch too.
+                    if "vars.LINUX_RUNNER" in line or "vars.CI_OVERFLOW_LINUX" in line:
                         saw_linux += 1
                         self.assertTrue(
                             hosted_linux,
@@ -1284,14 +1724,26 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         self.assertGreater(saw_linux, 0)
         self.assertGreater(saw_macos, 0)
 
+    def test_the_inert_pool_line_needs_an_inert_job(self) -> None:
+        inert = ("jobs:\n  a:\n    permissions: {}\n    runs-on: " + INERT_POOL_RUNNER
+                 + "\n    steps:\n      - name: ok\n        run: echo ok\n")
+        self.assertEqual(outsider_runner_errors("x.yml", inert), [])
+        for bad in (inert.replace("permissions: {}", "permissions:\n      contents: read"),
+                    inert.replace("    permissions: {}\n", ""),
+                    inert.replace("run: echo ok", "run: echo ${{ github.event.pull_request.title }}"),
+                    inert.replace("      - name: ok\n        run: echo ok", "      - uses: actions/checkout@v6"),
+                    inert.replace("    permissions: {}\n", "    permissions: {}\n    environment: prod\n"),
+                    inert.replace("    permissions: {}\n", "    permissions: {}\n    env:\n      X: ${{ secrets.X }}\n")):
+            with self.subTest(bad=bad):
+                self.assertNotEqual(outsider_runner_errors("x.yml", bad), [])
+
     def test_outsider_triggered_workflows_pin_a_hosted_runner(self) -> None:
         """pull_request_target and comment events run fork-started jobs with trusted tokens."""
         roots = outsider_triggered_workflows()
         self.assertIn(WORKFLOWS / "cla.yml", roots)
-        self.assertIn(WORKFLOWS / "claude.yml", roots)
         errors: list[str] = []
         for path in fork_exercised_workflows(roots):
-            errors.extend(outsider_runner_errors(path.name, path.read_text(encoding="utf-8")))
+            errors.extend(outsider_runner_errors(path.name, unrung(path.read_text(encoding="utf-8"))))
         self.assertEqual(errors, [], "\n" + "\n".join(errors))
 
     def test_outsider_runner_check_rejects_variables_and_self_hosted_labels(self) -> None:
@@ -1332,18 +1784,91 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         self.assertEqual([error.split(" ", 1)[0] for error in errors],
                          ["x.yml:5", "x.yml:7", "x.yml:9", "x.yml:11", "x.yml:15", "x.yml:16"])
 
+    def test_a_pull_request_target_fork_head_takes_github_hosted_first(self) -> None:
+        """Detector (cmuxterm-hq docs/handbook/fork-head-on-an-owned-box.md): fork pull_request_target runs took owned
+        -el runners on 2026-12-06/07 because their fork test named only 'pull_request'."""
+        checked = []
+        for path in sorted(WORKFLOWS.glob("*.y*ml")):
+            if path.name in PULL_REQUEST_TARGET_FORK_PENDING:
+                continue
+            text = path.read_text(encoding="utf-8")
+            if re.search(r"(?<![\w-])pull_request_target(?![\w-])", triggers_block(text)):
+                checked.append(path.name)
+            with self.subTest(workflow=path.name):
+                self.assertEqual(pull_request_target_fork_errors(path.name, text), [])
+        # Not vacuous: the write-token bots are in it.
+        for name in ("risk-tier.yml", "backend-migrations.yml", "merge-freeze.yml"):
+            self.assertIn(name, checked)
+        owner = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+        flow = "on:\n  pull_request_target:\n    types: [opened]\njobs:\n  a:\n    runs-on: "
+        bad = {
+            "owner branch only": owner + "'cmux-need-gate-control' }}",
+            "pull_request-only fork test": owner + "github.event_name == 'pull_request' && "
+            "github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || "
+            "'cmux-need-gate-control' }}",
+            "bare owned label": "cmux-need-gate",
+        }
+        for why, runs_on in bad.items():
+            with self.subTest(why=why):
+                self.assertTrue(pull_request_target_fork_errors("x.yml", flow + runs_on + "\n"), runs_on)
+                self.assertEqual(pull_request_target_fork_errors(
+                    "x.yml", flow.replace("pull_request_target", "pull_request") + runs_on + "\n"), [])
+        good = owner + FORK_HEAD_HOSTED_OPERAND + "'cmux-need-gate-control' }}"
+        self.assertEqual(pull_request_target_fork_errors("x.yml", flow + good + "\n"), [])
+        self.assertEqual(pull_request_target_fork_errors("x.yml", flow + "ubuntu-24.04\n"), [])
+        self.assertTrue(PR_CONTROL_JIT_LINE.match("    runs-on: " + good))
+        self.assertEqual(runner_label_errors(good), [])
+        # The fork-head operand evaluates to hosted on a fork's pull_request_target run, and to the JIT label on ours.
+        node = parse_expression(good[3:-2])
+        context = {"github.repository_owner": "manaflow-ai", "github.repository": "manaflow-ai/cmux"}
+        for event in ("pull_request_target", "pull_request"):
+            self.assertEqual(evaluate_runs_on(node, {**context, "github.event_name": event,
+                             "github.event.pull_request.head.repo.full_name": "outsider/cmux"}), "ubuntu-24.04")
+            self.assertEqual(evaluate_runs_on(node, {**context, "github.event_name": event,
+                             "github.event.pull_request.head.repo.full_name": "manaflow-ai/cmux"}),
+                             "cmux-need-gate-control")
+
     def test_merge_gating_checks_route_through_the_trusted_runner(self) -> None:
         """A GitHub Actions outage must not stop every merge; Blacksmith carries them."""
         for workflow, job in TRUSTED_RUNNER_JOBS:
             with self.subTest(workflow=workflow, job=job):
-                text = (WORKFLOWS / workflow).read_text(encoding="utf-8")
+                text = unrung((WORKFLOWS / workflow).read_text(encoding="utf-8"))
                 block = re.search(rf"(?ms)^  {re.escape(job)}:\n(.*?)(?=^  \S|\Z)", text)
                 self.assertIsNotNone(block, f"{workflow} has no job {job}")
                 runs_on = [line for line in block.group(1).splitlines() if re.match(r"^    runs-on:", line)]
                 self.assertEqual(len(runs_on), 1, runs_on)
-                self.assertRegex(runs_on[0], TRUSTED_RUNNER_LINE)
-                if workflow in {"cla.yml", "cla-policy-guard.yml"}:
-                    self.assertEqual(runs_on[0].strip(), "runs-on: " + CLA_TRUSTED_RUNNER_EXPRESSION)
+                if not LITERAL_EPHEMERAL_LINE.match(runs_on[0]):
+                    self.assertRegex(runs_on[0], TRUSTED_RUNNER_LINE)
+                if workflow in {"cla.yml", "cla-policy-guard.yml", "backend-migrations.yml"}:
+                    # The required gates' reserved label leads (test_ci_required_gate_label.py).
+                    # Written out as a literal, the label the gate switch and trusted selector resolved to.
+                    self.assertIn(runs_on[0].split(" #", 1)[0].strip(),
+                                  {"runs-on: " + FORK_BRANCH_PREFIX + lead + "'" + GATE_JIT_LABEL + "' }}"
+                                   for lead in ("", FORK_HEAD_HOSTED_OPERAND)})
+
+    def test_a_generic_size_tier_cannot_run_a_job_that_needs_a_fresh_machine(self) -> None:
+        tier = "cmux-linux-4vcpu"
+        self.assertTrue(runner_label_errors(tier))
+        self.assertTrue(runner_label_errors(f"${{{{ {FORK_LINUX_BRANCH} || '{tier}' }}}}"))
+        self.assertEqual(runner_label_errors(
+            f"${{{{ {FORK_LINUX_BRANCH} || 'blacksmith-4vcpu-ubuntu-2404' }}}}"), [])
+
+    def test_the_gate_label_passes_only_as_the_literal_operand_ahead_of_the_trusted_selector(self) -> None:
+        # A trusted-token gate may lead with cmux-need-gate (one VM per job, deleted after it). Only that
+        # literal, behind CI_GATE_SKIP_FLEET, ahead of the exact selector passes; anything else still fails.
+        self.assertEqual(runner_label_errors(GATE_TRUSTED_RUNNER_EXPRESSION), [])
+        self.assertEqual(runner_label_errors(GATE_CLA_TRUSTED_RUNNER_EXPRESSION), [])
+        # cmux-fleet-linux-x64 is also a one-job VM deleted after the job, so with a Blacksmith-only selector after
+        # it this check (where a secret may land) accepts it. That it is not the gate's label is
+        # tests/test_ci_required_gate_label.py's to refuse (its bad operands include it).
+        self.assertEqual(runner_label_errors(
+            GATE_TRUSTED_RUNNER_EXPRESSION.replace(GATE_JIT_LABEL, "cmux-fleet-linux-x64")), [])
+        for refused in (GATE_TRUSTED_RUNNER_EXPRESSION.replace(GATE_JIT_LABEL, "cmux-need-hq-m"),
+                        GATE_TRUSTED_RUNNER_EXPRESSION.replace("'" + GATE_JIT_LABEL + "'", "vars.GATE_RUNNER")):
+            with self.subTest(runs_on=refused):
+                self.assertNotEqual(runner_label_errors(refused), [])
+        # The switch's name no longer matters here: the gate label is itself a one-job JIT label
+        # (OWNED_EPHEMERAL_LABELS), so any switch in front of it yields only ephemeral labels.
 
     def test_a_job_with_an_app_key_runs_where_no_variable_can_move_it(self) -> None:
         jobs = app_key_jobs()
@@ -1357,7 +1882,8 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         for workflow, job, runs_on in jobs:
             if (workflow, job) in APP_KEY_RUNNER_EXCEPTIONS:
                 continue
-            bounded += BOUNDED_LINUX_SELECTOR in runs_on
+            bounded += BOUNDED_LINUX_SELECTOR in runs_on or ("vars." not in runs_on
+                                                             and runs_on.endswith(BOUNDED_LINUX_FROZEN))
             with self.subTest(workflow=workflow, job=job):
                 self.assertEqual(runner_label_errors(runs_on), [], f"{workflow}:{job} holds an App key")
         self.assertGreater(bounded, 0)
@@ -1367,7 +1893,7 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         # signing material. A job reading one runs where no variable value reaches a reused machine.
         jobs = secret_jobs()
         names = {(workflow, job) for workflow, job, _, _ in jobs}
-        for key in (("presence.yml", "deploy"), ("r2-cache-prune.yml", "prune"), ("ci-queue-janitor.yml", "sweep"),
+        for key in (("presence.yml", "deploy"), ("storage-maintenance.yml", "r2-cache"), ("ci-queue-janitor.yml", "sweep"),
                     ("build-ghosttykit.yml", "build-ghosttykit"), ("docs-channels.yml", "nightly")):
             self.assertIn(key, names)  # not vacuous
         for key in SECRET_RUNNER_EXCEPTIONS:
@@ -1410,8 +1936,27 @@ class ForkRunnerRoutingTests(unittest.TestCase):
             "!contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name)")))
         self.assertNotEqual(runner_label_errors("self-hosted"), [])
 
+    def test_only_the_one_job_jit_nightly_label_of_ours_counts_as_ephemeral(self) -> None:
+        # cmux-need-xl is also served by a persistent runner on a lane VM; the JIT label never is.
+        jit = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && "
+               "'cmux-need-secret-nightly' || 'blacksmith-2vcpu-ubuntu-2404' }}")
+        self.assertEqual(runner_label_errors(jit), [])
+        self.assertEqual(runner_label_errors("cmux-need-secret-nightly"), [])
+        for owned in ("cmux-need-xl", "cmux-need-l"):
+            self.assertNotEqual(runner_label_errors(jit.replace("cmux-need-secret-nightly", owned)), [], owned)
+        # cmux-fleet-linux-x64 is the janitors' one-job label (FLEET_EPHEMERAL_LABELS): an operand, never a literal.
+        for owned in ("cmux-need-xl", "cmux-need-l", "cmux-fleet-linux-x64"):
+            self.assertNotEqual(runner_label_errors(owned), [], owned)
+
+    def test_the_classic_nightly_app_key_pickers_start_on_the_jit_label(self) -> None:
+        jobs = yaml.load((WORKFLOWS / "nightly.yml").read_text(encoding="utf-8"), Loader=yaml.BaseLoader)["jobs"]
+        for name in ("pick-nightly-app-runner", "pick-classic-prepare-runner"):
+            runs_on = jobs[name]["runs-on"]
+            self.assertIn("github.run_attempt == 1 && 'cmux-need-secret-nightly'", runs_on, name)
+            self.assertTrue(runs_on.rstrip("} ").endswith("'cmux-need-secret'"), name)
+
     def test_key_holding_linux_jobs_follow_linux_runner_through_the_bounded_selector(self) -> None:
-        runs_on = {(workflow, job): line for workflow, job, line in app_key_jobs()}
+        runs_on = {(workflow, job): unrung(line) for workflow, job, line in app_key_jobs()}
         for key in sorted(BOUNDED_SELECTOR_JOBS):
             with self.subTest(job=key):
                 self.assertIn(key, runs_on)
@@ -1419,6 +1964,13 @@ class ForkRunnerRoutingTests(unittest.TestCase):
                 if key == ("sdk-release-cut.yml", "cut-tags"):
                     # The SDK release security contract pins the pre-BS8 selector.
                     expected = expected.replace(',"blacksmith-8vcpu-ubuntu-2404"', '')
+                if "vars." not in runs_on[key]:
+                    # The queue workflows' frozen form is their reserved label (CI_QUEUE_RESERVED was on); a
+                    # secret-bearing job's is the secret one-job JIT label (tests/test_ci_secret_jobs_secret_jit.py).
+                    self.assertTrue(runs_on[key].endswith((BOUNDED_LINUX_FROZEN, "'cmux-linux-4vcpu' }}", "'cmux-need-gate-queue' }}",
+                                                           "'cmux-need-secret' }}")),
+                                    runs_on[key])
+                    continue
                 self.assertIn(expected + " }}", runs_on[key])
 
     def test_the_bounded_selector_yields_only_its_labels_for_any_value(self) -> None:
@@ -1534,11 +2086,40 @@ class ForkRunnerRoutingTests(unittest.TestCase):
                         "&& fromJSON(needs.r.outputs.map).a || 'blacksmith-6vcpu-macos-26' }}"):
             self.assertEqual(runner_label_errors(allowed), [], allowed)
 
+    def test_the_fleet_one_job_label_passes_only_as_a_literal(self) -> None:
+        # The queue janitors lead with cmux-fleet-linux-x64 (one VM per job, deleted after it) so they do not
+        # queue on the pools they drain. Only that literal passes; a variable, a bounded pick or a persistent
+        # owned label still fails.
+        fork = "github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
+        switch = "vars.CI_REPAIR_SKIP_FLEET != '1' && "
+        self.assertEqual(runner_label_errors(f"${{{{ {fork}{switch}'cmux-fleet-linux-x64' || {BOUNDED_LINUX_SELECTOR} }}}}"), [])
+        self.assertEqual(runner_label_errors("cmux-fleet-linux-x64"), ["'cmux-fleet-linux-x64' is not an ephemeral label"])
+        # Ahead of the exact trusted selector, on schedule and dispatch only (the owned-pool sweeper).
+        scheduled = "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.run_id) && " + switch
+        self.assertEqual(runner_label_errors(TRUSTED_RUNNER_EXPRESSION.replace(
+            fork, f"{fork}{scheduled}'cmux-fleet-linux-x64' || ", 1)), [])
+        self.assertNotEqual(runner_label_errors(TRUSTED_RUNNER_EXPRESSION.replace(
+            fork, f"{fork}{scheduled}'cmux-need-hq-m' || ", 1)), [])
+        # The queue janitor's sweep: GitHub-hosted Ubuntu last, after the fork branch and the fleet dispatch input.
+        janitor = "inputs.on_fleet && 'cmux-fleet-linux-x64' || 'ubuntu-24.04'"
+        self.assertEqual(runner_label_errors(f"${{{{ {fork}{janitor} }}}}"), [])
+        for refused in (f"${{{{ {fork}vars.X == '1' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }}}}",
+                        f"${{{{ vars.X == '1' && 'cmux-fleet-linux-x64' || 'ubuntu-24.04' }}}}",
+                        f"${{{{ {fork}'cmux-fleet-linux-x64' || vars.X == '1' && 'ubuntu-24.04' }}}}",
+                        f"${{{{ {fork}vars.X || 'ubuntu-24.04' }}}}",
+                        f"${{{{ {fork}{switch}'cmux-need-hq-m' || 'blacksmith-4vcpu-ubuntu-2404' }}}}",
+                        f"${{{{ {fork}{switch}'glaeda-std-xcode-26.6' || 'blacksmith-4vcpu-ubuntu-2404' }}}}",
+                        f"${{{{ {fork}{switch}vars.CI_REPAIR_SKIP_FLEET || 'blacksmith-4vcpu-ubuntu-2404' }}}}",
+                        f"${{{{ {fork}contains(fromJSON('[\"cmux-fleet-linux-x64\",\"cmux-need-hq-m\"]'), vars.X) "
+                        "&& vars.X || 'blacksmith-4vcpu-ubuntu-2404' }}"):
+            with self.subTest(runs_on=refused):
+                self.assertNotEqual(runner_label_errors(refused), [])
+
     def test_trusted_runner_selector_admits_only_ephemeral_labels(self) -> None:
         self.assertEqual(outsider_runner_errors("x.yml", f"jobs:\n  a:\n    runs-on: {TRUSTED_RUNNER_EXPRESSION}\n"), [])
         for label in TRUSTED_RUNNER_LABELS:
-            self.assertTrue(label == "ubuntu-24.04" or label.startswith("blacksmith-"), label)
-        widened = TRUSTED_RUNNER_EXPRESSION.replace('"ubuntu-24.04",', '"ubuntu-24.04","glaeda-std-xcode-26.6",')
+            self.assertTrue(label.startswith("blacksmith-") or label in OWNED_EPHEMERAL_LABELS, label)
+        widened = TRUSTED_RUNNER_EXPRESSION.replace('["blacksmith-', '["glaeda-std-xcode-26.6","blacksmith-')
         renamed = TRUSTED_RUNNER_EXPRESSION.replace("vars.CI_TRUSTED_RUNNER", "vars.LINUX_RUNNER")
         unforked = TRUSTED_RUNNER_EXPRESSION.replace("github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || ", "")
         for variant in (widened, renamed, unforked):
@@ -1646,8 +2227,13 @@ class ForkRunnerRoutingTests(unittest.TestCase):
             "  d:\n"
             "    if: github.repository == 'manaflow-ai/cmux'\n"
             "    runs-on: ${{ needs.admit.outputs.runner || 'blacksmith-8vcpu-ubuntu-2404' }}\n"
+            "  e:\n"
+            "    if: github.repository == 'manaflow-ai/cmux' && inputs.setup != 'kernel-free'\n"
+            "    runs-on: blacksmith-2vcpu-ubuntu-2404\n"
         )
         self.assertEqual(ungated_blacksmith_labels("x.yml", text), [])
+        either = "  f:\n    if: github.repository == 'manaflow-ai/cmux' || inputs.x\n    runs-on: blacksmith-2vcpu-ubuntu-2404\n"
+        self.assertNotEqual(ungated_blacksmith_labels("x.yml", "jobs:\n" + either), [])
         # Another repository's check is not an owner gate.
         other = "jobs:\n  e:\n    if: github.repository == 'someone/cmux'\n    runs-on: blacksmith-8vcpu-ubuntu-2404\n"
         self.assertEqual(len(ungated_blacksmith_labels("x.yml", other)), 1)
