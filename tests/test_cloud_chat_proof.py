@@ -381,8 +381,13 @@ class CloudChatProofTests(unittest.TestCase):
                 {"t": "tool_output", "id": tool_id, "terminalId": "term-1", "data": "Domain\r\n"},
             ]
 
+        # Cloud v2's raw chat events carry the protocol's ToolStatus (pending, running, done, failed):
+        # its machine maps ACP's "completed" to "done" (cloud-ts/apps/machine/src/agents/map.ts toolStatus).
         for tool_id, status, passed in (("browser-1", "completed", True),
+                                        ("browser-1", "done", True),
                                         ("other-1", "completed", False),
+                                        ("other-1", "done", False),
+                                        ("browser-1", "running", False),
                                         ("browser-1", "failed", False)):
             with self.subTest(tool_id=tool_id, status=status):
                 code, evidence, _ = self.run_proof(browser_events=lambda url: events(url, tool_id, status))
