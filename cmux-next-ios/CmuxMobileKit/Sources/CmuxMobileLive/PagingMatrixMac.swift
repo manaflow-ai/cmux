@@ -176,12 +176,34 @@ actor PagingMatrixMac: LinkChannel {
     }
 
     private var lastWent = Date.distantPast
+    /// A held read (`holdAfterBatch`): after the hold, a page still waits until the list has been
+    /// looked at (`looked()`), so the look never races the page; never past `lookCap` seconds after
+    /// the page was asked for (the phone gives a reply 15 s).
+    private var lookTaken = false
+    private var waitingForLook = 0
+    private var lookCapAt = Date.distantFuture
+    static let lookCap = 13.0
+
+    func looked() { lookTaken = true }
+
+    /// Whether the page asked at `asked` still waits for the look.
+    private func waitsForLook(asked: Date) -> Bool {
+        holdAfterBatch > 0 && firedAt != nil && !lookTaken && Date().timeIntervalSince(asked) < Self.lookCap
+    }
+
+    private func lookWait(_ begins: Bool, asked: Date) {
+        waitingForLook += begins ? 1 : -1
+        if begins { lookCapAt = min(lookCapAt, asked.addingTimeInterval(Self.lookCap)) }
+        if waitingForLook == 0 { lookCapAt = .distantFuture }
+    }
     /// No page went in the last 0.3 s and none is due in the next 0.2 s: what the phone shows
     /// can be compared with what it was sent.
     func steady() -> Bool {
         let now = Date()
         guard now.timeIntervalSince(lastWent) > 0.3, let holdUntil else { return false }
-        return holdUntil.timeIntervalSince(now) > 0.2
+        if holdUntil.timeIntervalSince(now) > 0.2 { return true }
+        // Past the hold, pages wait for the look: nothing is on its way until it is taken.
+        return waitingForLook > 0 && lookCapAt.timeIntervalSince(now) > 0.3
     }
 
     /// The rows the Mac moved during the read: a move can take a row out of the part shown, to come back with its page.
@@ -489,9 +511,15 @@ actor PagingMatrixMac: LinkChannel {
             guard var bytes = try? JSONSerialization.data(withJSONObject: reply) else { continue }
             bytes.append(0x0A)
             if delay > 0 {
+                let asked = Date()
                 // Each page a little after it is asked, as a long list over a link arrives.
                 Task { [weak self] in
                     try? await Task.sleep(for: .seconds(delay))
+                    if await self?.waitsForLook(asked: asked) == true {
+                        await self?.lookWait(true, asked: asked)
+                        while await self?.waitsForLook(asked: asked) == true { try? await Task.sleep(for: .milliseconds(40)) }
+                        await self?.lookWait(false, asked: asked)
+                    }
                     await self?.went(pageRows)
                     await self?.push(bytes: bytes)
                 }
@@ -636,7 +664,10 @@ public final class PagingMatrixRun {
                 guard await self.mac.steady() else {
                     // The hold is over: what the last look saw stands.
                     if let last { self.mid = last }
-                    if last != nil { return }
+                    if last != nil {
+                        await self.mac.looked()
+                        return
+                    }
                     continue
                 }
                 guard self.sync.backlog == 0, !self.sync.publicationPending else { continue }
@@ -649,6 +680,7 @@ public final class PagingMatrixRun {
                 // screen: looked at again until the list matches (`afterMs` is how long that took).
                 if mid.clean {
                     self.mid = mid
+                    await self.mac.looked()
                     return
                 }
                 last = mid
