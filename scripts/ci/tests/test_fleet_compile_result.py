@@ -80,10 +80,8 @@ class ReadTest(unittest.TestCase):
         self.assertLess(t, 300)
 
     def test_fast_gates_hand_a_never_started_check_back_after_one_hold(self):
-        # 2026-12-10: compile (changed cmux-tui crates) read "the tip check stayed queued for 240 s; the fleet has not
-        # started it" and only then compiled on Actions (job 149151039290; 5 of 12 sampled 11:00-17:00Z runs, 240 s each on
-        # the critical path). The fleet passes took 582-953 s, no faster than the 307-970 s Actions compile. The service
-        # holds a queued read HOLD_MAX s, so the bound is one hold: 180 read none at 240 s, 30 reads it at 60 s.
+        # A check the fleet never started held the compile for --queued-max before it compiled on Actions anyway.
+        # The service holds a queued read HOLD_MAX s, so the bound is one hold.
         wf = (Path(__file__).resolve().parents[3] / ".github/workflows/cmux-next-fast-gates.yml").read_text()
         for phase in ("fast-compile-rust", "fast-static-checks"):
             line = next(x for x in wf.splitlines() if f"--phase {phase} " in x)
