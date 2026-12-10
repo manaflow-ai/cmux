@@ -41,13 +41,13 @@ extension TerminalSurfaceView: WorkspacePageRedrawing {
     }
 
     func resolveRevealRedraws() {
-        guard !frameOwnership.revealWaiters.isEmpty, !awaitsSizedFrame, !awaitsPurgedRefresh else { return }
+        guard !frameOwnership.revealWaiters.isEmpty, !awaitsSizedFrame, !awaitsPurgedRefresh, !TerminalFirstFrame.holds(self) else { return }
         flushRevealRedraws()
     }
 
     /// What waits for it goes on now (a hold it ends is bounded anyway, and keyed to its own swap).
     func flushRevealRedraws() {
-        presentation.clearPurgedRefreshWait()
+        presentation.clearPurgedRefreshWait(); frameOwnership.firstFrameWaits = false
         bridge.takeUnretainedValue().presents.setOnPresent(nil)
         guard !frameOwnership.revealWaiters.isEmpty else { return }
         let waiters = frameOwnership.revealWaiters
