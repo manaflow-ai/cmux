@@ -6,8 +6,7 @@ fn env(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 
 #[test]
 fn a_launchd_job_names_its_label() {
-    let job =
-        env(&[("HOME", "/Users/cmux"), ("XPC_SERVICE_NAME", "com.example.backup")]);
+    let job = env(&[("HOME", "/Users/cmux"), ("XPC_SERVICE_NAME", "com.example.backup")]);
     assert_eq!(launchd_label(&job).as_deref(), Some("com.example.backup"));
 }
 
@@ -49,12 +48,10 @@ fn a_name_must_be_one_short_line() {
 
 #[test]
 fn a_peer_stamp_with_a_malformed_by_is_dropped() {
-    let ok = serde_json::json!({FIELD: {"kind": "script", "by": "backup.py", "via": "backup.service"}});
+    let ok =
+        serde_json::json!({FIELD: {"kind": "script", "by": "backup.py", "via": "backup.service"}});
     let by = stamped(Some(&ok)).expect("well formed");
-    assert_eq!(
-        (by.by.as_deref(), by.via.as_deref()),
-        (Some("backup.py"), Some("backup.service"))
-    );
+    assert_eq!((by.by.as_deref(), by.via.as_deref()), (Some("backup.py"), Some("backup.service")));
     let bad = serde_json::json!({FIELD: {"kind": "script", "by": "a\nb"}});
     assert_eq!(stamped(Some(&bad)), None);
 }
