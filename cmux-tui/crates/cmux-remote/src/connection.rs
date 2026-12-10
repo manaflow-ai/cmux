@@ -822,11 +822,9 @@ impl ClientConnection {
             && !flags.contains(FrameFlags::HEARTBEAT_RESPONSE)
         {
             self.note_action();
-            // A person's input expects an answer; other traffic may wait on the peer's
-            // application, which is not the path ([`ack_deadline`]).
-            if lane == Lane::Interactive {
-                self.ack_clock.sent();
-            }
+            // Every send may start the deadline; which ones do depends on whether the link
+            // answers probes ([`ack_deadline`]).
+            self.ack_clock.sent(lane);
         }
         // Another send may hold this lane through an unbounded recovery, and
         // replay holds the session lock; a send with a deadline waits for

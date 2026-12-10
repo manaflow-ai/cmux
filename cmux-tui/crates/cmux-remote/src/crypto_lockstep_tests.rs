@@ -106,6 +106,7 @@ fn hello(early: Vec<String>, grant: Option<String>) -> ClientHello {
         grant,
         early,
         tunnel_resume: false,
+        link_probe: false,
     }
 }
 
@@ -134,6 +135,10 @@ fn hellos_read_across_early_data_in_both_directions() {
     assert_eq!(read.device_name, "c");
     // The ask for tunnel resume is one more field an old daemon ignores.
     let asking = ClientHello { tunnel_resume: true, ..hello(Vec::new(), None) };
+    let read: OldHello = serde_json::from_slice(&serde_json::to_vec(&asking).unwrap()).unwrap();
+    assert_eq!(read.device_name, "c");
+    // So is the ask for link probes.
+    let asking = ClientHello { link_probe: true, ..hello(Vec::new(), None) };
     let read: OldHello = serde_json::from_slice(&serde_json::to_vec(&asking).unwrap()).unwrap();
     assert_eq!(read.device_name, "c");
 }

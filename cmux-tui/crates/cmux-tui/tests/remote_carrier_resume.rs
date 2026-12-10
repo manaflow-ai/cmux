@@ -24,7 +24,9 @@
 //! equal the host's log (same seqs, in order, each word of the turn once). Measured: bytes on the
 //! carrier per payload byte, throughput, key-to-echo latency during the download (p50, p95), the
 //! longest pause in the download across the kill, the time from the new carrier to a usable
-//! terminal, and the time a silent carrier (relay stopped, not killed) takes to be replaced.
+//! terminal, and the time a silent carrier (relay stopped, not killed) takes to be replaced: on
+//! its own, with a key typed, with only a chat message sent, and with only a forwarded download
+//! started.
 //!
 //! The gate: `cargo test -p cmux-tui --test it -- remote_carrier_resume::survives --nocapture`
 //! (an 8 MiB download at 10 ms round trip, full lanes). The measurement matrix is ignored in the
@@ -820,6 +822,14 @@ struct Report {
     silent_typed_ms: f64,
     /// That key's echoes after the new link (1: delivered once).
     silent_typed_echoed: usize,
+    /// A silent carrier with only a chat message sent at once: the new link's start after it.
+    silent_chat_ms: f64,
+    /// That message's request was answered after the new link.
+    silent_chat_answered: bool,
+    /// A silent carrier with only a forwarded download started at once.
+    silent_download_ms: f64,
+    /// That download's bytes arrived once, in order (length and SHA-256).
+    silent_download_ok: bool,
 }
 
 impl Report {
@@ -829,7 +839,8 @@ impl Report {
              {:.2}s {:.2}MiB/s wire_down/payload={:.3} echo_idle_p50={:.1}ms echo_p50={:.1}ms \
              echo_p95={:.1}ms (n={}) pause={:.0}ms killed={} break_keys_echoed={} \
              usable_after_return={:.0}ms websocket_ok={} ({}) chat_ok={} ticks={} \
-             (at kill {}) silent_detect={:.0}ms silent_typed={:.0}ms (echoed {}){}",
+             (at kill {}) silent_detect={:.0}ms silent_typed={:.0}ms (echoed {}) \
+             silent_chat={:.0}ms (answered {}) silent_download={:.0}ms (ok {}){}",
             self.mode,
             self.lanes,
             self.rtt_ms,
@@ -857,6 +868,10 @@ impl Report {
             self.silent_detect_ms,
             self.silent_typed_ms,
             self.silent_typed_echoed,
+            self.silent_chat_ms,
+            self.silent_chat_answered,
+            self.silent_download_ms,
+            self.silent_download_ok,
             if self.chat_detail.is_empty() {
                 String::new()
             } else {
@@ -1328,8 +1343,104 @@ fn run_scenario(lanes: &str, link: Link, download: usize, mode: Mode) -> Report 
             }
         }
     }
+    // A pane that sends no Interactive frame: a chat message, then a browser tab's download,
+    // each started as the carrier goes silent. Nothing answers them at once (the agent's turn,
+    // the stream's open wait on the host's application), so only a probe of the carrier tells a
+    // silent path from a slow application.
+    if report.silent_typed_ms.is_finite() {
+        let (silent, prompt) = silent_phase(&remote, &term, surface, b"c4h", || {
+            chat.conn.submit(json!({
+                "cmd": "agent-session-prompt", "surface": chat.surface, "prompt_id": "carrier2",
+                "text": "ticking:4:50",
+            }))
+        });
+        report.silent_chat_ms = silent;
+        report.silent_chat_answered = chat
+            .conn
+            .wait(WAIT, |inbox| inbox.replies.remove(&prompt))
+            .is_some_and(|reply| reply["ok"] == true);
+    }
+    if report.silent_chat_ms.is_finite() {
+        const SMALL: usize = 1024 * 1024;
+        let (silent, download) = silent_phase(&remote, &term, surface, b"d6l", || {
+            let forwards = forwards.clone();
+            std::thread::spawn(move || download_once(&forwards, 5, http, SMALL))
+        });
+        report.silent_download_ms = silent;
+        report.silent_download_ok = download.join().is_ok_and(|result| result.is_ok());
+    }
     eprintln!("remote_carrier_resume: {}", report.line());
     report
+}
+
+/// Stops every link relay right after an echo settled the link (marked with `settle`), runs
+/// `act` at once, and returns how long the new link took to start after it, with `act`'s value.
+/// The relays it stopped are killed after.
+fn silent_phase<T>(
+    remote: &Remote,
+    term: &Conn,
+    surface: u64,
+    settle: &[u8],
+    act: impl FnOnce() -> T,
+) -> (f64, T) {
+    send_keys(term, surface, b"\x15");
+    let settled = term.output_count();
+    send_keys(term, surface, settle);
+    let _ = term.output_with(settled, settle, WAIT);
+    let started = wall_ms();
+    let stopped = remote.signal_links(libc::SIGSTOP);
+    let value = act();
+    let silent = remote
+        .new_link_after(started, Duration::from_secs(120))
+        .map_or(f64::INFINITY, |new| new - started);
+    for relay in &stopped {
+        // SAFETY: recorded relay pids of this test, stopped above.
+        unsafe {
+            libc::kill(relay.pid, libc::SIGKILL);
+            libc::kill(relay.pid, libc::SIGCONT);
+        }
+    }
+    (silent, value)
+}
+
+/// One forwarded `GET /bytes/total` on stream `id`, read to its end: whether its body is the
+/// payload, once and in order.
+fn download_once(conn: &Arc<Conn>, id: u64, port: u16, total: usize) -> Result<(), String> {
+    let opened = conn.call(json!({
+        "cmd": "loopback-open", "stream": id, "host": "127.0.0.1", "port": port,
+        "window": MAC_WINDOW,
+    }));
+    if opened["ok"] != true {
+        return Err(format!("open: {opened}"));
+    }
+    let data = &opened["data"];
+    let mut forward = Forward {
+        conn: conn.clone(),
+        id,
+        send_credit: data["window"].as_u64().unwrap_or(0) as usize,
+        to_grant: 0,
+        tunnel: data["tunnel"] == true,
+    };
+    forward.write(format!("GET /bytes/{total} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes());
+    let mut received = Vec::new();
+    loop {
+        let chunks = forward.read(WAIT)?;
+        if chunks.is_empty() {
+            break;
+        }
+        received.extend(chunks.into_iter().flat_map(|(_, bytes)| bytes));
+    }
+    let body = find(&received, b"\r\n\r\n").map_or(&[][..], |end| &received[end + 4..]);
+    let digest: [u8; 32] = Sha256::digest(body).into();
+    if body.len() == total && digest == expected_digest(total) {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} of {total} bytes, digest ok {}",
+            body.len(),
+            digest == expected_digest(total)
+        ))
+    }
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -1373,6 +1484,16 @@ fn survives_a_carrier_kill() {
     assert!(report.silent_detect_ms.is_finite(), "a silent carrier was never replaced");
     assert!(report.silent_typed_ms.is_finite(), "a typed silent carrier: {}", report.line());
     assert_eq!(report.silent_typed_echoed, 1, "{}", report.line());
+    // A send on any lane finds a silent carrier within its deadline (about one second at this
+    // round trip), well before the heartbeat could (4 seconds at the soonest).
+    assert!(report.silent_chat_ms < 3000.0, "a chat on a silent carrier: {}", report.line());
+    assert!(report.silent_chat_answered, "{}", report.line());
+    assert!(
+        report.silent_download_ms < 3000.0,
+        "a download on a silent carrier: {}",
+        report.line()
+    );
+    assert!(report.silent_download_ok, "{}", report.line());
 }
 
 /// The measurement matrix (ignored in the normal run; see the file's doc).

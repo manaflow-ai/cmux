@@ -13,8 +13,10 @@ pub(super) struct Established {
     pub(super) tunnel: TunnelReplay,
 }
 
-/// One authenticated link and what its link-ready said.
-type ReadyLink = (Vec<Lane>, crate::crypto::SecureLink, BTreeMap<Lane, u64>, TunnelReplay);
+/// One authenticated link and what its link-ready said: its lanes, the link, the daemon's resume
+/// cursors, the tunnel mode, and whether the daemon's reader answers link probes
+/// (`crate::link_probe`).
+type ReadyLink = (Vec<Lane>, crate::crypto::SecureLink, BTreeMap<Lane, u64>, TunnelReplay, bool);
 
 /// The tunnel mode every link of one attempt named; links that disagree fail the attempt.
 fn agree(seen: &mut Option<TunnelReplay>, link: TunnelReplay) -> Result<(), ConnectionError> {
@@ -89,8 +91,11 @@ pub(super) async fn establish_physical_links(
         // Every welcome has to offer IK (and early data) for the next reconnect to keep it.
         let mut takes_ik = true;
         let mut takes_early = true;
+        // Probes run only when every link's daemon answers them.
+        let mut answers_probes = true;
         while let Some((index, result)) = pending.next().await {
-            let (lanes, link, link_resume, link_tunnel) = result?;
+            let (lanes, link, link_resume, link_tunnel, link_probes) = result?;
+            answers_probes &= link_probes;
             agree(&mut tunnel, link_tunnel)?;
             if daemon_resume.get_or_insert_with(|| link_resume.clone()) != &link_resume {
                 return Err(ConnectionError::Protocol(
@@ -103,7 +108,8 @@ pub(super) async fn establish_physical_links(
         }
         opened.sort_by_key(|(index, _)| *index);
         let routes = opened.into_iter().map(|(_, route)| route).collect();
-        let link = LaneMuxLink::new(format!("lanes+{}", group.description()), routes)?;
+        let link = LaneMuxLink::new(format!("lanes+{}", group.description()), routes)?
+            .with_peer_probes(answers_probes);
         return Ok(Established {
             link,
             daemon_key: pinned,
@@ -115,7 +121,7 @@ pub(super) async fn establish_physical_links(
     }
     let first_lanes = bindings.first().expect("lane bindings are never empty").clone();
     let first_early = early_for(&first_lanes, &early);
-    let (_, first, daemon_resume, first_tunnel) = authenticate_one(
+    let (_, first, daemon_resume, first_tunnel, mut answers_probes) = authenticate_one(
         group.clone(),
         config,
         config.auth.clone(),
@@ -157,7 +163,8 @@ pub(super) async fn establish_physical_links(
         ));
     }
     while let Some(result) = pending.next().await {
-        let (lanes, link, link_resume, link_tunnel) = result?;
+        let (lanes, link, link_resume, link_tunnel, link_probes) = result?;
+        answers_probes &= link_probes;
         agree(&mut tunnel, link_tunnel)?;
         if link_resume != daemon_resume {
             return Err(ConnectionError::Protocol(
@@ -166,7 +173,8 @@ pub(super) async fn establish_physical_links(
         }
         routes.push(LinkRoute { lanes, link: Arc::new(link) });
     }
-    let link = LaneMuxLink::new(format!("lanes+{}", group.description()), routes)?;
+    let link = LaneMuxLink::new(format!("lanes+{}", group.description()), routes)?
+        .with_peer_probes(answers_probes);
     Ok(Established {
         link,
         daemon_key,
@@ -273,7 +281,7 @@ async fn authenticate_one(
     }
     crate::phase_timing::mark(&format!("link-ready:{primary}"));
     let tunnel = if ready.tunnel_resume { TunnelReplay::On } else { TunnelReplay::Off };
-    Ok((lanes, secure, ready.daemon_resume, tunnel))
+    Ok((lanes, secure, ready.daemon_resume, tunnel, ready.link_probe))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -285,6 +293,10 @@ pub(crate) struct LinkReady {
     /// client ignores it, and such a client never asked, so it is never set for one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     tunnel_resume: bool,
+    /// The daemon's link reader answers `link-probe-v1` probes (`crate::link_probe`). Absent from
+    /// an older daemon (the client keeps the heartbeat alone); set only when the hello asked.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    link_probe: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -327,11 +339,17 @@ pub(crate) async fn send_link_ready(
     generation: u64,
     daemon_resume: BTreeMap<Lane, u64>,
     tunnel: TunnelReplay,
+    link_probe: bool,
 ) -> Result<(), ConnectionError> {
     let tunnel_resume = tunnel == TunnelReplay::On;
-    let payload =
-        serde_json::to_vec(&LinkReady { session, generation, daemon_resume, tunnel_resume })
-            .map_err(|error| ConnectionError::Protocol(error.to_string()))?;
+    let payload = serde_json::to_vec(&LinkReady {
+        session,
+        generation,
+        daemon_resume,
+        tunnel_resume,
+        link_probe,
+    })
+    .map_err(|error| ConnectionError::Protocol(error.to_string()))?;
     link.send(Bytes::from(payload)).await?;
     Ok(())
 }
