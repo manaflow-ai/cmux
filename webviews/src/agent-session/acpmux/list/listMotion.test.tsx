@@ -317,6 +317,59 @@ for (const list of LISTS) {
       }
     });
 
+    for (const gesture of ["keyboard", "drag"] as const) {
+      test(`a row that arrives under the reader's ${gesture} gesture draws settled`, async () => {
+        const view = mount(gesture);
+        try {
+          const existing = turns(0, 6);
+          await view.render(existing);
+          const scroller = view.host.querySelector<HTMLElement>(".acpmux-scroll")!;
+          await act(async () => {
+            if (gesture === "keyboard") {
+              scroller.dispatchEvent(
+                new dom.window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, composed: true }),
+              );
+            } else {
+              scroller.dispatchEvent(
+                new dom.window.PointerEvent("pointerdown", {
+                  pointerId: 1,
+                  pointerType: "mouse",
+                  buttons: 1,
+                  bubbles: true,
+                  clientY: 48,
+                }),
+              );
+              scroller.dispatchEvent(
+                new dom.window.PointerEvent("pointermove", {
+                  pointerId: 1,
+                  pointerType: "mouse",
+                  buttons: 1,
+                  bubbles: true,
+                  clientY: 24,
+                }),
+              );
+            }
+          });
+          const arriving = live(`scroll-arrival-${gesture}`, "assistant", `A reply arriving under ${gesture}`);
+          await view.render([...existing, arriving]);
+          expect(view.node(arriving.id)).not.toBeNull();
+          expect(view.animated()).toEqual([]);
+        } finally {
+          if (gesture === "drag")
+            view.host.querySelector<HTMLElement>(".acpmux-scroll")!.dispatchEvent(
+              new dom.window.PointerEvent("pointerup", {
+                pointerId: 1,
+                pointerType: "mouse",
+                buttons: 0,
+                bubbles: true,
+                clientY: 24,
+              }),
+            );
+          await view.unmount();
+        }
+      });
+    }
+
     test("a sent prompt's thinking row takes the send's clock, across finished work and a second send", async () => {
       const view = mount("send-marker");
       try {
