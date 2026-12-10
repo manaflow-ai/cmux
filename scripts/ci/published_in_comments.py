@@ -123,14 +123,18 @@ def existing_comments(repo: str, numbers: list[int], batch: int = 25) -> tuple[d
             for n in chunk:
                 try:
                     data.update(repository_data(comments_query(owner, name, [n])))
-                except (subprocess.CalledProcessError, KeyError, TypeError):
+                except (subprocess.CalledProcessError, KeyError, TypeError) as error:
+                    if isinstance(error, subprocess.CalledProcessError) and rate_limited(error):
+                        raise
                     unreadable.add(n)
         except (KeyError, TypeError):
             data = {}
             for n in chunk:
                 try:
                     data.update(repository_data(comments_query(owner, name, [n])))
-                except (subprocess.CalledProcessError, KeyError, TypeError):
+                except (subprocess.CalledProcessError, KeyError, TypeError) as error:
+                    if isinstance(error, subprocess.CalledProcessError) and rate_limited(error):
+                        raise
                     unreadable.add(n)
         for n in chunk:
             comment = marker_comment(data.get(f"p{n}"))
