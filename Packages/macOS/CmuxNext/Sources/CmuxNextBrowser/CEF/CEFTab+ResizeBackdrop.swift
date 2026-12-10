@@ -64,9 +64,9 @@ extension CEFTab {
     func samplePageBackdrop(script: String = CEFTab.pageAppearanceScript, keepsColorWithoutAnswer: Bool = false) {
         guard pastFirstRealPage, browserID != nil, !isClosed else { return }
         let document = pageBackdropDocument
-        pageChromeSamplingInFlight = true
+        pageChromeSampling.samplingInFlight = true
         Task { [weak self] in
-            defer { self?.pageChromeSamplingInFlight = false }
+            defer { self?.pageChromeSampling.samplingInFlight = false }
             guard let value = try? await self?.evaluate(script, world: .page, gesture: .cmux) else { return }
             // A navigation since the read: the next document samples its own.
             guard let self, document == self.pageBackdropDocument, !self.isClosed else { return }
@@ -97,24 +97,16 @@ extension CEFTab {
 
     /// Seeds a carried-over website chrome color without marking the current document as freshly sampled.
     public func seedPageChromeARGB(_ argb: UInt32) {
+        pageChromeSampling.origin = PageBackground.originKey(for: committedURL ?? state.url)
         if pageChromeARGB != argb { pageChromeARGB = argb }
     }
 
-    /// Applies a sampled chrome color from `appearanceScript`, recording to `SiteChromeColors` only when the
-    /// document had a real viewport so hidden/prewarmed tabs never overwrite cached colors with degraded fallbacks.
+    /// Applies a live sampled header color from `appearanceScript` for this tab's rendered document.
     func applySampledPageChrome(_ chrome: UInt32?, hasViewport: Bool) {
-        let url = committedURL ?? state.url
-        let dark = resolvedChromeIsDark
-        if hasViewport {
-            if let chrome {
-                if pageChromeARGB != chrome { pageChromeARGB = chrome }
-                if let url { siteChromeColors?.record(chrome, for: url, profile: profileID, dark: dark) }
-                pageChromeSampledWhileVisible = true
-            }
-        } else if pageChromeARGB == nil {
-            let fallback = url.flatMap { siteChromeColors?.color(for: $0, profile: profileID, dark: dark) } ?? chrome
-            if let fallback { pageChromeARGB = fallback }
+        let next = pageChromeSampling.apply(chrome, hasViewport: hasViewport, url: committedURL ?? state.url, current: pageChromeARGB) {
+            siteChromeColors?.record($0, for: $1, profile: profileID, dark: resolvedChromeIsDark)
         }
+        if pageChromeARGB != next { pageChromeARGB = next }
     }
 
     /// The page was just sent a new `prefers-color-scheme` (`CEFColorScheme.apply`, a theme or appearance change): a
@@ -138,13 +130,8 @@ extension CEFTab {
         let settled = documentSettled
         documentSettled = false
         pageCanvasDark = false
-        pageChromeSampledWhileVisible = false
-        if clearsChrome {
-            if pageChromeARGB != nil { pageChromeARGB = nil }
-        } else if let url, let cached = siteChromeColors?.color(for: url, profile: profileID, dark: resolvedChromeIsDark),
-                  cached != pageChromeARGB {
-            pageChromeARGB = cached
-        }
+        let nextChrome = pageChromeSampling.reset(for: url, clears: clearsChrome, current: pageChromeARGB)
+        if pageChromeARGB != nextChrome { pageChromeARGB = nextChrome }
         guard pageBackdropARGB != nil || settled else { return }
         pageBackdropARGB = nil
         applyPageBackground()

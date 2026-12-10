@@ -339,8 +339,8 @@ import Testing
             list.updateDrag(windowPoint: list.convert(NSPoint(x: start.x, y: y), to: nil))
         }
         #expect(drag.openZone == "sec_later", "the group at the title did not open its zone (collapsed: \(collapsed))")
-        let plan = try #require(drag.group)
-        #expect(plan.slot != plan.plan.origin, "the zone's slot is taken for the group's own place")
+        let held = try #require(drag.group)
+        #expect(held.slot != held.slots.origin, "the zone's slot is taken for the group's own place")
         list.finishDrag()
         #expect(drops.count == 1, "the release into the empty section sent \(drops.count) drops")
     }
