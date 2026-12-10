@@ -105,10 +105,17 @@ public final class RemoteSpaceCoordinator {
     /// Spaces bound to a remote host that has not persisted its `registry_id` yet.
     public private(set) var pending: [ProfileID: PendingHost] = [:]
     @ObservationIgnored private var bindTasks: [ProfileID: Task<Void, Never>] = [:]
-    @ObservationIgnored private var waitTasks: [ProfileID: Task<Void, Never>] = [:]
-    /// Spaces whose next ready belongs to a new workspace that waits for the host (``refusal``): that run makes the
-    /// workspace, and the ready only shows the space, so one Cmd-N while the host connects makes exactly one.
-    @ObservationIgnored private var retriesOwnReady: [ProfileID: Int] = [:]
+    /// Each window's wait for a Space's host (``waitUntilReady(space:windowID:)``): one window's wait never replaces another's.
+    @ObservationIgnored private var waitTasks: [SpaceWindow: Task<Void, Never>] = [:]
+    /// Each window's next ready of a Space that belongs to a new workspace waiting for the host there (``refusal``): that
+    /// run makes the workspace, and the ready only shows the space in that window, so one Cmd-N while the host connects
+    /// makes exactly one, and another window's first workspace still comes.
+    @ObservationIgnored private var retriesOwnReady: [SpaceWindow: Int] = [:]
+
+    private struct SpaceWindow: Hashable {
+        let space: ProfileID
+        let windowID: String?
+    }
     /// Each window's first workspace of a Space while its create runs on a remote computer: one act, one workspace.
     public let firstWorkspaces = FirstWorkspaces()
 
@@ -175,28 +182,34 @@ public final class RemoteSpaceCoordinator {
     /// (``hostOnItsWay(_:)``) and `waits`, it waits for the host (``Host/arrivalDeadline``, observation driven), runs
     /// `again` in its place and answers the first failure of the work `again` started; else, or when the host does
     /// not come, it fails in the state's words: `onItsWay(name)` while the host connects, `offline` otherwise. `space`
-    /// nil: the run named another machine, which it never waits for.
-    public func refusal(_ space: ProfileID?, waits: Bool, onItsWay: @escaping @MainActor (String) -> String, offline: String,
-                        again: @escaping @MainActor () -> [ActionWork]) -> ActionWork {
-        let deadline = space.flatMap { waits ? arrivalDeadline(of: $0) : nil }
-        if let space, deadline != nil { retriesOwnReady[space, default: 0] += 1 }
+    /// nil: the run named another machine, which it never waits for. `windowID`: the window the run makes it in.
+    public func refusal(_ space: ProfileID?, window windowID: String?, waits: Bool, onItsWay: @escaping @MainActor (String) -> String,
+                        offline: String, again: @escaping @MainActor () -> [ActionWork]) -> ActionWork {
+        let deadline = space.flatMap { waits ? arrivalDeadline(of: $0) : nil }, slot = space.map { SpaceWindow(space: $0, windowID: windowID) }
+        if let slot, deadline != nil { retriesOwnReady[slot, default: 0] += 1 }
         return Task { [weak self] in
             if let space, let deadline, await self?.arrives(space, within: deadline) == true { for work in again() { if let failure = await work.value { return failure } }; return nil }
-            if let space, deadline != nil { self?.releaseReady(space) } // the host did not come: its later ready makes the first one again
+            if let slot, deadline != nil { self?.releaseReady(slot) } // the host did not come: its later ready makes the first one again
             return ActionWorkFailure(space.flatMap { self?.hostOnItsWay($0) }.map(onItsWay) ?? offline)
         }
     }
 
-    /// Notifies ``Host/onSpaceReady``, which makes the first workspace unless waiting new workspaces own it (every
-    /// one of them runs again on this same arrival).
+    /// Notifies ``Host/onSpaceReady`` for window `windowID`, which makes its first workspace unless new workspaces waiting
+    /// there own it (every one of them runs again on this same arrival).
     private func ready(_ space: ProfileID, _ daemon: DaemonService, _ windowID: String?) {
-        host.onSpaceReady(space, daemon, windowID, retriesOwnReady.removeValue(forKey: space) == nil)
+        host.onSpaceReady(space, daemon, windowID, retriesOwnReady.removeValue(forKey: SpaceWindow(space: space, windowID: windowID)) == nil)
     }
 
     /// One waiting new workspace gave up (its host did not come in time).
-    private func releaseReady(_ space: ProfileID) {
-        guard let count = retriesOwnReady[space] else { return }
-        retriesOwnReady[space] = count > 1 ? count - 1 : nil
+    private func releaseReady(_ slot: SpaceWindow) {
+        guard let count = retriesOwnReady[slot] else { return }
+        retriesOwnReady[slot] = count > 1 ? count - 1 : nil
+    }
+
+    /// Ends every window's wait for `space`'s host and forgets the new workspaces that waited for it.
+    private func endWaits(of space: ProfileID) {
+        for slot in waitTasks.keys where slot.space == space { waitTasks.removeValue(forKey: slot)?.cancel() }
+        retriesOwnReady = retriesOwnReady.filter { $0.key.space != space }
     }
 
     private func arrivalDeadline(of space: ProfileID) -> Duration? {
@@ -267,7 +280,7 @@ public final class RemoteSpaceCoordinator {
             guard let self, !Task.isCancelled else { return }
             self.pending[space] = nil
             self.bindTasks[space] = nil
-            self.waitTasks.removeValue(forKey: space)?.cancel()
+            for slot in self.waitTasks.keys where slot.space == space { self.waitTasks.removeValue(forKey: slot)?.cancel() }
             if let temporaryLocalWorkspace { self.host.closeTemporaryLocalWorkspace(temporaryLocalWorkspace) }
             if showsWhenReady { self.ready(space, daemon, windowID) }
         }
@@ -278,9 +291,7 @@ public final class RemoteSpaceCoordinator {
     public func unbindToLocal(space: ProfileID) {
         bindTasks[space]?.cancel()
         bindTasks[space] = nil
-        waitTasks[space]?.cancel()
-        waitTasks[space] = nil
-        retriesOwnReady[space] = nil
+        endWaits(of: space)
         firstWorkspaces.forget(space)
         if pending[space] != nil { pending[space] = nil } // a quiet write would re-run every observer of `pending`
         host.localDaemon().send("update-profile") { connection in
@@ -303,9 +314,10 @@ public final class RemoteSpaceCoordinator {
             // the person's own act in this app; the CLI, MCP, the socket, a page and background work leave it offline.
             if let machineID, ActionRunScope.isPersonsOwnAction() || host.arrivalDeadline(machineID) != nil { host.reconnectMachine(machineID) }
         }
-        waitTasks[space]?.cancel()
-        // task-owner: ends once `space`'s remote daemon connects, reverts to local, or is superseded.
-        waitTasks[space] = Task { [weak self] in
+        let slot = SpaceWindow(space: space, windowID: windowID)
+        waitTasks[slot]?.cancel()
+        // task-owner: ends once `space`'s remote daemon connects, reverts to local, or this window's next wait supersedes it.
+        waitTasks[slot] = Task { [weak self] in
             guard let self else { return }
             for await ready in ObservationStream({ [weak self] () -> DaemonService? in
                 guard let self else { return nil }
@@ -314,7 +326,7 @@ public final class RemoteSpaceCoordinator {
             }) {
                 guard !Task.isCancelled else { return }
                 if let ready {
-                    self.waitTasks[space] = nil
+                    self.waitTasks[slot] = nil
                     self.ready(space, ready, windowID)
                     return
                 }
@@ -325,8 +337,7 @@ public final class RemoteSpaceCoordinator {
     /// Cancels any tracked tasks for a deleted space.
     public func forget(space: ProfileID) {
         bindTasks.removeValue(forKey: space)?.cancel()
-        waitTasks.removeValue(forKey: space)?.cancel()
-        retriesOwnReady[space] = nil
+        endWaits(of: space)
         firstWorkspaces.forget(space)
         if pending[space] != nil { pending[space] = nil }
     }

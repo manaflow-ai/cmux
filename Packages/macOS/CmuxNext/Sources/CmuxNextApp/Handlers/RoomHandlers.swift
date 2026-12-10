@@ -52,8 +52,7 @@ enum RoomHandlers {
         }
         bind("space.newWorkspace") { invocation in // New Workspace with the Space named: its one path (Cloud, a host on its way, a first one on its way)
             var asNew = invocation; let room = try context.room(invocation)
-            (asNew.target, asNew.arguments) = (nil, (["profile": .string(room.id.rawValue), "focus": invocation["focus"], "activate": invocation["activate"]] as [String: ActionValue?]).compactMapValues { $0 })
-            AppActions.newWorkspace(context.services, asNew)
+            (asNew.target, asNew.arguments) = (nil, (["profile": .string(room.id.rawValue), "focus": invocation["focus"], "activate": invocation["activate"]] as [String: ActionValue?]).compactMapValues { $0 }); AppActions.newWorkspace(context.services, asNew)
         }
         bind("space.rename") { invocation in
             let room = try context.room(invocation)

@@ -76,12 +76,14 @@ struct WorkspaceSpawner {
         let windowID = windowID
         return {
             do {
-                return try await WorkspaceLanes.shared.create(key, window: windowID, close: { id in
+                let id = try await WorkspaceLanes.shared.create(key, window: windowID, close: { id in
                     let terminals = services.workspace(id: id).map { WorkspaceClose.closing($0, on: daemon) } ?? []; _ = windows.createFailed(id, CancellationError()) // closed at its press: no window waits for it
                     _ = await daemon.failure("close-workspace") { connection in
                         try await WorkspaceClose.close(WorkspaceKey(rawValue: id), terminals: terminals, on: connection)
                     }
                 }, settle: { await daemon.settledCheck() }) { try await named.create(key, rule: rule) }
+                if !daemon.isLocal { Task { if await daemon.settled(), services.workspace(id: id) == nil { _ = windows.createFailed(id, CancellationError()) } } } // task-owner: ends once the store caught up or its connection changed; caught up and not listed: closed on its host first, so its claim goes
+                return id
             } catch {
                 windows.forgetCreate(key.rawValue)
                 throw windows.createFailed(key.rawValue, error)
