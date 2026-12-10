@@ -241,6 +241,15 @@ impl Connected<'_> {
         let _ = tcp.set_nodelay(true);
         let mut socket = socket;
         let _ = socket.set_read_timeout(None);
+        // The line connection's send timeout (2 s) is the socket's, so every clone has it. Here
+        // a blocked write is the stream's window doing its work while its reader stalls: with a
+        // timeout the copy would fail, shut the socket, and the session would end the stream as
+        // if the target had finished, short of its bytes. The session closes this socket when
+        // its stream resets or the session ends, which ends a blocked write.
+        if socket.set_write_timeout(None).is_err() {
+            let _ = tcp.shutdown(Shutdown::Both);
+            return finish(forwarder, &admitted, "internal", 0, 0);
+        }
         let reply =
             json!({"id": admitted.id, "ok": true, "data": {"address": address.to_string()}});
         if !write_line(&mut *socket, &reply) {
