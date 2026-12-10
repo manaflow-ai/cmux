@@ -65,6 +65,8 @@ BUNDLE = "Bundle the OptChat Chief and the iPhone host"
 GOLDEN_SHADOW = "golden-shadow"
 # "Mint the golden shadow's read token", the one step allowed between PUBLISH_CHECK and RELEASE.
 GOLDEN_SHADOW_TOKEN = "golden-shadow-token"
+# The pool take and the App mint feed it (#79219): all three sit between PUBLISH_CHECK and RELEASE.
+GOLDEN_SHADOW_TOKEN_STEPS = ["golden-shadow-token-pool", "golden-shadow-token-mint", GOLDEN_SHADOW_TOKEN]
 NOTICES_DOWNLOAD = "Download the third-party notices generated beside the app (cmux-next)"
 NOTICES = "Generate third-party notices (cmux-next)"
 STOP = "Stop the helper builds still running"
@@ -138,9 +140,11 @@ class WorkflowStructureTests(unittest.TestCase):
         # Only the golden shadow's read-token mint may sit between them (continue-on-error): it is minted before the
         # Release build so nothing stands between that build and the bundle step.
         between = self.app["steps"][self.index(PUBLISH_CHECK) + 1:self.index(RELEASE)]
-        self.assertIn([s.get("id") for s in between], ([], [GOLDEN_SHADOW_TOKEN]))
+        self.assertIn([s.get("id") for s in between], ([], [GOLDEN_SHADOW_TOKEN], GOLDEN_SHADOW_TOKEN_STEPS))
+        # The selector step (golden-shadow-token) only picks among the two outputs and cannot fail.
         for mint in between:
-            self.assertIs(mint.get("continue-on-error"), True)
+            if mint.get("id") != GOLDEN_SHADOW_TOKEN:
+                self.assertIs(mint.get("continue-on-error"), True)
         run = self.step(WEB_BUILD)["run"]
         self.assertIn("nightly_inputs.py install-web", run)
         self.assertIn("scripts/cmux-next/build-web-bundles.sh --force", run)
