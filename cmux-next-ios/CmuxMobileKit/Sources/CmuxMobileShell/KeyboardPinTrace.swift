@@ -109,8 +109,9 @@ public final class KeyboardPinTrace: NSObject {
         if measuresInput {
             for name in [UITextView.textDidChangeNotification, UITextField.textDidChangeNotification] {
                 inputObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                    guard let field = note.object as? UIView else { return }
                     MainActor.assumeIsolated {
-                        guard let field = note.object as? UIView, field.isFirstResponder else { return }
+                        guard field.isFirstResponder else { return }
                         self?.recordInput("keyAccepted")
                     }
                 })
