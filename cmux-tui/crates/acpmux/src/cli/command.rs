@@ -455,6 +455,9 @@ pub enum Command {
     /// there and runs it, both over the hub carrier (`cli/run_elsewhere_carrier.rs`).
     #[command(name = "run-elsewhere-carrier", hide = true)]
     RunElsewhereCarrier(crate::cli::run_elsewhere_carrier::RunElsewhereCarrierArgs),
+    /// Run one shell line on another of your machines over this machine's kept link to it, no ssh: `acpmux run-on MACHINE -- hostname` prints its output and exits with its code; that machine's grant and policy decide (`cli/run_on.rs`).
+    #[cfg(feature = "fleet-hands")]
+    RunOn(crate::cli::run_on::RunOnArgs),
     /// Run a heavy build or test on a fork of this Cloud machine (RFD 0144 piece 3,
     /// `placement/run_vm.rs`): its output streams here, its file changes come back. Runs here
     /// when AutoCloud is off, this is no Cloud machine, or the command is not a heavy class.

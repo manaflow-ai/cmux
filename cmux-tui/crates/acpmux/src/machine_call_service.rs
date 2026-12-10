@@ -32,7 +32,8 @@
 //! person's machine (`machine_files.rs` says what it may do). [`PORTS_LIST`] reads the
 //! listening port numbers and nothing else.
 //! Requests on one circuit run one at a time, in order; a caller that wants two at once opens two
-//! streams (each is one frame on the machine's kept circuit).
+//! streams (each is one frame on the machine's kept circuit). A stream that ends while its
+//! request runs cancels it: the run is dropped (a command's process group is killed).
 
 use std::future::Future;
 use std::sync::{Arc, Weak};
@@ -54,6 +55,10 @@ pub const COMPUTER_USE_CALL: &str = "computer_use_call";
 pub const COMPUTER_USE_STATE: &str = "computer_use_state";
 /// One file or command action here (`machine_files.rs`).
 pub const FILES_CALL: &str = "files_call";
+/// One remote hands call here (`hands/target.rs`): a `hands.*` action, run as the files call
+/// it translates to, under the same gate and policy.
+#[cfg(feature = "fleet-hands")]
+pub const HANDS_CALL: &str = "hands_call";
 /// The TCP ports listening here, numbers only (`listening_ports.rs`); reads, never changes.
 pub const PORTS_LIST: &str = "ports_list";
 /// One send for a session here, carried directly while the team hub is down
@@ -63,6 +68,11 @@ pub const MESH_SEND: &str = crate::server::mesh_direct::METHOD;
 /// history on the person's own circuit, granted as a hub read is, never a change.
 pub const MESH_READ: &str = crate::server::mesh_relay::read::MESH_READ;
 /// Every method the service answers.
+#[cfg(feature = "fleet-hands")]
+pub const METHODS: &[&str] =
+    &[COMPUTER_USE_CALL, COMPUTER_USE_STATE, FILES_CALL, HANDS_CALL, MESH_SEND, PORTS_LIST];
+/// Every method the service answers (a shipped build: no remote hands, `fleet-hands`).
+#[cfg(not(feature = "fleet-hands"))]
 pub const METHODS: &[&str] =
     &[COMPUTER_USE_CALL, COMPUTER_USE_STATE, FILES_CALL, MESH_READ, MESH_SEND, PORTS_LIST];
 
@@ -120,6 +130,15 @@ where
     }
 }
 
+/// Resolves once the circuit's reading side has ended or failed; stays pending while it is open,
+/// whether or not more requests wait in it.
+async fn closed<R: AsyncRead + Unpin>(reader: &mut BufReader<R>) {
+    match reader.fill_buf().await {
+        Ok([]) | Err(_) => {}
+        Ok(_) => std::future::pending().await,
+    }
+}
+
 /// Answer the requests of one circuit until it ends: `run(method, params)` for each method of
 /// [`METHODS`], a refusal for anything else. A line that is not a request ends the circuit.
 pub async fn serve<S, F, Fut>(io: S, run: F)
@@ -138,7 +157,11 @@ where
         let method = request.get("method").and_then(Value::as_str).unwrap_or_default();
         let answer = if METHODS.contains(&method) {
             let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
-            run(method.to_owned(), params).await
+            // The asker went away (its call was cancelled or its bound passed): stop the run.
+            tokio::select! {
+                answer = run(method.to_owned(), params) => answer,
+                () = closed(&mut reader) => return,
+            }
         } else {
             Err(RpcError::method_not_found(method))
         };
@@ -263,6 +286,9 @@ pub struct ConfiguredGate {
 
 impl ConfiguredGate {
     pub fn new(hub: &Arc<Hub>) -> Self {
+        // Remote hands calls from this daemon go straight to the carrier (`hands/link.rs`).
+        #[cfg(feature = "fleet-hands")]
+        crate::hands::link::install(hub);
         Self { hub: Arc::downgrade(hub) }
     }
 }
@@ -296,6 +322,31 @@ impl MachineCallGate for ConfiguredGate {
             let weak = weak.clone();
             let from = from.clone();
             async move {
+                // A hands call is the files call it translates to, under the same gate below.
+                #[cfg(feature = "fleet-hands")]
+                let (method, params) = if method == HANDS_CALL {
+                    // The audit line: every remote hands call, before the gate, with the asking
+                    // machine (from the carrier's proof, never the request) and its command's head.
+                    let action = params.get("action").and_then(Value::as_str).unwrap_or_default();
+                    let command: String = params
+                        .pointer("/params/command")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .chars()
+                        .take(200)
+                        .collect();
+                    tracing::info!(
+                        target: "acpmux::hands_audit",
+                        machine = %machine,
+                        from = %from,
+                        action,
+                        command = %command,
+                        "remote hands call"
+                    );
+                    (FILES_CALL.to_owned(), crate::hands::target::to_files_call(&params)?)
+                } else {
+                    (method, params)
+                };
                 if method == MESH_SEND {
                     let hub = weak.upgrade().ok_or_else(|| refused("service.off", "stopping"))?;
                     return crate::server::mesh_direct::run_from(&hub, &from, &params).await;

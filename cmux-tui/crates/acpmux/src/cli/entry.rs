@@ -888,6 +888,8 @@ async fn async_main(parsed: Parsed) -> Result<()> {
             }
         }
         // No daemon: what this binary serves (`capabilities.rs`).
+        #[cfg(feature = "fleet-hands")]
+        Some(Command::RunOn(args)) => crate::cli::run_on::main(args).await,
         Some(Command::RunElsewhereCarrier(args)) => {
             // The bg task's shell reads the far run's own exit code.
             match crate::cli::run_elsewhere_carrier::run(args).await {

@@ -118,7 +118,7 @@ pub(crate) fn is_tool_read(method: &str) -> bool {
             | method::MUX_GITHUB_READ
             | method::MUX_CHAT_TRANSCRIPT_PAGE
             | method::MUX_CHAT_TRANSCRIPT_FIND
-    )
+    ) || (cfg!(feature = "fleet-hands") && method == "_acpmux/hands_call")
 }
 
 /// Whether the answer to a request for `method` goes ahead of the bulk lane.
