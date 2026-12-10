@@ -49,8 +49,8 @@ public final class RemoteLayerHelper {
     private var sentContext: UInt32 = 0
     private var lastTextState: RemoteLayerMessage.TextState?
     private var accessibilityPending = false
-    /// A menu the helper's view opened (a context menu) while it tracks. It is a real window on the person's screen,
-    /// so their own clicks reach it; input from cmux (a click in the pane, Escape) closes it, as it would a menu in cmux.
+    /// Tells the helper when AppKit enters and leaves a tracking loop (``RemoteLayerInput/tracking``).
+    private var trackingObserver: CFRunLoopObserver?
 
     public init(name: String, view: NSView) {
         _ = RemoteLayerApplication.shared
@@ -74,6 +74,7 @@ public final class RemoteLayerHelper {
     public func run() -> Never {
         let app = NSApplication.shared
         app.setActivationPolicy(.accessory)
+        watchTrackingLoops()
         let environment = ProcessInfo.processInfo.environment
         let arguments = CommandLine.arguments
         if let fdText = environment["CMUX_REMOTE_LAYER_FD"], let fd = Int32(fdText) {
@@ -246,6 +247,26 @@ public final class RemoteLayerHelper {
         }
     }
 
+    /// AppKit's tracking loops (a menu, a control following the mouse) run the main run loop in its event-tracking
+    /// mode: entering and leaving it updates the text state, so cmux sends keys raw while a menu is open.
+    private func watchTrackingLoops() {
+        let activities = CFRunLoopActivity.entry.rawValue | CFRunLoopActivity.exit.rawValue
+        let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 0) { [weak self] _, activity in
+            // main-proof: the observer is added to the main run loop only (below), so it runs on the main thread
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.input.tracking = activity == .entry
+                self.contentChanged()
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, CFRunLoopMode(RunLoop.Mode.eventTracking.rawValue as CFString))
+        trackingObserver = observer
+    }
+
+    /// Your own picture of the view for cmux's screenshots of its window, for content AppKit's drawing does not
+    /// capture (Metal, video, layers with raw contents). Nil, or no hook: the view as AppKit draws it.
+    public var onPicture: (() -> CGImage?)?
+
     /// The most a picture may take on the wire: the channel queues at most 4 MiB the peer has not read yet.
     static let maxPictureBytes = 3 * 1024 * 1024
 
@@ -256,18 +277,38 @@ public final class RemoteLayerHelper {
             return .init(id: id, png: "", scale: 0)
         }
         let bounds = content.bounds
-        var scales = [window.backingScaleFactor, 1, 0.5]
-        scales.removeAll { $0 > window.backingScaleFactor && $0 != 1 }
-        for scale in scales {
-            guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * scale), pixelsHigh: Int(bounds.height * scale),
-                                             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { continue }
-            rep.size = bounds.size
-            content.cacheDisplay(in: bounds, to: rep)
-            guard let data = rep.representation(using: .png, properties: [:]), (data.count + 2) / 3 * 4 <= Self.maxPictureBytes else { continue }
-            return .init(id: id, png: data.base64EncodedString(), scale: scale)
+        let custom = onPicture?()
+        let encoded = Self.encodePicture(size: bounds.size, scale: window.backingScaleFactor, maxBytes: Self.maxPictureBytes) { rep in
+            if let custom {
+                NSGraphicsContext.saveGraphicsState()
+                NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+                NSGraphicsContext.current?.cgContext.draw(custom, in: CGRect(origin: .zero, size: bounds.size))
+                NSGraphicsContext.restoreGraphicsState()
+            } else {
+                content.cacheDisplay(in: bounds, to: rep)
+            }
         }
-        return .init(id: id, png: "", scale: 0)
+        return .init(id: id, png: encoded?.png.base64EncodedString() ?? "", scale: Double(encoded?.scale ?? 0))
+    }
+
+    /// A picture of `size` points as PNG: at `scale` pixels per point, else 1, else 0.5, the first whose base64 fits in
+    /// `maxBytes`; `draw` fills a bitmap whose size is in points. Nil when none fits.
+    static func encodePicture(size: NSSize, scale: CGFloat, maxBytes: Int, draw: (NSBitmapImageRep) -> Void)
+        -> (png: Data, scale: CGFloat)? {
+        var scales = [scale, 1, 0.5]
+        scales.removeAll { $0 > scale && $0 != 1 }
+        for scale in scales {
+            let width = Int(size.width * scale), height = Int(size.height * scale)
+            guard width > 0, height > 0,
+                  let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height, bitsPerSample: 8,
+                                             samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                             bytesPerRow: 0, bitsPerPixel: 0) else { continue }
+            rep.size = size
+            draw(rep)
+            guard let data = rep.representation(using: .png, properties: [:]), (data.count + 2) / 3 * 4 <= maxBytes else { continue }
+            return (data, scale)
+        }
+        return nil
     }
 
     private func apply(_ geometry: RemoteLayerMessage.Geometry) {
@@ -392,4 +433,3 @@ final class RemoteLayerContentView: NSView {
         onChange?()
     }
 }
-

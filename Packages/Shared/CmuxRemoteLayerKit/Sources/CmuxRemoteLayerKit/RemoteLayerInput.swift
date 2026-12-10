@@ -180,8 +180,13 @@ final class RemoteLayerInput {
 
     /// The text state cmux needs to run its input method for the helper: does the first responder take text, and
     /// where is its caret (points from the pane's top left).
+    /// AppKit runs a tracking loop on the main thread (a menu the view opened, a control tracking the mouse).
+    var tracking = false
+
     func textState() -> RemoteLayerMessage.TextState {
-        guard let client = textClient, let content = window.contentView else { return .init(accepts: false) }
+        // While a menu is open its loop takes the keys: cmux then sends them raw (``key(_:)`` posts them to that loop)
+        // instead of as text commands for the field under the menu.
+        guard !tracking, let client = textClient, let content = window.contentView else { return .init(accepts: false) }
         let selected = client.selectedRange()
         var actual = NSRange(location: NSNotFound, length: 0)
         let screenRect = selected.location == NSNotFound ? .zero : client.firstRect(forCharacterRange: selected, actualRange: &actual)

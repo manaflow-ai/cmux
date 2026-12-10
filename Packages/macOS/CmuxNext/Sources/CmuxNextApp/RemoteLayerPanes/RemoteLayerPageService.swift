@@ -21,10 +21,7 @@ final class RemoteLayerPageService: InternalPageProvider {
 
     init(services: AppServices) {
         self.services = services
-        panes.onTitle = { [weak self] key in
-            guard let pane = self?.services?.paneController(showingTab: key) else { return }
-            pane.apply(pane.snapshot())
-        }
+        panes.onTitle = { [weak self] key in self?.services?.paneController(showingTab: key).map { $0.apply($0.snapshot()) } }
     }
 
     var page: InternalPageID { .remoteLayer }

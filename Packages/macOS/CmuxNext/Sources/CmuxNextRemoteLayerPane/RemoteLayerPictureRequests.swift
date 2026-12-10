@@ -10,6 +10,10 @@ final class RemoteLayerPictureRequests {
     private var waiters: [UInt64: CheckedContinuation<CGImage?, Never>] = [:]
     private var timers: [UInt64: DemandTimer] = [:]
     private var lastID: UInt64 = 0
+    /// The last picture and when it came (system uptime): a screenshot within ``reuseWindow`` of it gets it again, so a
+    /// window recording (several screenshots a second) asks the helper at most four times a second.
+    private var last: (image: CGImage, at: TimeInterval)?
+    static let reuseWindow: TimeInterval = 0.25
 
     init(clock: any Clock<Duration>) {
         self.clock = clock
@@ -17,6 +21,7 @@ final class RemoteLayerPictureRequests {
 
     /// Sends a request through `send` (false: not sent) and waits for its picture, at most `timeout`.
     func request(timeout: Duration, send: (UInt64) -> Bool) async -> CGImage? {
+        if let last, ProcessInfo.processInfo.systemUptime - last.at < Self.reuseWindow { return last.image }
         lastID += 1
         let id = lastID
         guard send(id) else { return nil }
@@ -35,10 +40,12 @@ final class RemoteLayerPictureRequests {
 
     /// The helper is gone: no picture comes for any request.
     func failAll() {
+        last = nil
         for id in Array(waiters.keys) { finish(id, nil) }
     }
 
     private func finish(_ id: UInt64, _ image: CGImage?) {
+        if let image, waiters[id] != nil { last = (image, ProcessInfo.processInfo.systemUptime) }
         timers.removeValue(forKey: id)?.cancel()
         waiters.removeValue(forKey: id)?.resume(returning: image)
     }

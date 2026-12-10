@@ -1,0 +1,102 @@
+import AppKit
+import Testing
+@testable import CmuxRemoteLayerKit
+
+// These make a borderless window that is never shown (no NSApplication, no CAContext).
+
+@Suite("Pictures for cmux's screenshots")
+@MainActor
+struct RemoteLayerPictureTests {
+    static func fill(_ rep: NSBitmapImageRep) {
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        // Noise, so PNG cannot squeeze it: the size limit decides the scale.
+        var generator = SystemRandomNumberGenerator()
+        for x in stride(from: 0, to: rep.size.width, by: 1) {
+            for y in stride(from: 0, to: rep.size.height, by: 1) {
+                NSColor(red: .random(in: 0...1, using: &generator), green: .random(in: 0...1, using: &generator),
+                        blue: .random(in: 0...1, using: &generator), alpha: 1).setFill()
+                NSRect(x: x, y: y, width: 1, height: 1).fill()
+            }
+        }
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    @Test("a picture that fits goes at the window's scale")
+    func fitsAtScale() throws {
+        let encoded = try #require(RemoteLayerHelper.encodePicture(size: NSSize(width: 40, height: 30), scale: 2, maxBytes: 1 << 20, draw: Self.fill))
+        #expect(encoded.scale == 2)
+        let rep = try #require(NSBitmapImageRep(data: encoded.png))
+        #expect(rep.pixelsWide == 80)
+        #expect(rep.pixelsHigh == 60)
+    }
+
+    @Test("a picture too big for the wire goes smaller, and none when nothing fits")
+    func fallsBack() throws {
+        let size = NSSize(width: 60, height: 60)
+        let full = try #require(RemoteLayerHelper.encodePicture(size: size, scale: 2, maxBytes: 1 << 20, draw: Self.fill))
+        // Too small for 2x, room for 1x (a quarter of the pixels).
+        let limit = (full.png.count + 2) / 3 * 4 / 2
+        let smaller = try #require(RemoteLayerHelper.encodePicture(size: size, scale: 2, maxBytes: limit, draw: Self.fill))
+        #expect(smaller.scale < 2)
+        #expect(RemoteLayerHelper.encodePicture(size: size, scale: 2, maxBytes: 16, draw: Self.fill) == nil)
+    }
+
+    @Test("an empty size gives no picture")
+    func emptySize() {
+        #expect(RemoteLayerHelper.encodePicture(size: .zero, scale: 2, maxBytes: 1 << 20) { _ in } == nil)
+    }
+}
+
+/// Counts AppKit's requests for tracking areas.
+@MainActor
+final class CountingView: NSView {
+    var updates = 0
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        updates += 1
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+    }
+
+    var entered = 0
+    override func mouseEntered(with event: NSEvent) { entered += 1 }
+}
+
+@Suite("Hover in a window the pointer never enters")
+@MainActor
+struct RemoteLayerHoverTests {
+    static func window(with view: NSView) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.borderless], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        view.frame = NSRect(x: 0, y: 0, width: 100, height: 100)
+        content.addSubview(view)
+        window.contentView = content
+        return window
+    }
+
+    @Test("views get their tracking areas once, the pointer enters them, and a new view gets its own")
+    func asksEachViewOnce() {
+        let first = CountingView()
+        let window = Self.window(with: first)
+        let hover = RemoteLayerHover(window: window)
+        let before = first.updates
+        hover.moved(to: NSPoint(x: 50, y: 50), flags: [], timestamp: 0)
+        #expect(first.updates == before + 1)
+        #expect(first.entered == 1)
+        hover.moved(to: NSPoint(x: 60, y: 50), flags: [], timestamp: 0)
+        #expect(first.updates == before + 1)  // not asked again, so the area keeps its identity and no second enter
+        #expect(first.entered == 1)
+
+        let second = CountingView(frame: NSRect(x: 100, y: 0, width: 100, height: 100))
+        window.contentView?.addSubview(second)
+        let secondBefore = second.updates
+        hover.moved(to: NSPoint(x: 150, y: 50), flags: [], timestamp: 0)
+        #expect(second.updates == secondBefore + 1)
+        #expect(second.entered == 1)
+
+        hover.refreshTrackingAreas(all: true)  // the window's size changed: every view again
+        #expect(first.updates == before + 2)
+    }
+}

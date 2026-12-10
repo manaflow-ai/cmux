@@ -243,6 +243,62 @@ struct RemoteLayerPaneSessionTests {
         window.close()
     }
 
+    @Test func lateUnknownAndBrokenPicturesAreNoPicture() async throws {
+        let clock = ManualClock()
+        let launcher = StandInLauncher()
+        let (session, helper, window) = try await Self.running(launcher, clock: clock)
+        let seq = try #require(helper.messages.compactMap(\.inputSequence).max())
+        helper.send(.ack(.init(seq: seq)))
+        try await Self.until { session.phase == .running }
+        func lastRequest() -> UInt64? {
+            guard case .snapshot(let request)? = helper.messages.last(where: { $0.type == "snapshot" }) else { return nil }
+            return request.id
+        }
+        // A broken PNG: no picture.
+        async let broken = session.picture()
+        try await Self.until { lastRequest() != nil }
+        helper.send(.picture(.init(id: try #require(lastRequest()), png: "not base64 png", scale: 1)))
+        #expect(await broken == nil)
+        // An answer for an id nobody asked: ignored; the asked one times out; its late answer changes nothing.
+        async let timedOut = session.picture(timeout: .seconds(2))
+        try await Self.until { (lastRequest() ?? 0) >= 2 }
+        let asked = try #require(lastRequest())
+        helper.send(.picture(.init(id: asked + 100, png: Self.tinyPNG, scale: 1)))
+        try await clock.waitForSleeper()
+        clock.advance(by: .seconds(2))
+        #expect(await timedOut == nil)
+        helper.send(.picture(.init(id: asked, png: Self.tinyPNG, scale: 1)))
+        helper.send(.title(.init(text: "after")))
+        try await Self.until { session.title == "after" }
+        #expect(session.phase == .running)
+        window.close()
+    }
+
+    @Test func screenshotsInQuickSuccessionShareOnePicture() async throws {
+        let launcher = StandInLauncher()
+        let (session, helper, window) = try await Self.running(launcher)
+        async let first = session.picture()
+        try await Self.until { helper.messages.contains { $0.type == "snapshot" } }
+        guard case .snapshot(let request)? = helper.messages.last(where: { $0.type == "snapshot" }) else { return }
+        helper.send(.picture(.init(id: request.id, png: Self.tinyPNG, scale: 1)))
+        #expect(await first != nil)
+        // A window recording asks several times a second: within the reuse window the helper is not asked again.
+        let second = await session.picture()
+        #expect(second != nil)
+        #expect(helper.messages.filter { $0.type == "snapshot" }.count == 1)
+        window.close()
+    }
+
+    @Test func closingThePaneEndsAWaitingScreenshot() async throws {
+        let launcher = StandInLauncher()
+        let (session, helper, window) = try await Self.running(launcher)
+        async let picture = session.picture(timeout: .seconds(60))
+        try await Self.until { helper.messages.contains { $0.type == "snapshot" } }
+        session.close()
+        #expect(await picture == nil)
+        window.close()
+    }
+
     @Test func aPictureNeverComesFromAGoneHelper() async throws {
         let launcher = StandInLauncher()
         let (session, helper, window) = try await Self.running(launcher)

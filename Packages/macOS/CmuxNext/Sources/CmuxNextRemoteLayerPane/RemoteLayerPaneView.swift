@@ -1,5 +1,6 @@
 public import AppKit
 public import CmuxNextDesign
+package import CmuxNextScreenshots
 import CmuxTheme
 import CmuxNextRemoteLayer
 import CmuxRemoteLayerWire
@@ -277,25 +278,37 @@ extension RemoteLayerPaneView: PanePointerFollowing {
 }
 
 extension RemoteLayerPaneView {
-    /// The any-content panes shown in `window` with their helper's picture and their place (window coordinates), for
-    /// a screenshot of the window: the window server's image of the window leaves hosted contexts out. A pane whose
-    /// helper gives no picture comes with nil, so the screenshot marks it as not captured. Panes without a running
-    /// helper are left out: their status card is the window's own drawing.
-    public static func pictures(in window: NSWindow) async -> [(image: CGImage?, rect: NSRect)] {
+    /// The any-content panes shown in `window` as layers of a screenshot of the window: the window server's image of
+    /// the window leaves hosted contexts out, so each running helper's own picture is painted over its pane, under the
+    /// window's in-window overlays (a dialog's card) and inside the part of the pane that shows. A helper that gives no
+    /// picture, or does not respond, gets the not-captured stripes. Panes without a helper are the window's own drawing.
+    /// - Returns: The layers, how many panes they stand for, and how many gave no picture.
+    package static func pictureLayers(in window: NSWindow) async -> (layers: [WindowImageLayer], pages: Int, failed: Int) {
         var panes: [RemoteLayerPaneView] = []
         func collect(_ view: NSView) {
             if let pane = view as? RemoteLayerPaneView {
-                if !pane.isHiddenOrHasHiddenAncestor, pane.session?.phase == .running { panes.append(pane) }
+                let phase = pane.session?.phase
+                if !pane.isHiddenOrHasHiddenAncestor, phase == .running || phase == .notResponding { panes.append(pane) }
                 return
             }
             view.subviews.forEach(collect)
         }
         if let content = window.contentView { collect(content) }
-        var result: [(image: CGImage?, rect: NSRect)] = []
+        var result: (layers: [WindowImageLayer], pages: Int, failed: Int) = ([], 0, 0)
         for pane in panes {
             let rect = pane.convert(pane.bounds, to: nil)
-            guard rect.width > 0, rect.height > 0 else { continue }
-            result.append((await pane.session?.picture(), rect))
+            let shown = pane.convert(pane.visibleRect, to: nil)
+            guard shown.width > 0, shown.height > 0 else { continue }
+            // A hung helper cannot draw a picture; the screen shows its last frame, dimmed.
+            let image = pane.session?.phase == .running ? await pane.session?.picture() : nil
+            result.pages += 1
+            guard let image else {
+                result.failed += 1
+                result.layers.append(.notCaptured(shown))
+                continue
+            }
+            result.layers.append(.page(image, rect, holes: WindowOverlayHost.inWindowOverlayRects(of: window),
+                                       clip: WindowImageClip(CGPath(rect: shown, transform: nil))))
         }
         return result
     }

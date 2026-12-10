@@ -15,8 +15,9 @@ final class RemoteLayerHover {
     /// The cursor the helper's views set last.
     private let cursors = RemoteLayerCursorCapture()
 
-    /// Views asked for their tracking areas since the window last changed size.
-    private var refreshed: Set<ObjectIdentifier> = []
+    /// Views asked for their tracking areas since the window last changed size (weak: a freed view drops out, and
+    /// a new view is never taken for an old one).
+    private let refreshed = NSHashTable<NSView>.weakObjects()
 
     init(window: NSWindow) {
         self.window = window
@@ -27,9 +28,16 @@ final class RemoteLayerHover {
     /// (`all`), else each view it has not asked yet (one added since).
     func refreshTrackingAreas(all: Bool) {
         guard let content = window.contentView else { return }
-        if all { refreshed.removeAll() }
+        if all {
+            refreshed.removeAllObjects()
+            // Views build their areas from their frames, which a resize sets in the next layout pass: lay out first.
+            content.layoutSubtreeIfNeeded()
+        }
         func visit(_ view: NSView) {
-            if refreshed.insert(ObjectIdentifier(view)).inserted { view.updateTrackingAreas() }
+            if !refreshed.contains(view) {
+                refreshed.add(view)
+                view.updateTrackingAreas()
+            }
             view.subviews.forEach(visit)
         }
         visit(content)

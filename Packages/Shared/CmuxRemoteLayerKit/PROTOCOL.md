@@ -246,6 +246,7 @@ Hooks and calls:
 | `onConnection: (Bool) -> Void` | A pane connected or closed. |
 | `setTitle(_:)` | Sets the tab's title. |
 | `contentDidChange()` | The view changed on its own (a timer, finished work, a menu opened): sends the accessibility tree and text state again. Input and layout already do this. |
+| `onPicture: () -> CGImage?` | Your own picture for cmux's screenshots of its window. Without it the SDK answers `snapshot` with the view as AppKit draws it (`cacheDisplay`), which leaves out content AppKit does not draw: Metal, video, layers with raw contents. |
 | `report(_:fatal:)` | Shows an error over the pane; `fatal` ends the helper. |
 
 `RemoteLayerApplication` is the SDK's `NSApplication` subclass; creating a `RemoteLayerHelper` makes it the shared
@@ -264,7 +265,8 @@ QuartzCore. At minimum:
 4. Send `context` with the id of a `CAContext` you own, and again whenever it changes.
 5. Answer every input message, including `ping`, with an `ack` of its `seq` from your main thread, within 3 seconds. Send
    the `textState` an input changed before its `ack`: cmux routes the next key by the last `textState` it has, and
-   that key can follow the `ack` at once.
+   that key can follow the `ack` at once. While a menu you opened is tracking, send `textState` with `accepts` false:
+   cmux then sends keys raw, and your menu gets Escape, arrows and Return.
 6. Exit when the socket closes or `quit` arrives.
 
 Send every required field, even when it is 0 or empty. Parse numbers as 64-bit integers where they can be large:

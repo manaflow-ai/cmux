@@ -121,7 +121,8 @@ final class SampleView: NSView, NSTextFieldDelegate {
         field.frame = NSRect(x: pad, y: 64, width: column, height: 24)
         let buttonWidth = min(120, column * 0.55)
         button.frame = NSRect(x: right, y: 61, width: buttonWidth, height: 30)
-        checkbox.frame = NSRect(x: right + buttonWidth + 8, y: 64, width: max(column - buttonWidth - 8, 40), height: 24)
+        // As wide as its box and title: AppKit toggles a checkbox on those, not on the rest of its frame.
+        checkbox.frame = NSRect(x: right + buttonWidth + 8, y: 64, width: min(checkbox.fittingSize.width, max(column - buttonWidth - 8, 40)), height: 24)
         slider.frame = NSRect(x: pad, y: 98, width: column, height: 24)
         popup.frame = NSRect(x: right, y: 96, width: min(120, column), height: 28)
         // Crash, Hang and Quit share the width under the controls.

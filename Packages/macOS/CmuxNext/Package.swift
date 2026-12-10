@@ -1068,6 +1068,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextCompat",
                 "CmuxNextDesign",
                 "CmuxNextRemoteLayer",
+                "CmuxNextScreenshots",
                 "CmuxNextWakeups",
                 .product(name: "CmuxRemoteLayerWire", package: "CmuxRemoteLayerKit"),
                 .product(name: "CmuxTheme", package: "CmuxTheme"),
