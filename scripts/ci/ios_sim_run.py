@@ -28,7 +28,12 @@ import sys
 import time
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))  # The gesture workflow invokes this script with python3 -I.
+from ci_process_tree import run_bounded  # noqa: E402
+
+REPO_ROOT = HERE.parents[1]
+DEFAULT_SLOT_TIMEOUT_SECONDS = 7200
 SIM_SCRIPT = "scripts/ci/cmux-next-ios-sim.sh"
 IOS_LIVE = REPO_ROOT / "scripts" / "ios-live" / "ios-live"
 SLOT_MODES = ("test", "shots", "build")
@@ -66,6 +71,7 @@ def fleet_view(rest: list[str]) -> dict:
     """What a slot needs from the cmux-ci run flags: the ref, the step's words, the artifact path, and why not."""
     ref, words, artifact, why = None, [], None, []
     script = SIM_SCRIPT
+    timeout = DEFAULT_SLOT_TIMEOUT_SECONDS
     i = 0
     while i < len(rest):
         a = rest[i]
@@ -82,6 +88,12 @@ def fleet_view(rest: list[str]) -> dict:
             artifact = take()
         elif key == "--script":
             script = take()
+        elif key == "--timeout":
+            try:
+                seconds = int(take() or "")
+                timeout = seconds if seconds > 0 else DEFAULT_SLOT_TIMEOUT_SECONDS
+            except ValueError:
+                why.append("invalid --timeout")
         elif key == "--class":
             if take() != "simulator":
                 why.append(f"class {take()}")
@@ -99,7 +111,7 @@ def fleet_view(rest: list[str]) -> dict:
     if not words or words[0] not in SLOT_MODES:
         why.append(f"mode {words[0] if words else 'none'} (a slot runs {', '.join(SLOT_MODES)})")
     why += [w for w in words if SLOT_REFUSED_ARGS.match(w)]
-    return {"ref": ref, "words": words, "artifact": artifact, "why": why}
+    return {"ref": ref, "words": words, "artifact": artifact, "timeout": timeout, "why": why}
 
 
 def say(msg: str) -> None:
@@ -124,19 +136,28 @@ def slot_run(view: dict, lease_min: int, environ=os.environ) -> int | None:
         return None
     say(f"slot {take.stdout.strip().splitlines()[-1] if take.stdout.strip() else '?'}: "
         f"cmux-next-ios-sim.sh {' '.join(view['words'])} at {view['ref'][:12]}")
-    out: list[str] = []
     try:
-        proc = subprocess.Popen([str(IOS_LIVE), "test", "--ref", view["ref"], *view["words"]], cwd=REPO_ROOT, env=env,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        assert proc.stdout is not None
-        for line in proc.stdout:
-            out.append(line)
-            sys.stdout.write(line)
-            sys.stdout.flush()
-        proc.wait()
+        proc = run_bounded([str(IOS_LIVE), "test", "--ref", view["ref"], *view["words"]], cwd=REPO_ROOT, env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                           errors="replace", timeout=view["timeout"])
+    except subprocess.TimeoutExpired as error:
+        if error.output:
+            print(error.output, end="", flush=True)
+        say(f"the slot wait exceeded {view['timeout']} s")
+        return None
+    except OSError as error:
+        say(f"could not start the slot test ({error})")
+        return None
     finally:
-        subprocess.run([str(IOS_LIVE), "lease", "drop"], cwd=REPO_ROOT, env=env, capture_output=True, timeout=300)
-    done = SLOT_DONE.search("".join(out))
+        try:
+            drop = run_bounded([str(IOS_LIVE), "lease", "drop"], cwd=REPO_ROOT, env=env,
+                               capture_output=True, text=True, timeout=300)
+            if drop.returncode:
+                say(f"could not drop the slot lease ({drop.stderr.strip()[-200:]})")
+        except (OSError, subprocess.TimeoutExpired) as error:
+            say(f"could not drop the slot lease ({error})")
+    print(proc.stdout, end="", flush=True)
+    done = SLOT_DONE.search(proc.stdout)
     if not done:
         say(f"the slot gave no result (exit {proc.returncode})")
         return None
