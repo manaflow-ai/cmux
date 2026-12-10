@@ -75,6 +75,19 @@ struct FakeAcpmux {
     /// that waits for them (any without `waitLogs: false`) gets no answer, as
     /// on a large log store that takes longer than its caller waits.
     reading_logs: std::sync::atomic::AtomicBool,
+    /// Paired phone id -> how acpmux serves a link that names it (`_acpmux/phone_lane`, T45):
+    /// `on` (Full access, as the unix socket), `off` (the Web rules) or `removed` (refused).
+    phones: Mutex<HashMap<String, String>>,
+    /// Sessions in a mode that does not ask: a prompt on an `off` phone's link is refused
+    /// (`remote.mode_not_asking`), as acpmux's Web rule refuses it.
+    not_asking: Mutex<std::collections::HashSet<String>>,
+    /// Paired phone id -> the Full access it is switched to when its lane's next prompt comes:
+    /// that prompt is refused (`device.full_access_changed`) and the lane ends, as acpmux's gate
+    /// does for a lane whose phone's setting changed since it opened.
+    changes: Mutex<HashMap<String, String>>,
+    /// Paired phone id -> how many of its next lanes end before their first line is answered, as
+    /// a restarting acpmux ends them.
+    drops: Mutex<HashMap<String, u32>>,
 }
 
 pub struct Daemon {
@@ -247,6 +260,38 @@ impl Daemon {
     /// The fake acpmux reports `session` as running in `workspace_key`.
     pub fn place_session(&self, session: &str, workspace_key: &str) {
         self.sessions.lock().unwrap().insert(session.to_owned(), uuid_form(workspace_key));
+    }
+
+    /// How acpmux serves a link that names paired phone `device`: `on`, `off` or `removed`.
+    pub fn phone(&self, device: &str, access: &str) {
+        self.fake.phones.lock().unwrap().insert(device.to_owned(), access.to_owned());
+    }
+
+    /// `device`'s Full access switches to `access` as its lane's next prompt comes.
+    pub fn change_access(&self, device: &str, access: &str) {
+        self.fake.changes.lock().unwrap().insert(device.to_owned(), access.to_owned());
+    }
+
+    /// The next `count` lanes that name `device` end before their first line is answered.
+    pub fn drop_lanes(&self, device: &str, count: u32) {
+        self.fake.drops.lock().unwrap().insert(device.to_owned(), count);
+    }
+
+    /// `session` runs in a mode that does not ask (`bypassPermissions`).
+    pub fn not_asking(&self, session: &str) {
+        self.fake.not_asking.lock().unwrap().insert(session.to_owned());
+    }
+
+    /// A paired phone's daemon lane, marked as the Mac's mobile host marks it before any line of
+    /// the phone's (cmux-mobile-host `services.rs` `mark_remote`).
+    pub fn phone_lane(&self, device: &str) -> App {
+        let stream = UnixStream::connect(&self.socket).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        let mut lane = App { reader: BufReader::new(stream) };
+        let marked = lane.request(json!({"cmd": "set-client-info", "remote": true,
+            "device_id": device, "capabilities": ["phone-lane-v1"]}));
+        assert_eq!(marked["ok"], true, "{marked}");
+        lane
     }
 
     /// How many `_acpmux/info` requests the fake acpmux has answered.
@@ -717,6 +762,9 @@ fn serve_fake_acpmux(socket: &Path, sessions: Sessions, fake: Arc<FakeAcpmux>) {
 fn answer(stream: UnixStream, sessions: &Sessions, fake: &FakeAcpmux) {
     let Ok(mut writer) = stream.try_clone() else { return };
     let reader = BufReader::new(stream);
+    // The phone this link named on its first line (`_acpmux/phone_lane`) and how it is served.
+    let mut lane: Option<(String, String)> = None;
+    let mut first = true;
     for line in reader.lines() {
         let Ok(line) = line else { return };
         let Ok(request) = serde_json::from_str::<Value>(&line) else { continue };
@@ -728,6 +776,45 @@ fn answer(stream: UnixStream, sessions: &Sessions, fake: &FakeAcpmux) {
             json!({"jsonrpc": "2.0", "id": id,
                 "error": {"code": code, "message": message, "data": {"reason": reason}}})
         };
+        let opening = std::mem::take(&mut first);
+        if opening && request["method"] == "_acpmux/phone_lane" {
+            let device = params["device"].as_str().unwrap_or_default().to_owned();
+            if let Some(left) =
+                fake.drops.lock().unwrap().get_mut(&device).filter(|left| **left > 0)
+            {
+                *left -= 1;
+                return;
+            }
+            let access = fake.phones.lock().unwrap().get(&device).cloned();
+            let access = access.unwrap_or_else(|| "off".to_owned());
+            if access == "removed" {
+                let refused = error(-32003, "this phone was removed", json!("device.revoked"));
+                let _ = writeln!(writer, "{refused}");
+                return;
+            }
+            let on = access == "on";
+            let reply = json!({"jsonrpc": "2.0", "id": id, "result":
+                {"origin": if on { "local" } else { "web" }, "fullAccess": on}});
+            if writeln!(writer, "{reply}").is_err() {
+                return;
+            }
+            lane = Some((device, access));
+            continue;
+        }
+        if request["method"] == "session/prompt"
+            && let Some((device, _)) = &lane
+            && let Some(access) = fake.changes.lock().unwrap().remove(device)
+        {
+            fake.phones.lock().unwrap().insert(device.clone(), access);
+            let changed = error(
+                -32003,
+                "this phone's Full access changed",
+                json!("device.full_access_changed"),
+            );
+            let _ = writeln!(writer, "{changed}");
+            return;
+        }
+        let web = lane.as_ref().is_some_and(|(_, access)| access != "on");
         let reply = match (request["method"].as_str(), workspace) {
             (Some("_acpmux/info"), workspace) => {
                 fake.lookups.fetch_add(1, Ordering::SeqCst);
@@ -749,8 +836,25 @@ fn answer(stream: UnixStream, sessions: &Sessions, fake: &FakeAcpmux) {
                         {"code": -32002, "message": format!("no session matches {session:?}")}}),
                 }
             }
+            (Some("session/prompt"), Some(_))
+                if web && fake.not_asking.lock().unwrap().contains(session) =>
+            {
+                let mut refused = params.clone();
+                refused["_lane"] = json!(lane.as_ref().map(|(device, _)| device));
+                refused["_refused"] = json!(true);
+                fake.prompts.lock().unwrap().push(refused);
+                error(
+                    -32003,
+                    "remote.mode_not_asking: this chat's mode does not ask",
+                    json!("remote.mode_not_asking"),
+                )
+            }
             (Some("session/prompt"), Some(_)) => {
-                fake.prompts.lock().unwrap().push(params.clone());
+                let mut taken = params.clone();
+                if let Some((device, _)) = &lane {
+                    taken["_lane"] = json!(device);
+                }
+                fake.prompts.lock().unwrap().push(taken);
                 let mut silent = fake.silent.lock().unwrap();
                 let left = silent.get_mut(session).filter(|left| **left > 0);
                 if left.map(|left| *left -= 1).is_some() {
