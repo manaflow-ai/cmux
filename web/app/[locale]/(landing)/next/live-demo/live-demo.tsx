@@ -926,7 +926,9 @@ export function LiveDemo({ label }: { label: string }) {
 
       const targetWsId = isChief ? "greeting" : activeWs.id;
       const targetLayout = layouts[targetWsId] ?? createWorkspaceLayout(INITIAL_WORKSPACES[1]);
-      const paneId = firstPaneId(targetLayout);
+      // Split and add to the pane you last clicked, like cmux NEXT.
+      const paneId =
+        focusedPaneId && findPane(targetLayout, focusedPaneId) ? focusedPaneId : firstPaneId(targetLayout);
 
       const handlers: Record<string, () => void> = {
         newTab: () => {
@@ -972,6 +974,7 @@ export function LiveDemo({ label }: { label: string }) {
     [
       activeWs.id,
       createFreshWorkspace,
+      focusedPaneId,
       isChief,
       layouts,
       mutateLayoutFor,
@@ -1256,7 +1259,21 @@ export function LiveDemo({ label }: { label: string }) {
   const activeBrowser = activeLayout ? activeBrowserTabInTree(activeLayout) : null;
 
   return (
-    <div className="cmux-demo-shell" onKeyDown={handleKeyDown}>
+    <div
+      className="cmux-demo-shell"
+      // Clicking a pane body leaves focus on <body>, so ⌘D and ⌘K never reached
+      // this handler. Take focus on any click that lands on nothing focusable.
+      tabIndex={-1}
+      onPointerDown={(e) => {
+        const focusable = (e.target as HTMLElement).closest(
+          "input, textarea, select, button, a, [tabindex], [contenteditable]",
+        );
+        if (!focusable || focusable === e.currentTarget) {
+          e.currentTarget.focus({ preventScroll: true });
+        }
+      }}
+      onKeyDown={handleKeyDown}
+    >
       <div
         ref={boxRef}
         className="cmux-demo"

@@ -106,7 +106,10 @@ const shot = (focusX: number, focusY: number, scale: number, turn = 0): MacroCam
 
 const COMPOSER = shot(690, 470, 1.51, 8);
 const REPLY = shot(660, 420, 1.43, 8);
-const typed = (n: number) => TASK.slice(0, Math.round((TASK.length * n) / 5));
+// Typed a few characters per frame (about 70 ms each), the way a person
+// types, instead of in a handful of big jumps that read as dropped frames.
+const TYPE_FRAMES = 28;
+const typed = (n: number) => TASK.slice(0, Math.round((TASK.length * n) / TYPE_FRAMES));
 
 const chiefStep = (id: string, durationMs: number, state: Partial<ChiefFrame>) => ({
   id,
@@ -126,18 +129,19 @@ const chiefStep = (id: string, durationMs: number, state: Partial<ChiefFrame>) =
   },
 });
 
+const TYPING = Array.from({ length: TYPE_FRAMES }, (_, i) =>
+  chiefStep(`type-${i + 1}`, i === TYPE_FRAMES - 1 ? 700 : 70, { draft: typed(i + 1) }),
+);
+
 export const CHIEF_SCENE_SPEC: SceneSpec<ChiefFrame> = {
   id: "chief",
   title: "Delegate to Chief",
   width: 1160,
   height: 600,
-  staticStepIndex: 9,
+  // The workspace Claude is working in, after the typing and the link.
+  staticStepIndex: TYPE_FRAMES + 4,
   steps: [
-    chiefStep("type-1", 380, { draft: typed(1) }),
-    chiefStep("type-2", 380, { draft: typed(2) }),
-    chiefStep("type-3", 380, { draft: typed(3) }),
-    chiefStep("type-4", 380, { draft: typed(4) }),
-    chiefStep("type-5", 700, { draft: typed(5) }),
+    ...TYPING,
     chiefStep("sent", 1100, { items: [...EARLIER, ASK], typing: true, shot: REPLY }),
     chiefStep("started", 1500, { items: [...EARLIER, ASK, STARTED], spawned: true, shot: REPLY }),
     chiefStep("hover-link", 700, { items: [...EARLIER, ASK, STARTED], spawned: true, shot: REPLY, cursor: "link" }),

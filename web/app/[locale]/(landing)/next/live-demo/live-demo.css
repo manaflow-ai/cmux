@@ -8006,3 +8006,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* The shell takes focus on click so ⌘D / ⌘K reach it (live-demo.tsx). */
+.cmux-demo-shell:focus {
+  outline: none;
+}

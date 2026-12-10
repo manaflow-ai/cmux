@@ -2448,7 +2448,7 @@
   );
 }
 
-/* Wallpaper swatches, bottom-right beside the pause button. */
+/* Wallpaper swatches, bottom-right beside the pause button, on hover. */
 .macro-wall-picker {
   position: absolute;
   right: 52px;
@@ -2461,12 +2461,18 @@
   gap: 5px;
   padding: 4px;
   border-radius: 999px;
-  background: rgba(12, 13, 16, 0.42);
-  backdrop-filter: blur(14px) saturate(1.4);
-  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+  background: rgba(12, 13, 16, 0.72);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
-  opacity: 0.72;
+  opacity: 0;
   transition: opacity 160ms ease-out;
+}
+
+/* It covers a corner of the window, so it shows only while you point at
+   the stage (or tab to it). */
+@media (hover: none) {
+  .next-wall-picker {
+    opacity: 0.8;
+  }
 }
 
 .macro-viewport:hover .next-wall-picker,
