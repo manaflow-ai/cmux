@@ -827,8 +827,11 @@ class TheRepository(unittest.TestCase):
             self.assertFalse(any(result.run.values()), result.lines())
         self.assertTrue(jobs.gate(ROOT, outside, workflow, event="push", map_text=map_text)[0])
         self.assertTrue(jobs.gate(ROOT, outside, workflow, labels=[jobs.FULL_LABEL], map_text=map_text)[0])
-        tooling = ["scripts/ci/x.py", "tests/test_x.py", ".github/workflows/other.yml", "docs/x.md"]
+        # scripts/ci is itself an input of the routed jobs (they lay cmux-infra's copy there, #79422), so the
+        # tooling-only sample sits outside it, and a scripts/ci change still reads the graph.
+        tooling = ["tools/x.py", "tests/test_x.py", ".github/workflows/other.yml", "docs/x.md"]
         self.assertFalse(jobs.gate(ROOT, tooling, workflow, labels=[jobs.FULL_LABEL], map_text=map_text)[0])
+        self.assertTrue(jobs.gate(ROOT, ["scripts/ci/x.py"], workflow, labels=[jobs.FULL_LABEL], map_text=map_text)[0])
         self.assertTrue(jobs.gate(ROOT, tooling + [workflow], workflow, labels=[jobs.FULL_LABEL], map_text=map_text)[0])
         self.assertTrue(jobs.gate(ROOT, tooling + ["webviews/x.ts"], workflow, labels=[jobs.FULL_LABEL],
                                   map_text=map_text)[0])
