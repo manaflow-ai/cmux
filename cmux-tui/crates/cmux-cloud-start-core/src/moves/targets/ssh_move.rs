@@ -1,7 +1,7 @@
 //! The native runner passes facts and choices; Rust plans the existing session move and
 //! reads its result. Added-machine enumeration and placement stay in acpmux.
 
-use super::{Chat, LOCAL, Peer, Source, action, normalized, peer_of, targets};
+use super::{Chat, LOCAL, Peer, Source, action, movable_peer, normalized, peer_of, targets};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -57,7 +57,7 @@ pub fn ssh_move(request: &SshMove) -> Result<SshMoveCall, &'static str> {
         request
             .peers
             .iter()
-            .find(|p| p.url.starts_with("ssh://") && normalized(&p.name) == normalized(name))
+            .find(|p| movable_peer(p) && normalized(&p.name) == normalized(name))
             .map(|p| p.name.as_str())
     };
     let from = match chat.source() {
@@ -82,7 +82,19 @@ pub fn ssh_move(request: &SshMove) -> Result<SshMoveCall, &'static str> {
         if chat.ssh.iter().any(|m| m.id == wanted) || chat.machines.iter().any(|m| m.id == wanted) {
             return Err("not_offered");
         }
-        named_peer(wanted).ok_or("not_offered")?
+        // A machine no peer link names is one of the person's machines the hub reaches (a second Mac
+        // signed in to the same account): acpmux's own `session move --machine` resolves it through the
+        // hub (`session_move_hub.rs`) and refuses a name it does not know. A named peer this side cannot
+        // move to (a ws/https relay) and `local` stay refused here.
+        match named_peer(wanted) {
+            Some(name) => name,
+            None if normalized(wanted) == normalized(LOCAL)
+                || request.peers.iter().any(|p| normalized(&p.name) == normalized(wanted)) =>
+            {
+                return Err("not_offered");
+            }
+            None => wanted,
+        }
     };
     if from.is_some_and(|from| normalized(from) == normalized(to)) {
         return Err("not_offered");

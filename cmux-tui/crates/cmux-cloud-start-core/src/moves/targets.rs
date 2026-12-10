@@ -278,14 +278,20 @@ fn url_host(url: &str) -> Option<&str> {
     (!host.is_empty()).then_some(host)
 }
 
+/// Whether a move may name `peer`: one this acpmux reaches over ssh (`ssh://`), or one of the
+/// person's own machines the hub reaches (no url: `machine ls` lists it `via hub`), as a second
+/// Mac signed in to the same account is. A ws/wss peer is never a move's target.
+pub(crate) fn movable_peer(peer: &Peer) -> bool {
+    peer.url.is_empty() || peer.url.starts_with("ssh://")
+}
+
 /// The acpmux peer that is `machine`: the one named as the machine is (its ssh host, short host
 /// or sidebar name, any case), else the one reached at its ssh host.
 pub fn peer_of<'a>(machine: &SshMachine, peers: &'a [Peer]) -> Option<&'a str> {
     let names: Vec<String> =
         machine.names.iter().map(|n| normalized(n)).filter(|n| !n.is_empty()).collect();
-    let named = peers
-        .iter()
-        .find(|peer| peer.url.starts_with("ssh://") && names.contains(&normalized(&peer.name)));
+    let named =
+        peers.iter().find(|peer| movable_peer(peer) && names.contains(&normalized(&peer.name)));
     named
         .or_else(|| {
             peers.iter().find(|peer| {

@@ -129,3 +129,63 @@ fn signed_in_the_macs_follow_the_cloud_machines() {
     assert_eq!(ids(&targets), ["a", "b", "peer:mac-b"]);
     assert_eq!(targets[2].action, action::SSH_MOVE);
 }
+
+/// A second Mac on the same account is a hub machine, not an ssh peer: `machine ls` lists it `via hub`
+/// with no url. Move to <that Mac> resolved no peer for it ("That chat can't move to that machine now.",
+/// pair-e2e move leg, cmux run 48440400702), so no Mac-to-Mac move over the hub ever ran from the app.
+#[test]
+fn a_hub_mac_with_no_url_is_a_move_target_and_a_ws_peer_is_not() {
+    let machine = ssh_machine("peer:mac-b", &["mac-b"]);
+    let hub = [Peer { name: "mac-b".into(), url: String::new() }];
+    assert_eq!(peer_of(&machine, &hub), Some("mac-b"));
+    let ws = [Peer { name: "mac-b".into(), url: "wss://relay.example/mac-b".into() }];
+    assert_eq!(peer_of(&machine, &ws), None);
+    let chat = Chat {
+        offered: false,
+        started: true,
+        session: Some("chat-a".into()),
+        ssh: vec![machine],
+        ..Chat::default()
+    };
+    for target in ["peer:mac-b", "mac-b"] {
+        let call = ssh_move(&SshMove {
+            chat: chat.clone(),
+            target: Some(target.into()),
+            peers: hub.to_vec(),
+            ..SshMove::default()
+        })
+        .unwrap_or_else(|e| panic!("{target}: {e}"));
+        assert_eq!(
+            call.args,
+            ["--json", "session", "move", "chat-a", "--machine", "mac-b"],
+            "{target}"
+        );
+        assert_eq!(call.moved, "mac-b/chat-a");
+    }
+}
+
+/// The hub Mac need not be a peer at all: the app's peer list (`_acpmux/peers`) holds only peer links, and the
+/// Mac `machine ls` lists via the hub is not one. Named by its hub name, the move goes to acpmux, which resolves
+/// it through the hub (pair-e2e move leg, cmux run 48454077137: still "can't move to that machine now").
+#[test]
+fn a_hub_mac_no_peer_link_names_moves_by_its_hub_name() {
+    let chat =
+        Chat { offered: false, started: true, session: Some("chat-a".into()), ..Chat::default() };
+    let call = ssh_move(&SshMove {
+        chat: chat.clone(),
+        target: Some("mac-b".into()),
+        ..SshMove::default()
+    })
+    .expect("a hub machine's name moves");
+    assert_eq!(call.args, ["--json", "session", "move", "chat-a", "--machine", "mac-b"]);
+    let offline = Chat {
+        ssh: vec![SshMachine { online: false, ..ssh_machine("peer:mac-b", &["mac-b"]) }],
+        ..chat
+    };
+    let refused = ssh_move(&SshMove {
+        chat: offline,
+        target: Some("peer:mac-b".into()),
+        ..SshMove::default()
+    });
+    assert_eq!(refused, Err("not_offered"));
+}
