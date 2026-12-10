@@ -1,5 +1,6 @@
 public import AppKit
 public import CmuxNextActions
+import CmuxNextCompat
 import Observation
 
 /// The key chords of extensions' commands (`shortcuts` in `apps-list`, `apps/shortcuts.rs`), as
