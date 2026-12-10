@@ -75,7 +75,12 @@ final class MessageCell: UICollectionViewCell {
     private var timeLabelSizedFor: (text: String?, font: UIFont?)?
 
     /// Swipe-left timestamp reveal, 0...1 of the reveal distance (applied by the controller).
-    var timestampReveal: CGFloat = 0 { didSet { applyShifts() } }
+    var timestampReveal: CGFloat = 0 {
+        didSet {
+            if oldValue <= 0, timestampReveal > 0 { placeTimeLabel() }
+            applyShifts()
+        }
+    }
     /// Drawer travel at a full reveal (set per swipe); see `TimestampDrawerRows`.
     var timestampRevealDistance: CGFloat = 58 { didSet { applyShifts() } }
     /// Swipe-right reply drag offset in points (the bubble's travel).
@@ -420,18 +425,24 @@ final class MessageCell: UICollectionViewCell {
     override func layoutSubviews() {
         super.layoutSubviews()
         placeShiftable()
-        guard let cellLayout else { return }
-        // The time waits just past the trailing edge until a swipe reveals it.
-        // Measured only when its text or font changes (layout runs on every
-        // reuse and scroll-in).
+        guard cellLayout != nil else { return }
+        placeTimeLabel()
+        replyIndicator.place(at: replyIndicatorCenter)
+        applyShifts()
+    }
+
+    /// The time waits just past the trailing edge, clear, until a swipe reveals it. It is
+    /// measured and placed while a swipe shows it, not for every row a scroll brings in: in
+    /// a long history each row's time is new text to measure (8 ms of a page of rows, stack
+    /// samples, 2026-12-10). Its size is kept until its text or font changes.
+    private func placeTimeLabel() {
+        guard let cellLayout, timestampReveal > 0 else { return }
         if timeLabelSizedFor?.text != timeLabel.text || timeLabelSizedFor?.font != timeLabel.font {
             timeLabel.bounds.size = Self.timeLabelSize(timeLabel)
             timeLabelSizedFor = (timeLabel.text, timeLabel.font)
         }
         let anchor = cellLayout.contentFrame
         timeLabel.setUntransformedFrame(CGRect(x: TimestampDrawerLabelGeometry.minX(width: contentView.bounds.width, labelWidth: timeLabel.bounds.width, fraction: 0, safeRight: safeSides.right), y: anchor.midY - timeLabel.bounds.height / 2, width: timeLabel.bounds.width, height: timeLabel.bounds.height))
-        replyIndicator.place(at: replyIndicatorCenter)
-        applyShifts()
     }
 
     private func configureFiles(model: MessageRowModel, layout: MessageCellLayout) {

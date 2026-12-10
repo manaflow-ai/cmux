@@ -21,6 +21,14 @@ final class ConversationAccessibilityElement: UIAccessibilityElement {
         set { super.accessibilityFrameInContainerSpace = newValue }
     }
 
+    /// Custom actions, built when assistive technology asks for them.
+    var actionsProvider: (() -> [UIAccessibilityCustomAction])?
+
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get { actionsProvider?() ?? super.accessibilityCustomActions }
+        set { super.accessibilityCustomActions = newValue }
+    }
+
     override func accessibilityActivate() -> Bool {
         onActivate?() ?? false
     }
@@ -167,6 +175,25 @@ extension ConversationViewController {
             return true
         }
 
+        // Send effects: hidden Invisible Ink, the effect's name, Replay/Reveal.
+        let effectAX = cell.effectAccessibility(revealedLabel: ax.bubble.accessibilityLabel ?? "")
+        if let hidden = effectAX.hiddenLabel {
+            ax.bubble.accessibilityLabel = hidden
+            cell.accessibilityLabel = hidden
+        }
+        ax.bubble.accessibilityValue = effectAX.value
+        // The row's actions are built when assistive technology asks for them: every row a
+        // scroll brought in made its five or six, each with a localized name, for nobody to
+        // read (stack samples of a page landing, 2026-12-10).
+        let effectActions = effectAX.actions
+        ax.bubble.actionsProvider = { [weak self] in
+            (self?.messageActions(for: message, rowID: rowID) ?? []) + effectActions
+        }
+    }
+
+    /// The bubble's custom actions for VoiceOver and Switch Control, as they stand when asked
+    /// (Edit and Undo Send have a time limit).
+    func messageActions(for message: ConversationMessage, rowID: String) -> [UIAccessibilityCustomAction] {
         var actions: [UIAccessibilityCustomAction] = [
             UIAccessibilityCustomAction(name: ConversationAccessibilityText.tapbackAction) { [weak self] _ in
                 self?.presentAccessibleActions(rowID: rowID, mode: .menu) ?? false
@@ -213,15 +240,7 @@ extension ConversationViewController {
                 return true
             })
         }
-        // Send effects: hidden Invisible Ink, the effect's name, Replay/Reveal.
-        let effectAX = cell.effectAccessibility(revealedLabel: ax.bubble.accessibilityLabel ?? "")
-        if let hidden = effectAX.hiddenLabel {
-            ax.bubble.accessibilityLabel = hidden
-            cell.accessibilityLabel = hidden
-        }
-        ax.bubble.accessibilityValue = effectAX.value
-        actions += effectAX.actions
-        ax.bubble.accessibilityCustomActions = actions
+        return actions
     }
 
     /// The long-press surface, opened from VoiceOver (double tap or the

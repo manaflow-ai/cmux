@@ -1979,9 +1979,6 @@ public final class ConversationViewController: UIViewController {
     private func glideRegrouped(from before: [String: ScreenPlace]) {
         guard !before.isEmpty else { return }
         let after = visibleScreenTops()
-        #if DEBUG
-        var moved: [String] = []
-        #endif
         for (id, place) in after {
             guard let old = before[id], let indexPath = indexPath(for: id),
                   let cell = collectionView.cellForItem(at: indexPath) else { continue }
@@ -1989,9 +1986,6 @@ public final class ConversationViewController: UIViewController {
             let bubbleDelta = place.bubbleTop - old.bubbleTop
             let shared = rowDelta * bubbleDelta <= 0 ? 0 : (abs(rowDelta) < abs(bubbleDelta) ? rowDelta : bubbleDelta)
             guard abs(shared) >= 0.5, abs(shared) <= 120 else { continue }
-            #if DEBUG
-            moved.append(String(format: "%.1f", shared))
-            #endif
             UIView.performWithoutAnimation {
                 cell.contentView.transform = CGAffineTransform(translationX: 0, y: -shared)
             }
@@ -1999,9 +1993,6 @@ public final class ConversationViewController: UIViewController {
                 cell.contentView.transform = .identity
             }
         }
-        #if DEBUG
-        NSLog("imsgp.glide before=%d after=%d moved=%@", before.count, after.count, moved.joined(separator: ","))
-        #endif
     }
 
     /// New incoming bubbles appear at their final place in the transcript and
