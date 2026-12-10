@@ -2,7 +2,7 @@
 //!
 //! Leo, 2026-12-08: "could you guys also fix my disk once and for all and prevent it from
 //! filling". `export` (`acpmux session export`, a move) and a fetched peer bundle each write
-//! `<home>/bundles/<id>/`, and nothing removed one after its import: cosmic-gray, 2026-12-09, kept
+//! `<home>/bundles/<id>/`, and nothing removed one after its import: one Mac, 2026-12-09, kept
 //! 40 of them (5.8 GiB, written 2026-10-20..11-19), every large one a chat its own store already
 //! held.
 //!
