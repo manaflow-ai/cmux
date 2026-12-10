@@ -404,7 +404,7 @@ public struct LiveAPI: Sendable {
         try buildSpace.apply(to: &request)
         for forceRefresh in [false, true] {
             request.setValue("Bearer \(try await accessToken(forceRefresh))", forHTTPHeaderField: "Authorization")
-            let (data, response) = try await send(request)
+            let (data, response) = try await session.data(for: request)
             let http = response as? HTTPURLResponse
             let status = http?.statusCode ?? 0
             if status == 401, !forceRefresh { continue }
