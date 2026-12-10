@@ -224,7 +224,7 @@ class LabelHasProvider(unittest.TestCase):
         # The labels of 2026-11-19 and one of each source, so a scan that silently reads nothing fails here.
         for label, source in (("cmux-owned-build-x64", "scripts/ci/"), ("cmux-need-l", "runs-on"),
                               ("blacksmith-4vcpu-ubuntu-2404", ".github/runners.json"),
-                              ("glaeda-side-std-xcode-26.6", "runs-on")):
+                              ("macos-26", "runs-on")):
             self.assertIn(label, self.labels)
             self.assertTrue(any(source in s for s in self.labels[label]), (label, self.labels[label]))
         self.assertEqual(providers_of("cmux-fleet-linux-x64", self.data["providers"]), ["gha-runners"])
