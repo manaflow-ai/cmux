@@ -113,8 +113,8 @@ jobs:
     needs: plan
     # A failed or skipped plan never skips a group: REACHED is then 1 for every group.
     if: ${{ !cancelled() }}
-    # The owned cmux-linux slots reach the controller as their host, which it refuses a submit by tailnet (403,
-    # "admitted by tag:macbuilder alone"); the client sends it again by the public route with the run's OIDC token
+    # The owned cmux-linux slots reach the controller as their host, which it refuses a submit by host identity alone (403);
+    # the client sends it again by the public route with the run's OIDC token
     # (tests/test_ci_linux_controller_jobs_oidc.py).
     permissions:
       contents: read
@@ -494,8 +494,8 @@ jobs:
     name: Swift packages Mac fallback
     needs: fallback-plan
     if: ${{ !cancelled() && needs.fallback-plan.outputs.needed == '1' }}
-    # The owned cmux-linux slots reach the controller as their host, which it refuses a submit by tailnet (403,
-    # "admitted by tag:macbuilder alone"); the client sends it again by the public route with the run's OIDC token
+    # The owned cmux-linux slots reach the controller as their host, which it refuses a submit by host identity alone (403);
+    # the client sends it again by the public route with the run's OIDC token
     # (tests/test_ci_linux_controller_jobs_oidc.py).
     permissions:
       contents: read
