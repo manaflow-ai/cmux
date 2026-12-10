@@ -445,7 +445,6 @@
         "CmuxNextTerminalFind",
         "CmuxNextTerminalGeometry",
         "CmuxNextTerminalSharing",
-        "CmuxNextUpdatedCard",
         "CmuxNextUpdater",
         "CmuxNextVSCodeServer",
         "CmuxNextWakeups",
@@ -597,7 +596,6 @@
         "CmuxNextTerminalSharing",
         "CmuxNextTestExitTrace",
         "CmuxNextTestSupport",
-        "CmuxNextUpdatedCard",
         "CmuxNextUpdater",
         "CmuxNextVSCodeServer",
         "CmuxNextWakeups",
@@ -2698,19 +2696,6 @@
         "CmuxTheme"
       ],
       "reads": []
-    },
-    "CmuxNextUpdatedCard": {
-      "kind": "regular",
-      "path": "Packages/macOS/CmuxNext/Sources/CmuxNextUpdatedCard",
-      "targets": [
-        "CmuxNextCompat",
-        "CmuxNextDesign",
-        "CmuxNextDesignTokens",
-        "CmuxNextSidebar",
-        "CmuxNextUpdater",
-        "CmuxNextWakeups"
-      ],
-      "packages": []
     },
     "CmuxNextUpdater": {
       "kind": "regular",
