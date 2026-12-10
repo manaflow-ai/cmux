@@ -1242,13 +1242,13 @@ const upperGuard = process.env.CMUX_CLAUDE_WRAPPER_REEXEC_GUARD ?? "__unset__";
 const lowerGuard = process.env.cmux_claude_wrapper_reexec_guard ?? "__unset__";
 const lowerTargets = process.env.cmux_claude_wrapper_reexec_targets ?? "__unset__";
 process.stdout.write(`platform-run lowerGuard=${lowerGuard} lowerTargets=${lowerTargets} upperGuard=${upperGuard}\\n`);
-if (process.env.CMUX_TEST_PLATFORM_SPAWNER_GATED === "1") {
+if (process.env.MUXTEST_PLATFORM_SPAWNER_GATED === "1") {
   process.exit(0);
 }
 // Session child shells re-add the per-surface shim directory: a nested
 // `claude plugin marketplace update` must resolve the shim and start fresh.
 const child = spawnSync("claude", ["plugin", "marketplace", "update", "demo"], {
-  env: { ...process.env, CMUX_TEST_PLATFORM_SPAWNER_GATED: "1", PATH: process.env.CMUX_TEST_NESTED_PATH ?? process.env.PATH },
+  env: { ...process.env, MUXTEST_PLATFORM_SPAWNER_GATED: "1", PATH: process.env.MUXTEST_NESTED_PATH ?? process.env.PATH },
   stdio: ["ignore", "pipe", "pipe"],
   encoding: "utf8",
 });
@@ -1272,7 +1272,7 @@ process.exit(child.status ?? 1);
                 "CMUX_SOCKET_PATH": socket_path,
                 "CMUX_CUSTOM_CLAUDE_PATH": str(launcher_path),
                 "CMUX_BUNDLED_CLI_PATH": str(cmux_shim_dir / "cmux"),
-                "CMUX_TEST_NESTED_PATH": f"{cmux_shim_dir}:{inherited_path}",
+                "MUXTEST_NESTED_PATH": f"{cmux_shim_dir}:{inherited_path}",
                 "FAKE_GENERATED_CLAUDE_HOOK_SETTINGS": GENERATED_HOOK_SETTINGS,
                 "TMPDIR": str(root / "tmp"),
             }
