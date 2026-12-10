@@ -716,11 +716,11 @@ pub struct CreatedBy {
     pub session: Option<String>,
     /// For a `script`: the program that ran the create, as this machine's kernel shows the unix
     /// socket peer's process chain (`hub/created_by.rs`, named as `sender_program.rs` names a
-    /// send's): `idle_feeder.py`, `agent_revive.py`. Provenance only, never proof.
+    /// send's): `backup.py`, `rotate.py`. Provenance only, never proof.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub by: Option<String>,
     /// For a `script`: the service-manager job that started it, a launchd label
-    /// (`ai.leo-workspace.leo-asks-tick`) or a systemd unit (`now-census.service`).
+    /// (`com.example.backup`) or a systemd unit (`backup.service`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub via: Option<String>,
 }
