@@ -75,6 +75,9 @@ final class WorkspacesPagingMatrixRig {
     private var shownEver: Set<String> = []
     private var leftOut: Set<String> = []
     private var parked = false
+    /// Frames the park waited for the list to draw still, and the rows listed when the reader was parked (the rest came after).
+    private var parkWaitFrames = 0
+    private var parkedAtRows = 0
     private var tourRun: PagingMatrixRun?
 
     static func configured(shell: ShellModel, environment: [String: String] = ProcessInfo.processInfo.environment)
@@ -228,6 +231,19 @@ final class WorkspacesPagingMatrixRig {
                       let frame = list.layoutAttributesForItem(at: path)?.frame else { continue }
                 list.setContentOffset(CGPoint(x: 0, y: frame.minY - list.adjustedContentInset.top), animated: false)
                 list.layoutIfNeeded()
+                // The jump from the top to the reader's place is the rig's own move: an apply's
+                // animation that was running at the top when it jumped goes on drawing for a few
+                // frames (1 to 2.5 pt, measured). The reader is parked once the list has drawn
+                // still for 5 frames in a row, and everything after that counts: the read goes on.
+                var stillFrames = 0
+                var waited = 0
+                while stillFrames < 5, waited < 60, !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(17))
+                    waited += 1
+                    stillFrames = (list.layer.animationKeys() ?? []).isEmpty ? stillFrames + 1 : 0
+                }
+                self.parkWaitFrames = waited
+                self.parkedAtRows = self.dataSourceIDs().all.count
                 watch.reset()
                 self.parked = true
             }
@@ -306,7 +322,8 @@ final class WorkspacesPagingMatrixRig {
         }
         if let first = closed.first { detail.append("first-closed-shown=\(first)") }
         if let gap = macIDs.first(where: { !shownSet.contains($0) }) { detail.append("first-gap=\(gap)") }
-        if result.viewportJumps > 0 { detail.append(String(format: "max-shift=%.1fpt %@", result.maxShift, watch.watch.worst)) }
+        if result.viewportJumps > 0 { detail.append(String(format: "max-shift=%.1fpt %@", result.maxShift, watch.watch.report)) }
+        if parked { detail.append("parked-at-rows=\(parkedAtRows) park-wait-frames=\(parkWaitFrames)") }
         result.detail = detail.joined(separator: " ")
         // (A tour leaves the whole list on screen.)
         if !tour {
