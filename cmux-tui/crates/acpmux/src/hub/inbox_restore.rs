@@ -25,9 +25,6 @@ impl Hub {
     /// read on each restart's first prompt, a cost that grew with the chat (cmux#51494: 85 ms
     /// of a 4 GB chat's first send after a restart, 157 ms after the next, 3 ms at 1 MB).
     pub(in crate::hub) fn restore_inbox(&self, session: &Session) {
-        // What this restore calls may read the chat's inbox: it reads it as it is, never
-        // restoring it again under the `inbox_load` its caller may hold (`Session::inbox`).
-        let _restoring = super::super::session::RestoringInbox::enter(session);
         let point = self.read_inbox_point(session);
         // Every record through `through` is in the journal: a point saved at it skips them.
         let through = self.settled_seq(session);
@@ -246,14 +243,8 @@ impl Hub {
         // (`inbox_deadline.rs`), else they wait for a turn nothing starts.
         let any_new = inbox.items.iter().any(|i| !i.noticed && !folded(i));
         let point = carry.then(|| inbox_point::InboxPoint::of(&inbox, through, counts, seen));
-        // Not `archive_aged_inbox`: it reads `session.inbox()`, which waits on `inbox_load`, held
-        // by the caller of this restore (`Session::inbox`): that call never returns, and every
-        // later reader of the chat's inbox waits behind it on a runtime worker.
-        let archive = self.age_out_restored(session, &mut inbox);
         drop(inbox);
-        if let Some((dir, lines)) = archive {
-            self.write_archive(session, &dir, lines);
-        }
+        self.archive_aged_inbox(session);
         if let Some(point) = point {
             self.save_inbox_point(session, point);
         }
