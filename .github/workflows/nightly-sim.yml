@@ -92,7 +92,8 @@ jobs:
         timeout-minutes: 2
         run: python3 scripts/nightly-sim/test_expr.py
 
-      - name: Lint rules (script-before-checkout)
+      - name: Test nightly lint rules
+        timeout-minutes: 2
         run: python3 scripts/nightly-sim/test_lint.py
 
       - name: Lint nightly.yml (needs, outputs, step ids, scripts it starts)
@@ -172,9 +173,8 @@ jobs:
         timeout-minutes: 3
         run: python3 tests/test_verify_final_dmg_staple_modes.py
 
-      # Detector: the ref NIGHTLY's "Run cmux-infra's CI scripts" step reads (nightly.yml &ci-infra-scripts) exists, so
-      # a rename or a stale vars.CI_INFRA_PIN fails this pull request, not the next NIGHTLY. Anonymous, as the step reads.
-      - name: The CI-scripts ref NIGHTLY reads exists (ci-infra/stable, vars.CI_INFRA_PIN)
+      # A ref missing scripts/ci stopped NIGHTLY (run 48494361771). Check the ref and optional pin anonymously.
+      - name: The CI-scripts ref and pin NIGHTLY reads hold scripts/ci
         timeout-minutes: 3
         env:
           CI_INFRA_PIN: ${{ vars.CI_INFRA_PIN }}
@@ -184,14 +184,20 @@ jobs:
           ref=$(sed -n 's/^ *ref=\(refs\/heads\/[^ ]*\) how=.*/\1/p' .github/workflows/nightly.yml | head -1)
           [ -n "$ref" ] || { echo "::error::nightly.yml's &ci-infra-scripts step names no refs/heads/ ref"; exit 1; }
           url=https://github.com/manaflow-ai/cmux.git
-          out=$(timeout 60 git -c http.extraheader= ls-remote "$url" "$ref") \
-            || { echo "::error::git ls-remote $url failed (credential: none, anonymous)"; exit 1; }
-          [ -n "$out" ] || { echo "::error::$ref, which nightly.yml's CI-scripts step reads, is not on manaflow-ai/cmux"; exit 1; }
-          echo "$ref: ${out%%[[:space:]]*}"
+          repo=$(mktemp -d "$RUNNER_TEMP/nightly-ci-scripts.XXXXXX")
+          git init -q "$repo"
+          check_ref() {
+            local target="$1"
+            timeout 70 git -C "$repo" -c http.extraheader= fetch --no-recurse-submodules -q --depth=1 --filter=blob:none --no-tags "$url" "$target" \
+              || { echo "::error::git fetch $url $target failed (anonymous, blob:none)"; exit 1; }
+            [ -n "$(git -C "$repo" ls-tree -d FETCH_HEAD -- scripts/ci)" ] \
+              || { echo "::error::$target has no scripts/ci tree"; exit 1; }
+            git -C "$repo" ls-tree FETCH_HEAD -- .cmux-infra-sha | grep -q '^100[0-9][0-9][0-9] blob ' \
+              || { echo "::error::$target has no .cmux-infra-sha file"; exit 1; }
+            echo "$target ($(git -C "$repo" rev-parse FETCH_HEAD)) holds scripts/ci and .cmux-infra-sha"
+          }
+          check_ref "$ref"
           if [ -n "${CI_INFRA_PIN:-}" ]; then
             [[ "$CI_INFRA_PIN" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::vars.CI_INFRA_PIN is not a full commit sha"; exit 1; }
-            d=$(mktemp -d) && git init -q "$d"
-            timeout 90 git -C "$d" -c http.extraheader= fetch --no-recurse-submodules -q --depth=1 --filter=tree:0 "$url" "$CI_INFRA_PIN" \
-              || { echo "::error::vars.CI_INFRA_PIN $CI_INFRA_PIN is not fetchable from manaflow-ai/cmux (anonymous)"; exit 1; }
-            echo "vars.CI_INFRA_PIN $CI_INFRA_PIN: fetchable"
+            check_ref "$CI_INFRA_PIN"
           fi
