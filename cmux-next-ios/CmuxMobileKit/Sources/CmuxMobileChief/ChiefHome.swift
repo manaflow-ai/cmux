@@ -79,6 +79,9 @@ public struct ChiefHome: View {
     }
 
     public var body: some View {
+        #if DEBUG
+        let _ = ChiefBarTrace.mark("home body")
+        #endif
         let session = session
         ChiefConversationScreen(session: session, compose: composer(session),
                                 root: ChiefRootChrome(openTeams: openTeams, menu: { menuItems() }, notice: { notice }))
@@ -106,6 +109,16 @@ public struct ChiefHome: View {
             }
             // Back on Chief: read the Cloud Chiefs again (one may be archived or deleted elsewhere), and the Mac's list.
             .task {
+                // The root appears as a back swipe to it begins, before the swipe is decided: its
+                // reads wait for that push or pop to end, and a cancelled swipe (which cancels this
+                // task) reads nothing. A read's answer that redraws the root mid swipe sets its bar
+                // items under the finger, and UIKit then leaves them on the bar over the page that
+                // stayed (the root's Teams and "…" over Chief's info page, 2026-12-10).
+                await NavigationTransitions.shared.settled()
+                #if DEBUG
+                ChiefBarTrace.mark("home task reads cancelled=\(Task.isCancelled)")
+                #endif
+                guard !Task.isCancelled else { return }
                 sources.recheck()
                 feed.refresh()
                 // After Chief's first frames, and after the motion that brought it in (sign-in, setup's

@@ -108,6 +108,7 @@ final class ChiefContactCardMorphUITests: XCTestCase {
         let cancelTeams = app.buttons["chief.teams"].exists && app.buttons["chief.teams"].isHittable
         let cancelReading = "card=\(stillCard) back=\(cancelBack.exists ? cancelBack.label : "none") teams=\(cancelTeams)"
         attach(app, "\(step)-4b-cancelled-swipe \(cancelReading)")
+        attachTrace(app, "\(step)-4b-bar-trace")
         if stillCard {
             XCTAssertFalse(cancelTeams, "\(step): a cancelled edge swipe left the conversation's bar over the card: \(cancelReading)")
             XCTAssertTrue(cancelBack.exists && cancelBack.isHittable, "\(step): no Back after a cancelled edge swipe: \(cancelReading)")
@@ -122,7 +123,8 @@ final class ChiefContactCardMorphUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmuxMobile.setupComplete", "YES",
                                 "-cmux-mobile-tab", "chief", "-cmux-mobile-no-restore", "-cmuxMobile.settings.appearance", look,
-                                "-cmuxMobile.chief.aiSharingConsent", "YES", "-cmux-mobile-demo", "new-message-mac-only"]
+                                "-cmuxMobile.chief.aiSharingConsent", "YES", "-cmux-mobile-demo", "new-message-mac-only",
+                                "-cmux-mobile-bar-trace"]
         app.launch()
         app.passFirstRunSetup()
         return app
@@ -130,6 +132,17 @@ final class ChiefContactCardMorphUITests: XCTestCase {
 
     private func pause(_ seconds: TimeInterval) {
         _ = XCTWaiter.wait(for: [XCTestExpectation(description: "settle")], timeout: seconds)
+    }
+
+    /// The app's frame-by-frame reading of the bar through the last push or pop (``ChiefBarTrace``).
+    @MainActor
+    private func attachTrace(_ app: XCUIApplication, _ name: String) {
+        let probe = app.descendants(matching: .any)["chief.debug.barTrace"].firstMatch
+        let text = probe.exists ? (probe.value as? String ?? "(no value)") : "(no trace element)"
+        let attachment = XCTAttachment(string: text)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     @MainActor
