@@ -20,17 +20,6 @@ import CmuxNextSettings
 import Observation
 import os
 
-/// Lives with the app so closing onboarding does not hide an import in progress.
-@MainActor @Observable
-final class ClassicImportActivity {
-    enum Stage: Equatable {
-        case preparing
-        case restoring(Double)
-    }
-
-    var stage: Stage?
-}
-
 /// Owns the tool window (Import from Browser, Computer Use setup), the
 /// browser-data import offer, the default-app registry and the imported
 /// data, and feeds imported history to the omnibar at launch. First-run onboarding

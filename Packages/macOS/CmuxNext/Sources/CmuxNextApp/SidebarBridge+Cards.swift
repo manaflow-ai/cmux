@@ -4,6 +4,7 @@ import CmuxNextActions
 import CmuxNextAgentLanes
 import CmuxNextDaemonService
 import CmuxNextNowPlaying
+import CmuxNextOnboarding
 import CmuxNextPages
 import CmuxNextSettings
 import CmuxNextSidebar

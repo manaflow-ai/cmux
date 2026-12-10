@@ -4,7 +4,6 @@ import CmuxNextBridge
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
-import CmuxNextHistory
 import CmuxNextLayout
 import CmuxNextOnboarding
 import CmuxNextSidebar
@@ -261,23 +260,7 @@ extension AppOnboardingServices {
                 else { try await daemon.renameTab(surface, to: title, in: key, on: connection) }
             }
         }
-        // Do not type into a potentially different tab if the layout changed while it was being built.
-        guard resumeAgents, layout.tabs.count == placed.count, daemon.supports("send-expect-foreground-v1") else { return }
-        for (tab, surface) in zip(layout.tabs, placed) {
-            guard tab.url == nil, let agent = tab.agent,
-                  agent.harness == "claude" || agent.harness == "codex",
-                  UUID(uuidString: agent.sessionID) != nil,
-                  let command = AgentResume.command(provider: agent.harness, sessionID: agent.sessionID) else { continue }
-            let process = await connection.readProcessInfo(surface, timeout: .seconds(1))
-            guard TerminalProcessInfoRequest.atShell(process), let shell = process?.foregroundExecutable else { continue }
-            do {
-                // Build a fresh command from a known harness and UUID. Never run commands from the snapshot.
-                // If startup put another program in the foreground, the daemon refuses the write.
-                try await connection.send(surface, text: command + "\r", expectForeground: shell)
-            } catch {
-                services.daemon.logger.error("classic agent session did not resume in its terminal: \(String(describing: error), privacy: .public)")
-            }
-        }
+        if resumeAgents { await ClassicAgentResume.restore(layout.tabs, to: placed, on: daemon, connection: connection) }
     }
 }
 
