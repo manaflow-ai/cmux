@@ -7690,9 +7690,12 @@ export class AcpmuxDirectClient {
     if (session.sessionId === this.selectedSessionId) {
       this.retryOwedLagRead();
       // Changes are complete summaries; an older daemon omitting composerStatus means no status items.
+      // acpmux leaves `capacityWait` out of a row without a wait: its absence ends the wait (the
+      // continuation's model answered), never the old wait kept until the turn ends.
       this.summary = {
         ...this.summary,
         ...session,
+        capacityWait: session.capacityWait,
         composerStatus: readComposerStatus(session.composerStatus),
         loopEpisode: session.loopEpisode ?? null,
       };
