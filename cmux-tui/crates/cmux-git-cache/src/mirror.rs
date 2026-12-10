@@ -29,6 +29,8 @@ pub struct Mirrors {
     scope: Arc<cmux_scope::Scope>,
     /// Asks GitHub how big a repository is before its first fill (`expected_fill_bytes`).
     http: Option<reqwest::Client>,
+    /// Whether a first fill and a full repack wait for a quiet host (`quiet`, `Config::quiet_gate`).
+    quiet_gate: bool,
 }
 
 fn safe_component(s: &str) -> String {
@@ -604,7 +606,19 @@ impl Mirrors {
             fills: Arc::new(Mutex::new(HashMap::new())),
             scope: Arc::new(cmux_scope::Scope::new("git-cache mirrors")),
             http: None,
+            quiet_gate: true,
         }
+    }
+
+    /// Whether heavy work waits for a quiet host (`Config::quiet_gate`).
+    pub fn with_quiet_gate(mut self, on: bool) -> Self {
+        self.quiet_gate = on;
+        self
+    }
+
+    /// This host as the heavy-work gate sees it: with the gate off, a host no one works at.
+    async fn host(gate: bool) -> crate::quiet::Host {
+        if gate { crate::quiet::Host::now().await } else { crate::quiet::Host::SERVER }
     }
 
     /// The client a first fill asks GitHub's API for the repository's size with.
@@ -944,12 +958,13 @@ impl Mirrors {
         let keep_lock = self.keep_lock(&dir);
         let fills = self.fills.clone();
         let http = self.http.clone();
+        let gate = self.quiet_gate;
         self.scope.spawn_until_cancelled("fill mirror", async move {
             let mut refused = false;
             // A first fill downloads and indexes the whole repository: on an interactive Mac it
             // waits for a quiet host (`quiet`), and the wait is no cut fill.
             if !Self::filled(&dir)
-                && let Err(why) = crate::quiet::Host::now().await.quiet()
+                && let Err(why) = Self::host(gate).await.quiet()
             {
                 eprintln!("git-cache: fill {} waits for a quiet host: {why}", dir.display());
                 let mut fills = fills.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1027,7 +1042,7 @@ impl Mirrors {
                 if ok {
                     let _ = std::fs::write(dir.join(FILLED), b"");
                     Self::drop_kept_refs(&dir).await;
-                    let host = crate::quiet::Host::now().await;
+                    let host = Self::host(gate).await;
                     let plan = after_fill(fresh, &host, &pack_sizes(&dir));
                     if plan != Consolidate::None {
                         // No keep writes while git rewrites the packs: a failed keep clears every
