@@ -816,7 +816,8 @@ class InfraLookTest(unittest.TestCase):
         answer = json.dumps({"error": self.SHOT})
         for receipt in ({"errors": [self.SHOT, "flow: flow share: its steps never ran on the copy with the change in"]},
                         {"errors": [f"flow: flow share step 1 (shot): {answer}", "flow: flow share: 1 of 3 steps ran"],
-                         "steps": [{"name": "open", "ok": True}, {"name": "shot", "ok": False, "answer": answer}]}):
+                         "steps": [{"kind": "rpc", "name": "open", "ok": True},
+                                   {"kind": "shot", "name": "shot", "ok": False, "answer": answer}]}):
             with self.subTest(receipt=receipt):
                 rec = self.receipt(receipt)
                 self.assertEqual(proof_record.problems(rec), [])
@@ -824,11 +825,12 @@ class InfraLookTest(unittest.TestCase):
                 self.assertEqual(self.gate(rec)[0], "pending")
         # A product step's failure beside the refused shot is still the change's. The look's only error is the
         # refused shot, so the look itself is infra and the step's own class alone decides the gate.
-        for product in ("text 'Agents' not found", json.dumps({"error": "cmux-ci: controller unavailable"})):
+        # Only a shot step's answer is hot-verify's own LookError: an rpc step's answer is the app's, whatever it says.
+        for product in ("text 'Agents' not found", json.dumps({"error": "cmux-ci: controller unavailable"}), answer):
             with self.subTest(product=product):
                 rec = self.receipt({"errors": [f"flow: flow share step 1 (shot): {answer}"],
-                                    "steps": [{"name": "shot", "ok": False, "answer": answer},
-                                              {"name": "open", "ok": False, "answer": product}]})
+                                    "steps": [{"kind": "shot", "name": "shot", "ok": False, "answer": answer},
+                                              {"kind": "rpc", "name": "open", "ok": False, "answer": product}]})
                 self.assertEqual(rec["runs"][0]["result"], "error")
                 self.assertEqual([r["result"] for r in rec["runs"][1:]], ["error", "fail"])
                 self.assertEqual(self.gate(rec)[0], "failure")
