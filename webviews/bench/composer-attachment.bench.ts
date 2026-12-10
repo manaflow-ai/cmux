@@ -66,10 +66,11 @@ declare global {
   interface Window {
     attachmentSample: Sample;
     attachmentStart: number;
+    attachmentOriginalStaged?: boolean;
   }
 }
 
-async function trial(page: Page, url: string, file: string, click: boolean, gesture: IntakeCase["gesture"]) {
+async function trial(page: Page, url: string, file: string, click: boolean, { gesture, nativePath }: IntakeCase) {
   await page.goto(url);
   await page.waitForFunction(() => typeof window.cmuxAcpmuxActions?.["chat.send"] === "function");
   await page.locator(".acpmux-composer-prompt").waitFor();
@@ -141,6 +142,9 @@ async function trial(page: Page, url: string, file: string, click: boolean, gest
     click,
     { timeout: 30_000 },
   );
+  // An image preview and Send can be ready before its original finishes uploading. Keep their
+  // recorded times, then wait for that separate transfer before inspecting/resetting host counts.
+  if (!nativePath) await page.waitForFunction(() => window.attachmentOriginalStaged, undefined, { timeout: 30_000 });
   return page.evaluate(() => window.attachmentSample);
 }
 
@@ -256,7 +260,9 @@ try {
               body: JSON.stringify({ method, params }),
             });
             if (!response.ok) throw new Error(method + " failed: " + response.status);
-            return { ok: true, value: await response.json() };
+            const value = await response.json();
+            if (method === "chat.upload.finish") window.attachmentOriginalStaged = true;
+            return { ok: true, value };
           }
           Object.assign(window, {
             cmuxAcpmuxActions: {
@@ -273,7 +279,7 @@ try {
           for (const click of [false, true]) {
             size = chunks = base64Chars = nativeLookups = 0;
             const url = server.url.href + (ext === "zip" ? "?mock&noCwd" : "?mock");
-            const sample = await trial(page, url, fixture, click, gesture);
+            const sample = await trial(page, url, fixture, click, intakeCase);
             if (simulationFailure) throw new Error(simulationFailure);
             if (nativeLookups !== 1) throw new Error("expected one native path lookup, got " + nativeLookups);
             if (nativePath ? chunks !== 0 : chunks === 0 || size !== bytes)
