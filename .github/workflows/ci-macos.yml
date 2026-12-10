@@ -2563,14 +2563,10 @@ jobs:
           file "$APP_BINARY" "$CLI_BINARY" "$HELPER_BINARY" "$DIFF_SIDECAR"
           SDK_VERSION="$(otool -l "$APP_BINARY" | awk '/LC_BUILD_VERSION/ { in_version=1; next } in_version && /sdk / { print $2; exit }')"
           echo "App SDK version: $SDK_VERSION"
-          EXPECTED_SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
-          EXPECTED_SDK_MAJOR="${EXPECTED_SDK_VERSION%%.*}"
-          ACTUAL_SDK_MAJOR="${SDK_VERSION%%.*}"
-          echo "Selected macOS SDK version: $EXPECTED_SDK_VERSION"
-          [[ "$ACTUAL_SDK_MAJOR" == "$EXPECTED_SDK_MAJOR" ]]
           ./scripts/ci/verify-binary-archs.sh "$RELEASE_ARCHS" "$APP_BINARY" "$CLI_BINARY" "$HELPER_BINARY"
           test "$(shasum -a 256 "$HELPER_BINARY" | awk '{print $1}')" = "$EXPECTED_GHOSTTY_SHA256"
           ./scripts/verify-diff-sidecar-artifact.sh "$DIFF_SIDECAR" --archs "$RELEASE_ARCHS"
+          [[ "$SDK_VERSION" == "${CMUX_CI_REQUIRED_MACOS_SDK_MAJOR:?}".* ]]
           ended="$(date +%s)"
           echo "validation_seconds=$((ended - started))" >> "$GITHUB_OUTPUT"
 
