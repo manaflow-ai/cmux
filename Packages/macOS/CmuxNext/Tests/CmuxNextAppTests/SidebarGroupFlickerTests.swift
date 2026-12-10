@@ -242,7 +242,8 @@ import Testing
         var applies = 0
         var frames: [Frame] = []
         // Event i: the selected row passing over the top group. In a see-through window no opaque cover matches what
-        // is behind the rows, so there the crossed rows hide and fade back as before the cover (nothing worse than that).
+        // is behind the rows: there nothing is covered and nothing hides, each crossed row is clipped to the part the
+        // selected row is not over (`SidebarRowPassClip`; counted in `SidebarRowPassOverTests`).
         let passes = event == .selectedPassesOver
         let covers = passes && !seeThrough
         var movers: [Mover?] = []
@@ -301,14 +302,14 @@ import Testing
         for (index, frame) in frames.enumerated() {
             let h = frame.header
             // The rail draws with its header: never brighter or dimmer than the bar (a pass-over fade, a new line's fade).
-            if !(passes && seeThrough), frame.rail.shown, h.shown, abs(frame.rail.alpha - h.alpha) > 0.05 {
+            if frame.rail.shown, h.shown, abs(frame.rail.alpha - h.alpha) > 0.05 {
                 fail(index, "rail alpha \(frame.rail.alpha), header alpha \(h.alpha) (rail \(frame.rail), header \(h))")
             }
             if folds { continue }
             if h.object != before.header.object { fail(index, "header view replaced or gone (\(h))") }
             if !h.attached { fail(index, "header removed from the list (\(h))") }
             if h.hidden { fail(index, "header hidden (\(h))") }
-            if !seeThrough, h.alpha < least { fail(index, "header alpha \(h.alpha) (\(h))") }
+            if h.alpha < least { fail(index, "header alpha \(h.alpha) (\(h))") }
             if abs((h.maxY - h.minY) - headerHeight) > 0.5 { fail(index, "header height \(Piece.f(h.maxY - h.minY)), was \(Piece.f(headerHeight))") }
             // The pieces drawn before stay drawn, at full opacity, with the header.
             for (name, was, now) in [("bar fill", before.fill, frame.fill), ("glass rim", before.rim, frame.rim)] where was.shown {
@@ -330,7 +331,7 @@ import Testing
                 let now = frame.members[id] ?? Piece()
                 if now.object != was.object { fail(index, "member \(id.rawValue) view replaced or gone (\(now))") }
                 if !now.shown { fail(index, "member \(id.rawValue) detached or hidden (\(now))") }
-                if !seeThrough, now.alpha < least { fail(index, "member \(id.rawValue) alpha \(now.alpha) (\(now))") }
+                if now.alpha < least { fail(index, "member \(id.rawValue) alpha \(now.alpha) (\(now))") }
             }
         }
         if covers, let landed {
@@ -348,13 +349,16 @@ import Testing
                 + "header, rail, m1..m3 alpha by frame \(frames.prefix(6).map { f in ([f.header, f.rail] + members.map { f.members[$0] ?? Piece() }).map { String(format: "%.2f", $0.alpha) }.joined(separator: "/") })")
         }
         if passes, seeThrough, let landed {
-            // See-through: as before the cover, the crossed rows hide while the selected row moves over them and are
-            // back at full opacity once it lands; the selected row shows its own fill throughout, never an opaque one.
+            // See-through: no crossed row hides while the selected row moves over it (the least opacity among them, by
+            // frame), and none is left clipped once it lands; the selected row shows its own fill throughout, never an
+            // opaque one.
             let moving = movers.indices.filter { movers[$0].map { abs($0.y - landed.y) > 0.5 } ?? false }
-            let crossed = frames.map { f in ([f.header] + members.map { f.members[$0] ?? Piece() }).map(\.alpha).max() ?? 0 }
-            if !moving.isEmpty, !moving.contains(where: { crossed[$0] < 0.5 }) {
-                fail(moving[0], "crossed rows stay drawn under a see-through selected row: alpha \(moving.map { String(format: "%.2f", crossed[$0]) })")
+            let crossed = frames.map { f in ([f.header] + members.map { f.members[$0] ?? Piece() }).map(\.alpha).min() ?? 0 }
+            if let hidden = moving.first(where: { crossed[$0] < 0.99 }) {
+                fail(hidden, "a crossed row is not drawn under a see-through selected row: least alpha \(moving.map { String(format: "%.2f", crossed[$0]) })")
             }
+            let clipped = ([list.rowViews[.group(top)]] + members.map { list.rowViews[.workspace($0)] }).compactMap { $0?.layer?.mask?.name }
+            if !clipped.isEmpty { fail(frames.count, "\(clipped.count) crossed rows still clipped after the move: \(clipped)") }
             for (name, piece) in [("header", after.header)] + members.map({ ("member \($0.rawValue)", after.members[$0] ?? Piece()) })
             where !piece.shown || piece.alpha < 0.99 {
                 fail(frames.count, "\(name) not back after the move (\(piece))")
