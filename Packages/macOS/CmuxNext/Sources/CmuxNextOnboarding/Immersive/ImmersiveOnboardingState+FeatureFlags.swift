@@ -6,9 +6,13 @@ public nonisolated struct OnboardingFeatureFlags: Equatable, Sendable, Encodable
     public var pricingWall: Bool
     /// Shows the iOS QR screen (TestFlight) after Computer Use.
     public var mobileQR: Bool
-    public init(pricingWall: Bool = false, mobileQR: Bool = false) {
+    /// Server-configurable iOS download/TestFlight link encoded in the Mobile QR screen.
+    public var mobileQRURL: String
+
+    public init(pricingWall: Bool = false, mobileQR: Bool = false, mobileQRURL: String? = nil) {
         self.pricingWall = pricingWall
         self.mobileQR = mobileQR
+        self.mobileQRURL = ImmersiveOnboardingQRCode.validatedURL(mobileQRURL)
     }
 }
 
