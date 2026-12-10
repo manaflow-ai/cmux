@@ -955,7 +955,7 @@ BACKLOG_STALL = dt.timedelta(minutes=30)
 # A job queued alone on a one-job owned Linux label (owned_linux_spill.one_job(): cmux-gcp-*-jit-x64, cmux-need-*)
 # this long counts as stalled when its re-run spills to Namespace (RerunRoutes.spills_for_run()). Leo, 2026-12-08:
 # "ok and why aren't they just falling back to namespace/blacksmith?". That morning 81 jobs waited on cmux-need-gate
-# (oldest 36 min) and 41 on cmux-gcp-secret-jit-x64 while the GCP scaler was full; a one-job VM boots in 1-2 min, so
+# (oldest 36 min) and 41 on cmux-need-secret while the GCP scaler was full; a one-job VM boots in 1-2 min, so
 # 10 min is several boots past a normal wait, and the pass runs every 10 minutes.
 OWNED_LINUX_STALL = dt.timedelta(minutes=10)
 # Namespace runs every shape under one account-wide concurrent vCPU cap (.github/runner-vocabulary.json carriers.namespace;
@@ -1089,18 +1089,18 @@ def reads_left(client: Any) -> float:
 
 
 # One-job JIT labels a route moved off, and the workflows whose re-run (attempt 2) takes the job somewhere else. On
-# 2026-11-21 cmux#49216 moved cmux-next.yml's Linux control hops from cmux-gcp-pr-control-jit-x64 (one fresh VM per
+# 2026-11-21 cmux#49216 moved cmux-next.yml's Linux control hops from cmux-need-gate-control (one fresh VM per
 # job, created at most about 60 a minute) to cmux-linux, the persistent pool; at 18:20Z 1,420 jobs were still queued on
-# the JIT label, the oldest from 15:24Z, and 30 on cmux-gcp-gate-jit-x64, since GitHub never re-routes a queued job.
+# the JIT label, the oldest from 15:24Z, and 30 on cmux-need-gate, since GitHub never re-routes a queued job.
 # A job queued alone on one of these labels for BACKLOG_STALL counts as stalled. A superseded run is cancelled for good
 # whatever its workflow. A run at its pull request's head is cancelled and re-run only when its workflow's re-run
-# leaves the label: cmux-next.yml names cmux-gcp-pr-control-jit-x64 on `github.run_attempt == 1` only, so attempt 2
+# leaves the label: cmux-next.yml names cmux-need-gate-control on `github.run_attempt == 1` only, so attempt 2
 # falls through to RUNNER_POOLS. The other workflows on these labels (main's pull_request_target control workflows,
 # backend-migrations.yml on the gate label) name it on every attempt; a re-run there would only rejoin the queue at
 # its tail, so such a run stays queued at its head.
 MOVED_JIT_LABELS: Mapping[str, frozenset[str]] = {
-    "cmux-gcp-pr-control-jit-x64": frozenset({"cmux-next.yml"}),
-    "cmux-gcp-gate-jit-x64": frozenset(),
+    "cmux-need-gate-control": frozenset({"cmux-next.yml"}),
+    "cmux-need-gate": frozenset(),
 }
 
 

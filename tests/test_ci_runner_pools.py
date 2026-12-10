@@ -330,7 +330,7 @@ class Declared(unittest.TestCase):
         self.assertNotIn("CI_SIDE_LANE_RUNNER", rescue["runs-on"])
         # The reserved queue one-job JIT label its switches resolved to, written out (2026-11-24).
         self.assertEqual(rescue["runs-on"],
-                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-queue-jit-x64' }}")
+                         "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-gate-queue' }}")
         self.assertIn("ephemeral-required", path.read_text())
         self.assertEqual(rescue["steps"][0]["with"]["ref"], "refs/heads/main")
         self.assertTrue((ROOT / "scripts/ci/hosted_light_rescue.py").is_file())
@@ -1115,7 +1115,7 @@ class HostedOverrideRetired(unittest.TestCase):
         value = {"linux": "blacksmith-4vcpu-ubuntu-2404"}
         self.assertEqual(runner_pools.mirror_writes(value, {"LINUX_RUNNER": "ubuntu-24.04"}, record=None),
                          [("LINUX_RUNNER", "blacksmith-4vcpu-ubuntu-2404")])
-        self.assertEqual(runner_pools.mirror_writes(value, {"LINUX_RUNNER": "cmux-gcp-lane-x64"}, record=None), [])
+        self.assertEqual(runner_pools.mirror_writes(value, {"LINUX_RUNNER": "cmux-need-hq-m"}, record=None), [])
 
     def test_the_watch_and_the_check_pass_the_variable(self) -> None:
         # Passed so a stale value is reported, never to route on it.
@@ -1194,8 +1194,9 @@ class Main(BlacksmithFailover, unittest.TestCase):
                                            now=now), 0)
         value = json.loads(switch.writes[0][1])
         self.assertEqual(value["linux_16"], "cmux-linux-16vcpu")
-        # linux_32 is [32, 16] vCPU, both stalled: it moves to the live tier label of the same size (RFD 0106).
-        self.assertEqual(value["linux_32"], "cmux-linux-32vcpu")
+        # linux_32 is [32, 16] vCPU, both stalled: it moves to the live 16 vCPU tier label. cmux-linux-32vcpu left
+        # its members on 2026-12-09: no runner carried it and a job waited 252 min on it (RFD 0106, RFD 0185).
+        self.assertEqual(value["linux_32"], "cmux-linux-16vcpu")
         self.assertIn("blacksmith-32vcpu-ubuntu-2404", value["_dead"])
         # linux is [4, 16] vCPU, both stalled: it moves to the live tier label of its first size, inside its members.
         self.assertEqual(value["linux"], "cmux-linux-4vcpu")
@@ -1206,7 +1207,7 @@ class Main(BlacksmithFailover, unittest.TestCase):
                                            switch=again, now=now + dt.timedelta(minutes=1)), 0)
         kept = json.loads(dict(again.writes).get("RUNNER_POOLS", switch.writes[0][1]))
         self.assertEqual((kept["linux_16"], kept["linux_32"]),
-                         ("cmux-linux-16vcpu", "cmux-linux-32vcpu"))
+                         ("cmux-linux-16vcpu", "cmux-linux-16vcpu"))
         self.assertEqual(runner_pools.main(["--check"], {"RUNNER_POOLS": switch.writes[0][1],
                                                          "LINUX_RUNNER": value["linux"]}), 0)
 
@@ -1604,7 +1605,8 @@ class RawLabelVars(unittest.TestCase):
         pattern = re.compile(r"vars\.([A-Z0-9_]+) \|\|")
         # 'cmux-linux' too: Blacksmith Linux literals are retired (Leo, 2026-11-29), so the owned label is the fallback.
         linux = re.compile(r"blacksmith-\d+vcpu-ubuntu|RUNNER_POOLS\)\.(?:linux|promotion)|'cmux-linux'")
-        exempt = {*runner_pools.MIRRORS, runner_pools.VARIABLE, runner_pools.OVERFLOW_RECORD, "CI_OVERFLOW_LINUX"}
+        exempt = {*runner_pools.MIRRORS, runner_pools.VARIABLE, runner_pools.OVERFLOW_RECORD, "CI_OVERFLOW_LINUX",
+                  "CI_GATE_LINUX"}  # both held by the overflow watchdog, not a raw dead-label var
         found = set()
         for path in sorted((ROOT / ".github").rglob("*.y*ml")):
             for line in path.read_text(encoding="utf-8").splitlines():
@@ -1847,6 +1849,18 @@ class FleetGates(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assertEqual(runner_pools.gates_queues(bad, now=NOW)[1], {})
 
+    def test_a_sibling_label_queue_is_its_leads_queue(self) -> None:
+        # 2026-12-09: three fat legs waited 100+ min on cmux-owned-build-x64 while the lead's own row read 41 s.
+        lead, sibling = "cmux-fleet-linux-x64", "cmux-owned-build-x64"
+        self.assertEqual(runner_pools.LEAD_SIBLINGS[lead], (sibling,))
+        reading = gates(NOW - dt.timedelta(seconds=30), {sibling: (3, 6000)})
+        reading["labels"] = {lead: {"queued": 1, "oldest_queued_s": 41, "busy": 59, "listening": 0}}
+        self.assertEqual(runner_pools.gates_queues(reading, now=NOW)[1], {lead: (4, 100.0)})
+        self.assertIn(lead, runner_pools.label_evidence(None, None, now=NOW, gates=reading)[0])
+        quiet = gates(NOW - dt.timedelta(seconds=30), {sibling: (0, 0)})
+        quiet["labels"] = reading["labels"]
+        self.assertEqual(runner_pools.gates_queues(quiet, now=NOW)[1], {lead: (1, 41 / 60)})
+
     def test_the_gcp_label_is_read_from_labels_and_idle_runners_keep_it_live(self) -> None:
         # ci_dash writes the owned GCP label's live queue under "labels" (not "queues"), beside busy and listening.
         # With it, a 2 min wait marks the GCP label full within one reading, and a newer short wait clears the full
@@ -1980,7 +1994,7 @@ class NightlySlot(unittest.TestCase):
             self.assertIsNone(self.move(as_of=NOW - runner_pools.FLEET_GATES_MAX_AGE - dt.timedelta(seconds=1)))
         with self.subTest(case="the overflow switch owns it"):
             self.assertIsNone(self.move(owned=frozenset({self.NAME})))
-        for current in ("", "cmux-gcp-nightly-jit-x64", "mac-nightly", "glaeda-std-xcode-27.2"):
+        for current in ("", "cmux-need-secret-nightly", "mac-nightly", "glaeda-std-xcode-27.2"):
             with self.subTest(current=current):
                 rows = dict(self.ROWS, **{current: {"queued": 9, "oldest_queued_s": 9999}})
                 self.assertIsNone(self.move(rows, current=current))

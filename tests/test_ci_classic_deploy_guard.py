@@ -913,14 +913,15 @@ class RequestErrors(unittest.TestCase):
         self.assertEqual(got, {"ok": 1})
         self.assertEqual(slept, [30.0])
 
-    def test_a_long_rate_limit_still_refuses_and_says_so(self) -> None:
+    def test_a_long_rate_limit_is_waited_out_within_the_shared_budget(self) -> None:
         import time
 
         body = json.dumps({"message": "API rate limit exceeded for installation"}).encode()
         reset = str(int(time.time()) + 1800)
-        with self.assertRaises(guard.Unreadable) as caught:
-            self.answer([(403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": reset}, body)])
-        self.assertIn("rate limit exceeded", str(caught.exception))
+        got, slept = self.answer([(403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": reset}, body),
+                                  {"ok": 3}])
+        self.assertEqual(got, {"ok": 3})
+        self.assertGreater(slept[0], 120.0)
 
     def test_retry_after_zero_cannot_spin(self) -> None:
         body = json.dumps({"message": "secondary rate limit"}).encode()

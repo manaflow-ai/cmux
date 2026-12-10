@@ -70,6 +70,15 @@ picks don't see the same free Mac. A cap of 1 restores the one-slot admission ru
 notarization serializes execution only when both jobs use the legacy shared group. The holder test reads jobs by
 name (nightly-next-one), so it covers both the legacy and per-host groups.
 
+The overlap rule (Leo, 2026-12-08 23:10Z: "OVERLAP NOW"; _decide_overlap). With two or more slots and a newer
+buildable commit waiting, a landing starts its run while earlier runs still build: only started builds (nightly-next-one
+running, not yet notarizing) count against the slots; a run in set-up or whose nightly-next-one still waits for its
+signer has started nothing and holds no slot (a newer run on the same signer's group may supersede that queued job,
+never a started one); a repeat build (a second open run of a head, or a run of a head already published) holds no slot,
+so a newer commit goes ahead of it; no signer stagger, and starts are at most OVERLAP_SPACING_MINUTES apart instead of
+the cadence. A split-jobs run still holds, and one slot keeps every rule above unchanged. Before it, on 2026-12-08 a
+landing waited p50 30 / p90 85 min with an earlier run in flight before its own run was created.
+
 A refused promotion of a commit that diverges from nightly-next's head (finished without success, and neither
 commit contains the other in the tick's checkout: git_diverged) is no start: main's promote job refused it ("is not
 an ancestor of ... (compare status diverged); nothing promoted") and started no build. On 2026-12-02 the tick
@@ -165,6 +174,9 @@ LEAVE_SLOT_STEP = "Leave the build slot to a newer nightly-next push"
 ONE_JOB = "nightly-next-one"
 LEAVE_ONE_STEP = "Leave the push slot to a newer nightly-next push"
 LEAVE_STEPS = {RESOLVE_JOB: LEAVE_SLOT_STEP, ONE_JOB: LEAVE_ONE_STEP}
+# The signer visit once nightly-next-one's notarize, DMG and publish run off the signer (feat-cmux-next's
+# nightly-next-sign-app). It holds the signer's push group and ends when signing ends, so it is the run's slot job.
+SIGN_JOB = "nightly-next-sign-app"
 # nightly-next-one's steps from which its run is finishing: feat-cmux-next's nightly-next-one asks this tick in the first,
 # just before the second, so the next run's promotion, preflight, decide and resolve run during the holder's notarize
 # and publish instead of after it (4.7 min, 21:38:45 to 21:43:25; push runs 43634178843, 43642011551, 43644053566
@@ -186,6 +198,11 @@ SIGNER_STAGGER_MINUTES = 16.0
 # The build those halves are of; with N slots the next start waits a build over N (16 min at 2, ~10.7 at 3), so N
 # builds finish evenly apart instead of the third waiting the two-slot stagger.
 SIGNER_BUILD_MINUTES = 2 * SIGNER_STAGGER_MINUTES
+# The overlap rule's spacing (Leo, 2026-12-08: "OVERLAP NOW"): with two or more slots and a newer buildable commit
+# waiting, a start waits at most this long after the newest one, not the one-slot cadence. It stays above
+# PROMOTION_RACE_MINUTES so two signer picks never read the same free Mac. On 2026-12-08 3fc62c3a passed its golden
+# compile at 10:03Z and started at 10:40Z while repeat builds of 29ebc387 held the slots and the cadence ran.
+OVERLAP_SPACING_MINUTES = 3.0
 
 
 def signer_stagger(slots: int) -> float:
@@ -203,6 +220,13 @@ def leaving_slot(jobs: list[dict]) -> bool:
     others = [job for job in jobs if job.get("name") not in leaving and (job.get("status") in ("in_progress", "waiting")
               or job.get("status") in ("queued", "pending", "requested") and job.get("runner_name"))]
     return bool(leaving) and not others
+
+
+def slot_job(jobs: list[dict]) -> dict | None:
+    """The job that holds a signer slot: the signer visit (SIGN_JOB) when the run has one, else nightly-next-one.
+    Leo, 2026-12-08: signer Macs do nothing but sign, so a run's slot frees when its signing ends."""
+    sign = next((job for job in jobs if job.get("name") == SIGN_JOB and job.get("conclusion") != "skipped"), None)
+    return sign or next((job for job in jobs if job.get("name") == ONE_JOB), None)
 
 
 def finishing(jobs: list[dict]) -> bool:
@@ -441,6 +465,8 @@ def decide(now: dt.datetime, *, head: str, head_runs: list[dict], jobs_of,
             return not any(watch.run_holds_group(run, jobs_once(run), now) and not leaving_slot(jobs_once(run))
                            for run in others)
 
+        if slots > 1 and oldest_waiting is not None:
+            return _decide_overlap(now, open_runs, jobs_once, published, slots, since_start, cadence_minutes, head)
         for run in open_runs:
             jobs = jobs_once(run)
             if oldest_waiting is not None and superseded_pending(run, jobs, published):
@@ -497,6 +523,69 @@ def decide(now: dt.datetime, *, head: str, head_runs: list[dict], jobs_of,
                        "could get a pending run replaced. A build's finish ticks again and promotes the newest tip")
     return False, (f"{building}; nightly-next pushes share one concurrency group, so a promotion now would get "
                    "the run waiting on it cancelled. Its finish ticks again and promotes the newest tip")
+
+
+def split_jobs(jobs: list[dict]) -> bool:
+    """Whether a run builds with the split jobs (its nightly-next-one skipped): those share the workflow-level push
+    group, so a run beside it would only wait; the overlap rule keeps the old hold for it."""
+    one = next((job for job in jobs if job.get("name") == ONE_JOB), None)
+    return one is not None and one.get("status") == "completed" and one.get("conclusion") == "skipped"
+
+
+def repeat_builds(open_runs: list[dict], published) -> set:
+    """Ids of open loop runs that build a commit already in the feed, or one an older open loop run builds too (a
+    loop retry or a fill-idle candidate beside the first run of the same head). A retry after a failure has no older
+    open run of its head, so it is no repeat."""
+    seen, repeats = set(), set()
+    for run in sorted(open_runs, key=lambda r: (str(r.get("created_at") or ""), r.get("id") or 0)):
+        sha = (run.get("head_sha") or "").lower()
+        if sha in published or sha in seen:
+            repeats.add(run.get("id"))
+        seen.add(sha)
+    return repeats
+
+
+def _decide_overlap(now, open_runs, jobs_once, published, slots, since_start, cadence_minutes, head) -> tuple[bool, str]:
+    """The overlap rule (Leo, 2026-12-08: "OVERLAP NOW"), with two or more slots and a newer commit waiting: a newer
+    buildable commit starts its run while earlier ones still build. Only builds that have started count against the
+    slots (nightly-next-one running and not yet finishing). A run still in set-up, or whose nightly-next-one waits for
+    its signer, holds no slot: it has started nothing, and when the newer run takes the same signer's group GitHub may
+    replace that pending job, a queued older build superseded by a newer one (a started job is never cancelled:
+    cancel-in-progress stays false and nothing here cancels). A repeat build (repeat_builds) holds no slot either, so
+    a newer commit goes ahead of a second build of a head that is building or published. Spacing is OVERLAP_SPACING
+    at most, not the one-slot cadence, and no signer stagger."""
+    repeats = repeat_builds(open_runs, published)
+    building, waiting_runs, repeat_runs = [], 0, 0
+    for run in open_runs:
+        jobs = jobs_once(run)
+        if not watch.run_holds_group(run, jobs, now) or leaving_slot(jobs) or superseded_pending(run, jobs, published):
+            continue
+        if split_jobs(jobs):
+            return False, (f"nightly-next run {run.get('html_url', run.get('id'))} builds with the split jobs, which "
+                           "share one push group; a promotion now would only wait behind it")
+        if run.get("id") in repeats:
+            repeat_runs += 1
+            continue
+        one = slot_job(jobs)
+        if one is None or one.get("status") != "in_progress":
+            waiting_runs += 1
+            continue
+        if one.get("name") == ONE_JOB and finishing(jobs):
+            continue
+        building.append(run)
+    spacing = min(cadence_minutes, OVERLAP_SPACING_MINUTES) if cadence_minutes else 0
+    note = "".join([f", {waiting_runs} not started" if waiting_runs else "",
+                    f", {repeat_runs} repeat build(s) yield" if repeat_runs else ""])
+    if len(building) >= slots:
+        newest = building[-1]
+        return False, (f"every one of {slots} slots is building (newest: nightly-next run "
+                       f"{newest.get('html_url', newest.get('id'))} of {(newest.get('head_sha') or head)[:12]}){note}; "
+                       "a build's end ticks again and promotes the newest tip")
+    due = cadence_wait(since_start, spacing)
+    if due:
+        return False, f"{len(building)} of {slots} nightly-next slots building{note}, and {due}"
+    return True, (f"{len(building)} of {slots} nightly-next slots building{note}; promoting the newest buildable "
+                  "commit now beside them (overlap)")
 
 
 def oldest_after(api, repo: str, head: str, tip: str):

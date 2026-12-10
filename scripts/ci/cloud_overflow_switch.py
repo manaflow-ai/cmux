@@ -146,7 +146,7 @@ TRUSTED_BLACKSMITH_LABELS = frozenset({"blacksmith-2vcpu-ubuntu-2404", "blacksmi
 # and Blacksmith VMs, so for them it falls back to Blacksmith 4 vCPU. No probe asks for it and Blacksmith being
 # down does not stall it, so the switch never moves CI_TRUSTED_RUNNER off it (plan_off: it is not a blacksmith-*
 # label) and keeps it where an override or a recorded value puts it (toward_started, plan_on, plan_resume).
-TRUSTED_JIT_LABELS = frozenset({"cmux-gcp-secret-jit-x64"})
+TRUSTED_JIT_LABELS = frozenset({"cmux-need-secret"})
 TRUSTED_ACCEPTED_LABELS = TRUSTED_BLACKSMITH_LABELS | TRUSTED_JIT_LABELS
 HOSTED_LINUX_LABEL = re.compile(r"^ubuntu-")
 LINUX_VARIABLE = "LINUX_RUNNER"

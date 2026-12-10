@@ -17,7 +17,7 @@ jobs:
     # bytes, so it runs only on a VM destroyed after one job: the required
     # gates' reserved one-job JIT label, which reads no repository variable and
     # names no owned host; a fork's own copy gets GitHub-hosted.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-gate' }}
     timeout-minutes: 10
     permissions:
       contents: read

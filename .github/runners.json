@@ -126,7 +126,6 @@
         "blacksmith-16vcpu-ubuntu-2404",
         "cmux-linux-16vcpu",
         "blacksmith-32vcpu-ubuntu-2404",
-        "cmux-linux-32vcpu",
         "nscloud-ubuntu-24.04-amd64-8x32",
         "nscloud-ubuntu-24.04-amd64-4x16",
         "nscloud-ubuntu-24.04-amd64-16x64"
@@ -142,7 +141,6 @@
         "blacksmith-8vcpu-ubuntu-2404",
         "cmux-linux-8vcpu",
         "blacksmith-32vcpu-ubuntu-2404",
-        "cmux-linux-32vcpu",
         "nscloud-ubuntu-24.04-amd64-16x64",
         "nscloud-ubuntu-24.04-amd64-8x32"
       ]
@@ -153,7 +151,6 @@
       "members": [
         "cmux-fleet-linux-x64",
         "blacksmith-32vcpu-ubuntu-2404",
-        "cmux-linux-32vcpu",
         "blacksmith-16vcpu-ubuntu-2404",
         "cmux-linux-16vcpu",
         "nscloud-ubuntu-24.04-amd64-16x64"
@@ -261,6 +258,77 @@
         "blacksmith-32vcpu-ubuntu-2404"
       ],
       "min_vcpu": 32
+    },
+    "cmux-need-2c": {
+      "why": "A cmux-need-* trait label (Leo, 2026-12-09: \"we need to make sure we still keep them [blacksmith and namespace], but just absorb them into our traits/union\"). A workflow names the need, never a vendor label; the pool holds the vendor shapes (Blacksmith, then Namespace where it has the same one) with exactly the need's cores, RAM, arch and OS, so the job lands where it did before. Same names and shapes as cmux-ci's tools/owned-runners/tools/need_traits.py.",
+      "members": [
+        "blacksmith-2vcpu-ubuntu-2404",
+        "nscloud-ubuntu-24.04-amd64-2x8"
+      ]
+    },
+    "cmux-need-4c": {
+      "why": "A cmux-need-* trait label (Leo, 2026-12-09: \"we need to make sure we still keep them [blacksmith and namespace], but just absorb them into our traits/union\"). A workflow names the need, never a vendor label; the pool holds the vendor shapes (Blacksmith, then Namespace where it has the same one) with exactly the need's cores, RAM, arch and OS, so the job lands where it did before. Same names and shapes as cmux-ci's tools/owned-runners/tools/need_traits.py.",
+      "members": [
+        "blacksmith-4vcpu-ubuntu-2404",
+        "nscloud-ubuntu-24.04-amd64-4x16"
+      ]
+    },
+    "cmux-need-8c": {
+      "why": "A cmux-need-* trait label (Leo, 2026-12-09: \"we need to make sure we still keep them [blacksmith and namespace], but just absorb them into our traits/union\"). A workflow names the need, never a vendor label; the pool holds the vendor shapes (Blacksmith, then Namespace where it has the same one) with exactly the need's cores, RAM, arch and OS, so the job lands where it did before. Same names and shapes as cmux-ci's tools/owned-runners/tools/need_traits.py.",
+      "members": [
+        "blacksmith-8vcpu-ubuntu-2404"
+      ]
+    },
+    "cmux-need-16c": {
+      "why": "A cmux-need-* trait label (Leo, 2026-12-09: \"we need to make sure we still keep them [blacksmith and namespace], but just absorb them into our traits/union\"). A workflow names the need, never a vendor label; the pool holds the vendor shapes (Blacksmith, then Namespace where it has the same one) with exactly the need's cores, RAM, arch and OS, so the job lands where it did before. Same names and shapes as cmux-ci's tools/owned-runners/tools/need_traits.py.",
+      "members": [
+        "blacksmith-16vcpu-ubuntu-2404",
+        "nscloud-ubuntu-24.04-amd64-16x64"
+      ],
+      "min_vcpu": 16
+    },
+    "cmux-need-32c": {
+      "why": "A cmux-need-* trait label (Leo, 2026-12-09: \"we need to make sure we still keep them [blacksmith and namespace], but just absorb them into our traits/union\"). A workflow names the need, never a vendor label; the pool holds the vendor shapes (Blacksmith, then Namespace where it has the same one) with exactly the need's cores, RAM, arch and OS, so the job lands where it did before. Same names and shapes as cmux-ci's tools/owned-runners/tools/need_traits.py.",
+      "members": [
+        "blacksmith-32vcpu-ubuntu-2404"
+      ],
+      "min_vcpu": 32
+    },
+    "cmux-need-arm64-4c": {
+      "why": "A cmux-need-* trait label (Leo, 2026-12-09: \"we need to make sure we still keep them [blacksmith and namespace], but just absorb them into our traits/union\"). A workflow names the need, never a vendor label; the pool holds the vendor shapes (Blacksmith, then Namespace where it has the same one) with exactly the need's cores, RAM, arch and OS, so the job lands where it did before. Same names and shapes as cmux-ci's tools/owned-runners/tools/need_traits.py.",
+      "members": [
+        "blacksmith-4vcpu-ubuntu-2404-arm"
+      ]
+    },
+    "cmux-need-mac15-6c": {
+      "why": "A cmux-need-* trait label (Leo, 2026-12-09: \"we need to make sure we still keep them [blacksmith and namespace], but just absorb them into our traits/union\"). A workflow names the need, never a vendor label; the pool holds the vendor shapes (Blacksmith, then Namespace where it has the same one) with exactly the need's cores, RAM, arch and OS, so the job lands where it did before. Same names and shapes as cmux-ci's tools/owned-runners/tools/need_traits.py.",
+      "members": [
+        "blacksmith-6vcpu-macos-15"
+      ]
+    },
+    "cmux-need-mac26-6c": {
+      "why": "A cmux-need-* trait label (Leo, 2026-12-09: \"we need to make sure we still keep them [blacksmith and namespace], but just absorb them into our traits/union\"). A workflow names the need, never a vendor label; the pool holds the vendor shapes (Blacksmith, then Namespace where it has the same one) with exactly the need's cores, RAM, arch and OS, so the job lands where it did before. Same names and shapes as cmux-ci's tools/owned-runners/tools/need_traits.py.",
+      "members": [
+        "blacksmith-6vcpu-macos-26"
+      ]
+    },
+    "cmux-need-mac26-12c": {
+      "why": "A cmux-need-* trait label (Leo, 2026-12-09: \"we need to make sure we still keep them [blacksmith and namespace], but just absorb them into our traits/union\"). A workflow names the need, never a vendor label; the pool holds the vendor shapes (Blacksmith, then Namespace where it has the same one) with exactly the need's cores, RAM, arch and OS, so the job lands where it did before. Same names and shapes as cmux-ci's tools/owned-runners/tools/need_traits.py.",
+      "members": [
+        "blacksmith-12vcpu-macos-26"
+      ]
+    },
+    "cmux-need-maclatest-6c": {
+      "why": "A cmux-need-* trait label (Leo, 2026-12-09: \"we need to make sure we still keep them [blacksmith and namespace], but just absorb them into our traits/union\"). A workflow names the need, never a vendor label; the pool holds the vendor shapes (Blacksmith, then Namespace where it has the same one) with exactly the need's cores, RAM, arch and OS, so the job lands where it did before. Same names and shapes as cmux-ci's tools/owned-runners/tools/need_traits.py.",
+      "members": [
+        "blacksmith-6vcpu-macos-latest"
+      ]
+    },
+    "cmux-need-windows-4c": {
+      "why": "A cmux-need-* trait label (Leo, 2026-12-09: \"we need to make sure we still keep them [blacksmith and namespace], but just absorb them into our traits/union\"). A workflow names the need, never a vendor label; the pool holds the vendor shapes (Blacksmith, then Namespace where it has the same one) with exactly the need's cores, RAM, arch and OS, so the job lands where it did before. Same names and shapes as cmux-ci's tools/owned-runners/tools/need_traits.py.",
+      "members": [
+        "blacksmith-4vcpu-windows-2025"
+      ]
     }
   }
 }

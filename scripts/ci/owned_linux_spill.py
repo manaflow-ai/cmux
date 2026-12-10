@@ -5,8 +5,8 @@ Leo, 2026-12-08: "ok and why aren't they just falling back to namespace/blacksmi
 faster"), and "we're sponsored by both".
 
 GitHub resolves `runs-on` once, when it creates the job, and never re-routes a queued job. Jobs that name a one-job
-owned Linux label literally (`cmux-gcp-secret-jit-x64`, `cmux-gcp-gate-jit-x64`, `cmux-need-gate`, ...) therefore
-waited 30-45 min there on 2026-12-08 (81 on cmux-need-gate, 41 on cmux-gcp-secret-jit-x64) while the GCP scaler was
+owned Linux label literally (`cmux-need-secret`, `cmux-need-gate`, `cmux-need-gate`, ...) therefore
+waited 30-45 min there on 2026-12-08 (81 on cmux-need-gate, 41 on cmux-need-secret) while the GCP scaler was
 full, and a cancel plus re-run only put them back at the tail of the same queue. The rescues all excluded them:
 owned_pool_rescue.queued_pool() takes Mac labels only, hosted_light_rescue.MOVED_JIT_LABELS named two labels whose
 re-run did not leave them, and the queue janitor's unclaimed-leg pass reads owned_pool_rescue.job_pool().
@@ -33,7 +33,8 @@ from collections.abc import Iterable
 
 # One-job owned Linux labels: GCP JIT VMs (`cmux-gcp-<role>-jit-x64`) and the provider-agnostic `cmux-need-<role>`
 # words (cmux#76467), each a fresh 4 vCPU VM for one job. A label with a size or machine word asks for more than
-# that (highmem, build, l, xl, quiet: a whole quiet host) and is not in the class.
+# that (highmem, build, l, xl, quiet: a whole quiet host) and is not in the class. A Mac need word
+# (`cmux-need-mac15-6c`) is no Linux label: Mac jobs never spill to Namespace.
 ONE_JOB_LABEL = re.compile(r"cmux-gcp-[a-z0-9-]+-jit-x64|cmux-need-[a-z0-9-]+")
 SIZED_WORD = re.compile(r"-(?:highmem|build|l|xl|quiet)(?=-|$)")
 # Labels for nightly, deploy, release and signing work are not in the class: their jobs keep the owned label on every
@@ -75,7 +76,8 @@ def spill_for(workflow: str, job_id: str, name: object = None, *, vocab: dict | 
 def one_job(label: object) -> bool:
     """`label` is a one-job owned Linux label of the 4 vCPU class."""
     value = str(label or "")
-    return (bool(ONE_JOB_LABEL.fullmatch(value)) and not SIZED_WORD.search(value.removesuffix("-jit-x64"))
+    return (bool(ONE_JOB_LABEL.fullmatch(value)) and not value.startswith("cmux-need-mac")
+            and not SIZED_WORD.search(value.removesuffix("-jit-x64"))
             and not KEPT_WORD.search(value.removesuffix("-jit-x64")))
 
 

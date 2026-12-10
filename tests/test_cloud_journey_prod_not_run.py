@@ -45,7 +45,8 @@ class NotRunTests(unittest.TestCase):
             "id: ghostty-zig-version",
             "uses: mlugg/setup-zig@",
             "name: Restore the Zig global cache",
-            "uses: Swatinem/rust-cache@",
+            "id: rust-cache\n",
+            "name: Save the built cmux-tui target",
             "id: build-cmux-tui",
         ):
             self.assertIn("continue-on-error: true", step(self.job, marker), marker)

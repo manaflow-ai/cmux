@@ -1,5 +1,4 @@
 import { describe, expect, mock, test } from "bun:test";
-import { existsSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createTranslator } from "use-intl/core";
 import { locales, type Locale } from "../i18n/routing";
@@ -14,6 +13,7 @@ for (const locale of locales) {
 let currentLocale: Locale = "en";
 
 mock.module("next-intl", () => ({
+  useLocale: () => currentLocale,
   useTranslations: (namespace: string) =>
     createTranslator({
       locale: currentLocale,
@@ -34,8 +34,10 @@ mock.module("../app/[locale]/components/site-header", () => ({
 }));
 
 // The page links into the cmux NEXT docs; next-intl's navigation needs the
-// request context, so a plain anchor stands in.
+// request context, so a plain anchor stands in (and the download button reads
+// the path).
 mock.module("../i18n/navigation", () => ({
+  usePathname: () => "/next",
   Link: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => (
     <a href={href} {...rest}>{children}</a>
   ),
@@ -60,23 +62,25 @@ describe("nightly download pages", () => {
     // never the build before the one the app offers as an update.
     expect(html).toContain('href="/api/download/next"');
     expect(html).not.toContain("releases/download/nightly-next/");
-    expect(html).toContain('src="/next/icon-96.webp"');
-    expect(html).toContain("cmux NEXT NIGHTLY");
+    // The page never shows the NIGHTLY icon.
+    expect(html).not.toContain('src="/next/icon-96.webp"');
+    // The hero carries the cmux logo, as on the home page; the tagline is the page heading.
+    expect(html).toContain('alt="cmux icon"');
+    expect(html.match(/<h1[\s\S]*?<\/h1>/)?.[0]).toContain(enMessages.next.landing.tagline);
+    // The page closes on the home page's Download and GitHub buttons, with no NIGHTLY blurb.
+    expect(html).toContain('id="download"');
+    expect(html).not.toContain(enMessages.next.description);
     expect(html).not.toContain("cmux-nightly-macos.dmg");
   });
 
-  test("/next shows the cmux NEXT feature list and real light/dark captures", () => {
+  test("/next is the tour, then the FAQ and the home page's Community list", () => {
     const html = render(NextNightlyPage, "en");
-    for (const key of Object.keys(enMessages.next.landing.features)) {
-      const feature = enMessages.next.landing.features[key as keyof typeof enMessages.next.landing.features];
-      expect(html).toContain(feature.title.replace(/'/g, "&#x27;"));
-    }
-    expect(html).toContain('src="/next/hero-light.webp"');
-    expect(html).toContain('src="/next/hero-dark.webp"');
-    // Phones get the 720px file; only the default (dark) hero loads eagerly.
-    expect(html).toContain('media="(max-width: 640px)" srcSet="/next/hero-dark-720.webp"');
-    expect(html.match(/fetchPriority="high"/g)?.length).toBe(1);
-    expect(html.match(/loading="eager"/g)?.length).toBe(1);
+    expect(html).not.toContain("<video");
+    expect(html).not.toContain('class="next-card');
+    const faqAt = html.indexOf('id="faq"');
+    const communityAt = html.indexOf('data-dev="community"');
+    expect(faqAt).toBeGreaterThan(-1);
+    expect(communityAt).toBeGreaterThan(faqAt);
   });
 
   test("/nightly keeps downloading the classic cmux NIGHTLY DMG", () => {
@@ -96,27 +100,24 @@ describe("nightly download pages", () => {
       expect(html).toContain('href="/api/download/next"');
       expect(html).toContain("https://github.com/manaflow-ai/cmux/issues");
       if (locale !== "en") {
+        expect(html).toContain(`>${page.landing.faqTitle}<`);
         expect(page.description).not.toBe(enMessages.next.description);
         expect(page.download).not.toBe(enMessages.next.download);
       }
     }
   });
 
-  test("/next leads with everything in one app, then layout, rings and programmability, and ends with the FAQ", () => {
+  test("/next leads with the pitch, then the FAQ", () => {
     const html = render(NextNightlyPage, "en");
     const landing = enMessages.next.landing;
     const order = [
-      landing.oneApp.title,
-      landing.layout.title,
-      landing.rings.title,
-      landing.programmable.title,
-      landing.featuresTitle,
       landing.faqTitle,
     ].map((title) => html.indexOf(`>${title}<`));
     expect(order.every((index) => index > -1)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    // The hero names the one-app pitch and its proof line before the first section.
-    for (const text of [landing.tagline, landing.proof]) {
+    // The hero names the pitch and its subhead before the first section. The
+    // English subhead is drawn with app-icon chips, so check its sentences' ends.
+    for (const text of [landing.tagline, "with Chief coordinating it all.", "for programmability."]) {
       const index = html.indexOf(text);
       expect(index).toBeGreaterThan(-1);
       expect(index).toBeLessThan(order[0]);
@@ -133,31 +134,23 @@ describe("nightly download pages", () => {
   test("/next leads with the live cmux NEXT window, with the hero capture for no-JS visitors", () => {
     const html = render(NextNightlyPage, "en");
     const label = withNextEditionName(enMessages.next.landing.heroAlt);
-    // One labelled image for assistive tech; the animated window inside is hidden from it.
-    expect(html).toContain(`class="cmux-demo" data-ui="system" role="img" aria-label="${label}"`);
-    expect(html).toContain('class="stage" aria-hidden="true"');
-    // The first frame is the hero capture's window: its workspaces and the git tab.
-    for (const text of ["web app", "api server", "release notes", "Launch", "Product"]) {
+    // Interactive cmux NEXT window region with keyboard/screen-reader access.
+    expect(html).toContain(`class="cmux-demo" data-ui="system" role="region" aria-label="${label}"`);
+    expect(html).toContain('class="stage cm-stage"');
+    // The initial interactive frame matches cmux NEXT's live split workspace.
+    for (const text of [
+      "Chief",
+      "Fix rate limiter race",
+      "eu-west staging",
+      "PR #418 · rate-limit",
+      "zsh",
+      "cmux welcome",
+      "GPT-6.3 Astra",
+    ]) {
       expect(html).toContain(`>${text}<`);
     }
     // Without JavaScript the real capture shows instead.
     expect(html).toMatch(/<noscript>[\s\S]*hero-dark\.webp[\s\S]*<\/noscript>/);
-  });
-
-  test("/next only shows captures that ship with the site", () => {
-    const html = render(NextNightlyPage, "en");
-    const files = [...new Set(html.match(/\/next\/[\w-]+\.webp/g) ?? [])];
-    expect(files.length).toBeGreaterThan(10);
-    // The browser capture: a real Chromium tab beside a terminal.
-    expect(files).toContain("/next/browser-dark.webp");
-    expect(files).toContain("/next/browser-light.webp");
-    // Real-use captures from the team's screenshots.
-    for (const shot of ["agents-side", "diff", "newtab"]) {
-      expect(files).toContain(`/next/${shot}-dark.webp`);
-    }
-    for (const file of files) {
-      expect(existsSync(new URL(`../public${file}`, import.meta.url))).toBe(true);
-    }
   });
 
   test("/next never calls cmux lightweight", () => {

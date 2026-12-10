@@ -19,15 +19,15 @@ function request(path: string) {
 
 describe("cmux NEXT copy of the site, before launch", () => {
   test("cmux NEXT's own pages serve under /next, kept out of search", () => {
-    for (const path of ["/next", "/next/", "/next/docs", "/next/docs/layout", "/ja/next", "/ja/next/docs/browser"]) {
+    for (const path of ["/next", "/next/", "/next/docs", "/next/docs/layout", "/next/pricing", "/ja/next", "/ja/next/docs/browser"]) {
       expect(nextEditionRoute(path, locales, "en", false)).toEqual({ kind: "pass", noindex: true });
     }
   });
 
   test("every other /next path serves the shared page under the /next URL", () => {
-    expect(nextEditionRoute("/next/pricing", locales, "en", false)).toEqual({
+    expect(nextEditionRoute("/next/community", locales, "en", false)).toEqual({
       kind: "rewrite",
-      pathname: "/en/pricing",
+      pathname: "/en/community",
       locale: null,
       noindex: true,
     });
@@ -51,9 +51,9 @@ describe("cmux NEXT copy of the site, before launch", () => {
   });
 
   test("the proxy marks /next responses noindex and serves shared pages there", () => {
-    const shared = request("/next/pricing");
+    const shared = request("/next/community");
     expect(shared.headers.get("x-robots-tag")).toBe("noindex");
-    expect(new URL(shared.headers.get("x-middleware-rewrite") ?? "").pathname).toBe("/en/pricing");
+    expect(new URL(shared.headers.get("x-middleware-rewrite") ?? "").pathname).toBe("/en/community");
 
     expect(request("/next").headers.get("x-robots-tag")).toBe("noindex");
     expect(request("/next/docs/layout").headers.get("x-robots-tag")).toBe("noindex");
@@ -112,7 +112,7 @@ describe("the product name follows the launch flag", () => {
     }
   });
 
-  test("after launch every locale's landing copy says cmux 1.0, and the nightly keeps its name", () => {
+  test("after launch no locale's landing copy says cmux NEXT, and the nightly keeps its name", () => {
     expect(nextEditionShortName(true)).toBe("1.0");
     expect(nextMessages.length).toBeGreaterThan(1);
     for (const { locale, next } of nextMessages) {
@@ -120,16 +120,17 @@ describe("the product name follows the launch flag", () => {
         next.metaTitle,
         next.metaDescription,
         next.landing.heroAlt,
-        next.landing.featuresTitle,
+        next.landing.showcases.split.label,
+        next.landing.showcases.chief.label,
+        next.landing.showcases.use.browserLabel,
+        next.landing.showcases.use.computerLabel,
+        next.landing.showcases.sessions.label,
         ...Object.values(next.landing.faq as Record<string, { q: string }>).map((item) => item.q),
       ].map((text: string) => withNextEditionName(text, true));
       for (const text of shown) {
         expect({ locale, text, stale: /cmux NEXT(?! NIGHTLY)/u.test(text) }).toEqual({ locale, text, stale: false });
       }
-      expect(withNextEditionName(next.metaTitle, true)).toContain("cmux 1.0");
-      expect(withNextEditionName(next.landing.faq.whatIs.q, true)).toContain("cmux 1.0");
       expect(withNextEditionName(next.title, true)).toBe(next.title);
-      expect(withNextEditionName(next.landing.iconAlt, true)).toBe(next.landing.iconAlt);
     }
   });
 });

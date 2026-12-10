@@ -36,6 +36,8 @@ EXEMPT = {
     "nightly.yml:pick-classic-sign-runner": NIGHTLY_MAIN,
     "nightly.yml:prepare-nightly-variant": NIGHTLY_MAIN,
     "nightly.yml:publish-nightly": NIGHTLY_MAIN,
+    "nightly.yml:build-nightly-app": NIGHTLY_MAIN + ("; github.token reads only the free /rate_limit "
+                                                    "(gh_budget_wait --reserve) before the second attestation"),
     "nightly.yml:verify-signed-nightly": NIGHTLY_MAIN + "; its artifact waits poll every 10 s to a 5100 s deadline",
     "storage-maintenance.yml:r2-binaries": "job route permits only the daily 07:53 schedule or manual dispatch; not hourly",
     "storage-maintenance.yml:pr-media": "job route permits only the Monday 06:41 schedule or manual dispatch; not hourly",
@@ -44,6 +46,7 @@ EXEMPT = {
     "ci-cla-quota-rerun.yml:cla-quota-rerun": "its own floor: the free /rate_limit on github.token (RATE_TOKEN) "
                                               "first; reads and re-runs on it only above FLOOR_MIN while the "
                                               "glaeda-route App's hour is spent",
+    "app-quota-reading.yml:read": "reads only GET /rate_limit per App token, which does not count against the hour",
     "ci-token-budget-sampler.yml:sample": "reads only GET /rate_limit, which does not count against the hour; "
                                           "it measures the pool, so a floor would blind it when the pool is dry",
     "ci-hosted-backlog-rescue.yml:backlog": "gated on cmux-bot's floor (app_spend_mark --floor pass); "
