@@ -295,10 +295,6 @@ jobs:
       name: ci-routing-agent
       deployment: false
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-need-xl' || 'cmux-linux' }}
-    # A dispatchable job that reads CMUX_BOT_APP_KEY names an environment (tests/test_supplychain_security.py).
-    environment:
-      name: ci-routing-agent
-      deployment: false
     timeout-minutes: 5
     permissions:
       # actions: write dispatches this workflow; contents: read reads the branch head.

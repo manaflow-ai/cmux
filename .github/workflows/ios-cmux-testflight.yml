@@ -167,10 +167,6 @@ jobs:
     environment: release
     # cmux INTERNAL's archive runs-on, verbatim (see that job's notes).
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON('["cmux-mac","xcode-27.2"]') }}
-    # A dispatchable job that reads CMUX_IOS_SENTRY_AUTH_TOKEN and CMUX_IOS_SENTRY_DSN names an environment (tests/test_supplychain_security.py).
-    environment:
-      name: sentry-dsyms
-      deployment: false
     timeout-minutes: 90
     env:
       SHA: ${{ inputs.sha }}
