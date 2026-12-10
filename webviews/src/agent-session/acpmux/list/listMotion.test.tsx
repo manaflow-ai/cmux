@@ -320,17 +320,19 @@ for (const list of LISTS) {
     for (const gesture of ["keyboard", "drag"] as const) {
       test(`a row that arrives under the reader's ${gesture} gesture draws settled`, async () => {
         const view = mount(gesture);
+        let scroller: HTMLElement | undefined;
         try {
           const existing = turns(0, 6);
           await view.render(existing);
-          const scroller = view.host.querySelector<HTMLElement>(".acpmux-scroll")!;
+          const transcript = view.node("prompt-0")!.closest<HTMLElement>(".acpmux-scroll")!;
+          scroller = transcript;
           await act(async () => {
             if (gesture === "keyboard") {
-              scroller.dispatchEvent(
+              transcript.dispatchEvent(
                 new dom.window.KeyboardEvent("keydown", { key: "ArrowUp", bubbles: true, composed: true }),
               );
             } else {
-              scroller.dispatchEvent(
+              transcript.dispatchEvent(
                 new dom.window.PointerEvent("pointerdown", {
                   pointerId: 1,
                   pointerType: "mouse",
@@ -339,7 +341,7 @@ for (const list of LISTS) {
                   clientY: 48,
                 }),
               );
-              scroller.dispatchEvent(
+              transcript.dispatchEvent(
                 new dom.window.PointerEvent("pointermove", {
                   pointerId: 1,
                   pointerType: "mouse",
@@ -356,7 +358,7 @@ for (const list of LISTS) {
           expect(view.animated()).toEqual([]);
         } finally {
           if (gesture === "drag")
-            view.host.querySelector<HTMLElement>(".acpmux-scroll")!.dispatchEvent(
+            scroller?.dispatchEvent(
               new dom.window.PointerEvent("pointerup", {
                 pointerId: 1,
                 pointerType: "mouse",
