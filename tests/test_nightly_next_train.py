@@ -471,48 +471,6 @@ class Verdicts(unittest.TestCase):
         doc = train.checked_verdict(self.api(jobs=[]), REPO, self.BUILD, "fail", "555")
         self.assertEqual(doc["verdict"], "fail")
 
-    def gone_api(self, run_exists: bool = False):
-        """An API whose build run is a 404 (or, with run_exists, a run on another branch)."""
-        inner = self.api(head_branch="main")
-
-        def call(path, paginate=False):
-            if path == f"repos/{REPO}/actions/runs/39473493290" and not run_exists:
-                raise train.TrainError("gh: Not Found (HTTP 404)")
-            return inner(path, paginate)
-        return call
-
-    FEED_XML = (b'<rss><cmux:publicationHistory schemaVersion="1"><cmux:publication build="3947349329001" '
-                b'sourceCommit="' + b"b" * 40 + b'" pubDate="x"/></cmux:publicationHistory></rss>')
-
-    def test_a_build_whose_run_is_gone_takes_the_feeds_published_commit(self) -> None:
-        doc = train.checked_verdict(self.gone_api(), REPO, self.BUILD, "fail", "555", fetch=lambda url: self.FEED_XML)
-        self.assertEqual(doc["commit"], "b" * 40)
-
-    def test_a_run_on_another_branch_still_refuses_without_reading_the_feed(self) -> None:
-        def no_feed(url):
-            raise AssertionError("read the feed")
-        with self.assertRaises(train.TrainError) as raised:
-            train.checked_verdict(self.gone_api(run_exists=True), REPO, self.BUILD, "fail", "555", fetch=no_feed)
-        self.assertNotIsInstance(raised.exception, train.MissingBuildRun)
-
-    def test_a_build_nothing_names_is_terminal_and_the_cli_writes_nothing(self) -> None:
-        with self.assertRaises(train.MissingBuildRun):
-            train.checked_verdict(self.gone_api(), REPO, self.BUILD, "fail", "555", fetch=lambda url: b"<rss/>")
-        with tempfile.TemporaryDirectory() as tmp:
-            out = os.path.join(tmp, "verdict.json")
-            original = train.checked_verdict
-            train.checked_verdict = lambda *a, **k: (_ for _ in ()).throw(train.MissingBuildRun("gone"))
-            try:
-                code = train.main(["verdict-check", "--repo", REPO, "--build", self.BUILD, "--verdict", "fail",
-                                   "--canary-run", "555", "--out", out])
-            finally:
-                train.checked_verdict = original
-            self.assertEqual(code, 0)
-            self.assertFalse(os.path.exists(out))
-        wf = (ROOT / ".github/workflows/nightly-next-verdict.yml").read_text()
-        self.assertIn('if [ ! -s verdict.json ]; then echo "write=false"', wf)
-        self.assertIn("if: steps.doc.outputs.write != 'false'", wf)
-
     def test_the_base_is_the_newest_passing_feed_build(self) -> None:
         feed = "".join(f"<item><sparkle:version>{b}</sparkle:version></item>" for b in ("100", "300", "200"))
         self.assertEqual(train.feed_builds(feed), ["300", "200", "100"])

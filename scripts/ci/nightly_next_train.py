@@ -73,11 +73,6 @@ class TrainError(Exception):
     pass
 
 
-class MissingBuildRun(TrainError):
-    """A build whose commit neither its Actions run nor the feed's publication
-    history names: no verdict can be bound to it, now or on a later tick."""
-
-
 # ---------------------------------------------------------------- git / gh
 
 def git(*args: str, input: str | None = None, check: bool = True, env: dict | None = None) -> str:
@@ -142,52 +137,16 @@ def build_commit(api: Callable[..., object], repo: str, build: str) -> str | Non
         raise TrainError(str(error)) from error
 
 
-PUBLICATION = re.compile(r'<cmux:publication\b[^>]*?\bbuild="(\d+)"[^>]*?\bsourceCommit="([0-9a-f]{40})"')
-
-
-def published_commit(feed_xml: str, build: str) -> str | None:
-    """The source commit the feed's publication history records for BUILD."""
-    for found, commit in PUBLICATION.findall(feed_xml or ""):
-        if found == build:
-            return commit
-    return None
-
-
-def build_run_missing(api: Callable[..., object], repo: str, build: str) -> bool:
-    """True only when the build's Actions run is gone (a 404), not when it is some other run."""
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import nightly_next_fix_forward as fix_forward  # noqa: PLC0415
-
-    try:
-        api(f"repos/{repo}/actions/runs/{fix_forward.build_run(build)}")
-    except Exception as error:  # noqa: BLE001 - only a 404 counts
-        return fix_forward._not_found(error)  # noqa: SLF001
-    return False
-
-
 def checked_verdict(api: Callable[..., object], repo: str, build: str, verdict: str, canary_run: str,
-                    now: Callable[[], str] | None = None,
-                    fetch: Callable[[str], bytes | None] = http_get, feed: str = FEED) -> dict:
-    """verdict_document() after checking the canary run and reading the commit.
-
-    The commit comes from the build's nightly-next run. A build whose run no
-    longer exists (a 404: builds 4848082837201, 4848082836401 and 4848082834801
-    on 2026-12-10, whose verdict runs then failed every tick) takes the commit
-    the feed's own publication history records for it; the canary tested that
-    feed's bytes. A run that exists but is not a nightly-next run still refuses."""
+                    now: Callable[[], str] | None = None) -> dict:
+    """verdict_document() after checking the canary run and reading the commit."""
     if not canary_run.isdigit():
         raise TrainError(f"canary run {canary_run!r} is not a run id")
     if verdict not in VERDICTS_ALLOWED:
         raise TrainError(f"verdict {verdict!r} is not one of {', '.join(VERDICTS_ALLOWED)}")
     commit = build_commit(api, repo, build)
     if not commit:
-        if not build_run_missing(api, repo, build):
-            raise TrainError(f"build {build} has no nightly-next run in {repo}, so no commit")
-        body = fetch(feed)
-        commit = published_commit(body.decode("utf-8", "replace") if body else "", build)
-        if not commit:
-            raise MissingBuildRun(f"build {build}: its run is gone from {repo} and the feed's publication history "
-                                  "does not name its commit, so no verdict can be written")
+        raise TrainError(f"build {build} has no nightly-next run in {repo}, so no commit")
     run = api(f"repos/{repo}/actions/runs/{canary_run}")
     if not isinstance(run, dict) or run.get("path") != CANARY_WORKFLOW or (run.get("repository") or {}).get("full_name") != repo:
         raise TrainError(f"run {canary_run} is not a {CANARY_WORKFLOW} run of {repo}")
@@ -848,10 +807,6 @@ def main(argv: list[str] | None = None) -> int:
             result = verify_train_commit(args.commit)
             print(json.dumps(result))
             return 0 if result["ok"] else 1
-    except MissingBuildRun as error:
-        # Terminal: no later tick can bind this build, so the run ends green with the reason and writes nothing.
-        print(f"::warning title=nightly-next verdict::{error}")
-        return 0
     except TrainError as error:
         if args.command == "verify":
             print(json.dumps({"ok": False, "reason": str(error)[:500]}))
