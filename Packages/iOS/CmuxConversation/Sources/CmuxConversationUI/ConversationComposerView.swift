@@ -113,13 +113,18 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
     let fieldSurface = ComposerFieldSurfaceView()
     /// The field's touch watcher (`ComposerFieldPress.touchWatcher`): the drawn surface's light follows it.
     private(set) lazy var fieldPressWatcher = ComposerFieldPress.touchWatcher { [weak self] point in
-        self?.fieldSurface.touch(at: point)
-        self?.glassFollow.start()
+        guard let self else { return }
+        self.fieldSurface.touch(at: point)
+        // Only the system glass grows (the drawn surface is behind the views over it, not under them).
+        if self.fieldGlass.effect != nil { self.glassFollow.start() }
     }
     /// The placeholder, microphone and send button lie over the field's glass, not in it (they blend
     /// as Messages' do, `applyInkCompositing()`), so the interactive glass's grow under a finger moves
     /// the text and caret in it but not them: this moves them with the glass's edges while it does.
     private(set) lazy var glassFollow = ComposerGlassFollow { [weak self] in self?.followGlassEdges() ?? false }
+    /// The field's frame as layout sets and animates it (`layoutRow()`), and never as the glass grows: an
+    /// empty view, so `followGlassEdges()` can tell the glass's own grow from a layout animation's motion.
+    private let fieldFrame = UIView()
     /// Where the views over the glass rest (`layoutRow()`); `glassFollow` offsets them from here.
     private var overGlassRest = ComposerOverGlassRest()
     /// How far the glass's own grow moves each view over it now (zero at rest): set each frame while
@@ -324,6 +329,8 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
 
         addSubview(fieldGlass)
         insertSubview(fieldSurface, belowSubview: fieldGlass)
+        fieldFrame.isUserInteractionEnabled = false
+        insertSubview(fieldFrame, belowSubview: fieldSurface)
         // Every touch on the field (its text, shelf, link card, chip), at its point in the field's
         // space: the drawn surface lights under it. It takes none of them.
         fieldGlass.addGestureRecognizer(fieldPressWatcher)
@@ -572,6 +579,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         // The drawn surface follows the field in this same pass, so the keyboard's or the audio
         // stage's animation moves its rings with the field.
         fieldSurface.follow(fieldGlass.frame, cornerRadius: fieldGlass.layer.cornerRadius)
+        fieldFrame.frame = fieldGlass.frame
         // The edge follows the glass: the plus and the field, the recording field's taller capsule too.
         // The plus from its center and bounds (the audio stage scales it; a frame under a transform is
         // undefined).
@@ -607,29 +615,23 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
 
     /// Moves the placeholder, microphone and send button with the field glass's own grow under a finger:
     /// the placeholder with the glass content's leading and top edge (as the text it stands for), the
-    /// microphone and send button with its trailing and bottom one. A keyboard, line or audio-stage
-    /// animation moves those views with the field already, in the same layout, so each view's own
-    /// in-flight animation is taken off the content's (`ComposerGlassFollow.growOffset`): what is left
-    /// is the grow alone. At rest every view is exactly where `layoutRow()` lays it. Returns whether the
-    /// glass still stands out.
+    /// microphone and send button with its trailing and bottom one. A keyboard, line, shelf or audio-stage
+    /// animation moves the glass's content and `fieldFrame` alike, so the content's in-flight edges less
+    /// `fieldFrame`'s are the grow alone; each view's own layout animation plays on under it. At rest every
+    /// view is exactly where `layoutRow()` lays it. Returns whether the glass still stands out.
     @discardableResult
     func followGlassEdges() -> Bool {
         let content = fieldGlass.contentView
         var grow = ComposerOverGlassGrow()
-        // Without the composer's and the content's presentation (not on screen, nothing committed yet)
-        // there is no grow to read: the views stay at rest.
-        if let moving = content.layer.presentation(), let root = layer.presentation() {
-            let edges = ComposerGlassFollow.Edges(model: content.convert(content.bounds, to: self),
+        // Without the presentations (not on screen, nothing committed yet) there is no grow to read: the
+        // views stay at rest.
+        if let root = layer.presentation(), let moving = content.layer.presentation(), let laid = fieldFrame.layer.presentation() {
+            let glass = ComposerGlassFollow.Edges(model: content.convert(content.bounds, to: self),
                                                   shown: moving.convert(moving.bounds, to: root))
-            func inFlight(_ view: UIView) -> (shown: CGPoint, model: CGPoint) {
-                (view.layer.presentation()?.position ?? view.layer.position, view.layer.position)
-            }
-            let label = inFlight(placeholder), mic = inFlight(micButton), send = inFlight(sendButton)
-            grow = ComposerOverGlassGrow(
-                placeholder: ComposerGlassFollow.growOffset(content: CGVector(dx: edges.leading, dy: edges.top), shown: label.shown, model: label.model),
-                mic: ComposerGlassFollow.growOffset(content: CGVector(dx: edges.trailing, dy: edges.bottom), shown: mic.shown, model: mic.model),
-                send: ComposerGlassFollow.growOffset(content: CGVector(dx: edges.trailing, dy: edges.bottom), shown: send.shown, model: send.model)
-            ).snapped
+            let layout = ComposerGlassFollow.Edges(model: fieldFrame.frame, shown: laid.convert(laid.bounds, to: root))
+            let leading = CGVector(dx: glass.leading - layout.leading, dy: glass.top - layout.top)
+            let trailing = CGVector(dx: glass.trailing - layout.trailing, dy: glass.bottom - layout.bottom)
+            grow = ComposerOverGlassGrow(placeholder: leading, mic: trailing, send: trailing).snapped
         }
         overGlassGrow = grow
         placeholder.frame = overGlassRest.placeholder.offsetBy(dx: grow.placeholder.dx, dy: grow.placeholder.dy)
@@ -1346,14 +1348,6 @@ final class ComposerGlassFollow {
         var isZero: Bool { [leading, top, trailing, bottom].allSatisfy { abs($0) < 0.01 } }
     }
 
-    /// The glass's grow alone for a view that follows one of its content's corners: the corner's offset
-    /// from its frame (`content`) less what the view's own in-flight animation moves it now (its
-    /// presentation `shown` against its `model` position). A layout's keyboard, line or audio-stage
-    /// animation moves the content and the view alike, and that part cancels.
-    static func growOffset(content: CGVector, shown: CGPoint, model: CGPoint) -> CGVector {
-        CGVector(dx: content.dx - (shown.x - model.x), dy: content.dy - (shown.y - model.y))
-    }
-
     private let step: @MainActor () -> Bool
     private var link: CADisplayLink?
     /// Frames in a row at rest; it stops after a few, as the glass's settle can pause on its way back.
@@ -1370,6 +1364,7 @@ final class ComposerGlassFollow {
         quiet = 0
         guard link == nil else { return }
         let link = CADisplayLink(target: Target(self), selector: #selector(Target.tick))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         self.link = link
     }
