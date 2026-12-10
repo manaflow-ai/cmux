@@ -1,26 +1,24 @@
 #!/usr/bin/env bash
-# Visual-diff probe for cmux#79109 (not for merge): renders the video overlay and the composer progress card with
-# the loading spinner on an iOS simulator and writes the PNG attachments to $FAST_CHECKS_OUT (or ./probe-out).
-set -euo pipefail
-out="${FAST_CHECKS_OUT:-$PWD/probe-out}"
-mkdir -p "$out"
-work="$(mktemp -d)"
-sw_vers; xcodebuild -version
-udid="$(xcrun simctl list devices available -j | python3 -c '
+# Visual-diff probe for cmux#79109 (not for merge). Every step is bounded so a hang names where it stopped.
+set -uo pipefail
+out="${FAST_CHECKS_OUT:-$PWD/probe-out}"; mkdir -p "$out"; work="$(mktemp -d)"
+bound() { local s=$1; shift; echo "+ [$(date -u +%T) bound ${s}s] $*" >&2; perl -e 'my $s=shift; my $p=fork; if(!$p){setpgrp(0,0); exec @ARGV; exit 127} $SIG{ALRM}=sub{kill 9,-$p; kill 9,$p; exit 124}; alarm $s; waitpid($p,0); exit($?>>8)' "$s" "$@"; local rc=$?; echo "  -> exit $rc" >&2; return $rc; }
+id; echo "DEVELOPER_DIR=${DEVELOPER_DIR:-}"; bound 20 xcode-select -p; ls -d /Applications/Xcode*.app 2>&1
+bound 90 xcrun --find xcodebuild
+bound 120 xcodebuild -version || { echo "xcodebuild -version did not answer"; exit 3; }
+bound 240 xcrun simctl list devices available -j > "$work/devs.json" || { echo "simctl did not answer"; exit 4; }
+udid="$(python3 -c '
 import json, sys
-d = json.load(sys.stdin)["devices"]
+d = json.load(open(sys.argv[1]))["devices"]
 rows = [(rt, dev) for rt, devs in d.items() if "iOS" in rt for dev in devs if dev["name"].startswith("iPhone")]
-rows.sort(key=lambda r: r[0])
-print(rows[-1][1]["udid"])')"
+rows.sort(key=lambda r: r[0]); print(rows[-1][1]["udid"])' "$work/devs.json")"
 echo "simulator: $udid"
-xcrun simctl list devices | grep "$udid" || true
 cd Packages/iOS/CmuxConversation
-status=0
-xcodebuild test -scheme CmuxConversation-Package -destination "id=$udid" \
+bound 1500 xcodebuild test -scheme CmuxConversation-Package -destination "id=$udid" \
   -only-testing:CmuxConversationUIProbeTests -derivedDataPath "$work/dd" -resultBundlePath "$work/probe.xcresult" \
-  CODE_SIGNING_ALLOWED=NO -quiet > "$out/xcodebuild.log" 2>&1 || status=$?
+  CODE_SIGNING_ALLOWED=NO > "$out/xcodebuild.log" 2>&1; status=$?
 tail -40 "$out/xcodebuild.log"
 mkdir -p "$out/attachments"
-xcrun xcresulttool export attachments --path "$work/probe.xcresult" --output-path "$out/attachments" || true
+bound 120 xcrun xcresulttool export attachments --path "$work/probe.xcresult" --output-path "$out/attachments"
 ls -la "$out/attachments"
 exit $status
