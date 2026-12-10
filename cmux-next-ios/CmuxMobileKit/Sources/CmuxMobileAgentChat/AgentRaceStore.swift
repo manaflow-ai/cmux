@@ -36,13 +36,15 @@ final class AgentRaceStore {
         repeat {
             refreshAgain = false
             do {
-                let heldAtStart = Set(races.map(\.id))
+                let heldAtStart = Dictionary(uniqueKeysWithValues: races.map { ($0.id, $0) })
                 let listed = try await source.races()
                 // Keep a newer live update when a read started before it was persisted.
+                let heldByID = Dictionary(uniqueKeysWithValues: races.map { ($0.id, $0) })
+                let listedIDs = Set(listed.map(\.id))
                 races = listed.map { next in
-                    if let held = races.first(where: { $0.id == next.id }), held.updatedAt >= next.updatedAt { return held }
+                    if let held = heldByID[next.id], held.updatedAt >= next.updatedAt { return held }
                     return next
-                } + races.filter { held in !heldAtStart.contains(held.id) && !listed.contains(where: { $0.id == held.id }) }
+                } + races.filter { held in heldAtStart[held.id] != held && !listedIDs.contains(held.id) }
                 sort()
                 error = nil
             } catch { self.error = UserFacingError.message(error) }

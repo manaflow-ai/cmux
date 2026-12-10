@@ -90,6 +90,10 @@ import Testing
         source.onList = { model.receive(added) }
         await model.refresh()
         #expect(model.races.first?.updatedAt == 4)
+        let completed = try Self.race(state: "completed", at: 5)
+        source.onList = { model.receive(completed) }
+        await model.refresh()
+        #expect(model.races.first?.state == "completed")
     }
 
     @Test func errorsRemainRetryableAndFreshDataClearsThem() async throws {
