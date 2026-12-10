@@ -17,6 +17,9 @@ final class SidebarTabDropTarget: TabDropTargetProviding {
     private var active = false
     /// Machine of the dragged tabs or workspaces; drops stay on it.
     var sourceMachine: MachineID = .local
+    /// The workspaces a workspace drag carries: the sidebar offers them no place its document's drop table refuses,
+    /// as its own drag does. Nil for a tab drag and for a carried group.
+    private(set) var carried: SidebarCarriedDrop?
     /// The last sidebar drop this target proposed, in sidebar terms, so a
     /// drag that moves its whole workspace reuses the row-drag reorder path.
     private(set) var lastDrop: SidebarTabDrop?
@@ -26,12 +29,19 @@ final class SidebarTabDropTarget: TabDropTargetProviding {
         self.bridge = bridge
     }
 
+    /// A workspace drag over this sidebar (`TabDragSession+Workspaces`): its rows' machine, and the workspaces it
+    /// carries, kept for the drag. None for a carried group, which moves by its own rule.
+    func carry(_ workspaces: [String], from machine: MachineID) {
+        sourceMachine = machine
+        if carried == nil, !workspaces.isEmpty { carried = SidebarCarriedDrop(workspaces: workspaces.map(SidebarWorkspaceID.init)) }
+    }
+
     /// The raw sidebar hit (opens a gap, lights a row or group). `slotDwell`: a tab drag's slot
     /// between two rows opens only after `DragTunables.sidebarSlotDwell`; workspace and screen
     /// drags open it at once.
     func hit(screenPoint: CGPoint, slotDwell: CFTimeInterval = 0, wholeGroup: Bool = false) -> SidebarTabDropHit? {
         guard let bridge, let hit = bridge.container.sidebarView.tabDragUpdate(screenPoint: screenPoint, sourceMachine: sourceMachine,
-                                                                                slotDwell: slotDwell, wholeGroup: wholeGroup) else {
+                                                                                slotDwell: slotDwell, wholeGroup: wholeGroup, carried: carried) else {
             return nil
         }
         active = true
