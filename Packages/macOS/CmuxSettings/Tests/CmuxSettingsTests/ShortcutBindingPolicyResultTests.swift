@@ -51,6 +51,26 @@ import Testing
         )
     }
 
+    @Test func showHideShiftOnlyFollowsRecordedSpaceKeyCode() {
+        let recordedShiftSpace = StoredShortcut(
+            first: ShortcutStroke(key: "space", shift: true, keyCode: 49)
+        )
+        let spaceNamedShiftJ = StoredShortcut(
+            first: ShortcutStroke(key: "space", shift: true, keyCode: 38)
+        )
+
+        #expect(
+            ShortcutAction.showHideAllWindows.shortcutBindingPolicyResult(
+                for: recordedShiftSpace
+            ) == .accepted
+        )
+        #expect(
+            ShortcutAction.showHideAllWindows.shortcutBindingPolicyResult(
+                for: spaceNamedShiftJ
+            ) == .primaryModifierRequired
+        )
+    }
+
     @Test func showHideStillRejectsBareSpace() {
         #expect(
             ShortcutAction.showHideAllWindows.shortcutBindingPolicyResult(
