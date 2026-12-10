@@ -22,7 +22,7 @@
 //! The target receives the index snapshot and final working tree snapshot separately;
 //! the source keeps its own copy: the chat never runs here again, so nothing writes it.
 
-use crate::cli::hosts::RemoteOut;
+use crate::hosts::RemoteOut;
 use anyhow::{Context as _, Result, anyhow, bail};
 use base64::Engine as _;
 use serde_json::{Value, json};

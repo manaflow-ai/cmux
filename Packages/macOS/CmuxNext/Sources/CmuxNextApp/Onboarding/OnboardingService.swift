@@ -239,7 +239,7 @@ final class OnboardingService {
         controller.keepsAppWindowFrame = hasExistingSetup // only a new person's first window takes the walk's own size
         immersiveHost = host; immersiveController = controller; immersiveFlagsUnsubscribe?()
         immersiveFlagsUnsubscribe = controller.state.bindRuntimeFeatureFlags(
-            read: { [weak self] in self.map { OnboardingFeatureFlags(pricingWall: $0.services.featureFlags.peekBool(.onboardingPricingWall), mobileQR: $0.services.featureFlags.peekBool(.onboardingMobileQR), cloud: $0.services.featureFlags.peekBool(.onboardingCloud)) } ?? OnboardingFeatureFlags() },
+            read: { [weak self] in self.map { let flags = $0.services.featureFlags; return OnboardingFeatureFlags(pricingWall: flags.peekBool(.onboardingPricingWall) && flags.released(.pricing), mobileQR: flags.peekBool(.onboardingMobileQR), cloud: flags.peekBool(.onboardingCloud) && flags.released(.cloudEnvironments)) } ?? OnboardingFeatureFlags() }, // a stage also waits on its feature's release gate
             isSignedIn: { [weak self] in self?.services.cloud.isSignedIn ?? false },
             refresh: { [weak self] in self?.services.featureFlags.refreshInBackground() },
             observe: { services.featureFlags.observeUpdates($0) },
