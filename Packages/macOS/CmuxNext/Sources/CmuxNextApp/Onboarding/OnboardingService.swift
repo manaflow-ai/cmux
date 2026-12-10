@@ -34,10 +34,10 @@ final class OnboardingService {
     private let presenter: OnboardingWindowPresenter
     var controller: OnboardingWindowController? { presenter.controller }
     private(set) var immersiveController: ImmersiveOnboardingController?
-    private var immersiveHost: ImmersiveOnboardingHostImpl?; private var immersivePostRestoreTask: Task<Void, Never>?; private var immersivePostClassicTask: Task<Void, Never>?
+    private var immersiveHost: ImmersiveOnboardingHostImpl?; private var immersivePostRestoreTask: Task<Void, Never>?
     private var immersiveFlagsUnsubscribe: (@MainActor () -> Void)?
     /// Whether the launch's immersive onboarding already finished or was skipped during this process.
-    private(set) var immersiveFinishedThisLaunch = false; private var immersiveCompletedThisLaunch = false
+    private(set) var immersiveFinishedThisLaunch = false
     /// Waiters paused until the active immersive onboarding finishes (`untilImmersiveOnboardingFinished()`).
     private var immersiveFinishWaiters: [CheckedContinuation<Void, Never>] = []
     /// The empty launch workspace created by `WindowManager.restore()`, if any, so an in-onboarding classic
@@ -262,7 +262,7 @@ final class OnboardingService {
         if immersiveController == nil, !immersiveFinishedThisLaunch { showImmersiveOnboarding() }
         immersivePostRestoreTask?.cancel(); immersivePostRestoreTask = Task {
             await untilImmersiveOnboardingFinished(); await ImmersiveTourSettingsStore(defaults: firstLaunchDefaults).restorePending(into: services.settings)
-            if immersiveCompletedThisLaunch { await onboarding.offerClassicImportAfterOnboarding(firstWorkspace: firstWorkspace) } else { await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace) }
+            await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
             prior.reselect(now: windowSelections(), exists: { services.workspace(id: $0) != nil }) { window, id in if let shown = services.windows.controllers.first(where: { $0.state.id == window }) { services.windows.select(id, in: shown.state) } }
             await CLIInstallHandlers.offerAtLaunch(skipsOnboarding: services.environment.launchSteps.skipsFirstRun)
         }
@@ -277,7 +277,7 @@ final class OnboardingService {
     }
 
     func immersiveOnboardingDidFinish(completed: Bool) {
-        FirstLaunchOnboarding(defaults: firstLaunchDefaults).markFinished(); immersiveFinishedThisLaunch = true; immersiveCompletedThisLaunch = completed
+        FirstLaunchOnboarding(defaults: firstLaunchDefaults).markFinished(); immersiveFinishedThisLaunch = true
         immersiveFlagsUnsubscribe?(); immersiveFlagsUnsubscribe = nil
         let cleanupSpace = immersiveDedicatedSpaceID
         immersiveDedicatedWindowID = nil; immersiveDedicatedSpaceID = nil; immersivePinnedController = nil; immersivePreviousUserWindow = nil
@@ -287,7 +287,7 @@ final class OnboardingService {
             if let conn = services.machines.local.connection { Task { _ = try? await conn.deleteProfile(space, moveTo: nil); windows.spaceInstances.assign(space, to: nil) } } else { windows.spaceInstances.assign(space, to: nil) } // task-owner: one-shot cleanup of temporary onboarding space on exit
         }
         let waiters = immersiveFinishWaiters; immersiveFinishWaiters.removeAll(); for waiter in waiters { waiter.resume() }
-        if waiters.isEmpty, completed { immersivePostClassicTask?.cancel(); immersivePostClassicTask = Task { [weak self] in guard let self else { return }; await AppOnboardingServices(owner: self).offerClassicImportAfterOnboarding(firstWorkspace: self.launchFirstWorkspaceID) } }
+        _ = completed
     }
 }
 
