@@ -215,8 +215,6 @@ pub enum PeerNotice {
         gone: Vec<String>,
     },
     SessionChanged {
-        /// Shared with the link's held row (`peer_row_patch.rs`): a patch makes the row whole
-        /// again without copying it; the hub copies it only for a row it keeps.
         session: Arc<Value>,
         kind: String,
         seq: u64,
