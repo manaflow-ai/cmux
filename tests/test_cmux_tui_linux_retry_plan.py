@@ -23,9 +23,8 @@ SCRIPT = ROOT / "scripts/ci/cmux_tui_linux_retry_plan.py"
 WORKFLOW = ROOT / ".github/workflows/cmux-tui-artifacts.yml"
 PACKAGE = ROOT / ".github/workflows/cmux-tui-build-package.yml"
 
-spec = importlib.util.spec_from_file_location("cmux_tui_linux_retry_plan", SCRIPT)
-plan_module = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(plan_module)
+sys.path.insert(0, str(SCRIPT.parent))
+import cmux_tui_linux_retry_plan as plan_module  # noqa: E402
 
 X86 = "build-linux / build x86_64-unknown-linux-musl"
 ARM = "build-linux / build aarch64-unknown-linux-musl"
@@ -187,7 +186,7 @@ class CompileBesideTheLegs(unittest.TestCase):
             stub.write_text(f"#!/bin/bash\n[ \"$3\" = linux ] || exit 2\ncat {Path(tmp) / 'text'}\nexit {code}\n")
             out = Path(tmp) / "out"
             done = subprocess.run(["bash", str(ROOT / "scripts/ci/cmux-tui-compile-beside.sh"), SHA, "a" * 40], capture_output=True, text=True,
-                                  env={**os.environ, "HEAD_COMPILE": str(stub), "GITHUB_OUTPUT": str(out), "RUNNER_TEMP": tmp})
+                                  env={**os.environ, "HEAD_COMPILE": str(stub), "GITHUB_OUTPUT": str(out), "RUNNER_TEMP": tmp}, stdin=subprocess.DEVNULL)
             return done.returncode, out.read_text().strip(), done.stdout
 
     def test_green_delays_and_cancels_nothing(self):
