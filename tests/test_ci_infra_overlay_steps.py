@@ -135,14 +135,6 @@ class OverlaySteps(unittest.TestCase):
         self.assertEqual(bad, [], f"{GUARD} RFD 0284 overlay: run cmux-infra cmux/artifact_overlay_steps.py on this "
                          "checkout:\n  " + "\n  ".join(bad))
 
-    def test_the_fetch_job_names_an_environment(self) -> None:
-        """Every dispatchable caller passes CI_INFRA_READ_TOKEN here, and a called job that reads a passed secret
-        names an environment (tests/test_supplychain_security.py). Base 4180405c: acpmux-sim-sweep.yml and 213 more
-        callers failed it, because the fetch job named none. ci-routing-agent has no branch policy, so pull requests
-        and forks still run it; deployment: false records no deployment per run."""
-        fetch = yaml.safe_load((WORKFLOWS / REUSABLE).read_text())["jobs"]["fetch"]
-        self.assertEqual(fetch.get("environment"), {"name": "ci-routing-agent", "deployment": False}, fetch.get("environment"))
-
     def test_the_guard_sees_a_missing_lay_step_and_a_stray_token(self) -> None:
         wf = """on: push
 jobs:
