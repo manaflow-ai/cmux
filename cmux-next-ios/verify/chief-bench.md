@@ -189,3 +189,76 @@ the one longest turn. Every other phase is held to `main late` as it is. Both co
 
 The test fails only on what no host changes. Frame times are compared by the script, same host, before
 and after.
+
+## The scroll indicator
+
+The transcript holds a window of the conversation (at most 1,600 messages), so the system's scroll
+indicator shows the reader's place in the window: it jumps when a page lands and when the far side is
+trimmed, and its length is the window's, not the conversation's. The app draws its own bar
+(`ConversationScrollKnob`, on by default; the system's stays behind the developer switch
+`conversation.knob` and under VoiceOver) from a model of the whole conversation the phone knows
+(`ConversationScrollKnobModel`). Its rule: the bar moves when the reader scrolls and when a page nobody
+has seen before lands above; never because the window changed.
+
+### How it is measured
+
+Launch with `CMUX_CONVERSATION_KNOB_PROBE=1`. Every candidate model then runs beside the one drawn, on
+the same rows, and the recorder samples each one's bar (top and length on its track) every display frame.
+Every transcript update is bracketed and named for what it did:
+
+| Event | What changed | The bar may move |
+|---|---|---|
+| `trim-older`, `trim-newer` | The window dropped its far side | no (0.5 pt) |
+| `page-older-known`, `page-newer-known` | A page the phone has read before came back | no (0.5 pt) |
+| `page-older-new` | A page never seen landed above | yes: the conversation grew |
+| `live`, `live-below` | A message arrived at the newest end (in the window, or below a window far up) | as the system's does |
+| `in-place` | A row changed height | by that row's change |
+| `jump` | The reader jumped to the newest message | yes |
+
+Per phase and model (`knob` in the result): `events` (count, largest move of the top, largest change of
+the length, by name), `stillTopMax` / `stillLengthMax` (frames where nothing scrolled and nothing was
+applied), `backward` (scroll frames in which the bar moved against the scroll), `stepErrorMax` (the
+bar's step in a scroll frame against the step its own travel gives for the rows' move), and
+`leapFrames` / `leapErrorMax` for frames in which the rows moved more than 1,000 pt (the bench's own
+teleports; no finger does that, so they are counted apart). A phase begun with `"trace": true` also
+writes every frame (each model's bar, the bar on screen, the system's) as the attachment
+`chief-bench-trace-SCENARIO-PHASE`.
+
+### Scenarios
+
+| Test | What runs |
+|---|---|
+| `ChiefScrollKnobUITests/testTheIndicatorHoldsStillWhileTheWindowMoves` | 6,000 messages: 3,000 up (the newest side leaves memory), back down through the phone's history, up again through pages sent a second time, real flings, the jump |
+| `…/testTheBarIsTheSystemsBar` | A conversation held whole (40 messages: a long bar; 400: the shortest bar), light and dark: at every stop from the first message to the newest the app's bar and the system's are in the same place and the same size, within 0.5 pt; both show after a flash and go |
+| `…/testARealFingerDragsTheIndicator` | A long press on the bar and a drag: the transcript follows, the bar stays under the finger |
+| `…/testAFingerOnTheIndicatorReachesRowsNotHeld` | The bar dragged to places whose rows the window does not hold: pages land until the place is reached; dragged to the end: the newest message |
+| `ChiefScrollKnobDeepUITests/testTenThousandMessagesUpAndBack` | The first scenario on 20,000 messages, 10,000 up and back |
+| `ChiefScrollKnobDeepUITests/testHistoryFromAnEarlierRunHoldsStill` | A relaunch over history an earlier run read: with the heights that run measured, and without them |
+| `ChiefScrollKnobTourUITests` | Real flings through page-ins with the app's bar and with the system's, light and dark, recorded (`video`) |
+
+The first four are the flow `chief-scroll-indicator-whole-conversation`.
+
+### The models tried
+
+| Model | The bar's place | Result |
+|---|---|---|
+| `held` | The system's: the place in the rows held | Moves with every page and trim |
+| `mean` | Messages above the screen × the mean height of the rows held (the Workspaces list's way) | The mean changes when rows come and go: a few points at every page |
+| `heights` | Every message's measured height, kept; unmeasured ones at an estimate | Right while in the window; a row measured as the first of its page is taller than among its neighbours, so pages leave small steps |
+| `extent` | The content as if the unseen rows were laid out at their kept heights (what a spacer above and below the window would give the system's indicator) | As `heights`, and a spacer cannot hold the content still while it is corrected |
+| `anchored` (drawn) | Each message has one weight for the session, fixed when first met (measured in the window, else the earlier run's, else an estimate); the place is the weight above the screen over the weight outside it; a row first measured at the top of a page is weighed again when its neighbours land | Holds |
+
+Numbers from one run are in the pull request that added this; `knob_table`-style output is in each
+result's `knob` object.
+
+### What the system's bar does (measured frame by frame on iOS 27.2)
+
+- 3 pt wide, 3 pt from the edge, on whole pixels; at least 36 pt long; its length is the track less 6 pt
+  times the scroll view's height over the content plus the adjusted insets (the room under the header
+  and the composer counts in both).
+- A finger's scroll shows it at once at full opacity; it starts to go 1.0 s after the scroll rests and
+  is gone in 0.25 s.
+- `flashScrollIndicators` fades it in over about 0.47 s, starts its going about 1.0 s after the flash
+  began, and fades it out over about 0.47 s.
+
+The app's bar copies each of these, and `testTheBarIsTheSystemsBar` holds the place and size to them.
