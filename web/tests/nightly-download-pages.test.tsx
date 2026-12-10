@@ -104,7 +104,7 @@ describe("nightly download pages", () => {
     expect(html).not.toContain("next-showcase-details");
     for (const demo of [chief, sessions]) {
       for (const point of Object.values(demo.points)) {
-        expect(html).toContain(`>${point.title}</strong>`);
+        expect(html).toContain(`>${point.title.replace(/'/g, "&#x27;")}<`);
       }
     }
   });

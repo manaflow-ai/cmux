@@ -262,7 +262,9 @@ export default function NextLandingPage() {
           __html: JSON.stringify(faqJsonLd).replace(/</g, "\\u003c"),
         }}
       />
-      <SiteHeader edition="next" />
+      {/* Full width like the docs header, so the logo, links and Download
+          stay put going between /next and its docs. */}
+      <SiteHeader edition="next" wide />
 
       <main className="mx-auto w-full max-w-4xl px-6 py-16 sm:py-24">
         {/* English cycles the blank in "The open-source ___ multiplexer for
