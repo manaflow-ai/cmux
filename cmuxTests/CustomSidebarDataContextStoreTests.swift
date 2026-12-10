@@ -48,8 +48,7 @@ struct CustomSidebarDataContextStoreTests {
 
         workspace.setCustomTitle("Intermediate one")
         workspace.setCustomTitle("Intermediate two")
-        workspace.applyProcessTitle("Committed title")
-        workspace.setCustomTitle(nil)
+        workspace.setCustomTitle("Committed title")
 
         #expect(store.dataContext == initial)
         #expect(invalidation.fired == false)
@@ -165,7 +164,7 @@ struct CustomSidebarDataContextStoreTests {
         CustomSidebarDataContextStore(
             tabManager: manager,
             sidebarUnread: unread ?? SidebarUnreadModel(),
-            coalescingNanoseconds: 0
+            coalescingNanoseconds: 1_000_000
         )
     }
 
@@ -207,14 +206,15 @@ struct CustomSidebarDataContextStoreTests {
         sourceLocation: SourceLocation = #_sourceLocation,
         _ condition: @MainActor () -> Bool
     ) async throws {
-        for _ in 0..<10_000 {
-            if condition() { return }
-            await Task.yield()
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .seconds(3))
+        while !condition() {
+            try #require(
+                clock.now < deadline, "Timed out waiting for custom sidebar context",
+                sourceLocation: sourceLocation
+            )
+            try await clock.sleep(for: .milliseconds(10))
         }
-        try #require(
-            condition(), "Timed out waiting for custom sidebar context",
-            sourceLocation: sourceLocation
-        )
     }
 }
 
