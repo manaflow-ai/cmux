@@ -167,6 +167,7 @@ export function ImportStep({
     summaryWarns: () => importHasWarnings(importer.summary),
     targetLabel: strings.t("onboarding.import.target.label"),
     targetNew: strings.t("onboarding.import.target.new"),
+    importProfileLabel: (browserName, profileName) => importProfileLabel({ browserName, profileName }),
     importFromBrowserAria: (browserName, profileName) => importProfileLabel({ browserName, profileName }),
     dataGroupAria: strings.t("onboarding.import.title2"),
   };

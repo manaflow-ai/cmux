@@ -62,10 +62,15 @@ export interface BrowserImportLabels {
   ) => {
     text: string;
     tooltip: string | null;
+    /** Whether a completed row has data to show as a successful import. */
+    ok?: boolean;
   };
   summaryLine: () => string;
+  /** Optional warning state for completed summaries (for example skipped passwords). */
+  summaryWarns?: () => boolean;
   targetLabel?: string;
   targetNew?: string;
+  importProfileLabel?: (browserName: string, profileName?: string | null) => string;
   importFromBrowserAria: (browserName: string, profileName?: string | null) => string;
   dataGroupAria: string;
 }
@@ -388,6 +393,9 @@ export function BrowserImportView({
                   const rowInteractive = editable && !needsFDA && rowState === "idle";
                   const showsTarget = offersTargets && rowInteractive && checked;
                   const detail = labels.rowDetail(row, needsFDA);
+                  const rowTitle =
+                    labels.importProfileLabel?.(row.browserName, row.profileName) ?? row.browserName;
+                  const rowOk = rowState === "done" && detail.ok !== false;
                   const onRowClick = (event: MouseEvent<HTMLDivElement>) => {
                     if ((event.target as Element).closest(ROW_CONTROLS)) return;
                     if (needsFDA) handlers.onOpenFullDiskAccess();
@@ -414,12 +422,12 @@ export function BrowserImportView({
                           )}
                         </span>
                         <div className="bi-row-copy">
-                          <div className="bi-row-title">{row.browserName}</div>
+                          <div className="bi-row-title">{rowTitle}</div>
                           {detail.tooltip ? (
                             <Tooltip label={detail.tooltip}>
                               <div
                                 className="bi-row-detail"
-                                data-ok={rowState === "done" || undefined}
+                                data-ok={rowOk || undefined}
                                 data-access={needsFDA || undefined}
                                 data-error={rowState === "failed" || undefined}
                               >
@@ -429,7 +437,7 @@ export function BrowserImportView({
                           ) : (
                             <div
                               className="bi-row-detail"
-                              data-ok={rowState === "done" || undefined}
+                              data-ok={rowOk || undefined}
                               data-access={needsFDA || undefined}
                               data-error={rowState === "failed" || undefined}
                             >
@@ -472,7 +480,7 @@ export function BrowserImportView({
                           >
                             {labels.openSystemSettings}
                           </Button>
-                        ) : rowState === "done" ? (
+                        ) : rowState === "done" && detail.ok !== false ? (
                           <span className="bi-status-ok">✓ {labels.done}</span>
                         ) : rowState === "importing" || rowState === "waiting" ? (
                           <span className="bi-row-progress">
@@ -487,7 +495,7 @@ export function BrowserImportView({
                           ) : (
                             <span className="bi-status-err">{labels.failed}</span>
                           )
-                        ) : (
+                        ) : rowState === "done" ? null : (
                           <span className="bi-check" data-checked={checked} data-disabled={!editable || undefined}>
                             <input
                               type="checkbox"
@@ -566,7 +574,7 @@ export function BrowserImportView({
           {isFinished && summaryText && (
             <output
               className="bi-summary"
-              data-warn={importer?.summary?.someFailed ? "true" : undefined}
+              data-warn={labels.summaryWarns?.() ? "true" : undefined}
               aria-live="polite"
             >
               {summaryText}
