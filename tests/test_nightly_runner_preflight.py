@@ -405,10 +405,7 @@ class Wiring(unittest.TestCase):
         self.assertLessEqual(set(job["permissions"].items()), {("issues", "write"), ("contents", "read")})
         # 6 minutes (#75070 folded the one-mini mode out of the expression; the bound grew to 6 since).
         self.assertEqual(job["timeout-minutes"], "${{ 6 }}")
-        # No secret at all: the cmux-infra overlay after the preflight checkout reads public ci-infra/stable, so this
-        # dispatchable job needs no environment (test_supplychain_security).
-        overlay = [s for s in job["steps"] if s.get("name", "").startswith("Run cmux-infra's CI scripts at ci-stable")]
-        self.assertEqual(len(overlay), 1)
+        # This dispatchable job runs the checked-in scripts/ci tree and needs no environment.
         text = json.dumps(job)
         self.assertNotIn("secrets.", text)
         self.assertNotRegex(text, r"cancel|gh run|actions/runs")
