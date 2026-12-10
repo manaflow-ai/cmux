@@ -43,6 +43,11 @@ OWN_FORM = {"nightly-sign.yml"}
 # LEO_GATED), so its BASH_ENV moves in a PR of its own; the rest move together.
 LEO_GATED = {"language-boundaries.yml"}
 
+# RFD 0284's overlay (ci-infra-overlay.yml) holds no GITHUB_TOKEN (`permissions: {}`): its jobs only git-fetch
+# cmux-infra over a deploy key and upload an artifact, so they make no GitHub API call for the log to name, and a
+# BASH_ENV there would only fetch the log's files from raw.githubusercontent.com in every caller's run.
+NO_API = {"ci-infra-overlay.yml"}
+
 
 def bash_env_values() -> dict[str, list[str]]:
     """Each distinct top-level BASH_ENV value of the workflows, with the files that set it."""
@@ -51,6 +56,8 @@ def bash_env_values() -> dict[str, list[str]]:
         if path.name in OWN_FORM:
             continue
         if path.name in LEO_GATED:
+            continue
+        if path.name in NO_API:
             continue
         doc = yaml.safe_load(path.read_text())
         value = ((doc or {}).get("env") or {}).get("BASH_ENV") if isinstance(doc, dict) else None
@@ -200,6 +207,8 @@ class Bootstrap(unittest.TestCase):
             if path.name in OWN_FORM:
                 continue
             if path.name in LEO_GATED:
+                continue
+            if path.name in NO_API:
                 continue
             doc = yaml.safe_load(path.read_text())
             value = ((doc or {}).get("env") or {}).get("BASH_ENV") if isinstance(doc, dict) else None
