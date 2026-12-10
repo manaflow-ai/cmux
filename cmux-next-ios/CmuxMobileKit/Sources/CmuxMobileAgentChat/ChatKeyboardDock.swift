@@ -57,10 +57,19 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     let placement: ChatDockPlacement
     let surface: AgentChatSurface
     var topInset: CGFloat? { didSet { if oldValue != topInset { view.setNeedsLayout() } } }
+    /// A workspace tab's side safe-area insets (physical: left and right; iPhone Duo's vertical
+    /// bar on one side), which the page's UIKit views do not get as a safe area. The rows, the
+    /// dock, the jump button, the empty state and the scroll indicator keep between these or the
+    /// view's own side safe area, whichever is larger; the backdrop runs under them.
+    var sideInsets = UIEdgeInsets.zero { didSet { if oldValue != sideInsets { view.setNeedsLayout() } } }
     /// The tab chrome's bottom edge when `topInset` adds spacing under it: where the scroll
     /// indicator starts (`runIndicator`). Nil: the header's bottom edge.
     var chromeBottom: CGFloat? { didSet { if oldValue != chromeBottom { view.setNeedsLayout() } } }
     var onUserScroll: ((CGFloat) -> Void)?
+    /// The view between its side insets (`sideInsets`): where the controls center.
+    private let band = UILayoutGuide()
+    private var bandLeft: NSLayoutConstraint?
+    private var bandRight: NSLayoutConstraint?
 
     /// The transcript: a collection view of reused rows (`ChatTranscriptList`).
     private let list: ChatTranscriptList
@@ -69,19 +78,19 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// drawn over the page, and this strip under it shapes the system's edge to the bar
     /// (`TopBarEdgeShelf`).
     private let topShelf = TopBarEdgeShelf()
-    /// Like the embedded terminal, iOS 26 also needs a gradient fallback:
-    /// a bare top edge container alone does not obscure text under the clock.
-    private let topFade = EdgeFadeView(edge: .top)
     /// From the bottom stack's top to the page's bottom: the rows read up the transcript fade into
     /// the page under the composer or the approval panel, as they do under the clock and under the
     /// terminal's composer. Without it the rows showed sharp in the strip under the stack, and the
     /// stack looked like it floated over the chat (I25, 2026-12-04).
     ///
-    /// Drawn on every iOS, as the terminal's composer backing is. A bottom edge container
-    /// (`UIScrollEdgeElementContainerInteraction`) with no scroll pocket elements in it draws
-    /// nothing on iOS 27.2: UIKit made no bottom edge effect view for it, and the rows stayed sharp
-    /// under the stack. On the dock's host view, whose SwiftUI glass are pocket elements, it made an
-    /// effect view the host's full height (722 pt on a 17 Pro), and the tab has no host of ours.
+    /// Drawn by hand, as before (Aziz, 2026-12-06: only the top edge is the system's); iOS 27.2 also
+    /// has no system bottom edge for this stack. The stack is SwiftUI in its
+    /// own host (640 pt tall), so its glass cannot be the edge's container (an edge shaped to that
+    /// host covered 722 pt of a 17 Pro), and a container here draws no edge for a stand-in element:
+    /// an empty label, a clear label with text and an empty button drew none (rows stayed sharp under
+    /// the composer), and a glass view drew a glass panel with a hard top line, not the edge
+    /// (2026-12-06, NativeScrollEdgeParityUITests and ChatBottomEdgeUITests). Listed in
+    /// `scripts/cmux-next/native-scroll-edges-baseline.tsv` with this reason.
     private let bottomFade = EdgeFadeView(edge: .bottom)
     let emptyHost: UIHostingController<AnyView>
     private var dockHost: UIHostingController<AnyView>?
@@ -214,6 +223,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         shownIdentity = ObjectIdentifier(store)
         super.init(nibName: nil, bundle: nil)
         list.collectionView.didLayout = { [weak self] in self?.transcriptLaidOut() }
+        list.reloaded = { [weak self] in self?.keepTopIntent() }
         list.collectionView.willResizeContent = { [weak self] height in self?.transcriptWillResize(to: height) }
         // A tapped disclosure in a row holds its line while it opens or closes (DisclosureReveal).
         list.context.foldHold = TranscriptFoldHold(
@@ -270,6 +280,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             }
             if let jump { jumpHost?.rootView = jump }
             stopChase()
+            topIntent = false
             heldRoomRelease?.cancel()
             heldRoomRelease = nil
             slack = .zero
@@ -283,14 +294,13 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     /// The Mac's chat look (``CmuxMobileChatLook``), or nil for the stock chat: the transcript is
     /// clear over the chat's backdrop (`CmuxMobileChatBackdrop`, which the host draws behind it),
-    /// its rows take the theme's light or dark style and the top fade its ground.
+    /// its rows take the theme's light or dark style and the bottom fade its ground.
     func applyChatLook(_ look: CmuxMobileChatLook?) {
         loadViewIfNeeded()
         let background: UIColor = look == nil ? .cmuxMobileBackground : .clear
         if scrollView.backgroundColor != background { scrollView.backgroundColor = background }
         let style = look?.interfaceStyle ?? .unspecified
         if overrideUserInterfaceStyle != style { overrideUserInterfaceStyle = style }
-        topFade.ground = look?.groundColor
         bottomFade.ground = look?.groundColor
     }
 
@@ -310,6 +320,16 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         view.keyboardLayoutGuide.usesBottomSafeArea = false
         view.addLayoutGuide(dockGuide)
         view.addLayoutGuide(openArea)
+        view.addLayoutGuide(band)
+        let bandLeft = band.leftAnchor.constraint(equalTo: view.leftAnchor)
+        let bandRight = band.rightAnchor.constraint(equalTo: view.rightAnchor)
+        self.bandLeft = bandLeft
+        self.bandRight = bandRight
+        NSLayoutConstraint.activate([
+            bandLeft, bandRight,
+            band.topAnchor.constraint(equalTo: view.topAnchor),
+            band.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
 
         // The person's own text size changed: a chat's zoom steps from the new size.
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (controller: ChatTranscriptController, _: UITraitCollection) in
@@ -338,11 +358,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         if placement == .external {
             topShelf.scrollView = scrollView
             view.addSubview(topShelf)
-            if #unavailable(iOS 27) {
-                topFade.isUserInteractionEnabled = false
-                topFade.isAccessibilityElement = false
-                view.addSubview(topFade)
-            }
         }
 
         // Under the stack, above the rows; the stack's own views (and TabsKit's) draw over it.
@@ -384,9 +399,9 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             openArea.bottomAnchor.constraint(equalTo: dockGuide.topAnchor),
             openArea.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             openArea.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            emptyHost.view.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            emptyHost.view.centerXAnchor.constraint(equalTo: band.centerXAnchor),
             emptyHost.view.centerYAnchor.constraint(equalTo: openArea.centerYAnchor),
-            emptyHost.view.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor, constant: -40),
+            emptyHost.view.widthAnchor.constraint(lessThanOrEqualTo: band.widthAnchor, constant: -40),
         ])
 
         // Above a docked keyboard (the guide's top is the view's bottom when
@@ -435,8 +450,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                 hosted.bottomAnchor.constraint(equalTo: dock.bottomAnchor),
                 hosted.leadingAnchor.constraint(equalTo: dock.leadingAnchor),
                 hosted.trailingAnchor.constraint(equalTo: dock.trailingAnchor),
-                dock.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-                dock.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+                dock.leadingAnchor.constraint(equalTo: band.leadingAnchor),
+                dock.trailingAnchor.constraint(equalTo: band.trailingAnchor),
                 dock.heightAnchor.constraint(equalToConstant: Self.dockHostHeight),
                 dock.bottomAnchor.constraint(lessThanOrEqualTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -Self.dockGap),
                 rest,
@@ -463,7 +478,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             view.addSubview(jump)
             jump.isUserInteractionEnabled = surface.showJump
             NSLayoutConstraint.activate([
-                jump.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+                jump.centerXAnchor.constraint(equalTo: band.centerXAnchor),
                 jump.bottomAnchor.constraint(equalTo: dockGuide.topAnchor, constant: -Self.jumpGap),
                 jump.widthAnchor.constraint(equalToConstant: Self.jumpHostSize),
                 jump.heightAnchor.constraint(equalToConstant: Self.jumpHostSize),
@@ -508,6 +523,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             lastLaidOutSize = view.bounds.size
         }
         #endif
+        applySideInsets()
         list.boundsMayHaveChanged()
         // Every row is laid out again at a new size (a rotation, a resized window).
         if view.bounds.size != lastBoundsSize {
@@ -530,7 +546,6 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         if placement == .external {
             let chromeFrame = CGRect(x: 0, y: 0, width: view.bounds.width, height: top)
             if topShelf.frame != chromeFrame { topShelf.frame = chromeFrame }
-            if topFade.superview != nil, topFade.frame != chromeFrame { topFade.frame = chromeFrame }
         }
 
         // As in Messages, a transcript drag takes the keyboard once the finger
@@ -543,6 +558,20 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     }
 
     // MARK: Insets and position
+
+    /// The side insets in effect (`applySideInsets`): the scroll indicator keeps inside them too.
+    private var bandInsetLeft: CGFloat { bandLeft?.constant ?? 0 }
+    private var bandInsetRight: CGFloat { 0 - (bandRight?.constant ?? 0) }
+
+    /// The side insets in effect, read each layout: a tab's (`sideInsets`) or the view's own
+    /// safe area (a pushed chat), side by side, never mirrored.
+    private func applySideInsets() {
+        let left = max(sideInsets.left, view.safeAreaInsets.left)
+        let right = max(sideInsets.right, view.safeAreaInsets.right)
+        if bandLeft?.constant != left { bandLeft?.constant = left }
+        if bandRight?.constant != -right { bandRight?.constant = -right }
+        list.setSideInsets(left: left, right: right)
+    }
 
     /// SwiftUI can consume the safe area before forwarding it to this full-screen
     /// controller. Resolve visible chrome in our coordinates as well, so neither
@@ -901,6 +930,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // because the window had started when the empty chat was placed, 0.45 s before).
         if contentHeight < 1, height >= 1 { landAtOnceForAWhile() }
         contentHeight = height
+        followTopIntent()
         // While a disclosure is held, the offset may glide into range on the disclosure's
         // spring (`holdFoldLine`), so that pass is not inside performWithoutAnimation.
         if foldHolding { updateInsets() } else { UIView.performWithoutAnimation { updateInsets() } }
@@ -993,7 +1023,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     /// the composer's growth in the same animation as the content.
     private func runIndicator(headerBottom: CGFloat) {
         scrollView.runVerticalIndicator(chromeBottom: indicatorTop(headerBottom: headerBottom),
-                                        composerTop: view.bounds.maxY - max(0, pinnedBottom - Self.contentGap))
+                                        composerTop: view.bounds.maxY - max(0, pinnedBottom - Self.contentGap),
+                                        sides: (bandInsetLeft, bandInsetRight))
     }
 
     /// Where the indicator starts: the tab chrome's bottom edge when the host names it (its
@@ -1277,6 +1308,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         // The person's own scroll ends a disclosure's hold and the follow's chase.
         endFoldHold(force: true)
         stopChase()
+        topIntent = false
         followDraggedKeyboard(true)
     }
 
@@ -1286,6 +1318,29 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         if decelerate, Self.jumpsMidFling { jumpMidFling() }
         #endif
     }
+
+    /// A tap on the status bar is Jump to top, not UIKit's own scroll to the top. UIKit's scroll is
+    /// neither a drag nor a deceleration, so a chat on its newest row went on following: each layout
+    /// pass (a streamed token, an older page landing) started the follow's chase back down while
+    /// UIKit's scroll pulled up, and the page bounced between the two for seconds and ended where it
+    /// began (Aziz on a phone, 2026-12-05; the scroll bench's `toptap` pass: 23 turns back in 7 s,
+    /// never at the top). From the middle it ran through older pages as they went in above it. The
+    /// jump stops the follow, shows the chat's first page when it is on this phone's disk, and
+    /// otherwise lands once on the first row loaded (older pages then go in above it, held).
+    func scrollViewShouldScrollToTop(_ scrollView: UIScrollView) -> Bool {
+        guard positionedInitially, !isEmpty else { return true }
+        #if DEBUG
+        if Self.benchUIKitTop { return true }
+        #endif
+        scrollTranscript(toTop: true, animated: true)
+        return false
+    }
+
+    #if DEBUG
+    /// `CMUX_MOBILE_CHAT_BENCH_UIKIT_TOP=1`: the status bar's tap is UIKit's own scroll again, as
+    /// before 2026-12-05 (the scroll bench's `toptap` pass, to show what it catches).
+    static let benchUIKitTop = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_BENCH_UIKIT_TOP"] == "1"
+    #endif
 
     #if DEBUG
     /// `-cmux-mobile-jump-mid-fling` (AgentJumpDuringMomentumUITests): a fling's release taps Jump to
@@ -1316,9 +1371,13 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         placedY = nil
         if scrollView.isTracking || scrollView.isDecelerating {
             surface.following = !away
-        } else if !away, surface.find?.currentMatch == nil {
+        } else if !away, surface.find?.currentMatch == nil, !topIntent, !topOwed {
             // A Find jump that lands near the bottom keeps the reader on its match: only the
             // person's own scroll resumes following while a match is shown.
+            // Nor while the reader's ask for the top stands: a page that goes in above them moves
+            // the offset down by its height before this controller has the new content height, and
+            // in a list no taller than the page that read as "at the newest row", so the jump to
+            // the top ended at the bottom (the bench's `jumptop` pass, 2026-12-08).
             surface.following = true
         }
     }
@@ -1369,10 +1428,99 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             if list.showOldest({ [weak self] in self?.landAtTop() }) { return }
             list.prepareTop()
             view.layoutIfNeeded()
-            scroll(to: CGPoint(x: 0, y: -pinnedTop), animated: animated)
+            // The top of the rows held: with room kept above them for turns not held
+            // (`ChatListLength`), the jump still goes to the oldest row there is, not into the room.
+            scroll(to: CGPoint(x: 0, y: list.topRest - pinnedTop), animated: animated)
+            // Turns before the first one shown are still to come: the jump goes on to them.
+            topIntent = list.readOlderForTop()
+            topIntentOldest = list.oldestTurnShown
+            paceTopIntent()
             return
         }
+        topIntent = false
         jumpToBottom(animated: animated)
+    }
+
+    /// Jump to top was asked while turns before the first one shown were still to come (on the
+    /// Mac, or on this phone's disk short of the chat's first turn). The jump landed on the first
+    /// row loaded and stopped there: the older page then went in above it, held, so the reader
+    /// asked for the top and was left a page (or many) short of it, to tap again for each. While
+    /// this is set, a page that lands above puts the reader on its first row in the same layout
+    /// pass and the page before it is asked for, until the chat's first turn is shown. The
+    /// reader's own drag, a jump to the newest row or another chat ends it.
+    private var topIntent = false {
+        didSet { list.placingAtTop = topIntent }
+    }
+    /// `followTopIntent` put the reader at the top in a layout pass that may be inside a reload.
+    private var topOwed = false
+    /// The oldest turn shown when the reader was last put at the top: an older page has landed
+    /// when it is another (a streamed line below changes the content's height too, and must not
+    /// cut the jump's own glide short).
+    private var topIntentOldest: String?
+
+    /// An older page went in above a reader who asked for the top (`topIntent`).
+    private func followTopIntent() {
+        guard topIntent else { return }
+        guard !scrollView.isTracking, !scrollView.isDragging else {
+            topIntent = false
+            return
+        }
+        let top = list.topRest - pinnedTop
+        let oldest = list.oldestTurnShown
+        if oldest != topIntentOldest, scrollView.contentOffset.y > top + 0.5 {
+            // No animation: the rows that were at the top a moment ago are a page below now.
+            scrollView.layer.removeAllAnimations()
+            UIView.performWithoutAnimation { scrollView.contentOffset = CGPoint(x: 0, y: top) }
+            lastOffsetY = scrollView.contentOffset.y
+            updateJump()
+            // Owed until the reload this pass may be inside has ended (`keepTopIntent`), and no longer.
+            topOwed = true
+            Task { @MainActor [weak self] in self?.topOwed = false }
+            #if DEBUG
+            noteMotion("top", detail: String(format: "older page above: back to %.2f", top))
+            #endif
+        }
+        topIntentOldest = oldest
+        topIntent = list.olderForTop
+        paceTopIntent()
+    }
+
+    /// The page before is asked for at a display frame's start, one a frame at most. Asked for
+    /// from the layout pass that placed the reader, and again from the pass `keepTopIntent`'s
+    /// offset caused, two pages went in within one frame and it ran over (39 to 42 ms frames in
+    /// the bench's pause after Jump to top, 2026-12-09).
+    private var topLink: CADisplayLink?
+
+    private func paceTopIntent() {
+        guard topIntent, topLink == nil else { return }
+        let link = CADisplayLink(target: TopLinkTarget(self), selector: #selector(TopLinkTarget.tick(_:)))
+        link.add(to: .main, forMode: .common)
+        topLink = link
+    }
+
+    fileprivate func topFrame() {
+        if topIntent, view.window != nil { topIntent = list.readOlderForTop() }
+        guard !topIntent || view.window == nil else { return }
+        topLink?.invalidate()
+        topLink = nil
+    }
+
+    /// A reload ended while the reader's ask for the top stands. `followTopIntent` runs in the
+    /// list's layout pass, and when that pass is inside the reload's own update UIKit ends the
+    /// update by putting the offset back where the reader's rows were held, a page below the top:
+    /// the jump then stayed there (seen with the bench's `jumptop` pass, 2026-12-08). Here the
+    /// update is over, so the top holds.
+    private func keepTopIntent() {
+        guard topIntent || topOwed, !scrollView.isTracking, !scrollView.isDragging else { return }
+        topOwed = false
+        let top = list.topRest - pinnedTop
+        guard scrollView.contentOffset.y > top + 0.5 else { return }
+        scrollView.layer.removeAllAnimations()
+        list.placingAtTop = true
+        UIView.performWithoutAnimation { scrollView.contentOffset = CGPoint(x: 0, y: top) }
+        list.placingAtTop = topIntent
+        lastOffsetY = scrollView.contentOffset.y
+        updateJump()
     }
 
     /// The list now holds the chat's first page (`ChatTranscriptList.showOldest`): the reader is
@@ -1380,7 +1528,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     private func landAtTop() {
         view.setNeedsLayout()
         view.layoutIfNeeded()
-        UIView.performWithoutAnimation { scrollView.contentOffset = CGPoint(x: 0, y: -pinnedTop) }
+        UIView.performWithoutAnimation { scrollView.contentOffset = CGPoint(x: 0, y: list.topRest - pinnedTop) }
         lastOffsetY = scrollView.contentOffset.y
         updateJump()
     }
@@ -1520,6 +1668,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             #if DEBUG
             noteMotion("scroll", detail: String(format: "to=%.2f distance=%.1f cut=%d", target.y, distance, abs(distance) > screen * 1.5 ? 1 : 0))
             #endif
+            // A target at the newest row means the newest row, wherever the cut's layout pass puts it.
+            let toBottom = target.y >= bottomOffset.y - 0.5
             if abs(distance) > screen * 1.5 {
                 // The cut lands with no implicit animations, and the transcript stays hidden
                 // for the frame SwiftUI needs to draw the new rows (a tile was drawn over the
@@ -1530,7 +1680,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                 scrollView.layoutIfNeeded()
                 CATransaction.commit()
             }
-            UIView.animate(springDuration: 0.4, bounce: 0) { self.scrollView.contentOffset = target }
+            // The cut's layout pass measures the rows near the target and can move the content's end:
+            // 43066 -> 43052 pt in a 120-turn chat, so the spring ran 15 pt past the newest row and
+            // the list then put it back. The spring lands where the content ends now.
+            let end = max(-pinnedTop, bottomOffset.y)
+            let landing = CGPoint(x: target.x, y: toBottom ? end : min(target.y, end))
+            UIView.animate(springDuration: 0.4, bounce: 0) { self.scrollView.contentOffset = landing }
         } else {
             scrollView.contentOffset = target
         }
@@ -1604,7 +1759,25 @@ extension ChatTranscriptController {
                 guard let self else { return }
                 if toTop { self.scrollTranscript(toTop: true, animated: true) } else { self.surface.scrollToBottom() }
             },
-            animateJumps: { [weak self] in self?.reducesMotion = { false } })
+            animateJumps: { [weak self] in self?.reducesMotion = { false } },
+            statusBarTap: { [weak self] in self?.benchStatusBarTap() ?? "gone" },
+            goesToTop: { [weak self] in self?.topIntent ?? false })
+    }
+
+    /// A tap on the status bar, through UIKit's own handler for one (`-[UIScrollView _scrollToTopIfPossible:]`,
+    /// which asks the delegate and scrolls): the bench's builds only, compiled out of Release.
+    private func benchStatusBarTap() -> String {
+        let selector = NSSelectorFromString("_scrollToTopIfPossible:")
+        let before = scrollView.contentOffset.y
+        if scrollView.responds(to: selector), let method = class_getInstanceMethod(UIScrollView.self, selector) {
+            typealias Tap = @convention(c) (AnyObject, Selector, Bool) -> Bool
+            let scrolls = unsafeBitCast(method_getImplementation(method), to: Tap.self)(scrollView, selector, true)
+            return scrolls ? "uikit" : (scrollView.contentOffset.y != before || !surface.following ? "list" : "refused")
+        }
+        // No such handler in this system: what it does, by hand.
+        guard scrollView.scrollsToTop, scrollView.delegate?.scrollViewShouldScrollToTop?(scrollView) ?? true else { return "list" }
+        scrollView.setContentOffset(CGPoint(x: 0, y: -scrollView.adjustedContentInset.top), animated: true)
+        return "offset"
     }
 }
 #endif
@@ -1735,6 +1908,17 @@ private final class DragLinkTarget: NSObject {
     @objc func tick() { owner?.draggedKeyboardFrame() }
 }
 
+/// Breaks the top link's retain of the controller.
+@MainActor
+private final class TopLinkTarget: NSObject {
+    weak var owner: ChatTranscriptController?
+    init(_ owner: ChatTranscriptController) { self.owner = owner }
+    @objc func tick(_ link: CADisplayLink) {
+        guard let owner else { return link.invalidate() }
+        owner.topFrame()
+    }
+}
+
 /// Breaks the zoom's display link's retain of the controller.
 @MainActor
 private final class ZoomLinkTarget: NSObject {
@@ -1772,6 +1956,9 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
     let placement: ChatDockPlacement
     let surface: AgentChatSurface
     var topInset: CGFloat?
+    /// A workspace tab's side safe-area insets (directional), for `ChatTranscriptController.sideInsets`.
+    var leadingInset: CGFloat = 0
+    var trailingInset: CGFloat = 0
     var chromeBottom: CGFloat?
     var onUserScroll: ((CGFloat) -> Void)?
     var isEmpty: Bool
@@ -1786,6 +1973,7 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> ChatTranscriptController {
         let controller = ChatTranscriptController(placement: placement, surface: surface, store: store, empty: empty, dock: dock, jump: jump)
         controller.topInset = topInset
+        controller.sideInsets = sideInsets(context)
         controller.chromeBottom = chromeBottom
         controller.onUserScroll = onUserScroll
         controller.isEmpty = isEmpty
@@ -1796,6 +1984,7 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
 
     func updateUIViewController(_ controller: ChatTranscriptController, context: Context) {
         controller.topInset = topInset
+        controller.sideInsets = sideInsets(context)
         controller.chromeBottom = chromeBottom
         controller.onUserScroll = onUserScroll
         // Read here so SwiftUI calls update when they change.
@@ -1807,6 +1996,12 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
         controller.applyDisplay(ChatDisplayPreferences.shared.settings(for: store.summary))
         // Read here so SwiftUI calls update when the Mac's chat look changes.
         controller.applyChatLook(CmuxMobileChatLook.current)
+    }
+
+    /// The side insets as UIKit's left and right.
+    private func sideInsets(_ context: Context) -> UIEdgeInsets {
+        UIEdgeInsets(EdgeInsets(top: 0, leading: leadingInset, bottom: 0, trailing: trailingInset),
+                     layoutDirection: context.environment.layoutDirection)
     }
 }
 
@@ -1876,9 +2071,8 @@ final class ChatKeyboardTrace {
 #endif
 
 #if os(iOS)
-/// At the top: solid over the status bar, then fades to clear at the content inset so the
-/// first row at rest is unobscured. At the bottom, the mirror: clear at the stack's top, then
-/// solid to the page's bottom. Matches the embedded terminal's fallback.
+/// Clear at the stack's top, then solid to the page's bottom (`bottomFade`). The top is the
+/// system's edge (`TopBarEdgeShelf`).
 @MainActor
 private final class EdgeFadeView: UIView {
     private static let tail: CGFloat = 18

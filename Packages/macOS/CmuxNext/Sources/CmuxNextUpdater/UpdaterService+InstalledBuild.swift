@@ -21,11 +21,14 @@ extension UpdaterService {
     /// Restart to Update with no staged update: the installed build is already on disk, so the app
     /// only has to quit and open again. Returns whether it took the click.
     func relaunchIntoInstalledBuild() -> Bool {
-        guard installedNewerBuild != nil, !hasStagedSparkleUpdate, let relaunchInstalledBuild else { return false }
+        guard let installed = installedNewerBuild, !hasStagedSparkleUpdate, let relaunchInstalledBuild else { return false }
         // A repeat click starts the relaunch again (a quit that was refused or stalled), never nothing.
         log.append(installClickWaiting ? "restart to update: repeat click; relaunching into the installed build again"
                                        : "restart to update: relaunching into the installed build")
+        automaticInstallInFlight = false
+        installingBuild = installed.build
         installClickWaiting = true
+        onNextQuitRefused? { [weak self] in self?.abandonInstall() }
         updaterWillRelaunchApplication()
         relaunchInstalledBuild()
         return true

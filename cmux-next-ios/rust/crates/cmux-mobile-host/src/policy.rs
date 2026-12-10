@@ -63,8 +63,8 @@ pub struct DaemonPolicy {
     /// own views and never another device in the sizing order.
     device_id: String,
     /// The `agent_session.host` this Mac's app records on its own agent tabs
-    /// (`CMUX_MOBILE_AGENT_TAB_HOST`): filled in on a phone's agent tab or start that names
-    /// none, so it runs on this Mac's acpmux as the Mac's own would.
+    /// (`CMUX_MOBILE_AGENT_TAB_HOST`): filled in on a phone's agent tab, start or trust call that
+    /// names none, so it runs on this Mac's acpmux as the Mac's own would.
     agent_tab_host: Option<String>,
 }
 
@@ -123,7 +123,7 @@ impl DaemonPolicy {
         match command {
             "put-frontend-projection" => self.projection_verdict(&object, id),
             "new-conversation-tab" => self.agent_tab_verdict(object),
-            "agent-session-start" => self.app_tab_start_verdict(object),
+            "agent-session-start" | "agent-session-trust" => self.app_tab_verdict(object),
             "set-client-info" => self.client_info_verdict(object),
             "resize-attached-view" if object.contains_key("identity") => sub_view_verdict(object),
             _ => Verdict::Forward,
@@ -139,8 +139,10 @@ impl DaemonPolicy {
     }
 
     /// `agent-session-start` from a phone: the first prompt to an agent tab starts its chat as
-    /// the Mac's own first send would. With no `app_host` it is this Mac's app's tab.
-    fn app_tab_start_verdict(&self, mut object: Map<String, Value>) -> Verdict {
+    /// the Mac's own first send would. `agent-session-trust` from a phone: its Trust Folder for
+    /// that tab lands in the acpmux that start reads trust from. With no `app_host` it is this
+    /// Mac's app's tab.
+    fn app_tab_verdict(&self, mut object: Map<String, Value>) -> Verdict {
         match &self.agent_tab_host {
             Some(host) if !object.contains_key("app_host") => {
                 object.insert("app_host".into(), Value::String(host.clone()));

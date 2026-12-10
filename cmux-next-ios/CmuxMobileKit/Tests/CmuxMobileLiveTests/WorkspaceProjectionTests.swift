@@ -442,7 +442,10 @@ private struct ProjectionTruth {
         var truth = ProjectionTruth(workspaces: 20)
         let folder = Self.folder()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let projection = WorkspaceProjection(rawLimit: 2, rawDirectory: folder)
+        // The append-only file, as WorkspaceRawRowsTests.aRowTheFileCannotGiveBackIsLost uses: the SQLite table
+        // (the switch's default since #74845) keeps its pages in memory and still answers from them, so an emptied
+        // file loses no row there.
+        let projection = WorkspaceProjection(rawLimit: 2, rawDirectory: folder, rawDisk: .file)
         let whole: [String: Any] = ["ok": true, "data": ["workspace_revision": 1, "registry_id": "r", "tree_revision": "t1",
                                                         "workspaces": truth.rows.map(\.json)]]
         _ = try await projection.reset(snapshot: JSONSerialization.data(withJSONObject: whole), macID: "m")

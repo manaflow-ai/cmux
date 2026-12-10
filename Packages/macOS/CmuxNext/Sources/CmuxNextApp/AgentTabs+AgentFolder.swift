@@ -1,4 +1,5 @@
 import CmuxNextAgentPane
+import CmuxNextAppCore
 import CmuxNextTabs
 import CmuxNextDaemon
 import Foundation
@@ -41,9 +42,13 @@ extension AgentTabStore {
     func terminalFolder(of key: String, machine: String? = nil, on daemon: DaemonService? = nil) -> String? {
         let scoped = resolvedKey(tabKey(key, machine: machine ?? daemon?.machineID))
         if let daemon, !daemon.isLocal { return daemonForTabScoped(scoped) === daemon && remoteMachineID(of: scoped.key, machine: scoped.machine) == daemon.machineID ? views[scoped]?.model.terminalFolder : nil }
-        guard let folder = views[scoped]?.model.terminalFolder, daemonForTabScoped(scoped)?.isLocal == true, let host = record(for: scoped)?.record.host, host == localHost, WorkingURL.isDirectory(folder) else { return nil }
+        let candidate = views[scoped].map(\.model.terminalFolder) ?? NewTerminalFolderPolicy.localPageFolder(newTabPages[scoped]?.page.cwd, agentHomes: Self.agentHomes)
+        guard let folder = candidate, daemonForTabScoped(scoped)?.isLocal == true, let host = record(for: scoped)?.record.host, host == localHost, WorkingURL.isDirectory(folder) else { return nil }
         return folder
     }
+
+    /// Whether the user explicitly picked an agent-home folder on tab `key`.
+    func pickedAgentHome(of key: String, machine: String? = nil) -> Bool { views[resolvedKey(tabKey(key, machine: machine))]?.model.pickedAgentHome == true }
 
     /// The workspace that holds agent tab `key`, on its local store; before a pane lists it (a chat starting first: path.no_start_folder), its opening pane's. Never the home folder.
     func workspace(holding key: String, machine: String? = nil) -> WorkspaceModel? {

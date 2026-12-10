@@ -31,7 +31,35 @@ const DECLINE: &str = "reject_once";
 const NO_ANSWER: &str = "No answer";
 const MAX_FIELDS: usize = 16;
 const MAX_CHOICES: usize = 64;
+const MAX_PATTERN_SIZE: usize = 1 << 16;
 const WRITE_IN_PREFIX: &str = "Optional free-form answer to:";
+
+#[derive(Debug, Clone)]
+struct CompiledPattern {
+    raw: String,
+    regex: regex::Regex,
+}
+
+impl PartialEq for CompiledPattern {
+    fn eq(&self, other: &Self) -> bool {
+        self.raw == other.raw
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+struct TextBounds {
+    min_len: Option<usize>,
+    max_len: Option<usize>,
+    pattern: Option<CompiledPattern>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+struct NumberBounds {
+    min: Option<f64>,
+    max: Option<f64>,
+    min_int: Option<i64>,
+    max_int: Option<i64>,
+}
 
 /// A parsed form ready to turn into a question card and decode back into ACP
 /// `CreateElicitationResponse` content.
@@ -59,11 +87,14 @@ enum Kind {
         choices: Vec<(String, Value)>,
         multi: bool,
         write_in_key: Option<String>,
+        min_items: Option<usize>,
+        max_items: Option<usize>,
     },
     Bool,
-    Text,
+    Text(TextBounds),
     Number {
         integer: bool,
+        bounds: NumberBounds,
     },
 }
 
@@ -73,6 +104,55 @@ fn text(value: &Value) -> Option<String> {
 
 fn non_null<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {
     value.get(key).filter(|v| !v.is_null())
+}
+
+fn opt_usize(property: &Value, key: &str) -> Option<Option<usize>> {
+    match non_null(property, key) {
+        None => Some(None),
+        Some(v) => v.as_u64().and_then(|n| usize::try_from(n).ok()).map(Some),
+    }
+}
+
+fn parse_text_bounds(property: &Value) -> Option<TextBounds> {
+    if non_null(property, "format").is_some() {
+        return None;
+    }
+    let min_len = opt_usize(property, "minLength")?;
+    let max_len = opt_usize(property, "maxLength")?;
+    if let (Some(lo), Some(hi)) = (min_len, max_len)
+        && lo > hi
+    {
+        return None;
+    }
+    let pattern = match non_null(property, "pattern") {
+        None => None,
+        Some(v) => {
+            let raw = v.as_str()?;
+            let regex = regex::RegexBuilder::new(raw).size_limit(MAX_PATTERN_SIZE).build().ok()?;
+            Some(CompiledPattern { raw: raw.to_owned(), regex })
+        }
+    };
+    Some(TextBounds { min_len, max_len, pattern })
+}
+
+fn parse_number_bounds(property: &Value) -> Option<NumberBounds> {
+    let parse = |key: &str| -> Option<(Option<f64>, Option<i64>)> {
+        match non_null(property, key) {
+            None => Some((None, None)),
+            Some(v) => {
+                let f = v.as_f64().filter(|n| n.is_finite())?;
+                Some((Some(f), v.as_i64()))
+            }
+        }
+    };
+    let (min, min_int) = parse("minimum")?;
+    let (max, max_int) = parse("maximum")?;
+    if let (Some(lo), Some(hi)) = (min, max)
+        && lo > hi
+    {
+        return None;
+    }
+    Some(NumberBounds { min, max, min_int, max_int })
 }
 
 /// Numeric index of an Antigravity question key (`q1` -> `(1, false)`,
@@ -127,11 +207,16 @@ fn ordered_keys<'a>(
     keys
 }
 
-/// Whether `prop` is a plain string property (neither `oneOf` nor `enum`).
+/// Whether `prop` is a plain unconstrained string property suitable as an
+/// optional write-in sibling (`q<n>_other`).
 fn is_plain_text_property(prop: &Value) -> bool {
     prop.get("type").and_then(Value::as_str) == Some("string")
         && non_null(prop, "oneOf").is_none()
         && non_null(prop, "enum").is_none()
+        && non_null(prop, "minLength").is_none()
+        && non_null(prop, "maxLength").is_none()
+        && non_null(prop, "pattern").is_none()
+        && non_null(prop, "format").is_none()
 }
 
 /// Whether `prop` is an optional write-in sibling (`q<n>_other`) for a choice
@@ -238,22 +323,47 @@ fn property_kind_with_details(
             if one_of.is_some() || listed.is_some() {
                 let rich = extract_choices(one_of, listed, &property["enumNames"])?;
                 let choices = rich.iter().map(|(l, v, _)| (l.clone(), v.clone())).collect();
-                Some((Kind::Choice { choices, multi: false, write_in_key: None }, rich))
+                Some((
+                    Kind::Choice {
+                        choices,
+                        multi: false,
+                        write_in_key: None,
+                        min_items: None,
+                        max_items: None,
+                    },
+                    rich,
+                ))
             } else {
-                Some((Kind::Text, Vec::new()))
+                Some((Kind::Text(parse_text_bounds(property)?), Vec::new()))
             }
         }
         "array" => {
+            let min_items = opt_usize(property, "minItems")?;
+            let max_items = opt_usize(property, "maxItems")?;
+            if let (Some(lo), Some(hi)) = (min_items, max_items)
+                && lo > hi
+            {
+                return None;
+            }
             let items = &property["items"];
             let titled = non_null(items, "anyOf").or_else(|| non_null(items, "oneOf"));
             let listed = non_null(items, "enum");
             let rich = extract_choices(titled, listed, &items["enumNames"])?;
             let choices = rich.iter().map(|(l, v, _)| (l.clone(), v.clone())).collect();
-            Some((Kind::Choice { choices, multi: true, write_in_key: None }, rich))
+            Some((
+                Kind::Choice { choices, multi: true, write_in_key: None, min_items, max_items },
+                rich,
+            ))
         }
         "boolean" => Some((Kind::Bool, Vec::new())),
-        "number" => Some((Kind::Number { integer: false }, Vec::new())),
-        "integer" => Some((Kind::Number { integer: true }, Vec::new())),
+        "number" => Some((
+            Kind::Number { integer: false, bounds: parse_number_bounds(property)? },
+            Vec::new(),
+        )),
+        "integer" => Some((
+            Kind::Number { integer: true, bounds: parse_number_bounds(property)? },
+            Vec::new(),
+        )),
         _ => None,
     }
 }
@@ -352,12 +462,12 @@ fn parse_form(params: &Value) -> Result<(Form, Vec<Value>), &'static str> {
         }
 
         let is_standalone_write_in =
-            matches!(kind, Kind::Text) && matches!(numbered_key(key), Some((_, true)));
+            matches!(kind, Kind::Text(_)) && matches!(numbered_key(key), Some((_, true)));
         let effective_required = is_required || paired_write_in || is_standalone_write_in;
 
         // Generic optional text fields cannot distinguish typed "No answer"
         // from leaving the field out (same rule as `claude_stdio/elicitation.rs`).
-        if matches!(kind, Kind::Text) && !effective_required {
+        if matches!(kind, Kind::Text(_)) && !effective_required {
             return Err("optional text field in elicitation is not supported");
         }
         if let Kind::Choice { choices, .. } = &kind
@@ -390,13 +500,13 @@ fn parse_form(params: &Value) -> Result<(Form, Vec<Value>), &'static str> {
             Kind::Bool => {
                 vec![json!({"id": "Yes", "label": "Yes"}), json!({"id": "No", "label": "No"})]
             }
-            Kind::Text | Kind::Number { .. } => Vec::new(),
+            Kind::Text(_) | Kind::Number { .. } => Vec::new(),
         };
-        if !effective_required && !matches!(kind, Kind::Text) {
+        if !effective_required && !matches!(kind, Kind::Text(_)) {
             options.push(json!({"id": NO_ANSWER, "label": NO_ANSWER}));
         }
 
-        let allows_other = paired_write_in || matches!(kind, Kind::Text | Kind::Number { .. });
+        let allows_other = paired_write_in || matches!(kind, Kind::Text(_) | Kind::Number { .. });
         let multi = matches!(kind, Kind::Choice { multi: true, .. });
         let mut item = json!({
             "id": id,
@@ -516,7 +626,7 @@ fn content(form: &Form, answers: &Value) -> Option<Value> {
             continue;
         }
         match &field.kind {
-            Kind::Choice { choices, multi, write_in_key } => {
+            Kind::Choice { choices, multi, write_in_key, min_items, max_items } => {
                 let mut matched: Vec<Value> = Vec::new();
                 let mut seen_matched: HashSet<usize> = HashSet::new();
                 let mut unmatched: Vec<&str> = Vec::new();
@@ -549,9 +659,16 @@ fn content(form: &Form, answers: &Value) -> Option<Value> {
                     out.insert(other_key.clone(), json!(unmatched.join(", ")));
                 }
                 if !matched.is_empty() {
-                    let val =
-                        if *multi { Value::Array(matched) } else { matched.into_iter().next()? };
-                    out.insert(field.key.clone(), val);
+                    if *multi {
+                        if min_items.is_some_and(|lo| matched.len() < lo)
+                            || max_items.is_some_and(|hi| matched.len() > hi)
+                        {
+                            return None;
+                        }
+                        out.insert(field.key.clone(), Value::Array(matched));
+                    } else {
+                        out.insert(field.key.clone(), matched.into_iter().next()?);
+                    }
                 } else if unmatched.is_empty() && field.required {
                     return None;
                 }
@@ -571,13 +688,24 @@ fn content(form: &Form, answers: &Value) -> Option<Value> {
                     _ => return None,
                 }
             }
-            Kind::Text => {
+            Kind::Text(bounds) => {
                 let [entry] = entries.as_slice() else {
                     return None;
                 };
+                let char_len = entry.chars().count();
+                if bounds.min_len.is_some_and(|lo| char_len < lo)
+                    || bounds.max_len.is_some_and(|hi| char_len > hi)
+                {
+                    return None;
+                }
+                if let Some(pat) = &bounds.pattern
+                    && !pat.regex.is_match(entry)
+                {
+                    return None;
+                }
                 out.insert(field.key.clone(), json!(entry));
             }
-            Kind::Number { integer } => {
+            Kind::Number { integer, bounds } => {
                 let [entry] = entries.as_slice() else {
                     return None;
                 };
@@ -586,10 +714,30 @@ fn content(form: &Form, answers: &Value) -> Option<Value> {
                     continue;
                 }
                 let num = if *integer {
-                    trimmed.parse::<i64>().ok().map(Value::from)
+                    let val = trimmed.parse::<i64>().ok()?;
+                    if let Some(lo) = bounds.min_int {
+                        if val < lo {
+                            return None;
+                        }
+                    } else if bounds.min.is_some_and(|lo| (val as f64) < lo) {
+                        return None;
+                    }
+                    if let Some(hi) = bounds.max_int {
+                        if val > hi {
+                            return None;
+                        }
+                    } else if bounds.max.is_some_and(|hi| (val as f64) > hi) {
+                        return None;
+                    }
+                    Value::from(val)
                 } else {
-                    exact_number(trimmed)
-                }?;
+                    let val = exact_number(trimmed)?;
+                    let f = val.as_f64()?;
+                    if bounds.min.is_some_and(|lo| f < lo) || bounds.max.is_some_and(|hi| f > hi) {
+                        return None;
+                    }
+                    val
+                };
                 out.insert(field.key.clone(), num);
             }
         }
@@ -656,6 +804,137 @@ impl Hub {
             )
             .await;
         Ok(reply(&form, &outcome))
+    }
+
+    /// Recovers an adopted host's `elicitation/create` that was already logged
+    /// as a permission before daemon restart (`hub/hosts.rs`). A withdrawn or
+    /// decided elicitation answers the agent directly without re-asking; a
+    /// pending one reissues under the same `permission_id` and translates the
+    /// settled outcome back to ACP `CreateElicitationResponse`.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) async fn recover_elicitation(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        child: &Arc<ChildAgent>,
+        agent_request_id: Id,
+        params: Value,
+        permission_id: String,
+        mut request: Value,
+        decided: Option<Value>,
+        incarnation: &str,
+        floored: bool,
+        log_cancel: bool,
+    ) {
+        if floored {
+            let _ = child.respond(agent_request_id.clone(), Ok(json!({"action": "cancel"}))).await;
+            self.finish_agent_request(session, &agent_request_id, Some(incarnation));
+            return;
+        }
+        let form = match parse_form(&params) {
+            Ok((form, _)) => form,
+            Err(why) => {
+                let _ = child
+                    .respond(agent_request_id.clone(), Err(RpcError::invalid_params(why)))
+                    .await;
+                self.finish_agent_request(session, &agent_request_id, Some(incarnation));
+                return;
+            }
+        };
+        if let Some(outcome) = decided {
+            if log_cancel {
+                self.append(
+                    session,
+                    "mux",
+                    "permission_decision",
+                    json!({"permissionId": permission_id, "outcome": outcome.clone()}),
+                );
+            }
+            let answer = reply(&form, &super::hosts::permission_answer(outcome));
+            let _ = child.respond(agent_request_id.clone(), Ok(answer)).await;
+            self.finish_agent_request(session, &agent_request_id, Some(incarnation));
+            return;
+        }
+
+        super::questions::normalize(&mut request, Self::preview_format(session));
+        self.stamp_permission_display(session, &mut request);
+        let (tx, rx) = oneshot::channel();
+        let decision_nonce = super::person::new_nonce();
+        let key =
+            super::permission_groups::AgentRequestKey::new(Some(incarnation), &agent_request_id);
+        let admitted = {
+            let mut state = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
+            if state.cancelled_requests.remove(&key) {
+                false
+            } else {
+                state.pending.insert(
+                    permission_id.clone(),
+                    PendingPermission {
+                        ancestor_may_answer: false,
+                        request: request.clone(),
+                        reply: tx,
+                        decision_nonce: decision_nonce.clone(),
+                        prev_status: SessionStatus::Waiting,
+                        agent_request: Some(agent_request_id.clone()),
+                        agent_host_incarnation: Some(incarnation.to_owned()),
+                    },
+                );
+                true
+            }
+        };
+        if !admitted {
+            self.append(
+                session,
+                "mux",
+                "permission_decision",
+                json!({"permissionId": permission_id, "outcome": {"outcome": "cancelled"}}),
+            );
+            let _ = child.respond(agent_request_id.clone(), Ok(json!({"action": "cancel"}))).await;
+            self.finish_agent_request(session, &agent_request_id, Some(incarnation));
+            return;
+        }
+        self.append(
+            session,
+            "mux",
+            "permission_reissued",
+            json!({
+                "permissionId": permission_id,
+                "decisionNonce": decision_nonce,
+                "personInstance": self.person.instance(),
+                "request": request.clone(),
+                "agentRequestId": agent_request_id.clone(),
+            }),
+        );
+        self.set_waiting(session, super::WaitReason::of_request(&request));
+        self.refresh_parent_asks_below(session);
+        let hub = self.clone();
+        let s = session.clone();
+        let c = child.clone();
+        let incarnation = incarnation.to_owned();
+        // Owned by the hub's scope (check-spawn-owner): a wait for the person's answer, so the
+        // hub's close drops it, and the next start recovers the still-pending elicitation again.
+        self.scope.spawn_until_cancelled("elicitation-recovered-answer", async move {
+            let mut outcome = rx.await.unwrap_or_else(|_| json!({"outcome": "cancelled"}));
+            let answered_by =
+                outcome.as_object_mut().and_then(|o| o.remove(super::person::ANSWERED_BY_SLOT));
+            let mut decision = json!({"permissionId": permission_id, "outcome": outcome.clone()});
+            if let Some(by) = answered_by {
+                decision.set("answeredBy", by);
+            }
+            hub.append(&s, "mux", "permission_decision", decision);
+            {
+                let state = s.permissions.lock().unwrap_or_else(|e| e.into_inner());
+                hub.settle_after_ask(&s, &state, || {
+                    if s.turn().is_some() {
+                        super::NotWaiting::Running
+                    } else {
+                        super::NotWaiting::Ready
+                    }
+                });
+            }
+            let answer = reply(&form, &super::hosts::permission_answer(outcome));
+            let _ = c.respond(agent_request_id.clone(), Ok(answer)).await;
+            hub.finish_agent_request(&s, &agent_request_id, Some(&incarnation));
+        });
     }
 }
 

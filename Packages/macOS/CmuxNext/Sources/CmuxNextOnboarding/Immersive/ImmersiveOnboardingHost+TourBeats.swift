@@ -10,9 +10,11 @@ extension ImmersiveOnboardingHostImpl {
         shortcutTask = nil
         urlWatchTask?.cancel()
         urlWatchTask = nil
+        guard !Task.isCancelled, !isClosingForExit else { return }
         guard await waitForAppAndDaemon(maxAttempts: 250, intervalMs: 40) else { return }
+        setPersonalizeBackgroundComposerHidden(false)
         await applyTourDemoSettings()
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, !isClosingForExit else { return }
         ensureSidebarVisible()
 
         if splashPreStaged,
@@ -23,24 +25,25 @@ extension ImmersiveOnboardingHostImpl {
             applyTourSidebarFilter()
             adapter.setNewTabPrewarm(count: 1)
             if adapter.activeWorkspaceID() != webappID {
-                await selectWorkspaceAndWait(webappID)
+                guard await selectWorkspaceAndWait(webappID) else { return }
             }
+            guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == webappID else { return }
             await collapseExtraPanesLeavingAgentChat()
             if !adapter.hasActiveAgentChatView(),
                let paneID = adapter.focusedOrFirstPaneID() {
                 adapter.openAgentChatReplacingBlankNewTab(inPaneID: paneID)
             }
             await OnboardingClock.pause(milliseconds: 60)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == webappID else { return }
             await adapter.lockWorkspaceDisplayName(id: webappID, name: "webapp")
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == webappID else { return }
             adapter.promoteCurrentNewTabToChat()
             await OnboardingClock.pause(milliseconds: 260)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, !isClosingForExit, adapter.mountedWorkspaceID() == webappID else { return }
             beat1ReplayStartedDuringZoom = false
             let replayed = await runChatReplayNow(scenario: "webapp")
-            if replayed, let onCompleted, !Task.isCancelled {
-                if await waitForBeat1ReplayDone(), !Task.isCancelled {
+            if replayed, let onCompleted, !Task.isCancelled, !isClosingForExit {
+                if await waitForBeat1ReplayDone(), !Task.isCancelled, !isClosingForExit {
                     onCompleted()
                 }
             }
@@ -64,25 +67,33 @@ extension ImmersiveOnboardingHostImpl {
             tourBrowserSurface = nil
             if let oldWebapp = workspaceIDByName.removeValue(forKey: "webapp") {
                 await adapter.closeWorkspaces([oldWebapp])
+                if !adapter.workspaceExists(oldWebapp) {
+                    createdWorkspaceIDs.removeAll { $0 == oldWebapp }
+                }
             }
         }
+        guard !Task.isCancelled, !isClosingForExit else { return }
 
         ensureSidebarVisible()
 
         _ = await ensureDemoWorkspace(name: "docs-site", withAgentChat: false)
+        await waitForDedicatedWindowIfNeeded()
         _ = await ensureDemoWorkspace(name: "checkout-api", withAgentChat: true)
         if let webappID = await ensureDemoWorkspace(name: "webapp", withAgentChat: true) {
+            await waitForDedicatedWindowIfNeeded()
+            guard !Task.isCancelled, !isClosingForExit else { return }
+            ensureSidebarVisible()
             applyTourSidebarFilter()
             adapter.setNewTabPrewarm(count: 1)
-            await selectWorkspaceAndWait(webappID)
+            guard await selectWorkspaceAndWait(webappID), !Task.isCancelled, !isClosingForExit else { return }
             if !adapter.hasActiveAgentChatView(),
                let paneID = adapter.focusedOrFirstPaneID() {
                 adapter.openAgentTab(inPaneID: paneID)
             }
             splashPreStaged = true
             let replayed = await runChatReplayNow(scenario: "webapp")
-            if replayed, let onCompleted, !Task.isCancelled {
-                if await waitForBeat1ReplayDone(), !Task.isCancelled {
+            if replayed, let onCompleted, !Task.isCancelled, !isClosingForExit {
+                if await waitForBeat1ReplayDone(), !Task.isCancelled, !isClosingForExit {
                     onCompleted()
                 }
             }
@@ -93,8 +104,9 @@ extension ImmersiveOnboardingHostImpl {
     func waitForBeat1ReplayDone() async -> Bool {
         let script = "return Boolean(window.__cmuxOnbBeat1Done);"
         for _ in 0..<560 {
-            guard !Task.isCancelled else { return false }
-            if let done = await adapter.callAgentChatScript(script, arguments: [:], inPaneID: nil, timeoutMs: 400) as? Bool,
+            guard !Task.isCancelled, !isClosingForExit else { return false }
+            if isTrackedDemoWorkspace(adapter.mountedWorkspaceID()),
+               let done = await adapter.callAgentChatScript(script, arguments: [:], inPaneID: nil, timeoutMs: 400) as? Bool,
                done {
                 return true
             }
@@ -116,28 +128,34 @@ extension ImmersiveOnboardingHostImpl {
         urlWatchTask?.cancel()
         urlWatchTask = nil
         didSendTerminalWelcome = false
-        guard adapter.realAppWindow() != nil else { return }
+        guard !Task.isCancelled, !isClosingForExit else { return }
+        guard await waitForAppAndDaemon(maxAttempts: 250, intervalMs: 40) else { return }
+        setPersonalizeBackgroundComposerHidden(false)
+        await ImmersiveDemoContent.writeTempText(
+            ImmersiveDemoContent.beat2TermScriptBody,
+            toPath: ImmersiveDemoContent.beat2TermScriptPath
+        )
         await applyTourDemoSettings()
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, !isClosingForExit else { return }
         ensureSidebarVisible()
 
         if workspaceIDByName["webapp"] == nil || didSplitBrowserForTour || didSplitTerminalForTour {
             await runTourBeat1()
         } else if let webappID = workspaceIDByName["webapp"] {
-            await selectWorkspaceAndWait(webappID)
+            _ = await selectWorkspaceAndWait(webappID)
         }
 
-        guard let webappID = workspaceIDByName["webapp"] else { return }
+        guard !Task.isCancelled, !isClosingForExit, let webappID = workspaceIDByName["webapp"] else { return }
         let baselinePTYs = Set(adapter.ptySurfaceIDs(inWorkspace: webappID))
 
         urlWatchTask = Task { [weak self] in
             var reportedSplitRight = false
-            var reportedBrowser = false
+            var reportedOmnibar = false
             var reportedWebsite = false
             var reportedSplitDown = false
             var reportedTerminal = false
 
-            while let self, !Task.isCancelled {
+            while let self, !Task.isCancelled, !self.isClosingForExit {
                 let daemonPanes = self.adapter.daemonPaneCount(inWorkspace: webappID)
                 let mountedPanes = self.adapter.mountedPaneCount()
 
@@ -147,18 +165,19 @@ extension ImmersiveOnboardingHostImpl {
                     onStepCompleted("splitRight")
                 }
 
-                if !reportedBrowser, self.adapter.findAnyBrowserTab(inWorkspace: webappID) != nil {
-                    if !reportedSplitRight {
-                        reportedSplitRight = true
-                        onStepCompleted("splitRight")
-                    }
-                    reportedBrowser = true
+                if reportedSplitRight, !reportedOmnibar, self.isOmnibarFocusedInRealWindow() {
+                    reportedOmnibar = true
                     self.didSplitBrowserForTour = true
-                    onStepCompleted("openBrowser")
+                    onStepCompleted("focusLocation")
                 }
 
-                if reportedBrowser, !reportedWebsite,
+                if reportedSplitRight, !reportedWebsite,
                    let match = self.adapter.findBrowserTabWithRealWebsite(inWorkspace: webappID) {
+                    if !reportedOmnibar {
+                        reportedOmnibar = true
+                        self.didSplitBrowserForTour = true
+                        onStepCompleted("focusLocation")
+                    }
                     reportedWebsite = true
                     self.tourBrowserTabID = match.tabID
                     if let surface = match.surfaceID {
@@ -188,7 +207,8 @@ extension ImmersiveOnboardingHostImpl {
                         self.didSendTerminalWelcome = true
                         Task { [weak self] in
                             await OnboardingClock.pause(milliseconds: 320)
-                            await self?.adapter.sendTerminalText(
+                            guard let self, !self.isClosingForExit, self.workspaceIDByName["webapp"] == webappID else { return }
+                            await self.adapter.sendTerminalText(
                                 ImmersiveDemoContent.welcomeTerminalCommand,
                                 toSurface: ptySurface
                             )
@@ -216,18 +236,20 @@ extension ImmersiveOnboardingHostImpl {
         computerUseTask = nil
         urlWatchTask?.cancel()
         urlWatchTask = nil
-        guard adapter.realAppWindow() != nil else { return }
+        guard !Task.isCancelled, !isClosingForExit else { return }
+        guard await waitForAppAndDaemon(maxAttempts: 250, intervalMs: 40) else { return }
+        setPersonalizeBackgroundComposerHidden(false)
         await applyTourDemoSettings()
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, !isClosingForExit else { return }
         ensureSidebarVisible()
 
         if workspaceIDByName["webapp"] == nil {
             await runTourBeat1()
         }
         if let webappID = workspaceIDByName["webapp"] {
-            await selectWorkspaceAndWait(webappID)
+            _ = await selectWorkspaceAndWait(webappID)
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, !isClosingForExit else { return }
 
         _ = await runChatReplayNow(scenario: "webapp-cu-prepare")
         guard !Task.isCancelled else { return }
@@ -294,13 +316,13 @@ extension ImmersiveOnboardingHostImpl {
         guard let searchURL = ImmersiveDemoContent.computerUseSearchURL else { return }
 
         let finishBrowserUseAndRunComputerUse: @MainActor () -> Void = { [weak self] in
-            guard let self else { return }
+            guard let self, !self.isClosingForExit else { return }
             self.startChatReplay(scenario: "webapp-cu-done")
             self.computerUseTask?.cancel()
             self.computerUseTask = Task { [weak self] in
                 guard let self else { return }
                 await OnboardingClock.pause(milliseconds: 460)
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, !self.isClosingForExit else { return }
 
                 _ = await self.runChatReplayNow(scenario: "webapp-calc-prepare")
                 guard !Task.isCancelled else { return }
@@ -421,9 +443,11 @@ extension ImmersiveOnboardingHostImpl {
         jumpWatchTask?.cancel()
         jumpWatchTask = nil
 
+        guard !Task.isCancelled, !isClosingForExit else { return }
         guard await waitForAppAndDaemon(maxAttempts: 250, intervalMs: 40) else { return }
+        setPersonalizeBackgroundComposerHidden(false)
         await applyTourDemoSettings()
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, !isClosingForExit else { return }
         ensureSidebarVisible()
 
         if workspaceIDByName["webapp"] == nil || workspaceIDByName["checkout-api"] == nil {
@@ -431,17 +455,19 @@ extension ImmersiveOnboardingHostImpl {
         }
 
         if let webappID = workspaceIDByName["webapp"] {
-            await selectWorkspaceAndWait(webappID)
+            _ = await selectWorkspaceAndWait(webappID)
         }
 
-        guard let targetID = workspaceIDByName["checkout-api"] else { return }
+        guard !Task.isCancelled, !isClosingForExit, let targetID = workspaceIDByName["checkout-api"] else { return }
         if let pendingApi = apiConfirmTask {
             _ = await pendingApi.value
             apiConfirmTask = nil
         }
+        guard !Task.isCancelled, !isClosingForExit else { return }
         await prewarmCheckoutApiInBackground(apiID: targetID)
 
         await OnboardingClock.pause(milliseconds: 350)
+        guard !Task.isCancelled, !isClosingForExit else { return }
 
         adapter.sendDaemonNotification(
             inWorkspace: targetID,
@@ -457,7 +483,7 @@ extension ImmersiveOnboardingHostImpl {
         }
 
         jumpWatchTask = Task { [weak self] in
-            while let self, !Task.isCancelled {
+            while let self, !Task.isCancelled, !self.isClosingForExit {
                 if self.adapter.activeWorkspaceID() == targetID && !self.adapter.isShowingTopPage() {
                     onUserJumped()
                     await self.setupCheckoutApiLayout(apiID: targetID)
@@ -472,20 +498,20 @@ extension ImmersiveOnboardingHostImpl {
     private func focusCheckoutApiNewMessage() async {
         let script = "return Boolean(window.__cmuxOnbFocusNewMessage && window.__cmuxOnbFocusNewMessage());"
         for delayMs in [60, 220, 480] {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, !isClosingForExit else { return }
             await OnboardingClock.pause(milliseconds: delayMs)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, !isClosingForExit, isTrackedDemoWorkspace(adapter.mountedWorkspaceID()) else { return }
             _ = await adapter.callAgentChatScript(script, arguments: [:], inPaneID: nil, timeoutMs: 400)
         }
     }
 
     private func setupCheckoutApiLayout(apiID: String) async {
         for _ in 0..<25 {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, !isClosingForExit else { return }
             if adapter.mountedWorkspaceID() == apiID { break }
             await OnboardingClock.pause(milliseconds: 40)
         }
-        guard !Task.isCancelled,
+        guard !Task.isCancelled, !isClosingForExit,
               workspaceIDByName["checkout-api"] == apiID,
               adapter.mountedWorkspaceID() == apiID else { return }
 
@@ -495,7 +521,7 @@ extension ImmersiveOnboardingHostImpl {
             var resolvedChatPaneID = adapter.agentChatPaneID()
             if resolvedChatPaneID == nil {
                 for _ in 0..<30 {
-                    guard !Task.isCancelled,
+                    guard !Task.isCancelled, !isClosingForExit,
                           workspaceIDByName["checkout-api"] == apiID,
                           adapter.mountedWorkspaceID() == apiID else { return }
                     if let found = adapter.agentChatPaneID() {
@@ -505,14 +531,22 @@ extension ImmersiveOnboardingHostImpl {
                     await OnboardingClock.pause(milliseconds: 50)
                 }
             }
-            guard !Task.isCancelled,
+            guard !Task.isCancelled, !isClosingForExit,
                   workspaceIDByName["checkout-api"] == apiID,
                   adapter.mountedWorkspaceID() == apiID,
                   let chatPaneID = resolvedChatPaneID ?? adapter.focusedOrFirstPaneID() else { return }
 
+            apiReplayTask?.cancel()
             let chatReplayTask = Task { [weak self] in
-                guard let self else { return }
+                guard let self, !self.isClosingForExit else { return }
                 _ = await self.runChatReplayNow(scenario: "api", targetPaneID: chatPaneID)
+            }
+            apiReplayTask = chatReplayTask
+            defer {
+                chatReplayTask.cancel()
+                if self.apiReplayTask == chatReplayTask {
+                    self.apiReplayTask = nil
+                }
             }
 
             var createdBrowserSurface: String?
@@ -529,7 +563,7 @@ extension ImmersiveOnboardingHostImpl {
 
             var rightPaneID: String?
             for _ in 0..<40 {
-                guard !Task.isCancelled,
+                guard !Task.isCancelled, !isClosingForExit,
                       workspaceIDByName["checkout-api"] == apiID,
                       adapter.mountedWorkspaceID() == apiID else { return }
                 if rightPaneID == nil {
@@ -543,14 +577,17 @@ extension ImmersiveOnboardingHostImpl {
 
             if let rightPaneID {
                 await OnboardingClock.pause(milliseconds: 80)
-                guard !Task.isCancelled,
+                guard !Task.isCancelled, !isClosingForExit,
                       workspaceIDByName["checkout-api"] == apiID,
                       adapter.mountedWorkspaceID() == apiID else { return }
 
-                await ImmersiveDemoContent.ensureTempScript(
+                await ImmersiveDemoContent.writeTempText(
                     ImmersiveDemoContent.checkoutApiTermScriptBody,
-                    atPath: ImmersiveDemoContent.checkoutApiTermScriptPath
+                    toPath: ImmersiveDemoContent.checkoutApiTermScriptPath
                 )
+                guard !Task.isCancelled, !isClosingForExit,
+                      workspaceIDByName["checkout-api"] == apiID,
+                      adapter.mountedWorkspaceID() == apiID else { return }
                 if await adapter.createDirectTerminalAndSplitDown(
                     inWorkspace: apiID,
                     argv: ["/bin/sh", ImmersiveDemoContent.checkoutApiTermScriptPath],
@@ -567,10 +604,10 @@ extension ImmersiveOnboardingHostImpl {
                         Task { [weak self] in
                             guard let self else { return }
                             for _ in 0..<25 {
-                                guard !Task.isCancelled, self.workspaceIDByName["checkout-api"] == apiID else { return }
+                                guard !Task.isCancelled, !self.isClosingForExit, self.workspaceIDByName["checkout-api"] == apiID else { return }
                                 if let ptySurface = self.adapter.firstConfirmedNewPTY(inWorkspace: apiID, excluding: baselinePTYs) {
                                     await OnboardingClock.pause(milliseconds: 220)
-                                    guard self.workspaceIDByName["checkout-api"] == apiID else { return }
+                                    guard !self.isClosingForExit, self.workspaceIDByName["checkout-api"] == apiID else { return }
                                     await self.adapter.sendTerminalText(
                                         ImmersiveDemoContent.checkoutApiTerminalCommand,
                                         toSurface: ptySurface
@@ -584,7 +621,7 @@ extension ImmersiveOnboardingHostImpl {
                 }
 
                 await OnboardingClock.pause(milliseconds: 40)
-                guard !Task.isCancelled,
+                guard !Task.isCancelled, !isClosingForExit,
                       workspaceIDByName["checkout-api"] == apiID,
                       adapter.mountedWorkspaceID() == apiID else { return }
                 adapter.focusPane(chatPaneID, refreshAttention: true)
@@ -594,7 +631,7 @@ extension ImmersiveOnboardingHostImpl {
                     Task { [weak self] in
                         guard let self else { return }
                         await OnboardingClock.pause(milliseconds: 80)
-                        guard self.workspaceIDByName["checkout-api"] == apiID else { return }
+                        guard !self.isClosingForExit, self.workspaceIDByName["checkout-api"] == apiID else { return }
                         let tabID = surfaceToLoad.flatMap { self.adapter.findBrowserTabID(forSurface: $0) }
                             ?? self.adapter.findAnyBrowserTab(inWorkspace: apiID)?.tabID
                         if let tabID {
@@ -618,6 +655,7 @@ extension ImmersiveOnboardingHostImpl {
     // MARK: - Personalize & Shortcuts
 
     public func previewWorkStyle(_ style: WorkStyle) {
+        guard !isClosingForExit else { return }
         adapter.tidyOnboardingTabs()
         let info = adapter.paneTabInfos(inPaneID: nil)
         let cur = info.tabs.first { $0.id == info.selectedID }
@@ -635,7 +673,8 @@ extension ImmersiveOnboardingHostImpl {
             if let blankID {
                 Task { [weak self] in
                     await OnboardingClock.pause(milliseconds: 90, reason: "close-blank-workstyle")
-                    self?.adapter.closeTabs([blankID], inPaneID: nil)
+                    guard let self, !self.isClosingForExit else { return }
+                    self.adapter.closeTabs([blankID], inPaneID: nil)
                 }
             }
         case .gui:
@@ -659,14 +698,15 @@ extension ImmersiveOnboardingHostImpl {
                 if personalizeComposerHidden { setPersonalizeBackgroundComposerHidden(true) }
                 Task { [weak self] in
                     await OnboardingClock.pause(milliseconds: 90, reason: "close-pty-workstyle")
-                    self?.adapter.closeTabs([ptyID], inPaneID: nil)
+                    guard let self, !self.isClosingForExit else { return }
+                    self.adapter.closeTabs([ptyID], inPaneID: nil)
                 }
             }
         }
     }
 
     public func performTourShortcut(_ actionID: String) {
-        guard adapter.realAppWindow() != nil else { return }
+        guard !isClosingForExit, adapter.realAppWindow() != nil else { return }
         if actionID == "visitWebsite" {
             adapter.focusRealWindow()
         }
@@ -676,9 +716,24 @@ extension ImmersiveOnboardingHostImpl {
         case "splitRight":
             didSplitBrowserForTour = true
             performInternalAction("splitRight")
-        case "openBrowser":
+        case "focusLocation":
             didSplitBrowserForTour = true
-            performInternalAction("openBrowser")
+            adapter.focusRealWindow()
+            if let rightPaneID = rightTourPaneID() {
+                adapter.focusPane(rightPaneID, refreshAttention: false)
+                performInternalAction("focusLocation", paneTargetID: rightPaneID)
+            }
+            shortcutTask = Task { [weak self] in
+                for _ in 0..<12 {
+                    await OnboardingClock.pause(milliseconds: 50, reason: "focus-location-retry")
+                    guard let self, !Task.isCancelled, !self.isClosingForExit else { return }
+                    if self.isOmnibarFocusedInRealWindow() { return }
+                    guard let rightPaneID = self.rightTourPaneID() else { continue }
+                    self.adapter.focusRealWindow()
+                    self.adapter.focusPane(rightPaneID, refreshAttention: false)
+                    self.performInternalAction("focusLocation", paneTargetID: rightPaneID)
+                }
+            }
         case "visitWebsite":
             if let url = URL(string: "https://cmux.com") {
                 if let match = adapter.findAnyBrowserTab(inWorkspace: webappID) {
@@ -686,7 +741,23 @@ extension ImmersiveOnboardingHostImpl {
                     tourBrowserTabID = match.tabID
                     if let s = match.surfaceID { tourBrowserSurface = s }
                 } else {
-                    performInternalAction("openBrowser", urlArgument: "https://cmux.com")
+                    let rightPaneID = rightTourPaneID() ?? adapter.focusedOrFirstPaneID()
+                    if let rightPaneID {
+                        adapter.focusPane(rightPaneID, refreshAttention: false)
+                    }
+                    let blankNewTabs = adapter.paneTabInfos(inPaneID: rightPaneID).tabs
+                        .filter(\.isNewTab)
+                        .map(\.id)
+                    performInternalAction("openBrowser", paneTargetID: rightPaneID, urlArgument: "https://cmux.com")
+                    if !blankNewTabs.isEmpty, let rightPaneID {
+                        Task { [weak self] in
+                            await OnboardingClock.pause(milliseconds: 140)
+                            guard let self, !self.isClosingForExit else { return }
+                            let now = self.adapter.paneTabInfos(inPaneID: rightPaneID)
+                            guard now.tabs.count + now.pageTabIDs.count > blankNewTabs.count else { return }
+                            self.adapter.closeTabs(blankNewTabs, inPaneID: rightPaneID)
+                        }
+                    }
                 }
             }
         case "splitDown":
@@ -701,7 +772,14 @@ extension ImmersiveOnboardingHostImpl {
             if let paneID = targetPaneID {
                 adapter.focusPane(paneID, refreshAttention: false)
                 didSendTerminalWelcome = true
-                adapter.openTerminalTab(inPaneID: paneID, typing: ImmersiveDemoContent.welcomeTerminalCommand)
+                Task { [weak self] in
+                    await ImmersiveDemoContent.writeTempText(
+                        ImmersiveDemoContent.beat2TermScriptBody,
+                        toPath: ImmersiveDemoContent.beat2TermScriptPath
+                    )
+                    guard let self, !self.isClosingForExit else { return }
+                    self.adapter.openTerminalTab(inPaneID: paneID, typing: ImmersiveDemoContent.welcomeTerminalCommand)
+                }
             } else {
                 performInternalAction("newSurface")
             }
@@ -713,13 +791,30 @@ extension ImmersiveOnboardingHostImpl {
                 Task { [weak self] in
                     guard let self else { return }
                     await OnboardingClock.pause(milliseconds: 60)
+                    guard !self.isClosingForExit, self.workspaceIDByName["checkout-api"] == apiID else { return }
                     if self.adapter.activeWorkspaceID() != apiID {
-                        await self.selectWorkspaceAndWait(apiID)
+                        _ = await self.selectWorkspaceAndWait(apiID)
                     }
                 }
             }
         default:
             performInternalAction(actionID)
         }
+    }
+
+    private func rightTourPaneID() -> String? {
+        if let chatPaneID = adapter.agentChatPaneID() {
+            return adapter.firstOtherPaneID(excluding: chatPaneID)
+        }
+        return adapter.mountedPaneIDs().dropFirst().first
+    }
+
+    private func isOmnibarFocusedInRealWindow() -> Bool {
+        guard let appWindow = adapter.realAppWindow(),
+              let textView = appWindow.firstResponder as? NSTextView,
+              let delegate = textView.delegate else {
+            return false
+        }
+        return String(describing: type(of: delegate)).contains("AddressField")
     }
 }

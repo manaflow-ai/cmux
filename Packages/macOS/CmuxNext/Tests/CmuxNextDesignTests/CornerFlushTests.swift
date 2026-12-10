@@ -23,18 +23,19 @@ import Testing
         let before = (design.densityTokens, design.chromeStyle)
         defer { (design.densityTokens, design.chromeStyle) = before }
         design.densityTokens = DensityPreset.cozy.tokens
-        for style in [ChromeStyle.flat, .default] {
+        for style in [ChromeStyle.shell, .connectedTabSheet] {
             design.chromeStyle = style
             #expect(CornerFlush.current == .flush, "\(style)")
         }
-        design.chromeStyle = .floating
-        #expect(CornerFlush.current == .off, "floating panes keep their cards")
         design.chromeStyle = .flat
-        design.densityTokens = .compact
-        #expect(CornerFlush.current == .off, "compact keeps the pill")
+        #expect(CornerFlush.current == .off, "flat keeps edge-to-edge panes")
     }
 
     @Test func tightHasNoGapOnTheSidebarSide() {
+        let design = DesignSettings.shared
+        let before = design.chromeStyle
+        defer { design.chromeStyle = before }
+        design.chromeStyle = .flat
         #expect(CornerFlush.tight.sidebarGap == 0)
         #expect(CornerFlush.flush.sidebarGap == CornerFlush.flush.gap)
         #expect(CornerFlush.off.sidebarGap == nil)
@@ -77,10 +78,11 @@ import Testing
     @Test(arguments: [1.0, 2.0])
     func transparentCornersReceiveOneShade(scale: Double) throws {
         let design = DesignSettings.shared
-        let before = (design.densityTokens, design.chromeStyle, design.tabBarPosition, design.titleAreaContrast, design.titleAreaTone)
-        defer { (design.densityTokens, design.chromeStyle, design.tabBarPosition, design.titleAreaContrast, design.titleAreaTone) = before }
+        let before = (design.densityTokens, design.chromeStyle, design.cornerFlush, design.tabBarPosition, design.titleAreaContrast, design.titleAreaTone)
+        defer { (design.densityTokens, design.chromeStyle, design.cornerFlush, design.tabBarPosition, design.titleAreaContrast, design.titleAreaTone) = before }
         design.densityTokens = DensityPreset.cozy.tokens
         design.chromeStyle = .flat
+        design.cornerFlush = .flush
         design.tabBarPosition = .top
         design.titleAreaContrast = 1
         design.titleAreaTone = .subtleTone

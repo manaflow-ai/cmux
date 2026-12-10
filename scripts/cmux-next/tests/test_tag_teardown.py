@@ -121,6 +121,18 @@ class MatchTests(unittest.TestCase):
         self.assertEqual(self.matched(rows, records=records), [12, 20, 21, 30, 31])
         self.assertEqual(self.matched(rows), [12])
 
+    def test_a_holder_marked_with_the_app_alone_is_found_by_its_socket(self):
+        # holder_owner_args: a holder's mark is `<bundle>:<tag>`, no daemon pid (it outlives every daemon). It is the
+        # tag's by its socket, never taken for a host, and a holder of another root with the same mark is not the tag's.
+        marked = f"{HOLDER} --owner {BUNDLE}:sweep"
+        rows = table((12, 1, f"{APP}{TUI}"), (30, 1, marked), (31, 30, "-zsh"),
+                     (40, 1, f"cmux-holder --socket /tmp/cmux-hd-501/cd.sock --owner {BUNDLE}:sweep"), (41, 40, "-zsh"))
+        teardown = self.teardown()
+        records = tag_teardown.Records(holder_sockets={"/tmp/cmux-hd-501/ab.sock"})
+        self.assertEqual(self.matched(rows, teardown, records=records), [12, 30, 31])
+        self.assertEqual(teardown.seen[(30, START)][1], "holder")
+        self.assertIsNone(tag_teardown.OWNER.search(marked), "no `@<pid>`: never read as a host's owner")
+
     def test_the_host_roots_name_their_hosts_and_holder_socket(self):
         # unix terminal_host_root: <state root>/terminal-hosts-<token>; the holder's socket is fnv1a of that path.
         with tempfile.TemporaryDirectory() as state:

@@ -298,9 +298,9 @@ test("a failed turn's card goes once a later turn finishes, and comes back if th
   // The footer row stays: the turn is history, not gone.
   expect(host.querySelector(".cv-turn-actions")).not.toBeNull();
 
-  // A later turn that is still running or failed too does not clear it.
-  const running = footers([...failedTurn, prompt("p2", 230_000), answer("a2", 240_000)]);
-  expect(running[0]!.recovered).toBeUndefined();
+  // A later turn that failed too, with no answer, does not clear it.
+  const asked = footers([...failedTurn, prompt("p2", 230_000)]);
+  expect(asked[0]!.recovered).toBeUndefined();
   const failedAgain = footers([...failedTurn, prompt("p2", 230_000), summary("s2", 250_000)]);
   expect(failedAgain.map((row) => row.recovered)).toEqual([undefined, undefined]);
   // A stopped later turn is not a success either.
@@ -361,4 +361,85 @@ test("the card's × closes it for good, and only that chat's turn", async () => 
   // Another chat's turn with the same row id (row ids are unique only within a chat) keeps its card.
   await act(async () => root.render(inChat("chat-b", row!)));
   expect(host.querySelector(".cv-turn-error")).not.toBeNull();
+});
+
+// Lawrence, 2026-12-07 (Chief 66350, a "Waiting for capacity, any moment now" card above the
+// continuation already answering): "we have capacity now but the error message still exists…
+// applies to all our error messages". A failed turn's card is the failure's state, not history: once
+// the agent answers again after it, whatever cut that turn is gone, so the card goes then, while that
+// later turn still runs, not only when it finishes. Its "Failed after …" line stays as the history.
+const KINDS: [kind: string, error: string][] = [
+  ["capacity", CAPACITY],
+  ["rate limit", "API Error: 429 rate_limit_error: This request would exceed your rate limit"],
+  ["gateway", "API Error: 503 no non-exhausted claude accounts available; next account frees up in 29m"],
+  ["connection", "stream disconnected before completion: error sending request"],
+  ["sign-in", "Invalid API key · Please run /login"],
+];
+for (const [kind, error] of KINDS)
+  test(`${kind}: the failed card goes once the agent answers again, while that later turn still runs`, async () => {
+    const failedTurn = [prompt("p1", 1_000), answer("a1", 30_000), summary("s1", 223_000, { error })];
+    // The chat went on (Continue, acpmux's own continuation, a new message) and the agent answers.
+    const [failed] = footers([...failedTurn, prompt("p2", 230_000), answer("a2", 240_000)]);
+    expect(failed!.recovered).toBe(true);
+    await act(async () => root.render(<TurnFooter row={failed!} />));
+    expect(host.querySelector(".cv-turn-error")).toBeNull();
+    // Asked, no answer yet: the failure may still hold, so its card stays.
+    const [held] = footers([...failedTurn, prompt("p2", 230_000)]);
+    expect(held!.recovered).toBeUndefined();
+  });
+
+test("capacity: the wait card goes once the continuation answers, though acpmux's wait still names the turn", async () => {
+  const { CapacityWaitContext } = await import("../src/agent-session/acpmux/capacityWait");
+  const failedTurn = [prompt("p1", 1_000, { turnId: "t1" }), answer("a1", 30_000), summary("s1", 223_000, { turnId: "t1" })];
+  const wait = { reason: "capacity" as const, turnId: "t1", error: "Selected model is at capacity." };
+  const waitCard = async (row: AcpmuxRow) => {
+    await act(async () =>
+      root.render(
+        <CapacityWaitContext.Provider value={wait}>
+          <TurnFooter row={row} />
+        </CapacityWaitContext.Provider>,
+      ),
+    );
+    return host.querySelector(".cv-capacity-wait");
+  };
+  // Still waiting: the calm wait, no red card.
+  const [waiting] = footers(failedTurn);
+  expect(await waitCard(waiting!)).not.toBeNull();
+  expect(host.querySelector(".cv-turn-error")).toBeNull();
+  // The continuation answers (a hidden prompt opens its turn): neither the wait nor the red card.
+  const [answered] = footers([...failedTurn, prompt("p1~resume-1", 230_000, { incoming: { kind: "hidden" } }), answer("a2", 240_000)]);
+  expect(await waitCard(answered!)).toBeNull();
+  expect(host.querySelector(".cv-turn-error")).toBeNull();
+});
+
+test("a recovered mark lands as soon as the later turn's answer streams in, not at its end", async () => {
+  const { turnViewFrom } = await import("../src/agent-session/acpmux/conversation/turns");
+  const base = [prompt("p1", 1_000), answer("a1", 30_000), summary("s1", 223_000), prompt("p2", 230_000)];
+  const folds = new Set<string>();
+  const first = turnViewFrom(base, folds, { now: 300_000, working: true });
+  expect(first.rows.find((row) => row.id === "s1")!.recovered).toBeUndefined();
+  const next = turnViewFrom([...base, answer("a2", 240_000)], folds, { now: 300_000, working: true }, first);
+  expect(next.rows.find((row) => row.id === "s1")!.recovered).toBe(true);
+});
+
+// The continuation thinks before it writes: acpmux ends the wait then (tap.rs `from_the_model`), so
+// no red card takes the wait's place. It stays gone when that turn fails too and folds the thought.
+test("capacity: no red card once the continuation thinks, before it writes", async () => {
+  const { turnViewFrom } = await import("../src/agent-session/acpmux/conversation/turns");
+  const thought = { kind: "thought" as const, text: "Reading the README headings", startedAt: 40_000, endedAt: 40_000 };
+  const resume = prompt("p1~resume-1", 35_000, { incoming: { kind: "hidden" } });
+  const thinking: AcpmuxRow = { id: "act-2", version: 1, at: 40_000, kind: "activity", items: [thought] };
+  const rows = [prompt("p1", 1_000), summary("s1", 2_000), resume, thinking];
+  const [failed] = footers(rows);
+  expect(failed!.recovered).toBe(true);
+  await act(async () => root.render(<TurnFooter row={failed!} />));
+  expect(host.querySelector(".cv-turn-error")).toBeNull();
+  const folds = new Set<string>();
+  const failedAgain = [...rows, summary("s2", 50_000), prompt("p3", 60_000)];
+  const ended = turnViewFrom(failedAgain, folds, { now: 300_000, working: true });
+  expect(ended.rows.some((row) => row.kind === "activity")).toBe(false);
+  // A later turn reuses the drawn prefix: the marker comes with it.
+  const later = turnViewFrom([...failedAgain, summary("s3", 70_000)], folds, { now: 300_000, working: true }, ended);
+  const marks = later.rows.filter((row) => row.kind === "turnSummary").map((row) => row.recovered);
+  expect(marks).toEqual([true, undefined, undefined]);
 });

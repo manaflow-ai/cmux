@@ -1,15 +1,17 @@
 /// `mobile.*` in cmux.json: phones reaching this Mac. `allowIPhoneConnections`
 /// (on by default since 2026-11-20, cmux#13742) lets the app run its cmux iPhone host while an
 /// account is signed in, so the cmux app on the same account's iPhone
-/// can open this Mac's workspaces, terminals and agent chats once the person allowed that phone.
-/// `siteDataHandoff` (off by default) shares the current Mac browser tab's cookies and site storage
+/// can do what the person can do in cmux on this Mac once the person allowed that phone.
+/// `siteDataHandoff` (on by default since T45) shares the current Mac browser tab's cookies and site storage
 /// when the person opens that tab on an iPhone. `phoneFolderAccess` (on by default) lets an iPhone the
 /// person allowed on the phone list and open the folders cmux can open on this Mac; off, hostd stops every
 /// phone's folder access at once and clears its list of allowed phones. Only the person changes these
 /// switches (agent policy `userOnly`).
 /// `autoApprovePhones` (off by default) skips that Allow for the account's own phones.
-/// `startFromPhone` (off by default) lets paired phones start cmux when it is not open, through a
+/// `startFromPhone` (on by default since T45) lets paired phones start cmux when it is not open, through a
 /// login item that holds no account credential (cmux-next-ios PROTOCOL.md "Starting cmux from a phone").
+/// T45 (Aziz, 2026-12-06: "everything should be allowed by default"): the two switches that stopped an approved
+/// phone default to on; an explicit `false` the person or MDM set still turns each one off.
 ///
 /// `terminalSizing` and `terminalSizingOrder` are this Mac's terminal sizing
 /// policy (cmux-next-ios/PROTOCOL.md "Terminal sizing policy"): which viewer's

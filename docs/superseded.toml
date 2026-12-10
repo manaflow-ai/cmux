@@ -38,20 +38,19 @@ symbols = [
   '"link",\s*"agent",\s*"move"',
 ]
 new = """
-AutoCloud's runtime (#52931, #54159): acpmux `auto_session` moves and hands back a chat (runtime/moves.rs,
-give.rs) while the machine reads the folder as a projection (`cmux link project`, cmux-projection): no
-folder copy before the chat runs, a spare claimed instead of a machine made.
+Cloud v2's move (`cloud-ts`, `moveToCloud` / `bringBack`): the working tree goes as a git bundle of only
+the objects the other side lacks, in content-addressed chunks, and the harness resumes the same session on
+the machine (cloud-ts/docs/move-and-host-calls.md). AutoCloud's acpmux `auto_session` runtime (#52931,
+#54159), the first replacement, went with the rest of Cloud v1 in #76577.
 """
 new_paths = [
-  "cmux-tui/crates/acpmux/src/auto_session/runtime/moves.rs",
-  "cmux-tui/crates/acpmux/src/auto_session/runtime/give.rs",
-  "cmux-tui/crates/acpmux/src/auto_session/runtime/projection.rs",
-  "cmux-tui/crates/cmux-tui/src/link/sync_cli/project.rs",
+  "cloud-ts/packages/client/src/move.ts",
+  "cloud-ts/docs/move-and-host-calls.md",
 ]
 why = """
 A Move to Cloud on 2026-12-03 spent most of its time in this path: listing the folder, making a new
-machine with warm spares unclaimed, and pumping the chat across, each a step AutoCloud's runtime already
-does without the wait.
+machine with warm spares unclaimed, and pumping the chat across while it was frozen. The replacement sends
+only what changed and does not freeze the chat to copy the folder.
 """
 leo = "we've already done tons of r&d on that stuff. we can't be having old nonsense use old nonsense paths (2026-12-04)"
 

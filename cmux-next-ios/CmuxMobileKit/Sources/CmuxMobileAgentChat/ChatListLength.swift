@@ -1,0 +1,192 @@
+#if os(iOS)
+import CmuxMobileDesign
+import CmuxMobileModel
+import UIKit
+
+/// How long the whole chat is, from the turns its list holds: the Workspaces list's measure
+/// (`WorkspacesListLength`), for the chat transcript.
+///
+/// The transcript holds a window of the chat's turns. The rest are on this phone's disk, before
+/// the window and after it (`AgentChatStore.turnsOnDisk`, `newerOnDisk`), or still on the Mac. So
+/// the system's scroll indicator on the list as it is shows the place in the window, and moves
+/// each time a page comes or goes. With the `chat.indicator` switch at `length` the layout keeps
+/// room for the turns it does not hold, before its first row and after its last
+/// (`ChatTranscriptLayout.room`): the indicator is at the place in the whole chat, and a finger
+/// on it travels the whole chat. The room is the layout's own spacing: no row, no cell, no item
+/// in the data source, and no turn in memory.
+///
+/// `turn` is one turn's height for the turns not held: the mean of the turns in the list the
+/// first time enough of them have their heights, taken once for a width and a text size
+/// (`forget`). A chat's turns differ far more than a list's rows do (a line, or forty screens of
+/// tool calls), so a mean taken again with each page would change the room of every turn not
+/// held under the finger on the indicator; taken once, the list's length changes at a page's
+/// turn only by what that page's turns differ from the mean by.
+///
+/// The turns on this phone's disk are counted. The turns still on the Mac are not: their number
+/// is estimated from the records the Mac has before the oldest one read
+/// (`AgentSessionSource.earlierShare`), once, and counted down as pages are read.
+@MainActor
+final class ChatListLength {
+    static let switchName = "chat.indicator"
+
+    /// Developer builds with the switch at `length` (a bench's launch environment says it with
+    /// `CMUX_MOBILE_CHAT_INDICATOR`). With VoiceOver on the list keeps its own length: VoiceOver
+    /// reads and adjusts the indicator of the rows it can reach.
+    static var isOn: Bool {
+        #if DEBUG
+        guard !UIAccessibility.isVoiceOverRunning else { return false }
+        if let asked = ProcessInfo.processInfo.environment["CMUX_MOBILE_CHAT_INDICATOR"] { return asked == "length" }
+        return UserDefaults.standard.string(forKey: DevSwitches.key(switchName)) == "length"
+        #else
+        return false
+        #endif
+    }
+
+    /// A turn's height until turns were measured: a prompt and a short answer.
+    static let guess: CGFloat = 400
+    /// Turns in the list before their mean is taken.
+    static let turnsToMeasure = 8
+    /// A page of turns on disk (`AgentChatStore.makeSpill`): a seek lands within one of the place.
+    static let pageTurns = 20
+
+    private(set) var turn: CGFloat = ChatListLength.guess
+    private(set) var isMeasured = false
+    /// The whole chat's turns as first estimated (those read, and those the Mac still has).
+    private(set) var total: Int?
+    /// The turns the Mac still has, as last counted (`turnsOnMac`).
+    private(set) var onMac = 0
+
+    /// The column width the measure was taken at.
+    private var width: CGFloat = 0
+    /// The turns read when the whole chat was last estimated.
+    private var estimatedAt = 0
+
+    /// Takes the measure from the turns in the list: their rows' `height` over `turns`, at the
+    /// column's `width`. Once for a width.
+    func measure(height: CGFloat, turns: Int, width: CGFloat) {
+        guard !isMeasured || abs(width - self.width) > 0.5, turns >= Self.turnsToMeasure, height > 0, width > 0 else { return }
+        turn = max(40, (height / CGFloat(turns)).rounded())
+        self.width = width
+        isMeasured = true
+    }
+
+    /// The text size changed: the turn is measured again from the turns at the new one.
+    func forget() { isMeasured = false }
+
+    /// The turns the Mac still has before the oldest read: the first estimate of the whole chat
+    /// (`seen` turns read, and `share` times as many not read), less the turns read since. While
+    /// the Mac has more than the estimate said, a page's worth.
+    ///
+    /// The newest turns of a chat need not have as many records as the rest, so the estimate is
+    /// taken again each time twice as many turns have been read, but never under a finger
+    /// (`held`): the list's length does not change under the indicator being dragged.
+    @discardableResult
+    func turnsOnMac(seen: Int, share: Double?, more: Bool, held: Bool) -> Int {
+        guard more else {
+            total = nil
+            onMac = 0
+            estimatedAt = 0
+            return 0
+        }
+        if let share, share.isFinite, share > 0, seen >= Self.turnsToMeasure, total == nil || (!held && seen >= estimatedAt * 2) {
+            total = seen + Int((Double(seen) * min(share, 10_000)).rounded())
+            estimatedAt = seen
+        }
+        onMac = total.map { max($0 - seen, Self.pageTurns) } ?? 0
+        return onMac
+    }
+
+    /// The room for `older` turns before the rows held and `newer` after them.
+    func room(older: Int, newer: Int) -> (before: CGFloat, after: CGFloat) {
+        (turn * CGFloat(max(0, older)), turn * CGFloat(max(0, newer)))
+    }
+}
+
+extension ChatTranscriptList {
+    /// The layout keeps room for the turns the list does not hold, from this reload on: those
+    /// on the Mac and on disk before the window and those waiting for their heights above it, and
+    /// after it those waiting, those on disk and the newest turns kept in memory past them.
+    func keepRoom(turnsInList: Int, waitingAbove: Int, waitingBelow: Int) {
+        guard let length, source.pagesHistory else { return }
+        length.measure(height: layout.rowsHeight, turns: turnsInList, width: layout.columnWidth)
+        let onMac = length.turnsOnMac(seen: store.turnsSeen, share: store.source.earlierShare, more: store.earlierOnMac,
+                                      held: collectionView.isTracking || collectionView.isDragging)
+        let pastWindow = store.newerOnDisk > 0 ? store.turns.count - store.shownTurns.count : 0
+        layout.room = length.room(older: onMac + store.turnsOnDisk + waitingAbove,
+                                  newer: waitingBelow + store.newerOnDisk + pastWindow)
+        ChatPerfSignal.gauge("chat.roomBefore", Double(layout.room.before))
+        ChatPerfSignal.gauge("chat.roomAfter", Double(layout.room.after))
+    }
+
+    /// Screens between the viewport and the rows the list holds toward `direction` (the paged
+    /// lists' measure, less the room kept for turns not held): a reader in the room is at the
+    /// rows' end, and the next page is asked for.
+    func screensToRows(_ direction: PagedListDirection) -> CGFloat {
+        let screens = collectionView.pagedScreensToEdge(direction)
+        let screen = collectionView.bounds.height
+        guard screens.isFinite, screen > 0 else { return screens }
+        let room = direction == .up ? layout.room.before : layout.room.after
+        return max(0, screens - room / screen)
+    }
+
+    /// The screen is over the room, more than a page of turns from the rows held (the scroll
+    /// indicator dragged, a long fling): the window becomes the page at that place
+    /// (`AgentChatStore.seek`), among the turns on this phone's disk. A place among the turns
+    /// still on the Mac, or nearer than a page, is reached by the pages read toward it
+    /// (`readAheadIfNear`), the window kept around the reader on the way.
+    @discardableResult
+    func seekIfOverRoom() -> Bool {
+        guard let length, loaded, !reloading, !seekLands, source.pagesHistory, !surface.holdsTranscript, !store.isSeeking,
+              !store.isLoadingEarlier, !store.isLoadingNewer, steadyWaitingTurns == 0, steadyWaitingBelow == 0 else { return false }
+        let view = collectionView.bounds
+        let room = layout.room
+        guard view.height > 0, room.before > 0 || room.after > 0 else { return false }
+        let top = view.minY + collectionView.adjustedContentInset.top
+        let rowsEnd = layout.contentHeight - room.after
+        let page = CGFloat(Self.seekPageTurns) * length.turn
+        if room.before > 0, view.maxY < room.before - page {
+            // Turns before the screen's top, less those on the Mac: the place among the turns held.
+            let place = Int(max(0, top) / length.turn) - length.onMac
+            guard place >= 0, place < store.turnsOnDisk - Self.seekPageTurns else { return false }
+            if store.seek(toHeld: place) {
+                seekLands = true
+                ChatPerfSignal.count("chat.seeks")
+                return true
+            }
+        } else if room.after > 0, view.minY > rowsEnd + page {
+            let into = Int((top - rowsEnd) / length.turn)
+            if into < store.newerOnDisk {
+                if store.seek(toHeld: store.turnsOnDisk + store.shownTurns.count + into) {
+                    seekLands = true
+                    ChatPerfSignal.count("chat.seeks")
+                    return true
+                }
+            } else {
+                // Past every turn on disk: the newest turns, which never left memory.
+                showNewest()
+                return true
+            }
+        }
+        return false
+    }
+
+    static var seekPageTurns: Int { ChatListLength.pageTurns }
+
+    /// A fling stops at the end of the rows held, as it does on a list as long as its turns: the
+    /// pages read ahead of it go in as it comes, and one it outran is waited for there, never in
+    /// empty room. Only a finger (on the indicator, or dragging the page) and a jump go into the room.
+    func holdFlingAtRows() {
+        guard length != nil, collectionView.isDecelerating, !collectionView.isTracking else { return }
+        let room = layout.room
+        guard room.before > 0 || room.after > 0 else { return }
+        let offset = collectionView.contentOffset.y
+        let top = room.before - collectionView.adjustedContentInset.top
+        let bottom = layout.contentHeight - room.after - collectionView.bounds.height + collectionView.adjustedContentInset.bottom
+        if room.before > 0, offset < top - 0.5 {
+            UIView.performWithoutAnimation { collectionView.contentOffset.y = top }
+        } else if room.after > 0, bottom > top, offset > bottom + 0.5 {
+            UIView.performWithoutAnimation { collectionView.contentOffset.y = bottom }
+        }
+    }
+}
+#endif

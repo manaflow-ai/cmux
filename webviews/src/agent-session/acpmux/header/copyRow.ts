@@ -1,6 +1,6 @@
 // The chat menu's Copy submenu, as in ChatGPT: the chat's link, the last answer, the whole chat as
-// Markdown (each prompt a quote, each answer as written, turns split by a rule), and its session id;
-// Save as Markdown writes that same Markdown to a file the person picks.
+// Markdown (each prompt a quote, each answer as written, turns split by a rule), and Save as
+// Markdown (which writes that same Markdown to a file the person picks). Copy Session ID lives in ⌘K.
 import { type Translate, translate } from "../i18n";
 import type { AcpmuxRow } from "../model";
 import { SHORTCUT_ACTIONS } from "../shortcuts";
@@ -14,7 +14,7 @@ export function copyRow(
   copyFullConversation?: () => Promise<string | null>,
   saveMarkdown?: () => void,
 ): Exclude<ChatMenuItem, "separator"> | undefined {
-  const { link, rows, sessionId } = chat;
+  const { link, rows } = chat;
   // The menu's rows are read on every render: only check here, build the text on selection.
   const answered = rows.some((row) => row.kind === "assistant" && text(row));
   const children: ChatMenuChild[] = [];
@@ -43,8 +43,6 @@ export function copyRow(
     });
   if (answered && saveMarkdown)
     children.push({ key: "saveMarkdown", label: t("chatMenu.saveMarkdown"), onSelect: saveMarkdown });
-  if (sessionId)
-    children.push({ key: "copySessionId", label: t("chatMenu.copySessionId"), onSelect: () => copy(sessionId) });
   if (!children.length) return undefined;
   return { key: "copy", label: t("chatMenu.copy"), icon: "action.copy", children };
 }
