@@ -308,8 +308,10 @@ def capture_cli_env():
         act("newTab", {"focus": False})
         made = wait(lambda: sorted(set(workspaces()) - before), "a local workspace", 30) or []
     note("This Mac's workspace for the CLI environment", home=home, made={m: workspaces().get(m) for m in made})
-    term = next((t["id"] for t in tabs(workspaces().get(made[0] if made else None))
-                 if t.get("kind") in ("terminal", "pty")), None)
+    # The workspace can reach the topology before its terminal tab does (run 19): wait for the tab.
+    term = wait(lambda: next((t["id"] for t in tabs(workspaces().get(made[0] if made else None))
+                              if t.get("kind") in ("terminal", "pty") and str(t.get("id")).startswith("tab_")), None),
+                "This Mac's terminal tab", 30)
     if term:
         wait(lambda: terminal_text(term).strip(), "the local prompt", 20)
         send(term, f"env | grep -E '^(CMUX|TMPDIR)' > {path}.tmp && mv {path}.tmp {path}\n")
@@ -956,14 +958,22 @@ def empty_space():
     box = {}
 
     def enter_and_cmd_n():
-        return {"switch": act("space.switch", {"space": space}), "newTab": act("newTab", {"focus": True})}
+        # Entering an empty Space makes its first workspace by itself (T2's rule); counted apart from Cmd-N's.
+        switched = act("space.switch", {"space": space})
+        time.sleep(2)  # sleep-ok: an observation window, so the count after the switch is apart from Cmd-N's
+        after_switch = sorted(set(workspaces()) - before)
+        return {"switch": switched, "after_switch": after_switch, "newTab": act("newTab", {"focus": True})}
     sample, _ = drop_carrier("R5", after=lambda: box.update(job=in_background(enter_and_cmd_n)))
     thread, reply = box["job"]
     thread.join(60)
     time.sleep(5)  # sleep-ok: an observation window after the link is back; the check counts what it made
     on_host, here = new_workspaces(before, remote_before)
-    check("reconnect", "R5", len(on_host) == 1 and not here, count=len(on_host) + len(here), new_on_host=on_host,
-          new_on_this_mac=here, replies=reply.get("reply"), carrier=sample)
+    got = reply.get("reply") or {}
+    by_switch = set(got.get("after_switch") or [])
+    by_cmd_n = [w for w in on_host if w not in by_switch]
+    check("reconnect", "R5", len(by_cmd_n) == 1 and not here and len(by_switch) <= 1, count=len(on_host) + len(here),
+          made_by_entering_the_space=sorted(by_switch), made_after_cmd_n=by_cmd_n, new_on_host=on_host,
+          new_on_this_mac=here, replies={k: v for k, v in got.items() if k != "after_switch"}, carrier=sample)
     act("space.switch", {"space": S["space"]})
 
 
