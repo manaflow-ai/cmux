@@ -420,6 +420,7 @@ mod usage_insights;
 mod video;
 #[cfg(unix)]
 mod wallpaper;
+mod welcome;
 mod wire;
 #[cfg(unix)]
 mod workflow;
@@ -704,61 +705,9 @@ pub(crate) fn rewrite_deprecated_server_lifecycle(args: &mut Vec<String>) {
     }
 }
 
-/// Scopes that print their own help (`cmux agents --help`) but route before
-/// the parser whose `help <scope>` knows only its own scopes, so `cmux help
-/// agents` answered "unknown resource scope".
-pub(crate) const OWN_HELP_SCOPES: &[&str] = &[
-    "agents",
-    "chats",
-    "board",
-    "care",
-    "harness",
-    "remote",
-    "script",
-    "host",
-    "github",
-    "avatar",
-    "chief",
-    "setup",
-    "device",
-    "workflow",
-    "remote-host",
-    "computer-use",
-    "chat",
-    "vm",
-    "env",
-    "customize",
-    "agent-config",
-    "move",
-    "teleport",
-    "evacuate",
-    "video",
-    "usage",
-    "feedback",
-];
-
-/// Rewrites `cmux help <scope>` to the scope's own help (`cmux <scope> --help`; `cmux device help`,
-/// the one spelling `device` answers) for a scope in [`OWN_HELP_SCOPES`] the parser's help does not
-/// take. Global options change no help text and are dropped wherever they stood, so the scope is
-/// the first word every early dispatch reads (`raw_args.first()` for `chats` and `harness`). No-op
-/// elsewhere.
-pub(crate) fn rewrite_help_word(args: &mut Vec<String>) {
-    rewrite_help_word_on(args, Surface::current());
-}
-
-fn rewrite_help_word_on(args: &mut Vec<String>, surface: Surface) {
-    let Ok((_, command_args)) = parse_globals(args) else {
-        return;
-    };
-    let [help, scope] = command_args.as_slice() else {
-        return;
-    };
-    if help != "help" || !OWN_HELP_SCOPES.contains(&scope.as_str()) || surface.accepts(scope) {
-        return;
-    }
-    let own_help = if scope == "device" { "help" } else { "--help" };
-    *args = vec![scope.clone(), own_help.to_string()];
-}
+pub(crate) use extra_help::rewrite_help_word;
+#[cfg(test)]
+use extra_help::{OWN_HELP_SCOPES, rewrite_help_word_on};
 
 /// A scope's usage error when the scope prints its usage block as the
 /// refusal: the `--json` envelope (the usage in `details.usage`) under
@@ -1021,6 +970,10 @@ fn run_unbounded(args: &[String], startup_usage: &str) -> i32 {
     // `cmux capabilities` and `cmux machine info`: what cmux lets an agent do in a chat here and
     // this machine's numbers, the card a new chat gets in its system context (acpmux agent_card.rs).
     if let Some(code) = agent_card_cmd::run_if_requested(args) {
+        return code;
+    }
+    // `cmux welcome`: logo, cmux NEXT default shortcuts, links and footer commands (offline).
+    if let Some(code) = welcome::run_if_requested(args) {
         return code;
     }
     #[cfg(unix)]
