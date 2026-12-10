@@ -55,6 +55,7 @@ import { t } from "../strings";
 import { GroupHeader } from "./GroupHeader";
 import { orderedEnvironments, projectSetupAccess, selectedEnvironment } from "./projectSetup";
 import { SettingsProjectIcon } from "./SettingsProjectIcon";
+import { WorktreeSetupCard } from "./WorktreeSetupCard";
 
 /** The editor's client over the Settings page's host. */
 function settingsEnvironmentClient(store: SettingsStore): EnvironmentClient {
@@ -854,6 +855,9 @@ function Environments({ title, focus }: { title: string; focus: string | null })
             )}
           </div>
         </div>
+        {matchedProject && (
+          <WorktreeSetupCard key={`worktree:${matchedProject.path}`} embeddedProject={matchedProject} />
+        )}
         <EnvironmentEditor
           key={shown.id}
           editor={editor}

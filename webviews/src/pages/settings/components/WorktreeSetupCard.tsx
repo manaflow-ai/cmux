@@ -55,7 +55,7 @@ type Seen = {
 const seenDraft = (seen: Seen | undefined): WorktreeRecipe =>
   seen?.recipe?.saved ?? seen?.projects.find((row) => row.path === seen.path)?.saved ?? {};
 
-export function WorktreeSetupCard() {
+export function WorktreeSetupCard({ embeddedProject }: { embeddedProject?: WorktreeProject } = {}) {
   const store = useStore();
   const projectLabel = useId();
   // What the card showed when it was last drawn (a section visited again): its list, project and
@@ -63,9 +63,11 @@ export function WorktreeSetupCard() {
   // the selected project's read answers, as on a first visit.
   const [account] = useState(() => store.cardAccount());
   const [seen] = useState(() => store.recallCard<Seen>(MEMORY));
-  const [projects, setProjects] = useState<WorktreeProject[] | null>(seen?.projects ?? null);
-  const [unavailable, setUnavailable] = useState(seen?.unavailable ?? false);
-  const [path, setPath] = useState<string | null>(seen?.path ?? null);
+  const [projects, setProjects] = useState<WorktreeProject[] | null>(
+    embeddedProject ? [embeddedProject] : (seen?.projects ?? null),
+  );
+  const [unavailable, setUnavailable] = useState(embeddedProject ? false : (seen?.unavailable ?? false));
+  const [path, setPath] = useState<string | null>(embeddedProject?.path ?? seen?.path ?? null);
   const [recipe, setRecipe] = useState<ResolvedWorktreeRecipe | null>(seen?.recipe ?? null);
   const [draft, setDraft] = useState<WorktreeRecipe>(() => seenDraft(seen));
   const [includeText, setIncludeText] = useState(() => (seenDraft(seen).include ?? []).join("\n"));
@@ -76,6 +78,13 @@ export function WorktreeSetupCard() {
   const [loaded, setLoaded] = useState<string | null>(null);
 
   useEffect(() => {
+    if (embeddedProject) {
+      setProjects([embeddedProject]);
+      setUnavailable(false);
+      setPath(embeddedProject.path);
+      setError(null);
+      return;
+    }
     let live = true;
     void store.worktreeProjects().then((result) => {
       if (!live) return;
@@ -92,9 +101,9 @@ export function WorktreeSetupCard() {
     return () => {
       live = false;
     };
-  }, [store]);
+  }, [embeddedProject, store]);
 
-  const project = projects?.find((row) => row.path === path);
+  const project = embeddedProject ?? projects?.find((row) => row.path === path);
   // The project's saved recipe from the list: the fallback when the recipe read fails.
   const listed = useRef<WorktreeRecipe | undefined>(undefined);
   listed.current = project?.saved;
@@ -156,7 +165,11 @@ export function WorktreeSetupCard() {
 
   const repository = recipe?.repository ?? {};
   return (
-    <section className="group" data-card="worktreeSetup">
+    <section
+      className="group"
+      data-card="worktreeSetup"
+      {...(embeddedProject ? { "data-project-setup-part": "local" } : {})}
+    >
       <h3 className="group-title">{t("settingsPage.worktreeSetup.title")}</h3>
       <p className="row-help">{t("settingsPage.worktreeSetup.help")}</p>
       {unavailable ? (
@@ -169,32 +182,34 @@ export function WorktreeSetupCard() {
         </div>
       ) : (
         <>
-          <div className="rows">
-            <div className="row">
-              <div className="row-main">
-                <div className="row-label">
-                  <div className="row-title" id={projectLabel}>
-                    {t("settingsPage.worktreeSetup.project")}
+          {!embeddedProject && (
+            <div className="rows">
+              <div className="row">
+                <div className="row-main">
+                  <div className="row-label">
+                    <div className="row-title" id={projectLabel}>
+                      {t("settingsPage.worktreeSetup.project")}
+                    </div>
+                    {project && <div className="row-help font-mono">{project.path}</div>}
                   </div>
-                  {project && <div className="row-help font-mono">{project.path}</div>}
-                </div>
-                <div className="row-control">
-                  <Select
-                    value={path ?? ""}
-                    disabled={!projects || projects.length < 2 || busy}
-                    labelId={projectLabel}
-                    onChange={(value) => setPath(value)}
-                  >
-                    {(projects ?? []).map((row) => (
-                      <option key={row.path} value={row.path}>
-                        {row.name}
-                      </option>
-                    ))}
-                  </Select>
+                  <div className="row-control">
+                    <Select
+                      value={path ?? ""}
+                      disabled={!projects || projects.length < 2 || busy}
+                      labelId={projectLabel}
+                      onChange={(value) => setPath(value)}
+                    >
+                      {(projects ?? []).map((row) => (
+                        <option key={row.path} value={row.path}>
+                          {row.name}
+                        </option>
+                      ))}
+                    </Select>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
+          )}
           <div className="worktree-setup-form" data-worktree-form="">
             {COMMANDS.map((command) => (
               <CommandField
