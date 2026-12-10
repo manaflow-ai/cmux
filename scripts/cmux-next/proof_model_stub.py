@@ -130,7 +130,8 @@ def script(browser_url: str, marker: str, folder_file: str | None,
                                "[ $? -eq 0 ] && echo projected=true || echo projected=false"})
     steps.append({"shell": browser_shell(browser_url)})
     b = len(steps) - 1
-    reply = f"{marker} title={{{{result.{b}~^\\s*([^\\n]*?)\\s*\\n}}}}"
+    # The stub renderer strips the result before matching. A title on its own has no trailing newline.
+    reply = f"{marker} title={{{{result.{b}~^([^\\r\\n]+)}}}}"
     if folder_file:
         reply += " folder={{result.0~(folder[0-9a-f]+)}}"
     if empty_file:
