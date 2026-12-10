@@ -250,10 +250,10 @@ fn cloud_repo_tools_receive_complete_protected_caller_identity() {
     assert_eq!(env["ACPMUX_SESSION_ID"], "own-chat");
     assert_eq!(env[crate::cloud_repo_mcp::SESSION_ENV], "own-chat");
     assert_eq!(
-        env[crate::hub::person::CALLER_TOKEN_ENV],
-        crate::hub::person::caller_token("own-chat")
+        env[crate::person_tokens::CALLER_TOKEN_ENV],
+        crate::person_tokens::caller_token("own-chat")
     );
-    assert_eq!(env[crate::hub::person::CALLER_SOCKET_ENV], env["ACPMUX_SOCKET"]);
+    assert_eq!(env[crate::person_tokens::CALLER_SOCKET_ENV], env["ACPMUX_SOCKET"]);
     assert_eq!(env["CMUX_BIN"], "/bin/cmux");
 }
 

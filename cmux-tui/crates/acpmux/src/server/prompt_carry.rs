@@ -20,7 +20,7 @@ use crate::rpc::Id;
 const HELD_MAX: usize = 64;
 /// The `_meta.acpmux` flags that tie a prompt to its reader: such a prompt is not carried.
 const READER_TIED: [&str; 5] =
-    [crate::cli::output::READS_REPLY_META, "wakeOrFail", "steerOnly", "interrupt", "steerNow"];
+    [crate::rpc::READS_REPLY_META, "wakeOrFail", "steerOnly", "interrupt", "steerNow"];
 
 /// The prompts a connection read, by request id.
 #[derive(Default)]
