@@ -220,6 +220,28 @@ export function MediaPlayer({
     expandedPlayed.current = false;
     setExpanded(false);
   };
+  // Native element fullscreen of the inline player is not offered (VideoThumbnail sets
+  // controlsList="nofullscreen"): leaving it left the whole pane blank when the page lagged, and its
+  // bar has no Close. A fullscreen that still starts (a double click, a keyboard shortcut) is undone
+  // at once and opens the in-app viewer instead: Close at the top right, Escape, no window change.
+  useEffect(() => {
+    const takeOver = () => {
+      const fullscreen =
+        document.fullscreenElement ??
+        (document as { webkitFullscreenElement?: Element | null }).webkitFullscreenElement;
+      if (!fullscreen || !media.current?.contains(fullscreen)) return;
+      void document.exitFullscreen?.();
+      (document as { webkitExitFullscreen?: () => void }).webkitExitFullscreen?.();
+      inlineVideo.current?.pause();
+      setExpanded(true);
+    };
+    document.addEventListener("fullscreenchange", takeOver);
+    document.addEventListener("webkitfullscreenchange", takeOver);
+    return () => {
+      document.removeEventListener("fullscreenchange", takeOver);
+      document.removeEventListener("webkitfullscreenchange", takeOver);
+    };
+  }, []);
   const [short, setShort] = useState(false);
   useLayoutEffect(() => {
     if (kind !== "video") return;
@@ -551,6 +573,7 @@ export function VideoThumbnail({
         }}
         src={src}
         controls={started}
+        controlsList="nofullscreen"
         muted={!started}
         playsInline
         preload="metadata"

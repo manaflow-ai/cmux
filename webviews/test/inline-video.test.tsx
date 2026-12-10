@@ -202,6 +202,31 @@ describe("the inline player", () => {
     expect(video.dataset.played).toBe("sound");
   });
 
+  // Leo, 2026-12-09: "this video player makes the whole pane blank sometimes when it lags out in the
+  // transtiion from fullscreen ... there's no close button on the top right".
+  test("offers no native fullscreen; one that still starts is undone for the in-app viewer", async () => {
+    const { container, video } = await mount();
+    await act(async () => container.querySelector<HTMLButtonElement>("button.cv-media__poster")!.click());
+    expect(video.getAttribute("controlslist")).toBe("nofullscreen");
+    const doc = dom!.window.document as unknown as {
+      fullscreenElement: Element | null;
+      exitFullscreen: () => Promise<void>;
+    };
+    let exits = 0;
+    doc.exitFullscreen = async () => {
+      exits += 1;
+      doc.fullscreenElement = null;
+    };
+    doc.fullscreenElement = video;
+    expect(document.querySelector(".acpmux-image-viewer")).toBeNull();
+    await act(async () => {
+      dom!.window.document.dispatchEvent(new dom!.window.Event("fullscreenchange"));
+    });
+    expect(exits).toBe(1);
+    const close = dom!.window.document.querySelector(".acpmux-image-viewer-action");
+    expect(close).not.toBeNull();
+  });
+
   function hover(container: HTMLElement, enter = true) {
     container
       .querySelector("button.cv-media__poster")!
