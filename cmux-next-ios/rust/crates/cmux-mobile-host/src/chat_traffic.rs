@@ -35,11 +35,11 @@ const CHATS_MOST: usize = 2048;
 const WAITING_MOST: usize = 512;
 
 #[derive(Deserialize)]
-struct Request<'a> {
-    #[serde(borrow, default)]
-    method: Option<std::borrow::Cow<'a, str>>,
-    #[serde(borrow, default)]
-    id: Option<&'a serde_json::value::RawValue>,
+struct Request {
+    #[serde(default)]
+    method: Option<String>,
+    #[serde(default)]
+    id: Option<serde_json::Value>,
 }
 
 /// One channel's requests waiting for a reply: what a reply is the answer to.
@@ -53,7 +53,7 @@ impl Asked {
         if let (Some(method), Some(id)) = (request.method, request.id)
             && self.0.len() < WAITING_MOST
         {
-            self.0.insert(id.get().to_owned(), short(&method).to_owned());
+            self.0.insert(id.to_string(), short(&method).to_owned());
         }
     }
 }
@@ -69,7 +69,7 @@ pub fn label(text: &str, asked: &mut Asked) -> (String, Option<String>) {
         #[serde(default)]
         method: Option<String>,
         #[serde(default)]
-        id: Option<Box<serde_json::value::RawValue>>,
+        id: Option<serde_json::Value>,
         #[serde(default)]
         params: Option<OwnedParams>,
     }
@@ -92,7 +92,7 @@ pub fn label(text: &str, asked: &mut Asked) -> (String, Option<String>) {
             (label, session)
         }
         (None, Some(id)) => {
-            let method = asked.0.remove(id.get());
+            let method = asked.0.remove(&id.to_string());
             (format!("reply:{}", method.as_deref().unwrap_or("?")), None)
         }
         (None, None) => ("other".to_owned(), None),
