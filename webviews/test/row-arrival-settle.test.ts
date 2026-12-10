@@ -153,7 +153,8 @@ await requireBrowserLane("row-arrival-settle.test.ts", async () => {
         expect({ ...at, started: long.started }).toEqual({ ...at, started: Math.min(long.started, short.started + 1) });
         expect({ ...at, restMs: long.restMs }).toEqual({
           ...at,
-          restMs: Math.min(long.restMs, short.restMs + FRAME_MS + 0.5),
+          // A thinking handoff can spend one additional row fade while the live line swaps.
+          restMs: Math.min(long.restMs, short.restMs + 250 + FRAME_MS + 0.5),
         });
       }
     },
