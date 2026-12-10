@@ -3792,7 +3792,7 @@ def _assert_setup_node_reads_a_pin_file(workflows: Path, minimum: int = 100) -> 
                     if alternate and relayed and relayed.group(1) not in read_here:
                         # Read from the switched tree: it must key a tree without the file the way
                         # web-bundle-key.py does, not fail on it.
-                        source = "\n".join(str(s.get("run", "")) for s in job.get("steps") or []
+                        source = "\n".join(_step_shell(s) for s in job.get("steps") or []
                                            if s.get("id") == relayed.group(1))
                         assert (_run_pin_step(source, ".node-version", "1.2.3").get("node_version") == "1.2.3"
                                 and _run_pin_step(source, ".node-version", None).get("node_version") == PRE_NODE), (
