@@ -238,7 +238,8 @@
     "changelog": "변경 로그",
     "community": "커뮤니티",
     "jobs": "채용",
-    "github": "GitHub"
+    "github": "GitHub",
+    "classicDocs": "클래식 문서"
   },
   "footer": {
     "product": "제품",
@@ -3751,6 +3752,22 @@
         }
       },
       "ctaTitle": "에이전트에게 더 나은 집을."
+    },
+    "tryInCmux": {
+      "title": "cmux에서 직접 해 보세요",
+      "download": "Mac용 다운로드",
+      "notNow": "나중에",
+      "chief": "이 창은 미리보기입니다. cmux에서는 Chief가 답하고 에이전트를 대신 시작합니다.",
+      "agent": "이 창은 미리보기입니다. cmux에서는 에이전트가 이 작업을 맡아 시작합니다.",
+      "unknownTitle": "cmux에서 {url} 열기",
+      "unknownDetail": "이 미리보기에는 몇 페이지만 있습니다. cmux에서는 모든 탭이 로그인과 확장 프로그램이 그대로인 실제 Chromium입니다.",
+      "trail": {
+        "browserUse": "cmux에서는 에이전트가 Browser Use로 이런 페이지를 클릭해 나갑니다.",
+        "bookmarks": "북마크, 방문 기록, 로그인이 cmux로 그대로 옮겨집니다.",
+        "extensions": "Chrome 확장 프로그램이 cmux의 브라우저 탭에서 실행됩니다.",
+        "profiles": "cmux에서는 브라우저 프로필마다 로그인이 따로 유지됩니다.",
+        "menu": "Chromium 전체 메뉴는 cmux에 있습니다."
+      }
     }
   },
   "languageSwitcher": {
@@ -3810,7 +3827,10 @@
     "subtext": "다운로드가 시작되지 않으면 <link>여기</link>를 클릭하세요."
   },
   "testimonialSubtitles": {
-    "steipete": "OpenClaw 개발자. PSPDFKit 창립자."
+    "steipete": "OpenClaw 개발자. PSPDFKit 창립자.",
+    "mitchellh": "Ghostty 제작자, HashiCorp 창업자",
+    "schrockn": "Dagster 제작자. GraphQL 공동 제작자.",
+    "egrefen": "Google DeepMind 연구 디렉터"
   },
   "brandAssets": {
     "metaTitle": "브랜드 애셋",

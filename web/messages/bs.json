@@ -238,7 +238,8 @@
     "changelog": "Zapisnik promjena",
     "community": "Zajednica",
     "jobs": "Poslovi",
-    "github": "GitHub"
+    "github": "GitHub",
+    "classicDocs": "klasična dokumentacija"
   },
   "footer": {
     "product": "Proizvod",
@@ -3754,6 +3755,22 @@
         }
       },
       "ctaTitle": "Vaši agenti zaslužuju bolji dom."
+    },
+    "tryInCmux": {
+      "title": "Isprobajte ovo uživo u cmuxu",
+      "download": "Preuzmi za Mac",
+      "notNow": "Ne sada",
+      "chief": "Ovaj prozor je pregled. U cmuxu Chief odgovara i pokreće agente umjesto vas.",
+      "agent": "Ovaj prozor je pregled. U cmuxu agent preuzima ovo i počinje raditi.",
+      "unknownTitle": "Otvorite {url} u cmuxu",
+      "unknownDetail": "Ovaj pregled ima samo nekoliko stranica. U cmuxu je svaka kartica pravi Chromium, s vašim prijavama i ekstenzijama.",
+      "trail": {
+        "browserUse": "Agenti klikaju kroz ovakve stranice pomoću Browser Use u cmuxu.",
+        "bookmarks": "Oznake, historija i prijave idu s vama u cmux.",
+        "extensions": "Vaše Chrome ekstenzije rade u karticama preglednika u cmuxu.",
+        "profiles": "Svaki profil preglednika čuva vlastite prijave u cmuxu.",
+        "menu": "Kompletan Chromium meni je u cmuxu."
+      }
     }
   },
   "languageSwitcher": {
@@ -3813,7 +3830,10 @@
     "subtext": "Kliknite <link>ovdje</link> ako preuzimanje nije počelo."
   },
   "testimonialSubtitles": {
-    "steipete": "Kreator OpenClawa. Osnivač PSPDFKita."
+    "steipete": "Kreator OpenClawa. Osnivač PSPDFKita.",
+    "mitchellh": "Tvorac Ghosttyja i osnivač HashiCorpa",
+    "schrockn": "Tvorac Dagstera. Sukreator GraphQL-a.",
+    "egrefen": "Direktor istraživanja u Google DeepMindu"
   },
   "brandAssets": {
     "metaTitle": "Brend materijali",

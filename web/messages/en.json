@@ -1708,7 +1708,8 @@
     "community": "Community",
     "jobs": "Jobs",
     "pricing": "Pricing",
-    "github": "GitHub"
+    "github": "GitHub",
+    "classicDocs": "classic docs"
   },
   "footer": {
     "product": "Product",
@@ -5506,13 +5507,32 @@
         }
       },
       "ctaTitle": "Your agents deserve a better home."
+    },
+    "tryInCmux": {
+      "title": "Try this for real in cmux",
+      "download": "Download for Mac",
+      "notNow": "Not now",
+      "chief": "This window is a preview. In cmux, Chief answers and starts agents for you.",
+      "agent": "This window is a preview. In cmux, an agent picks this up and starts working.",
+      "unknownTitle": "Open {url} in cmux",
+      "unknownDetail": "This preview has a few pages. In cmux every tab is real Chromium, with your logins and extensions.",
+      "trail": {
+        "browserUse": "Agents click through pages like this one with Browser Use in cmux.",
+        "bookmarks": "Bookmarks, history and logins come with you in cmux.",
+        "extensions": "Your Chrome extensions run in cmux's browser tabs.",
+        "profiles": "Each browser profile keeps its own logins in cmux.",
+        "menu": "The full Chromium menu is in cmux."
+      }
     }
   },
   "languageSwitcher": {
     "label": "Language"
   },
   "testimonialSubtitles": {
-    "steipete": "OpenClaw creator. Founder of PSPDFKit."
+    "steipete": "OpenClaw creator. Founder of PSPDFKit.",
+    "mitchellh": "Creator of Ghostty and founder of HashiCorp",
+    "schrockn": "Creator of Dagster. GraphQL co-creator.",
+    "egrefen": "Director of Research at Google DeepMind"
   },
   "brandAssets": {
     "metaTitle": "Brand assets",

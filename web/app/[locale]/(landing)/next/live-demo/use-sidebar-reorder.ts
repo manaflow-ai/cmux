@@ -120,6 +120,8 @@ export function useSidebarReorder(
 
   const onPointerDown = (id: string) => (e: ReactPointerEvent<HTMLElement>) => {
     if (!onReorder || e.button !== 0 || drag.current) return;
+    // A finger on a row scrolls the list (touch-action: pan-y); reordering is for a mouse or pen.
+    if (e.pointerType === "touch") return;
     const el = e.currentTarget;
     drag.current = {
       id,

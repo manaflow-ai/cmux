@@ -8161,3 +8161,44 @@
   outline: none;
   cursor: text;
 }
+
+/* ---------- Inline @Mention Pills in the live demo chat (moved from the removed scenes) ---------- */
+
+.scn-mention {
+  display: inline-flex;
+  align-items: center;
+  gap: 4.5px;
+  height: 20px;
+  padding: 0 6.5px 0 3px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #e2e6ef;
+  font-size: 11.5px;
+  font-weight: 470;
+  white-space: nowrap;
+  vertical-align: -2px;
+}
+
+.scn-mention.is-compact {
+  height: 19px;
+  padding: 0 5.5px 0 2.5px;
+  font-size: 11px;
+  margin-right: 2px;
+}
+
+.scn-mention-ic {
+  width: 14px;
+  height: 14px;
+  border-radius: 3.5px;
+  background: radial-gradient(circle at 50% 45%, #163360 0%, #090e18 100%);
+  box-shadow: inset 0 0 0 0.5px rgba(98, 216, 251, 0.28);
+  color: #62d8fb;
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.scn-mention.is-chat .scn-mention-ic {
+  background: rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.16);
+}

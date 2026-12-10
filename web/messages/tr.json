@@ -238,7 +238,8 @@
     "changelog": "Değişiklik Günlüğü",
     "community": "Topluluk",
     "jobs": "Kariyer",
-    "github": "GitHub"
+    "github": "GitHub",
+    "classicDocs": "klasik belgeler"
   },
   "footer": {
     "product": "Ürün",
@@ -3752,6 +3753,22 @@
         }
       },
       "ctaTitle": "Ajanlarınız daha iyi bir evi hak ediyor."
+    },
+    "tryInCmux": {
+      "title": "Bunu cmux'ta gerçekten deneyin",
+      "download": "Mac için indir",
+      "notNow": "Şimdi değil",
+      "chief": "Bu pencere bir önizleme. cmux'ta Chief yanıt verir ve sizin için ajanları başlatır.",
+      "agent": "Bu pencere bir önizleme. cmux'ta bir ajan bunu üstlenir ve çalışmaya başlar.",
+      "unknownTitle": "{url} adresini cmux'ta aç",
+      "unknownDetail": "Bu önizlemede yalnızca birkaç sayfa var. cmux'ta her sekme, oturumlarınız ve uzantılarınızla gerçek Chromium'dur.",
+      "trail": {
+        "browserUse": "Ajanlar cmux'ta Browser Use ile bunun gibi sayfalarda gezinir.",
+        "bookmarks": "Yer imleri, geçmiş ve oturumlar cmux'a sizinle gelir.",
+        "extensions": "Chrome uzantılarınız cmux'un tarayıcı sekmelerinde çalışır.",
+        "profiles": "Her tarayıcı profili cmux'ta kendi oturumlarını tutar.",
+        "menu": "Chromium menüsünün tamamı cmux'ta."
+      }
     }
   },
   "languageSwitcher": {
@@ -3811,7 +3828,10 @@
     "subtext": "İndirme başlamadıysa <link>buraya</link> tıklayın."
   },
   "testimonialSubtitles": {
-    "steipete": "OpenClaw yaratıcısı. PSPDFKit kurucusu."
+    "steipete": "OpenClaw yaratıcısı. PSPDFKit kurucusu.",
+    "mitchellh": "Ghostty'nin yaratıcısı ve HashiCorp'un kurucusu",
+    "schrockn": "Dagster'ın yaratıcısı. GraphQL'in ortak yaratıcısı.",
+    "egrefen": "Google DeepMind Araştırma Direktörü"
   },
   "brandAssets": {
     "metaTitle": "Marka varlıkları",

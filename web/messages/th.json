@@ -238,7 +238,8 @@
     "changelog": "Changelog",
     "community": "ชุมชน",
     "jobs": "ตำแหน่งงาน",
-    "github": "GitHub"
+    "github": "GitHub",
+    "classicDocs": "เอกสาร classic"
   },
   "footer": {
     "product": "ผลิตภัณฑ์",
@@ -3738,6 +3739,22 @@
         }
       },
       "ctaTitle": "เอเจนต์ของคุณควรได้บ้านที่ดีกว่านี้"
+    },
+    "tryInCmux": {
+      "title": "ลองใช้งานจริงใน cmux",
+      "download": "ดาวน์โหลดสำหรับ Mac",
+      "notNow": "ไว้ทีหลัง",
+      "chief": "หน้าต่างนี้เป็นตัวอย่าง ใน cmux, Chief จะตอบและเริ่มเอเจนต์ให้คุณ",
+      "agent": "หน้าต่างนี้เป็นตัวอย่าง ใน cmux เอเจนต์จะรับงานนี้และเริ่มทำงาน",
+      "unknownTitle": "เปิด {url} ใน cmux",
+      "unknownDetail": "ตัวอย่างนี้มีเพียงไม่กี่หน้า ใน cmux ทุกแท็บคือ Chromium จริง พร้อมการเข้าสู่ระบบและส่วนขยายของคุณ",
+      "trail": {
+        "browserUse": "เอเจนต์คลิกผ่านหน้าแบบนี้ด้วย Browser Use ใน cmux",
+        "bookmarks": "บุ๊กมาร์ก ประวัติ และการเข้าสู่ระบบตามคุณมาใน cmux",
+        "extensions": "ส่วนขยาย Chrome ของคุณทำงานในแท็บเบราว์เซอร์ของ cmux",
+        "profiles": "แต่ละโปรไฟล์เบราว์เซอร์เก็บการเข้าสู่ระบบของตัวเองใน cmux",
+        "menu": "เมนู Chromium แบบเต็มอยู่ใน cmux"
+      }
     }
   },
   "languageSwitcher": {
@@ -3818,7 +3835,10 @@
     "subtext": "คลิก<link>ที่นี่</link>หากการดาวน์โหลดยังไม่เริ่ม"
   },
   "testimonialSubtitles": {
-    "steipete": "ผู้สร้าง OpenClaw ผู้ก่อตั้ง PSPDFKit"
+    "steipete": "ผู้สร้าง OpenClaw ผู้ก่อตั้ง PSPDFKit",
+    "mitchellh": "ผู้สร้าง Ghostty และผู้ก่อตั้ง HashiCorp",
+    "schrockn": "ผู้สร้าง Dagster ผู้ร่วมสร้าง GraphQL",
+    "egrefen": "ผู้อำนวยการฝ่ายวิจัยที่ Google DeepMind"
   },
   "brandAssets": {
     "metaTitle": "แอสเซ็ตแบรนด์",

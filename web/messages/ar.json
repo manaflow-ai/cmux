@@ -238,7 +238,8 @@
     "changelog": "سجل التغييرات",
     "community": "المجتمع",
     "jobs": "الوظائف",
-    "github": "GitHub"
+    "github": "GitHub",
+    "classicDocs": "الوثائق الكلاسيكية"
   },
   "footer": {
     "product": "المنتج",
@@ -3751,6 +3752,22 @@
         }
       },
       "ctaTitle": "وكلاؤك يستحقون موطنًا أفضل."
+    },
+    "tryInCmux": {
+      "title": "جرّب هذا فعليًا في cmux",
+      "download": "تنزيل لنظام Mac",
+      "notNow": "ليس الآن",
+      "chief": "هذه النافذة معاينة. في cmux، يجيب Chief ويشغّل الوكلاء نيابةً عنك.",
+      "agent": "هذه النافذة معاينة. في cmux، يتولى وكيل هذا الطلب ويبدأ العمل.",
+      "unknownTitle": "افتح {url} في cmux",
+      "unknownDetail": "تحتوي هذه المعاينة على بضع صفحات فقط. في cmux كل علامة تبويب هي Chromium حقيقي مع تسجيلات دخولك وإضافاتك.",
+      "trail": {
+        "browserUse": "يتنقل الوكلاء في صفحات كهذه باستخدام Browser Use في cmux.",
+        "bookmarks": "الإشارات المرجعية والسجل وتسجيلات الدخول تنتقل معك إلى cmux.",
+        "extensions": "تعمل إضافات Chrome الخاصة بك في علامات تبويب المتصفح في cmux.",
+        "profiles": "يحتفظ كل ملف تعريف للمتصفح بتسجيلات الدخول الخاصة به في cmux.",
+        "menu": "قائمة Chromium الكاملة موجودة في cmux."
+      }
     }
   },
   "languageSwitcher": {
@@ -3810,7 +3827,10 @@
     "subtext": "انقر <link>هنا</link> إذا لم يبدأ التنزيل."
   },
   "testimonialSubtitles": {
-    "steipete": "منشئ OpenClaw. مؤسس PSPDFKit."
+    "steipete": "منشئ OpenClaw. مؤسس PSPDFKit.",
+    "mitchellh": "مبتكر Ghostty ومؤسس HashiCorp",
+    "schrockn": "مبتكر Dagster. شارك في ابتكار GraphQL.",
+    "egrefen": "مدير الأبحاث في Google DeepMind"
   },
   "brandAssets": {
     "metaTitle": "أصول العلامة",

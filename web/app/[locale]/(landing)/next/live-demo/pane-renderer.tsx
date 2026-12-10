@@ -1,5 +1,6 @@
 "use client";
 
+import { useTranslations } from "next-intl";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { BrowserPane } from "./browser-pane";
 import { GitHubMark, HarnessTabIcon, TerminalGlyph, XMark } from "./brand-marks";
@@ -14,7 +15,7 @@ import type {
 } from "./interactive-data";
 import { navigateBrowserTab, stepBrowserHistory } from "./browser-nav";
 import { NewTabPane } from "./new-tab-pane";
-import { HeaderPopoverButton, MenuItems, SessionTaskList, type SessionTask } from "./pane-menus";
+import { HeaderMenuButton, HeaderPopoverButton, SessionTaskList, type SessionTask } from "./pane-menus";
 import { TryInCmuxCard } from "./try-in-cmux";
 import type { DropZone, LayoutNode, PaneLeaf, PaneTab } from "./pane-tree";
 import { TerminalPane } from "./terminal-pane";
@@ -337,7 +338,7 @@ function PaneTabStrip({
       {activeTab.kind === "chat" && (
         <div className="cm-tabbar-actions">
           <HeaderPopoverButton label="Session tasks" icon={<TasksGlyph />}>
-            {() => <SessionTaskList tasks={sessionTasks(activeTab)} />}
+            <SessionTaskList tasks={sessionTasks(activeTab)} />
           </HeaderPopoverButton>
           <button
             type="button"
@@ -357,26 +358,23 @@ function PaneTabStrip({
           >
             <Globe size={13} strokeWidth={1.6} />
           </button>
-          <HeaderPopoverButton label="More actions" icon={<MoreGlyph />}>
-            {(close) => (
-              <MenuItems
-                close={close}
-                items={[
-                  { id: "new-tab", label: "New Tab", shortcut: "⌘T", onSelect: () => cb.onAddNewTab(pane.id) },
-                  { id: "browser", label: "New Browser Tab", onSelect: () => cb.onNewBrowserTab(pane.id) },
-                  { id: "right", label: "Split Right", shortcut: "⌘D", onSelect: () => cb.onSplitPane(pane.id, "right") },
-                  { id: "down", label: "Split Down", shortcut: "⇧⌘D", onSelect: () => cb.onSplitPane(pane.id, "bottom") },
-                  {
-                    id: "close",
-                    label: "Close Tab",
-                    shortcut: "⌘W",
-                    disabled: !canClose,
-                    onSelect: () => cb.onCloseTab(pane.id, activeTab.id),
-                  },
-                ]}
-              />
-            )}
-          </HeaderPopoverButton>
+          <HeaderMenuButton
+            label="More actions"
+            icon={<MoreGlyph />}
+            items={[
+              { id: "new-tab", label: "New Tab", shortcut: "⌘T", onSelect: () => cb.onAddNewTab(pane.id) },
+              { id: "browser", label: "New Browser Tab", onSelect: () => cb.onNewBrowserTab(pane.id) },
+              { id: "right", label: "Split Right", shortcut: "⌘D", onSelect: () => cb.onSplitPane(pane.id, "right") },
+              { id: "down", label: "Split Down", shortcut: "⇧⌘D", onSelect: () => cb.onSplitPane(pane.id, "bottom") },
+              {
+                id: "close",
+                label: "Close Tab",
+                shortcut: "⌘W",
+                disabled: !canClose,
+                onSelect: () => cb.onCloseTab(pane.id, activeTab.id),
+              },
+            ]}
+          />
         </div>
       )}
     </div>
@@ -422,11 +420,12 @@ function PaneTryCard({
   /** New Tab centers its composer, so the card sits at the pane's foot. */
   newTab: boolean;
 }) {
+  const t = useTranslations("next.tryInCmux");
   if (cb.tryPrompt?.paneId !== paneId) return null;
   return (
     <TryInCmuxCard
       placement={newTab ? "pane-bottom" : "above-composer"}
-      detail="This window is a preview. In cmux, an agent picks this up and starts working."
+      detail={t("agent")}
       onDismiss={cb.onDismissTryPrompt}
     />
   );

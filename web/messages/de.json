@@ -238,7 +238,8 @@
     "changelog": "Changelog",
     "community": "Community",
     "jobs": "Jobs",
-    "github": "GitHub"
+    "github": "GitHub",
+    "classicDocs": "klassische Doku"
   },
   "footer": {
     "product": "Produkt",
@@ -3754,6 +3755,22 @@
         }
       },
       "ctaTitle": "Deine Agenten verdienen ein besseres Zuhause."
+    },
+    "tryInCmux": {
+      "title": "Probieren Sie das in cmux richtig aus",
+      "download": "Für Mac herunterladen",
+      "notNow": "Nicht jetzt",
+      "chief": "Dieses Fenster ist eine Vorschau. In cmux antwortet Chief und startet Agenten für Sie.",
+      "agent": "Dieses Fenster ist eine Vorschau. In cmux übernimmt ein Agent und legt los.",
+      "unknownTitle": "{url} in cmux öffnen",
+      "unknownDetail": "Diese Vorschau hat nur wenige Seiten. In cmux ist jeder Tab echtes Chromium, mit Ihren Logins und Erweiterungen.",
+      "trail": {
+        "browserUse": "Agenten klicken sich in cmux mit Browser Use durch Seiten wie diese.",
+        "bookmarks": "Lesezeichen, Verlauf und Logins kommen mit in cmux.",
+        "extensions": "Ihre Chrome-Erweiterungen laufen in den Browser-Tabs von cmux.",
+        "profiles": "Jedes Browserprofil behält in cmux seine eigenen Logins.",
+        "menu": "Das vollständige Chromium-Menü gibt es in cmux."
+      }
     }
   },
   "languageSwitcher": {
@@ -3813,7 +3830,10 @@
     "subtext": "Klicke <link>hier</link>, falls dein Download nicht gestartet ist."
   },
   "testimonialSubtitles": {
-    "steipete": "OpenClaw-Entwickler. Gründer von PSPDFKit."
+    "steipete": "OpenClaw-Entwickler. Gründer von PSPDFKit.",
+    "mitchellh": "Schöpfer von Ghostty und Gründer von HashiCorp",
+    "schrockn": "Schöpfer von Dagster. Miterfinder von GraphQL.",
+    "egrefen": "Forschungsdirektor bei Google DeepMind"
   },
   "brandAssets": {
     "metaTitle": "Brand-Assets",
