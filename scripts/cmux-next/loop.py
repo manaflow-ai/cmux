@@ -1161,6 +1161,52 @@ def touch_live_units(prof: Path, stdout: str) -> int:
     return touched
 
 
+# Lines of a build's output kept, with the second they arrived, in history.jsonl's "marks": reload.sh's own
+# "==> step" lines and the web bundle builders' "== NAME (N s)" lines. reload.sh times only what follows its
+# log's opening ("reload succeeded in Ns"), so a push's "build" phase showed 951 s of which the log accounted
+# for 269 s, and nothing said where the rest went.
+MARK = re.compile(r"^(==> |== |web bundles |sync-app-runtime: |warning: )")
+
+
+def run_marked(argv, out_path: Path, cwd=None, env=None, timeout=None) -> tuple[subprocess.CompletedProcess, list]:
+    """run() for a build: stdout and stderr kept apart as run() keeps them, and every line also written to
+    `out_path` as it arrives, prefixed with the seconds since the start (`+  12.3 `), so build.out reads as a
+    timeline while the build runs and after. Returns the result and the MARK lines as [seconds, line]."""
+    import threading
+    t0 = time.monotonic()
+    proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                            errors="replace", bufsize=1)
+    lock = threading.Lock()
+    kept: dict[str, list[str]] = {"out": [], "err": []}
+    marks: list = []
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with out_path.open("w") as fh:
+        def pump(stream, name):
+            for line in stream:
+                at = round(time.monotonic() - t0, 1)
+                with lock:
+                    kept[name].append(line)
+                    fh.write(f"+{at:7.1f} {line}" if line.endswith("\n") else f"+{at:7.1f} {line}\n")
+                    fh.flush()
+                    if MARK.match(line):
+                        marks.append([at, line.rstrip()[:160]])
+        readers = [threading.Thread(target=pump, args=(proc.stdout, "out"), daemon=True),
+                   threading.Thread(target=pump, args=(proc.stderr, "err"), daemon=True)]
+        for r in readers:
+            r.start()
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait()
+            raise
+        finally:
+            for r in readers:
+                r.join(timeout=10)
+    res = subprocess.CompletedProcess(argv, proc.returncode, "".join(kept["out"]), "".join(kept["err"]))
+    return res, marks
+
+
 def cas_counts(log: Path) -> dict:
     """Compilation cache hits and misses from the build's diagnostic remarks."""
     hits = misses = 0
@@ -1179,9 +1225,9 @@ def cas_counts(log: Path) -> dict:
 
 def live_build(p, state) -> str:
     env = build_env(p, state)
-    res = run(low_priority([str(p["checkout"] / "scripts/live-code/build.sh"), str(p["build"]), f"warm-{state['slot']}"], state),
-              cwd=p["checkout"], env=env, check=False, timeout=5400)
-    (p["cache"] / "build.out").write_text((res.stdout or "") + (res.stderr or ""))
+    res, state["_marks"] = run_marked(low_priority([str(p["checkout"] / "scripts/live-code/build.sh"), str(p["build"]),
+                                                    f"warm-{state['slot']}"], state),
+                                      p["cache"] / "build.out", cwd=p["checkout"], env=env, timeout=5400)
     app = (res.stdout or "").strip().splitlines()[-1] if res.stdout and res.stdout.strip() else ""
     if res.returncode != 0 or not app or not Path(app).is_dir():
         tail = "\n".join(((res.stderr or "") + (res.stdout or "")).splitlines()[-30:])
@@ -1196,11 +1242,11 @@ def debug_build(p, state) -> str:
     # --keep-app: reload.sh keeps the tagged app there (a build-only run otherwise deletes it after validating).
     keep = p["cache"] / "app" / f"cmux warm-{state['slot']}.app"
     keep.parent.mkdir(parents=True, exist_ok=True)
-    res = run(low_priority([str(p["checkout"] / "scripts/reload.sh"), "--tag", f"warm-{state['slot']}", "--build-only",
-                            "--keep-app", str(keep), "--derived-data", str(p["dd_debug"])], state),
-              cwd=p["checkout"], env=env, check=False, timeout=5400)
+    res, state["_marks"] = run_marked(low_priority([str(p["checkout"] / "scripts/reload.sh"), "--tag",
+                                                    f"warm-{state['slot']}", "--build-only", "--keep-app", str(keep),
+                                                    "--derived-data", str(p["dd_debug"])], state),
+                                      p["cache"] / "build.out", cwd=p["checkout"], env=env, timeout=5400)
     text = (res.stdout or "") + (res.stderr or "")
-    (p["cache"] / "build.out").write_text(text)
     lines = text.splitlines()
     app = next((lines[i + 1].strip() for i, l in enumerate(lines) if l.startswith("App path:") and i + 1 < len(lines)), "")
     if not app and keep.is_dir() and res.returncode == 0:
@@ -1731,12 +1777,18 @@ def remote_apply(args) -> int:
     # setup itself (owner "lease NAME") and everyone else keep the immediate refusal.
     owner = getattr(args, "owner", None) or args.branch or "?"
     holder_push = bool(lease) and not str(owner).startswith("lease ")
+    t_wait = time.monotonic()
     with Busy(p, state, owner, wait_s=HOLDER_WAIT_S if holder_push else 0, slot=args.slot):
         try:
+            # The wait for the slot's lock and the fetch, each its own phase: a push that waited 882 s for the
+            # lease's own build showed no phase at all, only its total.
+            if (waited := time.monotonic() - t_wait) >= 1:
+                phases["wait"] = round(waited, 2)
             t = time.monotonic()
             if args.fetch:
                 run(["git", "-C", str(p["checkout"]), "fetch", "--no-recurse-submodules", "origin",
                      f"+{args.fetch}:refs/remotes/origin/{args.fetch}"], timeout=600)
+                phases["fetch"] = round(time.monotonic() - t, 2)
                 sha = git(p, "rev-parse", f"refs/remotes/origin/{args.fetch}")
                 if args.want_sha and not sha.startswith(args.want_sha):
                     raise RuntimeError(f"origin/{args.fetch} is at {sha[:12]}, not {args.want_sha[:12]}")
@@ -1831,6 +1883,8 @@ def remote_apply(args) -> int:
         state["last"] = {k: out.get(k) for k in ("sha", "rung", "mode", "ok", "phases", "total_s", "error")}
         state["last"]["ts"] = time.time()
         state["last"]["owner"] = getattr(args, "owner", None) or args.branch
+        if marks := state.pop("_marks", None):
+            state["last"]["marks"] = marks
         state["health"] = out.get("health")
         with (p["cache"] / "history.jsonl").open("a") as fh:
             fh.write(json.dumps(state["last"]) + "\n")
