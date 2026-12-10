@@ -323,6 +323,117 @@ class LiveModeTests(unittest.TestCase):
         self.assertEqual(patched, [([rel], live_folder)])
         self.assertEqual(waits[1], 0.05)  # a patch waiting for the app's applied line is checked often
 
+    def test_a_watcher_reloads_its_inputs_after_another_build_is_adopted(self):
+        from unittest.mock import patch
+
+        root = live_mode.cache_root("mine")
+        app = self.bundle("live.app")
+        states, sources = [], []
+        for name in ("old", "new"):
+            tree = Path(self.dir) / name
+            source = tree / live_mode.SOURCES / "CmuxNextApp/A.swift"
+            source.parent.mkdir(parents=True)
+            source.write_text("one")
+            entry = root / name
+            entry.mkdir(parents=True)
+            live_mode.save_sources(entry / "sources.json", live_mode.swift_sources(tree))
+            states.append({"mode": "live", "kind": "dev", "app": str(app),
+                           "binary": live_mode.binary_id(app), "tree": str(tree),
+                           "entry": str(entry), "folder": str(entry / "live-code")})
+            sources.append(source)
+        live_mode.write_state(root, states[0])
+        live_mode.save_sources(root / "watch-baseline.json", live_mode.swift_sources(Path(states[0]["tree"])))
+        patched, restarts = [], []
+
+        class Restarted(Exception):
+            pass
+
+        def restart(executable, argv):
+            restarts.append((executable, argv))
+            raise Restarted()
+
+        class Events:
+            calls = 0
+
+            def wait(self, timeout, settle=0.0):
+                self.calls += 1
+                if self.calls == 1 and not restarts:
+                    live_mode.write_state(root, states[1])
+                    live_mode.save_sources(root / "watch-baseline.json",
+                                           live_mode.swift_sources(Path(states[1]["tree"])))
+                    for source in sources:
+                        source.write_text("two")
+                        os.utime(source, ns=(source.stat().st_mtime_ns + 10**9,) * 2)
+                    return time.time(), {str(sources[0])}
+                live_mode.write_state(root, {**states[1], "mode": "off"})
+                return None, set()
+
+        def apply(tree, entry, files, folder):
+            patched.append((tree, entry, files, folder))
+            return {"files": files, "exit": 0, "seconds": 0.1, "output": ""}
+
+        args = type("Args", (), {"tag": "mine", "tree": Path(states[0]["tree"])})()
+        with patch.object(live_mode, "file_events", side_effect=lambda folder: Events()), \
+                patch.object(live_mode, "apply_edits", side_effect=apply), \
+                patch.object(live_mode.os, "execv", side_effect=restart):
+            with self.assertRaises(Restarted):
+                live_mode.watch(args)
+            self.assertEqual(patched, [], "the old watcher must not publish from its old compile entry")
+            self.assertEqual(restarts[0][0], sys.executable)
+            self.assertEqual(restarts[0][1][-4:], ["--tag", "mine", "--tree", states[1]["tree"]])
+            # exec keeps the PID; the replacement watcher must read the newly adopted baseline.
+            self.assertEqual(live_mode.watch(args), 0)
+        self.assertEqual(patched, [(Path(states[1]["tree"]), Path(states[1]["entry"]),
+                                    [str(sources[1].relative_to(states[1]["tree"]))],
+                                    Path(states[1]["folder"]))])
+
+    def test_a_watcher_waits_for_adoptions_matching_source_baseline(self):
+        from unittest.mock import patch
+
+        tree = Path(self.dir) / "tree"
+        source = tree / live_mode.SOURCES / "CmuxNextApp/A.swift"
+        source.parent.mkdir(parents=True)
+        source.write_text("A")
+        root = live_mode.cache_root("mine")
+        root.mkdir(parents=True)
+        old = live_mode.swift_sources(tree)
+        live_mode.save_sources(root / "watch-baseline.json", old)
+        source.write_text("B")
+        built = live_mode.swift_sources(tree)
+        source.write_text("A")  # reverted after the replacement build compiled B
+        app = self.bundle("live.app")
+        entry = root / "new"
+        entry.mkdir()
+        live_mode.save_sources(entry / "sources.json", built)
+        state = {"mode": "live", "kind": "dev", "app": str(app), "binary": live_mode.binary_id(app),
+                 "tree": str(tree), "entry": str(entry), "folder": str(entry / "live-code")}
+        adoption = live_mode.SwapLock(root)
+        adoption.__enter__()
+        live_mode.write_state(root, state)  # adopt is paused before publishing its baseline
+        released = []
+
+        def finish_adoption(_):
+            live_mode.save_sources(root / "watch-baseline.json", built)
+            adoption.__exit__()
+            released.append(True)
+
+        class Events:
+            def wait(self, timeout, settle=0.0):
+                live_mode.write_state(root, {**state, "mode": "off"})
+                return None, set()
+
+        args = type("Args", (), {"tag": "mine", "tree": tree})()
+        try:
+            with patch.object(live_mode.time, "sleep", side_effect=finish_adoption), \
+                    patch.object(live_mode, "file_events", return_value=Events()), \
+                    patch.object(live_mode, "apply_edits", return_value={"exit": 0, "seconds": 0.1, "output": ""}) as apply:
+                self.assertEqual(live_mode.watch(args), 0)
+            self.assertEqual(released, [True])
+            apply.assert_called_once_with(tree, entry, [str(source.relative_to(tree))], entry / "live-code")
+        finally:
+            if not released:
+                adoption.__exit__()
+
     def test_a_save_s_phases_join_the_app_s_applied_line(self):
         log = Path(self.dir) / "live-code.log"
         log.write_text("old line\n")

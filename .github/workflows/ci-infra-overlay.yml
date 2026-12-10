@@ -75,6 +75,12 @@ jobs:
 
   fetch:
     name: cmux-infra scripts/ci at ci-stable
+    # Pushes, schedules and dispatches pass CI_INFRA_READ_TOKEN here (pull requests take fetch-public), so this job
+    # names an environment (tests/test_supplychain_security.py). ci-routing-agent has no branch policy or secrets;
+    # deployment: false records no deployment per run.
+    environment:
+      name: ci-routing-agent
+      deployment: false
     # Every other event (push, schedule, dispatch, NIGHTLY's callers) reads the deploy key on the one-job secret label,
     # as main's twin does: never a shared cmux-need-gate or cmux-linux host. A pull request takes fetch-public above,
     # so this job is off every PR's critical path (the reason cmux#79265 moved it to the gate label).
