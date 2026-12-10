@@ -58,10 +58,12 @@
 
 use cmux_json::JsonSet as _;
 
+mod app_claims;
 mod read_only;
 mod store;
 mod ticket;
 
+pub use app_claims::{AppClaims, Stop as AppClaimStop};
 pub use read_only::{allows as read_only_allows, scrub as read_only_scrub};
 pub use store::{Device, Redeemed, Store, TicketRecord, TicketState};
 pub use ticket::{TICKET_PREFIX, Ticket};
@@ -258,6 +260,9 @@ pub struct Pairing {
     /// [`REPLACED_KEPT`] per name: what the phone sent under an old one is still that phone's
     /// ([`Pairing::current_phone`]). Removing the phone drops its name's. In memory only.
     replaced: StdMutex<HashMap<String, std::collections::VecDeque<String>>>,
+    /// The runs here that another of the owner's daemons sent for the phone it serves as its Mac
+    /// app, each ended when that daemon says the phone's Full access ended ([`AppClaims`]).
+    pub app_claims: AppClaims,
 }
 
 /// How many replaced credentials of one phone [`Pairing::current_phone`] still follows: a bound
@@ -291,6 +296,7 @@ impl Default for Pairing {
             vouched: StdMutex::default(),
             narrowed: StdMutex::default(),
             replaced: StdMutex::default(),
+            app_claims: AppClaims::default(),
         }
     }
 }
@@ -691,6 +697,49 @@ impl Pairing {
             })
             .collect();
         json!({"tickets": tickets, "devices": devices})
+    }
+
+    /// This daemon's own pairing origin: a random id kept in `pairing.json`, made at its first
+    /// read, so a phone's claim key ([`Self::app_phone_key`]) stays one across restarts. An older
+    /// acpmux drops it from the file; the next read makes a new one.
+    pub fn origin(&self) -> String {
+        let mut inner = self.lock();
+        if inner.store.origin.is_empty() {
+            inner.store.origin = random_secret().unwrap_or_else(|_| store::fallback_origin());
+            let saved = serde_json::to_vec_pretty(&inner.store).map_err(|e| e.to_string());
+            if let (Some(path), Ok(bytes)) = (inner.path.clone(), saved)
+                && let Err(e) = crate::config::write_atomic(&path, &bytes)
+            {
+                tracing::warn!("could not save pairing.json's origin ({e:#}); kept for this run");
+            }
+        }
+        inner.store.origin.clone()
+    }
+
+    /// The key that names the phone recorded as `name` here to the owner's other daemons
+    /// ([`AppClaims`]): the SHA-256 of this daemon's [`Self::origin`] and the name, so a peer
+    /// learns no name, and the same phone paired with another daemon has another key.
+    pub fn app_phone_key(&self, name: &str) -> String {
+        crate::sha256::sha256_hex(format!("{}\n{name}", self.origin()).as_bytes())
+    }
+
+    /// Resolves once the phone device `id` is now ([`Self::current_phone`]) no longer covers a
+    /// request as the app: its Full access went off or it was removed. Never on a new credential
+    /// the Mac app issued it, which is the same phone (`owner_phone_app::wait_on_turn`).
+    pub fn app_ended(
+        self: &Arc<Self>,
+        id: &str,
+    ) -> impl std::future::Future<Output = ()> + Send + 'static {
+        let mut rx = self.revoked.subscribe();
+        let pairing = self.clone();
+        let id = id.to_owned();
+        async move {
+            while pairing.resolved_phone(&id).is_some_and(|(_, on)| on) {
+                if rx.changed().await.is_err() {
+                    return;
+                }
+            }
+        }
     }
 
     /// A device connection opened; the guard counts it until dropped.

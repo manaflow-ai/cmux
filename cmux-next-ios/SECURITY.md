@@ -135,6 +135,20 @@ where a section below says otherwise, this section wins.
   it again". So a phone's prompt queued before the update, whose phone is turned off or removed
   before that prompt runs, still runs once, as it would have before. Only records written before
   the update; every record the new daemon writes names its sender and takes every check above.
+- **Sent on to the owner's other Mac:** a prompt the phone sends as the app into a chat that runs
+  on another of the owner's daemons goes there as this daemon's (`via: app`,
+  `server/remote_guard/owner_phone_app.rs`) and carries the phone's claim
+  (`_meta.acpmux.appPhone`): an opaque key (the SHA-256 of this daemon's own pairing origin, a
+  random id kept in `pairing.json`, and the phone's record name) and this daemon's clock. The
+  other daemon keeps the claim with that run, in memory (`pairing/app_claims.rs`), and ends the run
+  once this daemon says the phone's Full access went off or the phone was removed
+  (`_acpmux/owner_phone_changed` naming the same key), also when this daemon no longer waits on
+  it: the phone hung up, or this daemon restarted. A new credential the Mac app issues the phone
+  (each launch, each reconnect) ends nothing, here or there. A claim only ever ends a run and is
+  read only from a link that presented that daemon's peer token, which controls every chat there
+  already: a Web client, another phone or a forged claim gains nothing. An older daemon ignores
+  the claim and still gets this daemon's cancel at the switch-off or removal. Not covered: a run
+  the other daemon restores after its own restart carries no claim.
 
 ## Who the peer is
 

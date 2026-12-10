@@ -15,6 +15,15 @@ pub struct Store {
     pub tickets: Vec<TicketRecord>,
     #[serde(default)]
     pub devices: Vec<Device>,
+    /// This daemon's own pairing origin (`Pairing::origin`), made at its first read.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub origin: String,
+}
+
+/// An origin when the OS random generator fails: this process's clock and id, unique enough to
+/// keep two daemons' keys apart (`Pairing::app_phone_key`).
+pub(super) fn fallback_origin() -> String {
+    format!("{}-{}", crate::store::now_ms(), std::process::id())
 }
 
 /// One minted ticket.

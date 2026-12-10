@@ -424,7 +424,9 @@ async fn set(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value, RpcEr
     let held_again = if on { 0 } else { hub.hold_policies_again().await };
     // A turn the phone started on a peer through this daemon is held there too.
     if !on && device.role == Role::Phone {
-        super::remote_guard::tell_peers_owner_phone_changed(hub, &device.id, Some(false)).await;
+        let name = Some(device.name.as_str());
+        super::remote_guard::tell_peers_owner_phone_changed(hub, &device.id, Some(false), name)
+            .await;
     }
     tracing::info!(device = %device.id, name = %device.name, on, "a machine's Full-access setting changed");
     Ok(json!({
@@ -519,7 +521,8 @@ async fn revoke(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
         && reply.pointer("/revoked/role").and_then(Value::as_str) == Some(Role::Phone.as_str())
         && let Some(id) = reply.pointer("/revoked/id").and_then(Value::as_str)
     {
-        super::remote_guard::tell_peers_owner_phone_changed(hub, id, None).await;
+        let name = reply.pointer("/revoked/name").and_then(Value::as_str);
+        super::remote_guard::tell_peers_owner_phone_changed(hub, id, None, name).await;
     }
     // A machine this daemon drove (role daemon) is also no longer its peer.
     if reply.pointer("/revoked/kind").and_then(Value::as_str) == Some("device")
@@ -553,7 +556,7 @@ async fn issue(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<Value, Rpc
     // The phone's old credential ends here (the app issues a new one each launch): on every
     // peer it reached through this daemon too.
     if let Some(old) = replaced.filter(|old| *old != device.id) {
-        super::remote_guard::tell_peers_owner_phone_changed(hub, &old, None).await;
+        super::remote_guard::tell_peers_owner_phone_changed(hub, &old, None, None).await;
     }
     Ok(json!({"deviceId": device.id, "name": device.name, "role": role.as_str(), "token": token}))
 }
