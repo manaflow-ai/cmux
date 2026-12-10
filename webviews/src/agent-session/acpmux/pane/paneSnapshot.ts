@@ -85,6 +85,7 @@ import { liveSummary, usageOnly } from "../liveSummary";
 import { hiddenReply, hiddenReplyOnly } from "../hiddenReply";
 import { pageLanes } from "../schedule/lanes";
 import type { ComposerHandle, ComposerWake } from "../Composer";
+import type { RaceRecord } from "../races/model";
 import { composerReadback, takeExternalInto } from "../composer/externalAttach";
 import type { FolderContinuation } from "../folderContinuation";
 import type { ComposerAttachment } from "../attachments";
@@ -386,6 +387,8 @@ export type PaneSnapshotArgs = {
   setCloudPickRequest: React.Dispatch<React.SetStateAction<number>>;
   setCloudStart: React.Dispatch<React.SetStateAction<CloudStartProgress | undefined>>;
   composerHandle: React.RefObject<ComposerHandle | null>;
+  raceWake: React.RefObject<ComposerWake | undefined>;
+  openRace: (race: RaceRecord) => void;
   externalWaiting: React.RefObject<boolean>;
   shownCloudStartPickNow: () => CloudStartPick | undefined;
   toggleSessionInfo: React.RefObject<(() => void) | undefined>;
@@ -557,6 +560,8 @@ export function paneSnapshotEffect({
   setCloudPickRequest,
   setCloudStart,
   composerHandle,
+  raceWake,
+  openRace,
   externalWaiting,
   shownCloudStartPickNow,
   toggleSessionInfo,
@@ -944,6 +949,8 @@ export function paneSnapshotEffect({
     toast: (text) => notices.transient(text),
     automation: {
       snapshot: () => automationView.current!.snapshot,
+      raceClient: () => directClient.current,
+      openRace,
       // The chat's own actions only, once connected; never the native host (automation.ts pageAction).
       call: async (method, params) => (await pageAction(() => window.cmuxAcpmuxActions, method))(params ?? {}),
       ready: async (method) => void (await pageAction(() => window.cmuxAcpmuxActions, method)),
@@ -3164,7 +3171,7 @@ export function paneSnapshotEffect({
           // A subagent draft the storage refused lives only in this page (subagentDrafts.ts).
           if (quitting !== true && subagentDraftUnsaved()) return { holdsPageState: true };
           const anchor = transcriptAnchor.current?.();
-          const composer = composerHandle.current?.wakeState();
+          const composer = composerHandle.current?.wakeState() ?? raceWake.current;
           const attachments = [...chips, ...(composer?.attachments ?? [])];
           // Subagents' unsent prompts have no acpmux session: the host keeps them with the tab, this
           // page's and its chat's.

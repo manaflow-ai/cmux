@@ -1,0 +1,7 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "race.pending": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Pending"}},"ar":{"stringUnit":{"state":"translated","value":"معلّق"}},"bs":{"stringUnit":{"state":"translated","value":"Na čekanju"}},"da":{"stringUnit":{"state":"translated","value":"Afventer"}},"de":{"stringUnit":{"state":"translated","value":"Ausstehend"}},"es":{"stringUnit":{"state":"translated","value":"Pendiente"}},"fr":{"stringUnit":{"state":"translated","value":"En attente"}},"it":{"stringUnit":{"state":"translated","value":"In attesa"}},"ja":{"stringUnit":{"state":"translated","value":"保留中"}},"km":{"stringUnit":{"state":"translated","value":"កំពុងរង់ចាំ"}},"ko":{"stringUnit":{"state":"translated","value":"대기 중"}},"nb":{"stringUnit":{"state":"translated","value":"Venter"}},"pl":{"stringUnit":{"state":"translated","value":"Oczekuje"}},"pt-BR":{"stringUnit":{"state":"translated","value":"Pendente"}},"ru":{"stringUnit":{"state":"translated","value":"Ожидание"}},"th":{"stringUnit":{"state":"translated","value":"รอดำเนินการ"}},"tr":{"stringUnit":{"state":"translated","value":"Beklemede"}},"uk":{"stringUnit":{"state":"translated","value":"Очікує"}},"vi":{"stringUnit":{"state":"translated","value":"Đang chờ"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"待处理"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"待處理"}}}}
+  },
+  "version": "1.0"
+}

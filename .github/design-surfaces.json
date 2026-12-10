@@ -30,6 +30,16 @@
         "webviews/scripts/check-key-hints.ts"
       ]
     },
+    "model-racing": {
+      "spec": "leo-workspace design/agent-dispatch.md",
+      "aliases": ["model race", "model racing", "race comparison"],
+      "paths": [
+        "webviews/src/agent-session/acpmux/races/RacePanel.tsx",
+        "webviews/src/agent-session/acpmux/races/RaceCompareView.tsx",
+        "webviews/src/agent-session/acpmux/races/menu.ts",
+        "webviews/src/agent-session/acpmux/races/styles.css"
+      ]
+    },
     "onboarding": {
       "spec": "leo-workspace design/onboarding.md",
       "aliases": [

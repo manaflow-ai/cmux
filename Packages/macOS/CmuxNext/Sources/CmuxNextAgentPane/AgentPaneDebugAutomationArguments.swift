@@ -83,6 +83,19 @@ public struct AgentPaneDebugAutomationArguments {
             if let allow = params["allow"]?.boolValue { options["allow"] = allow }
             if let decision = params["decision"]?.stringValue { options["decision"] = decision }
             return [options]
+        case "race_start":
+            var input: [String: Any] = ["prompt": params["prompt"]?.stringValue ?? ""]
+            input["candidates"] = (params["candidates"]?.arrayValue ?? []).map { value in
+                (value.objectValue ?? [:]).reduce(into: [String: Any]()) { result, entry in
+                    if let string = entry.value.stringValue { result[entry.key] = string }
+                }
+            }
+            input["reviewer"] = (params["reviewer"]?.objectValue ?? [:]).reduce(into: [String: Any]()) { result, entry in
+                if let string = entry.value.stringValue { result[entry.key] = string }
+            }
+            return [input]
+        case "race_state":
+            return [params["raceId"]?.stringValue ?? NSNull(), params["waitMs"]?.doubleValue ?? 0]
         default:
             return []
         }

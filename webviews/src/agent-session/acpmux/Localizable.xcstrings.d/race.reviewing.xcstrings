@@ -1,0 +1,7 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "race.reviewing": {"extractionState":"manual","localizations":{"en":{"stringUnit":{"state":"translated","value":"Reviewing"}},"ar":{"stringUnit":{"state":"translated","value":"قيد المراجعة"}},"bs":{"stringUnit":{"state":"translated","value":"Pregledanje"}},"da":{"stringUnit":{"state":"translated","value":"Gennemgår"}},"de":{"stringUnit":{"state":"translated","value":"Wird geprüft"}},"es":{"stringUnit":{"state":"translated","value":"En revisión"}},"fr":{"stringUnit":{"state":"translated","value":"Évaluation"}},"it":{"stringUnit":{"state":"translated","value":"In revisione"}},"ja":{"stringUnit":{"state":"translated","value":"レビュー中"}},"km":{"stringUnit":{"state":"translated","value":"កំពុងពិនិត្យ"}},"ko":{"stringUnit":{"state":"translated","value":"검토 중"}},"nb":{"stringUnit":{"state":"translated","value":"Gjennomgår"}},"pl":{"stringUnit":{"state":"translated","value":"Recenzowanie"}},"pt-BR":{"stringUnit":{"state":"translated","value":"Em revisão"}},"ru":{"stringUnit":{"state":"translated","value":"На проверке"}},"th":{"stringUnit":{"state":"translated","value":"กำลังตรวจสอบ"}},"tr":{"stringUnit":{"state":"translated","value":"İnceleniyor"}},"uk":{"stringUnit":{"state":"translated","value":"На перевірці"}},"vi":{"stringUnit":{"state":"translated","value":"Đang đánh giá"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"评审中"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"審核中"}}}}
+  },
+  "version": "1.0"
+}
