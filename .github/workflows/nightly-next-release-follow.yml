@@ -89,9 +89,9 @@ jobs:
     needs: check
     if: needs.check.outputs.behind == 'true'
     environment: release
-    # The first attempt uses the one-job nightly JIT VM. Re-runs use the reconciled Linux pool, so a
+    # The first attempt uses the one-job nightly JIT VM. Re-runs use the general secret JIT VM, so a
     # stuck ephemeral VM does not hold the release follow-up forever (tests/test_ci_secret_jobs_secret_jit.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || fromJSON(vars.RUNNER_POOLS).linux }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-secret-nightly' || 'cmux-need-secret' }}
     timeout-minutes: 15
     env:
       # Leave five minutes after the bounded budget wait for the tag/release writes and read-back.
