@@ -1,0 +1,2476 @@
+{
+  "version": 1,
+  "build": "4865018259901",
+  "notes": "notes/4865018259901.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 78891,
+      "title": "iPhone: a paired phone reconnecting no longer flashes Approve this iPhone",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/78891/hv-34acc3637831-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 79633,
+      "title": "Check only the selected source in Nightly tick requests",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79371,
+      "title": "fix(bench): reject incomplete latency comparisons",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79736,
+      "title": "fix: keep dev updater signer pin immutable",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79769,
+      "title": "ci: land-gates base reds follow the RFD 0284 lay step and overlay job",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79766,
+      "title": "nightly: control jobs time out after their cmux-infra overlay, not during it",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79790,
+      "title": "prod-logs: keep cmux-vm's resent start line with its VM state",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79624,
+      "title": "acpmux: broker control reads cheap, streams free slots once answered, creates jump routine calls",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79770,
+      "title": "cloud chat proof: read Cloud v2's \"done\" as a completed browser call",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79412,
+      "title": "ci: lay the ci-stable overlay in the 5 workflows that read scripts/ci without it (live_ref_steps.py)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79508,
+      "title": "acpmux: a quiet kept circuit rides through instead of being replaced at 500 ms",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79590,
+      "title": "Regenerate the app-host schema index from current action exports",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79575,
+      "title": "ci: docs-only tests follow the current fallback set; nightly-sim README starts no run",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78890,
+      "title": "api: a small front Worker for the root and the wire sockets",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79646,
+      "title": "ci: route Swift Linux pushes for connection-window changes",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79579,
+      "title": "fix: install Rust target before macOS pane bundle generation",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79172,
+      "title": "ci(app-pointer-shadow): the publisher stops itself inside its 5-minute step",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79388,
+      "title": "fix(onboarding): polish cues, gate Splash Enter, use primary screen, and dedupe post-onboarding agents",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79627,
+      "title": "ci: invalidate foreign CPU output in grouped Cargo targets",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79772,
+      "title": "Send Cloud move matrix turns through the moved thread",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79751,
+      "title": "ui-preview push step: warm only what the probes need, and fail fast",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79183,
+      "title": "ci(ui-proof): a failed look names why it stopped",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72004,
+      "title": "perf cron: name the stage an incomplete measurement died in (died_at)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79361,
+      "title": "test(next): respect grouped pins in Classic import order oracle",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79552,
+      "title": "ci: fix feat-cmux-next's land-gates base reds (drop needs ci-infra-overlay, deltas route, nightly-sim classified)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79758,
+      "title": "loop: a slot push the app shows live logs a UI edit-to-see reading",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79480,
+      "title": "ci(private-names): one App token mint per run",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79732,
+      "title": "pr-media: a retry skips files already on the branch byte for byte",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79634,
+      "title": "Try the next compatible nightly app FFI release",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79587,
+      "title": "measure: isolate acpmux Release codegen profile comparisons",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79753,
+      "title": "loop: a live slot builds without the compile cache so Swift patches compile",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79768,
+      "title": "ci: nightly-sim.yml loads the API call log like every other workflow (base red)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79721,
+      "title": "reload, live-code build: relink in place when live code symbols change; stamp warm build phases",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78740,
+      "title": "acpmux: session.reply_to names a short-lived session's answering session (stamps, resolve, kept names); Chief turns set it",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/78740/hv-c6949284b956-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 79438,
+      "title": "ci: the base autofix (22 GiB) runs on cmux-need-secret-repair, off the light secret label",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78093,
+      "title": "ci: skip push attribution when API quota is spent",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79663,
+      "title": "test(ci): projection.sh's depth fetch is into its own bare mirror",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79260,
+      "title": "ci: the ci-infra-overlay fetch and six credential jobs name an environment (test_supplychain_security base red)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79731,
+      "title": "ci: every pull request commit has an author who can sign the CLA",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79688,
+      "title": "Verify the first Cloud send after NIGHTLY reconnect",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79792,
+      "title": "iOS: the Chief header sits on the bar's row again, its \"…\" is a circle, and a tab switch keeps the bar still",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78729,
+      "title": "cmux-tui: warm take-over hands fresh connections to the new owner (0 failed requests)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79426,
+      "title": "Preserve routing for agent-pane Settings actions",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78887,
+      "title": "ci: fix forward unowned feat-cmux-next reds (overmac-shell path, guards)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79676,
+      "title": "fix(measure): retry transient NIGHTLY launch exit",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79684,
+      "title": "rfd0135 gates: leave the move leg out where its gate is skipped; build without incremental",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79440,
+      "title": "ci: shelf warm-target test reads nightly.yml with its moved steps inline",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79664,
+      "title": "install-zig-ci: probe the install's own sudo write; no sudo call can prompt (terminal suites base red)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79718,
+      "title": "Match Nightly readback replies with context after the prompt",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77405,
+      "title": "cmux NEXT: the sidebar's Updated card is native Swift and keeps up with the divider",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77405/hv-e100fb8b7926-video.mp4",
+      "source": "manual",
+      "note": "3 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 79446,
+      "title": "Group workspace sidebar controls in one menu",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79530,
+      "title": "acpmux: MCP replies move their result in, not copy it through json! (tools/list)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79695,
+      "title": "cmux-next: record NSWindow's window-control selectors in the ObjC table",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79411,
+      "title": "Keep advisory nightly macOS matrix legs running after signing",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79204,
+      "title": "acpmux: move kept circuits off a fallback relay back onto the first",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79662,
+      "title": "Read Cloud pause state with the machine routes token",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79619,
+      "title": "CmuxNextChecklist: not main-actor by default, so Xcode 26.4's string symbols compile",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79165,
+      "title": "nightly: publish-nightly checks out its tooling before Select; detector for scripts before checkout",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79310,
+      "title": "ask-6fc457aa0c: verify composer frames, scroll containment and cold opens",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79608,
+      "title": "hot-verify: a kit look launches its copy with --skip-onboarding",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79615,
+      "title": "Keep the Swift frontend commands in live code builds",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79291,
+      "title": "nightly tests: accept the in-run cmux-tui tree (the tip always builds)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79567,
+      "title": "Keep reopened chat history fixture on the current paging contract",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79601,
+      "title": "Regenerate the app catalog index before pushing action exports",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79648,
+      "title": "Keep Cloud move matrix sign-in refusal codes",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79339,
+      "title": "computer-use upgrade --from nightly: never put an older helper over a newer one",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79064,
+      "title": "guards: label, overlay-step and literal-timeout tests catch up with the workflows",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79649,
+      "title": "ci: restore fetched fleet client imports",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79597,
+      "title": "cmux-next: pin CCmuxAppFFI to cmux-app-ffi-85d03e28e4e814361053c1a2b615b142112f6e06",
+      "author": "manaflow-cmux-ffi-release[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79550,
+      "title": "perf(cloud): poll machine wake state at UI cadence",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76935,
+      "title": "fix(composer): render and preserve attachments in queued follow-ups (#76879)",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76935/hv-39064865bd99-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 79667,
+      "title": "auto-journey: a 404 from /v1/auto-sessions names the store retirement (cmux#76577), not an outage",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79635,
+      "title": "live patch: untracked files outside tracked dirs no longer force a full build",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79571,
+      "title": "github-refs wasm: install wasm32 itself, via a private RUSTUP_HOME when the shared toolchain volume refuses it",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79610,
+      "title": "Read signed Cloud browser titles from tool output",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79638,
+      "title": "test(ci-step-table): base linux needs may include ci-infra-overlay (land gates base red)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79651,
+      "title": "loop push: a Debug slot switches to the live code build once, so Swift edits patch",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79577,
+      "title": "Make right-pane motion samples fail when opens or closes miss",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79650,
+      "title": "chat-renderer-placement: attribute a page with several renderer clients",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79545,
+      "title": "webviews: gen-github-refs-wasm --best-effort skips a checkout without the crate",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72008,
+      "title": "Stress test projected folders: worktrees, many .git, agent files, remotes, attachments, abuse, big",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79618,
+      "title": "remote daemon manifest: optional download folder in place of the GitHub release URL",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79436,
+      "title": "ci(rc): the from-source app FFI builds every slice the RC links (x86_64 too)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79611,
+      "title": "measure: parse unified log offsets on Python 3.9",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79609,
+      "title": "Exercise AutoCloud toggles in the signed-in Nightly CLI readback",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79670,
+      "title": "ios-live: a new host root goes on the work volume (AWS ephemeral0), linked from ~/ios-live",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72591,
+      "title": "fix(app-try): clean side bundle state on end and prefer cmux-gh cache for PR state",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/72591/hv-017fa7a6ded1-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 79569,
+      "title": "CmuxMobileChief: guard ChiefBarTrace with canImport(UIKit)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79498,
+      "title": "acpmux: bind the daemon socket again when it drops every client slow to send",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79459,
+      "title": "tests: detector for NIGHTLY's CI-scripts fetch: a stalled promisor fetch falls back to codeload",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78965,
+      "title": "fix(next): restore parked terminals in background",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79527,
+      "title": "cloud-ts: the proof's loopback model stub keeps Codex's own provider over the route",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75585,
+      "title": "export: gzip the folder diff before base64",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/75585/hv-8ee26a769ebd-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name"
+    },
+    {
+      "pr": 79559,
+      "title": "ui-proof look: a bench copy keeps its shots when settings never connect",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79540,
+      "title": "Route Rust hot apply through the terminal daemon CLI",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79505,
+      "title": "iOS: remove the @ file list from the agent chat composer",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78921,
+      "title": "iOS: the paged strip's + never hides; a tap that can't make a tab says why",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/78921/plus-toast-clip.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 78974,
+      "title": "ios: a window's own Home is not a Workspaces row, as on the Mac",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78959,
+      "title": "acpmux: follow a phone's last 4096 replaced credentials, looked up by index (T45, #77642 gap)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79626,
+      "title": "acpmux: a Codex capacity error never moves a chat one version back",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78799,
+      "title": "ios: Workspaces list load metrics, Perf panel and per-capability switches",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/78799/hv-379c6b4f94c9-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 79401,
+      "title": "fix(acpmux): expose sub-session effort through MCP",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/79401/hv-002efb2c2056-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 79507,
+      "title": "acpmux: a watch on a long chat starts its first read at the newest turn",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/79507/hv-91f8c252044d-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 79225,
+      "title": "ci: test Billing routing against the installed overlay",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79216,
+      "title": "ci: refresh copied helpers and retire stale workflow drift expectations",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78060,
+      "title": "feat(sidebar): slide in the Create a Space screen on swipe-to-create",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79407,
+      "title": "ci(nightly): keep advisory shelf reds out of workflow status",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79570,
+      "title": "scripts: ui-proof-look's base build expands bench_args safely when it is empty (fast gates base red)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79496,
+      "title": "Verify replies after pausing Cloud v2 chats",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79344,
+      "title": "test(next): correct synthetic chat row ratio expectations",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79548,
+      "title": "Chat move readback: reuse the stub's own Codex sign-in in a persistent home",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78695,
+      "title": "cmux-mobile-host: compile test of the link API a headless dialer builds against",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79549,
+      "title": "nightly FFI tip pin: case patterns bash 3.2 parses inside $( )",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79517,
+      "title": "tests: the namespace-switch guard lists the re-run rung jobs (#78052) and lets a frozen-label job keep its label",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79476,
+      "title": "test: critical_path test follows the fat runner, no-run-cancel points and verified-key marker",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79568,
+      "title": "Run Rust measurement builds from the pinned workspace",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79556,
+      "title": "Prepare the Codex Cloud fixture for Nightly CLI readback",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79538,
+      "title": "A failed turn's card stays gone once the model thinks or calls a tool again",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78847,
+      "title": "acpmux: a capacity wait ends for every watcher when the model answers",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79557,
+      "title": "fix(measure): parse prefixed reload app paths",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79458,
+      "title": "measure: retain daemon handoff logs when relaunch fails",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 22696,
+      "title": "cmux NEXT Home: the + menu has Attach Files or Images and your recent clipboard",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79292,
+      "title": "test: align sidebar region parity with icon-only list rows",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79435,
+      "title": "Measure Swift live-mode swaps from a plain tagged build",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79460,
+      "title": "cmux-tui-core: the loopback_forward lib tests compile again",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79252,
+      "title": "cmux app try: an edit only to tests, benchmarks or fixtures takes the published web bundles",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79501,
+      "title": "hot-verify: a fleet app build carries the app packages it bundles (first-party-apps, samples/apps)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79173,
+      "title": "test(billing): the lane wiring test counts the ci-infra-overlay job (base red from #78543)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79500,
+      "title": "cmux-next: pin CCmuxAppFFI to cmux-app-ffi-61347384efc380403142b09dd9cdaf987a63e6cc",
+      "author": "manaflow-cmux-ffi-release[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79533,
+      "title": "[ask-0bf25e8a2e] Read the acpmux build stamp in the daemon restart drill",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79541,
+      "title": "measure: reload-patch-path launches its tagged DEV build with a placeholder agent identity",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79408,
+      "title": "test(nightly shelf): read the step script nightly.yml now calls",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 43106,
+      "title": "perf(recovery): expose cached Cloud bootstrap through app FFI (step A)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79345,
+      "title": "tests: iroh tailscale job needs ci-infra-overlay (base red from #78543)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78326,
+      "title": "acpmux-sandbox: x86_64 open and creat syscalls need no libc:: path (clippy -D warnings)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/78326/hv-d79498edb130-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 79205,
+      "title": "test(ci): exempt the ObjC selector probes and the macOS matrix retry legs from Xcode selection (base red)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79244,
+      "title": "Fix base red: acpmux spec lists the watch_take_over params the server reads",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79535,
+      "title": "ci(nightly): bundle mobile host by default",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79349,
+      "title": "cloud chat proof: browser falls back past a failing agent-browser, failed starts keep their chat",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79263,
+      "title": "fix(browser-host): keep stale callers out of the active workspace",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79473,
+      "title": "cmux-vm: a person's start stuck behind starting or pausing is resent",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79503,
+      "title": "test: merged-unverified may wait on the ci-infra-overlay it reads (base red since #79189)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79353,
+      "title": "Make the UI shell benchmark render a visible tab edit",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78946,
+      "title": "replay-under-load: fetch the bench's Chrome on a fresh Linux worker",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79054,
+      "title": "cmux-encode: ultra's spend ceiling, a QP ceiling that follows the rate",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79406,
+      "title": "ci: a reusable job every workflow calls never waits on a one-job gate label for a pull request (detector)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 67999,
+      "title": "acpmux: restart skips replayed chat metadata session.json already holds; god_daemon loaded legs bar god vs small; lab loaded phase 90 min",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/67999/hv-71e74f014b90-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 79393,
+      "title": "ci: UI gallery shots run on any light fleet Mac, not only display workers",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79043,
+      "title": "agent-chat: make disclosure reveals instant and visible",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79445,
+      "title": "Prove Cloud v2 claimed the warmed machine at the selected size",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79332,
+      "title": "acpmux: the artifacts client never proxies a loopback URL (Codex Cloud)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74028,
+      "title": "Move to Cloud: preserve stage timings when a move fails",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79413,
+      "title": "acpmux: an updated harness shows its new reasoning levels at once",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79410,
+      "title": "ui-proof look: record=SCRIPT records a gesture on bench builds of the base and the head",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78446,
+      "title": "app FFI pin: shared toolchain volume first",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79479,
+      "title": "chat_older_page: the fake acpmux joins a page's chunks in one pass",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79449,
+      "title": "Fix startup of the Swift save-to-see measurement",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74002,
+      "title": "measure: cloud-move-latency brings the chat back after a failed leg; a workflow check to run it",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79472,
+      "title": "measure: fetch from the fleet mirror when a step has no origin",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79367,
+      "title": "reload: a one-file Swift edit patches the running live DEV build instead of rebuilding",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78958,
+      "title": "feat(projects): use heuristic icons in widget",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77883,
+      "title": "cmux NEXT: Chromium's locale paks download on first use, -13 MB installed (CMUX-570)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79387,
+      "title": "tests: follow the nightly workflow and its extracted shelf step",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79378,
+      "title": "ci(next): use the published projection probe in fleet replays",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79279,
+      "title": "sidebar region vectors: a list item with its label hidden draws its icon alone",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79323,
+      "title": "Verify the side copy can sign in before moving Cloud chats",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79298,
+      "title": "Route the terminal link benchmark through Cargo’s shared integration target",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79348,
+      "title": "Require complete published benchmark results",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79403,
+      "title": "cloud chat proof: keep a failed turn's error and thread",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78952,
+      "title": "cmux app try: a squash-merged commit with no head pointer reads its PR's web layer",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79342,
+      "title": "cloud-ts: a wake's late provider marks reach its written resume sample and the features",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79419,
+      "title": "bash 3.2 parse job: sparse, blobless checkout of *.sh and scripts/ci",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79396,
+      "title": "Give the folder-trust transport fixture its chat",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79182,
+      "title": "tests: billing lane allows #78543's ci-infra-overlay job",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79337,
+      "title": "loop: warm DEV slots stop queueing behind CI, unniced leases, keep cargo deps, PRs built onto the tip",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79377,
+      "title": "worker test: drop wall-clock bounds from the ice colo-cache burst test",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79267,
+      "title": "cmux-tui spec checks: every public CLI file may name --relay-slot",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79286,
+      "title": "cmux-next: Linux action exporter compiles the files its listed sources need (fixes base autofix red, scripts only)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79256,
+      "title": "test(attachments): c-c058c9b44d reproduce browser paste intake",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79305,
+      "title": "cmux NEXT: test that Cmd-N opens a terminal workspace with New Terminal Opens a Workspace on (#26051)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79290,
+      "title": "measure: cargo-test-macos.sh, a cmux-tui crate's tests on a fleet Mac at any commit",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79312,
+      "title": "fix(readback): use the copied app's reported agent daemon",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79248,
+      "title": "iOS: Chief contact card morphs the toolbar; the pop back to the Chief root keeps the bar",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79189,
+      "title": "ci: ci-infra-overlay reads cmux-infra with a read-only deploy key, never an expiring token; fail-soft",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79359,
+      "title": "acpmux: a stalled Antigravity turn ends with the main-only stop, never its subagents",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78225,
+      "title": "cmux NEXT: only the rightmost pane keeps the window drag room past +",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/78225/hv-c7013e5e03e9-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 79262,
+      "title": "guards: fleet-rule lints allowlist the acpmux keychain probe and the red-log fixture",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79261,
+      "title": "nightly-sim lint: read live runner labels through gh_pages.py, not gh's paginate flag",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77006,
+      "title": "cmux chat move --wait waits for the chat to land (runs the app's move)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77006/hv-0da7424a8045-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 79264,
+      "title": "ci: classify unreachable Codex Cloud routes as rig",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79257,
+      "title": "loop: slots on a read-only toolchain get their own rustup home; a failed lease frees its slot in 5 min",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79272,
+      "title": "benches: list warm-build-duress in the coverage map's cmux-bench table",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79158,
+      "title": "tests: the main compile probe's overlay read token is not a seed secret (RFD 0284, #78543)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79346,
+      "title": "ci: a pull request's ci-infra overlay reads public ci-infra/stable on the hosted gate switch",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79236,
+      "title": "Fix base red: Linux action exports build ActionID+PaletteOnly.swift",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79253,
+      "title": "worktree-care: one lsof per directory for lone-file open checks",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79245,
+      "title": "ui-proof look: a NIGHTLY copy that cannot be driven no longer ends a built look; a release build names its daemon state",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79197,
+      "title": "cloud-move-matrix: keep the copy's ACPMUX_HOME in the CLI's env",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79326,
+      "title": "acpmux: an Antigravity chat's Stop and Send now stop only the main agent, not its subagents",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79159,
+      "title": "ci: restore scripts-only copy manifest",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79083,
+      "title": "app-pointer-shadow: carry the publisher the shadow runs, and walk far enough to find a build",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76764,
+      "title": "feat(cli): add cmux welcome with cmux NEXT default shortcuts",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76764/hv-977422f1af2e-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 78971,
+      "title": "ci: rotate kache compile cache after one day",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79079,
+      "title": "nightly.yml: 37 inline run bodies call their verbatim ci-stable nightly-steps scripts (482,293 -> 471,640 B)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79214,
+      "title": "worker test: prove the colo-cache burst by call count, bound wall clock by one round trip",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79314,
+      "title": "feat(onboarding): preload agents, flag iOS QR URL, remove dev tools, lock window, and move Classic import after outro",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79119,
+      "title": "acpmux: cli modules that lower layers use become base modules; upward refs 308 -> 191 (Codex Cloud)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79303,
+      "title": "cmux next: trim the cmux menu, shift-click multi-select in annotate page",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79075,
+      "title": "acpmux: the remote gateway-launcher test names a real launcher again (base red since #78557)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74177,
+      "title": "Cover signed-in Move to Cloud spare reuse",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78428,
+      "title": "ci(rc): build and publish Intel (x86_64) and universal RC builds; fix RC publish step",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79118,
+      "title": "ci: fix tooling-tests-5 reds from move-entry-routes and package-styled-dmg",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79235,
+      "title": "live-code build: one read of the log for the flags summary",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79258,
+      "title": "ci(nightly): upload the signed unnotarized app only when Apple did not notarize in time",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79249,
+      "title": "ci(nightly): Mac jobs skip the 369 MB build-source artifact when the local mirror has the commit",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79265,
+      "title": "ci: ci-infra-overlay takes the gate label for every caller on attempt 1",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79006,
+      "title": "test(acpmux): configure Claude transcript store",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79269,
+      "title": "classic upgrade lab: refresh a stale Classic session backup before reusing it",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78568,
+      "title": "ci: catch an inline fleet-client fetch on the Linux overflow (Swift packages Mac fallback stays on Linux)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79130,
+      "title": "cmux-action-catalog: connectedTabSheet's re-pin landed, delete its marker",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79177,
+      "title": "ci(nightly): the cmux-infra overlay never fails a job; a failed build-source download retries in place",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74670,
+      "title": "Dock sidebar: ⌥⌘B right dock toggle, reliable state transitions, and Classic Dock restoration",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74176,
+      "title": "Settings switches: one composited toggle motion, no frozen dim colour",
+      "author": "Lawrence Chen",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/74176/hv-bc0943127e70-video.mp4",
+      "source": "manual",
+      "note": "4 hand-posted clips; picked by name",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 79220,
+      "title": "fix(acpmux): an orphaned Gemini host ends: its relaunch is the harness",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79012,
+      "title": "ios list: the Workspaces list reads on its own channel, resumes from its last page, several pages at once",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79129,
+      "title": "Report incomplete iOS simulator inventory as unknown",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79219,
+      "title": "ci: read-only App mints take a pool App token by headroom first",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76196,
+      "title": "Cloud: an unbound Cloud action's refusal names the action, not \"Update cmux\"",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79180,
+      "title": "acpmux-build-id: read ACPMUX_SOURCE_DATE_EPOCH so a dev build's new commit stops recompiling acpmux",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79223,
+      "title": "fix(annotations): a page's annotation change fits a quote and a comment at full length",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74225,
+      "title": "cloud move: one holder per chat by epoch, and every move as a durable intent (RFD cloud-moves-as-transactions)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79237,
+      "title": "cmux NEXT: release gates hide Cloud and Environments, Particle inference, and pricing",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79215,
+      "title": "ci(nightly): the CI-scripts fetch falls back to codeload and names the ref and credential; nightly-sim checks the ref exists",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79230,
+      "title": "feat(chief): set up a harness in meet chief's card",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79228,
+      "title": "feat(acpmux): readiness covers antigravity and opencode",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79045,
+      "title": "ci(app-ffi-release): check the build out from the host mirror, 55 min bound",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78951,
+      "title": "ios list: snapshot-consistent paging for the Workspaces list (no gaps or repeats while the Mac changes)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79003,
+      "title": "ci: sparse nightly helper checkout",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79115,
+      "title": "fix(ci): App Review gate lint skipped on every dispatch since #78325 coalesce",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77563,
+      "title": "acpmux: a lead's message to a stopped subagent lifts the stop",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79053,
+      "title": "PR template: Benefits / Drawbacks / Side effects / Past data section",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77840,
+      "title": "cmux next: a shorter browser page menu",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79065,
+      "title": "Agent chat: a GitHub reference links only to the repository the chat named",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79156,
+      "title": "nightly-sim: simulate nightly.yml scenarios and lint it on every nightly PR",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78986,
+      "title": "feat(acpmux): expand Codex pool helper capacity",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79041,
+      "title": "Chat: a background task's note opens to its Shell card at once; its output lands without a shift",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79179,
+      "title": "ci: nightly read steps spare onto every CI pool App",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79140,
+      "title": "Host picker: Other devices and Agent machines open to the side; no jitter on status updates",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75564,
+      "title": "cmux NEXT: scroll edges are the system's, not hand-drawn fades; guard",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76139,
+      "title": "iOS Chief composer: UI tests for the caret above the field's top edge",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78942,
+      "title": "ci: route internal changes router off the build queue",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79128,
+      "title": "link_seed tests: run with projected moves off, so the seed and copy they pin go first",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79131,
+      "title": "ci(app-ffi-repin): a superseded run cancelled fast tier does not block the re-pin proof",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78783,
+      "title": "ci: compile admission and swift-package pin no fixed Xcode off the PR lane on feat-cmux-next",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79066,
+      "title": "annotations: markers ride their scroller, no per-frame script",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79152,
+      "title": "ci(nightly): move three long comments to notes so nightly.yml is under 480,000 B",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79014,
+      "title": "fix(ssh): computer icons for SSH machines, browse through the host by default, say why a split failed",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 38891,
+      "title": "ci(web): a PR into feat-cmux-next runs its webview dev-server files 6 at a time",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79021,
+      "title": "sidebar: make the Chief row's menu do what it says (Hide Label, Remove, Show Chief)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78658,
+      "title": "head compile report: no-verdict cancel survives a spent REST bucket",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79025,
+      "title": "cmux-next: pin CCmuxAppFFI to cmux-app-ffi-130d608c671b99356072bcbfa61b93b7b233f8cc",
+      "author": "manaflow-cmux-ffi-release[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79160,
+      "title": "fix(onboarding): make Beat 2 Cmd+L reliably focus the right pane search bar",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79071,
+      "title": "acpmux: a Claude chat records the id its process runs on, and rolls over at start",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79085,
+      "title": "ci(nightly): the cmux-infra overlay reads public ci-infra/stable with no secret",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78894,
+      "title": "fix sidebar hover release margin",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/78894/hv-06307e5ebfe9-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 78839,
+      "title": "ci: anchor overmac-shell.py at the workspace (daemon tests base red)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79067,
+      "title": "Chief workspace handoff avoids implicit sidebar groups",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79058,
+      "title": "acpmux: five new indexing_slicing hits written without a panic (panic ratchet 865 > 863 base red)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75596,
+      "title": "iOS: the tab drawer lists about half of the tab's actions; its look is unchanged, the rest stay in the palette",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79069,
+      "title": "loop: expose host CPU and RAM capacity for warm slots",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79044,
+      "title": "docs(chief): describe Claude GUI sidebar workspaces",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78985,
+      "title": "ci: reuse stored build results by tree only on test and check legs",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77150,
+      "title": "ci: sparsify shared Swift Linux checkout",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78778,
+      "title": "fix(nightly): cap the shadow app-input digest step at 2 min",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78963,
+      "title": "iOS: Chief conversations keep the system navigation bar so leaving morphs the toolbar",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78274,
+      "title": "iOS: pushed workspaces keep the system navigation bar so push and pop morph the toolbar",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73712,
+      "title": "Verify reserved chat renderers in the signed placement probe",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77869,
+      "title": "fix(cef): a Safe Storage key change never drops saved cookies, passwords or cards",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77869/hv-423dabcfa554-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 78853,
+      "title": "CI: keep Mac session spill off persistent runners",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78742,
+      "title": "ci: Release macOS app does nothing on a non-release ref",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78898,
+      "title": "ci tests: fix base reds (apt retry, nightly admission group, runner set, generate-deltas)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78831,
+      "title": "CI copy: bump to cmux-infra a0dc228a and drop the retired rescue/janitor/starved-labels leftovers",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78609,
+      "title": "session-move-tests: cap transfer_cli test threads to the CPU quota",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79102,
+      "title": "ui shells: gallery-shots-fleet, so the gateway hook takes it",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79062,
+      "title": "test(pr-media): the hand-off may carry only the routing expression that is '' on a pull request",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78569,
+      "title": "acpmux: cli items that base and hub use become base modules; the layer ratchet goes 378 -> 311 (RFD 0280)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79073,
+      "title": "pr_plan_shadow ratchet: workflow-file-lint.yml and changed-tests.yml stay outside the plan on purpose",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79072,
+      "title": "Regenerate the customize-templates tour after #77774 dropped Ctrl+Opt+Cmd+B",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77729,
+      "title": "ci: fix the cmux side of the guard reds every infra pin carries",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79068,
+      "title": "bash 3.2: open case patterns inside $( ) in idle-cost.sh",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79061,
+      "title": "test(ios beta): the guard may name only the secretless ci-routing-agent environment",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79052,
+      "title": "feat(tabs): group editor on create, blue default, square chip",
+      "author": "Lucas Ribeiro",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78945,
+      "title": "git cow: report clone fallback reasons",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78984,
+      "title": "perf(daemon): a finished subagent keeps no message ids in the saved usage tracker",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79055,
+      "title": "live-code build: print where a build's seconds go",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 74308,
+      "title": "Run the Ghostty Zig guard in submodule-free CI checkouts",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78660,
+      "title": "phone: retry idempotent requests and redial at once on a 1012 restart close (RFD 0082 path 5)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77487,
+      "title": "ui shells build: shoot every UI gallery state on PRs and diff it against the base",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78543,
+      "title": "ci: jobs that read scripts/ci lay cmux-infra's copy at ci-stable (RFD 0284 step 2)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78991,
+      "title": "fix(app): runsLiveAgent only when the running command is the agent",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78871,
+      "title": "ci: read a counted list's pages side by side",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78618,
+      "title": "CmuxNextDaemon: generate move-tab-to-workspace and machine-listening-tcp from the SDK schema",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79019,
+      "title": "nightly-next-one: the early whole-Mac claim no longer exits 127 before any checkout",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79050,
+      "title": "side-instance: name the app acpmux home in a fleet step; stub id_token gets a sub",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77816,
+      "title": "acpmux: quiet bg finish notice when the command records its own exit or wrote to a file",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77812,
+      "title": "reload: batch the tagged app plist edits, run the post-build checks side by side",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79040,
+      "title": "ci(backend): a promote whose candidate production already serves is green, not a hold",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79048,
+      "title": "docs: record shipped hot reload and release trace (ask-35ce7b21e4)",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78532,
+      "title": "acpmux move: end the arrival wait at once for an idle peer link",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78760,
+      "title": "ci: drop the removed cmux-auto-session crate and dead Cloud start paths (supersedes #77936)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79022,
+      "title": "tests: test_ci_test_execution_registry.py takes its pinned cmux-infra bytes (1e5e6f677a0a)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 72179,
+      "title": "acpmux: a turn acpmux ends on its own names its cause in the next prompt, never \"user\"",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77396,
+      "title": "app-pointer-shadow: the NIGHTLY as a pointer, woken by every landing (RFD 0217 parts 5-6, shadow)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78295,
+      "title": "test(ci): the known twin drift file may list ui-proof-stale-sweep again (#77322)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79001,
+      "title": "Settings > Developer: Point at Element in menus is a developer switch, off by default",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79030,
+      "title": "DensityTokensTests: drop the #76910 known-issue wrapper now that #76910 landed",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78976,
+      "title": "git-cache: a fill cut by its bound gets a longer bound and a longer wait next time",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78911,
+      "title": "tip compile: drop a target the seed restore did not finish",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78262,
+      "title": "acpmux: with no GUI login, start the daemon as a user/<uid> Background job",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78904,
+      "title": "fix(next keys): restore Cmd bracket surface switching",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75575,
+      "title": "acpmux: a GitHub call never replaces a stalled daemon",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78997,
+      "title": "ci: keep Accounts NIGHTLY probe runtime current",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79029,
+      "title": "tests: patch only nightly_golden's time.sleep in the golden-verdict retry test",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78624,
+      "title": "Composer: Shift-Return growth renders nothing in its frames under load",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/78624/hv-d0a5b83644fc-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 73582,
+      "title": "computer use: instructions say tool names are short (saves a refused first turn)",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79020,
+      "title": "cmux-vm: a person's start hung at the provider reads the VM after 1 s, resends once if it never started",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78730,
+      "title": "CmuxTelemetryUplink, CmuxSurfaceLatency: build on Linux (ios-kit suite red)",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/78730/hv-6bbd2b1f7be3-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 78649,
+      "title": "Fix Chief backend picker names on feat-cmux-next",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78928,
+      "title": "acpmux: a read of an expired fleet hold says on: false",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78943,
+      "title": "ci: preload Rust MSRV sources from Prism cache",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78939,
+      "title": "acpmux: a placed relay hold follows the platform placement",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/78939/hv-37ffffe5e07e-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 78988,
+      "title": "ci(base autofix): re-pin marker deletions land with the action exports",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76036,
+      "title": "fixing=base-red-cause: browser host: a release that closes its tab is delivered; real-Chromium tests sized to the runner's CPUs",
+      "author": "cmux-agents-ci-watch-2[bot]",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76036/hv-2292237822d7-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 79018,
+      "title": "sidebar_conformance: send settings.set through control_settings.settings_set",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79004,
+      "title": "Add warm build live and offline duress harness",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77982,
+      "title": "ci: web-browser steps install WebKit without --with-deps when its libraries are present",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78983,
+      "title": "ci guards: four workflow tests match feat-cmux-next's decided designs; windows-check apt uses apt-retry",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78481,
+      "title": "one_linux_label: CANONICAL reads the overflow switch, as the jobs do",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78893,
+      "title": "ci(cmux-tui): fat legs spill owned → Namespace → Blacksmith while the Linux overflow switch is on",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78960,
+      "title": "tests: two nightly-next tests match the signer split (base red)",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79008,
+      "title": "base autofix: a refused gh read no longer reaches git; skip the missing phone_api_contract test",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78897,
+      "title": "cmux CI: delete tests/test_runner_routing_table.py (RFD 0106 R3)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77711,
+      "title": "nightly: admission stops waiting once its commit is in the appcasts (RFD 0021)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 79002,
+      "title": "update e2e: a relaunch into a Nightly published mid-run passes; no update still fails",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78777,
+      "title": "ci: green the web bundle publish (sparse inspector check) and guard tooling-tests",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78222,
+      "title": "ci: validate the cached Sparkle tools snapshot once",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78803,
+      "title": "fix(next): route tab owners without surface hashing",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/78803/hv-275252041c9e-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 78955,
+      "title": "perf(palette): reserve score capacity",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78907,
+      "title": "Browser: stop stray per-site zoom saves in Chromium; reset zoom for all sites",
+      "author": "Austin Wang",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78280,
+      "title": "pin-cmux-tui: an explicit CMUX_TUI_TREE_KEY skips the unpushed-source refusal",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 76910,
+      "title": "Fix Swift tip CI after removing the Cloud v1 suite",
+      "author": "Leo",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/76910/hv-c4b1db27504b-video.mp4",
+      "source": "manual",
+      "note": "2 hand-posted clips; picked by name",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 77931,
+      "title": "nightly: a tree miss falls back to the newest published tree instead of waiting 30 min",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78407,
+      "title": "ci: route path routing, changes and private-names to the light label",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77667,
+      "title": "cmux-next: drop stale explicit-module PCMs before the daemon and swift test builds",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78786,
+      "title": "feat(onboarding): polish immersive onboarding, splash audio, plans cards, and post-onboarding agents",
+      "author": "Lucas Ribeiro",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/78786/hv-e8944b7627b8-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 78937,
+      "title": "loop: a push that moves Package.swift builds it instead of refusing",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78968,
+      "title": "iPhone compose button: the + is Slack's size and New Workspace comes in as Slack's Message does",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78659,
+      "title": "Fix backend staging runner base red",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73686,
+      "title": "measure: move-entry-routes (every Move to Cloud / Bring Back Local route timed to first feedback and done)",
+      "author": "quota-goblin-9016[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77055,
+      "title": "Scope FFI workflow tests to their inputs",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78545,
+      "title": "reload.sh: cap the build log; a failure dumps only its last 64 MB",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78975,
+      "title": "cloud-ts: a wake ends at the agent's hello, not the provider's whole resume call",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78964,
+      "title": "tests: follow #78425, #76360 and the nightly source admission jobs (feat-cmux-next base reds)",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78477,
+      "title": "acpmux: a segment with a megabyte line goes cold; one bad segment no longer stalls a chat store",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78973,
+      "title": "acpmux: the phone's prompt on the owner's other Mac ends with its access, not with a new credential (T45, #77642 gaps)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77268,
+      "title": "Route nightly tree markers to trusted isolated runners",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78155,
+      "title": "Speed up nightly-next notarization with one DMG submission",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78888,
+      "title": "rust workspaces: fix base reds from #78036, #78055, #77196",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77022,
+      "title": "feat(ssh): open native workspace from cmux ssh and wire SSH browser egress (#76980)",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/77022/hv-befe211f9727-video.mp4",
+      "source": "manual",
+      "omitted": "not in the reel: it shows the first 12 clips"
+    },
+    {
+      "pr": 78851,
+      "title": "ci: align Linux Swift guard with ensure-swift",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77430,
+      "title": "ci(rfd0135-gates): run the highmem gates on a PR only when gate code changes",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78966,
+      "title": "cloud-move-matrix: Codex Cloud login into the app's own acpmux home",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78950,
+      "title": "Ultra encoder: measurement knobs for its QP ceiling, speed and quality",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78934,
+      "title": "fix(ci): base autofix lands swift_parity re-pin marker deletions with the action exports",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78930,
+      "title": "rivals nightly: report a missing bench worker as an infra error",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78938,
+      "title": "loop.py: restore the shim refresh before every build that #78535 dropped",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78947,
+      "title": "cmux: retry inline when background requests are unavailable",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78325,
+      "title": "ci: coalesce tip-compile watch and ios-review-gate base pushes to one run per 30-minute window",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78298,
+      "title": "ci: drop the step table and relevance map lines of the Cloud v1 code #76577 removed",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78920,
+      "title": "fix(daemon): a stale agent row does not let a park end the command run after it",
+      "author": "Lawrence Chen",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78949,
+      "title": "ci: Swift packages on Linux submits carry id-token: write",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78435,
+      "title": "ci(cmux-next): drop the CloudBringBack step and its tests; Cloud v1 took the suite",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78901,
+      "title": "cmux-tui artifacts: the nightly-next tree's build legs take their own first-served label",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78524,
+      "title": "ci: run cargo again when a crate download dies on a dropped proxy",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78916,
+      "title": "tests: detector keeps the ci-stable overlay after every nightly warm checkout",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78565,
+      "title": "cmux-tui artifacts: a darwin leg on a crowded owned host hands off to the warm route",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 75797,
+      "title": "acpmux: export Codex session identity aliases",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78506,
+      "title": "cmux move: mint the bridge's first token while the app names its daemon",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78762,
+      "title": "tests: the no-fallback tree wait accepts the step budget or the live-producer budget",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78655,
+      "title": "ci: batch base linux workflow runs",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77710,
+      "title": "ci: keep deferred judges out of flake reds (base sync repair)",
+      "author": "cmux-agents-lander[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78717,
+      "title": "acpmux: a SendMessage-continued helper counts as work, so the idle pass stops killing it",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78905,
+      "title": "cloud-ts: mark vm_started on the plane's own wakes",
+      "author": "cmux-agents-lanes[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78511,
+      "title": "ci: carry human_gate_detector.py at the current cmux-infra pin (web / Web status is normal CI)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 77598,
+      "title": "tests: side-lane placement tests make no network calls",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78802,
+      "title": "ci: tests find the DEV compile step by name prefix since #76621 appends the cache state",
+      "author": "quota-goblin-9000[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78824,
+      "title": "sidebar: a person's New Workspace from a member of a folded group opens the group first",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78111,
+      "title": "ci: single-host-fallbacks names cmux-need-xl, not the gcp label",
+      "author": "yap-goblin-9001[bot]",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78454,
+      "title": "rust-live: build through the host's kache daemon when this account owns it, ahead of sccache",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78522,
+      "title": "cmux move: no second round trip before data moves (bridge)",
+      "author": "Leo",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78312,
+      "title": "iPhone: the + at the bottom right is the New Workspace compose button, opening as Slack's; the task composer and top-right button are gone",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78872,
+      "title": "mobile-host: refresh signaling only when the Mac's primary path changes",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 78877,
+      "title": "measure: allow the ultra guard and QP-floor host env in screen-share-vs",
+      "author": "yap-goblin-9000[bot]",
+      "clip": "no clip"
+    }
+  ]
+}
