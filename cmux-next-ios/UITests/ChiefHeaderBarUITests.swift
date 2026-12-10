@@ -109,6 +109,10 @@ final class ChiefHeaderBarUITests: XCTestCase {
         let probe = app.descendants(matching: .any)["chief.root.barTrace"].firstMatch
         let value = probe.exists ? (probe.value as? String ?? "") : ""
         print("CMUX_CHIEF_BAR_TRACE \(step): \(value)")
+        let trace = XCTAttachment(string: "\(step): \(value)")
+        trace.name = "bar-trace \(step)"
+        trace.lifetime = .keepAlways
+        add(trace)
         let parts = value.split(separator: " ")
         let number = parts.first.flatMap { Int($0.dropFirst()) } ?? 0
         XCTAssertGreaterThan(number, after, "\(step): no new bar trace (\(value))", file: file, line: line)
@@ -140,7 +144,10 @@ final class ChiefHeaderBarUITests: XCTestCase {
     @MainActor
     private func assertMoreIsACircle(_ shot: XCUIScreenshot, _ step: String, look: String, teams: CGRect, more: CGRect,
                                      file: StaticString = #filePath, line: UInt = #line) {
-        guard look == "dark", let glass = Self.brightSpan(in: shot.image, around: CGPoint(x: more.midX, y: more.midY)) else { return }
+        // Over the transcript (the root) the glass is brighter than 40; over the pushed page's black, than 15.
+        let threshold: UInt8 = step.hasSuffix("pushed") ? 15 : 40
+        guard look == "dark",
+              let glass = Self.brightSpan(in: shot.image, around: CGPoint(x: more.midX, y: more.midY), threshold: threshold) else { return }
         print("CMUX_CHIEF_HEADER \(step) moreGlass=\(glass) teams=\(teams) more=\(more)")
         XCTAssertEqual(glass.width, glass.height, accuracy: 1.5, "\(step): the … glass is \(glass.width) by \(glass.height), not a circle",
                        file: file, line: line)
@@ -172,7 +179,12 @@ final class ChiefHeaderBarUITests: XCTestCase {
 
     @MainActor
     private func report(_ app: XCUIApplication, _ step: String, leading: CGRect, name: CGRect, more: CGRect) {
-        print("CMUX_CHIEF_HEADER \(step): leading=\(leading) name=\(name) more=\(more) window=\(app.windows.firstMatch.frame) \(probe(app))")
+        let line = "\(step): leading=\(leading) name=\(name) more=\(more) window=\(app.windows.firstMatch.frame) \(probe(app))"
+        print("CMUX_CHIEF_HEADER \(line)")
+        let attachment = XCTAttachment(string: line)
+        attachment.name = "frames \(step)"
+        attachment.lifetime = .keepAlways
+        add(attachment)
     }
 
     @MainActor
