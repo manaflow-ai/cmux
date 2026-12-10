@@ -28,6 +28,7 @@ pub mod link_proof;
 pub mod link_report;
 pub mod link_stat;
 pub mod media;
+pub mod relay_cache;
 mod send_queue;
 pub mod signaling;
 #[cfg(feature = "testing")]
