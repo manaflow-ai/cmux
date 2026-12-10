@@ -45,7 +45,8 @@ final class ChiefContactCardMorphUITests: XCTestCase {
         attach(app, "\(look)-root-tapback-0 first=\(rightAfter)")
         XCTAssertTrue(teams.waitForExistence(timeout: 10), "\(look): Back did not reach the root\n\(app.debugDescription)")
         pause(1.5)
-        attachTrace(app, "\(look)-root-tapback-trace")
+        let popTrace = attachTrace(app, "\(look)-root-tapback-trace")
+        assertPopKeptTheBar(popTrace, "\(look)-root-tapback")
 
         openCard(app, "\(look)-root")
         let back = app.navigationBars.buttons.element(boundBy: 0)
@@ -125,7 +126,13 @@ final class ChiefContactCardMorphUITests: XCTestCase {
         let cancelTeams = app.buttons["chief.teams"].exists && app.buttons["chief.teams"].isHittable
         let cancelReading = "card=\(stillCard) back=\(cancelBack.exists ? cancelBack.label : "none") teams=\(cancelTeams)"
         attach(app, "\(step)-4b-cancelled-swipe \(cancelReading)")
-        attachTrace(app, "\(step)-4b-bar-trace")
+        let swipeTrace = attachTrace(app, "\(step)-4b-bar-trace")
+        // The bar's top item is the page on top's once the cancelled swipe has settled.
+        if let settled = swipeTrace.split(separator: "\n").last(where: { $0.contains(" idle") }) {
+            let top = settled.firstMatch(of: /top=(p\d)/)?.1
+            let barTop = settled.firstMatch(of: /barTop=(\w+)/)?.1
+            XCTAssertEqual(top.map(String.init), barTop.map(String.init), "\(step): after the cancelled swipe the bar shows another page's items: \(settled)")
+        }
         if stillCard {
             XCTAssertFalse(cancelTeams, "\(step): a cancelled edge swipe left the conversation's bar over the card: \(cancelReading)")
             XCTAssertTrue(cancelBack.exists && cancelBack.isHittable, "\(step): no Back after a cancelled edge swipe: \(cancelReading)")
@@ -152,14 +159,33 @@ final class ChiefContactCardMorphUITests: XCTestCase {
     }
 
     /// The app's frame-by-frame reading of the bar through the last push or pop (``ChiefBarTrace``).
-    @MainActor
-    private func attachTrace(_ app: XCUIApplication, _ name: String) {
+    @MainActor @discardableResult
+    private func attachTrace(_ app: XCUIApplication, _ name: String) -> String {
         let probe = app.descendants(matching: .any)["chief.debug.barTrace"].firstMatch
         let text = probe.exists ? (probe.value as? String ?? "(no value)") : "(no trace element)"
         let attachment = XCTAttachment(string: text)
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+        return text
+    }
+
+    /// The last pop in `trace` (from the root's appearance to the first idle frame): the bar never
+    /// hid on the way (a hide mid pop swaps the bar's items at once, with no morph), and the pop ran
+    /// as a system pop does, not in a few frames.
+    private func assertPopKeptTheBar(_ trace: String, _ step: String) {
+        let lines = trace.split(separator: "\n").map(String.init)
+        guard let start = lines.lastIndex(where: { $0.contains("watch willAppear") }) else {
+            XCTFail("\(step): no pop in the trace\n\(trace)")
+            return
+        }
+        let pop = Array(lines[start...])
+        let end = pop.firstIndex { $0.contains(" idle") } ?? pop.count - 1
+        let during = pop[...end]
+        XCTAssertFalse(during.contains { $0.contains("hidden=true") }, "\(step): the bar hid during the pop\n\(during.joined(separator: "\n"))")
+        let time = { (line: String) in Double(line.split(separator: " ").first ?? "") ?? 0 }
+        let length = time(pop[end]) - time(pop[0])
+        XCTAssertGreaterThanOrEqual(length, 0.3, "\(step): the pop ran in \(length) s\n\(during.joined(separator: "\n"))")
     }
 
     @MainActor

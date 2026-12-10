@@ -179,14 +179,6 @@ public final class NavigationTransitions {
     /// Whether a tracked stack is mid push or pop now.
     public var isTransitioning: Bool { stacks.allObjects.contains { $0.transitionCoordinator != nil } }
 
-    /// Returns once the change made before this call has been drawn and no tracked stack is mid
-    /// push or pop (``afterTransitions(_:)``).
-    public func settled() async {
-        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            afterTransitions { done.resume() }
-        }
-    }
-
     /// Runs `body` once the change made before this call has been drawn (the next frame) and no
     /// tracked stack is mid push or pop; at once with no stack on screen.
     public func afterTransitions(_ body: @escaping @MainActor () -> Void) {

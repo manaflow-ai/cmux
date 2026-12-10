@@ -117,10 +117,9 @@ public struct ChiefConversationScreen: View {
             // composer, as a workspace page's toast sits under its top bar.
             .overlay(alignment: .top) {
                 if let root {
-                    // The toast reads its own top: a move of it redraws the toast alone, never this
-                    // screen and its bar items (a redraw of those mid back swipe left them on the bar
-                    // over the page the swipe went back to once the swipe was cancelled).
                     ChiefRootToast(notice: root.notice, link: link)
+                        .padding(.top, link.toastTop)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         .ignoresSafeArea(edges: .top)
                 }
             }
@@ -261,8 +260,6 @@ struct ChiefRootToast: View {
         let current = notice()
         ConnectionToast(current)
             .onChange(of: current != nil, initial: true) { _, shows in link.toastShows = shows }
-            .padding(.top, link.toastTop)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }
 
@@ -646,24 +643,10 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
     /// (``ChiefScreenLink/toastTop``), so it covers neither.
     private func placeRootToast() {
         guard root != nil, let screenLink else { return }
-        // Not mid push or pop: the header moves with the bar then (``liftOverBar()``), and the toast
-        // goes where the header settles once the transition ends (a cancelled back swipe included).
-        if let coordinator = navigationController?.transitionCoordinator {
-            guard !placesToastAfterTransition else { return }
-            placesToastAfterTransition = true
-            coordinator.animate(alongsideTransition: nil) { [weak self] _ in
-                self?.placesToastAfterTransition = false
-                self?.view.setNeedsLayout()
-            }
-            return
-        }
         let bar = slashCeilingBelowQuestionBar
         let top = (bar > 0 ? bar : conversation.view.convert(CGPoint(x: 0, y: conversation.headerMaxY), to: view).y) + 4
         if abs(screenLink.toastTop - top) > 0.5 { screenLink.toastTop = top }
     }
-
-    /// A push or pop runs: the root's toast is placed once it ends (``placeRootToast()``).
-    private var placesToastAfterTransition = false
 
     /// The bottom of Chief's question bar while it shows, else 0: the `/` list stays below it.
     var slashCeilingBelowQuestionBar: CGFloat {

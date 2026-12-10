@@ -83,7 +83,7 @@ enum ChiefBarTrace {
             }
             let top = bar.topItem
             let coordinator = navigation.transitionCoordinator
-            let state = "pages=\(pages.count) top=\(page(of: navigation.topViewController?.navigationItem)) "
+            let state = "hidden=\(navigation.isNavigationBarHidden) pages=\(pages.count) top=\(page(of: navigation.topViewController?.navigationItem)) "
                 + "barItems=\(bar.items?.map { page(of: $0) }.joined(separator: ",") ?? "-") barTop=\(page(of: top)) "
                 + "L=\(ids(top?.leftBarButtonItems)) R=\(ids(top?.rightBarButtonItems)) T=\(id(top?.titleView)) "
                 + "rootL=\(ids(pages.first?.navigationItem.leftBarButtonItems)) rootR=\(ids(pages.first?.navigationItem.rightBarButtonItems)) "
