@@ -8,11 +8,34 @@ fn the_waits_scale_with_the_start_budget() {
 }
 
 #[test]
-fn only_a_missed_start_deadline_is_retried() {
+fn transient_start_failures_are_retried_but_typed_failures_are_terminal() {
     let late = RpcError::deadline_exceeded("agent_start", Duration::from_secs(90));
     assert!(is_start_deadline(&late));
+    assert!(is_start_retryable(&late));
     assert!(!is_start_deadline(&RpcError::deadline_exceeded("session/load", Duration::ZERO)));
-    assert!(!is_start_deadline(&RpcError::internal("agent process closed")));
+    assert!(is_start_retryable(&RpcError::internal("agent process closed")));
+    assert!(is_start_retryable(&RpcError::internal(
+        "the agent host did not answer as its agent started",
+    )));
+    assert!(is_start_retryable(&RpcError::internal(
+        "agent process closed (claude): crashed during initialize"
+    )));
+    assert!(is_start_retryable(
+        &RpcError::internal("temporary start failure")
+            .with_data(json!({"wait": "agent_start", "retryable": true}))
+    ));
+    assert!(!is_start_retryable(
+        &RpcError::internal("agent process closed")
+            .with_data(json!({"reason": "harness_hung", "retryable": false}))
+    ));
+    assert!(!is_start_retryable(
+        &RpcError::internal("agent process closed (claude): Not logged in")
+            .with_data(json!({"reason": "agent.sign_in_required", "errorKind": "auth.signed_out"}))
+    ));
+    assert!(!is_start_retryable(
+        &RpcError::internal("could not start the claude agent")
+            .with_data(json!({"errorKind": "spawn.failed"}))
+    ));
     let gave_up = gave_up(late, 4);
     assert!(gave_up.message.contains("agent_start did not finish within"), "{gave_up:?}");
     assert!(gave_up.message.ends_with("tried 4 times"), "{gave_up:?}");
