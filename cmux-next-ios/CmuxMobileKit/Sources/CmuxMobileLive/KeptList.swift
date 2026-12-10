@@ -66,6 +66,8 @@ struct KeptList: @unchecked Sendable {
     struct Progress: Sendable, Equatable {
         var read = 0
         var total = 0
+        /// Only rows that differ from the kept list are read (false: the whole list, as pages).
+        var changed = true
     }
 
     /// What a catch-up ended with.

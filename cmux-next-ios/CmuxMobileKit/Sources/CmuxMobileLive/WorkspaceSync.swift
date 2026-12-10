@@ -1324,6 +1324,8 @@ public final class WorkspaceSync {
     private func saveResume(_ resume: WholeListResume?, from client: DaemonClient) {
         guard self.client === client else { return }
         listResume = resume
+        // A paged read says how far it is: rows read of the rows the Mac has.
+        onListProgress?(resume.map { KeptList.Progress(read: $0.rows.count, total: Page($0.start)?.total ?? 0, changed: false) })
     }
 
     /// The line's first list when its setup asked for the first page (`Prepared.paged`): the pages

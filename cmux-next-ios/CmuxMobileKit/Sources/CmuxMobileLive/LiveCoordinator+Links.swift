@@ -137,6 +137,12 @@ extension LiveCoordinator {
             }
             ConnectTimeline.shared.mark("workspaces_first_rows", detail: "\(part.workspaces.count) workspaces")
         }
+        // How far the list's read is, for "Updating…" to say (`AppStore.macListProgress`).
+        session.workspaces.onListProgress = { [weak self, weak session] progress in
+            guard let self, let session, self.sessions[session.macID] === session else { return }
+            self.store.setMacListProgress(progress.map { MacListProgress(read: $0.read, total: $0.total, changed: $0.changed) },
+                                          macID: session.macID)
+        }
         session.workspaces.movesFast = { [weak self] in
             self?.store.listMotion.holdsTrees(now: ProcessInfo.processInfo.systemUptime) ?? false
         }
@@ -565,6 +571,7 @@ extension LiveCoordinator {
     func noteListReading(_ session: MacSession, _ reading: Bool) {
         guard sessions[session.macID] === session || !reading else { return }
         store.setMacListReading(reading && !listWhole(session), macID: session.macID)
+        if !store.macListReading.contains(session.macID) { store.setMacListProgress(nil, macID: session.macID) }
     }
 
     /// The store reads this Mac's list live and it is the whole list, not a long list's first pages.
