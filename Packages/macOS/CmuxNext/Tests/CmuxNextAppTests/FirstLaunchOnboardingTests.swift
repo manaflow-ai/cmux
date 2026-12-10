@@ -4,6 +4,8 @@ import CmuxNextBrowser
 import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDaemonService
+import CmuxNextImportCards
+import CmuxNextImportSuggestions
 @testable import CmuxNextOnboarding
 import CmuxNextSettings
 import CmuxNextTestSupport
@@ -166,7 +168,7 @@ struct FirstLaunchOnboardingTests {
             #expect(host.originalWorkspaceID == "empty-first")
 
             let model = OnboardingModel(services: MockOnboardingServices(), step: .importData)
-            let state = ImmersiveOnboardingState(model: model, host: host, showDevBar: false)
+            let state = ImmersiveOnboardingState(model: model, host: host)
             state.probeClassicImportIfNeeded()
             await until { state.classicImport.phase == .available }
             #expect(state.classicImport.phase == .available)
@@ -187,7 +189,7 @@ struct FirstLaunchOnboardingTests {
             adapter.classicResult = .classicRunning(notice: "cmux (classic) is open.")
 
             let host = ImmersiveOnboardingHostImpl(adapter: adapter, opticalRegistry: OpticalScalerRegistry(), defaults: defaults)
-            let state = ImmersiveOnboardingState(model: OnboardingModel(services: MockOnboardingServices(), step: .importData), host: host, showDevBar: false)
+            let state = ImmersiveOnboardingState(model: OnboardingModel(services: MockOnboardingServices(), step: .importData), host: host)
             state.probeClassicImportIfNeeded()
             await until { state.classicImport.phase == .available }
 
@@ -237,6 +239,63 @@ struct FirstLaunchOnboardingTests {
         }
     }
 
+    @Test func mobileQRCodeValidatesCloudFlagURLAndFallsBackToLatestTestFlight() {
+        #expect(ImmersiveOnboardingQRCode.mobileTestFlightURL == "https://testflight.apple.com/join/FFa4a52f")
+        #expect(OnboardingFeatureFlags().mobileQRURL == "https://testflight.apple.com/join/FFa4a52f")
+        #expect(
+            ImmersiveOnboardingQRCode.validatedURL("https://testflight.apple.com/join/NextLink")
+                == "https://testflight.apple.com/join/NextLink"
+        )
+        #expect(ImmersiveOnboardingQRCode.validatedURL(nil) == "https://testflight.apple.com/join/FFa4a52f")
+        #expect(ImmersiveOnboardingQRCode.validatedURL("   ") == "https://testflight.apple.com/join/FFa4a52f")
+        #expect(ImmersiveOnboardingQRCode.validatedURL("http://insecure.example.com") == "https://testflight.apple.com/join/FFa4a52f")
+        #expect(ImmersiveOnboardingQRCode.validatedURL("javascript:alert(1)") == "https://testflight.apple.com/join/FFa4a52f")
+    }
+
+    @Test func classicImportDialogUsesNativeNeutralSheetAndImportStageSkipsClassicProbe() async throws {
+        let preview = ClassicImportPreview(
+            counts: ClassicImportReply.Preview(workspaces: 3, browserTabs: 1),
+            bundleID: "com.cmuxterm.app",
+            savedAt: 1,
+            classicRunning: false
+        )
+        let spec = preview.dialogSpec(atLaunch: true)
+        #expect(spec.usesNeutralSheetStyle)
+        #expect(!spec.usesTransientMaterial)
+        #expect(!spec.leadsWithIcon)
+        #expect(spec.cancelButton?.title == ClassicImportPreviewStrings.notNow)
+        #expect(spec.defaultButton?.id == ClassicImportPreview.importButton)
+
+        try await withTempDefaults("no-inline-classic") { defaults in
+            let adapter = FakeImmersiveAdapter()
+            adapter.classicAvailability = .available
+            let host = ImmersiveOnboardingHostImpl(adapter: adapter, opticalRegistry: OpticalScalerRegistry(), defaults: defaults)
+            let state = ImmersiveOnboardingState(model: OnboardingModel(services: MockOnboardingServices(), step: .importData), host: host)
+            state.goTo(stage: .importData)
+            #expect(state.classicImport.phase == .idle)
+        }
+    }
+
+    @Test func recoverFeaturedWindowCallsAdapterEnsureOnboardingWindowWhenMissing() async throws {
+        try await withTempDefaults("recover-window") { defaults in
+            let adapter = FakeImmersiveAdapter()
+            let recovered = NSWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                styleMask: [.borderless],
+                backing: .buffered,
+                defer: true
+            )
+            recovered.isReleasedWhenClosed = false
+            adapter.window = nil
+            adapter.recoveredWindow = recovered
+
+            let host = ImmersiveOnboardingHostImpl(adapter: adapter, opticalRegistry: OpticalScalerRegistry(), defaults: defaults)
+            let result = await host.recoverFeaturedWindow()
+            #expect(result === recovered)
+            #expect(adapter.ensureWindowCalls == 1)
+        }
+    }
+
     private func until(timeout: Duration = .seconds(5), _ condition: @MainActor () -> Bool) async {
         let deadline = ContinuousClock.now + timeout
         while !condition(), ContinuousClock.now < deadline {
@@ -257,6 +316,8 @@ private final class FakeImmersiveAdapter: ImmersiveOnboardingAppAdapter {
     var classicResult: ImmersiveClassicImportResult = .nothingSaved
     var classicProgressSteps: [Double] = []
     var window: NSWindow?
+    var recoveredWindow: NSWindow?
+    var ensureWindowCalls = 0
     var mountedPanes: [String] = []
     var chatPane: String?
     var focusedPaneIDs: [String] = []
@@ -288,6 +349,11 @@ private final class FakeImmersiveAdapter: ImmersiveOnboardingAppAdapter {
     func beginInstantCloseWorkspaces(_ ids: [String]) {}
     func reconcileWindowMembership() {}
     func realAppWindow() -> NSWindow? { window }
+    func ensureOnboardingWindow() async -> NSWindow? {
+        ensureWindowCalls += 1
+        if window == nil { window = recoveredWindow }
+        return window
+    }
     func focusRealWindow() {}
     func sidebarWidth() -> CGFloat { 220 }
     func isSidebarHidden() -> Bool { false }

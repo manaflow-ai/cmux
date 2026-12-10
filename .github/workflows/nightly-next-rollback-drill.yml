@@ -69,7 +69,7 @@ jobs:
     with:
       name: nightly-next-rollback-drill
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # No secrets: it only dispatches this workflow on nightly-next.
   start:
