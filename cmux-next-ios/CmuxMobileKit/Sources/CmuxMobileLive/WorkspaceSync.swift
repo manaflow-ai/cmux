@@ -432,10 +432,7 @@ public final class WorkspaceSync {
                     // reads (every tab stays). A daemon that knows only the first sends that shape; an older
                     // one drops both names and sends the whole shape.
                     "capabilities": ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1",
-                                     Self.omitEmptyCapability, Self.slimRowsCapability,
-                                     // Reads a long list as snapshot pages: a whole-tree reply past the
-                                     // frame cap comes as `too_large` (`WholeListPages.isTooLarge`).
-                                     Self.snapshotCapability],
+                                     Self.omitEmptyCapability, Self.slimRowsCapability],
                 ]),
                 ("identify", [:]),
                 ("subscribe", ["tree_events": "deltas"]),
@@ -559,9 +556,7 @@ public final class WorkspaceSync {
                 }
             }
             // A setup that asked for the first page reads the rest now, showing the rows as they come.
-            // A whole tree past the frame cap came as `too_large` (a Mac that makes snapshots): read as pages.
-            let tooLarge: Bool = !prepared.paged && Self.isTooLarge(listed)
-            let snapshot = prepared.paged || tooLarge ? try await firstList(listed, pages: setup.pages || tooLarge, from: client) : listed
+            let snapshot = prepared.paged ? try await firstList(listed, pages: setup.pages, from: client) : listed
             guard self.client === client, !Task.isCancelled else {
                 await closeFailedClient(client)
                 return
@@ -1197,10 +1192,6 @@ public final class WorkspaceSync {
         var fields: [String: Any] = [:]
         if takesKnown { fields["known"] = [String: Any]() }
         let params: Data = try JSONSerialization.data(withJSONObject: fields)
-        // A Mac that cuts its pages from one snapshot is read that way. The setup's first page was
-        // sent before the Mac said so, without `snapshot`: `wholeList` asks for the first page again
-        // when that page has more after it (it was shown already, through `firstRows`).
-        let snapshots: Bool = daemonCapabilities?.contains(Self.snapshotCapability) == true
         let resume: WholeListResume? = freshResume
         let saved: @Sendable (WholeListResume?) async -> Void = resumeSaver(for: client)
         let firstRows: (@Sendable (Data) async -> Void)? = firstRowsHandler(for: client)
@@ -1208,8 +1199,8 @@ public final class WorkspaceSync {
             let asked: [String: Any] = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
             return try await client.requestReceiving("list-workspaces", params: asked).data
         }
-        return try await Self.wholeList(params: params, pages: true, snapshots: snapshots, first: first, resume: resume,
-                                        macID: macID, saved: saved, firstRows: firstRows, request: page)
+        return try await Self.wholeList(params: params, pages: true, first: first, resume: resume, macID: macID,
+                                        saved: saved, firstRows: firstRows, request: page)
     }
 
     /// The Macs whose daemon paged `list-workspaces` at their last setup (`list-workspaces-page-v1`
@@ -1374,10 +1365,8 @@ public final class WorkspaceSync {
                         let asked: [String: Any] = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
                         return try await client.requestReceiving("list-workspaces", params: asked).data
                     }
-                    // Pages cut from one snapshot when the Mac says it makes them (`snapshotList`).
-                    let snapshots: Bool = daemonCapabilities?.contains(Self.snapshotCapability) == true
-                    let reply = try await Self.wholeList(params: params, pages: listsPages, snapshots: snapshots, resume: resume,
-                                                         macID: macID, saved: saved, firstRows: firstRows, request: page)
+                    let reply = try await Self.wholeList(params: params, pages: listsPages, resume: resume, macID: macID,
+                                                         saved: saved, firstRows: firstRows, request: page)
                     guard self.client === client, !Task.isCancelled else { return }
                     if sendsKnown, Self.isUnchanged(reply) {
                         let next = await projection.rearrange(arrangement)
@@ -1500,9 +1489,6 @@ public final class WorkspaceSync {
     nonisolated static let knownCapability = "list-workspaces-known-v1"
     /// The daemon's capability for `limit` and `after` pages of `list-workspaces`.
     nonisolated static let pagesCapability = "list-workspaces-page-v1"
-    /// The daemon's capability for `snapshot` pages and the `since` catch-up of `list-workspaces`
-    /// (`WorkspaceSync.snapshotList`). An older daemon refuses both fields, so neither is sent to it.
-    nonisolated static let snapshotCapability = "list-workspaces-snapshot-v1"
 
     /// `list-workspaces`' params: the held tree as `known` (`{}` before a revision) when the
     /// daemon takes it, else none. Built off the main actor so the dictionary starts in its own

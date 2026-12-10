@@ -188,8 +188,6 @@ pub(crate) mod pause_quiet;
 #[path = "cli/process_owner.rs"]
 pub mod process_owner;
 pub mod spec_exec;
-/// A message to a subagent stopped by an agent says the stop was no person's (`stop_note.rs`).
-pub mod stop_note;
 mod subscription_store;
 mod subscriptions;
 /// GitHub's MCP server needs the Cloud agent's unix socket (`github_mcp.rs`): elsewhere it is

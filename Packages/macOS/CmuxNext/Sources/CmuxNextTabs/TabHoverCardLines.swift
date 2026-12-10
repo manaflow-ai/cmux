@@ -1,5 +1,4 @@
 import CmuxNextDesign
-import CmuxNextIcons
 import CmuxNextResources
 import Foundation
 
@@ -27,7 +26,7 @@ struct TabHoverCardLines: Equatable {
         // A folder the title already names (a shell at `~` titled `~`) is said once.
         let folder = item.subtitle == item.title ? nil : item.subtitle
         let where_ = facts.kind == .browser ? item.subtitle.flatMap(host) : [folder, facts.branch].compactMap(\.self).nilIfEmpty
-        let badges = [item.profileBadge.map { Strings.browserProfile($0.name) }, item.machineBadgeHelp ?? machineName(item),
+        let badges = [item.profileBadge.map { Strings.browserProfile($0.name) }, item.machineBadgeHelp,
                       item.themeBadge.map { Strings.axTheme($0.name) }, where_]
         return TabHoverCardLines(
             title: title(item),
@@ -40,12 +39,6 @@ struct TabHoverCardLines: Equatable {
     }
 
     /// The tab's title; a blank page's address is no title (Leo 2026-10-19: "about:blank").
-    /// "on <machine>" for a tab whose badge is the computer glyph, which shows no name of its own.
-    static func machineName(_ item: TabItem) -> String? {
-        guard item.machineBadgeIcon == .machineRemote, let badge = item.machineBadge else { return nil }
-        return Strings.axOnMachine(badge)
-    }
-
     static func title(_ item: TabItem) -> String {
         if item.title.isEmpty || (item.hover.kind == .browser && isBlank(item.title)) { return Strings.untitled }
         if let former = item.hover.formerName, !former.isEmpty, former != item.title { return Strings.formerlyKnownAs(item.title, former: former) }

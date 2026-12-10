@@ -1689,34 +1689,6 @@ tree with `epoch` and `seq` added. `since` takes precedence over `known`,
 its whole pruned tree with no `epoch` or `seq`. A request without `since` (or
 with `since: null`) gets the result above, byte for byte.
 
-With `list-workspaces-snapshot-v1`, `snapshot: true` on a `limit` page takes a
-snapshot: the daemon copies the tree, its sidebar order, registry identity and
-revisions once and cuts that page and every later page that names the
-snapshot (`snapshot: "<id>"`, with `after`) from the copy, so pages joined
-have no gap and no repeat whatever changes between them. Every such page
-carries `snapshot` and `page_tree_revision` (the daemon's `tree_revision` read
-before the copy); the first also carries `epoch` and `seq`, the
-`workspace-list-delta-v1` cursor of a read at or before the copy. A
-connection holds one snapshot: a new one replaces it, and it is dropped after
-its last page, when the connection closes, or 60 s after its last page
-request. A page that names a snapshot the connection does not hold is
-`{snapshot_expired: true, workspaces: [], total: 0}`; read again from the
-first page. After the last page, `since` from the first page's cursor with
-`limit` set catches up with what changed after the copy; with `limit`, a
-cursor the ring cannot answer is `{since_stale: true, workspaces: [], epoch,
-seq}`, never the whole tree (a batch that changed more rows than the ring
-holds does this: keep the pages and read the list again), and the reply's
-`order` is the sidebar order the pages have, sent only when it is not the
-order of the pages that gave the cursor (without `limit` it stays the whole
-tree's session order). A connection that declared
-`list-workspaces-snapshot-v1` in `set-client-info` is never sent a whole tree
-past the frame cap: a request without `limit` whose reply would pass 4 MiB
-less 64 KiB is `{too_large: true, workspaces: [], total}`; read the list as
-snapshot pages. Other connections get the whole tree as before. A remote
-device that must not see some
-workspaces reads live pages with no `snapshot`. A request without `snapshot`
-(or with `snapshot: false` or null) gets the result above, byte for byte.
-
 Params:
 
 | Name | Type | Required | Notes |
@@ -1725,7 +1697,6 @@ Params:
 | `limit` | integer | no | `list-workspaces-limit-v1`: the number of workspaces to return, first in sidebar order |
 | `after` | integer | no | `list-workspaces-page-v1`: with `limit`, the position in sidebar order the page starts at (a page's `next`) |
 | `since` | object | no | `workspace-list-delta-v1`: `{epoch, seq}` of the last reply applied; only the changed entries keyed by id |
-| `snapshot` | boolean or string | no | `list-workspaces-snapshot-v1`: with `limit`, `true` takes a snapshot for this page and the later ones; the first page's `snapshot` id on each later page |
 
 Result:
 

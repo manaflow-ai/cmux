@@ -2377,25 +2377,7 @@
 .acpmux-env-popover .acpmux-env-back:hover { color: var(--agent-text); background: var(--ds-surface-hover); }
 .acpmux-env-popover .acpmux-env-back-chevron { display: inline-flex; rotate: 180deg; }
 .acpmux-env-popover .acpmux-env-back-chevron:dir(rtl) { rotate: 0deg; }
-/* Other devices' and Agent machines' rows while their list is open to the side: highlighted, as a Mac menu's open
-   submenu row. */
-.acpmux-env-popover .acpmux-menu-item:has(> :is([data-action="otherDevices"], [data-action="agentMachines"])[data-expanded]) {
+/* The agent machines' row while their list is open to the side: highlighted, as a Mac menu's open submenu row. */
+.acpmux-env-popover .acpmux-menu-item:has(> [data-action="agentMachines"][data-expanded]) {
   background: var(--ds-color-selection);
 }
-/* Other devices and Agent machines open to the side (EnvironmentPicker, cascadeSubmenu.ts) at one width, so a load
-   warning, a link state or a Cloud stage landing while open never widens or narrows them (Leo 2026-12-10: "there's
-   a few weird layout shifts taht jitter it"): the name keeps the row's room and a status shortens with an ellipsis. */
-.acpmux-menu.acpmux-location-menu.acpmux-folder-popover.acpmux-env-popover.acpmux-env-side {
-  width: min(calc(340 * var(--ui-px, 1px)), calc(100vw - 32px));
-}
-.acpmux-env-side .acpmux-env-row > .acpmux-location-name { flex: 1 1 auto; max-width: none; }
-.acpmux-env-side .acpmux-env-row .acpmux-env-state {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 50%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* A count's slot holds two digits, so a count landing or growing never widens its row (or the main list). */
-.acpmux-env-row .acpmux-env-count { min-width: 2ch; text-align: end; }

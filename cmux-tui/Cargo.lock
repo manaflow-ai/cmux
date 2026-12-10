@@ -2374,10 +2374,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmux-github-refs"
-version = "0.1.0"
-
-[[package]]
 name = "cmux-health-core"
 version = "0.1.0"
 dependencies = [

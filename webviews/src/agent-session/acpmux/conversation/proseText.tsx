@@ -59,6 +59,7 @@ function linkedGithubText(
           number={reference.bare}
           href={repository ? `https://github.com/${repository}/pull/${reference.bare}` : undefined}
           text={reference.text}
+          {...(reference.named !== undefined ? { repositoryName: reference.named } : {})}
         />,
       );
     else

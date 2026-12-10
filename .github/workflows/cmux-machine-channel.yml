@@ -686,7 +686,7 @@ jobs:
   # bound off this workflow's jobs. A delivery step, not a gate: both callee jobs are continue-on-error.
   machine-channel-journey-baseline:
     needs: plan
-    if: ${{ github.event_name == 'push' && (needs.plan.outputs.build == 'true' || needs.plan.outputs.from_run != '' || needs.plan.outputs.twin_run != '') && !cancelled() && needs.plan.result == 'success' }}
+    if: ${{ github.event_name == 'push' && (needs.plan.outputs.build == 'true' || needs.plan.outputs.from_run != '' || needs.plan.outputs.twin_run != '') }}
     permissions:
       contents: read
     uses: ./.github/workflows/cloud-machine-channel-journey.yml
