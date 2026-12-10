@@ -56,6 +56,7 @@ cleanup() {
   "$side" stop "$name" >/dev/null 2>&1 || true
   "$side" remove "$name" >/dev/null 2>&1 || true
   [[ -n "${mnt:-}" ]] && hdiutil detach "$mnt" >/dev/null 2>&1
+  [[ -n "${codex_stub_pid:-}" ]] && kill "$codex_stub_pid" >/dev/null 2>&1
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -181,6 +182,36 @@ eval "$("$side" env "$name")"
 # The copy's CLI identity: its control socket and build key, with the runner's acpmux names unset (run 46212427562:
 # the CLI asked a daemon no one started).
 eval "$("$side" cli-env "$name")" || exit 3
+# The chat's agent, installed for the copy before its app starts (as cloud-move-matrix.sh does): a fleet Mac's runner
+# user has no Claude Code or Codex, so the copy started its chat on Chief and every move to Cloud answered "Cloud v2
+# does not run chief" (cmux-bridge acpmux.ts moves only an agent family it runs). Codex is cmux's managed runtime
+# (pinned release, SHA-256 checked), answering from the model stub on this Mac, never a real model or login.
+# Leo, 2026-12-08: always stub the model in CI.
+cli="$app/Contents/Resources/bin/cmux" harness=""
+if "$cli" acp harness install codex --json >"$out/harness-install-codex.log" 2>&1; then
+  codex_bin="$(tail -n 1 "$out/harness-install-codex.log" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("path") or "")' 2>/dev/null || true)"
+else
+  codex_bin=""; echo "CMV harness install codex refused: $(tail -n 1 "$out/harness-install-codex.log")"
+fi
+if [[ -x "$codex_bin" ]]; then
+  # A move reads and restores the Codex transcript under $HOME/.codex/sessions (cloud-ts move-git.ts), so the stub's
+  # Codex goes there unless that HOME holds a real login or config (a person's Mac), which it never touches.
+  codex_home="$work/codex-home"
+  if [[ ! -e "$HOME/.codex/auth.json" && ! -e "$HOME/.codex/config.toml" ]]; then codex_home="$HOME/.codex"; fi
+  codex_home_arg=()
+  if stub="$(python3 -I scripts/measure/codex-stub-home.py local "$codex_home" "$out" 2>"$out/codex-stub.err")"; then
+    codex_stub_pid="${stub##* }"; codex_home_arg=(--home "$codex_home")
+    echo "CMV codex stub: $stub (home $codex_home)"
+  else
+    echo "CMV codex stub refused: $(tail -n 1 "$out/codex-stub.err")"
+  fi
+  # The installed program is the codex CLI, which acpmux bridges as `codex app-server` (cloud-move-matrix.sh).
+  if "$cli" acp harness add codex --example codex --command "$codex_bin" --arg app-server ${codex_home_arg[@]+"${codex_home_arg[@]}"} --force >"$out/codex-profile.log" 2>&1; then
+    harness=codex; echo "CMV harness codex: $codex_bin"
+  else
+    echo "CMV codex profile refused: $(tail -n 1 "$out/codex-profile.log")"
+  fi
+fi
 "$side" launch "$name" -- --skip-onboarding >&2 || exit 3
 # Fail fast when the bundled CLI can't reach the copy's daemon. Exit 2 is the step's environment (rig); exit 1, the
 # copy's own app or acpmux, goes on so the readback names it as the product's.
@@ -191,9 +222,25 @@ if [[ "$ready" == 2 ]]; then
 else
   signin_diag before
   python3 scripts/measure/chat-move-nightly-readback.py --app "$app" --folder "$folder" --dmg "$dmg" --out "$out" \
-    --control-socket "$("$side" socket "$name")" ${local_only:+--local-only} \
+    --control-socket "$("$side" socket "$name")" ${local_only:+--local-only} ${harness:+--harness "$harness"} \
     2>&1 | tee "$out/run.log"
   status=${PIPESTATUS[0]}
+  # A turn the CI host's Claude route refused (no free account: run 47746637205, "The selected Claude model route is
+  # unavailable", chat.turn_failed) says nothing about the move: retry once after a backoff, then report it as the rig's
+  # (exit 3, "infra: model route"), never as a product red.
+  if [[ $status -ne 0 ]] && grep -q 'selected Claude model route is unavailable' "$out/run.log"; then
+    echo "CMV retry: the Claude model route was unavailable; once more after 90 s" | tee -a "$out/run.log"
+    sleep 90
+    cp "$out/run.log" "$out/run-first-try.log"
+    python3 scripts/measure/chat-move-nightly-readback.py --app "$app" --folder "$folder" --dmg "$dmg" --out "$out" \
+      --control-socket "$("$side" socket "$name")" ${local_only:+--local-only} ${harness:+--harness "$harness"} \
+      2>&1 | tee "$out/run.log"
+    status=${PIPESTATUS[0]}
+    if [[ $status -ne 0 ]] && grep -q 'selected Claude model route is unavailable' "$out/run.log"; then
+      echo "CMV FAIL infra: model route (the CI host's Claude route had no account twice; no product result)" | tee -a "$out/run.log"
+      status=3
+    fi
+  fi
   [[ $status -eq 0 ]] || signin_diag after
 fi
 # The copy's own output: why its daemon or a chat did not start (side-instance.sh logs).

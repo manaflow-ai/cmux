@@ -46,6 +46,7 @@ Credentials come from AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import hashlib
 import hmac
@@ -75,6 +76,8 @@ POINTER = re.compile(r"^(v1/[^/]+)/latest/[A-Za-z0-9._-]+$")
 VALID_NAME = re.compile(r"^[A-Za-z0-9._-]+$")
 # One run never deletes more than this; a larger backlog drains over days.
 MAX_DELETES = 2000
+# Keep only this many network reads in flight, including the pre-delete recheck.
+POINTER_READ_WORKERS = 8
 
 
 def retention_days(name: str) -> int:
@@ -135,15 +138,22 @@ class Bucket:
 
 def protected(bucket, objects: list[dict]) -> set[str]:
     """Every archive a pointer names. Any unreadable pointer aborts the run."""
+    pointers = [
+        (item["key"], match.group(1))
+        for item in objects
+        if (match := POINTER.match(item["key"]))
+    ]
     keep: set[str] = set()
-    for item in objects:
-        match = POINTER.match(item["key"])
-        if not match:
-            continue
-        target = bucket.read(item["key"]).strip()
-        if not VALID_NAME.match(target):
-            raise RuntimeError(f"pointer {item['key']} names an invalid key; refusing to prune")
-        keep.update(f"{match.group(1)}/objects/{target}.{ext}" for ext in ("tar.zst", "tar.gz"))
+    with ThreadPoolExecutor(max_workers=POINTER_READ_WORKERS) as readers:
+        # Bound each batch so an invalid or unreadable pointer stops further reads.
+        for offset in range(0, len(pointers), POINTER_READ_WORKERS):
+            batch = pointers[offset:offset + POINTER_READ_WORKERS]
+            bodies = readers.map(bucket.read, (key for key, _ in batch))
+            for (key, namespace), body in zip(batch, bodies):
+                target = body.strip()
+                if not VALID_NAME.match(target):
+                    raise RuntimeError(f"pointer {key} names an invalid key; refusing to prune")
+                keep.update(f"{namespace}/objects/{target}.{ext}" for ext in ("tar.zst", "tar.gz"))
     return keep
 
 

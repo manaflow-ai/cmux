@@ -1093,6 +1093,36 @@ test("familyTabs: one tab per model family, its routes in rail order", async () 
   ]);
 });
 
+test("familyTabs: the cmux tab sits under Antigravity and over OpenCode, else over OpenCode, Codex, or Claude", async () => {
+  const { familyTabs } = await import("./quickModelMenuModel");
+  // Its tab is the cmux mark's brand: the entry has no family of its own.
+  const cmux = route("cmux-models", "cmux", "", { mark: "provider:cmux" });
+  const keys = (list: QuickFamily[]) => familyTabs(list).map((tab) => tab.key);
+  const gemini = route("gemini", "Gemini CLI", "gemini");
+  const opencode = route("opencode", "OpenCode", "opencode");
+  const vercel = route("vercel", "Vercel AI Gateway", "vercel");
+  const claude = route("claude", "Claude Code", "claude");
+  const codex = route("codex", "Codex", "openai");
+  // Antigravity present: cmux goes directly under it, over OpenCode, whether it started at the end (this Mac) or
+  // first (Cloud).
+  expect(keys([claude, codex, opencode, vercel, gemini, cmux])).toEqual([
+    "claude",
+    "openai",
+    "gemini",
+    "cmux",
+    "opencode",
+    "vercel",
+  ]);
+  expect(keys([cmux, claude, codex, gemini, opencode])).toEqual(["claude", "openai", "gemini", "cmux", "opencode"]);
+  // No Antigravity: directly over OpenCode.
+  expect(keys([cmux, claude, codex, opencode, vercel])).toEqual(["claude", "openai", "cmux", "opencode", "vercel"]);
+  // Neither: under Codex, else under Claude, else where it was.
+  expect(keys([claude, codex, vercel, cmux])).toEqual(["claude", "openai", "cmux", "vercel"]);
+  expect(keys([cmux, claude, codex])).toEqual(["claude", "openai", "cmux"]);
+  expect(keys([claude, vercel, cmux])).toEqual(["claude", "cmux", "vercel"]);
+  expect(keys([vercel, cmux])).toEqual(["vercel", "cmux"]);
+});
+
 test("familyTabs: Antigravity is a route of the Gemini tab, drawn with the Gemini mark", async () => {
   const { familyTabs, leadRoute } = await import("./quickModelMenuModel");
   const gemini: QuickFamily = {

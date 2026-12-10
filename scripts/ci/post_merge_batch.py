@@ -228,15 +228,17 @@ def hand_off(repo: str, number: int, author: str, api=None) -> str:
 # (--api-wait-seconds). Batch run 44878722147's judge died on it (2026-11-21).
 API_WAIT_BUDGET = {"seconds": 0.0}
 # A judge whose reads are rate limited past JUDGE_DEFER["seconds"] gives back its runner instead of sleeping on it: it
-# leaves DEFER_MARK in RUNNER_TEMP and exits DEFER_EXIT; the workflow's DEFER_STEP then fails, and the next tick reruns
-# that judge job alone (rerun_deferred_judges) once the limit has reset. Before this the judge slept up to 3,900 s on a
+# leaves DEFER_MARK in RUNNER_TEMP and exits DEFER_EXIT; the workflow marks that expected deferral while keeping the
+# job green, and the next tick reruns that judge job alone (rerun_deferred_judges) once the limit has reset. Before this the judge slept up to 3,900 s on a
 # cmux-linux runner: probe run 46538462440 (11-30 23:42Z) held one 14 min to sleep 832 s and judged in seconds after.
 # POST_MERGE_JUDGE_DEFER_SECONDS=0 sleeps the whole budget again.
 JUDGE_DEFER = {"seconds": 0.0}
 DEFER_DEFAULT_SECONDS = 180.0
 DEFER_EXIT = 75
 DEFER_MARK = "post-merge-judge-deferred"
-DEFER_STEP = "Rerun this judge after the GitHub rate limit resets"
+DEFER_STEP = "Mark this judge for rerun after the GitHub rate limit resets"
+LEGACY_DEFER_STEP = "Rerun this judge after the GitHub rate limit resets"
+FAIL_STEP = "Fail a non-deferred judge"
 # The tick reruns a deferred judge at most this many attempts of its run, and only in runs at most this old.
 DEFER_MAX_ATTEMPTS = 4
 DEFER_LOOKBACK_HOURS = 6
@@ -294,13 +296,16 @@ def read_tokens() -> list[str]:
     return _distinct(env("GH_READ_TOKEN", ""), env("GH_TOKEN", ""), env("GH_FALLBACK_TOKEN", ""))
 
 
-def write_tokens() -> list[str]:
-    """Tokens a write may use, in order: GH_TOKEN, then GH_FALLBACK_TOKEN. A rate-limited write never ran, so
+def write_tokens(path: str = "") -> list[str]:
+    """A workflow dispatch can specify an Actions-only DISPATCH_TOKEN. Other writes use GH_TOKEN, then GH_FALLBACK_TOKEN.
+    A rate-limited write never ran, so
     trying it on another budget is safe. main's cmux-next-post-merge-dispatch.yml ticks on the cmux bot App's
     token with the job token as the fallback: from 2026-11-27 23:55Z every tick for over 2 h ended "tick
     skipped: ... API rate limit exceeded for installation ID 175618676" (the bot App, which every post-merge
     read had moved onto) with the job token, on its own budget, never tried, and no batch ran."""
     env = os.environ.get
+    if path.endswith("/dispatches") and (dispatch := env("DISPATCH_TOKEN", "")):
+        return [dispatch]
     return _distinct(env("GH_TOKEN", ""), env("GH_FALLBACK_TOKEN", ""))
 
 
@@ -314,7 +319,7 @@ def gh_api(path: str, *, method: str = "GET", fields: dict | None = None, run=su
         argv += ["--input", "-"]
         data = json.dumps(fields)
     if tokens is None:
-        tokens = read_tokens() if method == "GET" else write_tokens()
+        tokens = read_tokens() if method == "GET" else write_tokens(path)
     if reset_at is None:
         def reset_at() -> float | None:
             return _core_reset(tokens)
@@ -941,10 +946,15 @@ def hourly_kick(args: argparse.Namespace, tip: str, now: datetime, api=None) -> 
 
 
 def deferred_judge(jobs: list[dict]) -> dict | None:
-    """The run's judge job when it ended deferred (its DEFER_STEP failed), else None."""
+    """The run's judge job when it ended deferred, including old red deferrals."""
     for j in jobs:
-        if j.get("name") == "judge" and j.get("conclusion") == "failure" and any(
-                st.get("name") == DEFER_STEP and st.get("conclusion") == "failure" for st in j.get("steps") or []):
+        if j.get("name") != "judge":
+            continue
+        steps = j.get("steps") or []
+        marked = any(st.get("name") == DEFER_STEP and st.get("conclusion") == "success" for st in steps)
+        legacy = j.get("conclusion") == "failure" and any(
+            st.get("name") in (LEGACY_DEFER_STEP, DEFER_STEP) and st.get("conclusion") == "failure" for st in steps)
+        if (j.get("conclusion") == "success" and marked) or legacy:
             return j
     return None
 
@@ -2011,7 +2021,7 @@ def dispatch_probe(repo: str, branch: str, probe: Probe, api=None, sleep=time.sl
     """Dispatch one probe; False when it is not dispatched because the tip's tooling cannot run at its commit
     (probe_tooling_gap). A 5xx may still have started the run, so before each retry this looks for a probe
     run of the same title (the workflow's run-name) on the branch, and stops if one is there."""
-    # DISPATCH_TOKEN: the revert job's GITHUB_TOKEN (actions: write), whose GH_TOKEN may be the App's, which has none.
+    # The workflow gives probe dispatches an Actions token apart from its read and revert PR tokens.
     api = api or gh_api  # looked up per call, so a test's patch of gh_api reaches it
     token = os.environ.get("DISPATCH_TOKEN") or os.environ.get("GH_TOKEN", "")
     title = probe_title(probe)
@@ -2907,9 +2917,13 @@ def defer_seconds(value: str | None) -> float:
 
 
 def defer_judge(err: RateLimitDeferred) -> int:
-    """Leave the deferral mark for the workflow's DEFER_STEP and give the runner back."""
+    """Leave the deferral mark for the workflow and give the runner back."""
     until = time.strftime("%H:%MZ", time.gmtime(err.reset)) if err.reset else "the reset"
     Path(os.environ.get("RUNNER_TEMP") or ".", DEFER_MARK).write_text(f"{err.reset or ''}\n")
+    github_env = os.environ.get("GITHUB_ENV")
+    if github_env:
+        with open(github_env, "a", encoding="utf-8") as env:
+            env.write("POST_MERGE_JUDGE_DEFERRED=1\n")
     print(f"::warning title=Judge deferred::{err}; not holding the runner until {until}: the next tick reruns this judge")
     return DEFER_EXIT
 

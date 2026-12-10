@@ -186,7 +186,9 @@ expect(mod.main(["published", "--feed-url", "x", "--build", "200"]) == 0,
        "published passes for a build on the feed under a newer one that already went out")
 expect(mod.main(["published", "--feed-url", "x", "--build", "400"]) == 1,
        "published fails a build the feed does not list (the feed did not move)")
-expect(mod.published(feed(TWO).encode(), 250)[0] == 1, "published fails a build missing between the feed's builds")
+expect(mod.published(feed(TWO).encode(), 250)[0] == 0,
+       "published passes a build superseded by a newer one (run 47727630581: a newer build replaced it on the feed)")
+expect(mod.published(feed(TWO).encode(), 99999)[0] == 1, "published fails a build newer than every build on the feed")
 expect(mod.published(b"<rss><channel></channel></rss>", 300)[0] == 1, "published fails an empty feed")
 merged_file = tmp / "merged.xml"
 merged_file.write_text(feed(TWO), encoding="utf-8")

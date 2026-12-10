@@ -1891,25 +1891,23 @@ class CarriedPlacement(unittest.TestCase):
                         if runner_env is not None:
                             self.assertEqual(evaluate(runner_env, context), label)
 
-    def test_a_carried_fast_tier_hand_back_is_not_read_on_a_rerun(self):
-        # The hand-back placement may name an owned label (side_lane_placement.handback()); a re-run of failed jobs
-        # carries it like macos-placement's reading, so the fast tier takes the route it would without it.
+    def test_a_fast_tier_hand_back_asks_for_this_attempts_grant(self):
+        # No hand-back picker (2026-12-05-fast-tier-grant-label.md): the fast tier names its own run's grant label,
+        # which the controller places, so a re-run never carries another attempt's pick.
         runs_on = runs_on_of(self.jobs["fast-tier"])
-        for attempt, actor in (("2", "teamleaderleo"), ("3", BOT), ("4", "cmux-bot[bot]")):
-            for placed in ("1", str(int(attempt) - 1), ""):
+        granted = set()
+        for attempt, actor in (("1", "teamleaderleo"), ("2", "teamleaderleo"), ("3", BOT), ("4", "cmux-bot[bot]")):
+            for placed in ("1", str(max(int(attempt) - 1, 1)), ""):
                 with self.subTest(attempt=attempt, actor=actor, placed=placed):
                     context = self.context("pull_request", attempt, actor, placed)
+                    context["github"]["run_id"] = "7"
                     context["needs"]["fast-tier-fleet"] = {"result": "success", "outputs": {"verdict": "queued"}}
-                    context["needs"]["fast-tier-handback-placement"] = {"outputs": {
-                        "runner": "glaeda-handback-xcode-26.6", "placed_attempt": placed}}
-                    label = evaluate(runs_on, context)
-                    context["needs"]["fast-tier-handback-placement"]["outputs"]["runner"] = ""
-                    self.assertEqual(label, evaluate(runs_on, context))
-        # Read in this attempt (attempt 1, where the hand-back ran), it keeps its owned pick.
-        context = self.context("pull_request", "1", "teamleaderleo", "1")
-        context["needs"]["fast-tier-fleet"] = {"result": "success", "outputs": {"verdict": "queued"}}
-        context["needs"]["fast-tier-handback-placement"] = {"outputs": {"runner": SIDE, "placed_attempt": "1"}}
-        self.assertEqual(evaluate(runs_on, context), SIDE)
+                    label = str(evaluate(runs_on, context))
+                    self.assertFalse(label.startswith("glaeda-"), label)
+                    if label.startswith("cmux-7-"):
+                        self.assertEqual(label, f"cmux-7-{attempt}-mac")
+                        granted.add(attempt)
+        self.assertTrue(granted, "a queued fleet step hands the tier its own run's grant label")
 
     def test_attempt_1_and_a_placed_rerun_keep_the_owned_label_the_placement_read(self):
         for name in ("cmux-scheme-compile", "release-compile", "swift-canary"):
@@ -2686,7 +2684,7 @@ class BlacksmithMacosOffSwitch(unittest.TestCase):
         "stable-next-update-e2e.yml update: runs-on[0]",
         # Push and dispatch only (#64547): the seed runs on the pool pr-pipeline.yml's ios-fast-runner falls back to,
         # so the DerivedData it writes has the workspace path that fallback reads.
-        "ios-fast-verdict-seed.yml seed: runs-on[0]",
+        "ios-link-ffi-cache-seed.yml seed: runs-on[0]",
         # The hosted first-connect TTI legs: the probe's samples are defined on a hosted runner, not an owned Mac.
         "ios-launch-tti-hosted.yml measure: runs-on[0]",
         "stable-next.yml sign: runs-on[0]",

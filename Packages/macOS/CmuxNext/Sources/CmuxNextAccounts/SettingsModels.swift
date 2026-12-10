@@ -250,7 +250,7 @@ public final class SettingsModels {
 
     /// An acpmux `ConnectionsState`: its connections as the page draws them, and its spread.
     func apply(_ reply: JSONValue, preserveNativeSignIns: Bool = false) {
-        var updated = (reply["connections"]?.arrayValue ?? []).compactMap(Self.connection)
+        var updated = Self.pageConnections(reply)
         if preserveNativeSignIns {
             let ids = Set(updated.compactMap { $0["id"]?.stringValue })
             updated.append(contentsOf: connections.filter {
@@ -266,6 +266,11 @@ public final class SettingsModels {
 
     /// One acpmux `Connection` as the page's `ModelConnection` (camelCase). `servesCloud`: whether it can
     /// serve a Cloud chat (Revision 2: the Mac CLI logins do not).
+    /// An acpmux `ConnectionsState`'s connections as the page draws them (``connection(_:)``).
+    public nonisolated static func pageConnections(_ reply: JSONValue) -> [JSONValue] {
+        (reply["connections"]?.arrayValue ?? []).compactMap(connection)
+    }
+
     nonisolated static func connection(_ value: JSONValue) -> JSONValue? {
         guard let id = value["id"]?.stringValue, !id.isEmpty, let kind = value["kind"]?.stringValue, kinds.contains(kind) else { return nil }
         let strings = { (key: String, camel: String) -> JSONValue in
@@ -274,7 +279,7 @@ public final class SettingsModels {
         let text = { (key: String) -> JSONValue in value[key]?.stringValue.map(JSONValue.string) ?? .null }
         let provider = value["provider"]?.stringValue.flatMap { provider in
             if kind == "endpoint" || kind == "grok-plan" || kind == "copilot-plan" || kind == "kimi-plan" || providers.contains(provider) { return provider }
-            if kind == "native-login", ["gemini", "grok", "cursor"].contains(provider) { return provider }
+            if kind == "native-login", ["gemini", "antigravity", "grok", "cursor"].contains(provider) { return provider }
             return nil
         } ?? (kind == "claude-login" || kind == "claude-token" ? "anthropic" : "openai")
         let servesCloud = value["serves_cloud"]?.boolValue ?? value["servesCloud"]?.boolValue ?? false

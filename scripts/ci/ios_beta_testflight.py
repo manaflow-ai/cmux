@@ -83,6 +83,7 @@ def _load(name: str):
 
 tf = _load("ios_cmux_testflight")  # the App Store Connect client and the processing wait
 notes_lib = _load("ios_internal_notes")  # the What to Test rules
+job_deadline = _load("job_deadline")  # JOB_END_EPOCH: no rate-limit wait sleeps past the job's end
 
 REPO = "manaflow-ai/cmux"
 BRANCH = "feat-cmux-next"
@@ -160,7 +161,9 @@ def _summary(line: str) -> None:
 # the run's GITHUB_TOKEN (GH_FALLBACK_TOKEN), whose one quota every workflow shares and CI spends in busy hours (run
 # 47609659356's guard: 0 of 5000 left for 17 minutes, HTTP 403). A token refused for its quota, or the App's
 # refused at all, hands the read to the next token; when every token's quota is spent, the read waits for the
-# soonest reset, up to API_WAIT_S, and is never taken for a refusal.
+# soonest reset, up to API_WAIT_S, and is never taken for a refusal. A wait that would outlast the job (JOB_END_EPOCH,
+# scripts/ci/job_deadline.py) is not started: the step fails at once, naming the reset, instead of the runner
+# cancelling it mid-sleep with no verdict (tests/test_ratelimit_waits_honor_deadline.py).
 RATE_LIMITED = re.compile(r"rate limit|secondary limit|abuse detection|HTTP 429", re.I)
 API_WAIT_S = 30 * 60
 API_WAIT_STEP_S = 60
@@ -222,7 +225,7 @@ def gh_api(path: str, runner=subprocess.run, sleep=time.sleep, clock=time.monoto
         wait = max(1.0, min(min(waits), left))
         print(f"::warning::GitHub's API limit is spent for this run's tokens; waiting {int(wait)} s "
               f"(up to {int(left)} s more) to read {name}", flush=True)
-        sleep(wait)
+        job_deadline.sleep(wait, f"gh api {name}", sleep=sleep)
 
 
 def check_people(logins: list[str], role_of) -> list[str]:

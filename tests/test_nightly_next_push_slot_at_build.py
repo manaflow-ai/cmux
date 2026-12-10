@@ -270,7 +270,7 @@ else:
     runs_on = workflow_jobs.single_runs_on(wake)
     # Both dispatch jobs hold App keys and now use the dedicated one-job JIT nightly VM.
     # Keep the route assertion aligned with that isolation boundary, never Blacksmith.
-    if "blacksmith" in runs_on.lower() or "cmux-gcp-nightly-jit-x64" not in runs_on:
+    if "blacksmith" in runs_on.lower() or "cmux-need-secret-nightly" not in runs_on:
         failures.append("wake-nightly-next-tick runs on the dedicated nightly JIT runner, never Blacksmith")
     # The wait for the promotion moved off the signing Mac: a nightly-next-one that left before nightly-next moved
     # (left_pending) gets the loop's retry of its commit from here, unless nightly-next moved meanwhile.
@@ -444,9 +444,9 @@ slot_calls: list[str] = []
 started = time.monotonic()
 got = leave_in_slot([OLD_HEAD, OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, calls=slot_calls,
                     YIELD_POLL_SECONDS="30")
-if got != ("superseded=true\npending=true", "LEFT_SLOT=1"):
-    failures.append(f"a push run admitted after 30 min at the slot, with newer commits on feat-cmux-next, must leave at "
-                    f"once with the promotion pending (superseded=true, pending=true, LEFT_SLOT=1), got {got!r}")
+if got != ("superseded=false", ""):
+    failures.append(f"a push run admitted after 30 min at the slot, with newer commits on feat-cmux-next that nightly-next "
+                    f"has not taken, builds its own commit (a run at the signer never leaves for them), got {got!r}")
 if time.monotonic() - started > 20:
     failures.append("the leave step at the slot must not wait for the promotion on the signing Mac")
 if not any(call.endswith(TICK_ASK) for call in slot_calls):
@@ -464,11 +464,11 @@ last_calls: list[str] = []
 got = leave_in_slot([OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, calls=last_calls, LOOP_RETRY="2")
 if got != ("superseded=false", "") or not any(call.endswith(TICK_ASK) for call in last_calls):
     failures.append(f"the loop's last retry, stale at the slot, asks the tick and builds its commit, got {got!r}")
-# A failed ask never holds the Mac: the run still leaves (the wake job asks again).
+# A failed ask never holds the Mac or stops the build (the wake job asks again).
 got = leave_in_slot([OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30,
                     gh_prelude='[ "$1" = workflow ] && exit 1')
-if got != ("superseded=true\npending=true", "LEFT_SLOT=1"):
-    failures.append(f"a refused tick ask still leaves the slot with the promotion pending, got {got!r}")
+if got != ("superseded=false", ""):
+    failures.append(f"a refused tick ask still builds its commit, got {got!r}")
 # A gh call that hangs (a rate-limit wait, a dead connection) is bounded: unknown keeps the slot and builds.
 started = time.monotonic()
 got = leave_in_slot([OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, gh_prelude="sleep 60", GH_CALL_SECONDS="1")
@@ -481,8 +481,8 @@ got = leave_in_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago
 if got != ("superseded=false", ""):
     failures.append(f"a run admitted at once whose runner set-up took 10 min builds its commit, got {got!r}")
 got = leave_in_slot([OLD_HEAD, OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, admitted_min_ago=1)
-if got != ("superseded=true\npending=true", "LEFT_SLOT=1"):
-    failures.append(f"a run admitted after 29 min in the group still leaves the slot, got {got!r}")
+if got != ("superseded=false", ""):
+    failures.append(f"a run admitted after 29 min in the group, with nightly-next not moved, builds its commit, got {got!r}")
 # Admitted at once (the slot was free): it builds, however old the run (resolve already checked its age).
 if leave_in_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=1) != ("superseded=false", ""):
     failures.append("a run admitted with no wait at the slot builds its commit at once")
@@ -572,17 +572,17 @@ def compile_result(sha: str, state: str, by: str = "") -> tuple[int, dict]:
 
 
 BUILDS = ("superseded=false", "")
-LEAVES = ("superseded=true\npending=true", "LEFT_SLOT=1")
 for name, verdicts, want in (
         ("a marked commit with no compile verdict yet", {}, BUILDS),
         ("a marked commit whose compile is pending", {MARKED: compile_result(MARKED, "running")}, BUILDS),
         ("a marked commit whose compile failed", {MARKED: compile_result(MARKED, "fail")}, BUILDS),
         ("a marked commit superseded by a push still compiling",
          {MARKED: compile_result(MARKED, "superseded", COVER), COVER: compile_result(COVER, "running")}, BUILDS),
-        ("a marked commit that compiled", {MARKED: compile_result(MARKED, "pass")}, LEAVES),
+        # A run at the signer builds even for a buildable newer commit: the tick promotes it into another slot.
+        ("a marked commit that compiled", {MARKED: compile_result(MARKED, "pass")}, BUILDS),
         ("a marked commit superseded by a push that compiled",
-         {MARKED: compile_result(MARKED, "superseded", COVER), COVER: compile_result(COVER, "pass")}, LEAVES),
-        ("a marked commit while the results service is down", {MARKED: (502, {})}, LEAVES)):
+         {MARKED: compile_result(MARKED, "superseded", COVER), COVER: compile_result(COVER, "pass")}, BUILDS),
+        ("a marked commit while the results service is down", {MARKED: (502, {})}, BUILDS)):
     got = leave_with_verdicts(verdicts)
     if got != want:
         failures.append(f"at the slot, {name}: {'build its own commit' if want == BUILDS else 'leave'} "

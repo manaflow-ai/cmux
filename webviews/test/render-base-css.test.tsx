@@ -96,7 +96,11 @@ async function frameMessage(theme: typeof LIGHT, html: string): Promise<{ html: 
   frame.postMessage = ((message: unknown) => sent.push(message)) as never;
   // The frame document asks for its page once it loads.
   const ready = new Event("message") as MessageEvent;
-  Object.defineProperties(ready, { data: { value: { type: "cmux-render-ready" } }, source: { value: frame } });
+  Object.defineProperties(ready, {
+    data: { value: { type: "cmux-render-ready" } },
+    origin: { value: "null" },
+    source: { value: frame },
+  });
   act(() => {
     globalThis.dispatchEvent(ready);
   });

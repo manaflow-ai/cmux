@@ -326,7 +326,7 @@ struct PanesScreen: View {
                 }
             } else if let text = source.toastText {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: "exclamationmark.circle")
+                    ToastSymbolImage(source.toastSymbol)
                     Text(text).fixedSize(horizontal: false, vertical: true)
                 }
                 .onTapGesture { source.clearNotice() }

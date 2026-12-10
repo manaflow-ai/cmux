@@ -27,11 +27,14 @@ unsafe extern "C" {
     fn SessionGetInfo(session: i32, session_id: *mut u32, attributes: *mut u32) -> i32;
 }
 
+// Only `checked` outside tests calls these (through `window_server_session_gone`).
+#[cfg(not(test))]
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
     fn CGSessionCopyCurrentDictionary() -> *const std::ffi::c_void;
 }
 
+#[cfg(not(test))]
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
     fn CFRelease(cf: *const std::ffi::c_void);
@@ -42,6 +45,7 @@ unsafe extern "C" {
 /// `launchctl print gui/<uid>` also failed, "141: Reentrancy avoided", so the login at the
 /// screen could not be read from there). The login at the screen, and a fast user switch's
 /// login in the background, get their session's dictionary.
+#[cfg(not(test))]
 fn window_server_session_gone() -> bool {
     // SAFETY: no arguments; the result is a +1 CFDictionary or NULL.
     let dict = unsafe { CGSessionCopyCurrentDictionary() };
@@ -330,6 +334,11 @@ pub(crate) fn launchctl(args: &[&str], budget: std::time::Duration) -> Result<(b
 }
 
 /// The user's GUI launchd domain, `gui/<uid>`.
+/// Whether the user's `gui/<uid>` domain exists: someone is logged in at the screen. Blocking.
+pub(crate) fn gui_login_exists() -> bool {
+    gui_domain_print(&gui_domain()).is_some()
+}
+
 fn gui_domain() -> String {
     // SAFETY: getuid has no preconditions.
     format!("gui/{}", unsafe { libc::getuid() })
@@ -425,6 +434,9 @@ pub(crate) fn start_in_login_session(
 ) -> Result<Started> {
     use super::login_placement::{Placement, own_home, placement};
     let (here, own) = (in_login_session(), own_home(home, &crate::config::default_home()));
+    // A login that ended keeps its graphic access bit: a command run there is outside the login
+    // at the screen, so its daemon goes to that login when launchd answers.
+    let here = if here == Some(true) && ended().is_some() { Some(false) } else { here };
     let domain = gui_domain();
     // Only asked when it decides anything (one `launchctl print`).
     let domain_print =

@@ -94,9 +94,9 @@ pub fn auth_methods(init: &Value) -> Vec<AuthMethod> {
         .collect()
 }
 
-/// `methods` as profile `id` offers them on this machine ([`super::harness_login_cloud`]).
-fn offered(cfg: &Config, id: &str, methods: Vec<AuthMethod>) -> Vec<AuthMethod> {
-    super::harness_login_cloud::offered(methods, super::harness_login_cloud::key_only_here(cfg, id))
+/// `methods` offered for profile `id`.
+fn offered(_cfg: &Config, _id: &str, methods: Vec<AuthMethod>) -> Vec<AuthMethod> {
+    methods
 }
 
 /// Whether a harness is signed in.
@@ -444,25 +444,13 @@ pub async fn login(
             Err(anyhow!("`codex login` exited {code}"))
         };
     }
-    let key_only = super::harness_login_cloud::key_only_here(cfg, id);
     let mut started = start(id, profile, timeout).await?;
     let methods = offered(cfg, id, auth_methods(&started.init));
     let chosen = match method {
         Some(m) => methods.iter().find(|x| x.id == m).ok_or_else(|| {
             let ids: Vec<&str> = methods.iter().map(|x| x.id.as_str()).collect();
-            let line = if key_only {
-                format!("{}; ", super::harness_login_cloud::CLOUD_LINE)
-            } else {
-                String::new()
-            };
-            anyhow!("{line}{id} has no sign-in method {m:?}; it offers: {}", ids.join(", "))
+            anyhow!("{id} has no sign-in method {m:?}; it offers: {}", ids.join(", "))
         })?,
-        // A key-only Cloud machine starts no sign-in by itself: the person picks the key.
-        None if key_only => bail!(
-            "{}: `cmux harness login {id} --method gemini-api-key` (it reads GEMINI_API_KEY); \
-             see `cmux harness login {id} --list`",
-            super::harness_login_cloud::CLOUD_LINE
-        ),
         None => methods
             .iter()
             .find(|x| x.kind == "agent")
@@ -542,9 +530,6 @@ pub async fn run_cmd(
                 println!("{id}: {}", if signed { "signed in" } else { "sign-in required" });
                 for m in methods {
                     println!("  {:<24} {:<9} {}", m.id, m.kind, m.name);
-                }
-                if super::harness_login_cloud::key_only_here(&cfg, id) {
-                    println!("{}", super::harness_login_cloud::CLOUD_LINE);
                 }
             }
         }

@@ -112,3 +112,60 @@ test("a key in a Cloud draft asks, a key in any other composer does not", async 
   r.prewarm.typed("hello", { size: "sm", agent: "claude" });
   expect(r.asks).toHaveLength(1);
 });
+
+test("opening a Cloud draft warms immediately before typing, and focusing or typing deduplicates", async () => {
+  const r = rig();
+  r.prewarm.opened(false);
+  r.prewarm.focused(false);
+  expect(r.asks).toEqual([]);
+
+  r.prewarm.opened({ size: "sm", agent: "claude" });
+  // In flight: focus and typing do not duplicate.
+  r.prewarm.focused({ size: "sm", agent: "claude" });
+  r.prewarm.typed("1+1", { size: "sm", agent: "claude" });
+  expect(r.asks).toEqual(["sm:claude"]);
+
+  await settle();
+  // Settled and fresh: still deduplicated across opened, focused, and typed.
+  r.prewarm.opened({ size: "sm", agent: "claude" });
+  r.prewarm.focused({ size: "sm", agent: "claude" });
+  r.prewarm.typed("1+1", { size: "sm", agent: "claude" });
+  expect(r.asks).toEqual(["sm:claude"]);
+
+  // Changing size or agent warms the new target immediately.
+  r.prewarm.opened({ size: "md", agent: "codex" });
+  expect(r.asks).toEqual(["sm:claude", "md:codex"]);
+
+  // After sending, the next opened draft warms its own standby.
+  await settle();
+  r.prewarm.sent();
+  r.prewarm.opened({ size: "md", agent: "codex" });
+  expect(r.asks).toEqual(["sm:claude", "md:codex", "md:codex"]);
+});
+
+test("a failed opened warm throttles repeated opens, but focusing or typing retries immediately with a fresh gesture", async () => {
+  const r = rig();
+  r.failing(true);
+  r.prewarm.opened({ size: "sm", agent: "claude" });
+  await settle();
+  // Another passive open within the retry window is throttled.
+  r.prewarm.opened({ size: "sm", agent: "claude" });
+  expect(r.asks).toHaveLength(1);
+
+  // Clicking the composer escalates past the failed open and retries right away.
+  r.prewarm.focused({ size: "sm", agent: "claude" });
+  await settle();
+  expect(r.asks).toHaveLength(2);
+  // Repeated focus failure is throttled.
+  r.prewarm.focused({ size: "sm", agent: "claude" });
+  expect(r.asks).toHaveLength(2);
+
+  // Typing escalates past the failed focus and succeeds once a gesture is available.
+  r.failing(false);
+  r.prewarm.typed("1", { size: "sm", agent: "claude" });
+  await settle();
+  expect(r.asks).toHaveLength(3);
+  // Once succeeded, further typing does not ask again.
+  r.prewarm.typed("1+1", { size: "sm", agent: "claude" });
+  expect(r.asks).toHaveLength(3);
+});
