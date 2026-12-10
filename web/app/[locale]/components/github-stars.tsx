@@ -33,7 +33,9 @@ function loadGitHubStars(): Promise<number | null> {
     return pendingStarsRequest;
   }
 
-  pendingStarsRequest = fetch("/api/github-stars")
+  // A hung request would leave the count slot empty, so give up after a
+  // few seconds and let the slot collapse.
+  pendingStarsRequest = fetch("/api/github-stars", { signal: AbortSignal.timeout(6000) })
     .then((response) => response.json())
     .then((data) => {
       if (data.stars != null) {
@@ -108,8 +110,17 @@ export function GitHubStarsBadge({
       {GITHUB_ICON}
       <span className="sr-only">{t("viewOnGitHub")}</span>
       {stars === null && unavailable ? null : (
-        <span className="inline-block min-w-[5ch] text-xs tabular-nums">
-          {stars === null ? null : formatStars(stars)}
+        <span className="inline-flex min-w-[5ch] items-center text-xs tabular-nums">
+          {stars === null ? (
+            // A faint bar holds the slot while the count loads, so it never
+            // reads as a stray gap beside the icon.
+            <span
+              aria-hidden="true"
+              className="inline-block h-2 w-[3.5ch] animate-pulse rounded-full bg-current opacity-25"
+            />
+          ) : (
+            formatStars(stars)
+          )}
         </span>
       )}
     </a>
