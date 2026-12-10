@@ -1211,7 +1211,13 @@ channel its own SCTP stream:
   are read on a `daemon` channel of their own opened on the input lane
   (`WorkspaceListLane`): on the main stream each page waited behind what the
   chat, the browser and the terminals had queued, and over a relay the list
-  never arrived (2026-12-09). The channel that subscribes stays on the main
+  never arrived (2026-12-09). So are the requests of a phone that kept its
+  list (`KeptList`): the pages of what changed since its cursor (`since` with
+  `after`) and the rows whose digest it does not hold (`rows`,
+  `list-workspaces-digest-v1`). The first of them, `since` with `after: 0`,
+  goes in the setup's one write on the channel that subscribes, in place of
+  the list's first page: with nothing changed its answer is the whole list
+  read. The channel that subscribes stays on the main
   stream, with `auth` ahead of it. Output, attach streams, `acpmux` and `file`
   stay bulk.
 - **Probe.** A side that asks whether the link is alive (the app's

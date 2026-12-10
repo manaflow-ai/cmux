@@ -1721,6 +1721,42 @@ device that must not see some
 workspaces reads live pages with no `snapshot`. A request without `snapshot`
 (or with `snapshot: false` or null) gets the result above, byte for byte.
 
+How far back `since` is answered: the daemon holds, for each workspace, the
+`seq` of the read that last found its entry changed, and the last 16,384 ids
+that went away. So a cursor of this daemon run is answered whatever changed
+since and however often, until more workspaces than that have closed after
+it. A cursor of another run (`epoch` is random per run) is never answered.
+
+`since` with `limit` and `after` reads a delta in pages, for a client that
+kept its list and asks only for what changed since: the `changed` rows are
+sorted by id, the page holds those past the id `after` (0 for the first) up to
+64 KiB of rows (at least one), and `next` is the id to send as `after` for the
+rest. `removed`, `order` and `groups` come with the first page (`after: 0`).
+Each page is cut from the tree as it is then, so after the last page the
+client asks `since` again from the first page's cursor, until one page holds
+the answer: only that reply carries `tree_revision`. A `since` with `limit`
+also says `total`, the number of workspaces. Without `after` the reply is one
+line, as before.
+
+With `list-workspaces-digest-v1` declared in `set-client-info`, every reply to
+a request with `limit` from a client that sees every workspace carries
+`digests` beside its rows: base64 (no padding) of one 6-byte digest for each
+row of `workspaces` (a page) or of `changed` (a delta), in their order. A
+digest is of the row in the connection's row shape, by a walk of its JSON
+value with each object's keys sorted. For such a connection `since_stale`
+says which workspaces there are instead of nothing: `order` (every id in
+sidebar order), `digests` for them in that order, `total`, `groups`, the
+tree's identity and revisions, and a cursor (`epoch`, `seq`) of a read at or
+before the one the digests were made from. The client keeps the rows whose
+digest it holds, reads the others with `rows`, drops the rows `order` does not
+name, and asks `since` from that cursor. `rows: [id, ...]` with `limit`
+answers those workspaces' rows as they are now, in the order asked, up to
+64 KiB of rows (at least one) with their `digests`; `next` is how many of the
+ids asked the page covers, when not all, and an id that names no workspace is
+left out. A row holds its screens', panes' and tabs' ids: after a daemon
+restart that gave those other ids the digests differ and the rows are read
+again. A connection that did not declare the capability gets none of this.
+
 Params:
 
 | Name | Type | Required | Notes |
@@ -1730,6 +1766,7 @@ Params:
 | `after` | integer | no | `list-workspaces-page-v1`: with `limit`, the position in sidebar order the page starts at (a page's `next`) |
 | `since` | object | no | `workspace-list-delta-v1`: `{epoch, seq}` of the last reply applied; only the changed entries keyed by id |
 | `snapshot` | boolean or string | no | `list-workspaces-snapshot-v1`: with `limit`, `true` takes a snapshot for this page and the later ones; the first page's `snapshot` id on each later page |
+| `rows` | array of integers | no | `list-workspaces-digest-v1`: with `limit`, the rows of the workspaces with these ids, in the order asked |
 
 Result:
 
