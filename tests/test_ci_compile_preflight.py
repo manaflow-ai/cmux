@@ -19,7 +19,9 @@ The build itself (a merged tree with each break, red) is proven on a runner: the
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -219,16 +221,20 @@ class BuildErrors(unittest.TestCase):
 class FetchDeadline(unittest.TestCase):
     def test_a_stalled_fetch_aborts_with_its_cause(self) -> None:
         from unittest import mock
-        seen = {}
+        attempts = []
 
         def fake_run(cmd, **kwargs):
-            seen["cmd"], seen["timeout"] = cmd, kwargs.get("timeout")
-            raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+            timeout = kwargs["timeout"]
+            attempts.append(timeout)
+            self.assertIn("http.lowSpeedTime=60", cmd)
+            raise subprocess.TimeoutExpired(cmd, timeout)
 
-        with mock.patch.object(cp.subprocess, "run", fake_run), self.assertRaises(SystemExit):
+        stderr = io.StringIO()
+        with mock.patch.object(cp.subprocess, "run", fake_run), contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as raised:
             cp.git_run(Path("."), "fetch", "origin", "main")
-        self.assertEqual(seen["timeout"], cp.FETCH_DEADLINE_S)
-        self.assertIn("http.lowSpeedTime=60", seen["cmd"])
+        self.assertEqual(attempts, [cp.FETCH_DEADLINE_S, 2 * cp.FETCH_DEADLINE_S])
+        self.assertEqual(raised.exception.code, 1)
+        self.assertIn(f"::error::git fetch ran past {attempts[0]} s and then {attempts[1]} s: fetch origin main", stderr.getvalue())
 
     def test_other_git_commands_have_no_deadline(self) -> None:
         from unittest import mock
@@ -694,9 +700,14 @@ class SharedWebArtifact(unittest.TestCase):
             inputs = trigger["workflow_call"]["inputs"]
             self.assertIn("web_bundle_artifact", inputs)
             job = workflow["jobs"][job_name]
-            downloads = [step for step in job["steps"] if "download-artifact" in step.get("uses", "")]
-            self.assertTrue(downloads)
-            self.assertTrue(all(step.get("with", {}).get("name") == "${{ inputs.web_bundle_artifact }}" for step in downloads))
+            web_downloads = [
+                step for step in job["steps"] if step.get("with", {}).get("path") == "${{ runner.temp }}/web"
+            ]
+            for action in ("actions/download-artifact@", "./.github/actions/r2-artifact/download"):
+                with self.subTest(workflow=filename, action=action):
+                    downloads = [step for step in web_downloads if step.get("uses", "").startswith(action)]
+                    self.assertEqual(len(downloads), 1)
+                    self.assertEqual(downloads[0]["with"]["name"], "${{ inputs.web_bundle_artifact }}")
 
     def test_cache_restore_uses_the_saved_output_path(self) -> None:
         """A cache hit must restore files, not only report that a key exists."""
