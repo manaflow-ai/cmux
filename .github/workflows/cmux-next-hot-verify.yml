@@ -351,15 +351,20 @@ jobs:
             fi
           fi
           status=0
-          timeout 300 python3 "$engine" plan --source "sha:$HEAD_SHA" --repo . ${base[@]+"${base[@]}"} --json > "$RUNNER_TEMP/plan.out" 2> "$RUNNER_TEMP/plan.err" || status=$?
+          # 600 s, the plan's budget in the job comment above: at 300 s cmux#79007's plan was cut off (exit 124,
+          # run 48556686726, 2026-12-10) and its cmux/ui-proof sat pending for 8 h with no look and nothing red.
+          timeout 600 python3 "$engine" plan --source "sha:$HEAD_SHA" --repo . ${base[@]+"${base[@]}"} --json > "$RUNNER_TEMP/plan.out" 2> "$RUNNER_TEMP/plan.err" || status=$?
           if [[ $status == 2 ]] && grep -Fqx "${engine##*/}: error: unrecognized arguments: --json" "$RUNNER_TEMP/plan.err"; then
             status=0
-            timeout 300 python3 "$engine" plan --source "sha:$HEAD_SHA" --repo . ${base[@]+"${base[@]}"} > "$RUNNER_TEMP/plan.out" 2>> "$RUNNER_TEMP/plan.err" || status=$?
+            timeout 600 python3 "$engine" plan --source "sha:$HEAD_SHA" --repo . ${base[@]+"${base[@]}"} > "$RUNNER_TEMP/plan.out" 2>> "$RUNNER_TEMP/plan.err" || status=$?
           fi
           if [[ $status != 0 ]]; then
             echo "eligible=false" >> "$GITHUB_OUTPUT"
             echo "hot verify: the engine's plan failed (exit $status); no look. $(tail -c 300 "$RUNNER_TEMP/plan.err" | tr '\n' ' ')" | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
+            # Red, not green: this head's cmux/ui-proof waits on a look that will never come, and a green
+            # "no look" hid that (cmux#79007, 8 h). A re-run of this job plans again.
+            echo "::error title=hot verify::the plan failed (exit $status) for ${HEAD_SHA:0:12}: no look, so cmux/ui-proof stays pending; re-run this job"
+            exit 1
           fi
           python3 "$tool" verdict "$RUNNER_TEMP/plan.out" | tee -a "$GITHUB_OUTPUT"
           echo "hot verify plan: $(grep '^reason=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2-)" >> "$GITHUB_STEP_SUMMARY"
