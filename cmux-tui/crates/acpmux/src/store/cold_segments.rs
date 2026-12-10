@@ -56,6 +56,9 @@ pub(crate) const IDX_SUFFIX: &str = ".cold.idx";
 /// About how many raw bytes one chunk holds: a 400-record page of a coordinator chat is
 /// 100-200 KiB.
 const CHUNK_RAW: usize = 128 * 1024;
+/// The most raw bytes one chunk holds: a line longer than this goes in pieces, so no chunk passes
+/// the readers' bound (`segment_file::CHUNK_MAX`, `4 * CHUNK_RAW` and 1 MiB of slack).
+const CHUNK_PIECE: usize = 4 * CHUNK_RAW;
 const SCHEMA: &str = "acpmux.cold-seg.v1";
 /// zstd's level when the setting names none.
 pub const DEFAULT_LEVEL: i32 = 3;
@@ -512,7 +515,20 @@ fn write_archive(
             if first.is_none() {
                 first = record_seq(&line);
             }
-            chunk.extend_from_slice(&line);
+            // A line longer than a chunk may hold goes in pieces of at most [`CHUNK_PIECE`]. Whole,
+            // its chunk passed `CHUNK_MAX`, never read back, and its segment, the oldest still hot,
+            // stopped every later one going cold (2026-12-09: a 1.6 MB line in segment 30 of
+            // a coordinator chat; 28 of its 1,151 segments cold). A chunk that
+            // starts inside a line names no first seq (0), so `offset_of_seq` scans its segment.
+            let mut rest = line.as_slice();
+            while chunk.len() + rest.len() > CHUNK_PIECE {
+                let (head, tail) = rest.split_at(CHUNK_PIECE - chunk.len());
+                chunk.extend_from_slice(head);
+                rest = tail;
+                flush(&mut chunk, &mut first, &mut out)?;
+                first = Some(0);
+            }
+            chunk.extend_from_slice(rest);
             if chunk.len() >= CHUNK_RAW {
                 flush(&mut chunk, &mut first, &mut out)?;
             }
