@@ -92,8 +92,13 @@ struct ChatComposerField: UIViewRepresentable {
     }
 
     /// A field torn down while focused (the permission bar replaced it) leaves no focus behind.
+    /// The focus is cleared after the teardown: SwiftUI dismantles the field while it tears down
+    /// the view that owns the focus state (New Task closing), and writing that state then aborts
+    /// the app on iOS 26.
     static func dismantleUIView(_ view: ChatComposerTextView, coordinator: Coordinator) {
-        if coordinator.parent.isFocused { coordinator.parent.isFocused = false }
+        guard coordinator.parent.isFocused else { return }
+        let focus = coordinator.parent.$isFocused
+        Task { @MainActor in if focus.wrappedValue { focus.wrappedValue = false } }
     }
 
     /// Grows a line at a time up to `maxLines`, then scrolls inside
