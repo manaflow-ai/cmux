@@ -498,19 +498,21 @@ fn a_hosts_own_record_turns_the_saturated_hold_on() {
     assert!(saturated_hold_on(Some(&fleet_on), Some("other"), none));
 }
 
-/// The refusal names the host, its count, why it is saturated and where to start instead.
+/// The refusal names the host, why it is saturated, what the session costs against the room and
+/// where to start instead; no cap.
 #[test]
 fn the_saturated_refusal_names_the_next_step() {
-    let over = OverCap { live: 64, max: 4, machine: "m".into(), source: "/r.json".into() };
     for (peer, scaling, want) in [
         (Some("peer-3"), false, "acpmux new --machine peer-3"),
         (None, true, "a machine is being added"),
         (None, false, "no connected host has room"),
     ] {
-        let e = saturated_refusal(&over, "saturated: load1 148 >= 8", peer, scaling);
+        let e = saturated_refusal(64, "a claude session costs 3.00 cores", "saturated:cpu", peer, scaling);
         let text = e.message.clone();
-        assert!(text.contains("64 live sessions, past its cap of 4"), "{text}");
-        assert!(text.contains("saturated: load1 148 >= 8"), "{text}");
+        assert!(text.contains("saturated:cpu"), "{text}");
+        assert!(text.contains("a claude session costs 3.00 cores"), "{text}");
+        assert!(text.contains("64 live sessions"), "{text}");
+        assert!(!text.contains("cap of"), "{text}");
         assert!(text.contains(want), "{text}");
         assert!(text.contains("--force-admit"), "{text}");
         let data = e.data.clone().unwrap();
