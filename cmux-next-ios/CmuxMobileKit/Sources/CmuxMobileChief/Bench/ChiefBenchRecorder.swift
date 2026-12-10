@@ -163,7 +163,8 @@ final class ChiefBenchRecorder {
 
     var isRecording: Bool { open != nil }
 
-    func begin(_ name: String, still: Bool, traced: Bool) {
+    /// `sampling`: the main thread's call stacks are sampled too (`stacks` after `end`).
+    func begin(_ name: String, still: Bool, traced: Bool, sampling: Bool = true) {
         if open != nil { _ = end() }
         var phase = ChiefBenchPhase(name: name, still: still)
         phase.memoryStartMB = Self.footprintMB()
@@ -178,6 +179,7 @@ final class ChiefBenchRecorder {
         }
         token = FrameClock.shared.subscribe { [weak self] in self?.tick($0) }
         stacks = ""
+        guard sampling else { return }
         if sampler == nil { sampler = ChiefBenchStackSampler() }
         sampler?.start()
     }

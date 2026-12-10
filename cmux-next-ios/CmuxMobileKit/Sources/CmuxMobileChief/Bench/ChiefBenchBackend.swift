@@ -29,6 +29,15 @@ public struct ChiefBenchConfig: Sendable, Equatable {
     /// Messages that arrive in one turn every `pressureBurstEveryMs`.
     public var pressureBurst = 0
     public var pressureBurstEveryMs = 9_000
+    /// Under pressure, what the device's own display did is written to a file every ten
+    /// seconds (``ChiefBenchPressureLog``, `log=`): 0 off, 1 on, 2 with the main thread's call
+    /// stacks for a stretch that ran late. On by default on a phone, where no test reads the
+    /// numbers; off in a simulator, where the bench's runner records.
+    #if targetEnvironment(simulator)
+    public var pressureLog = 0
+    #else
+    public var pressureLog = 1
+    #endif
 
     /// The Chief drives itself: it stays this launch's Chief (``ChiefSession/holdsBenchPressure``).
     public var hasPressure: Bool { pressureStreams > 0 || pressureBurst > 0 }
@@ -56,6 +65,7 @@ public struct ChiefBenchConfig: Sendable, Equatable {
             case "burst": pressureBurst = max(0, Int(value) ?? pressureBurst)
             case "burstEveryMs": pressureBurstEveryMs = max(50, Int(value) ?? pressureBurstEveryMs)
             case "restMs": pressureRestMs = max(0, Int(value) ?? pressureRestMs)
+            case "log": pressureLog = min(2, max(0, Int(value) ?? pressureLog))
             default: break
             }
         }
@@ -111,7 +121,12 @@ public final class ChiefBenchBackend: ConversationBackend, ChiefLiveSource, @unc
         let (stream, continuation) = AsyncStream<ConversationBackendEvent>.makeStream(bufferingPolicy: .unbounded)
         Task {
             let connection = await engine.connect(continuation)
-            if config.hasPressure { press(connection) }
+            if config.hasPressure {
+                press(connection)
+                #if os(iOS)
+                if config.pressureLog > 0 { await ChiefBenchPressureLog.shared.start(stacks: config.pressureLog > 1) }
+                #endif
+            }
         }
         return stream
     }

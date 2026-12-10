@@ -68,6 +68,20 @@ Cloud Chief do not replace it, it posts no alerts, and it keeps its own history 
 the real Chief's). Open the app again the usual way and the real Chief is back. Leave `fresh=1` out
 on a phone you use: it removes every kept Chief history at launch. A DEBUG build only.
 
+**What the phone did.** A simulator has a Mac's processor and a 60 Hz display, so it cannot say
+whether a phone dropped a frame. Under pressure on a device the bench's recorder runs in ten-second
+stretches and appends each as one JSON line (the phase as in a bench result, the time, whether the app
+was active, the device) to `Library/Caches/chief-pressure.jsonl` in the app's container
+(`ChiefBenchPressureLog`). `log=2` also keeps the main thread's call stacks of the newest stretch that
+ran late (`chief-pressure-stacks.txt`, as `chief-bench.py --stacks` reads them; the sampler costs a
+little, so it is off by default), `log=0` writes nothing, and a simulator writes nothing unless
+`log=1` is given. Nothing is drawn and nothing leaves the phone. Copy it out with:
+
+```sh
+xcrun devicectl device copy from --device UDID --domain-type appDataContainer \
+  --domain-identifier BUNDLE_ID --source Library/Caches/chief-pressure.jsonl --destination OUT
+```
+
 Chief's conversation is the Chief tab's root. The bench waits on Workspaces (the UI test launches with
 `-cmux-mobile-tab workspaces`, so the app has not built the conversation yet), `open` shows the Chief
 tab and `close` goes back to Workspaces. Before the tab became the conversation, `open` pushed it over
