@@ -295,7 +295,7 @@ impl Replaced {
 /// refuses it, so 4096 is over 34 hours of such a loop. Past it, work the phone sent under an
 /// older credential reads as no phone's and is refused as if its Full access had ended (#77642
 /// F6). Memory: an id is 15 bytes; with its `String` in the name's list and in the id index, a
-/// phone at the cap keeps about 0.5 MB, in memory only. A replaced id is looked up in the index,
+/// phone at the cap keeps under 1 MB, in memory only. A replaced id is looked up in the index,
 /// with no scan.
 const REPLACED_KEPT: usize = 4096;
 
