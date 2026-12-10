@@ -24476,6 +24476,12 @@
         "nullable": true
       }
     },
+    "request:link/try-pr": {
+      "/*untyped*": {
+        "ty": "json",
+        "nullable": true
+      }
+    },
     "request:link/upload": {
       "/*untyped*": {
         "ty": "json",
