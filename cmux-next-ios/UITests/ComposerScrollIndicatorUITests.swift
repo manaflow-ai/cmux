@@ -70,6 +70,17 @@ final class ComposerScrollIndicatorUITests: XCTestCase {
         }
     }
 
+    /// The same with the system's indicator (`devswitch.conversation.knob` at `system`): the
+    /// app's own and UIKit's run on one track.
+    @MainActor
+    func testChiefSystemThumbRunsFromHeaderToComposer() {
+        for look in Look.allCases {
+            keepShortChiefTranscript(look: look)
+            run(surface: "chief", look: look, demo: "chief-open", field: "conversation.composer.text",
+                extra: ["-cmux-mobile-chief-long-history", "-devswitch.conversation.knob", "system"])
+        }
+    }
+
     /// Opens Chief with its short history and leaves it in the background, so the phone keeps those
     /// messages (`ConversationTranscriptCache`, written a second after the page and as the app leaves).
     @MainActor

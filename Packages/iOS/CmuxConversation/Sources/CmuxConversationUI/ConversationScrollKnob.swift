@@ -83,6 +83,12 @@ final class ConversationScrollKnob: NSObject {
     var modeOverride: Bool? {
         didSet { refreshMode() }
     }
+
+    /// On screen until the list next rests, for a UI test's finger to find it.
+    func benchStay() {
+        guard isOn else { return }
+        show()
+    }
     #endif
 
     func attach(to list: UIScrollView) {

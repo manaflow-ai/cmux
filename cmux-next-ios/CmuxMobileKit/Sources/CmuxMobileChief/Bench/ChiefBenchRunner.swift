@@ -150,7 +150,7 @@ public final class ChiefBenchRunner {
         case "knob":
             // Whose scroll indicator shows (`mode`: app, system) and which way of placing it is
             // drawn (`kind`), for a recording of each.
-            controller?.benchKnobUse(mode: command["mode"] as? String, kind: command["kind"] as? String)
+            controller?.benchKnobUse(mode: command["mode"] as? String, kind: command["kind"] as? String, stay: flag("stay"))
         case "flash":
             controller?.benchKnobFlash()
         case "seek":

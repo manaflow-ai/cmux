@@ -382,9 +382,11 @@ extension ConversationViewController {
 
     /// Whose indicator shows (`app`, `system`), and which way of placing it is drawn: the bench
     /// records each.
-    public func benchKnobUse(mode: String?, kind: String?) {
+    /// `stay`: the app's bar is put on screen and left there until the list next rests.
+    public func benchKnobUse(mode: String?, kind: String?, stay: Bool = false) {
         if let mode { scrollKnob.knob.modeOverride = mode != "system" }
         if let kind, let kind = ConversationScrollKnobModel.Kind(rawValue: kind) { scrollKnob.drawn = kind }
+        if stay { scrollKnob.knob.benchStay() }
         collectionView.setNeedsLayout()
     }
 

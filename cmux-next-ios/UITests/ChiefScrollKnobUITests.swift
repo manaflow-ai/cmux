@@ -264,6 +264,61 @@ final class ChiefScrollKnobUITests: ChiefScrollKnobCase {
         }
     }
 
+    /// A real finger takes the bar (a hold, then a drag) and moves through the conversation:
+    /// the bar follows the finger, the window follows the bar, and a tap or a swipe that starts
+    /// on the bar's strip still scrolls the transcript.
+    @MainActor
+    func testARealFingerDragsTheIndicator() throws {
+        defer { app?.terminate() }
+        try launch(fresh: true, history: 6_000, environment: Self.probe)
+        send("open")
+        pause(2.5)
+        send("deep", ["pages": 44], timeout: 120)
+        send("bottom")
+        pause(1.5)
+        // The bar on screen, at the end of its track.
+        send("knob", ["stay": true])
+        send("wait", ["ms": 200])
+        let start = try XCTUnwrap(state(), "the runner's state")
+        let own = try XCTUnwrap(start["knobOwn"] as? [Double], "the app's bar on screen (state \(start))")
+        let track = try XCTUnwrap(start["knobTrack"] as? [Double], "the bar's track (state \(start))")
+        XCTAssertGreaterThan(own[4], 0.9, "the bar shows (state \(start))")
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let grab = origin.withOffset(CGVector(dx: own[0] + own[2] / 2, dy: own[1] + own[3] / 2))
+        // To 40% of the track: 1,300 messages above the newest, outside the rows held.
+        let wanted = track[0] + 3 + (track[1] - 6 - own[3]) * 0.4
+        let drop = origin.withOffset(CGVector(dx: own[0] + own[2] / 2, dy: wanted + own[3] / 2))
+        send("begin", ["name": "finger-drag"])
+        grab.press(forDuration: 0.5, thenDragTo: drop, withVelocity: XCUIGestureVelocity(rawValue: 220), thenHoldForDuration: 1.5)
+        send("wait", ["ms": 300])
+        send("end")
+        shot("finger-dragged")
+        let there = try XCTUnwrap(state(), "the runner's state")
+        let bar = try XCTUnwrap(Self.knobNow(there)["anchored"], "the app's bar (state \(there))")
+        XCTAssertEqual(track[0] + bar[0], wanted, accuracy: 12, "the bar is where the finger left it (state \(there))")
+        XCTAssertEqual(there["atNewest"] as? Bool, false, "the window left the newest message (state \(there))")
+        XCTAssertLessThan(there["oldest"] as? Int ?? .max, 5_200, "pages landed on the way: the rows reach the place (state \(there))")
+        // A swipe that starts on the bar scrolls the transcript, as anywhere else: only a finger
+        // that rests on it takes it.
+        send("wait", ["ms": 1600])
+        send("knob", ["stay": true])
+        send("wait", ["ms": 200])
+        let shown = try XCTUnwrap(state(), "the runner's state")
+        let again = try XCTUnwrap(shown["knobOwn"] as? [Double], "the app's bar on screen (state \(shown))")
+        let before = try XCTUnwrap(Self.knobNow(shown)["anchored"], "the app's bar (state \(shown))")
+        let onBar = origin.withOffset(CGVector(dx: again[0] + again[2] / 2, dy: again[1] + again[3] / 2))
+        onBar.press(forDuration: 0.01, thenDragTo: origin.withOffset(CGVector(dx: again[0] + again[2] / 2, dy: again[1] + again[3] / 2 + 250)),
+                    withVelocity: XCUIGestureVelocity(rawValue: 1500), thenHoldForDuration: 0)
+        pause(2.5)
+        let swiped = try XCTUnwrap(state(), "the runner's state")
+        let after = try XCTUnwrap(Self.knobNow(swiped)["anchored"], "the app's bar (state \(swiped))")
+        XCTAssertLessThan(after[0], before[0] - 0.2, "a swipe that starts on the bar scrolled toward older messages (bar top \(before[0]) to \(after[0]))")
+        let result = try finish("knob-finger")
+        let finger = Self.knob(result, kind: "anchored", phases: ["finger-drag"])
+        XCTAssertNil(finger.events["page-older-new"], "every page on the way was known (\(finger.events))")
+        XCTAssertGreaterThan(finger.events.filter { $0.key.contains("page-older-known") }.reduce(0) { $0 + $1.value.count }, 5, "the drag read pages on its way (\(finger.events))")
+    }
+
     /// A finger that drags the indicator past the rows held reaches them: pages land on the
     /// way, the bar ends where the finger put it, and its end is the newest message.
     @MainActor
