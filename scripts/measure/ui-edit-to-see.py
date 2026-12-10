@@ -28,7 +28,7 @@ import sys
 import time
 
 ROOT = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", ".."))
-sys.path.insert(0, os.path.join(ROOT, "scripts", "measure"))
+sys.path.insert(0, os.path.join(ROOT, "scripts", "cmux-next"))
 from bench_launch import account_home, rpc_at  # noqa: E402
 
 
