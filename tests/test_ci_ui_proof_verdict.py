@@ -812,7 +812,7 @@ class InfraLookTest(unittest.TestCase):
                     "created_at": at, "html_url": f"https://x/{at}"}
         infra = self.look([self.SHOT])
         for comments, want in (([comment(infra, "2026-12-10T09:00:00Z")], ""),
-                               ([comment(record(suite="web-flows"), "2026-12-10T08:00:00Z"),
+                               ([comment(record(suite="gui-flows"), "2026-12-10T08:00:00Z"),
                                  comment(infra, "2026-12-10T09:00:00Z")], "2026-12-10T08:00:00Z")):
             with self.subTest(want=want), mock.patch.object(u.proof_record, "pr_comments", return_value=comments), \
                     mock.patch.object(u.proof_record, "writer_check", return_value=lambda login: True):
