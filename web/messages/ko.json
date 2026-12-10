@@ -238,7 +238,8 @@
     "changelog": "변경 로그",
     "community": "커뮤니티",
     "jobs": "채용",
-    "github": "GitHub"
+    "github": "GitHub",
+    "classicDocs": "클래식 문서"
   },
   "footer": {
     "product": "제품",
@@ -3544,6 +3545,10 @@
     "warning": "나이틀리 빌드에는 버그나 미완성 기능이 포함될 수 있습니다. 문제가 발생하면 <githubLink>GitHub</githubLink> 또는 <discordLink>Discord의 #nightly-bugs</discordLink>에서 보고하고 안정 버전으로 전환하세요."
   },
   "next": {
+    "pricing": {
+      "comingSoon": "곧 제공됩니다.",
+      "classicLink": "기존 cmux 요금제를 찾으시나요? <link>cmux classic 요금</link>을 확인하세요."
+    },
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "차세대 cmux 앱의 미리보기 빌드",
     "metaTitle": "cmux — 에이전트 작업을 위한 오픈 소스 멀티플렉서",
@@ -3552,6 +3557,7 @@
     "download": "Mac용 NEXT NIGHTLY 다운로드",
     "warning": "NEXT NIGHTLY 빌드에는 버그나 미완성 기능이 포함될 수 있습니다. 문제가 발생하면 <githubLink>GitHub</githubLink> 또는 <discordLink>Discord의 #nightly-bugs</discordLink>에 보고하고 안정 버전으로 전환하세요.",
     "landing": {
+      "classicCallout": "<link>cmux classic</link> 사용해 보기",
       "tagline": "에이전트 작업을 위한 오픈 소스 멀티플렉서.",
       "subtitle": "Ghostty 터미널, 에이전트 채팅, Chromium 브라우저를 하나의 앱에 담고, Chief가 모두 조율합니다. 세로 탭, 에이전트가 주의를 필요로 할 때 알림 링, 분할 패널, 프로그래밍을 위한 CLI를 제공합니다.",
       "requirements": "Apple silicon · macOS 14 이상",
@@ -3559,39 +3565,39 @@
       "docsLink": "문서 보기",
       "showcases": {
         "split": {
-          "title": "에이전트, 터미널, 브라우저를 한 창에",
-          "body": "새 탭 컴포저에서 무엇이든 시작하고, 작업 중인 것 옆에 분할로 여세요.",
+          "title": "창 하나에, 모든 에이전트를.",
+          "body": "창을 떠나지 않고 묻고, 나누고, 실행하고, 둘러보세요.",
           "label": "cmux: 에이전트 채팅에 질문한 뒤 터미널과 브라우저를 분할로 열기",
           "points": {
-            "chats": {
-              "title": "에이전트 채팅",
-              "body": ": Claude Code, Codex, OpenCode, Pi, 각각 고유한 모델과 추론 수준으로"
+            "ask": {
+              "title": "무엇이든 묻기",
+              "body": "새 탭에 입력하면 에이전트가 이어받습니다."
             },
-            "terminals": {
-              "title": "Ghostty 터미널",
-              "body": ": codex --yolo 같은 CLI 에이전트를 그대로 실행"
+            "split": {
+              "title": "분할하기",
+              "body": "⌘D는 오른쪽에, ⇧⌘D는 아래에 패널을 엽니다."
             },
-            "browser": {
-              "title": "Chromium 탭",
-              "body": ": Chrome 확장 프로그램, 기록, 로그인까지 그대로"
+            "terminal": {
+              "title": "어떤 CLI든 실행",
+              "body": "Codex, Claude Code 등 무엇이든 Ghostty 터미널에서 실행됩니다."
             },
-            "splits": {
-              "title": "분할",
-              "body": ": ⌘D는 오른쪽으로, ⇧⌘D는 아래로 분할"
+            "models": {
+              "title": "모델 고르기",
+              "body": "Opus, Gemini, GPT를 채팅마다 고르세요."
             },
-            "columns": {
-              "title": "스크롤되는 열",
-              "body": ": Niri 스타일의 열, 스크린, 스페이스"
+            "extensions": {
+              "title": "확장 프로그램 그대로",
+              "body": "Chrome 확장 프로그램이 들어간 진짜 Chromium 탭."
             },
-            "rings": {
-              "title": "알림 링",
-              "body": ": 에이전트가 기다리면 사이드바에 파란 점"
+            "keepGoing": {
+              "title": "멈추지 않기",
+              "body": "둘러보는 동안에도 에이전트는 계속 답합니다."
             }
           }
         },
         "chief": {
           "title": "Chief에게 맡기세요",
-          "body": "원하는 일을 Chief에게 말하세요. 각자의 워크스페이스에서 에이전트를 시작하고 링크와 함께 보고합니다.",
+          "body": "원하는 일을 Chief에게 말하세요. 당신의 작업 방식을 기억하고, 각자의 워크스페이스에서 에이전트를 시작하고 링크와 함께 보고합니다.",
           "label": "cmux: Chief가 에이전트를 보내고 워크스페이스 상황을 보고",
           "points": {
             "status": {
@@ -3606,15 +3612,15 @@
               "title": "원하는 하니스",
               "body": ": Chief를 Claude Code나 Codex에서, 원하는 모델과 추론 수준으로 실행"
             },
-            "home": {
-              "title": "홈",
-              "body": ": Chief와 모든 에이전트의 채팅을 한 목록에"
+            "memory": {
+              "title": "메모리",
+              "body": ": 채팅이 바뀌어도 들은 내용을 기억합니다. 직접 읽고 고칠 수 있는 일반 파일로"
             }
           }
         },
         "use": {
-          "title": "브라우저와 Mac을 쓰는 에이전트",
-          "body": "어떤 채팅에서든 @Browser Use나 @Computer Use를 언급하세요. 에이전트가 채팅 옆 브라우저 분할에서, 또는 백그라운드에서 다른 앱으로 작업합니다.",
+          "title": "컴퓨터와 브라우저를 쓰는 에이전트",
+          "body": "어느 채팅에서든 @Computer Use 또는 @Browser Use를 멘션하세요. 에이전트가 앱을 열고 브라우저 분할 화면에서 사이트를 클릭해 나갑니다. 백그라운드에서 동작하며 커서를 가져가지 않습니다.",
           "browserLabel": "cmux: 에이전트가 브라우저 분할에서 cmux.com을 열고 문서를 찾음",
           "computerLabel": "cmux: Computer Use가 백그라운드에서 계산기를 열고 9 + 10을 계산",
           "points": {
@@ -3662,6 +3668,7 @@
       },
       "faqTitle": "자주 묻는 질문",
       "faqMore": "더 많은 질문",
+      "communityMore": "커뮤니티 의견 더 보기",
       "faq": {
         "whatIs": {
           "q": "cmux란 무엇인가요?",
@@ -3692,8 +3699,8 @@
           "a": "전부입니다. 터미널에서 실행되는 에이전트라면 cmux 터미널에서도 작동합니다: Claude Code, Codex, Gemini CLI, OpenCode, Amp, Aider 등. Claude Code, Codex, OpenCode, Pi처럼 Agent Client Protocol을 지원하는 에이전트는 도구 호출과 diff를 보여 주는 채팅 탭으로도 실행할 수 있습니다."
         },
         "orchestration": {
-          "q": "여러 에이전트를 한꺼번에 실행할 수 있나요?",
-          "a": "네. Home 화면의 어시스턴트 Chief가 에이전트를 각자의 워크스페이스에서 시작하고, 지켜보다가, 내가 필요한 에이전트가 있으면 알려 줍니다. 서브에이전트도 자체 워크스페이스와 채팅을 가지므로, 다른 에이전트처럼 열어 보고, 읽고, 멈출 수 있습니다. <code>cmux agent launch-claude-teams</code>와 <code>launch-codex-teams</code>는 팀원을 패인으로 실행합니다."
+          "q": "Chief는 무엇인가요?",
+          "a": "Home 화면의 어시스턴트 Chief가 에이전트를 각자의 워크스페이스에서 시작하고, 지켜보다가, 내가 필요한 에이전트가 있으면 알려 줍니다. 서브에이전트도 자체 워크스페이스와 채팅을 가지므로, 다른 에이전트처럼 열어 보고, 읽고, 멈출 수 있습니다. <code>cmux agent launch-claude-teams</code>와 <code>launch-codex-teams</code>는 팀원을 패인으로 실행합니다."
         },
         "notifications": {
           "q": "알림은 어떻게 작동하나요?",
@@ -3745,6 +3752,22 @@
         }
       },
       "ctaTitle": "에이전트에게 더 나은 집을."
+    },
+    "tryInCmux": {
+      "title": "cmux에서 직접 해 보세요",
+      "download": "Mac용 다운로드",
+      "notNow": "나중에",
+      "chief": "이 창은 미리보기입니다. cmux에서는 Chief가 답하고 에이전트를 대신 시작합니다.",
+      "agent": "이 창은 미리보기입니다. cmux에서는 에이전트가 이 작업을 맡아 시작합니다.",
+      "unknownTitle": "cmux에서 {url} 열기",
+      "unknownDetail": "이 미리보기에는 몇 페이지만 있습니다. cmux에서는 모든 탭이 로그인과 확장 프로그램이 그대로인 실제 Chromium입니다.",
+      "trail": {
+        "browserUse": "cmux에서는 에이전트가 Browser Use로 이런 페이지를 클릭해 나갑니다.",
+        "bookmarks": "북마크, 방문 기록, 로그인이 cmux로 그대로 옮겨집니다.",
+        "extensions": "Chrome 확장 프로그램이 cmux의 브라우저 탭에서 실행됩니다.",
+        "profiles": "cmux에서는 브라우저 프로필마다 로그인이 따로 유지됩니다.",
+        "menu": "Chromium 전체 메뉴는 cmux에 있습니다."
+      }
     }
   },
   "languageSwitcher": {
@@ -3804,7 +3827,10 @@
     "subtext": "다운로드가 시작되지 않으면 <link>여기</link>를 클릭하세요."
   },
   "testimonialSubtitles": {
-    "steipete": "OpenClaw 개발자. PSPDFKit 창립자."
+    "steipete": "OpenClaw 개발자. PSPDFKit 창립자.",
+    "mitchellh": "Ghostty 제작자, HashiCorp 창업자",
+    "schrockn": "Dagster 제작자. GraphQL 공동 제작자.",
+    "egrefen": "Google DeepMind 연구 디렉터"
   },
   "brandAssets": {
     "metaTitle": "브랜드 애셋",

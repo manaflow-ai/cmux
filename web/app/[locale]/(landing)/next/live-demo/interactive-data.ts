@@ -53,7 +53,7 @@ export const PERMISSION_MODES = [
 export type PermissionMode = (typeof PERMISSION_MODES)[number];
 
 export const PROJECTS = ["cmux", "cmux-web", "cmux-ios"] as const;
-export const MACHINES = ["This Mac", "cmux Cloud · 16 vCPU", "build-box (SSH)"] as const;
+export const MACHINES = ["This Mac", "Cloud"] as const;
 
 export type ChatToolStep = {
   tool: string;
@@ -67,13 +67,30 @@ export type ChatWorkingState = {
   activities: string[];
 };
 
+export type ChatMention = {
+  kind: "computer-use" | "browser-use" | "chat";
+  label?: string;
+  provider?: "claude" | "openai" | "gemini" | "opencode";
+};
+
+/** A message another session sent this chat (cmux agent send): the app shows
+    it inline as the sender's mark, a chip with its name and a one-line preview. */
+export type ChatPeer = {
+  from: string;
+  provider: "claude" | "openai" | "gemini" | "opencode";
+};
+
 export type ChatMessage = {
   id: string;
   role: "user" | "assistant";
   text: string;
+  mention?: ChatMention;
+  peer?: ChatPeer;
   codeChip?: string;
   afterChip?: string;
   workedLabel?: string;
+  workingLabel?: string;
+  workingActivity?: string;
   steps?: ChatToolStep[];
   working?: ChatWorkingState;
   permissionCard?: {
@@ -279,7 +296,6 @@ export const INITIAL_WORKSPACES: DemoWorkspace[] = [
   {
     id: "remove-chief-pets",
     title: "Apple Pay express checkout",
-    glow: "unread",
     kind: "split",
     chatTabTitle: "Apple Pay express checkout",
     modelId: "gemini-4-neon",
@@ -300,7 +316,6 @@ export const INITIAL_WORKSPACES: DemoWorkspace[] = [
   {
     id: "chief-onboarding",
     title: "Fix 1-cent VAT rounding",
-    glow: "unread",
     kind: "split",
     chatTabTitle: "Fix 1-cent VAT rounding",
     modelId: "gpt-6-astra",
@@ -321,7 +336,6 @@ export const INITIAL_WORKSPACES: DemoWorkspace[] = [
   {
     id: "remove-preview",
     title: "Move PDF invoices to queue",
-    glow: "unread",
     kind: "split",
     chatTabTitle: "Move PDF invoices to queue",
     browserTab: "github-pr",
@@ -335,7 +349,6 @@ export const INITIAL_WORKSPACES: DemoWorkspace[] = [
   {
     id: "fix-chat-bg",
     title: "Webhook retry backoff",
-    glow: "unread",
     kind: "split",
     chatTabTitle: "Webhook retry backoff",
     modelId: "gpt-6.1-sol",
@@ -351,7 +364,6 @@ export const INITIAL_WORKSPACES: DemoWorkspace[] = [
   {
     id: "settings-scan",
     title: "pricing-tiers",
-    glow: "unread",
     kind: "split",
     chatTabTitle: "Annual billing toggle",
     modelId: "gemini-4-flash",
@@ -367,7 +379,6 @@ export const INITIAL_WORKSPACES: DemoWorkspace[] = [
   {
     id: "omnidensity",
     title: "Coupon expiry checks",
-    glow: "unread",
     kind: "split",
     chatTabTitle: "Coupon expiry checks",
     modelId: "deepseek-v4.1-flash",
@@ -412,7 +423,6 @@ export const INITIAL_WORKSPACES: DemoWorkspace[] = [
   {
     id: "liquid-glass",
     title: "eu-west staging",
-    glow: "waiting",
     kind: "split",
     chatTabTitle: "Run eu-west DB migration",
     browserTab: "github-pr",
