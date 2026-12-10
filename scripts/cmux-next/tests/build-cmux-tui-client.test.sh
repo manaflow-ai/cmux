@@ -4,10 +4,13 @@
 # may have replaced (cx-t3e5). A developer Mac refuses; an nx-remote job
 # builds cmux-tui and the companions the bundle scripts name, with the build
 # commit stamped so pin-cmux-tui.sh local-build accepts it; a clean tree reuses
-# the set, and a tree with uncommitted cmux-tui edits rebuilds. Fake cargo.
+# the set, and a tree with uncommitted cmux-tui edits rebuilds. A fleet host
+# builds each tree once and reuses it across step checkouts. Fake cargo.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
-TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
+# The physical path: macOS puts TMPDIR under /var, a link to /private/var, and the
+# fake cargo logs $PWD, which the checks below compare with paths under $TMP.
+TMP=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$TMP"' EXIT
 # git_q, and no background git maintenance in the scratch repositories.
 # shellcheck source=scripts/cmux-next/tests/lib/git-fixture.sh
 source "$ROOT/scripts/cmux-next/tests/lib/git-fixture.sh"
@@ -112,8 +115,9 @@ path=$(run NX_JOB_ID=job CI_SHARED_CACHE_DIR="$TMP/shared" bash scripts/cmux-nex
 git_q clone -q "$src" "$TMP/treeA"
 git_q clone -q "$src" "$TMP/treeB"
 (cd "$TMP/treeA" && git ls-files -z | xargs -0 touch -t 202001010000)
+# CMUX_TUI_CLIENT_SET_CACHE= turns off the host-shared set, so Cargo's own reuse is what is tested.
 both() { (cd "$1" && env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP" FAKE_CARGO_LOG="$TMP/cargo.log" \
-  CMUX_CI_PHASE_FILE="$TMP/phases.jsonl" CI_SHARED_CACHE_DIR="$TMP/shared2" bash scripts/cmux-next/build-cmux-tui-client.sh >/dev/null 2>"$TMP/err") \
+  CMUX_CI_PHASE_FILE="$TMP/phases.jsonl" CI_SHARED_CACHE_DIR="$TMP/shared2" CMUX_TUI_CLIENT_SET_CACHE= bash scripts/cmux-next/build-cmux-tui-client.sh >/dev/null 2>"$TMP/err") \
   || fail "$1 did not build: $(cat "$TMP/err")"; }
 both "$TMP/treeB"
 from="$TMP/shared2/cmux-tui-client-target/release/cmux-tui.compiled-from"
@@ -126,6 +130,41 @@ both "$TMP/treeA"
 sleep 1
 both "$TMP/treeA"
 [[ "$TMP/treeA/cmux-tui/a" -ot "$TMP/shared2/cmux-tui-client-target/.fake-stamp-cmux-tui" ]] || fail "a rebuild from the same checkout touched its sources"
+# A fleet host builds each tree once (Leo-ask ask-e679016ea2): a fresh step
+# checkout of a tree another checkout on this host built copies the set from
+# the host's shared cache and runs no Cargo; a new tree builds and is kept; the
+# host keeps the newest CMUX_TUI_CLIENT_SET_KEEP sets.
+step() { (cd "$1" && env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" TMPDIR="$TMP" FAKE_CARGO_LOG="$TMP/cargo.log" \
+  CMUX_CI_PHASE_FILE="$TMP/phases.jsonl" CI_SHARED_CACHE_DIR="$TMP/shared3" CMUX_TUI_CLIENT_SET_KEEP=1 \
+  bash scripts/cmux-next/build-cmux-tui-client.sh --print-path 2>"$TMP/err") || fail "$1 did not build: $(cat "$TMP/err")"; }
+git_q clone -q "$src" "$TMP/stepA"
+git_q clone -q "$src" "$TMP/stepB"
+n=$(builds)
+pathA=$(step "$TMP/stepA")
+[[ "$(builds)" -gt "$n" ]] || fail "the first checkout of a tree did not build"
+n=$(builds)
+pathB=$(step "$TMP/stepB")
+[[ "$(builds)" == "$n" ]] || fail "a second checkout of the same tree ran Cargo: $(tail -n +"$((n + 1))" "$TMP/cargo.log")"
+grep -q "reused from this host's shared cache" "$TMP/err" || fail "the reuse was not reported: $(cat "$TMP/err")"
+[[ "$pathB" == "$TMP/stepB/cmux-tui/target/client-local/"*"/cmux-tui" && -x "$pathB" && -x "$(dirname "$pathB")/cmux-holder" ]] \
+  || fail "the reused set is not in the checkout: $pathB"
+(cd "$TMP/stepB" && bash scripts/cmux-next/pin-cmux-tui.sh local-build "$pathB") || fail "pin-cmux-tui.sh local-build refused the reused set"
+# Another tree is not served the kept set: it builds, and with KEEP=1 replaces it.
+echo three >> "$TMP/stepB/cmux-tui/a"
+git_q -C "$TMP/stepB" commit -qam three
+n=$(builds)
+step "$TMP/stepB" >/dev/null
+[[ "$(builds)" -gt "$n" ]] || fail "a new tree reused another tree's set"
+[[ "$(find "$TMP/shared3/cmux-tui-client-sets" -mindepth 1 -maxdepth 1 -type d ! -name '.*' | wc -l | tr -d ' ')" == 1 ]] \
+  || fail "the host kept more sets than CMUX_TUI_CLIENT_SET_KEEP: $(ls "$TMP/shared3/cmux-tui-client-sets")"
+# Uncommitted edits are not in the key: such a checkout never reads or writes the shared set.
+echo dirty >> "$TMP/stepA/cmux-tui/a"
+before=$(ls "$TMP/shared3/cmux-tui-client-sets")
+n=$(builds)
+step "$TMP/stepA" >/dev/null
+[[ "$(builds)" -gt "$n" ]] || fail "a dirty checkout reused the shared set"
+[[ "$(ls "$TMP/shared3/cmux-tui-client-sets")" == "$before" ]] || fail "a dirty checkout wrote the shared set"
+
 # Every path dependency the built crates reach outside their roots is under a
 # root the script touches: a crate outside them would stay stale.
 roots=$(sed -n 's/^rust_roots=(\(.*\))$/\1/p' "$ROOT/scripts/cmux-next/build-cmux-tui-client.sh")

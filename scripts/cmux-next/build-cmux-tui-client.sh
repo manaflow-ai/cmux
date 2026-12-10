@@ -19,6 +19,16 @@
 # cmux-tui/target/client-app (CMUX_TUI_CLIENT_TARGET_DIR), so the next commit
 # compiles incrementally. A developer Mac never runs Cargo (same rule as
 # build-acpmux.sh).
+#
+# A fleet host builds each tree once: a clean checkout's finished set is also
+# kept by tree key in the host's shared cache (CMUX_TUI_CLIENT_SET_CACHE,
+# default $CI_SHARED_CACHE_DIR/cmux-tui-client-sets), and the next step
+# checkout of the same tree on that host copies it instead of linking the set
+# again (Leo-ask ask-e679016ea2). It is looked up under the build lock, so a
+# step that waited on another step's build of the same tree reuses it. The
+# host keeps the newest CMUX_TUI_CLIENT_SET_KEEP sets (default 4); an empty
+# CMUX_TUI_CLIENT_SET_CACHE turns this off. Nothing is
+# uploaded: tree/<key> in R2 stays cmux-tui-artifacts' attested publication.
 set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 pin="$repo_root/scripts/cmux-next/pin-cmux-tui.sh"
@@ -86,6 +96,23 @@ rust_roots=(cmux-tui first-party-apps/cloud/server workers/cmux-vm/cli)
 exec 9>>"$target_dir/.cmux-build-lock"
 python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)' \
   || { echo "error: could not lock $target_dir" >&2; exit 1; }
+# The host-shared set of this tree (a clean checkout only: the key does not
+# cover uncommitted edits). Its binary must report a commit of this tree.
+set_cache="${CMUX_TUI_CLIENT_SET_CACHE-${CI_SHARED_CACHE_DIR:+$CI_SHARED_CACHE_DIR/cmux-tui-client-sets}}"
+shared_set=""
+[[ -n "$dirty" || -z "$set_cache" ]] || shared_set="$set_cache/$key"
+if [[ -n "$shared_set" ]] && "$pin" local-build "$shared_set/cmux-tui" >/dev/null 2>&1; then
+  cp -Rp "$shared_set/." "$stage/"
+  touch "$shared_set"
+  rm -rf "$out"
+  mkdir -p "$(dirname "$out")"
+  mv "$stage" "$out"
+  trap - EXIT
+  say "cmux-tui client set for tree $key reused from this host's shared cache: $shared_set"
+  [[ "$print_path" -eq 0 ]] || printf '%s\n' "$out/cmux-tui"
+  exit 0
+fi
+
 root_mark="$target_dir/.cmux-last-root"
 if [[ "$(cat "$root_mark" 2>/dev/null || true)" != "$repo_root" ]]; then
   # No mark but a used target: a build before this rule, from any checkout.
@@ -156,6 +183,20 @@ for name in cmux-cloud cmux-holder cmux-agent-screen-detection cmux-launch-prere
   install -m 755 "$target_dir/release/$name" "$stage/$staged"
 done
 
+if [[ -n "$shared_set" ]]; then
+  # Copied whole, then renamed into place: a reader never sees half a set.
+  # A full disk or a race costs only the reuse, never this build.
+  if mkdir -p "$set_cache" && shared_tmp="$(mktemp -d "$set_cache/.set.XXXXXX")" &&
+     cp -Rp "$stage/." "$shared_tmp/"; then
+    rm -rf "$shared_set" && mv "$shared_tmp" "$shared_set" || rm -rf "$shared_tmp"
+    # The newest sets stay; older trees are rebuilt from Cargo's target if asked again.
+    keep="${CMUX_TUI_CLIENT_SET_KEEP:-4}"
+    ls -1td "$set_cache"/*/ 2>/dev/null | tail -n "+$((keep + 1))" | while IFS= read -r old; do rm -rf "$old"; done || true
+  else
+    echo "warning: could not keep the cmux-tui client set in $set_cache; the next checkout of tree $key builds it again" >&2
+    [[ -z "${shared_tmp:-}" ]] || rm -rf "$shared_tmp"
+  fi
+fi
 rm -rf "$out"
 mkdir -p "$(dirname "$out")"
 mv "$stage" "$out"
