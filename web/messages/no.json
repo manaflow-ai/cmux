@@ -3544,6 +3544,10 @@
     "warning": "Nightly-bygg kan inneholde feil eller uferdige funksjoner. Hvis noe går galt, rapporter det på <githubLink>GitHub</githubLink> eller i <discordLink>#nightly-bugs på Discord</discordLink> og bytt tilbake til den stabile versjonen."
   },
   "next": {
+    "pricing": {
+      "comingSoon": "Kommer snart.",
+      "classicLink": "Ser du etter planer for klassisk cmux? Se <link>priser for cmux classic</link>."
+    },
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Forhåndsversjoner av den neste cmux-appen",
     "metaTitle": "cmux — åpen kildekode-multiplekser for agentisk arbeid",
@@ -3552,6 +3556,7 @@
     "download": "Last ned NEXT NIGHTLY for Mac",
     "warning": "NEXT NIGHTLY-bygg kan inneholde feil eller uferdige funksjoner. Hvis noe slutter å virke, rapporter det på <githubLink>GitHub</githubLink> eller i <discordLink>#nightly-bugs på Discord</discordLink>, og bytt tilbake til den stabile versjonen.",
     "landing": {
+      "classicCallout": "Prøv <link>cmux classic</link>",
       "tagline": "Multiplekseren med åpen kildekode for agentisk arbeid.",
       "subtitle": "Ghostty-terminaler, agentchatter og Chromium-nettlesere i én app, med Chief som koordinerer alt. Vertikale faner, varselsringer når agenter trenger oppmerksomhet, delte paneler og en CLI for programmerbarhet.",
       "requirements": "Apple silicon · macOS 14 eller nyere",

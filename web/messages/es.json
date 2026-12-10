@@ -3546,6 +3546,10 @@
     "warning": "Las compilaciones nightly pueden contener errores o funciones incompletas. Si algo falla, repórtalo en <githubLink>GitHub</githubLink> o en <discordLink>#nightly-bugs en Discord</discordLink> y cambia a la versión estable."
   },
   "next": {
+    "pricing": {
+      "comingSoon": "Próximamente.",
+      "classicLink": "¿Buscas los planes de cmux clásico? Consulta los <link>precios de cmux classic</link>."
+    },
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Versiones preliminares de la próxima app de cmux",
     "metaTitle": "cmux — el multiplexor open source para agentes",
@@ -3554,6 +3558,7 @@
     "download": "Descargar NEXT NIGHTLY para Mac",
     "warning": "Las versiones NEXT NIGHTLY pueden contener errores o funciones incompletas. Si algo falla, repórtalo en <githubLink>GitHub</githubLink> o en <discordLink>#nightly-bugs en Discord</discordLink>, y vuelve a la versión estable.",
     "landing": {
+      "classicCallout": "Prueba <link>cmux classic</link>",
       "tagline": "El multiplexor open source para trabajar con agentes.",
       "subtitle": "Terminales Ghostty, chats de agentes y navegadores Chromium en una sola app, con Chief coordinándolo todo. Pestañas verticales, anillos de notificación cuando los agentes necesitan atención, paneles divididos y una CLI para programabilidad.",
       "requirements": "Apple silicon · macOS 14 o posterior",

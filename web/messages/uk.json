@@ -3617,6 +3617,10 @@
     "warning": "Нічні збірки можуть містити помилки або незавершені функції. Якщо щось зламалося, повідомте про це на <githubLink>GitHub</githubLink> або в <discordLink>#nightly-bugs у Discord</discordLink> і поверніться до стабільної версії."
   },
   "next": {
+    "pricing": {
+      "comingSoon": "Незабаром.",
+      "classicLink": "Шукаєте тарифи класичного cmux? Дивіться <link>ціни cmux classic</link>."
+    },
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Попередні збірки нового застосунку cmux",
     "metaTitle": "cmux — відкритий мультиплексор для роботи з агентами",
@@ -3625,6 +3629,7 @@
     "download": "Завантажити NEXT NIGHTLY для Mac",
     "warning": "Збірки NEXT NIGHTLY можуть містити помилки або незавершені функції. Якщо щось зламалося, повідомте на <githubLink>GitHub</githubLink> або в <discordLink>#nightly-bugs у Discord</discordLink> і поверніться до стабільної версії.",
     "landing": {
+      "classicCallout": "Спробуйте <link>cmux classic</link>",
       "tagline": "Мультиплексор з відкритим кодом для роботи з агентами.",
       "subtitle": "Термінали Ghostty, чати з агентами й браузери Chromium в одному застосунку, а Chief координує все. Вертикальні вкладки, кільця сповіщень коли агенти потребують уваги, розділені панелі та CLI для програмованості.",
       "requirements": "Apple silicon · macOS 14 або новіша",

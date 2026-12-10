@@ -5077,6 +5077,10 @@
     "warning": "ナイトリービルドにはバグや未完成の機能が含まれる場合があります。問題が発生した場合は<githubLink>GitHub</githubLink>または<discordLink>Discordの#nightly-bugs</discordLink>で報告し、安定版に切り替えてください。"
   },
   "next": {
+    "pricing": {
+      "comingSoon": "近日公開。",
+      "classicLink": "従来の cmux のプランをお探しですか？<link>cmux classic の料金</link>をご覧ください。"
+    },
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "次期cmuxアプリのプレビュービルド",
     "metaTitle": "cmux — エージェントワークのためのOSSマルチプレクサ",
@@ -5085,6 +5089,7 @@
     "download": "Mac版 NEXT NIGHTLYをダウンロード",
     "warning": "NEXT NIGHTLYビルドにはバグや未完成の機能が含まれる場合があります。問題が発生した場合は<githubLink>GitHub</githubLink>または<discordLink>Discordの#nightly-bugs</discordLink>で報告し、安定版に切り替えてください。",
     "landing": {
+      "classicCallout": "<link>cmux classic</link>を試す",
       "tagline": "エージェントワークのための、オープンソースのマルチプレクサ。",
       "subtitle": "Ghosttyターミナル、エージェントチャット、Chromiumブラウザをひとつのアプリに。すべてをChiefがまとめます。縦タブ、エージェントが注意を必要とするときの通知リング、分割ペイン、プログラマビリティのためのCLIを搭載。",
       "requirements": "Apple silicon · macOS 14以降",

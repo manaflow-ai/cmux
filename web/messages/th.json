@@ -3531,6 +3531,10 @@
     "warning": "บิลด์ nightly อาจมีบั๊กหรือฟีเจอร์ที่ยังไม่สมบูรณ์ หากพบปัญหา รายงานบน <githubLink>GitHub</githubLink> หรือใน <discordLink>#nightly-bugs บน Discord</discordLink> แล้วสลับกลับไปใช้เวอร์ชันเสถียร"
   },
   "next": {
+    "pricing": {
+      "comingSoon": "เร็ว ๆ นี้",
+      "classicLink": "กำลังมองหาแพ็กเกจของ cmux แบบเดิมอยู่ใช่ไหม ดู<link>ราคา cmux classic</link>"
+    },
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "บิลด์ตัวอย่างของแอป cmux รุ่นถัดไป",
     "metaTitle": "cmux — มัลติเพล็กเซอร์โอเพนซอร์สสำหรับงานเอเจนต์",
@@ -3539,6 +3543,7 @@
     "download": "ดาวน์โหลด NEXT NIGHTLY สำหรับ Mac",
     "warning": "บิลด์ NEXT NIGHTLY อาจมีบั๊กหรือฟีเจอร์ที่ยังไม่สมบูรณ์ หากพบปัญหา โปรดรายงานที่ <githubLink>GitHub</githubLink> หรือใน <discordLink>#nightly-bugs บน Discord</discordLink> แล้วเปลี่ยนกลับไปใช้เวอร์ชันเสถียร",
     "landing": {
+      "classicCallout": "ลองใช้ <link>cmux classic</link>",
       "tagline": "มัลติเพล็กเซอร์โอเพนซอร์สสำหรับงานเอเจนต์",
       "subtitle": "เทอร์มินัล Ghostty แชตเอเจนต์ และเบราว์เซอร์ Chromium ในแอปเดียว โดยมี Chief ประสานงานทั้งหมด แท็บแนวตั้ง, วงแหวนแจ้งเตือนเมื่อ agent ต้องการความสนใจ, แยกหน้าจอ และ CLI สำหรับการเขียนโปรแกรม",
       "requirements": "Apple silicon · macOS 14 ขึ้นไป",

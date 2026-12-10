@@ -3547,6 +3547,10 @@
     "warning": "每夜构建可能包含错误或不完整的功能。如果遇到问题，请在 <githubLink>GitHub</githubLink> 或 <discordLink>Discord 的 #nightly-bugs</discordLink> 上报告，并切换回稳定版。"
   },
   "next": {
+    "pricing": {
+      "comingSoon": "即将推出。",
+      "classicLink": "在找经典版 cmux 的方案？请查看 <link>cmux classic 定价</link>。"
+    },
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "下一代 cmux 应用的预览构建",
     "metaTitle": "cmux — 面向 agent 工作的开源复用器",
@@ -3555,6 +3559,7 @@
     "download": "下载 Mac 版 NEXT NIGHTLY",
     "warning": "NEXT NIGHTLY 构建可能包含错误或不完整的功能。如果遇到问题，请在 <githubLink>GitHub</githubLink> 或 <discordLink>Discord 的 #nightly-bugs</discordLink> 上报告，并切换回稳定版。",
     "landing": {
+      "classicCallout": "试用 <link>cmux classic</link>",
       "tagline": "面向 agent 工作的开源复用器。",
       "subtitle": "Ghostty 终端、agent 聊天和 Chromium 浏览器集于一个应用，由 Chief 统筹一切。支持垂直标签页、agent 需要关注时的通知环、分割面板，以及用于可编程性的 CLI。",
       "requirements": "Apple silicon · macOS 14 或更高版本",

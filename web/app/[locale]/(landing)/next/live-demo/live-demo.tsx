@@ -1149,6 +1149,12 @@ export function LiveDemo({ label }: { label: string }) {
   const attentionPaneId =
     !isChief && workspaces.find((w) => w.id === activeId)?.status === "dot" ? `pane-term-${activeId}` : null;
 
+  /** Saves the model or reasoning picked in the active workspace onto that workspace. */
+  const rememberWorkspaceModel = (pick: { modelId?: string; reasoning?: ReasoningLevel }) => {
+    if (isChief) return;
+    setWorkspaces((prev) => prev.map((w) => (w.id === activeId ? { ...w, ...pick } : w)));
+  };
+
   const handleSelectWorkspace = (id: string) => {
     stopTourOnInteract();
     setModelPickerPaneId(null);
@@ -1238,6 +1244,8 @@ export function LiveDemo({ label }: { label: string }) {
     onSelectModel: (m) => {
       stopTourOnInteract();
       setSelectedModel(m);
+      // The workspace remembers the pick, so leaving and coming back keeps it (as in the app).
+      rememberWorkspaceModel({ modelId: m.id });
       if (modelPickerPaneId) {
         mutateActiveLayout((l) => {
           const targetTabId = findPane(l, modelPickerPaneId)?.activeTabId;
@@ -1251,6 +1259,7 @@ export function LiveDemo({ label }: { label: string }) {
     onSelectReasoning: (r) => {
       stopTourOnInteract();
       setReasoning(r);
+      rememberWorkspaceModel({ reasoning: r });
     },
     onToggleFast: () => {
       stopTourOnInteract();

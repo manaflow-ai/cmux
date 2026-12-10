@@ -3544,6 +3544,10 @@
     "warning": "قد تحتوي الإصدارات الليلية على أخطاء أو ميزات غير مكتملة. إذا حدثت مشكلة، أبلغ عنها على <githubLink>GitHub</githubLink> أو في <discordLink>#nightly-bugs على Discord</discordLink> وارجع إلى النسخة المستقرة."
   },
   "next": {
+    "pricing": {
+      "comingSoon": "قريبًا.",
+      "classicLink": "تبحث عن خطط cmux الكلاسيكية؟ راجع <link>أسعار cmux classic</link>."
+    },
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "إصدارات تجريبية من تطبيق cmux القادم",
     "metaTitle": "cmux — المُضاعِف مفتوح المصدر للعمل مع الوكلاء",
@@ -3552,6 +3556,7 @@
     "download": "نزّل NEXT NIGHTLY لنظام Mac",
     "warning": "قد تحتوي إصدارات NEXT NIGHTLY على أخطاء أو ميزات غير مكتملة. إذا حدث خلل، أبلغ عنه على <githubLink>GitHub</githubLink> أو في <discordLink>#nightly-bugs على Discord</discordLink>، وعُد إلى الإصدار المستقر.",
     "landing": {
+      "classicCallout": "جرّب <link>cmux classic</link>",
       "tagline": "المُضاعِف مفتوح المصدر للعمل مع الوكلاء.",
       "subtitle": "طرفيات Ghostty ومحادثات الوكلاء ومتصفحات Chromium في تطبيق واحد، ويتولى Chief تنسيق كل شيء. علامات تبويب عمودية، وحلقات إشعارات عندما يحتاج الوكلاء إلى الانتباه، وأجزاء مقسمة، وواجهة CLI للبرمجة.",
       "requirements": "Apple silicon · macOS 14 أو أحدث",

@@ -40,7 +40,7 @@ export default async function DocsLayout({
   return (
     <NextIntlClientProvider messages={messages}>
       <div className="min-h-screen">
-        <SiteHeader section="docs" wide />
+        <SiteHeader section="classic docs" wide />
         <DocsNav channel={channel} footer={<SiteFooter />}>
           {children}
         </DocsNav>

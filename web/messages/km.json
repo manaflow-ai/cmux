@@ -3524,6 +3524,10 @@
     "warning": "កំណែ nightly អាចមានកំហុស ឬមុខងារមិនទាន់ពេញលេញ។ ប្រសិនបើមានបញ្ហា សូមរាយការណ៍នៅលើ <githubLink>GitHub</githubLink> ឬក្នុង <discordLink>#nightly-bugs នៅលើ Discord</discordLink> ហើយប្តូរទៅកំណែស្ថិរភាពវិញ។"
   },
   "next": {
+    "pricing": {
+      "comingSoon": "នឹងមកដល់ឆាប់ៗ។",
+      "classicLink": "កំពុងរកគម្រោង cmux ចាស់មែនទេ? មើល <link>តម្លៃ cmux classic</link>។"
+    },
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "កំណែមើលជាមុននៃកម្មវិធី cmux បន្ទាប់",
     "metaTitle": "cmux — Multiplexer ប្រភពបើកចំហសម្រាប់ agent",
@@ -3532,6 +3536,7 @@
     "download": "ទាញយក NEXT NIGHTLY សម្រាប់ Mac",
     "warning": "កំណែ NEXT NIGHTLY អាចមានកំហុស ឬមុខងារមិនទាន់ពេញលេញ។ ប្រសិនបើមានបញ្ហា សូមរាយការណ៍នៅ <githubLink>GitHub</githubLink> ឬក្នុង <discordLink>#nightly-bugs នៅលើ Discord</discordLink> ហើយប្តូរទៅកំណែស្ថិរភាពវិញ។",
     "landing": {
+      "classicCallout": "សាកល្បង <link>cmux classic</link>",
       "tagline": "Multiplexer ប្រភពកូដបើកចំហសម្រាប់ការងារជាមួយភ្នាក់ងារ។",
       "subtitle": "Terminal Ghostty ការជជែកជាមួយ agent និងកម្មវិធីរុករក Chromium ក្នុងកម្មវិធីតែមួយ ដោយមាន Chief សម្របសម្រួលទាំងអស់។ ផ្ទាំងបញ្ឈរ, រង្វង់ជូនដំណឹងពេល agent ត្រូវការការយកចិត្តទុកដាក់, បន្ទះបំបែក, និង CLI សម្រាប់ការសរសេរកម្មវិធី។",
       "requirements": "Apple silicon · macOS 14 ឬថ្មីជាងនេះ",

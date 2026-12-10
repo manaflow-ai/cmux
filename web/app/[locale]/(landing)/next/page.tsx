@@ -4,6 +4,7 @@ import { getTranslations } from "next-intl/server";
 import { CMUX_NEXT_DOWNLOAD_PATH } from "@/app/lib/nightly-downloads";
 import { PRO_CHECKOUT_URL } from "@/app/lib/billing";
 import {
+  classicEditionHref,
   nextEditionHref,
   nextEditionLaunched,
   withNextEditionName,
@@ -305,6 +306,15 @@ export default function NextLandingPage() {
           <Link href={nextEditionHref("/docs")} className={linkClass}>
             {t("landing.docsLink")}
           </Link>
+          {" · "}
+          {/* The way back to classic cmux, mirroring the home page's "New: try cmux NEXT" line. */}
+          {t.rich("landing.classicCallout", {
+            link: (chunks) => (
+              <Link href={classicEditionHref("/")} className={linkClass}>
+                {chunks}
+              </Link>
+            ),
+          })}
         </p>
 
         {/* The interactive cmux NEXT tour (#78178), on the plain page. */}

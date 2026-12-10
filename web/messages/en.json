@@ -5284,6 +5284,10 @@
     "warning": "Nightly builds may contain bugs or incomplete features. If something breaks, report it on <githubLink>GitHub</githubLink> or in <discordLink>#nightly-bugs on Discord</discordLink>, and switch back to the stable release."
   },
   "next": {
+    "pricing": {
+      "comingSoon": "Coming soon.",
+      "classicLink": "Looking for classic cmux plans? See <link>cmux classic pricing</link>."
+    },
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Preview builds of the next cmux app",
     "metaTitle": "cmux — the open-source multiplexer for agentic work",
@@ -5292,6 +5296,7 @@
     "download": "Download NEXT NIGHTLY for Mac",
     "warning": "NEXT NIGHTLY builds may contain bugs or incomplete features. If something breaks, report it on <githubLink>GitHub</githubLink> or in <discordLink>#nightly-bugs on Discord</discordLink>, and switch back to the stable release.",
     "landing": {
+      "classicCallout": "Try <link>cmux classic</link>",
       "tagline": "The open-source multiplexer for agentic work.",
       "taglineCycle": {
         "before": "The open-source ",

@@ -3547,6 +3547,10 @@
     "warning": "Nightly verzije mogu sadržavati greške ili nepotpune funkcije. Ako nešto ne radi, prijavite to na <githubLink>GitHubu</githubLink> ili u <discordLink>#nightly-bugs na Discordu</discordLink> i prebacite se na stabilnu verziju."
   },
   "next": {
+    "pricing": {
+      "comingSoon": "Uskoro.",
+      "classicLink": "Tražite planove za klasični cmux? Pogledajte <link>cijene za cmux classic</link>."
+    },
     "title": "cmux NEXT NIGHTLY",
     "subtitle": "Pregledne verzije sljedeće cmux aplikacije",
     "metaTitle": "cmux — multiplekser otvorenog koda za rad s agentima",
@@ -3555,6 +3559,7 @@
     "download": "Preuzmi NEXT NIGHTLY za Mac",
     "warning": "NEXT NIGHTLY verzije mogu sadržavati greške ili nedovršene funkcije. Ako nešto ne radi, prijavite to na <githubLink>GitHub</githubLink> ili u <discordLink>#nightly-bugs na Discordu</discordLink> i vratite se na stabilnu verziju.",
     "landing": {
+      "classicCallout": "Isprobajte <link>cmux classic</link>",
       "tagline": "Multiplekser otvorenog koda za rad s agentima.",
       "subtitle": "Ghostty terminali, chatovi s agentima i Chromium preglednici u jednoj aplikaciji, a Chief sve koordinira. Vertikalni tabovi, notifikacijski prstenovi kada agenti trebaju pažnju, podijeljeni paneli i CLI za programabilnost.",
       "requirements": "Apple silicon · macOS 14 ili noviji",
