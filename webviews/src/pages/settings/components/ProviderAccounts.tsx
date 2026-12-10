@@ -28,6 +28,7 @@ import { Select } from "../editors/Select";
 import { Switch } from "../editors/ToggleEditor";
 import { planName } from "../harnesses";
 import { SETTINGS_SENTENCES, type HarnessesRun, type ProviderAccount, type AccountCacheMiss } from "../ops";
+import { defaultAccountLabel, resolveAccountLabel, useAccountLabels } from "../../shared/accountLabels";
 import { userMessage } from "../../shared/userMessage";
 import { t } from "../strings";
 import type { SettingsSignIn } from "./useSettingsSignIn";
@@ -114,8 +115,15 @@ const AccountRow = memo(function AccountRow({
 }) {
   const nameId = useId();
   const switchId = useId();
+  const accountLabels = useAccountLabels();
   const [renaming, setRenaming] = useState<string | null>(null);
   const folder = accountFolderText(account, shared);
+  const defaultLabel = defaultAccountLabel(account.id, account.name, account.email);
+  const displayName = resolveAccountLabel(account.id, defaultLabel, accountLabels);
+  const authSummary =
+    account.email && account.email.toLowerCase() === displayName.toLowerCase()
+      ? accountAuthText({ ...account, email: null })
+      : accountAuthText(account);
   // acpmux keeps no file for the Claude Code login, so it has no name of its own to change.
   const renamable = account.id !== "claude-login";
   const rename = () => {
@@ -127,7 +135,7 @@ const AccountRow = memo(function AccountRow({
     <div className="harness-account" data-account={account.id}>
       <div className="harness-account-copy">
         <div className="harness-account-name" id={nameId}>
-          {account.name}
+          {displayName}
           {account.builtin && <span className="accounts-badge">{t("settingsWindow.harnesses.accounts.cliLogin")}</span>}
           {account.default && (
             <span className="accounts-badge" data-account-default="">
@@ -136,7 +144,7 @@ const AccountRow = memo(function AccountRow({
           )}
         </div>
         <div className="row-help" data-account-auth={account.signedIn ? "signedIn" : "signedOut"}>
-          {accountAuthText(account)}
+          {authSummary}
         </div>
         {folder && (
           <div className="row-help selectable" data-account-folder="">

@@ -154,6 +154,19 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: python3 tests/test_workflow_file_size.py
 
+      # cmux#78428 moved a .publish-tooling restore after nightly.yml's publish-ref checkout; this PR was green and
+      # cmux-infra main guards then went red on this same check for an hour (08:25-09:32Z 2026-12-10), holding ci-stable.
+      # The checker comes from the ci-stable overlay (cmux-infra cmux/scripts/ci/live_ref_steps.py, cmux-infra#4341),
+      # so a workflow change that drops the live-ref step goes red here, on the PR that makes it.
+      - name: Wired workflows carry the live-ref step after every checkout (ci-stable live_ref_steps.py --check)
+        if: ${{ !cancelled() && matrix.group == 'preflight' }}
+        run: |
+          if [ ! -f scripts/ci/live_ref_steps.py ]; then
+            echo "::warning::scripts/ci/live_ref_steps.py is not in the ci-stable overlay yet (cmux-infra#4341); check skipped"
+            exit 0
+          fi
+          python3 -IB scripts/ci/live_ref_steps.py --check .github/workflows/*.yml
+
       - name: Validate Swift incremental diagnostics tooling
         if: ${{ !cancelled() && matrix.group == 'preflight' }}
         run: python3 tests/test_swift_incremental_diagnostics.py
