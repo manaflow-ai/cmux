@@ -502,6 +502,11 @@ fn semantic_kind(
             "agent.error.reported"
         }
         ("opencode", "sessiondeleted") => "agent.session.ended",
+        // Pi ends each model request with `turn_end` and each low-level run
+        // with `agent_end`, then may still retry, compact or run queued
+        // messages. Only `agent_settled` (pi 0.80.4 and later) says it will
+        // not continue, so it alone completes the turn.
+        ("pi", "turnend" | "agentend") => "agent.state.changed",
         (_, event) if is_child_spawn(event) => "agent.child.spawned",
         (_, event) if is_child_completion(event) => "agent.child.completed",
         (_, "subagentfailed" | "childfailed") => "agent.child.failed",
