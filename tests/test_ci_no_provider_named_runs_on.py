@@ -41,7 +41,6 @@ KEPT = {
 VENDOR_NAMED = re.compile(r"(?<![A-Za-z0-9_.-])(?:blacksmith|nscloud|namespace-profile)-[A-Za-z0-9_.-]+", re.I)
 SPILL_RUNG = re.compile(r"run_attempt\s*==\s*1\s*&&\s*'cmux-need-[a-z0-9-]+'\s*\|\|\s*'nscloud-[A-Za-z0-9_.-]+'")
 VENDOR_KEPT: tuple[str, ...] = (
-    ".github/workflows/app-host-test-rerun.yml",
     ".github/workflows/auth-refresh-tests.yml",
     ".github/workflows/auto-resume-nightly-notarization.yml",
     ".github/workflows/billing.yml",
@@ -55,14 +54,11 @@ VENDOR_KEPT: tuple[str, ...] = (
     ".github/workflows/cloud-task-local-tests.yml",
     ".github/workflows/cmux-next-cua-helper-dev-sign.yml",
     ".github/workflows/cmux-next-dev-daily.yml",
-    ".github/workflows/cmux-terminal-client-xcframework.yml",
-    ".github/workflows/cmux-tui-artifacts.yml",
-    ".github/workflows/cmux-tui-build-package.yml",
+    # The Testbox broker runs begin-testbox, a Blacksmith product: it needs a real Blacksmith VM, not a pool that may
+    # resolve elsewhere (#78644). Its runs-on and RUNNER_LABEL record name that one shape.
     ".github/workflows/cmux-tui-testbox-warmup.yml",
-    ".github/workflows/cmux-tui.yml",
     ".github/workflows/coderouter-release.yml",
     ".github/workflows/command-palette-search-benchmarks.yml",
-    ".github/workflows/dogfood-artifact-publish.yml",
     ".github/workflows/fast-checks.yml",
     ".github/workflows/ios-app-store.yml",
     ".github/workflows/ios-appstore-upload.yml",
@@ -76,7 +72,6 @@ VENDOR_KEPT: tuple[str, ...] = (
     ".github/workflows/nightly-next-feed-watch.yml",
     ".github/workflows/nightly-next-launch-smoke.yml",
     ".github/workflows/nightly-next-tick.yml",
-    ".github/workflows/nightly-next-train.yml",
     ".github/workflows/nightly-next-update-e2e.yml",
     ".github/workflows/nightly.yml",
     ".github/workflows/perf-activation.yml",
@@ -84,19 +79,14 @@ VENDOR_KEPT: tuple[str, ...] = (
     ".github/workflows/rcodesign-parity-proof.yml",
     ".github/workflows/relay-tls.yml",
     ".github/workflows/release.yml",
-    ".github/workflows/reload-build.yml",
     ".github/workflows/remote-daemon.yml",
     ".github/workflows/repair-v0-64-25-helper-rpaths.yml",
     ".github/workflows/resume-nightly-notarization.yml",
     ".github/workflows/seed-swiftpm-manifests.yml",
-    ".github/workflows/signing-keychain-macos.yml",
     ".github/workflows/stable-next-update-e2e.yml",
     ".github/workflows/terminal-hang-diagnostics.yml",
     ".github/workflows/test-e2e.yml",
-    ".github/workflows/test-feed-reply-providers.yml",
     ".github/workflows/test-ios.yml",
-    ".github/workflows/test-macos-suite.yml",
-    ".github/workflows/tmux-corpus.yml",
 )
 
 

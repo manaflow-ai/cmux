@@ -6,6 +6,10 @@ import tempfile
 from pathlib import Path
 
 import yaml
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/ci"))
+import need_pools  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -124,7 +128,7 @@ def test_lint_is_one_required_job_and_os_matrix_only_runs_behavior_tests() -> No
     assert [row["os"] for row in rows] == ["macos", "linux"]
     assert all(set(row) == {"os", "runner"} for row in rows), rows
     assert "vars.CI_SIDE_LANE_RUNNER" in rows[0]["runner"], rows[0]
-    assert rows[0]["runner"].endswith("'blacksmith-6vcpu-macos-15' }}"), rows[0]
+    assert need_pools.resolve_reads(rows[0]["runner"]).endswith("'blacksmith-6vcpu-macos-15' }}"), rows[0]
     assert rows[1]["runner"].endswith("'cmux-linux' }}"), rows[1]
     assert "cargo fmt --check" in lint_commands
     assert "cargo clippy --workspace --all-targets --locked -- -D warnings" in lint_commands
@@ -155,7 +159,7 @@ def test_lint_matrix_runs_clippy_with_each_host_cfg() -> None:
         if runner_os == "Linux":
             assert "'cmux-linux'" in entry["runner"]
         else:
-            assert "macos-15" in entry["runner"]
+            assert "macos-15" in need_pools.resolve_reads(entry["runner"])
 
         clippy_steps = [step for step in steps if step.get("name") == "cargo clippy"]
         assert len(clippy_steps) == 1
