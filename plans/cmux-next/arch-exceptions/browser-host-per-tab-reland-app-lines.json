@@ -1,0 +1,10 @@
+{
+  "date": "2026-12-07",
+  "row": "app_lines",
+  "allow": 147,
+  "why": "Reland of #76489 (reverted by #76652 for a launch crash whose cause this PR fixes): the lines are the ones #76489 landed with, plus 6 for a moved tab. AppBrowserHostTabs+Following.swift (each listed tab's own observation, the list's change by workspace) is an extension of AppBrowserHostTabs and reads AppServices, TabContentCache, TabModel and WorkspaceTabs; no target outside CmuxNextApp holds both the daemon's and the browser host's types today, so the list-diff part moves when the BrowserHost folder leaves the App (its row of the destination map).",
+  "author": "claude session for azooz2003-bit (browser host reland)",
+  "owner": "azooz2003-bit (moves the list diff out with the BrowserHost folder, architecture-refactor-DESIGN.md section 4)",
+  "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at 8b48f14ed0ebdd9436a9a6dca6369933cd8067c4",
+  "expiry": "2027-03-01"
+}

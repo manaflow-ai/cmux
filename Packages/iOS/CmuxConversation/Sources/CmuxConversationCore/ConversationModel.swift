@@ -140,6 +140,9 @@ public struct ConversationAttachment: Sendable, Hashable, Codable, Identifiable 
         case audio
         /// Any other file (a document, archive, text...). See `ConversationFileInfo`.
         case file
+        /// A video: drawn as its poster with a play glyph and its length, played full screen.
+        /// `file` names it and `video` holds its length, size and poster.
+        case video
     }
 
     public let id: String
@@ -152,10 +155,13 @@ public struct ConversationAttachment: Sendable, Hashable, Codable, Identifiable 
     public var localData: Data?
     /// Audio only: the recording's metadata. See `ConversationAudioInfo`.
     public var audio: ConversationAudioInfo?
-    /// File only: the document's name, type and size. See `ConversationFileInfo`.
+    /// File and video: the file's name, type and size. See `ConversationFileInfo`.
     public var file: ConversationFileInfo?
+    /// Video only: its length, size and poster. See `ConversationVideoInfo`.
+    public var video: ConversationVideoInfo?
 
-    public init(id: String, kind: Kind, width: Int, height: Int, url: URL?, localData: Data? = nil, audio: ConversationAudioInfo? = nil, file: ConversationFileInfo? = nil) {
+    public init(id: String, kind: Kind, width: Int, height: Int, url: URL?, localData: Data? = nil, audio: ConversationAudioInfo? = nil,
+                file: ConversationFileInfo? = nil, video: ConversationVideoInfo? = nil) {
         self.id = id
         self.kind = kind
         self.width = width
@@ -164,6 +170,7 @@ public struct ConversationAttachment: Sendable, Hashable, Codable, Identifiable 
         self.localData = localData
         self.audio = audio
         self.file = file
+        self.video = video
     }
 
     public var aspectRatio: Double {

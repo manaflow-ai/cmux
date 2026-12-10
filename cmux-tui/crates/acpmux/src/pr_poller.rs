@@ -233,6 +233,18 @@ pub fn unread(pr: &Value) -> Option<&serde_json::Map<String, Value>> {
     pr.get("unread").and_then(Value::as_object).filter(|u| !u.is_empty())
 }
 
+/// Upper bound on the `gh` processes one machine's daemon starts for revalidating kept bodies
+/// (a 304 is not charged to [`Budget`], so nothing else bounds them): 2026-12-08, one dev machine ran
+/// ~80 `gh api --include` shim calls a minute from the daemon at load 320 on 15 cores.
+pub const REVALIDATE_BURST: f64 = 12.0;
+/// Revalidations a minute the daemon sustains once the burst is spent.
+pub const REVALIDATE_PER_MIN: f64 = 24.0;
+
+struct Forks {
+    tokens: f64,
+    at: Instant,
+}
+
 struct Budget {
     tokens: f64,
     at: Instant,
@@ -253,6 +265,8 @@ pub struct Poller<F> {
     /// [`Poller::get`]'s entries, keyed by path; the body is kept in `Entry::pr`.
     reads: Mutex<HashMap<String, Slot>>,
     budget: Mutex<Budget>,
+    /// Revalidation spawns left: a kept body past its `fresh` is answered stale, marked, when empty.
+    forks: Mutex<Forks>,
     counters: Mutex<Counters>,
 }
 
@@ -283,6 +297,7 @@ impl<F: Fetch> Poller<F> {
             entries: Mutex::new(HashMap::new()),
             reads: Mutex::new(HashMap::new()),
             budget: Mutex::new(budget),
+            forks: Mutex::new(Forks { tokens: REVALIDATE_BURST, at: Instant::now() }),
             counters: Mutex::new(Counters::default()),
         }
     }
@@ -315,6 +330,20 @@ impl<F: Fetch> Poller<F> {
         if b.held_until.is_some_and(|h| h <= now) {
             b.held_until = None;
         }
+    }
+
+    /// Takes one revalidation spawn; else how long until one is free.
+    fn take_fork(&self) -> Result<(), Duration> {
+        let mut f = lock(&self.forks);
+        let now = Instant::now();
+        let gained = now.saturating_duration_since(f.at).as_secs_f64() * REVALIDATE_PER_MIN / 60.0;
+        f.tokens = (f.tokens + gained).min(REVALIDATE_BURST);
+        f.at = now;
+        if f.tokens >= 1.0 {
+            f.tokens -= 1.0;
+            return Ok(());
+        }
+        Err(Duration::from_secs_f64(((1.0 - f.tokens) * 60.0 / REVALIDATE_PER_MIN).ceil().max(1.0)))
     }
 
     /// Whether a refresh may start now; else how long until it may.
@@ -443,6 +472,21 @@ impl<F: Fetch> Poller<F> {
                 source: Source::Cache,
                 age: at.elapsed(),
                 note: None,
+            });
+        }
+        if let (Some(body), Some(at)) = (&e.pr, e.at)
+            && let Err(after) = self.take_fork()
+        {
+            lock(&self.counters).cache_hits += 1;
+            return Ok(Answer {
+                pr: body.clone(),
+                source: Source::Stale,
+                age: at.elapsed(),
+                note: Some(format!(
+                    "this daemon starts at most {REVALIDATE_PER_MIN} revalidations a minute and the \
+                     kept answer is older than asked; the next read in {}s",
+                    after.as_secs()
+                )),
             });
         }
         if let Err(after) = self.admit() {
@@ -947,7 +991,7 @@ impl GhFetch {
         if !broker {
             return Err(said);
         }
-        let Ok(program) = crate::cli::send_relay::find_relay_program(BROKER) else {
+        let Ok(program) = crate::send_relay::find_relay_program(BROKER) else {
             return Err(said);
         };
         let program = self.broker.get_or_init(|| program);

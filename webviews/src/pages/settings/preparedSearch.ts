@@ -47,15 +47,17 @@ export function searchPreparationRunning(): boolean {
  * it (SettingsApp). A write ends in a new revision, whose pass formats every value again in idle time;
  * a key in the moment before that pass ends formats them itself, as every first key did before.
  */
-export function usePreparedSearch(state: SettingsState, onPrepared?: () => void): boolean {
-  const { loaded, rows, revision } = state;
+export function usePreparedSearch(
+  { loaded, rows, revision }: Pick<SettingsState, "loaded" | "rows" | "revision">,
+  devBuild: boolean,
+  onPrepared?: () => void,
+): boolean {
   const [ready, setReady] = useState(false);
   // One identity, so a new callback each render restarts nothing.
   const prepared = useStableCallback(() => {
     setReady(true);
     onPrepared?.();
   });
-  const devBuild = state.host?.dev_build === true;
   const activeLocale = locale();
   useEffect(() => {
     const view = globalThis.window;

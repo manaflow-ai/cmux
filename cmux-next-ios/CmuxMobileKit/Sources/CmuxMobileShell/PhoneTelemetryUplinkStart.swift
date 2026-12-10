@@ -1,3 +1,4 @@
+#if os(iOS)
 import CmuxConnectivityTelemetry
 import CmuxMobileAuth
 import CmuxMobileLive
@@ -19,3 +20,4 @@ enum PhoneTelemetryUplinkStart {
         TelemetryUplink.shared.followAccount(isSignedIn: auth.isResolved && auth.isSignedIn && !auth.isMock)
     }
 }
+#endif

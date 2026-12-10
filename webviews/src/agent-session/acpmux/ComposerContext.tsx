@@ -93,7 +93,6 @@ import type { RunModeRows } from "./sandboxRun";
 import { machineLoadWarning, type MachineResources } from "./machineResources";
 import { useComposerSettings } from "./composerSettings";
 import { useConnectionQuiet } from "../../ui/lasting";
-import { repickMachine, type RepickMachine } from "./cloudRepick";
 import { CONTEXT_LABELS, splitForMiddleTruncation, locationMenuResize } from "./composerContextModel";
 import {
   FOLDER_CHIP_LABELS,
@@ -110,6 +109,7 @@ import { useMachineCard } from "./useMachineCard";
 import { AutoIcon } from "./AutoWhere";
 import { AUTO_LOOK } from "./autoWhereModel";
 import { useSameValue } from "./session-info/sameValue";
+import { useReleaseFlag } from "../../experiments/releaseFlags";
 /// How a new chat's strip asks where it runs (gallery seam; `where-machine` ships). Leo, 2026-11-03,
 /// on Codex desktop's strip: "chatgpt codex has nicer ways to deal with stuff".
 /// - `where-machine`: Project | Where (This Mac, Cloud, Other devices). Other devices lists the person's
@@ -205,7 +205,6 @@ export function ComposerContext({
   connectOnlyWhenEmpty = false,
   onOffload,
   placeControl,
-  newTabPlaceControl,
   offloads = NO_OFFLOADS,
   offloadReasons,
   moveTargets,
@@ -213,7 +212,6 @@ export function ComposerContext({
   saved,
   onRefreshMachines: onRefreshPeers,
   onComputer,
-  onRepick,
   cloudMachines,
   onCloudMachine = (machine) => void runCloudMachine(machine),
   onCloudMachinePicked,
@@ -301,8 +299,6 @@ export function ComposerContext({
   onOffload?(kind: OffloadKind): void;
   /// A started chat's place control (place/PlaceControl.tsx: Local, Cloud, Auto), beside the Move rows, which stay. None while the app reports no place.
   placeControl?: React.ReactNode;
-  /// New Tab's Hybrid control (hybrid/newTabHybrid.ts): Hybrid, Only in Cloud, Only on This Mac, drawn before the chat exists. None with AutoCloud off.
-  newTabPlaceControl?: React.ReactNode;
   /// The moves the app offers this chat now (`pane.tabState` `moves`): the picker offers only these, whatever the machine's kind.
   offloads?: readonly OffloadKind[];
   /// Why each offered move would refuse now (`pane.tabState` `moveReasons`, e.g. no first message): the row is disabled and says so.
@@ -319,11 +315,6 @@ export function ComposerContext({
   onRefreshMachines?(): void;
   /// A new chat's machine was picked (`local` for this Mac) with no known folder; with one, the pick is `onProject(folder, peer)`.
   onComputer?(computer: string): void;
-  /// A Cloud chat whose first send failed: picking another Cloud machine moves it there and resends the first
-  /// prompt (`cloud.repickChat`), not a new empty chat. Resolves false if the app declined: the pick then acts
-  /// as for any new chat. Leo, 2026-10-31: he "picked zesty-indigo-lemur in the
-  /// machine picker, but the chat stayed on sr2-tunnel-probe".
-  onRepick?(machine: RepickMachine): Promise<boolean>;
   /// The account's Cloud machines (cloudMachines.ts); default the app's list, re-read as the list opens. New chats only.
   cloudMachines?: readonly CloudMachine[];
   /// A pick of one acpmux does not list: it resumes (paused) or opens; by default through the app.
@@ -385,6 +376,7 @@ export function ComposerContext({
   const github = githubSeam ?? pageGitHub;
   const shownMachines = cloudMachines ?? accountMachines;
   // The kept list's age (cloudMachines.ts lastSeenAt): only the app's list has one, not a seam's.
+  const cloudOn = useReleaseFlag("cloudRelease");
   const accountLastSeenAt = useCloudLastSeenAt();
   const cloudLastSeenAt = cloudMachines ? undefined : accountLastSeenAt;
   // The page's own acpmux by name: this Mac, or the machine a remote route reaches (chatMachine.ts).
@@ -409,6 +401,8 @@ export function ComposerContext({
       shownMachines,
       newChat,
     );
+    // cmux Cloud off by release flag: no Cloud machine is a choice; the one a started chat runs on still names it.
+    if (!cloudOn) return listed.filter((row) => row.kind !== "cloud" || (!newChat && row.id === computerId(summaryPlace)));
     if (!newChat) return listed;
     const detail = t(CONTEXT_LABELS.cloud);
     return withCloudMachines(listed, shownMachines, peers, computerId(summaryPlace)).map((row) =>
@@ -428,6 +422,7 @@ export function ComposerContext({
     newChat,
     shownMachines,
     t,
+    cloudOn,
   ]);
   // On open, and every few seconds while open: re-read acpmux's peers and, for a new chat, the app's Cloud
   // machines. A menu with connect rows also reads the Cloud account, so Sign in goes away once signed in
@@ -992,19 +987,6 @@ export function ComposerContext({
     (currentComputer?.kind === "local" ? t("composer.thisMac") : currentComputer?.label) ??
     t(CONTEXT_LABELS.chooseComputer);
   const pickEnvironment = (id: string) => {
-    const repick = onRepick && !readOnly ? repickMachine(computers, id, selectedComputer) : undefined;
-    if (onRepick && repick) {
-      void onRepick(repick).then(
-        (moved) => {
-          if (!moved) pickAnyEnvironment(id);
-        },
-        () => pickAnyEnvironment(id),
-      );
-      return;
-    }
-    pickAnyEnvironment(id);
-  };
-  const pickAnyEnvironment = (id: string) => {
     if (pickCloudMachine(id)) return;
     if (savedRows?.current !== undefined) savedRows.onClear();
     pickComputer(id);
@@ -1426,7 +1408,8 @@ export function ComposerContext({
               selected={selectedComputer}
               disabled={computerDisabled}
               {...(onRefreshMachines ? { onOpen: onRefreshMachines } : {})}
-              extras={
+              extras={withoutCloudExtras(
+                cloudOn,
                 onboardingConnect
                   ? [
                       {
@@ -1471,20 +1454,23 @@ export function ComposerContext({
                           onSelect: () => onConnect(cloudSignedIn === true ? "cloud" : "cloudSignIn"),
                         },
                       ]
-                    : undefined
-              }
+                    : undefined,
+              )}
               closeOnTrustAsk={closeOnTrustAsk}
               onPick={pickComputer}
             />
           )}
           {started && placeControl}
-          {!started && newTabPlaceControl}
           {/* Whenever Cloud is picked: never waiting on the account read (cloudSignedIn is unknown until the app's list
               answers, and again after a team change or a refused read, which hid this button at random:
               https://github.com/manaflow-ai/cmux/issues/76080). A send signs in first when it must. */}
           {cloudOptionsShown && runMode?.cloudOptions && (
-            // This Mac's folder going to Cloud: the variables section reads its .env names.
-            <CloudOptionsMenu {...runMode.cloudOptions} cwd={localOnCloud ? pickedFolder : undefined} />
+            // This Mac's folder or GitHub repo going to Cloud: the Environment variables popover shows and matches it.
+            <CloudOptionsMenu
+              {...runMode.cloudOptions}
+              cwd={localOnCloud ? pickedFolder : undefined}
+              repo={currentGitHub}
+            />
           )}
         </div>
         {/* retry-prompt-ok: BrowseFailure's Retry opens the folder chooser again (BrowseFailure.tsx). */}
@@ -2052,4 +2038,9 @@ function LocationPicker({
       </Popover>
     </span>
   );
+}
+
+/// The Computer menu's setup rows without New Cloud Machine and Sign in for Cloud while cmux Cloud is off by release flag.
+function withoutCloudExtras<E extends { id: string }>(cloudOn: boolean, extras: E[] | undefined): E[] | undefined {
+  return cloudOn || !extras ? extras : extras.filter((extra) => extra.id !== "cloud" && extra.id !== "cloudSignIn");
 }

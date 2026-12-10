@@ -292,6 +292,8 @@ fn unanswered_requests_are_sent_again_or_answered_with_an_error() {
     let (to_server, to_chat) = rejoin.server_ended(true);
     let sent: Vec<&Value> = to_server.iter().map(|m| &m["id"]).collect();
     assert_eq!(sent, [&json!(3), &json!(2)], "{to_server:?}");
+    // Client-originated resumes may request the transcript; keep their params intact.
+    assert_eq!(to_server[1], resume);
     let errored: Vec<&Value> = to_chat.iter().map(|m| &m["id"]).collect();
     assert_eq!(errored, [&json!(1), &json!(4)], "{to_chat:?}");
     assert!(to_chat.iter().all(|m| m["error"]["message"] == UNANSWERED));
@@ -309,11 +311,13 @@ fn resumes_on_a_new_server_carry_the_threads_params_and_env() {
     assert_eq!(t["params"]["cwd"], "/w");
     assert_eq!(t["params"]["sandbox"], "read-only");
     assert_eq!(t["params"]["approvalPolicy"], "never");
+    assert_eq!(t["params"]["excludeTurns"], true);
     assert!(t["params"].get("ephemeral").is_none());
     let set = &t["params"]["config"]["shell_environment_policy"]["set"];
     assert_eq!(set["S"], "1");
     assert_eq!(set["ACPMUX_SESSION_ID"], "chat");
     let sub = resumes.iter().find(|r| r["params"]["threadId"] == "sub").unwrap();
+    assert_eq!(sub["params"]["excludeTurns"], true);
     assert_eq!(
         sub["params"]["config"]["shell_environment_policy"]["set"]["ACPMUX_SESSION_ID"],
         "chat"
@@ -348,6 +352,35 @@ fn a_launch_seats_32_chats_per_server_and_a_chat_goes_back_to_its_own() {
     seats.remove(0);
     assert_eq!(take_seat(&home, 501, "k", Some("c32")).unwrap().shard, 1);
     assert_eq!(take_seat(&home, 501, "k", Some("new")).unwrap().shard, 0);
+}
+
+#[test]
+fn a_launch_accepts_the_last_pool_seat_then_refuses_the_next_chat() {
+    let _alone = SEATS_AND_SPAWNS.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("h");
+    let first = shard_socket(&home, 501, "capacity", 0);
+    let seat_dir = first.parent().unwrap();
+    private_dir(seat_dir).unwrap();
+    let total = MAX_SHARDS * SHARD_CHATS;
+    let mut locks = Vec::with_capacity(total - 1);
+    for shard in 0..MAX_SHARDS {
+        for slot in 0..SHARD_CHATS {
+            if shard == MAX_SHARDS - 1 && slot == SHARD_CHATS - 1 {
+                continue;
+            }
+            let path = seat_dir.join(format!("capacity-{shard}.seat{slot}"));
+            locks.push(try_lock(&path).unwrap().unwrap());
+        }
+    }
+
+    let last = take_seat(&home, 501, "capacity", Some("last")).unwrap();
+    assert_eq!(last.shard, MAX_SHARDS - 1);
+    let refused = match take_seat(&home, 501, "capacity", Some("overflow")) {
+        Ok(_) => panic!("the pool admitted a chat past its capacity"),
+        Err(error) => error,
+    };
+    assert!(refused.to_string().contains("all 128 shared Codex app-servers"), "{refused}");
 }
 
 #[test]
@@ -496,7 +529,7 @@ fn a_chats_marks_are_its_own_whatever_the_list_says() {
         ("CMUX_WORKSPACE_ID", "ws"),
     ]));
     assert_eq!(split.server, env(&[("CODEX_HOME", "/h/.codex")]));
-    for mark in crate::daemon::STARTER_SESSION_MARKS {
+    for mark in crate::starter_session_marks::STARTER_SESSION_MARKS {
         assert!(chats_own(mark) && split.thread.contains_key(mark), "{mark}");
     }
     assert_eq!(split.thread.get("CMUX_WORKSPACE_ID").map(String::as_str), Some("ws"));

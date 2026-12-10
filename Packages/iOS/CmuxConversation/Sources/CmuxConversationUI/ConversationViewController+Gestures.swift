@@ -259,9 +259,17 @@ extension ConversationViewController: UIGestureRecognizerDelegate {
             presentRetry(for: model)
             return
         }
-        if let imageView = cell.imageViews.first(where: { !$0.isHidden && $0.image != nil && $0.bounds.contains($0.convert(point, from: collectionView)) }) {
-            presentPhotoViewer(from: imageView)
-            return
+        if let index = cell.imageViews.firstIndex(where: { !$0.isHidden && $0.bounds.contains($0.convert(point, from: collectionView)) }) {
+            let media = model.message.mediaAttachments
+            // A video plays (also before its poster arrives); a photo opens once it shows.
+            if index < media.count, media[index].kind == .video {
+                playVideo(media[index], from: cell.imageViews[index])
+                return
+            }
+            if cell.imageViews[index].image != nil {
+                presentPhotoViewer(from: cell.imageViews[index])
+                return
+            }
         }
         if let fileView = cell.fileViews.first(where: { !$0.isHidden && $0.bounds.contains($0.convert(point, from: collectionView)) }),
            let attachment = fileView.attachment {

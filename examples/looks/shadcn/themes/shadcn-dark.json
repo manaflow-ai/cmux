@@ -52,7 +52,7 @@
   "appearance.backgroundBlur": "none",
   "browser.omnibar.glass": "off",
   // Panes are outlined cards on the sidebar's color (shadcn's sidebar variant="inset" layout).
-  "appearance.chromeStyle": "card-outlined",
+  "appearance.chromeStyle": "shell",
   "appearance.borders": "default",
   // Tailwind's `antialiased` on <body>.
   "appearance.fontSmoothing": "antialiased",

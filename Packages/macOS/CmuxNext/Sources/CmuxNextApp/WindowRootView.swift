@@ -231,9 +231,9 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
             (window as? ShellWindow)?.noteTrafficLights(lights)
             let local = convert(lights, from: nil)
             // One ink gap before the toggle's glyph and between glyphs (`TopRowSpacing.glyphGap`).
-            (lightsMaxX, lead) = (local.maxX, TopRowSpacing.leadingGap(gap: TopRowSpacing.glyphGap, leadingInk: toolbarBand.slots().leadingInk))
-            midY = WindowTitlebar.topRowLine(in: window).map { bounds.maxY - $0.centerY } ?? local.midY
+            (lightsMaxX, lead, midY) = (local.maxX, TopRowSpacing.leadingGap(gap: TopRowSpacing.glyphGap, leadingInk: toolbarBand.slots().leadingInk), local.midY)
         }
+        if let window, let line = WindowTitlebar.topRowLine(in: window) { midY = bounds.maxY - line.centerY } // full screen too (no lights)
         let presence = toolbarBandPresence
         let bandHeight = TopRowSpacing.buttonSide
         let fullBand = CGRect(x: lightsMaxX + lead, y: midY - bandHeight / 2,
@@ -269,9 +269,9 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
 
     /// Called after `show(_:)` swaps the content (a top page or a workspace).
     var onContentChange: (() -> Void)?
-    /// A workspace's view is about to hide (a switch to another workspace or a top page) while it is still on screen:
-    /// its chats are pictured now, since a hidden chat never is (`AgentPanePictures.willHide`, #56159).
+    /// A workspace's view is about to hide while still on screen (`AgentPanePictures.willHide`, #56159).
     var willHideWorkspace: ((NSView) -> Void)?
+    var keepsVisible: ((NSView) -> Bool)? // views staying on screen in a dock/stage must not be withdrawn (#74660)
 
     /// Keeps the outgoing content until its unpainted pages paint, or show their pictures after two frames of its screen.
     let paintHold = PanePaintHold(owner: "window.paint-hold", frames: 2)
@@ -301,7 +301,7 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
             // stays (no detach of its panes).
             paintHold.end()
             if !holds {
-                for case let old? in [previous, outgoing] where old !== view { withdraw(old) }
+                for case let old? in [previous, outgoing] where old !== view && keepsVisible?(old) != true { withdraw(old) }
             }
         }
         (view as? any RevealPreparable)?.prepareForReveal(targetRect: frame, scale: targetScale)
@@ -319,15 +319,17 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
         let paneCards = (view as? WorkspaceContentView)?.layoutView as? any PaneCardSource
         if holds, let outgoing {
             paintHold.begin(outgoing: outgoing, incoming: view, in: contentHost, release: { [weak self] outgoing in
-                guard let self, outgoing.superview === contentHost, outgoing !== content else { return }
+                guard let self, outgoing.superview === contentHost, outgoing !== content, keepsVisible?(outgoing) != true else { return }
                 withdraw(outgoing)
             }, ended: { [weak self, weak view] in
                 // The shade cuts out the panes on screen: the incoming workspace's once it shows.
                 guard let self, let view, view === content else { return }
                 mainPaneShade.paneCards = paneCards
+                cornerFlush.paneCards = paneCards
             })
         } else {
             mainPaneShade.paneCards = paneCards
+            cornerFlush.paneCards = paneCards
         }
         // A workspace's theme scope inherits this window's room theme.
         view.reparentRootedThemeScope()

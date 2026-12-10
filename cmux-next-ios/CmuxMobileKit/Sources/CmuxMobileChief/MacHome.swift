@@ -1,6 +1,7 @@
 import CmuxConversationCore
 import enum CmuxMobileModel.UserFacingError
 import CmuxMobileTransport
+import CmuxMobileArtifacts
 import Foundation
 import Observation
 
@@ -323,9 +324,12 @@ public final class MacHomeFeed {
     #if DEBUG
     /// New Message's demo (verify/new-message): a Mac's Home with its Chief, two more Chiefs and
     /// a few other conversations, with no link.
+    /// `macChief` is the Mac Chief's row: the session's conversation when it has one, else the one the
+    /// demo's mock Chief opens. A stand-in id read as the main Chief only until the mock opened, then as
+    /// another Chief, so New Message sent to it over the root instead of on it.
     /// `moreChiefs` adds that many Chiefs after them, for a list that scrolls under New Message's bars.
     public func seedNewMessageRows(macID: String, macChief: String? = nil, moreChiefs: Int = 0) {
-        let chiefRow = macChief ?? "conv-mac-chief"
+        let chiefRow = macChief ?? ChiefMockBackend.conversationID
         let stamp = ISO8601DateFormatter()
         let more = (0..<moreChiefs).map { index in
             (id: "conv-chief-\(index + 1)", kind: "chief", name: "Chief \(index + 1)", chief: Optional("agent_chief_\(index + 1)"),
@@ -446,7 +450,10 @@ public final class MacHomeFeed {
                 .first { $0["kind"] as? String == "agent" }?["id"] as? String
             let identity = ChiefIdentity(chiefID: agent ?? "agent_unknown", title: route.title,
                                          avatar: homeInitials(route.title))
-            let backend = ChiefDaemonBackend(client: client, identity: identity, conversationID: route.conversationID)
+            // An agent's recording on a line of its own plays as a video bubble, read from this Mac (ChiefLocalVideo).
+            let files = LinkFileArtifactSource(macName: String(localized: "your Mac"), baseDirectory: nil) { link }
+            let backend = ChiefDaemonBackend(client: client, identity: identity, conversationID: route.conversationID,
+                                             movies: .over(files))
             let session: ChiefSession
             if let kept = keptSessions.removeValue(forKey: route.conversationID) {
                 // The screen already shows this session's kept messages: it goes live in place.

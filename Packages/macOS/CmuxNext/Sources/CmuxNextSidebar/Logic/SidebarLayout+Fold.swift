@@ -24,17 +24,13 @@ nonisolated extension SidebarLayout {
     /// `folding`, in place: no copy of the rows when this layout is the only holder of them. False (unchanged) when
     /// the fold cannot be spliced.
     ///
-    /// The rule is Rust's (`sidebar_layout_fold`, rule `fold`). It is sent only the rows it reads (the group's block)
-    /// and the group with its section's subgroups, so a fold's cost stays the group's rows, not the list's. The rows
-    /// after the block move here by the block's change in height.
+    /// The rule is Rust's (`sidebar_layout_fold`, rule `fold`), run on the rows the layout's handle holds
+    /// (`SidebarLayoutChange`): the group, its members and its section's subgroups cross, the member rows it draws
+    /// come back, and the handle keeps following this layout (a fold seeds nothing again).
     mutating func fold(_ group: SidebarGroup, collapsed: Bool, in section: SidebarSection, metrics base: SidebarLayoutMetrics,
                        options o: SidebarLayoutOptions) -> Bool {
         // Archived workspaces sinking to their group's end (`sinksArchived`, #66391) are placed by the full layout.
-        guard !(o.sinksArchived && group.workspaces.contains(where: \.isArchived)),
-              let headerIndex = position(of: .group(group.id)) else { return false }
-        var end = headerIndex + 1
-        while end < rows.count, rows[end].group == group.id, !rows[end].key.isGroupHeader { end += 1 }
-        let block = rows[headerIndex..<end]
+        guard !(o.sinksArchived && group.workspaces.contains(where: \.isArchived)), position(of: .group(group.id)) != nil else { return false }
         let m = base.resolved(for: o)
         // The section as the rule reads it: this group and the groups nested under it (`has_subgroups`).
         var listed = section
@@ -42,19 +38,12 @@ nonisolated extension SidebarLayout {
             if case let .group(g) = $0 { g.id == group.id || g.parent == group.id } else { false }
         }
         let label = SidebarLayout.machineLabel(section, options: o)
-        let request = SidebarLayoutWire.Request(rule: "fold", layout: .init(self, rows: block), metrics: base, options: .init(o),
-                                                group: .init(group, machine: label, metrics: m, options: o), collapsed: collapsed,
-                                                section: .init(listed, metrics: m, options: o))
+        let op = SidebarLayoutChange.Fold(group: .init(group, machine: label, metrics: m, options: o), collapsed: collapsed,
+                                          section: .init(listed, metrics: m, options: o), active: o.activeWorkspaceID?.rawValue)
         let members = Dictionary(group.workspaces.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        guard let spliced = SidebarLayoutWire.call(request)?.sidebarRows(content: { id in members[id].map { o.rowContent($0, machine: label) } }),
-              let folded = spliced.first, folded.key == .group(group.id) else { return false }
-        let built = Array(spliced.dropFirst())
-        // Where the list goes on after the block, open or folded: one row spacing under its last row.
-        let oldEnd = (block.count > 1 ? block[end - 1] : block[headerIndex]).maxY
-        let newEnd = (built.last ?? folded).maxY
-        setRow(folded, at: headerIndex)
-        replaceRows((headerIndex + 1)..<end, with: built, shiftingFollowingBy: newEnd - oldEnd)
-        return true
+        return SidebarLayoutChange(metrics: base, options: o).apply(op, rows: 1 + group.workspaces.count, to: &self) { id in
+            members[id].map { o.rowContent($0, machine: label) }
+        }
     }
 
     /// The rows of `keys` (and of group `id`'s block and its section header), as a small layout: what a fold's

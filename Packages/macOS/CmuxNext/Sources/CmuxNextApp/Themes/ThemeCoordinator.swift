@@ -9,20 +9,20 @@ import CmuxNextTabs
 import CmuxNextTerminal
 import Observation
 
-/// Room, workspace and terminal themes (plans/cmux-next/data-model.md 6).
+/// Room and workspace themes (plans/cmux-next/data-model.md 6).
 ///
 /// Each window has a room scope (its adopted `ThemeScope`), each mounted
 /// workspace content a workspace scope under it, each live terminal a
-/// terminal scope under its pane's workspace. This object sets their themes
-/// from personal state (room `theme`, personal workspace `theme`) and the
-/// app-local terminal themes, and keeps every terminal surface on the theme
-/// in effect for it (terminal, workspace, room, Ghostty config). It runs on
+/// terminal scope under its pane's workspace. This object sets the room and
+/// workspace themes from personal state (room `theme`, personal workspace
+/// `theme`); a terminal has no theme of its own, so its scope inherits. It
+/// keeps every terminal surface on the theme in effect for it (workspace,
+/// room, Ghostty config). It runs on
 /// change events only: one observation of the theme fields, the resolver's
 /// config and light/dark changes, and mount calls from the controllers.
 @MainActor
 final class ThemeCoordinator {
     let resolver = ThemeResolver()
-    let terminalThemes: TerminalThemeStore
     /// Every Ghostty theme, for pickers and validation.
     let catalog = ThemeCatalog()
     unowned let services: AppServices
@@ -32,7 +32,7 @@ final class ThemeCoordinator {
     /// daemon (optimistic, so a picker's revert never flashes the old
     /// theme). An inner nil is "Use Ghostty Config".
     var pending: [ThemePreview.Target: String?] = [:]
-    /// Which room, workspace or terminal a theme action acts on, resolved
+    /// Which room or workspace a theme action acts on, resolved
     /// like its handler (`ThemeHandlers`), for picker previews.
     var previewTarget: (@MainActor (ActionID, ActionTargetRef?, _ machineID: String?) -> ThemePreview.Target?)?
     private var observation: OwnedTask?
@@ -54,11 +54,10 @@ final class ThemeCoordinator {
     /// The applies each live terminal took: an apply reaches the shown ones, the parked catch up.
     private let applies = ThemeApplyLedger()
 
-    init(services: AppServices, terminalThemes: TerminalThemeStore, workspaceBackgrounds: WorkspaceBackgroundStore? = nil,
+    init(services: AppServices, workspaceBackgrounds: WorkspaceBackgroundStore? = nil,
          workspaceOpacities: WorkspaceBackgroundStore? = nil,
          appearanceScopes: WorkspaceBackgroundStore? = nil) {
         self.services = services
-        self.terminalThemes = terminalThemes
         self.workspaceBackgrounds = workspaceBackgrounds
             ?? .forApplication(bundleIdentifier: services.environment.launch.bundleID)
         self.workspaceOpacities = workspaceOpacities
@@ -173,39 +172,25 @@ final class ThemeCoordinator {
         }
         registry.argumentValidation = { source, text in source != ActionSuggestions.ghosttyThemes || catalog.accepts(text) }
         let store = services.machines.local.store
-        let terminalThemes = terminalThemes
-        let local = services.machines.local
         let workspaceBackgrounds = self.workspaceBackgrounds, workspaceOpacities = self.workspaceOpacities
         Task { await workspaceBackgrounds.load() }
         Task { await workspaceOpacities.load() }
         let appearanceScopes = self.appearanceScopes
         Task { await appearanceScopes.load() }
         dayObservers = observeDayChanges()
-        Task { [weak self] in
-            await terminalThemes.load()
-            // Once per launch, after the home daemon's first tree: drop the
-            // themes of its terminals that closed while the app was away.
-            for await loaded in ObservationStream({ local.store.isLoaded }) where loaded {
-                self?.pruneTerminalThemes()
-                return
-            }
-        }
         observation = Task { [weak self] in
-            for await _ in ObservationStream({ Self.themeInputs(store, terminalThemes, workspaceBackgrounds, workspaceOpacities, appearanceScopes) }) {
+            for await _ in ObservationStream({ Self.themeInputs(store, workspaceBackgrounds, workspaceOpacities, appearanceScopes) }) {
                 self?.settlePending()
-                self?.migrateTerminalThemes()
                 self?.apply()
             }
         }.owned()
     }
 
     /// The theme fields the one observation reads: workspace themes by their revision (PersonalStore+Choices.swift).
-    static func themeInputs(_ store: DaemonStore, _ terminal: TerminalThemeStore, _ backgrounds: WorkspaceBackgroundStore,
+    static func themeInputs(_ store: DaemonStore, _ backgrounds: WorkspaceBackgroundStore,
                             _ opacities: WorkspaceBackgroundStore, _ scopes: WorkspaceBackgroundStore) -> [String?] {
-        store.profiles.map(\.theme) + [String(store.personal.workspaceThemesRevision), String(describing: store.personal.terminalThemes),
-                                       String(describing: terminal.themes), String(describing: backgrounds.backgrounds),
-                                       String(describing: opacities.backgrounds), String(describing: scopes.backgrounds),
-                                       String(store.identity?.supports(DaemonCapability.personalTerminals.rawValue) ?? false)]
+        store.profiles.map(\.theme) + [String(store.personal.workspaceThemesRevision), String(describing: backgrounds.backgrounds),
+                                       String(describing: opacities.backgrounds), String(describing: scopes.backgrounds)]
     }
 
     // MARK: Mounts
@@ -233,7 +218,6 @@ final class ThemeCoordinator {
     func catchUp(_ entry: TerminalEntry, fresh: Bool) {
         guard applies.take(entry, fresh: fresh) else { return }
         entry.themeBinding.coordinator = self
-        setTheme(of: entry.themeScope, to: theme(.terminal(entry.themeKey)))
         if fresh { entry.themeBinding.syncSurface(force: false) }
     }
 
@@ -254,15 +238,7 @@ final class ThemeCoordinator {
         switch target {
         case .room(let room): return services.machines.local.store.profile(room)?.theme
         case .workspace(let id): return WindowProfiles.qualified(id, machines: services.machines).flatMap { services.machines.local.store.personal.choices(session: $0.session, key: $0.key)?.theme }
-        case .terminal(let key): return savedTerminalTheme(key)
         }
-    }
-
-    /// The tab indicator of a terminal with its own theme (not one it
-    /// inherits from its workspace or room). Observation-tracked.
-    func badge(forTerminal key: TerminalThemeKey) -> TabThemeBadge? {
-        guard let text = theme(.terminal(key)), let resolved = resolver.resolve(ThemeSpec(text)) else { return nil }
-        return TabThemeBadge(name: resolved.spec.raw, background: resolved.input.background, foreground: resolved.input.foreground)
     }
 
     // MARK: Apply
@@ -292,14 +268,10 @@ final class ThemeCoordinator {
     // MARK: Commit and preview
 
     /// A theme action ran: show `spec` (nil: the Ghostty config) at once
-    /// and end any preview. Terminal themes are saved here; room and
-    /// workspace themes stay pending until the daemon echoes them.
+    /// and end any preview. Room and workspace themes stay pending until
+    /// the daemon echoes them.
     func commit(_ target: ThemePreview.Target, spec: String?) {
-        if case .terminal(let key) = target {
-            saveTerminalTheme(spec, for: key)
-        } else {
-            pending[target] = .some(spec)
-        }
+        pending[target] = .some(spec)
         preview = nil
         settlePending()
         apply()
@@ -352,7 +324,6 @@ struct ThemePreview: Equatable {
     enum Target: Hashable {
         case room(ProfileID)
         case workspace(String)
-        case terminal(TerminalThemeKey)
     }
 
     let target: Target
