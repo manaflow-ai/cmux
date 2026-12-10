@@ -208,7 +208,7 @@ await requireBrowserLane("bgtask-open-no-shift.browser.test.ts", async () => {
             (each) => (window as unknown as { __bg: { show(s: unknown): void } }).__bg.show(each),
             spec,
           );
-          await page.click("button.cv-bgtask");
+          await page.evaluate(() => document.querySelector<HTMLElement>("button.cv-bgtask")!.click());
           // The click's hold (OPEN_HOLD_MS, 1.5 s) runs out with the registry still silent: it opens.
           await page.waitForSelector(".cv-shell, .cv-bgtask__details", { timeout: 10_000 });
           const [opened] = (await watch(page, 6)).slice(-1);
@@ -244,7 +244,7 @@ await requireBrowserLane("bgtask-open-no-shift.browser.test.ts", async () => {
             (each) => (window as unknown as { __bg: { show(s: unknown): void } }).__bg.show(each),
             spec,
           );
-          await page.click("button.cv-bgtask");
+          await page.evaluate(() => document.querySelector<HTMLElement>("button.cv-bgtask")!.click());
           await page.waitForSelector(".cv-shell, .cv-bgtask__details", { timeout: 10_000 });
           await watch(page, 6);
           await page.screenshot({ path: `${process.env.FAST_CHECKS_OUT}/bgtask-${name}-loading.png` });
