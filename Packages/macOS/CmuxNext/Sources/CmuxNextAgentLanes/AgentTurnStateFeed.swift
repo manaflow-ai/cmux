@@ -271,7 +271,7 @@ public final class AgentTurnStateFeed {
                                detail: (params["session"] as? [String: Any]).flatMap(AgentChatDetail.of(summary:)),
                                lane: summary.flatMap { AgentActivityLane.of(summary: $0, id: change.session) },
                                startedBy: summary.flatMap(AgentTurnStateStore.startedBy(summary:)),
-                               deleted: AgentTurnStateFeed.deletesSession(params), arrived: AgentTurnStateFeed.arrivesSession(params),
+                               deleted: AgentTurnStateFeed.deletesSession(params),
                                peer: (params["peer"] as? String).flatMap { name in
                                    summary.map { (name: name, stale: $0["stale"] as? Bool == true) }
                                }, sessionName: change.sessionName,
@@ -280,7 +280,8 @@ public final class AgentTurnStateFeed {
                                peerRow: (params["peer"] as? String).flatMap { name -> (name: String, row: AgentPeerRow?)? in
                                    purged ? (name: name, row: nil)
                                        : summary.map { (name: name, row: AgentPeerRow.of(summary: $0, peer: name)) }
-                               }, listSeq: AgentWatchPage.listSeq(params["listSeq"]), identity: change.identity)
+                               }, listSeq: AgentWatchPage.listSeq(params["listSeq"]), identity: change.identity,
+                               arrived: AgentTurnStateFeed.arrivesSession(params))
             } else if message["method"] as? String == "_acpmux/peer_state_changed", let params = message["params"] as? [String: Any],
                       let peer = params["peer"] as? String, !peer.isEmpty, let state = params["state"] as? String {
                 self = .peerState(peer: peer, state: state)
