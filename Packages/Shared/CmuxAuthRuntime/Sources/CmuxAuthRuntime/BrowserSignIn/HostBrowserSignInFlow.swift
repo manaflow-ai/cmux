@@ -940,6 +940,16 @@ public final class HostBrowserSignInFlow {
             lastFailure = .invalidCallback
             return false
         }
+        let generation = signOutGeneration
+        // Cancel still works while the code is redeemed: it cancels the
+        // redemption. Only once tokens are in hand is the attempt completing.
+        guard let payload = await callbackTokens(from: url) else { return false }
+        guard signOutGeneration == generation,
+              attemptID == nil || activeAttemptID == attemptID else {
+            // A sign-out, a Cancel or a new attempt ran while the code was redeemed.
+            log.log("auth.callback.code.redeem.raced attempt=\(attemptID.map(String.init) ?? "external") generation=\(signOutGeneration)")
+            return false
+        }
         return await completeSession(payload, attemptID: attemptID, callbackState: authCallbackState(from: url))
     }
 
@@ -957,15 +967,6 @@ public final class HostBrowserSignInFlow {
     /// back on a racing sign-out. `callbackState` is spent when the sign-in completes.
     private func completeSession(_ payload: AuthCallbackPayload, attemptID: UInt64?, callbackState: String?) async -> Bool {
         let generation = signOutGeneration
-        // Cancel still works while the code is redeemed: it cancels the
-        // redemption. Only once tokens are in hand is the attempt completing.
-        guard let payload = await callbackTokens(from: url) else { return false }
-        guard signOutGeneration == generation,
-              attemptID == nil || activeAttemptID == attemptID else {
-            // A sign-out, a Cancel or a new attempt ran while the code was redeemed.
-            log.log("auth.callback.code.redeem.raced attempt=\(attemptID.map(String.init) ?? "external") generation=\(signOutGeneration)")
-            return false
-        }
         if let attemptID { completingAttemptID = attemptID }
         defer { if completingAttemptID == attemptID { completingAttemptID = nil } }
         log.log("auth.callback.tokens.seed attempt=\(attemptID.map(String.init) ?? "external") generation=\(generation)")
