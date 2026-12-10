@@ -76,7 +76,6 @@ pub(super) const METHODS: &[&str] = &[
     method::MUX_HARNESS_UPDATE_PREPARE,
     method::MUX_HARNESS_UPDATE,
     method::MUX_SESSIONS_RESTART_HARNESS,
-    method::MUX_PICK_NEXT,
 ];
 
 pub(super) async fn handle(
@@ -85,10 +84,6 @@ pub(super) async fn handle(
     m: &str,
     params: &Value,
 ) -> Result<Value, RpcError> {
-    // Pure, per daemon: the model picker's next pick (`pick_rule.rs`); it runs nothing.
-    if m == method::MUX_PICK_NEXT {
-        return hub.next_pick(params);
-    }
     if matches!(m, method::MUX_HARNESS_UPDATE_PLAN | method::MUX_HARNESS_UPDATE_PREPARE) {
         if origin != Origin::Local {
             return Err(RpcError::invalid_params("harness_update_plan.not_trusted"));
