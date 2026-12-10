@@ -83,6 +83,7 @@ import type { NewTabScreenActions } from "./newtab/NewTabScreen";
 import type { NewTabStartFailure } from "./newtab/StartFailure";
 import { startFailureCause, startFailureCode } from "./startFailure";
 import { HarnessesScreen } from "./lazyScreens";
+import { PostOnboardingAgents } from "./newtab/PostOnboardingAgents";
 import { ContextScreen } from "./lazyScreens";
 import { contextAccess, contextSave } from "./context/contextAccess";
 import { registerHarnessesPage } from "./harnesses/harnessesPage";
@@ -4600,6 +4601,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     [registry],
   );
   const [newTab, setNewTab] = useState<NewTabHost | undefined>(injectedNewTabContext);
+  const [postOnboardingAgentsOpen, setPostOnboardingAgentsOpen] = useState(() => {
+    const initial = injectedNewTabContext();
+    return initial?.postOnboardingAgents === true && !initial?.parked;
+  });
+  const postOnboardingAgentsConsumed = useRef(false);
+  useEffect(() => {
+    if (newTab?.postOnboardingAgents === true && !newTab?.parked && !postOnboardingAgentsConsumed.current) {
+      postOnboardingAgentsConsumed.current = true;
+      setPostOnboardingAgentsOpen(true);
+      void callNative("newTab.remember", { postOnboardingAgents: "dismissed" }).catch(() => undefined);
+    }
+  }, [newTab?.postOnboardingAgents, newTab?.parked]);
   /// The New Tab page a queued start left, until that start opens a chat or fails (then it returns with
   /// `newTabStartFailure`, not the chat view's empty-chat hero).
   const startLeftNewTab = useRef<NewTabHost | undefined>(undefined);
@@ -12797,6 +12810,18 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       }}
     />
   );
+  const postOnboardingAgentsNode =
+    postOnboardingAgentsOpen && showNewTab && !newTab.history && !newTab.startsRemote ? (
+      <PostOnboardingAgents
+        catalog={pickerCatalog}
+        acpmux={snapshot.catalog}
+        {...(harnessFolder ? { cwd: harnessFolder } : {})}
+        callNative={harnessesNative}
+        checking={harnessesChecking}
+        refreshCatalog={pickerState.refresh}
+        onDismiss={() => setPostOnboardingAgentsOpen(false)}
+      />
+    ) : undefined;
   const framesDock = quick ? undefined : (
     <FramesDock
       pane={framesPaneKey(snapshot.sessionId)}
@@ -12852,6 +12877,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     setPaneMain,
     setToastTop,
     harnessesOpen,
+    postOnboardingAgentsNode,
     newTabApp,
     setNewTab,
     folderAskView,
