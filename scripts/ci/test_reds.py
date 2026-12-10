@@ -934,10 +934,13 @@ _UNITS_UNAVAILABLE: set = set()
 
 
 def _unit(text: str) -> str:
-    """TEXT as one offender unit: run-to-run tokens, line numbers and runs of spaces masked."""
+    """TEXT as one offender unit: run-to-run tokens, line numbers, counts and runs of spaces masked."""
     text = volatile(text.strip().strip("[](),;"))
     text = re.sub(r"(?<=:)\d+(?=\b)", "N", text)
     text = re.sub(r"\bline \d+", "line N", text)
+    # A count or a size outside a path is no offender (cmux#78767: nightly.yml at 480,169 bytes on the head and 480,086
+    # on the base is one red); digits inside a path (test_v2.py) or a rule id (E501) stay.
+    text = re.sub(r"(?<![\w/.-])\d[\d,._]*(?![\w/])", "N", text)
     return re.sub(r"\s+", " ", text).strip()
 
 
