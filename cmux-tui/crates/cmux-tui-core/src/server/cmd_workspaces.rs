@@ -142,10 +142,20 @@ pub(super) fn list_workspaces_delta(
     since: &super::list_workspaces_delta::DeltaCursor,
     limit: bool,
     shape: super::tree_json::RowShape,
+    snapshots: &super::list_workspaces_snapshot::ListSnapshots,
 ) -> anyhow::Result<Value> {
     let mut reply = super::incognito_remote::list_with_one_view(mux, client, |view| match view {
         Some(_) => list_workspaces_reply(mux),
-        None => super::list_workspaces_delta::list_workspaces_reply_delta(mux, since, limit, shape),
+        None => {
+            let mut reply = super::list_workspaces_delta::list_workspaces_reply_delta(
+                mux, since, limit, shape,
+            )?;
+            if limit {
+                // The catch-up after a snapshot's pages: its order is the pages' (sidebar) order.
+                super::list_workspaces_snapshot::catch_up_order(mux, snapshots, since, &mut reply)?;
+            }
+            Ok(reply)
+        }
     })?;
     if let Some(lines) = lines_written {
         reply.set("lines_written_before_read", json!(lines));

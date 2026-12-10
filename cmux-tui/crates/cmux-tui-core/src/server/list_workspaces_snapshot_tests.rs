@@ -151,10 +151,47 @@ fn changes_between_pages_neither_skip_nor_repeat_a_row_and_the_catch_up_ends_cur
     merge(&mut caught_up, &catch_up);
     let now = run(&mux, json!({"cmd": "list-workspaces"}));
     assert_eq!(by_id(&caught_up), by_id(&rows(&now)), "after the catch-up: the Mac now");
+    // The pages are in sidebar order, and so is the catch-up's `order` (the whole tree is in
+    // session order: the ring's own `order` never goes to a client that reads pages).
+    assert_eq!(
+        catch_up["order"],
+        json!(mac_in_sidebar_order(&mux).iter().map(row_id).collect::<Vec<_>>()),
+        "{catch_up}"
+    );
     assert_eq!(
         caught_up.iter().map(row_id).collect::<Vec<_>>(),
-        rows(&now).iter().map(row_id).collect::<Vec<_>>(),
-        "the order the catch-up gave is the tree's"
+        mac_in_sidebar_order(&mux).iter().map(row_id).collect::<Vec<_>>(),
+        "the order the catch-up gave is the sidebar's, as the pages'"
+    );
+    mux.shutdown();
+}
+
+/// A catch-up after pages whose order did not change says no `order`, whatever else changed
+/// (the ring would say one for a session-order change the sidebar does not show); one from a
+/// cursor no snapshot of the connection gave says the sidebar order.
+#[test]
+fn the_catch_up_says_an_order_only_when_it_is_not_the_pages_order() {
+    let (mux, ids) = session("snapshot-catch-up-order", 12);
+    let (writer, _) = captured_writer();
+    let (first, joined) = read_snapshot(&mux, &writer, 4, |page| {
+        assert!(mux.rename_workspace(ids[page], format!("renamed {page}")));
+    });
+    let since = json!({"epoch": first["epoch"], "seq": first["seq"]});
+    let ask = json!({"cmd": "list-workspaces", "limit": 100_000, "since": since});
+    let catch_up = run_on(&mux, &writer, ask.clone());
+    assert_eq!(catch_up["delta"], json!(true), "{catch_up}");
+    assert!(catch_up.get("order").is_none(), "renames move no row: {catch_up}");
+    let mut held = joined;
+    merge(&mut held, &catch_up);
+    assert_eq!(held, mac_in_sidebar_order(&mux));
+
+    // Another connection made no snapshot: the order comes with its catch-up.
+    let (other, _) = captured_writer();
+    let unknown = run_on(&mux, &other, ask);
+    assert_eq!(
+        unknown["order"],
+        json!(mac_in_sidebar_order(&mux).iter().map(row_id).collect::<Vec<_>>()),
+        "{unknown}"
     );
     mux.shutdown();
 }

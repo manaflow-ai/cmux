@@ -278,6 +278,7 @@ fn dispatch_command(
                     &since,
                     limit.is_some(),
                     writer.row_shape(),
+                    &writer.list_snapshots,
                 ),
                 None => cmd_workspaces::list_workspaces(
                     mux,

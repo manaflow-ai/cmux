@@ -7,7 +7,8 @@
 //! Every cell counts, against the Mac's list after the read: rows missing that existed before the
 //! read and still exist (gaps), rows read twice (duplicates), rows out of the Mac's order (the rows
 //! off its longest in-order run), rows closed or holding older values (stale), and whether the list
-//! is the Mac's, row for row (mismatch). The snapshot path must be zero in every cell; the control
+//! is the Mac's, row for row (mismatch), and whether the catch-up was `since_stale` (a batch past
+//! the delta ring) so the list was read again. The snapshot path must be zero in every cell; the control
 //! shows what the snapshot removes (the phone's old path also replays the events it received while
 //! it read, which this daemon-side control does not; the phone's own matrix covers that).
 //!
@@ -335,19 +336,22 @@ fn read_live(mac: &Mac, change: Change, at: usize, round: usize) -> Vec<Value> {
     joined
 }
 
-/// Snapshot pages, the batch between page `at` and the next, then the catch-up merged as the
-/// phone merges it. Also checks that the pages alone are the Mac at the first page.
-fn read_snapshot_and_catch_up(mac: &Mac, change: Change, at: usize, round: usize) -> Vec<Value> {
-    let (writer, _) = captured_writer();
-    let at_start = sidebar_now(&mac.mux);
-    // A snapshot idle past its age (a batch that ran longer than that on a loaded host) answers
-    // `snapshot_expired`; the phone then reads again from a new snapshot, and so does this.
-    let mut fired = false;
+/// One whole read as the phone makes it: snapshot pages (read again from a new snapshot when one
+/// expires), `between` run once after page `at`, then the catch-up. The first page, the joined
+/// rows, the catch-up, and whether the pages were all of one snapshot taken before `between`.
+fn read_once(
+    mac: &Mac,
+    writer: &MessageWriter,
+    at: Option<usize>,
+    mut between: impl FnMut(&[Value]),
+    what: &str,
+) -> (Vec<Value>, Value, bool) {
+    let mut fired = at.is_none();
     let mut restarts = 0;
     let (first, joined) = loop {
         let first = run_on(
             &mac.mux,
-            &writer,
+            writer,
             json!({"cmd": "list-workspaces", "limit": LIMIT, "snapshot": true}),
         );
         let id = first["snapshot"].as_str().unwrap().to_string();
@@ -355,15 +359,14 @@ fn read_snapshot_and_catch_up(mac: &Mac, change: Change, at: usize, round: usize
         let mut last = first.clone();
         let mut index = 0;
         while let Some(next) = last.get("next").and_then(Value::as_u64) {
-            if index == at && !fired {
+            if Some(index) == at && !fired {
                 fired = true;
-                let delivered = joined.iter().map(row_id).collect();
-                apply(mac, change, &delivered, round);
+                between(&joined);
             }
             index += 1;
             last = run_on(
                 &mac.mux,
-                &writer,
+                writer,
                 json!({"cmd": "list-workspaces", "limit": LIMIT, "after": next, "snapshot": id}),
             );
             if last["snapshot_expired"] == json!(true) {
@@ -371,35 +374,88 @@ fn read_snapshot_and_catch_up(mac: &Mac, change: Change, at: usize, round: usize
             }
             joined.extend(rows(&last));
         }
+        // A snapshot idle past its age (a batch that ran longer than that on a loaded host)
+        // answers `snapshot_expired`; the phone then reads again from a new snapshot.
         if last["snapshot_expired"] == json!(true) {
             restarts += 1;
             eprintln!(
-                "LIST-MATRIX restart {change:?} at page {at}: the snapshot expired mid-read (idle past its age); read again"
+                "LIST-MATRIX restart {what}: the snapshot expired mid-read (idle past its age); read again"
             );
-            assert!(restarts <= 3, "{change:?}: the snapshot expired on every read");
+            assert!(restarts <= 3, "{what}: the snapshot expired on every read");
             continue;
         }
         break (first, joined);
     };
-    // A read that started again began after the batch: its pages are the Mac then.
-    let at_start = if restarts > 0 { None } else { Some(at_start) };
-    if let Some(at_start) = &at_start {
-        assert_eq!(
-            &joined, at_start,
-            "{change:?} at page {at}: the pages are the Mac at the first page"
-        );
-    }
     assert!(!writer.list_snapshots.holds(), "the snapshot went with its last page");
     let catch_up = run_on(
         &mac.mux,
-        &writer,
+        writer,
         json!({"cmd": "list-workspaces", "limit": LIMIT,
                "since": {"epoch": first["epoch"], "seq": first["seq"]}}),
     );
-    assert_ne!(catch_up["since_stale"], json!(true), "{change:?}: {catch_up}");
+    (joined, catch_up, restarts == 0)
+}
+
+/// Snapshot pages, the batch between page `at` and the next, then the catch-up merged as the
+/// phone merges it. Also checks that the pages alone are the Mac at the first page.
+///
+/// A batch that changes more rows than the delta ring holds (`WORKSPACE_DELTA_RING_IDS`) makes
+/// the catch-up `since_stale`: the phone keeps the pages as read, with no revision, and its next
+/// list reads the tree again (WholeListPages.swift). That next list is read here too, with
+/// nothing changing under it; it must not be stale again. The count of such re-reads is returned.
+fn read_snapshot_and_catch_up(
+    mac: &Mac,
+    change: Change,
+    at: usize,
+    round: usize,
+) -> (Vec<Value>, usize) {
+    let (writer, _) = captured_writer();
+    let what = format!("{change:?} at page {at}");
+    let at_start = sidebar_now(&mac.mux);
+    let (joined, catch_up, one_snapshot) = read_once(
+        mac,
+        &writer,
+        Some(at),
+        |joined| {
+            let delivered = joined.iter().map(row_id).collect();
+            apply(mac, change, &delivered, round);
+        },
+        &what,
+    );
+    // A read that started again began after the batch: its pages are the Mac then.
+    if one_snapshot {
+        assert_eq!(joined, at_start, "{what}: the pages are the Mac at the first page");
+    }
+    if catch_up["since_stale"] != json!(true) {
+        let mut held = joined;
+        merge(&mut held, &catch_up);
+        return (held, 0);
+    }
+    // The phone shows `joined` (the Mac before the batch, whole and in order) until its next list.
+    let (joined, catch_up, _) = read_once(mac, &writer, None, |_| {}, &what);
+    assert_ne!(
+        catch_up["since_stale"],
+        json!(true),
+        "{what}: stale with nothing changing: {catch_up}"
+    );
     let mut held = joined;
     merge(&mut held, &catch_up);
-    held
+    (held, 1)
+}
+
+/// The first ids of `held` and of `now` where they first differ (a failing cell's evidence).
+fn first_difference(held: &[Value], now: &[Value]) -> String {
+    let (held, now) =
+        (held.iter().map(row_id).collect::<Vec<_>>(), now.iter().map(row_id).collect::<Vec<_>>());
+    let at = held.iter().zip(&now).position(|(a, b)| a != b).unwrap_or(held.len().min(now.len()));
+    let cut = |ids: &[u64]| ids.iter().skip(at).take(12).copied().collect::<Vec<_>>();
+    format!(
+        "held {} rows, the Mac {}; from row {at}: held {:?}, the Mac {:?}",
+        held.len(),
+        now.len(),
+        cut(&held),
+        cut(&now)
+    )
 }
 
 fn pages_of(mux: &Arc<Mux>) -> usize {
@@ -421,7 +477,7 @@ fn the_volatility_matrix_is_zero_on_the_snapshot_path() {
     let mut failures = Vec::new();
     let mut control_hits = 0;
     eprintln!(
-        "LIST-MATRIX | change | point | path | pages | gaps | duplicates | order errors | stale | mismatch |"
+        "LIST-MATRIX | change | point | path | pages | gaps | duplicates | order errors | stale | mismatch | read again after a stale catch-up |"
     );
     for (round, change) in Change::ALL.into_iter().enumerate() {
         for point in Point::ALL {
@@ -432,16 +488,16 @@ fn the_volatility_matrix_is_zero_on_the_snapshot_path() {
                 assert!(pages >= 4, "{count} workspaces take only {pages} pages");
                 let at = point.page(pages);
                 let before = ids_now(&mac.mux).into_iter().collect::<HashSet<_>>();
-                let held = if snapshot {
+                let (held, reread) = if snapshot {
                     read_snapshot_and_catch_up(&mac, change, at, round)
                 } else {
-                    read_live(&mac, change, at, round)
+                    (read_live(&mac, change, at, round), 0)
                 };
                 let now = sidebar_now(&mac.mux);
                 let cell = score(&held, &now, &before);
                 let path = if snapshot { "snapshot + catch-up" } else { "live pages (control)" };
                 eprintln!(
-                    "LIST-MATRIX | {} | {} | {path} | {pages} | {} | {} | {} | {} | {} |",
+                    "LIST-MATRIX | {} | {} | {path} | {pages} | {} | {} | {} | {} | {} | {reread} |",
                     change.name(),
                     point.name(),
                     cell.gaps,
@@ -451,6 +507,7 @@ fn the_volatility_matrix_is_zero_on_the_snapshot_path() {
                     cell.mismatch
                 );
                 if snapshot && !cell.clean() {
+                    eprintln!("LIST-MATRIX differs: {}", first_difference(&held, &now));
                     failures.push(format!("{change:?} {point:?}: {cell:?}"));
                 }
                 if !snapshot && !cell.clean() {
