@@ -3,6 +3,7 @@
 //! Unix sockets and WebSockets both call this module. The operation catalog is
 //! embedded as the one validation source so transport handlers cannot drift.
 
+use crate::panic_free::JsonFields;
 use cmux_json::JsonSet as _;
 
 mod auxiliary;
@@ -326,7 +327,8 @@ fn dispatch_resource_request(
                     request.fields.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
                 let snapshot = public_session_snapshot(mux)?;
                 Ok(Value::Array(
-                    snapshot["notifications"]
+                    snapshot
+                        .field("notifications")
                         .as_array()
                         .expect("public snapshot notifications are an array")
                         .iter()
@@ -395,7 +397,8 @@ fn list_resources(
     }
     let snapshot = public_session_snapshot(mux)?;
     let path_index = topology::SnapshotPathIndex::new(&snapshot);
-    let values = snapshot[collection]
+    let values = snapshot
+        .field(collection)
         .as_array()
         .ok_or_else(|| {
             ResourceError::operation_failed(
@@ -612,9 +615,12 @@ fn get_resource(
         ResourceTarget::Machine | ResourceTarget::Session => None,
     }
     .ok_or_else(|| ResourceError::not_found(collection, "<resolved>"))?;
-    public_session_snapshot(mux)?[collection]
+    public_session_snapshot(mux)?
+        .field(collection)
         .as_array()
-        .and_then(|values| values.iter().find(|value| value["id"] == public_id))
+        .and_then(|values| {
+            values.iter().find(|value| value.field("id").as_str() == Some(public_id.as_str()))
+        })
         .cloned()
         .ok_or_else(|| ResourceError::not_found(collection.trim_end_matches('s'), &public_id))
 }

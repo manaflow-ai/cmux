@@ -369,7 +369,7 @@ fn name_phone(stream: &mut UnixStream, phone: &str) -> std::io::Result<bool> {
     stream.set_read_timeout(None)?;
     let answer: Value = serde_json::from_slice(&line).unwrap_or(Value::Null);
     if answer.get("result").is_some_and(Value::is_object) {
-        return Ok(answer["result"]["origin"] == "local");
+        return Ok(answer.pointer("/result/origin").and_then(Value::as_str) == Some("local"));
     }
     // No whole answer (acpmux ended the lane before it, or a line longer than any answer): acpmux
     // said nothing of the phone, as when it does not answer, so this is never a refusal of it.
@@ -379,7 +379,7 @@ fn name_phone(stream: &mut UnixStream, phone: &str) -> std::io::Result<bool> {
             "acpmux ended the phone's lane unanswered",
         ));
     };
-    let refused = match error["data"]["reason"].as_str() {
+    let refused = match error.pointer("/data/reason").and_then(Value::as_str) {
         Some("device.revoked") => LaneRefused::Removed,
         Some("device.pending") => LaneRefused::Pending,
         _ if error["code"] == METHOD_NOT_FOUND => LaneRefused::Outdated,

@@ -159,7 +159,7 @@ pub(in crate::server) fn check_guest(
     pinned: Option<Value>,
     object: &mut serde_json::Map<String, Value>,
 ) -> Result<Teammate, Refusal> {
-    let id = bound["id"].as_str().unwrap_or_default();
+    let id = bound.get("id").and_then(Value::as_str).unwrap_or_default();
     let (share_id, guest_id) = id
         .strip_prefix(GUEST_PREFIX)
         .and_then(|rest| rest.split_once('.'))

@@ -1167,7 +1167,7 @@ fn run_machine_login(
         return refuse(writer, id, Refusal::BadRequest);
     };
     if let Some(reuse) = reuse_existing {
-        body["reuseExisting"] = json!(reuse);
+        body.insert("reuseExisting", json!(reuse));
     }
     let worker_mux = mux.clone();
     let worker_writer = writer.clone();
@@ -1300,9 +1300,9 @@ fn credentials(
         return refuse(writer, id, Refusal::UnknownTab);
     };
     let mut params = credential.as_ref().map_or_else(|| json!({}), |c| c.wire());
-    params["sessionId"] = json!(session);
+    params.insert("sessionId", json!(session));
     if legacy_refresh {
-        params["legacyRefresh"] = json!(true);
+        params.insert("legacyRefresh", json!(true));
     }
     forward_credential_update(mux, id, writer, Some(surface), params)
 }
@@ -1357,7 +1357,7 @@ fn forward_credential_update(
                 let mut reply =
                     link.call("agent/credentials.update", params.clone(), CREDENTIALS_TIMEOUT);
                 // The merge-base acpmux only accepted sessionId and env and had no bound chats.
-                if params["legacyRefresh"] == true
+                if params.field("legacyRefresh") == true
                     && matches!(&reply, Err(LinkError::Rpc(message, _))
                         if message == "agent/credentials.update takes sessionId and env")
                 {

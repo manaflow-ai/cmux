@@ -32,11 +32,12 @@ pub(super) fn reply(
             Some(Refusal::Unavailable.code()),
         ),
         Err(Failure::Moving(message, transfer_id, token)) => {
-            let mut moving = json!({"transfer_id": transfer_id});
+            let mut moving = serde_json::Map::new();
+            moving.insert("transfer_id".into(), json!(transfer_id));
             if let Some(token) = token {
-                moving["begin_token"] = json!(token);
+                moving.insert("begin_token".into(), json!(token));
             }
-            details = Some(moving);
+            details = Some(Value::Object(moving));
             (
                 None,
                 Some(format!("{}: {message}", Refusal::Refused.message())),

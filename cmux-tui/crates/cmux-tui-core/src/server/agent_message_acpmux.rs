@@ -181,14 +181,15 @@ impl crate::mux::Mux {
             }
             // The phone was removed after its lane opened (acpmux `pairing::device_refusal`).
             Ok(Heard::Answered(Err(LinkError::Rpc(_, data))))
-                if socket.phone().is_some() && data["reason"] == "device.revoked" =>
+                if socket.phone().is_some() && data.field("reason") == "device.revoked" =>
             {
                 Handover::PhoneRemoved
             }
             // The phone's Full access changed after its lane opened, on or off: acpmux ran
             // nothing, and the next hand-over goes on a fresh lane under the rules it has now.
             Ok(Heard::Answered(Err(LinkError::Rpc(_, data))))
-                if socket.phone().is_some() && data["reason"] == "device.full_access_changed" =>
+                if socket.phone().is_some()
+                    && data.field("reason") == "device.full_access_changed" =>
             {
                 Handover::PhoneWaits(PhoneWait::AccessChanged)
             }

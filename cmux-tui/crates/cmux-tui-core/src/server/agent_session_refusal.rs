@@ -191,7 +191,11 @@ impl Refusal {
             LinkError::Closed => Self::Unavailable,
             LinkError::Timeout => Self::Timeout,
             // A phone's lane whose phone was removed since it opened (acpmux `pairing::gate`).
-            LinkError::Rpc(_, data) if data["reason"] == "device.revoked" => Self::PhoneRemoved,
+            LinkError::Rpc(_, data)
+                if data.get("reason").and_then(Value::as_str) == Some("device.revoked") =>
+            {
+                Self::PhoneRemoved
+            }
             LinkError::Rpc(..) | LinkError::MethodNotFound(_) => Self::Refused,
             LinkError::BadList(_) => Self::BadList,
         }

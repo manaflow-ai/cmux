@@ -272,7 +272,7 @@ pub(super) fn set_client_info(
     // capability, and its links would be its own: the mobile host then refuses the agent verbs).
     mux.control_clients().note_phone_lane(client);
     if let Some(phone) = mux.control_clients().phone_lane_device(client) {
-        reply["phone_lane"] = json!(phone);
+        reply.insert("phone_lane", json!(phone));
     }
     // A phone's carrier channel (`cloud-mobile-chat-v1` on a unix connection, phone_carrier.rs)
     // is a remote device whether or not it says `remote`: incognito workspaces stay off it
@@ -293,7 +293,7 @@ pub(super) fn set_client_info(
     let local = !(remote || phone || super::incognito_remote::is_remote_device(mux, client))
         && mux.control_clients().is_unix(client);
     if local && mux.control_clients().phone_lane_device(client).is_none() {
-        reply["acpmux_socket"] = json!(mux.control_clients().agent_sessions.socket());
+        reply.insert("acpmux_socket", json!(mux.control_clients().agent_sessions.socket()));
     }
     mux.refresh_terminal_client_identity(client);
     mux.emit(MuxEvent::ClientChanged { client, name, kind });
