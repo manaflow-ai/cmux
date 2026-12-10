@@ -219,9 +219,11 @@ public final class PanePaintHold {
     /// ``limit`` passed before `incoming` painted. One that has drawn nothing would show now as an empty pane or a
     /// page's loading cover: a hold with `frames` keeps the view before it until it draws, ``firstDrawLimit`` at most,
     /// under a cover that shows a loading mark and takes the pointer (``PaintHoldWaitCover``), its unpainted pages
-    /// drawing out of sight from here on (``drawUnpaintedUnseen(in:)``). Any other shows as it is, as before.
+    /// drawing out of sight from here on (``drawUnpaintedUnseen(in:)``). Any other shows as it is, as before, and so
+    /// does every one when a close made the swap or the kept view is going for good (`endsAtLimit`,
+    /// ``keptLeaves(_:)``): a close is not made to wait for a draw.
     private func limitPassed(_ token: UInt64) {
-        guard holding, self.token == token, frames != nil, let incoming, let host = incoming.superview,
+        guard holding, self.token == token, frames != nil, !endsAtLimit, leaving !== outgoing, let incoming, let host = incoming.superview,
               let bound = firstDrawLimit, bound > Self.limit, Self.drewNothing(incoming) else { return end(token) }
         waitCover = PaintHoldWaitCover.lay(over: incoming, in: host)
         drawUnpaintedUnseen(in: incoming)
@@ -287,6 +289,7 @@ public final class PanePaintHold {
     func keptLeaves(_ view: NSView) {
         guard kept === view else { return }
         leaving = view
+        if waitCover != nil { deadline.schedule(after: .zero) { @MainActor [weak self, token] in self?.end(token) } }
     }
 
     /// A newer swap that waits too takes over: the incoming view, which never
