@@ -329,5 +329,33 @@ class ProfileBudget(unittest.TestCase):
         self.assertEqual(calls, ["budget", "cargo"])
 
 
+class RunMarked(unittest.TestCase):
+    """A build's output lands in build.out with the second each line arrived, and its step lines are kept."""
+
+    def test_stamps_lines_and_keeps_streams_apart(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = loop.Path(d) / "build.out"
+            script = "echo '==> cmux-next: web bundles'; sleep 1.2; echo 'noise'; echo 'warning: low' >&2; echo /app"
+            res, marks = loop.run_marked(["bash", "-c", script], out, timeout=30)
+            self.assertEqual(res.returncode, 0)
+            self.assertEqual(res.stdout.strip().splitlines()[-1], "/app")
+            self.assertEqual(res.stderr.strip(), "warning: low")
+            self.assertEqual([m[1] for m in marks], ["==> cmux-next: web bundles", "warning: low"])
+            self.assertLess(marks[0][0], 1.0)
+            self.assertGreaterEqual(marks[1][0], 1.0)
+            lines = out.read_text().splitlines()
+            self.assertEqual(len(lines), 4)
+            self.assertTrue(all(l.startswith("+") for l in lines))
+
+    def test_timeout_raises(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(subprocess.TimeoutExpired):
+                loop.run_marked(["sleep", "5"], loop.Path(d) / "build.out", timeout=0.5)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
 if __name__ == "__main__":
     unittest.main()
