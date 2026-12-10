@@ -14,6 +14,14 @@ final class HomeChiefOnboardingHarnessTile: NSView {
     private let tagLabel = ChromeLabel(labelWithString: "")
     private let tagFill = NSView()
     private let detail = ChromeLabel(wrappingLabelWithString: "")
+    /// The harness's setup at the trailing edge, in the radio's place (A Tiles): Ready with a check, Set up with an
+    /// info mark, both grey (Lucas 2026-12-09: "less aggressive towards the user"), or a spinner with Installing or
+    /// Signing in. Nil shows the radio, as before.
+    private let stateLabel = ChromeLabel(labelWithString: "")
+    private let stateCheck = NSImageView()
+    private let stateSpinner = StatusIndicatorView.spinner()
+    private(set) var setupState: SetupState?
+    enum SetupState: Equatable { case ready, setUp, installing, signingIn }
     private let radio = CALayer()
     /// The radio's parts: the ring (off), the accent disc that grows over it (on) and the white dot on the disc.
     private let ring = CALayer()
@@ -57,8 +65,9 @@ final class HomeChiefOnboardingHarnessTile: NSView {
         tagLabel.isHidden = tagText == nil
         tagFill.isHidden = tagLabel.isHidden
         tagFill.wantsLayer = true
-        for label in [title, tagLabel, detail] { label.isSelectable = false; label.setAccessibilityElement(false) }
-        for view in [markTile, mark, tagFill, tagLabel, title, detail] as [NSView] { addSubview(view) }
+        for label in [title, tagLabel, detail, stateLabel] { label.isSelectable = false; label.setAccessibilityElement(false) }
+        for view in [markTile, mark, tagFill, tagLabel, title, detail, stateLabel, stateCheck, stateSpinner] as [NSView] { addSubview(view) }
+        showSetup(nil, line: line)
         layer?.addSublayer(radio)
         for part in [ring, fill, dot] { radio.addSublayer(part) }
         setAccessibilityElement(true)
@@ -103,6 +112,8 @@ final class HomeChiefOnboardingHarnessTile: NSView {
         tagLabel.font = .systemFont(ofSize: TypeScale.Base.caption * scale, weight: TypeScale.regular)
         tagFill.layer?.cornerRadius = 4 * scale
         detail.font = .systemFont(ofSize: TypeScale.Base.caption * scale)
+        stateLabel.font = .systemFont(ofSize: TypeScale.Base.caption * scale, weight: TypeScale.regular)
+        stateCheck.symbolConfiguration = .init(pointSize: 9.5 * scale, weight: TypeScale.emphasis)
         needsLayout = true
     }
 
@@ -116,7 +127,40 @@ final class HomeChiefOnboardingHarnessTile: NSView {
         detail.textColor = ink.secondary
         tagLabel.textColor = ink.secondary
         tagFill.layer?.backgroundColor = ink.insetStrong.cgColor
+        paintState()
         paint()
+    }
+
+    /// Shows the harness's setup at the trailing edge (nil: the radio) and `line` under its name.
+    func showSetup(_ state: SetupState?, line: String?) {
+        if detail.stringValue != line ?? "" { detail.stringValue = line ?? "" }
+        setupState = state
+        stateLabel.stringValue = switch state {
+        case .ready: HomeChiefOnboardingStrings.stateReady
+        case .setUp: HomeChiefOnboardingStrings.stateSetUp
+        case .installing: HomeChiefOnboardingStrings.stateInstalling
+        case .signingIn: HomeChiefOnboardingStrings.stateSigningIn
+        case nil: ""
+        }
+        stateLabel.isHidden = state == nil
+        stateCheck.image = switch state {
+        case .ready: NSImage(systemSymbolName: "checkmark", accessibilityDescription: nil)
+        case .setUp: NSImage(systemSymbolName: "info.circle", accessibilityDescription: nil)
+        default: nil
+        }
+        stateCheck.isHidden = state != .ready && state != .setUp
+        let busy = state == .installing || state == .signingIn
+        stateSpinner.spin(busy)
+        setAccessibilityValue(state == nil ? isOn : (stateLabel.stringValue as Any))
+        paintState()
+        paint()
+        needsLayout = true
+    }
+
+    private func paintState() {
+        guard let ink else { return }
+        stateLabel.textColor = ink.secondary
+        stateCheck.contentTintColor = setupState == .ready ? ink.switchOn : ink.secondary
     }
 
     private var hairline: CGFloat { 1 / max(1, window?.backingScaleFactor ?? 2) }
@@ -133,6 +177,7 @@ final class HomeChiefOnboardingHarnessTile: NSView {
         fill.backgroundColor = accent.cgColor
         dot.backgroundColor = NSColor.white.cgColor
         // At rest: the disc and its dot whole when on, gone when off (`animateRadio` plays the change).
+        radio.isHidden = setupState != nil
         let shown = isOn ? CATransform3DIdentity : CATransform3DMakeScale(0.001, 0.001, 1)
         fill.transform = shown
         dot.transform = shown
@@ -176,13 +221,26 @@ final class HomeChiefOnboardingHarnessTile: NSView {
         dot.position = CGPoint(x: radioSide / 2, y: radioSide / 2)
         dot.cornerRadius = dotSide / 2
         CATransaction.commit()
+        // The setup state in the radio's place: its text at the trailing edge, a check or spinner before it.
+        var accessoryX = radioX
+        if !stateLabel.isHidden {
+            let size = stateLabel.intrinsicContentSize
+            let labelX = bounds.width - x0 - ceil(size.width)
+            stateLabel.frame = CGRect(x: labelX - Self.labelInset * s, y: y0 + (top - ceil(size.height)) / 2,
+                                      width: ceil(size.width) + 2 * Self.labelInset * s, height: ceil(size.height))
+            accessoryX = labelX
+            let glyph = 10 * s, glyphFrame = CGRect(x: labelX - 3 * s - glyph, y: y0 + (top - glyph) / 2, width: glyph, height: glyph)
+            stateCheck.frame = glyphFrame
+            stateSpinner.frame = glyphFrame
+            accessoryX = glyphFrame.minX
+        }
         let titleSize = title.intrinsicContentSize
         let titleX = markTile.frame.maxX + 7 * s
         let tagSize = tagLabel.isHidden ? .zero : tagLabel.intrinsicContentSize
         // A label's intrinsic width is its text alone; its frame adds the 2 pt padding each side. The tag is the text
         // with the lab's 5 pt each side (`.tag-pill` padding 0 5px).
         let tagWidth = tagLabel.isHidden ? 0 : ceil(tagSize.width) + 10 * s
-        let titleWidth = min(ceil(titleSize.width), max(0, radioX - 6 * s - titleX - (tagLabel.isHidden ? 0 : tagWidth + 7 * s)))
+        let titleWidth = min(ceil(titleSize.width), max(0, accessoryX - 6 * s - titleX - (tagLabel.isHidden ? 0 : tagWidth + 7 * s)))
         title.frame = CGRect(x: titleX - Self.labelInset * s, y: y0 + (top - titleSize.height) / 2,
                              width: titleWidth + 2 * Self.labelInset * s, height: ceil(titleSize.height))
         if !tagLabel.isHidden {

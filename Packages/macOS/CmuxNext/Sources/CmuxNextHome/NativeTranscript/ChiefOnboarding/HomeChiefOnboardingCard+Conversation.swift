@@ -81,7 +81,7 @@ extension HomeChiefOnboardingCard {
     // MARK: Typed answers
 
     /// A message typed in the box while the card shows, as the step's answer: on meet it goes on; on the harness
-    /// step a harness's name picks it and goes on (anything else asks again); on customize it is Chief's new name.
+    /// step a harness's name picks it and goes on once it is set up (anything else asks again); on customize it is Chief's new name.
     /// Returns whether the card took it (always, while it shows: nothing typed here goes to the Chief).
     func takeAnswer(_ text: String) -> Bool {
         guard let state else { return false }
@@ -98,7 +98,8 @@ extension HomeChiefOnboardingCard {
             }
             replies[.harness] = typed
             if id != state.engine?.harness { onAction(.harness(id)) }
-            onAction(.next)
+            // A harness not set up stays on this step with its setup rows, as Continue waits for it.
+            if state.engine?.isReady(id) != false { onAction(.next) }
         case .customize:
             let name = Self.name(from: typed)
             guard !name.isEmpty else { return true }

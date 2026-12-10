@@ -39,6 +39,8 @@ final class HomeChiefOnboardingCard: NSView, NSTextFieldDelegate {
     let autoRouteLabel = ChromeLabel(labelWithString: HomeChiefOnboardingStrings.autoRoute)
     let autoRouteDetail = ChromeLabel(wrappingLabelWithString: HomeChiefOnboardingStrings.autoRouteDetail)
     let autoRouteSwitch = HomeChiefOnboardingSwitch()
+    /// The picked harness's install and sign-in, in the model rows' place while it is not signed in (A Tiles).
+    let setupView = HomeChiefOnboardingSetupView()
     // The customize step.
     let avatar = HomeChiefOnboardingAvatar()
     let nameField = NSTextField()
@@ -61,7 +63,7 @@ final class HomeChiefOnboardingCard: NSView, NSTextFieldDelegate {
 
     /// The harness step's views other than its cards.
     var harnessViews: [NSView] {
-        [modelLabel, modelPopup, effortLabel, effortSegments, autoRouteLabel, autoRouteDetail, autoRouteSwitch]
+        [modelLabel, modelPopup, effortLabel, effortSegments, autoRouteLabel, autoRouteDetail, autoRouteSwitch, setupView]
     }
     /// The customize step's views.
     var customizeViews: [NSView] { [avatar, nameFieldBox, nameField, permissionsLabel, modeSegments, modeHint] }
@@ -104,6 +106,7 @@ final class HomeChiefOnboardingCard: NSView, NSTextFieldDelegate {
         modelPopup.onPick = { [weak self] value in self?.onAction(.model(value)) }
         effortSegments.onPick = { [weak self] value in self?.onAction(.effort(value)) }
         autoRouteSwitch.onToggle = { [weak self] on in self?.onAction(.autoRoute(on)) }
+        setupView.onAction = { [weak self] action in self?.onAction(action) }
         avatar.onClick = { [weak self] in self?.onAction(.editPhoto) }
         modeSegments.setItems(ChiefPermissionMode.allCases.map { (value: $0.rawValue, title: Self.modeName($0)) })
         modeSegments.onPick = { [weak self] value in
@@ -139,7 +142,11 @@ final class HomeChiefOnboardingCard: NSView, NSTextFieldDelegate {
         rebuildHistory(for: state)
         // The step's title and count have no line of their own in the chat: VoiceOver reads them on the group.
         setAccessibilityValue(HomeChiefOnboardingStrings.progress(state.index + 1, of: state.count))
-        bubble.text = HomeChiefOnboardingStrings.message(state.step)
+        // No offered harness signed in on this Mac: Chief says it installs one and the person signs in.
+        let noneReady = state.step == .harness && state.engine.map { engine in
+            !engine.setups.isEmpty && !engine.harnesses.contains { engine.setups[$0.id]?.state == .ready }
+        } == true
+        bubble.text = noneReady ? HomeChiefOnboardingStrings.harnessNoneReady : HomeChiefOnboardingStrings.message(state.step)
         askBubble.text = HomeChiefOnboardingStrings.ask(state.step)
         primary.title = state.isLast ? HomeChiefOnboardingStrings.start : HomeChiefOnboardingStrings.next
         back.isHidden = !state.canGoBack
@@ -162,17 +169,41 @@ final class HomeChiefOnboardingCard: NSView, NSTextFieldDelegate {
         for tile in tiles {
             tile.isOn = tile.id == engine?.harness
             tile.isEnabled = !busy
+            tile.showSetup(Self.tileState(tile.id, engine), line: engine?.setups[tile.id].map(HomeChiefOnboardingStrings.setupLine)
+                ?? HomeChiefOnboardingStrings.harnessDetail(tile.id))
         }
+        // The picked harness not signed in: its setup rows in the model rows' place, and Continue waits.
+        let picked = engine?.harness
+        let setup = picked.flatMap { engine?.setups[$0] }
+        let needsSetup = shown && setup.map { $0.state != .ready } == true
+        if let picked, let setup, needsSetup {
+            let title = engine?.harnesses.first { $0.id == picked }?.title ?? picked
+            setupView.show(harness: picked, title: title, setup: setup, way: engine?.way(for: picked), activity: engine?.activity)
+        }
+        setupView.isHidden = !needsSetup
+        primary.isEnabled = !shown || engine?.isReady(picked) != false
         let models = engine?.models ?? []
         modelPopup.show(items: models, selected: engine?.model, title: engine?.modelTitle ?? "")
         modelPopup.isEnabled = !busy
-        for view in [modelLabel, modelPopup] as [NSView] { view.isHidden = !shown || models.count < 2 }
+        for view in [modelLabel, modelPopup] as [NSView] { view.isHidden = !shown || needsSetup || models.count < 2 }
         let efforts = engine?.efforts ?? []
         effortSegments.setItems(efforts.compactMap { item in item.value.map { (value: $0, title: item.title) } })
         effortSegments.selected = engine?.effort
         effortSegments.isEnabled = !busy
-        for view in [effortLabel, effortSegments] as [NSView] { view.isHidden = !shown || efforts.isEmpty }
+        for view in [effortLabel, effortSegments] as [NSView] { view.isHidden = !shown || needsSetup || efforts.isEmpty }
+        for view in [autoRouteLabel, autoRouteDetail, autoRouteSwitch] as [NSView] { view.isHidden = !shown || needsSetup }
         autoRouteSwitch.isOn = state.autoRoute
+    }
+
+    /// A harness card's state at its trailing edge: its install or sign-in while one runs, Ready, or Set up for a
+    /// harness not signed in (installed or not: Lucas 2026-12-09, no "Get", grey not yellow); nil while acpmux has not said.
+    static func tileState(_ id: String, _ engine: HomeChiefOnboardingEngine?) -> HomeChiefOnboardingHarnessTile.SetupState? {
+        guard let engine, let setup = engine.setups[id] else { return nil }
+        switch engine.activity {
+        case .installing(let harness) where harness == id: return .installing
+        case .signingIn(let harness, _) where harness == id, .enteringCode(let harness, _) where harness == id: return .signingIn
+        default: return setup.state == .ready ? .ready : .setUp
+        }
     }
 
     private func applyCustomize(_ state: HomeChiefOnboardingState, shown: Bool) {
@@ -283,6 +314,7 @@ final class HomeChiefOnboardingCard: NSView, NSTextFieldDelegate {
         for tile in tiles { tile.applyScale(scale) }
         modelPopup.applyScale(scale)
         effortSegments.applyScale(scale)
+        setupView.applyScale(scale)
         modeSegments.applyScale(scale)
         autoRouteSwitch.applyScale(scale)
         avatar.applyScale(scale)

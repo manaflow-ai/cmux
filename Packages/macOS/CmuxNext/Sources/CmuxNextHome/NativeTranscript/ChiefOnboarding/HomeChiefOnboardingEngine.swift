@@ -30,6 +30,39 @@ public struct HomeChiefOnboardingEngine: Sendable, Equatable {
         }
     }
 
+    /// A harness's setup on this Mac, as acpmux's `_acpmux/account/readiness` reports it (the model picker's rule:
+    /// signed in only with a sign-in acpmux can see), with the ways it signs in, best first.
+    public struct Setup: Sendable, Equatable {
+        public enum State: String, Sendable { case notInstalled, signInRequired, ready }
+        public var state: State
+        /// The signed-in account's email or login, when ready.
+        public var label: String?
+        /// `browser`, `device` or `key`, in acpmux's order.
+        public var ways: [String]
+
+        public init(state: State, label: String? = nil, ways: [String] = []) {
+            self.state = state
+            self.label = label
+            self.ways = ways
+        }
+    }
+
+    /// The setup under way on the harness step, or how the last one failed.
+    public enum Activity: Sendable, Equatable {
+        case installing(String)
+        /// A sign-in waits for the browser; `code` is a device code to type there.
+        case signingIn(String, code: String?)
+        case failed(String, message: String)
+        /// Its sign-in page shows a code to paste here; `failed`, the last one pasted was wrong.
+        case enteringCode(String, failed: Bool)
+
+        public var harness: String {
+            switch self {
+            case .installing(let id), .signingIn(let id, _), .failed(let id, _), .enteringCode(let id, _): id
+            }
+        }
+    }
+
     /// Antigravity's acpmux harness id (acpmux `discover`: `agy` on PATH).
     public static let antigravity = "antigravity"
     /// OpenCode's acpmux harness id (acpmux `discover`: `opencode acp`, signed in with an OpenCode key).
@@ -74,6 +107,25 @@ public struct HomeChiefOnboardingEngine: Sendable, Equatable {
     public var failed: Bool
     /// Whether picks wait (a harness check, the first read).
     public var busy: Bool
+    /// Each offered harness's setup on this Mac, by id; empty (or a harness missing) while acpmux has not said, as
+    /// from an older acpmux: then nothing waits on a sign-in, as before.
+    public var setups: [String: Setup] = [:]
+    /// The install or sign-in under way, or the last one's failure.
+    public var activity: Activity?
+    /// The sign-in way the person picked, by harness (else its first).
+    public var ways: [String: String] = [:]
+
+    /// Whether `id` may run Chief's turns now: signed in, or acpmux has not said.
+    public func isReady(_ id: String?) -> Bool {
+        guard let id, let setup = setups[id] else { return true }
+        return setup.state == .ready
+    }
+
+    /// The way `id` signs in now: the picked one, else its first.
+    public func way(for id: String) -> String? {
+        let ways = setups[id]?.ways ?? []
+        return self.ways[id].flatMap { ways.contains($0) ? $0 : nil } ?? ways.first
+    }
 
     public init(harnesses: [Harness], harness: String?, models: [Item], model: String?, modelTitle: String, efforts: [Item],
                 effort: String?, modelChosen: Bool = true, note: String? = nil, failed: Bool = false, busy: Bool = false) {

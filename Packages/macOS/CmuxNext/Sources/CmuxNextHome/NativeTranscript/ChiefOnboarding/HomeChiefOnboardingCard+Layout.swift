@@ -111,6 +111,13 @@ extension HomeChiefOnboardingCard {
                 y += rowHeight
             }
             y += Self.sectionPad * s
+            if !setupView.isHidden {
+                line(y)
+                let height = setupView.height(for: inner)
+                place.append((setupView, CGRect(x: x, y: y, width: inner, height: height)))
+                line(y + setupView.split(for: inner))
+                y += height
+            }
             if !modelPopup.isHidden {
                 line(y)
                 let h = HomeChiefOnboardingPopup.height * s, w = min(modelPopup.fittingWidth, inner * 0.6)
@@ -121,6 +128,7 @@ extension HomeChiefOnboardingCard {
                 y = settingRow(&place, label: effortLabel, control: effortSegments,
                                size: CGSize(width: effortSegments.fittingWidth, height: effortSegments.height), x: x, y: y, width: inner)
             }
+            if !autoRouteSwitch.isHidden {
             line(y)
             // Auto-route: its name and line, the switch at the end (`.setting-row-stack`).
             y += Self.rowPad * s
@@ -133,6 +141,7 @@ extension HomeChiefOnboardingCard {
             place.append((autoRouteSwitch, CGRect(x: x + inner - switchSize.width, y: top + (y - top - switchSize.height) / 2,
                                                   width: switchSize.width, height: switchSize.height)))
             y += Self.rowPad * s
+            }
         }
 
         // Customize: the photo and the name, then Permissions with its line.
