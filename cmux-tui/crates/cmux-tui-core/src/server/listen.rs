@@ -544,7 +544,10 @@ pub fn bind_session_socket(session: &str, path: Option<PathBuf>) -> anyhow::Resu
 }
 
 #[cfg(unix)]
-pub(super) type TakenOver = std::os::unix::net::UnixStream;
+pub(super) struct TakenOver {
+    pub(super) side: std::os::unix::net::UnixStream,
+    pub(super) pid: u32,
+}
 #[cfg(not(unix))]
 pub(super) type TakenOver = std::convert::Infallible;
 
@@ -570,7 +573,7 @@ pub fn take_over_session_socket(
                 listener,
                 file: SocketFile { path: socket, owned: true },
                 session: session.to_owned(),
-                taken_over: Some(side),
+                taken_over: Some(TakenOver { side, pid: from.pid }),
             });
         }
         Ok(None) => {}
