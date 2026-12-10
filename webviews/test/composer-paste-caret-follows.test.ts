@@ -9,7 +9,7 @@
 // follow the chip's size as it changes, in the frame it changes.
 //
 // Each case pastes (as the Edit menu's Paste does) and samples every painted frame
-// (support/paintedFrames.ts) from the paste until the preview has loaded and the person typed on:
+// (support/renderedFrames.ts) from the paste until the preview has loaded and the person typed on:
 // - the read answers at once;
 // - the read is held, so the chip's loading box draws first and its preview later.
 //
@@ -19,7 +19,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, type Browser, type Page } from "playwright";
-import { installPaintedFrames } from "./support/paintedFrames";
+import { installRenderedFrames } from "./support/renderedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
 import { COMPOSER_EDITOR } from "../src/agent-session/acpmux/composerSelectors";
@@ -77,6 +77,7 @@ await requireBrowserLane("composer-paste-caret-follows.test.ts", async () => {
     const page = await browser!.newPage({
       viewport: { width: 900, height: 640 },
     });
+    await installRenderedFrames(page);
     await page.addInitScript(() => {
       const state = window as ProbeWindow;
       let release = () => {};
@@ -102,7 +103,6 @@ await requireBrowserLane("composer-paste-caret-follows.test.ts", async () => {
     await page.waitForFunction(() => "cmuxAcpmuxDebug" in window, null, {
       timeout: 120_000,
     });
-    await installPaintedFrames(page);
     await page.evaluate(() => (window as any).cmuxAcpmuxDebug.selectSession("mock-session"));
     await page.locator(COMPOSER_EDITOR).waitFor();
     return page;
@@ -130,9 +130,9 @@ await requireBrowserLane("composer-paste-caret-follows.test.ts", async () => {
       const state = window as ProbeWindow;
       const frames: Frame[] = [];
       state.__frames = frames;
-      state.__stopFrames = window.cmuxAfterPaint(() => {
+      state.__stopFrames = window.cmuxFrameSnapshots<Frame | undefined>(() => {
         const field = document.querySelector(prompt);
-        if (!field) return true;
+        if (!field) return undefined;
         const node = [...field.querySelectorAll<HTMLElement>("[data-inline-attachment]")]
           .map((element) => element.getBoundingClientRect())
           .find((rect) => rect.width > 0);
@@ -147,11 +147,13 @@ await requireBrowserLane("composer-paste-caret-follows.test.ts", async () => {
           const rect = rects?.[rects.length - 1];
           if (rect) caret = rect.left;
         }
-        frames.push({
+        return {
           chip: node && { left: node.left, right: node.right },
           caret,
           drawn: !!line,
-        });
+        };
+      }, (frame) => {
+        if (frame) frames.push(frame);
         return true;
       });
       const data = new DataTransfer();
