@@ -67,9 +67,10 @@ export function offloadReasonsOf(
   return out;
 }
 
-/// Each peer's transport from `_acpmux/status`: `ssh` for `ssh://`, `cloud` for `ws://`/`wss://`. The
-/// app relay keeps only `name` and `transport` (AcpmuxPaneMethods.replyShapes), so `transport` comes
-/// first; the raw `url` is read only when the page talks to acpmux directly.
+/// Each peer's kind from `_acpmux/status`: hub-discovered peers carry `where` (`"device"` for the
+/// person's own Mac/computer, `"cloud"` for a Cloud machine) with no URL; direct peers fall back to
+/// `transport` (`ssh` for `ssh://`, `cloud` for `ws://`/`wss://`) or the raw `url` when talking to
+/// acpmux directly.
 export function peerKindsFromStatus(status: unknown): Record<string, "ssh" | "cloud"> {
   const peers = (status as { peers?: unknown } | undefined)?.peers;
   if (!Array.isArray(peers)) return {};
@@ -77,7 +78,15 @@ export function peerKindsFromStatus(status: unknown): Record<string, "ssh" | "cl
   for (const peer of peers) {
     const name = (peer as { name?: unknown } | null)?.name;
     if (typeof name !== "string" || !name) continue;
-    const { transport, url } = peer as { transport?: unknown; url?: unknown };
+    const { transport, url, where } = peer as { transport?: unknown; url?: unknown; where?: unknown };
+    if (where === "device") {
+      kinds[name] = "ssh";
+      continue;
+    }
+    if (where === "cloud") {
+      kinds[name] = "cloud";
+      continue;
+    }
     const ssh =
       typeof transport === "string" ? transport === "ssh" : typeof url === "string" && url.startsWith("ssh://");
     kinds[name] = ssh ? "ssh" : "cloud";

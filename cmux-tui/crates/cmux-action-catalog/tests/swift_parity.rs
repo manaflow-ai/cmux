@@ -34,6 +34,8 @@ fn repo() -> PathBuf {
 /// - `shortcut-removal/<id>`: a default shortcut this crate dropped that the exports still show.
 /// - `fields/<id>`: fields of an existing action this crate changed, one JSON pointer into the
 ///   action's catalog row per line (`/surfacePlan/palette`); the dump keeps the old value of each.
+/// - `aliases/<id>`: palette aliases of an existing action this crate changed; the dump's (or none)
+///   stand for them until the re-pin.
 /// - `family/<family>/<id>`: a palette family member the dump does not have yet.
 /// - `members/<name>`: a top-level catalog member the dump does not have yet.
 /// - `tier/<list>/<id>`: an id the crate added to the palette tier list `daily` or `niche`.
@@ -548,6 +550,22 @@ fn english_catalog_equals_the_swift_dump() {
     if let Some(aliases) = rust["palette"]["aliases"].as_object_mut() {
         aliases.retain(|id, _| !listed(&AWAITING_REPIN, id));
     }
+    // `aliases/<id>`: palette aliases the crate changed on an action the pinned app has; the
+    // dump's (or none) stand for them until the re-pin.
+    for id in marked("aliases") {
+        let old = swift["palette"]["aliases"].get(&id).cloned();
+        let aliases = rust["palette"]["aliases"].as_object_mut().expect("palette aliases");
+        assert_ne!(
+            aliases.get(&id),
+            old.as_ref(),
+            "action-catalog.json has {id}'s palette aliases as the crate does: the re-pin landed, so delete {}",
+            marker("aliases", &id)
+        );
+        match old {
+            Some(words) => aliases.insert(id, words),
+            None => aliases.remove(&id),
+        };
+    }
     for tier in ["daily", "niche"] {
         if let Some(list) = rust["palette"][tier].as_array_mut() {
             list.retain(|id| !id.as_str().is_some_and(|id| listed(&AWAITING_REPIN, id)));
@@ -578,7 +596,7 @@ fn english_catalog_equals_the_swift_dump() {
             "the Rust catalog differs from the Swift dump: {difference}. A change the pinned app \
              FFI does not have yet (step A, docs/ci/app-ffi-release.md) waits for the re-pin in a \
              marker under {MARKERS}/: an action's changed field is a JSON pointer line in \
-             fields/<id>, a new shortcut is shortcut/<id>, a dropped one shortcut-removal/<id>, a \
+             fields/<id>, changed palette aliases in aliases/<id>, a new shortcut is shortcut/<id>, a dropped one shortcut-removal/<id>, a \
              new palette family member family/<family>/<id>, a changed binding field in \
              bindings/<list>"
         );

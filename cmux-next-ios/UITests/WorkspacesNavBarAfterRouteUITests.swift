@@ -292,7 +292,7 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
     }
 
     /// The Workspaces root's navigation bar: present, under the status bar, with its title, Teams
-    /// and New Workspace, and the list starting under it.
+    /// the New Workspace compose button over the list, and the list starting under the bar.
     @MainActor
     private func assertRootBar(_ app: XCUIApplication, _ step: String) {
         let bar = app.navigationBars["Workspaces"]
@@ -312,7 +312,7 @@ final class WorkspacesNavBarAfterRouteUITests: XCTestCase {
         XCTAssertGreaterThan(frame.minY, 20, "\(step): the bar sits under the status bar")
         XCTAssertTrue(title.exists, "\(step): the bar shows its title \"Workspaces\"")
         XCTAssertTrue(teams.exists && teams.isHittable, "\(step): Teams is in the bar and tappable")
-        XCTAssertTrue(new.exists && new.isHittable, "\(step): New Workspace is in the bar and tappable")
+        XCTAssertTrue(new.exists && new.isHittable, "\(step): the New Workspace compose button is over the list and tappable")
     }
 
     // MARK: Helpers

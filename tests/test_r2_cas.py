@@ -201,6 +201,28 @@ class LeaseTests(unittest.TestCase):
         self.assertTrue(self.lock("run-1", wait=10_000))  # four polls on the runner's fast clock
         self.assertTrue(r2_cas.holds("locks/l.json", "run-1"))
 
+    def test_lock_retries_a_stalled_read_within_a_short_wait(self):
+        elapsed = 0
+        attempts = []
+
+        def open_after_one_timeout(request, *, timeout):
+            nonlocal elapsed
+            if request.get_method() == "GET":
+                attempts.append(elapsed)
+                if len(attempts) == 1:
+                    elapsed += timeout
+                    raise TimeoutError("lease read stalled")
+            return self.r2.open(request, timeout=timeout)
+
+        def sleep(seconds):
+            nonlocal elapsed
+            elapsed += seconds
+
+        r2_cas.r2._open_signed_request = open_after_one_timeout
+        acquired = r2_cas.lock("locks/l.json", "run-1", 60, 30, lambda: elapsed, sleep)
+        self.assertTrue(acquired)
+        self.assertEqual(attempts, [0, 25])
+
     def test_lock_gives_up_on_transient_errors_only_when_its_wait_runs_out(self):
         self.r2.failures = [(self.r2._error("u", 500), False)] * 20
         self.assertFalse(self.lock("run-1", wait=30))

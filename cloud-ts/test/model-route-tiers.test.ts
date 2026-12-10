@@ -548,6 +548,31 @@ test("a default model served both ways needs no agreement from a person on zero 
   }
 });
 
+test("on the free tier a model shared-data mode serves runs there by default: free once the person agrees", async () => {
+  // Everyone signed in with no plan that includes models holds the free tier (cmux issue
+  // https://github.com/manaflow-ai/cmux/issues/74496): zero data retention is paid there, so the default model, though
+  // a zero data retention route serves it too, is offered in shared-data mode and the person agrees first.
+  const token = await jwt("tiers-free");
+  const was = state.consentAt;
+  const d = included as { default_model?: string; plan?: string | null };
+  const plan = d.plan;
+  state.consentAt = null;
+  d.default_model = "particle-ai/particle-1";
+  d.plan = "free";
+  try {
+    const st = await get<InferenceStatus>(token, "/v1/model-route/inference", { [MODEL_ROUTE_ACCOUNT_HEADER]: token });
+    expect(st as unknown).toMatchObject({
+      state: "included",
+      default: { agent: "claude", model: "particle-ai/particle-1", tier: "retained", consent_needed: true },
+      offer: [{ id: "included:particle-ai/particle-1", tier: "retained", preselect: "no_login" }],
+    });
+  } finally {
+    delete d.default_model;
+    d.plan = plan;
+    state.consentAt = was;
+  }
+});
+
 test("the offer lists every included model with its own tier, the default first", () => {
   // The router says which models a zero data retention route serves (`zdr`) and who serves each (`via`). A model
   // only shared-data mode serves is offered as that, so the person agrees first; one neither serves is left out.
@@ -572,4 +597,11 @@ test("the offer lists every included model with its own tier, the default first"
   expect(includedOffers(earlier, retention, "particle-ai/particle-1", false).map((o) => [o.model, o.tier])).toEqual([["particle-ai/particle-1", "zdr"]]);
   // No shared-data mode here: nothing is offered that zero data retention does not serve.
   expect(includedOffers(read, null, "particle-ai/particle-1", false).map((o) => o.model)).toEqual(["particle-ai/particle-1", "deepseek-ai/deepseek-v41-flash-1017"]);
+  // The free tier: a model shared-data mode serves is offered as that, even where zero data retention (paid) serves it.
+  const both = { available: true, models: [{ id: "particle-ai/particle-1", name: "Particle-1" }, { id: "moonshotai/kimi-k3.1-pro", name: "Kimi K3.1 Pro" }] } as InferenceRetention;
+  expect(includedOffers(read, both, "particle-ai/particle-1", true, true).map((o) => [o.model, o.tier])).toEqual([
+    ["particle-ai/particle-1", "retained"],
+    ["deepseek-ai/deepseek-v41-flash-1017", "zdr"],
+    ["moonshotai/kimi-k3.1-pro", "retained"],
+  ]);
 });
