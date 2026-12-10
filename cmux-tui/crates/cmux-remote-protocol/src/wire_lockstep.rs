@@ -89,7 +89,7 @@ fn open_metadata(service: Service) -> &'static [&'static str] {
 fn generated_manifest() -> Manifest {
     let mut head = Manifest::new(
         "cmux-remote",
-        "workspace-rpc capabilities response; mux-control open metadata and opened.features; relay connect.accepts_parked; tunnel-resume-v1 in the session hello and link-ready",
+        "workspace-rpc capabilities response; mux-control open metadata and opened.features; relay connect.accepts_parked; tunnel-resume-v1 in the session hello and link-ready; link-probe-v1 in each link's hello and link-ready",
     );
     let mut messages = MessageFields::new();
     tagged::<WorkspaceRequest>(&mut messages, "method:", "param:");
@@ -144,6 +144,11 @@ fn generated_manifest() -> Manifest {
         format!("param:tcp-tunnel#{TCP_TUNNEL_LOOPBACK_PORT}"),
     ] {
         owners.insert(name, TUNNEL_RESUME_V1.into());
+    }
+    for flag in [FrameFlags::LINK_PROBE, FrameFlags::LINK_PROBE_ANSWER] {
+        let named = FrameFlags::NAMED.iter().find(|(_, named)| *named == flag);
+        let name = named.map_or("", |(name, _)| *name);
+        owners.insert(format!("frame:flag/{name}={}", flag.bits()), LINK_PROBE_V1.into());
     }
     for (message, fields) in messages {
         if let Some(owner) = owners.get(&message).cloned() {
