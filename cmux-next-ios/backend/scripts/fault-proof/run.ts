@@ -19,7 +19,7 @@
  */
 import { spawn } from "node:child_process"
 import { createServer } from "node:http"
-import { mkdtempSync, writeFileSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -76,14 +76,18 @@ writeFileSync(
   [
     `ENVIRONMENT=test`,
     `STACK_TEST_API=http://127.0.0.1:${stackPort}`,
-    `STACK_TEST_JWKS=${JSON.stringify(JSON.stringify({ keys: [jwk] }))}`,
+    `STACK_TEST_JWKS='${JSON.stringify({ keys: [jwk] })}'`,
     `TEAM_HUB_RETIRE_RETRY_MS=0`,
     ...(staleOk ? [`MEMBERSHIP_STALE_OK_MS=${staleOk}`] : []),
     ...(grace ? [`OFFLINE_GRACE_MS=${grace}`] : [])
   ].join("\n") + "\n",
   { mode: 0o600 }
 )
-const wrangler = spawn(join(workerDir, "node_modules/.bin/wrangler"), ["dev", "--port", String(port), "--ip", "127.0.0.1", "--env-file", vars, "--persist-to", join(dir, "state"), "--show-interactive-dev-session=false", "--log-level", "log"], {
+// workerd refuses a main module whose named exports include plain values (scripts/pair-matrix-entry.ts): start from
+// the handler and the Durable Object classes only.
+const entry = join(workerDir, ".fault-proof-entry.ts")
+writeFileSync(entry, `export { default, CloudAttentionPush, ChunkCache, ConnectivityAlertDesk, HubRelay, LinkRelay, TeamHub, TelemetryDedupe } from "./src/index.ts"\n`)
+const wrangler = spawn(join(workerDir, "node_modules/.bin/wrangler"), ["dev", entry, "--port", String(port), "--inspector-port", String(port + 5), "--ip", "127.0.0.1", "--env-file", vars, "--persist-to", join(dir, "state"), "--show-interactive-dev-session=false", "--log-level", "log"], {
   cwd: workerDir,
   env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" },
   stdio: ["ignore", "pipe", "pipe"]
@@ -94,6 +98,7 @@ wrangler.stderr.on("data", (d) => (workerLog += d))
 const base = `http://127.0.0.1:${port}`
 const stop = () => {
   wrangler.kill("SIGTERM")
+  rmSync(entry, { force: true })
   stack.close()
   stack.closeAllConnections()
 }
@@ -131,7 +136,10 @@ const user = async (name: string) => {
   mode = { kind: "ok" }
   for (const [deviceId, kind] of [[mac, "mac"], [phone, "phone"]] as const) {
     const r = await call("POST", "/v1/devices", tok, { deviceId, kind, name: `${name}-${kind}`, teamId: team })
-    if (r.status !== 200) throw new Error(`register ${kind}: ${r.status} ${JSON.stringify(r.json)}`)
+    if (r.status !== 200) {
+      await sleep(1000)
+      throw new Error(`register ${kind}: ${r.status} ${JSON.stringify(r.json)}\n${workerLog.split("\n").filter((l) => l.includes("unhandled")).join("\n").slice(0, 1200)}`)
+    }
   }
   return { sub, team, tok, mac, phone }
 }
