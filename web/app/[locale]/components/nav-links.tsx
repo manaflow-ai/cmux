@@ -8,9 +8,12 @@ import { ContentLocaleLink } from "./content-locale-link";
 
 export function NavLinks({
   docsHref = "/docs/getting-started",
+  pricingHref = "/pricing",
 }: {
   /** Where Docs goes: the cmux NEXT copy of the site passes /next/docs. */
   docsHref?: string;
+  /** Where Pricing goes: the cmux NEXT copy of the site passes /next/pricing. */
+  pricingHref?: string;
 } = {}) {
   const t = useTranslations("nav");
   const locale = useLocale();
@@ -41,7 +44,7 @@ export function NavLinks({
         {t("community")}
       </Link>
       <ContentLocaleLink
-        href="/pricing"
+        href={pricingHref}
         currentLocale={locale}
         contentLocales={fallbackContentLocales}
         onClick={() =>

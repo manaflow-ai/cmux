@@ -33,9 +33,18 @@ NOT_YET = ("main twin pass 2 (RFD 0284 step 2): scheduled on main and reads scri
 NIGHTLY = ("RFD 0284 step 2 exempt (artifact_overlay_steps.py EXEMPT: release signing reads the in-tree copy "
            "it ships with)")
 
+MAIN_AHEAD = ("main's scripts/ci for this workflow is ahead of ci-stable, so the overlay breaks it "
+              "(unwired after #78539)")
+
 # name -> reason. Only shrinks: a wired, unscheduled, non-reading or deleted entry fails.
 EXCLUDED: dict[str, str] = {
     "nightly.yml": NIGHTLY,
+    # main's own copies of these scripts are ahead of ci-stable (feat-cmux-next's): the overlay mixed the two and
+    # broke both on their first scheduled run after #78539 (2026-12-10: queue_janitor.py "cannot import name
+    # LANE_LABEL from pr_runner_pool", run 48456492241; nightly_next_feed_watch.py "unrecognized arguments: --train",
+    # run 48455939213). Wire them again once ci-stable carries main's versions.
+    "ci-queue-janitor.yml": MAIN_AHEAD,
+    "nightly-next-feed-watch.yml": MAIN_AHEAD,
 }
 PENDING = """
 base-red-fix-approve billing-nightly ci-cla-quota-rerun ci-cloud-overflow-probe ci-hosted-backlog-rescue ci-hosted-light-rescue

@@ -111,7 +111,7 @@ jobs:
         run: python3 tests/test_rfd0135_gates.py
 
   gates:
-    needs: unit
+    needs: [unit, ci-infra-overlay]
     if: ${{ !cancelled() && needs.unit.outputs.gates == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     # owned-pool-unfit: one acpmux lib rustc outgrows a shared Linux slot even at CARGO_BUILD_JOBS=1 (job
     # 144687725017, gates (lid-close), 2026-12-03, after #73838 capped cargo's jobs): no -j cap fits it, so each gate
@@ -123,7 +123,6 @@ jobs:
       fail-fast: false
       matrix:
         gate: [lid-close, move, phone]
-    needs: ci-infra-overlay
     steps:
       # JOB_END_EPOCH (scripts/ci/job_deadline.py): the job's timeout-minutes from its start, before a slow
       # checkout, so the gate stops its tests and reports instead of being cancelled with no verdict.
