@@ -127,9 +127,9 @@ private struct SettingsTabContent: View {
     }
 }
 
-/// The Feed tab's content. `ShellTabs` re-renders on every Mac tree update
-/// (its badges read the workspaces); this view's only input is the shell
-/// model, so the Feed screen is not rebuilt with it.
+/// The Feed tab's content. `ShellTabs` re-renders with each badge change
+/// (``TabBadges``); this view's only input is the shell model, so the Feed
+/// screen is not rebuilt with it.
 private struct FeedTabContent: View {
     let shell: ShellModel
 

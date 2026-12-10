@@ -2,7 +2,7 @@ import XCTest
 
 /// Measures Settings scrolling in the conditions it was seen to hitch or shift in (no assertions; the
 /// regression checks are SettingsScrollUITests): the root idle, under a busy Mac (84 workspaces, 12
-/// changes a second), at AX3 and AX5, opened from Workspaces under a busy Mac; and the longer pages
+/// changes a second), at AX2 and AX5, opened from Workspaces under a busy Mac; and the longer pages
 /// under a busy Mac and at AX5. Each step prints the Settings scroll probe's reading
 /// (`SSPROBE <case> <step> :: frames=… hitches=… hitchMs=… shifts=… bodies=…`) and takes a frame.
 final class SettingsScrollMeasureUITests: XCTestCase {
@@ -11,7 +11,6 @@ final class SettingsScrollMeasureUITests: XCTestCase {
     static let stress = ["CMUX_MOBILE_STRESS_MOCK": "84", "CMUX_MOBILE_STRESS_MOCK_RATE": "12"]
     static let ax = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
     static let ax5 = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
-    static let large = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryExtraExtraExtraLarge"]
 
     @MainActor func testA_RootIdle() { root("idle", env: [:], args: []) }
     @MainActor func testB_RootStress() { root("stress", env: Self.stress, args: []) }

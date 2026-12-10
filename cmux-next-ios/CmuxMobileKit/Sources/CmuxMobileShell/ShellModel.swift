@@ -133,7 +133,7 @@ final class ShellModel {
     var feedPath: [AgentChatDestination] = [] { didSet { updateInteractiveOpen() } }
     var settingsPath: [SettingsRoute] = [] { didSet { updateInteractiveOpen() } }
     /// The tab bar's badges, at most one change a second (``TabBadges``).
-    @ObservationIgnored private(set) lazy var tabBadges = TabBadges(store: store)
+    @ObservationIgnored let tabBadges: TabBadges
     /// The moves code makes (links, notifications, the launch restore), one step at a time (`navigate`).
     @ObservationIgnored let navigator = ShellNavigator()
 
@@ -228,6 +228,7 @@ final class ShellModel {
         self.feedEnabled = feedEnabled
         self.lastOpen = lastOpen
         self.store = store
+        tabBadges = TabBadges(store: store)
         self.auth = auth
         // New Message names this account and its team by the Cloud's own ids, derived from the project.
         ChiefSources.shared.stackProjectID = auth.stackProjectID

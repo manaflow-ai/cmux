@@ -20,7 +20,7 @@ final class SettingsScrollUITests: XCTestCase {
     /// Body runs allowed over a whole scroll pass under a busy Mac (the base ran over 100).
     static let bodyBudget = 6
 
-    @MainActor func testRootStaysQuietWhileABusyMacUpdates() {
+    @MainActor func testRootStaysQuietWhileABusyMacUpdates() throws {
         let app = launch(env: Self.busyMac, args: [])
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 30))
         pause(2)
@@ -28,11 +28,11 @@ final class SettingsScrollUITests: XCTestCase {
         scrollPass(app)
         let after = reading(app)
         record(app, "root-busyMac", before: before, after: after)
-        XCTAssertLessThanOrEqual(after["bodies"]! - before["bodies"]!, Double(Self.bodyBudget),
+        XCTAssertLessThanOrEqual(try XCTUnwrap(after["bodies"]) - XCTUnwrap(before["bodies"]), Double(Self.bodyBudget),
                                  "the Settings root re-ran its body with the workspaces' changes: \(after.text)")
     }
 
-    @MainActor func testPushedPageStaysQuietWhileABusyMacUpdates() {
+    @MainActor func testPushedPageStaysQuietWhileABusyMacUpdates() throws {
         let app = launch(env: Self.busyMac, args: ["-cmux-mobile-settings-page", "transport"])
         XCTAssertTrue(app.navigationBars["Connection"].waitForExistence(timeout: 30))
         pause(2)
@@ -40,7 +40,7 @@ final class SettingsScrollUITests: XCTestCase {
         scrollPass(app)
         let after = reading(app)
         record(app, "transport-busyMac", before: before, after: after)
-        XCTAssertLessThanOrEqual(after["bodies"]! - before["bodies"]!, Double(Self.bodyBudget),
+        XCTAssertLessThanOrEqual(try XCTUnwrap(after["bodies"]) - XCTUnwrap(before["bodies"]), Double(Self.bodyBudget),
                                  "the Settings root (and the page it pushes) re-ran with the workspaces' changes: \(after.text)")
     }
 
