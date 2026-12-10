@@ -36,6 +36,7 @@ pub(super) const DEFAULT_PROBE_SAMPLES: usize = 30;
 pub(super) const MAX_PROBE_SAMPLES: usize = 500;
 /// The longest a sim's build may take before it is cut short and the run starts.
 pub(super) const DEFAULT_SIM_BUILD_SECONDS: u64 = 180;
+// timeout: bounded RPC request deadline; a slow app must not stall the perf run.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// A parsed `cmux app perf` command: the doctor, or the loop around it.

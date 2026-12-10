@@ -21,6 +21,7 @@ use super::stats;
 /// Input to the next frame at 60 Hz: the most an interaction may take and still feel instant.
 pub(in crate::cli::app) const RESPONSE_BUDGET_MS: f64 = 1000.0 / 60.0;
 /// How often the window loop looks at the clock between rounds.
+// timeout: sampling tick between probe rounds; this is an intentional 50 ms cadence.
 const TICK: Duration = Duration::from_millis(50);
 /// The pause after each action so the app draws it before the next.
 const SETTLE: Duration = Duration::from_millis(150);
