@@ -205,6 +205,14 @@ crate::framework! {
     }
 }
 
+// The quality hint, bound apart like the speed keys: only an ultra measurement
+// (`CMUX_RD_VT_ULTRA_QUALITY`) sets it, and without it that session is built as before.
+crate::framework! {
+    mod vt_quality_sys = "/System/Library/Frameworks/VideoToolbox.framework/VideoToolbox" {
+        static kVTCompressionPropertyKey_Quality: CFStringRef;
+    }
+}
+
 // Scaling a captured surface down to the resolution ladder's picture (surface.rs): the
 // GPU's pixel transfer into pooled IOSurface-backed buffers. Bound apart from `vt_sys` and
 // `cv_sys`: only a scaled encode needs them, so a missing symbol fails that encode, not
@@ -320,6 +328,52 @@ fn guard_enabled(env: Option<&str>) -> bool {
     env.map(str::trim) != Some("off")
 }
 
+/// Ultra settings a measurement may change, each read once when the encoder is made; unset,
+/// the ultra session is built as before. They ask why the regular encoder spends about a sixth
+/// of ultra's frame budget on churn (the ultra loopback runs of 2026-12-10 encoded about 20
+/// Mbps against 68-130 Mbps targets, guard on or off).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct UltraKnobs {
+    /// `CMUX_RD_VT_ULTRA_MAX_QP`: a QP ceiling (MaxAllowedFrameQP) on the ultra session.
+    max_qp: Option<u8>,
+    /// `CMUX_RD_VT_ULTRA_SPEED`: `Some(false)` builds the ultra session without
+    /// PrioritizeEncodingSpeedOverQuality.
+    speed: Option<bool>,
+    /// `CMUX_RD_VT_ULTRA_QUALITY`: the session's Quality hint (0.0-1.0).
+    quality: Option<f64>,
+}
+
+impl UltraKnobs {
+    fn from_env() -> Self {
+        let var = |k: &str| std::env::var(k).ok();
+        Self {
+            max_qp: ultra_max_qp(var("CMUX_RD_VT_ULTRA_MAX_QP").as_deref()),
+            speed: power_efficiency(var("CMUX_RD_VT_ULTRA_SPEED").as_deref()),
+            quality: ultra_quality(var("CMUX_RD_VT_ULTRA_QUALITY").as_deref()),
+        }
+    }
+}
+
+/// Ultra's QP ceiling `CMUX_RD_VT_ULTRA_MAX_QP` asks for: a QP in 1-51, anything else (or
+/// unset) none.
+fn ultra_max_qp(env: Option<&str>) -> Option<u8> {
+    env.and_then(|v| v.trim().parse::<u8>().ok()).filter(|qp| (1..=H264_MAX_QP).contains(qp))
+}
+
+/// The Quality hint `CMUX_RD_VT_ULTRA_QUALITY` asks for: a number in 0.0-1.0, anything else
+/// (or unset) none.
+fn ultra_quality(env: Option<&str>) -> Option<f64> {
+    env.and_then(|v| v.trim().parse::<f64>().ok()).filter(|q| (0.0..=1.0).contains(q))
+}
+
+/// The lower of two QP ceilings (`None`: no ceiling).
+fn lower_ceiling(a: Option<u8>, b: Option<u8>) -> Option<u8> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
 /// Loads the frameworks the encoder binds at run time (crate::dynlib); an error says which
 /// framework or symbol is missing.
 // Each module's `available` also arrives through its glob import; the path names which one.
@@ -379,6 +433,8 @@ pub struct VideoToolbox {
     ultra: bool,
     /// Ultra's QP floor ([`ULTRA_MIN_QP`] or its override).
     ultra_min_qp: i32,
+    /// Ultra settings a measurement changed ([`UltraKnobs`]); all unset by default.
+    ultra_knobs: UltraKnobs,
     /// The next frame is ultra's refinement of a still screen ([`ULTRA_REFINE_BUDGETS`]).
     refine_next: bool,
     /// The frame-size guard, both profiles: each frame's QP floor from its damage and budget.
@@ -606,6 +662,8 @@ extern "C" fn on_output(
 /// A hardware H.264 session at `width` x `height` whose output callback writes into `out`
 /// (which must outlive the session). `low_latency`: VideoToolbox's low-latency rate control
 /// (standard); off, the regular hardware encoder, which honors DataRateLimits (ultra).
+/// `ultra_knobs`: an ultra measurement's settings ([`UltraKnobs`]), `None` on standard.
+#[allow(clippy::too_many_arguments)]
 fn create_session(
     width: usize,
     height: usize,
@@ -613,6 +671,7 @@ fn create_session(
     baseline: bool,
     ltr: bool,
     low_latency: bool,
+    ultra_knobs: Option<UltraKnobs>,
     out: &Mutex<Output>,
 ) -> Res<VTCompressionSessionRef> {
     let mut session: VTCompressionSessionRef = null_mut();
@@ -671,11 +730,15 @@ fn create_session(
         // Lower latency per frame: speed over quality (as the app's SurfaceFrameEncoder sets),
         // and no frame held back inside the encoder. Optional: an OS without the keys, or an
         // encoder that refuses one, keeps the session as built above.
+        // An ultra measurement may ask for the session without it (`CMUX_RD_VT_ULTRA_SPEED=0`).
+        let knobs = ultra_knobs.unwrap_or_default();
         if vt_speed_sys::available().is_ok() {
-            set(
-                vt_speed_sys::kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality(),
-                kCFBooleanTrue(),
-            );
+            if knobs.speed != Some(false) {
+                set(
+                    vt_speed_sys::kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality(),
+                    kCFBooleanTrue(),
+                );
+            }
             let no_delay = number_i32(0);
             set(vt_speed_sys::kVTCompressionPropertyKey_MaxFrameDelayCount(), no_delay);
             CFRelease(no_delay);
@@ -690,6 +753,12 @@ fn create_session(
                 vt_power_sys::kVTCompressionPropertyKey_MaximizePowerEfficiency(),
                 if efficient { kCFBooleanTrue() } else { kCFBooleanFalse() },
             );
+        }
+        // The Quality hint, for an ultra measurement only (`CMUX_RD_VT_ULTRA_QUALITY`).
+        if let Some(quality) = knobs.quality.filter(|_| vt_quality_sys::available().is_ok()) {
+            let q = number_f64(quality);
+            set(vt_quality_sys::kVTCompressionPropertyKey_Quality(), q);
+            CFRelease(q);
         }
     }
     Ok(session)
@@ -715,7 +784,7 @@ impl VideoToolbox {
         frameworks()?;
         let out: Box<Mutex<Output>> = Box::default();
         let session =
-            create_session(width as usize, height as usize, fps, baseline, ltr, true, &out)?;
+            create_session(width as usize, height as usize, fps, baseline, ltr, true, None, &out)?;
         let mut pixel_buffer: CVPixelBufferRef = null_mut();
         // SAFETY: creating an IOSurface-backed 420v buffer; attrs released after use.
         let pb_status = unsafe {
@@ -762,6 +831,7 @@ impl VideoToolbox {
             name: session_name(baseline, false),
             ultra: false,
             ultra_min_qp: ultra_min_qp(std::env::var("CMUX_RD_VT_ULTRA_MIN_QP").ok().as_deref()),
+            ultra_knobs: UltraKnobs::from_env(),
             refine_next: false,
             guard: FrameGuard::default(),
             changed_next: None,
@@ -800,6 +870,7 @@ impl VideoToolbox {
             self.baseline,
             self.ltr,
             low_latency,
+            (!low_latency).then_some(self.ultra_knobs),
             &self.out,
         )?;
         // SAFETY: invalidating and releasing our previous session once.
@@ -891,8 +962,16 @@ impl VideoToolbox {
         self.max_qp_refused
     }
 
+    /// The ceiling the session should have: the one asked for, under ultra's measurement
+    /// ceiling (`CMUX_RD_VT_ULTRA_MAX_QP`) on an ultra session. Every floor is held under it
+    /// ([`floor_under_ceiling`]), the keyframe's QP 30 included.
+    fn wanted_max_qp(&self) -> Option<u8> {
+        lower_ceiling(self.max_qp, self.ultra_knobs.max_qp.filter(|_| self.ultra))
+    }
+
     fn apply_max_qp(&mut self) {
-        if self.max_qp_refused || self.max_qp_on_session == self.max_qp {
+        let wanted = self.wanted_max_qp();
+        if self.max_qp_refused || self.max_qp_on_session == wanted {
             return;
         }
         if vt_qp_sys::available().is_err() {
@@ -901,14 +980,14 @@ impl VideoToolbox {
         }
         // A floor already on the session comes down to the new ceiling first: a ceiling under
         // the floor is refused, and the floor over it fails every frame (-12902).
-        if let Some(ceiling) = self.max_qp {
+        if let Some(ceiling) = wanted {
             let floor = floor_under_ceiling(self.applied_min_qp, Some(ceiling));
             if floor != self.applied_min_qp {
                 self.apply_min_qp(floor);
             }
         }
         // H.264's largest QP lifts a ceiling the session already has.
-        let qp = number_i32(i32::from(self.max_qp.unwrap_or(H264_MAX_QP)));
+        let qp = number_i32(i32::from(wanted.unwrap_or(H264_MAX_QP)));
         // SAFETY: our live session and a CF number released after use (the session keeps
         // its own value).
         let status = unsafe {
@@ -924,7 +1003,7 @@ impl VideoToolbox {
             self.max_qp_refused = true;
             return;
         }
-        self.max_qp_on_session = self.max_qp;
+        self.max_qp_on_session = wanted;
     }
 
     /// Turns the ultra profile on or off from the next frame, which recreates the session (and
