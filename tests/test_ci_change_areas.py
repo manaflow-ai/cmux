@@ -6417,6 +6417,38 @@ def _main() -> int:
     return 0
 
 
+def test_helper_walk_reads_asserted_paths_comments_and_same_named_functions_as_no_run() -> None:
+    # tests/test_cmux_next_checks_workflow.py only asserts that ci.yml lists
+    # tests/test_web_bundle_key_inputs.sh; feat-parity-check.sh names its detector
+    # test in a comment; cmux-tui's git_fingerprint.rs defines its own real_git().
+    # Each failed scripts/ci/owned_build_state.py or blacksmith-testbox-source-mtimes.py open.
+    checked = (
+        'def test_lists(self):\n'
+        '    for script in ("tests/a.sh", "tests/b.sh"):\n'
+        '        with self.subTest(script=script):\n'
+        '            self.assertIn(script, RUNS)\n'
+        '    assert "tests/c.sh" in RUNS\n'
+    )
+    for path in ("tests/a.sh", "tests/c.sh"):
+        assert module._python_names(checked, path, runs_only=True) is False
+        assert module._python_names(checked, path) is True
+    runs = (
+        'import subprocess\n'
+        'for script in ("tests/a.sh",):\n'
+        '    subprocess.run(["bash", script], check=True)\n'
+        '    assert script\n'
+    )
+    assert module._python_names(runs, "tests/a.sh", runs_only=True) is True
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "check.sh").write_text("#!/bin/sh\n# Detector: tests/test_d.py\necho hi\n")
+        assert module._shell_runner_names(root, "check.sh", "tests/test_d.py") is False
+    source = (ROOT / "scripts/ci/detect_ci_change_areas.py").read_text(encoding="utf-8")
+    assert "module_tokens.add(Path(referrer).stem)" in source
+    assert 'if not _names(text, f"{token}.py")' in source
+    assert "_shell_runner_names(root, namer, test) is False" in source
+
+
 if __name__ == "__main__":
     if _main() == 0:
         print("PASS: CI change area filter")
