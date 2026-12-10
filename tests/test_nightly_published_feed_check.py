@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -77,6 +78,35 @@ class MainTests(unittest.TestCase):
 
 
 class WorkflowTests(unittest.TestCase):
+    def test_either_nightly_feed_writer_can_supply_the_live_code_variant(self) -> None:
+        workflow = (ROOT / ".github/workflows/nightly.yml").read_text()
+        names_and_jobs = re.split(r"^  ([a-z0-9-]+):\n", workflow, flags=re.MULTILINE)
+        jobs = dict(zip(names_and_jobs[1::2], names_and_jobs[2::2]))
+        overlay = jobs["build-live-code-variant"]
+        signing = jobs["sign-live-code-variant"]
+
+        # This includes recovery: publish-nightly's source step selects the actual DMG.
+        for name in ("nightly-next-one", "publish-nightly"):
+            publisher = jobs[name]
+            self.assertIn("feed_written: ${{ steps.upload_next_appcasts.outputs.feed_written }}", publisher)
+            self.assertIn("build: ${{ steps.source.outputs.build }}", publisher)
+            self.assertIn("build_sha: ${{ steps.source.outputs.build_sha }}", publisher)
+        self.assertIn("needs: [decide, nightly-next-one, publish-nightly]", overlay)
+        self.assertIn("(needs.nightly-next-one.outputs.feed_written == 'true' || "
+                      "needs.publish-nightly.outputs.feed_written == 'true')", overlay)
+        for env, field in (("BUILD", "build"), ("COMMIT", "build_sha")):
+            self.assertIn(
+                f"{env}: ${{{{ needs.nightly-next-one.outputs.feed_written == 'true' && "
+                f"needs.nightly-next-one.outputs.{field} || needs.publish-nightly.outputs.{field} }}}}",
+                overlay,
+            )
+        for env in ("BUILD", "COMMIT"):
+            self.assertIn(f"{env.lower()}: ${{{{ env.{env} }}}}", overlay)
+            self.assertIn(f"{env}: ${{{{ needs.build-live-code-variant.outputs.{env.lower()} }}}}", signing)
+        self.assertIn("needs.build-live-code-variant.outputs.built == 'true'", signing)
+        for job in (overlay, signing):
+            self.assertIn("name: live-code-${{ env.BUILD }}", job)
+
     def test_dispatch_published_in_reads_back_before_it_dispatches(self) -> None:
         sys.path.insert(0, str(ROOT / "tests"))
         import nightly_workflow_text
