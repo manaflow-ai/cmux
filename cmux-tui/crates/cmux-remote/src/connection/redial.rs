@@ -221,6 +221,12 @@ impl ClientConnection {
         let racers = REDIAL_RACERS.min(self.redial_alternates().saturating_add(1));
         let mut network = self.network.subscribe();
         network.borrow_and_update();
+        // A person's act while the round has no winner dials afresh at once, as a network
+        // change does (`ClientConnection::note_action`): a dial already in flight may sit in its
+        // transport's backoff on a network that is back.
+        let mut actions = self.actions.subscribe();
+        actions.borrow_and_update();
+        let mut last_wave: Option<tokio::time::Instant> = None;
         // One racer: abortable, so a wave can take the oldest one's place.
         let racer = |group: Arc<dyn LinkGroup>, lead: bool, bound: Option<Duration>| {
             let (handle, registration) = AbortHandle::new_pair();
@@ -343,6 +349,13 @@ impl ClientConnection {
                 Ok(()) = network.changed(), if wave.is_some() => {
                     wave_at = Some(tokio::time::Instant::now());
                 }
+                // Acts come in bursts (keys typed into a frozen terminal): at most one fresh
+                // dial per `ACT_WAVE_GAP`, and the cap on dials in flight holds.
+                Ok(()) = actions.changed(), if wave.is_some() => {
+                    let now = tokio::time::Instant::now();
+                    let soonest = last_wave.map_or(now, |at| (at + ACT_WAVE_GAP).max(now));
+                    wave_at = Some(wave_at.map_or(soonest, |at| at.min(soonest)));
+                }
                 () = sleep_until_or_never(next_at), if may_start => {
                     if let Some(source) = source {
                         let (_, next) = pass(source, false);
@@ -360,6 +373,7 @@ impl ClientConnection {
                         let (handle, next) = pass(source, true);
                         wave_passes.push_back(handle);
                         passes.push(next);
+                        last_wave = Some(tokio::time::Instant::now());
                         wave_at = Some(tokio::time::Instant::now() + wave);
                     }
                 }
@@ -372,7 +386,7 @@ impl ClientConnection {
     /// `cmux_braid_path::stagger_for`, the same as the first connect's race). `None`: the redial is not raced (its source has no other
     /// route to hand over, or `CMUX_REMOTE_REDIAL_RACE=0`).
     pub(super) fn redial_stagger(&self, standby: Option<Duration>) -> Option<Duration> {
-        if self.redial_alternates() == 0 || !redial_race_enabled() {
+        if !redial_race_enabled() || (self.redial_alternates() == 0 && !self.redials_afresh()) {
             return None;
         }
         if standby.is_some() {
@@ -380,6 +394,12 @@ impl ClientConnection {
         }
         let last = *self.last_handshake.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         Some(cmux_braid_path::stagger_for(last))
+    }
+
+    /// The source's new groups of the link's own route are fresh connections
+    /// ([`ReconnectGroupSource::redials_afresh`]): a round with no other route still races them.
+    pub(super) fn redials_afresh(&self) -> bool {
+        self.reconnect_groups.as_ref().is_some_and(|source| source.redials_afresh())
     }
 
     /// The routes a redial may race behind its first ([`ReconnectGroupSource::alternates`]).

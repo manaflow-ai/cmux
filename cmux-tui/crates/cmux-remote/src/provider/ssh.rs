@@ -1,7 +1,7 @@
 use std::fmt;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex as StdMutex, PoisonError};
+use std::sync::{Arc, Mutex as StdMutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -14,11 +14,12 @@ use crate::link::{FrameLink, LinkError};
 use crate::observability::{TransportPathKind, TransportPathSnapshot, TransportSnapshot};
 use crate::provider::{
     CarrierEvidence, ConnectRequest, LengthDelimitedLink, LinkGroup, LinkRequest,
-    ProviderCapabilities, ProviderError, SupportedClientAuthModes, TransportProvider,
-    sanitized_route,
+    ProviderCapabilities, ProviderError, ROUTING_SSH_PROBE_LINK, SupportedClientAuthModes,
+    TransportProvider, sanitized_route,
 };
-use crate::ssh_args::background_ssh_arguments;
-use crate::ssh_control::{SshConnectionShare, SshTarget};
+use crate::ssh_args::{background_ssh_arguments, caller_connect_timeout};
+use crate::ssh_bootstrap::{BootstrapError, RemoteProbe, posix_shell_command};
+use crate::ssh_control::{SshConnectionShare, SshTarget, own_connection_arguments};
 
 const SSH_GRACEFUL_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 /// ssh's ConnectTimeout for a redial (any open after the first). Short, so a
@@ -38,6 +39,8 @@ const STDERR_SETTLE: Duration = Duration::from_millis(250);
 /// What a link's error says before a captured stderr tail, which follows
 /// in double quotes (the tail holds none): `ssh stderr: "<tail>"`.
 pub const SSH_STDERR_MARK: &str = "ssh stderr: ";
+/// The longest `remote-probe --json` line a folded probe reads before the link's frames.
+const FOLDED_PROBE_MAX_BYTES: usize = 64 * 1024;
 
 /// `remote-probe` capability: `remote-link --mux-socket` attaches to that
 /// daemon socket. A remote without it (protocol 5 before 2026-10-10) ignores
@@ -169,6 +172,11 @@ impl TransportProvider for SshProvider {
             closed: AtomicBool::new(false),
             slow_banner: AtomicBool::new(false),
             last_stderr: StdMutex::new(None),
+            first_generation: OnceLock::new(),
+            probe_in_link: request
+                .routing
+                .get(ROUTING_SSH_PROBE_LINK)
+                .is_some_and(|value| value == "1"),
         }))
     }
 }
@@ -216,9 +224,29 @@ struct SshLinkGroup {
     /// The newest run's generation and stderr, read by the next open for a
     /// banner timeout.
     last_stderr: StdMutex<Option<(u64, Arc<StderrTail>)>>,
+    /// The generation of this group's first open: past 0, a redial made this group.
+    first_generation: OnceLock<u64>,
+    /// The connect asked for the probe folded into the link ([`ROUTING_SSH_PROBE_LINK`]): the
+    /// first open runs `remote-probe --json` and then `remote-link` in one remote exec.
+    probe_in_link: bool,
 }
 
 impl SshLinkGroup {
+    /// Whether this open dials the host on its own instead of through the shared master: the
+    /// group was made for a redial (its first open is past the first connect's generation 0),
+    /// and no ssh of this process can prompt ([`SshConnectionShare::fresh_dials`]).
+    ///
+    /// A redial round dials such groups beside one another and beside the link's own group
+    /// (`ClientConnection::race_redial`), and the first whose handshake ends wins. Through the
+    /// master they would all wait on one TCP connection: one the network dropped still looks
+    /// alive until its keepalive gives up, and a new master is opened by one run at a time, so
+    /// a redial sent into a dead network held every later one behind its SYN backoff. Each on
+    /// its own connection, the first dial sent after the network is back carries the link.
+    fn dials_on_its_own(&self, generation: u64, target: &SshTarget) -> bool {
+        *self.first_generation.get_or_init(|| generation) > 0
+            && self.config.connection_share.fresh_dials(target)
+    }
+
     /// The ssh options this open adds before the caller's: a short
     /// ConnectTimeout on a redial (generation past the first connect's 0),
     /// unless the host was slow to send its banner or the caller already
@@ -248,29 +276,6 @@ impl SshLinkGroup {
         }
         vec!["-o".into(), format!("ConnectTimeout={SSH_REDIAL_CONNECT_SECS}")]
     }
-}
-
-/// The ConnectTimeout the caller's ssh arguments set (`-oConnectTimeout=N`
-/// or `-o ConnectTimeout=N`), the first one, as ssh reads it.
-fn caller_connect_timeout(extra_args: &[String]) -> Option<u64> {
-    let mut arguments = extra_args.iter();
-    while let Some(argument) = arguments.next() {
-        if argument == "--" {
-            return None;
-        }
-        let option = match argument.strip_prefix("-o") {
-            Some("") => arguments.next().map(String::as_str),
-            Some(attached) => Some(attached),
-            None => None,
-        };
-        let Some((key, value)) = option.and_then(|option| option.split_once(['=', ' '])) else {
-            continue;
-        };
-        if key.trim().eq_ignore_ascii_case("ConnectTimeout") {
-            return value.trim().parse().ok();
-        }
-    }
-    None
 }
 
 #[async_trait]
@@ -311,26 +316,33 @@ impl LinkGroup for SshLinkGroup {
         // A redial's short ConnectTimeout goes to the shared master too when
         // this open has to start one: that master is the run that dials.
         let connect_timeout = self.connect_timeout_args(request.generation).await;
-        let mut extra_args = self
-            .config
-            .connection_share
-            .client_arguments_opening_with(
-                &SshTarget {
-                    ssh_binary: self.config.ssh_binary.clone(),
-                    destination: self.destination.clone(),
-                    port: self.port,
-                    extra_args: self.config.extra_args.clone(),
-                },
-                &connect_timeout,
-            )
-            .await
-            .map_err(|error| master_open_error(&error, request.generation))?;
+        let target = SshTarget {
+            ssh_binary: self.config.ssh_binary.clone(),
+            destination: self.destination.clone(),
+            port: self.port,
+            extra_args: self.config.extra_args.clone(),
+        };
+        let mut extra_args = if self.dials_on_its_own(request.generation, &target) {
+            own_connection_arguments()
+        } else {
+            self.config
+                .connection_share
+                .client_arguments_opening_with(&target, &connect_timeout)
+                .await
+                .map_err(|error| master_open_error(&error, request.generation))?
+        };
         extra_args.extend(connect_timeout);
         extra_args.extend(self.config.extra_args.iter().cloned());
+        let probing = self.probe_in_link && request.generation == 0;
+        let remote_command = if probing {
+            vec![folded_probe_command(&self.config)]
+        } else {
+            remote_link_command(&self.config)
+        };
         let mut command = Command::new(&self.config.ssh_binary);
         command
             .args(background_ssh_arguments(self.port, &extra_args, &self.destination))
-            .args(remote_link_command(&self.config));
+            .args(remote_command);
         // stderr is always read, for the banner timeout; uncaptured, every
         // byte still goes on to this process's stderr as ssh wrote it.
         command
@@ -355,6 +367,21 @@ impl LinkGroup for SshLinkGroup {
             .map(|stderr| StderrTail::spawn(stderr, !self.config.capture_stderr));
         *self.last_stderr.lock().unwrap_or_else(PoisonError::into_inner) =
             tail.clone().map(|tail| (request.generation, tail));
+        let stdout = if probing {
+            match FoldedProbe::new(stdout).check(&self.config).await {
+                Ok(checked) => checked.into_link_stdout(),
+                Err(refusal) => {
+                    let said = match &tail {
+                        Some(tail) => tail.settled().await,
+                        None => None,
+                    };
+                    let _ = child.start_kill();
+                    return Err(refusal.into_provider_error(said.as_deref()));
+                }
+            }
+        } else {
+            stdout
+        };
         let (stderr, forwarding) =
             if self.config.capture_stderr { (tail, None) } else { (None, tail) };
         let inner = LengthDelimitedLink::new(
@@ -634,6 +661,123 @@ fn remote_link_command(config: &SshProviderConfig) -> Vec<String> {
         command.extend(["--agent-hooks".into(), config.agent_hooks.join(",")]);
     }
     command
+}
+
+/// One remote exec that probes the binary and, only when the probe ran, becomes its link:
+/// `remote-probe --json` prints one JSON line, then `exec` replaces the shell with `remote-link`,
+/// whose frames follow on the same stdout. A relink after a daemon restart or an update checks
+/// the binary it reaches (a downgrade may lack a capability this link needs) without a separate
+/// ssh run and its round trips. Every word is shell-safe (`validate_remote_word`).
+fn folded_probe_command(config: &SshProviderConfig) -> String {
+    posix_shell_command(&format!(
+        "{} remote-probe --json && exec {}",
+        config.remote_binary,
+        remote_link_command(config).join(" ")
+    ))
+}
+
+/// A folded probe's run before its link: the probe line is read and checked first
+/// ([`FoldedProbe::check`]); only a checked run hands its stdout to the link.
+struct FoldedProbe<State> {
+    stdout: ChildStdout,
+    state: State,
+}
+
+/// The probe line is not read yet.
+struct Probing;
+
+/// The probe line was read and the binary may serve this link.
+struct Checked;
+
+/// Why a folded probe refused its link.
+#[derive(Debug)]
+enum ProbeRefusal {
+    /// stdout ended before the probe line: ssh or the remote command failed.
+    Ended,
+    Io(std::io::Error),
+    TooLong,
+    Invalid(serde_json::Error),
+    Incompatible(BootstrapError),
+}
+
+impl FoldedProbe<Probing> {
+    fn new(stdout: ChildStdout) -> Self {
+        Self { stdout, state: Probing }
+    }
+
+    /// Reads the probe line one byte at a time, so no frame byte after it is consumed, and
+    /// checks it with the first connect's rule ([`RemoteProbe::attachable`]).
+    async fn check(
+        mut self,
+        config: &SshProviderConfig,
+    ) -> Result<FoldedProbe<Checked>, ProbeRefusal> {
+        let Probing = self.state;
+        let mut line = Vec::with_capacity(512);
+        loop {
+            let mut byte = [0_u8; 1];
+            match self.stdout.read(&mut byte).await {
+                Ok(0) => return Err(ProbeRefusal::Ended),
+                Ok(_) => {
+                    let [read] = byte;
+                    if read == b'\n' {
+                        break;
+                    }
+                    line.push(read);
+                }
+                Err(error) => return Err(ProbeRefusal::Io(error)),
+            }
+            if line.len() > FOLDED_PROBE_MAX_BYTES {
+                return Err(ProbeRefusal::TooLong);
+            }
+        }
+        let probe: RemoteProbe = serde_json::from_slice(&line).map_err(ProbeRefusal::Invalid)?;
+        probe.attachable(&config.required_remote_capabilities()).map_err(|reason| {
+            ProbeRefusal::Incompatible(BootstrapError::incompatible(&probe, reason))
+        })?;
+        Ok(FoldedProbe { stdout: self.stdout, state: Checked })
+    }
+}
+
+impl FoldedProbe<Checked> {
+    fn into_link_stdout(self) -> ChildStdout {
+        self.stdout
+    }
+}
+
+impl ProbeRefusal {
+    /// A run that ended before its probe line is a lost carrier the link redials, unless ssh's
+    /// stderr says the binary is not there (a person must install it). Any other refusal is
+    /// terminal: the binary on the host cannot serve this link.
+    fn into_provider_error(self, said: Option<&str>) -> ProviderError {
+        let said_suffix =
+            said.map(|said| format!("; {SSH_STDERR_MARK}\"{said}\"")).unwrap_or_default();
+        match self {
+            Self::Ended | Self::Io(_) => {
+                let missing = said.is_some_and(|said| {
+                    let said = said.to_ascii_lowercase();
+                    said.contains("not found") || said.contains("no such file")
+                });
+                let read = match &self {
+                    Self::Io(error) => format!(" ({error})"),
+                    _ => String::new(),
+                };
+                let message =
+                    format!("the remote probe before the link did not answer{read}{said_suffix}");
+                if missing {
+                    ProviderError::Configuration(message)
+                } else {
+                    ProviderError::Link(LinkError::Transport(message))
+                }
+            }
+            Self::TooLong => ProviderError::Configuration(format!(
+                "the remote probe before the link printed more than {FOLDED_PROBE_MAX_BYTES} bytes"
+            )),
+            Self::Invalid(error) => {
+                ProviderError::Configuration(format!("remote probe was invalid: {error}"))
+            }
+            Self::Incompatible(error) => ProviderError::Configuration(error.to_string()),
+        }
+    }
 }
 
 /// Provider ids travel inside the remote shell command, so they stay plain words.

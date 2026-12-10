@@ -924,7 +924,7 @@ async fn run_client(
         let socket = Arc::new(socket_preparation.bind()?);
         // The SSH route behind this socket, so a CLI at a version-skew dead
         // end can name the exact upgrade command (cli/skew.rs, cx-ytw1).
-        let route_record = link_sidecars::write_tunnel_route(&local_socket, &route);
+        let mut route_record = link_sidecars::write_tunnel_route(&local_socket, &route);
         let mut sidecars = sidecars.attach(&connection, &multiplexer);
         let (mut link, sessions) =
             link.linked(LinkedSession { connection, multiplexer, route: route.clone() });
@@ -940,7 +940,7 @@ async fn run_client(
             .map_err(|_| anyhow!("remote client owner stopped during startup"))?;
 
         let mut linked_at = std::time::Instant::now();
-        let mut backoff = Duration::ZERO;
+        let mut pacing = link_life::RelinkPacing::default();
         let outcome = loop {
             let session = link.session().clone();
             let message = match link_life::serve_session(&session, &socket, &mut shutdown).await {
@@ -959,7 +959,7 @@ async fn run_client(
                 break Err(anyhow!("remote connection terminated: {message}"));
             }
             let lost = link.lost(message);
-            backoff = link_life::relink_backoff(linked_at.elapsed(), backoff);
+            let backoff = pacing.wait(linked_at.elapsed());
             eprintln!(
                 "{}: {}; opening a new session to the same terminals",
                 link_life::RELINKING_LINE,
@@ -987,12 +987,21 @@ async fn run_client(
             .await
             {
                 Ok((connection, route)) => {
+                    // The record names the route the link is on now: a relink may land on
+                    // another route of the list, or on one that is not SSH (no record then).
+                    if let Some(record) = route_record.take() {
+                        let _ = fs::remove_file(record);
+                    }
+                    route_record = link_sidecars::write_tunnel_route(&local_socket, &route);
                     let multiplexer =
                         ServiceMultiplexer::new(connection.clone(), EndpointRole::Client);
                     sidecars.relink(&connection, &multiplexer).await;
                     link = relinking.linked(LinkedSession { connection, multiplexer, route });
                     linked_at = std::time::Instant::now();
                 }
+                // The owner stopped the link while the relink dialed: that is a clean stop,
+                // not a failed relink.
+                Err(_) if *shutdown.borrow() => break Ok(()),
                 Err(error) => {
                     break Err(
                         error.context("the host lost this session and a new one did not open")
@@ -1553,6 +1562,18 @@ async fn bootstrap_initial_ssh_route(
     }
 }
 
+/// The route's SSH runs may dial on their own beside the shared connection
+/// (`SshConnectionShare::fresh_dials`).
+fn ssh_fresh_dials(endpoint: &Url, ssh: &SshProviderConfig) -> bool {
+    let Ok((destination, port)) = ssh_bootstrap_destination(endpoint) else { return false };
+    ssh.connection_share.fresh_dials(&cmux_remote::ssh_control::SshTarget {
+        ssh_binary: ssh.ssh_binary.clone(),
+        destination,
+        port,
+        extra_args: ssh.extra_args.clone(),
+    })
+}
+
 /// Opens (or reuses) the route's shared SSH connection: the same target the
 /// bootstrap and the carrier links use, so they all ride on it.
 async fn open_shared_ssh_connection(endpoint: &Url, ssh: &SshProviderConfig) -> anyhow::Result<()> {
@@ -1835,6 +1856,25 @@ impl ReconnectGroupSource for RuntimeReconnectGroups {
         Some(routes.saturating_sub(1))
     }
 
+    /// Every route this client can authenticate on is SSH, and its runs dial on their own
+    /// connection (`SshConnectionShare::fresh_dials`): each new group is a new `ssh` and TCP
+    /// connection, so a redial races fresh dials of its route.
+    fn redials_afresh(&self) -> bool {
+        let auth = followup_auth_kind(&self.options.auth);
+        let mut routes = self
+            .options
+            .routes
+            .iter()
+            .filter(|candidate| candidate.supports_client_auth(auth))
+            .peekable();
+        self.race.is_some()
+            && routes.peek().is_some()
+            && routes.all(|candidate| {
+                candidate.endpoint.scheme() == "ssh"
+                    && ssh_fresh_dials(&candidate.endpoint, &self.options.ssh)
+            })
+    }
+
     async fn next_group(&self) -> Result<Arc<dyn LinkGroup>, ProviderError> {
         self.options.ssh.connection_share.retry_unavailable();
         let attempt = RuntimeReconnectRouteAttempt {
@@ -2065,10 +2105,12 @@ impl ReconnectRouteAttempt<Arc<dyn LinkGroup>> for RuntimeReconnectRouteAttempt<
             })?;
             self.prepared_ssh[index].store(true, Ordering::Release);
         }
-        if endpoint.scheme() == "ssh" {
-            // A master lost with the network authenticates again here, out of
-            // the attempt budget: a person may be typing a password, and a
-            // 15 s cut would kill ssh and prompt again each attempt.
+        // A master lost with the network authenticates again here, out of the attempt budget:
+        // a person may be typing a password, and a 15 s cut would kill ssh and prompt again each
+        // attempt. A redial whose runs cannot prompt dials on its own connection instead
+        // (`SshConnectionShare::fresh_dials`): opening a master here would hold every fresh dial
+        // of the round behind one TCP connect.
+        if endpoint.scheme() == "ssh" && !ssh_fresh_dials(&endpoint, &self.options.ssh) {
             tokio::select! {
                 result = open_shared_ssh_connection(&endpoint, &self.options.ssh) => {
                     result.map_err(|error| ProviderError::Transport(format!(

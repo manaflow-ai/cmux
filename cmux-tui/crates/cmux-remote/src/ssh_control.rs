@@ -18,7 +18,7 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
@@ -26,7 +26,12 @@ use cmux_process::{Child, Command, GroupTether, Stdio};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt};
 use tokio::sync::Mutex;
 
-use crate::ssh_args::{caller_manages_connection_sharing, private_master_ssh_arguments};
+use futures_util::StreamExt as _;
+use futures_util::stream::FuturesUnordered;
+
+use crate::ssh_args::{
+    caller_connect_timeout, caller_manages_connection_sharing, private_master_ssh_arguments,
+};
 
 /// How long the master may take to connect and authenticate. A person types
 /// the password in this window, so it is far longer than a command timeout;
@@ -56,6 +61,18 @@ pub struct SshTarget {
 const STDERR_TAIL_BYTES: usize = 2048;
 /// How long a master that ended waits for ssh's last stderr words.
 const STDERR_SETTLE: Duration = Duration::from_millis(250);
+/// A master open that no person can answer ([`ssh_can_prompt`]) starts another ssh beside the
+/// pending ones this often while none is ready ([`open_master`]).
+const MASTER_HEDGE_STAGGER: Duration = Duration::from_millis(750);
+/// The most ssh runs one master open keeps in flight.
+const MASTER_HEDGE_IN_FLIGHT: usize = 4;
+/// The most ssh runs one master open starts; then it fails with the last error.
+const MASTER_HEDGE_ATTEMPTS: usize = 8;
+/// ssh's ConnectTimeout for each run of a hedged open, unless the caller set one.
+const MASTER_HEDGE_CONNECT_SECS: u64 = 3;
+/// What ssh says when the host answered TCP but not with its banner in time: a slow host, so
+/// later opens keep the caller's timeout.
+const SSH_BANNER_TIMEOUT: &str = "timed out during banner exchange";
 
 /// Why the shared connection could not be opened.
 #[derive(Debug)]
@@ -244,6 +261,12 @@ struct ShareInner {
     masters: Mutex<HashMap<SshTarget, SharedTarget>>,
     reconnect_generation: AtomicU64,
     clock: Arc<SshAuthClock>,
+    /// Set once a hedged open timed out on a host's banner: later runs get no short
+    /// ConnectTimeout of ours.
+    slow_banner: AtomicBool,
+    /// Runs may dial on their own when no person can answer ssh
+    /// ([`SshConnectionShare::with_unattended_dials`]).
+    unattended: bool,
 }
 
 impl fmt::Debug for SshConnectionShare {
@@ -265,6 +288,8 @@ impl SshConnectionShare {
                     masters: Mutex::new(HashMap::new()),
                     reconnect_generation: AtomicU64::new(0),
                     clock: Arc::new(SshAuthClock::default()),
+                    slow_banner: AtomicBool::new(false),
+                    unattended: false,
                 })),
             }
         } else {
@@ -276,9 +301,35 @@ impl SshConnectionShare {
         Self { inner: None }
     }
 
+    /// When no ssh of this process can prompt, this share's runs may dial the host on their
+    /// own: a master open is hedged (several ssh runs beside one another, the first that
+    /// authenticates wins, [`open_master`]), and a redial's runs skip the master
+    /// ([`Self::fresh_dials`]). For a caller that owns its link (`remote connect`); off, every
+    /// run goes through one master as before.
+    pub fn with_unattended_dials(mut self) -> Self {
+        if let Some(inner) = self.inner.as_mut().and_then(Arc::get_mut) {
+            inner.unattended = true;
+        }
+        self
+    }
+
     /// The clock of authentication time, or `None` when sharing is off.
     pub fn auth_clock(&self) -> Option<Arc<SshAuthClock>> {
         self.inner.as_ref().map(|inner| Arc::clone(&inner.clock))
+    }
+
+    /// Whether a run for `target` may dial the host on its own, with its own TCP connection
+    /// beside the shared master: sharing is on with unattended dials
+    /// ([`Self::with_unattended_dials`]), the caller does not manage sharing, and no ssh
+    /// of this process can ask a person anything ([`ssh_can_prompt`]). Then the master
+    /// authenticated with nothing a person typed, so a run on its own authenticates the same
+    /// way, and several can dial at once without asking for a password once each. A redial
+    /// does that: a master whose connection the network dropped still looks alive until its
+    /// keepalive gives up (45 s), and every run sent through it waits that long.
+    pub fn fresh_dials(&self, target: &SshTarget) -> bool {
+        self.inner.as_ref().is_some_and(|inner| inner.unattended)
+            && !caller_manages_connection_sharing(&target.extra_args)
+            && !ssh_can_prompt()
     }
 
     /// Retry unavailable control sockets on the next reconnect, while keeping
@@ -337,7 +388,7 @@ impl SshConnectionShare {
         }
         *shared = None;
         let _clock = inner.clock.begin();
-        match ControlMaster::open(target, open_args).await? {
+        match open_master(target, open_args, inner.unattended, &inner.slow_banner).await? {
             Some(master) => {
                 let arguments = master.client_arguments();
                 *shared = Some(Shared::Master(Box::new(master)));
@@ -349,6 +400,92 @@ impl SshConnectionShare {
             }
         }
     }
+}
+
+/// Opens a control master for `target`. When ssh can ask a person something, one run (a
+/// second would prompt again); one run too when the share does not allow unattended dials.
+/// Otherwise the open is hedged like a redial round: a new ssh,
+/// with its own TCP connection and a short ConnectTimeout, starts every
+/// [`MASTER_HEDGE_STAGGER`] while none is ready (at most [`MASTER_HEDGE_IN_FLIGHT`] at once and
+/// [`MASTER_HEDGE_ATTEMPTS`] in all), and the first that authenticates wins; dropping the others
+/// ends their ssh. A single ssh sent while the path was black-holed waits out TCP's SYN backoff
+/// (seconds between retransmits) after the path comes back; a fresh SYN every stagger connects
+/// within one stagger. A refusal (a key, a host key, a bad configuration) ends the open at once;
+/// a transient failure (no route, a timed out connect) lets the next run go on.
+async fn open_master(
+    target: &SshTarget,
+    open_args: &[String],
+    unattended: bool,
+    slow_banner: &AtomicBool,
+) -> Result<Option<ControlMaster>, SshConnectionError> {
+    if !unattended || ssh_can_prompt() {
+        return ControlMaster::open(target, open_args).await;
+    }
+    let mut pending = FuturesUnordered::new();
+    let mut started = 0_usize;
+    let mut next_start = tokio::time::Instant::now();
+    let mut last_error = None;
+    loop {
+        let can_start = started < MASTER_HEDGE_ATTEMPTS && pending.len() < MASTER_HEDGE_IN_FLIGHT;
+        if can_start && tokio::time::Instant::now() >= next_start {
+            let arguments = hedged_open_arguments(target, open_args, slow_banner);
+            pending.push(async move { ControlMaster::open(target, &arguments).await });
+            started += 1;
+            next_start = tokio::time::Instant::now() + MASTER_HEDGE_STAGGER;
+            continue;
+        }
+        if pending.is_empty() && !can_start {
+            return Err(last_error.unwrap_or(SshConnectionError::Timeout));
+        }
+        tokio::select! {
+            Some(result) = pending.next() => match result {
+                Ok(master) => return Ok(master),
+                Err(error) if error.is_transient() => {
+                    if matches!(&error, SshConnectionError::Exited { stderr, .. }
+                        if stderr.to_ascii_lowercase().contains(SSH_BANNER_TIMEOUT))
+                    {
+                        slow_banner.store(true, Ordering::Release);
+                    }
+                    last_error = Some(error);
+                }
+                Err(error) => return Err(error),
+            },
+            () = tokio::time::sleep_until(next_start), if can_start => {}
+        }
+    }
+}
+
+/// One hedged run's options: the caller's, plus a short ConnectTimeout unless the caller or the
+/// target set one or a host was slow to send its banner. OpenSSH keeps the first value it reads.
+fn hedged_open_arguments(
+    target: &SshTarget,
+    open_args: &[String],
+    slow_banner: &AtomicBool,
+) -> Vec<String> {
+    let mut arguments = open_args.to_vec();
+    if caller_connect_timeout(open_args).is_none()
+        && caller_connect_timeout(&target.extra_args).is_none()
+        && !slow_banner.load(Ordering::Acquire)
+    {
+        arguments.extend(["-o".into(), format!("ConnectTimeout={MASTER_HEDGE_CONNECT_SECS}")]);
+    }
+    arguments
+}
+
+/// Whether an ssh this process starts can ask a person for a password or a passphrase: it
+/// has a terminal (`/dev/tty`), or `SSH_ASKPASS` names a program that asks.
+pub fn ssh_can_prompt() -> bool {
+    cmux_process::has_controlling_terminal()
+        || std::env::var_os("SSH_ASKPASS").is_some_and(|program| !program.is_empty())
+}
+
+/// The options that make one run dial the host on its own: no control master of ours or the
+/// person's, and no prompt (a run that could prompt never dials on its own,
+/// [`SshConnectionShare::fresh_dials`]).
+pub fn own_connection_arguments() -> Vec<String> {
+    ["-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "BatchMode=yes"]
+        .map(String::from)
+        .to_vec()
 }
 
 /// What the share holds for one target.

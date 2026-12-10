@@ -219,3 +219,26 @@ fn option_keyword_and_value(option: &str) -> Option<(&str, &str)> {
     let value = rest.strip_prefix('=').unwrap_or(rest).split_ascii_whitespace().next()?;
     Some((keyword, value.trim_matches('"')))
 }
+
+/// The ConnectTimeout the caller's ssh arguments set (`-oConnectTimeout=N`
+/// or `-o ConnectTimeout=N`), the first one, as ssh reads it.
+pub(crate) fn caller_connect_timeout(extra_args: &[String]) -> Option<u64> {
+    let mut arguments = extra_args.iter();
+    while let Some(argument) = arguments.next() {
+        if argument == "--" {
+            return None;
+        }
+        let option = match argument.strip_prefix("-o") {
+            Some("") => arguments.next().map(String::as_str),
+            Some(attached) => Some(attached),
+            None => None,
+        };
+        let Some((key, value)) = option.and_then(|option| option.split_once(['=', ' '])) else {
+            continue;
+        };
+        if key.trim().eq_ignore_ascii_case("ConnectTimeout") {
+            return value.trim().parse().ok();
+        }
+    }
+    None
+}

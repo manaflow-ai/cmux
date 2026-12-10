@@ -238,6 +238,15 @@ pub trait ReconnectGroupSource: Send + Sync {
         None
     }
 
+    /// Whether a new group of the link's own route is a new transport connection that leaves
+    /// the old one alone (an SSH route whose runs dial on their own: a new `ssh` and TCP
+    /// connection each). Then a redial with no other route still races: fresh dials of its one
+    /// route leave beside the one in flight ([`ClientConnection::race_redial`]'s waves), so a
+    /// dial sent into a dead network never holds the link once the network is back.
+    fn redials_afresh(&self) -> bool {
+        false
+    }
+
     /// A live group already dialed on another route (a warm standby), taken for the redial
     /// about to start. A recovery tries it before the group that just failed, so a dead route
     /// is never redialed first. `None` (the default): no standby, redial as before.
@@ -575,6 +584,11 @@ impl ClientConnection {
         *self.last_action.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
             Instant::now();
         self.quiet.send_if_modified(|quiet| std::mem::replace(quiet, false));
+        // A person's act on a link that is down (a key, a new tab, a request) is a trigger: a
+        // recovery dials afresh now instead of at its next wave or after its backoff.
+        if *self.state.borrow() != ConnectionState::Connected {
+            self.actions.send_modify(|count| *count = count.wrapping_add(1));
+        }
     }
 
     /// The gate's look time while the link has had no application send for
@@ -1249,7 +1263,9 @@ impl ClientConnection {
     /// `attempts_per_recovery` redials: the first at once, then after the
     /// jittered `initial_delay` and four times that. Then the recovery parks
     /// until a caller action, a network change or the jittered
-    /// `maximum_delay`, whichever is first. Every redial spends a budget
+    /// `maximum_delay`, whichever is first. An action or a network change
+    /// ends any of these waits at once: the backoff is only for a link that
+    /// nobody waits on and whose network did not change. Every redial spends a budget
     /// token. A network change abandons a dial in flight and dials again.
     async fn recover_locked(
         &self,
@@ -1529,7 +1545,8 @@ impl ClientConnection {
                         biased;
                         _ = close_state.changed() => return Err(ConnectionError::Closed),
                         _ = network.changed() => true,
-                        _ = actions.changed(), if parking => true,
+                        // A person acted: the backoff is only for a link nobody waits on.
+                        _ = actions.changed() => true,
                         next = back => {
                             group = next;
                             true
@@ -1707,6 +1724,8 @@ const REDIAL_WAVE: Duration = Duration::from_millis(750);
 const REDIAL_WAVE_PASSES: usize = 4;
 /// Handshakes a round keeps in flight once waves add to them.
 const REDIAL_WAVE_RACERS: usize = 6;
+/// The shortest time between two fresh dials a person's acts start in one round.
+const ACT_WAVE_GAP: Duration = Duration::from_millis(200);
 
 /// The wave interval: [`REDIAL_WAVE`], or `CMUX_REMOTE_REDIAL_WAVE_MS` (0: no waves, and a
 /// network change ends the round as before).

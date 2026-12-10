@@ -117,7 +117,7 @@ impl LinkCell {
         self.phase.send_replace(LinkPhase::Closed);
     }
 
-    /// A caller waits on the link: a parked first dial dials now (still within its budget).
+    /// A caller waits on the link: a waiting first dial dials now (still within its budget).
     pub fn wake(&self) {
         self.actions.send_modify(|count| *count = count.wrapping_add(1));
     }
@@ -260,7 +260,8 @@ impl LinkCell {
                 policy.retry_delay(delay)
             };
             // Any change seen before this wait counts: a caller's wait while an attempt was in
-            // flight still wakes the park.
+            // flight still ends the wait. A caller's wait ends any wait, a park or a burst's
+            // short delay: a person is waiting on this link now.
             let woken = tokio::select! {
                 biased;
                 () = until(deadline) => {
@@ -270,7 +271,7 @@ impl LinkCell {
                     network.borrow_and_update();
                     true
                 }
-                Ok(()) = actions.changed(), if parking => {
+                Ok(()) = actions.changed() => {
                     actions.borrow_and_update();
                     true
                 }

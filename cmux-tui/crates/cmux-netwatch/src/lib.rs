@@ -20,6 +20,10 @@
 //! Nor does the macOS kernel deliver network events of a subclass that is never a change (an IPv6
 //! router advertisement, link quality): each socket is filtered to one subclass that can be.
 //!
+//! On Linux a wake from sleep (or a set clock) is a change too, whatever the addresses are: a
+//! realtime timer cancelled when the clock is set, which the kernel does on resume. macOS has no
+//! such kernel event on this socket; its app forwards a wake to the link as a person's act.
+//!
 //! Each change bumps a generation. A link phase that starts later (the first connect, a
 //! recovery) does not subscribe afresh, which would mark a change made in between as seen: the
 //! owner takes one receiver before its first dial and keeps it, so a change made while it was
@@ -260,6 +264,7 @@ fn run_until(
                     first = Some(Instant::now());
                 }
             }
+            Read::Wake => changed(),
             Read::Quiet => {
                 if due.is_none() {
                     woke_idle();
@@ -341,6 +346,10 @@ pub fn usable() -> Option<Usable> {
 
 enum Read {
     Message(usize),
+    /// The computer woke from sleep, or its clock was set (Linux: a cancel-on-set timer on the
+    /// realtime clock, which the kernel fires on resume): a change whatever the addresses are,
+    /// since every connection may have died while it slept.
+    Wake,
     Quiet,
     /// The owner's wake pipe hung up: the last `NetworkWatch` dropped.
     Ended,
@@ -354,7 +363,8 @@ mod imp {
     use std::time::Duration;
 
     /// The kernel sockets the watch waits on: one on Linux, one per event subclass on macOS.
-    pub struct Socket(pub Vec<OwnedFd>);
+    /// Linux adds a wake clock ([`open_wake_clock`]); `None` elsewhere or when it cannot open.
+    pub struct Socket(pub Vec<OwnedFd>, pub Option<OwnedFd>);
 
     /// macOS: the kernel's network events (`PF_SYSTEM`, the source configd watches addresses
     /// with), filtered in the kernel to the subclasses that can be a change ([`subclasses`]), one
@@ -366,7 +376,7 @@ mod imp {
     #[cfg(target_os = "macos")]
     pub fn open() -> Option<Socket> {
         let fds: Option<Vec<OwnedFd>> = subclasses().into_iter().map(open_subclass).collect();
-        fds.map(Socket)
+        fds.map(|fds| Socket(fds, None))
     }
 
     /// One kernel event socket that the kernel filters to `subclass` of the network class.
@@ -444,7 +454,42 @@ mod imp {
                 size_of::<libc::sockaddr_nl>() as libc::socklen_t,
             )
         };
-        (bound == 0).then(|| Socket(vec![socket]))
+        (bound == 0).then(|| Socket(vec![socket], open_wake_clock()))
+    }
+
+    /// A timer on the realtime clock that never expires but is cancelled whenever the clock is
+    /// set: the kernel sets it on resume from suspend (`timerfd_resume`), as for a manual
+    /// `settimeofday`. Its fd is readable then ([`super::Read::Wake`]). No polling.
+    #[cfg(target_os = "linux")]
+    fn open_wake_clock() -> Option<OwnedFd> {
+        // SAFETY: plain timerfd_create(2); the fd is owned below.
+        let fd = unsafe {
+            libc::timerfd_create(libc::CLOCK_REALTIME, libc::TFD_CLOEXEC | libc::TFD_NONBLOCK)
+        };
+        if fd < 0 {
+            return None;
+        }
+        // SAFETY: a valid fd this function just opened and nothing else owns.
+        let clock = unsafe { OwnedFd::from_raw_fd(fd) };
+        arm_wake_clock(&clock).then_some(clock)
+    }
+
+    /// Arms (or re-arms, after a set) the wake clock: an absolute expiry at the clock's end.
+    #[cfg(target_os = "linux")]
+    fn arm_wake_clock(clock: &OwnedFd) -> bool {
+        let spec = libc::itimerspec {
+            it_interval: libc::timespec { tv_sec: 0, tv_nsec: 0 },
+            it_value: libc::timespec { tv_sec: libc::time_t::MAX, tv_nsec: 0 },
+        };
+        // SAFETY: a valid timerfd and an itimerspec that lives through the call.
+        unsafe {
+            libc::timerfd_settime(
+                clock.as_raw_fd(),
+                libc::TFD_TIMER_ABSTIME | libc::TFD_TIMER_CANCEL_ON_SET,
+                &spec,
+                std::ptr::null_mut(),
+            ) == 0
+        }
     }
 
     /// One message, none within `wait` (None: no timeout), or the owner's end.
@@ -454,8 +499,10 @@ mod imp {
         buf: &mut [u8],
         wait: Option<Duration>,
     ) -> Read {
-        // The owner's pipe first, then each kernel socket.
+        // The owner's pipe first, then the wake clock, then each kernel socket.
+        let clock = socket.1.as_ref().map(AsRawFd::as_raw_fd);
         let mut polls: Vec<libc::pollfd> = std::iter::once(ended.0.as_raw_fd())
+            .chain(clock)
             .chain(socket.0.iter().map(AsRawFd::as_raw_fd))
             .map(|fd| libc::pollfd { fd, events: libc::POLLIN, revents: 0 })
             .collect();
@@ -477,6 +524,32 @@ mod imp {
         // Nothing is ever written to the pipe: any event on it is the write end closing.
         if pipe.revents != 0 {
             return Read::Ended;
+        }
+        let (clock_poll, sockets) = match clock {
+            Some(_) => match sockets.split_first() {
+                Some((clock_poll, sockets)) => (Some(clock_poll), sockets),
+                None => return Read::Failed,
+            },
+            None => (None, sockets),
+        };
+        if clock_poll.is_some_and(|poll| poll.revents != 0) {
+            #[cfg(target_os = "linux")]
+            if let Some(clock) = socket.1.as_ref() {
+                let mut expirations = [0_u8; 8];
+                // SAFETY: reads at most 8 bytes into `expirations`. A set clock answers
+                // ECANCELED; either way the timer is armed again below.
+                let _ = unsafe {
+                    libc::read(
+                        clock.as_raw_fd(),
+                        expirations.as_mut_ptr().cast(),
+                        expirations.len(),
+                    )
+                };
+                if !arm_wake_clock(clock) {
+                    return Read::Failed;
+                }
+            }
+            return Read::Wake;
         }
         let Some(ready) = sockets.iter().find(|poll| poll.revents & libc::POLLIN != 0) else {
             return if sockets.iter().all(|poll| poll.revents == 0) {

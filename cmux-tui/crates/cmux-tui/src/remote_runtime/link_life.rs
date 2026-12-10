@@ -26,6 +26,7 @@ use anyhow::anyhow;
 use cmux_remote::bridge::serve_mux_bridge;
 use cmux_remote::connection::ClientConnection;
 use cmux_remote::crypto::ClientAuthMode;
+use cmux_remote::provider::ROUTING_SSH_PROBE_LINK;
 use cmux_remote::service::ServiceMultiplexer;
 use cmux_remote_protocol::SessionId;
 use tokio::sync::{oneshot, watch};
@@ -135,8 +136,12 @@ impl Link<Relinking> {
 /// spent on the first connect, which enrolled this client); the daemon key the lost session
 /// proved, so a relink never reaches another daemon; and no `--upgrade` and no SSH bootstrap (the
 /// host already has the binary the link ran, and a probe could reinstall over a binary a person
-/// replaced on purpose). The reconnect policy is the link's own: with no bound (the default) a
-/// cut of any length ends linked again; a bound the owner set still ends the link.
+/// replaced on purpose). The binary is still checked: unless the key's forced command runs the
+/// link whatever the client asks, an SSH relink runs `remote-probe` in the same remote exec as its
+/// link ([`ROUTING_SSH_PROBE_LINK`]), so a binary that lacks a capability this link needs (a
+/// downgrade) is refused as the first connect would refuse it, at no extra round trip. The
+/// reconnect policy is the link's own: with no bound (the default) a cut of any length ends
+/// linked again; a bound the owner set still ends the link.
 pub(super) fn relink_options(
     options: &ClientRuntimeOptions,
     lost: &LinkedSession,
@@ -149,31 +154,54 @@ pub(super) fn relink_options(
     next.expected_daemon = Some(lost.connection.daemon_public_key());
     next.daemon_took_ik = lost.connection.daemon_takes_ik();
     next.ssh_bootstrap.upgrade = false;
+    if !options.ssh_bootstrap.forced_command {
+        for route in &mut next.routes {
+            if route.endpoint.scheme() == "ssh" {
+                route.routing.insert(ROUTING_SSH_PROBE_LINK.into(), "1".into());
+            }
+        }
+    }
     next.ssh_bootstrap.forced_command = true;
     next
 }
 
-/// A session that lived at least this long before it was lost is relinked at once.
-const RELINK_STABLE: std::time::Duration = std::time::Duration::from_secs(60);
-/// The first wait before a relink after a session that lived less than [`RELINK_STABLE`].
+/// A session lost before it lived this long counts toward a crash loop.
+const RELINK_QUICK: std::time::Duration = std::time::Duration::from_secs(10);
+/// This many quick losses in a row is a crash loop: from then on a relink waits.
+const RELINK_LOOP: u32 = 3;
+/// The first wait before a relink in a crash loop.
 const RELINK_FIRST_BACKOFF: std::time::Duration = std::time::Duration::from_secs(1);
 /// The longest wait between relinks.
 const RELINK_MAX_BACKOFF: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// How long to wait before the next relink. A session that lived [`RELINK_STABLE`] relinks at
-/// once (a daemon restart, a long cut: the terminal must be usable again in under a second). A
-/// daemon that keeps losing new sessions (a crash loop) gets a doubling wait, so the link does
-/// not open session after session on it.
-pub(super) fn relink_backoff(
-    lived: std::time::Duration,
-    previous: std::time::Duration,
-) -> std::time::Duration {
-    if lived >= RELINK_STABLE {
-        std::time::Duration::ZERO
-    } else if previous.is_zero() {
-        RELINK_FIRST_BACKOFF
-    } else {
-        previous.saturating_mul(2).min(RELINK_MAX_BACKOFF)
+/// When a link relinks a lost session. A daemon restart or an update relinks at once, however
+/// young the lost session was: the terminal must be usable again in under a second, and a
+/// person may restart the daemon twice in a row. Only a daemon that keeps losing new sessions
+/// ([`RELINK_LOOP`] in a row, each younger than [`RELINK_QUICK`]: a crash loop) gets a doubling
+/// wait, so the link does not open session after session on it.
+#[derive(Debug, Default)]
+pub(super) struct RelinkPacing {
+    quick: u32,
+    backoff: std::time::Duration,
+}
+
+impl RelinkPacing {
+    /// The wait before relinking a session that lived `lived`.
+    pub(super) fn wait(&mut self, lived: std::time::Duration) -> std::time::Duration {
+        if lived >= RELINK_QUICK {
+            *self = Self::default();
+            return std::time::Duration::ZERO;
+        }
+        self.quick = self.quick.saturating_add(1);
+        if self.quick < RELINK_LOOP {
+            return std::time::Duration::ZERO;
+        }
+        self.backoff = if self.backoff.is_zero() {
+            RELINK_FIRST_BACKOFF
+        } else {
+            self.backoff.saturating_mul(2).min(RELINK_MAX_BACKOFF)
+        };
+        self.backoff
     }
 }
 

@@ -161,6 +161,39 @@ pub struct RemoteProbe {
     pub capabilities: Vec<String>,
 }
 
+impl RemoteProbe {
+    /// The link rule: the binary this probe describes is cmux-tui, frames the link like this
+    /// build, and has every `required` capability. The first connect checks it after its own
+    /// `remote-probe`; a relink checks it in the same remote exec as its link
+    /// (`SshProviderConfig::probe_in_link`).
+    pub fn attachable(&self, required: &[String]) -> Result<(), Incompatibility> {
+        if self.app != "cmux-tui" {
+            return Err(Incompatibility::WrongApp { app: self.app.clone() });
+        }
+        // Graceful skew: a remote of another protocol version still links. One that negotiates
+        // the link's version (hq RFD 0224) links on any overlap; an older one frames at its
+        // newest, so each side must decode the other's newest.
+        let remote = ProtocolRange::of_peer(self.remote_protocol, self.remote_protocol_min);
+        let links = if self.capabilities.iter().any(|c| c == REMOTE_NEGOTIATED_FRAMES_CAPABILITY) {
+            ProtocolRange::ours().common(remote).is_some()
+        } else {
+            ProtocolRange::ours().frames_interoperate(remote)
+        };
+        if !links {
+            return Err(Incompatibility::RemoteProtocol {
+                remote: self.remote_protocol,
+                local: REMOTE_PROTOCOL_VERSION,
+            });
+        }
+        if let Some(missing) =
+            required.iter().find(|capability| !self.capabilities.contains(capability))
+        {
+            return Err(Incompatibility::MissingCapability { capability: missing.clone() });
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BootstrapOutcome {
     AlreadyInstalled,
@@ -203,18 +236,23 @@ impl SshBootstrapper {
         if output.status == 127 || output.status == 126 {
             return Ok(None);
         }
+        let stderr = String::from_utf8_lossy(&output.stderr);
         if output.status != 0 {
-            let stderr = String::from_utf8_lossy(&output.stderr);
             if windows_command_shell_error(&stderr) {
                 return Err(BootstrapError::WindowsRequiresWsl);
             }
-            if stderr.contains("not found") || stderr.contains("No such file") {
+            if binary_missing(&stderr) {
                 return Ok(None);
             }
             return Err(BootstrapError::Remote {
                 status: output.status,
                 stderr: sanitize(&stderr),
             });
+        }
+        // Some SSH servers report every command's exit status as 0: a missing binary then
+        // shows only as the shell's words on stderr, with nothing on stdout.
+        if output.stdout.iter().all(u8::is_ascii_whitespace) && binary_missing(&stderr) {
+            return Ok(None);
         }
         let probe = serde_json::from_slice::<RemoteProbe>(&output.stdout)
             .map_err(BootstrapError::ProbeJson)?;
@@ -653,33 +691,7 @@ impl SshBootstrapper {
     /// not install (`--no-install`); the app's `InstallNeed` applies the
     /// same rule before it starts a link.
     fn attachable(&self, probe: &RemoteProbe) -> Result<(), Incompatibility> {
-        if probe.app != "cmux-tui" {
-            return Err(Incompatibility::WrongApp { app: probe.app.clone() });
-        }
-        // Graceful skew: a remote of another protocol version still links. One that negotiates
-        // the link's version (hq RFD 0224) links on any overlap; an older one frames at its
-        // newest, so each side must decode the other's newest.
-        let remote = ProtocolRange::of_peer(probe.remote_protocol, probe.remote_protocol_min);
-        let links = if probe.capabilities.iter().any(|c| c == REMOTE_NEGOTIATED_FRAMES_CAPABILITY) {
-            ProtocolRange::ours().common(remote).is_some()
-        } else {
-            ProtocolRange::ours().frames_interoperate(remote)
-        };
-        if !links {
-            return Err(Incompatibility::RemoteProtocol {
-                remote: probe.remote_protocol,
-                local: REMOTE_PROTOCOL_VERSION,
-            });
-        }
-        if let Some(missing) = self
-            .config
-            .required_capabilities
-            .iter()
-            .find(|capability| !probe.capabilities.contains(capability))
-        {
-            return Err(Incompatibility::MissingCapability { capability: missing.clone() });
-        }
-        Ok(())
+        probe.attachable(&self.config.required_capabilities)
     }
 
     /// The install rule: the remote binary is the exact distribution (and,
@@ -872,7 +884,7 @@ impl SshBootstrapper {
 /// them inside single quotes), newlines (tcsh rejects them inside quotes) or
 /// `!` (csh history), so every caller builds its script from validated,
 /// shell-safe values on one line.
-fn posix_shell_command(script: &str) -> String {
+pub(crate) fn posix_shell_command(script: &str) -> String {
     debug_assert!(
         !script.contains(['\\', '\n', '!']),
         "remote script is not portable across login shells: {script}"
@@ -1060,6 +1072,13 @@ fn normalize_arch(value: &str) -> String {
 /// or external command"), Windows PowerShell ("... as the name of a cmdlet", category
 /// CommandNotFoundException) or PowerShell 7 ("... as a name of a cmdlet"). PowerShell wraps
 /// its message at the console width, so whitespace runs count as one space.
+/// The remote shell said the probed binary is not there: `sh: 1: X: not found`, bash's
+/// `command not found`, zsh's `no such file or directory: X`.
+fn binary_missing(stderr: &str) -> bool {
+    let stderr = stderr.to_ascii_lowercase();
+    stderr.contains("not found") || stderr.contains("no such file")
+}
+
 fn windows_command_shell_error(stderr: &str) -> bool {
     let text = stderr.to_ascii_lowercase().split_whitespace().collect::<Vec<_>>().join(" ");
     [
@@ -1193,7 +1212,7 @@ impl Incompatibility {
 }
 
 impl BootstrapError {
-    fn incompatible(probe: &RemoteProbe, reason: Incompatibility) -> Self {
+    pub(crate) fn incompatible(probe: &RemoteProbe, reason: Incompatibility) -> Self {
         Self::Incompatible {
             version: probe.version.clone(),
             build_identity: probe.build_identity.clone(),

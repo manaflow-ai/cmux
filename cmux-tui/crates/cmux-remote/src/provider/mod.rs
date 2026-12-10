@@ -133,6 +133,12 @@ impl ProviderCapabilities {
 /// is not the standby's too. Value `1`; providers without shared state ignore it.
 pub const ROUTING_STANDBY: &str = "cmux_standby";
 
+/// Routing hint (local, never sent) asking an SSH connect to fold the binary's probe into its
+/// first link: one remote exec runs `remote-probe --json`, checks the capabilities this link
+/// needs, then becomes `remote-link` (a relink after a daemon restart or update, which skips the
+/// separate bootstrap). Value `1`; other providers ignore it.
+pub const ROUTING_SSH_PROBE_LINK: &str = "cmux_ssh_probe_link";
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct ConnectRequest {
     pub endpoint: Url,

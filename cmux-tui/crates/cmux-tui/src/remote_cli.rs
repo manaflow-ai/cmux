@@ -956,7 +956,7 @@ fn start_connected_inner(mut flags: ConnectFlags) -> anyhow::Result<ConnectedRun
         capture_stderr: false,
         // One authentication per connect: the probe, install steps and
         // carrier share one SSH connection (issue 38157).
-        connection_share: SshConnectionShare::new(),
+        connection_share: SshConnectionShare::new().with_unattended_dials(),
     };
     let relay_route_names = relay_routes.keys().cloned().collect::<Vec<_>>();
     let tailnet_mode = match cmux_tui_core::user_settings::tailnet_carrier() {

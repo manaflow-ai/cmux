@@ -315,6 +315,12 @@ struct TestSource {
     /// Other routes, handed out in order before `group` (a source with several routes).
     others: Mutex<Vec<Arc<TestGroup>>>,
     took_standby: AtomicBool,
+    /// Each pass with no other route hands over a new group of the link's own route (an SSH
+    /// route whose runs dial on their own): a fresh connection, not the one in flight.
+    afresh: AtomicBool,
+    /// Those new groups' dials hang (the network is still away).
+    fresh_hang: AtomicBool,
+    fresh: Mutex<Vec<Arc<TestGroup>>>,
 }
 
 #[async_trait]
@@ -326,6 +332,12 @@ impl ReconnectGroupSource for TestSource {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         let mut others = lock(&self.others);
+        if others.is_empty() && self.afresh.load(Ordering::Acquire) {
+            let fresh = self.group.sibling_named("test carrier");
+            fresh.hang.store(self.fresh_hang.load(Ordering::Acquire), Ordering::Release);
+            lock(&self.fresh).push(fresh.clone());
+            return Ok(fresh);
+        }
         if others.is_empty() {
             return Ok(self.group.clone());
         }
@@ -337,6 +349,10 @@ impl ReconnectGroupSource for TestSource {
     fn alternates(&self) -> Option<usize> {
         let standby = lock(&self.standby).is_some() || self.took_standby.load(Ordering::Acquire);
         Some(lock(&self.others).len() + usize::from(standby))
+    }
+
+    fn redials_afresh(&self) -> bool {
+        self.afresh.load(Ordering::Acquire)
     }
 
     async fn take_standby(&self) -> Option<StandbyGroup> {
@@ -413,6 +429,9 @@ async fn harness_leased(
             standby: Mutex::new(None),
             others: Mutex::new(Vec::new()),
             took_standby: AtomicBool::new(false),
+            afresh: AtomicBool::new(false),
+            fresh_hang: AtomicBool::new(false),
+            fresh: Mutex::new(Vec::new()),
         })
     });
     let client = ClientConnection::connect_with_reconnect_groups(
@@ -1217,4 +1236,59 @@ async fn one_route_is_not_raced_against_itself() {
     assert_eq!(h.group.dials_since(start), 1, "one hung dial, inside its attempt timeout");
     let source = h.source.as_ref().unwrap();
     assert_eq!(source.calls.load(Ordering::Acquire), 0, "a source with one route was asked");
+}
+
+/// A link with one route whose redials are fresh connections (an SSH route that dials on its
+/// own, not through a control master the cut left hanging) still races: waves dial afresh
+/// beside the dial in flight. A person's act (a key, a new tab, a wait on the link) starts the
+/// next fresh dial at once instead of at the next wave. Before, a one-route round dialed once
+/// and waited out that dial's attempt timeout (15 s) on a network that was back.
+#[tokio::test(start_paused = true)]
+async fn a_persons_act_dials_a_fresh_connection_at_once() {
+    let h = harness_with(policy(), true, true).await;
+    let source = h.source.as_ref().unwrap();
+    source.afresh.store(true, Ordering::Release);
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let mut generation = h.client.subscribe_generation();
+    let before = *generation.borrow_and_update();
+    let start = Instant::now();
+    h.group.hang.store(true, Ordering::Release);
+    source.fresh_hang.store(true, Ordering::Release);
+    h.group.cut_all();
+    // The lead dial and the first wave's fresh dial (at 750 ms) hang in the silence.
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    assert_eq!(*generation.borrow(), before, "nothing answers in the silence");
+    assert_eq!(lock(&source.fresh).len(), 1, "the first wave did not dial afresh");
+    // The network is back; nothing tells the link. The person presses a key.
+    source.fresh_hang.store(false, Ordering::Release);
+    let acted = Instant::now();
+    h.client.await_ready(acted + Duration::from_secs(5)).await.unwrap();
+    let took = acted.elapsed();
+    assert!(took < Duration::from_millis(200), "linked {took:?} after the act, not at once");
+    assert_eq!(h.group.dials_since(start), 1, "the hung dial on the old connection was redialed");
+}
+
+/// No act and no network change: waves alone dial afresh, so a one-route link whose network is
+/// back is linked within one wave, not after the hung dial's attempt timeout.
+#[tokio::test(start_paused = true)]
+async fn a_fresh_route_is_redialed_within_a_wave_when_the_network_is_back() {
+    let h = harness_with(policy(), true, true).await;
+    let source = h.source.as_ref().unwrap();
+    source.afresh.store(true, Ordering::Release);
+    tokio::time::sleep(Duration::from_secs(10)).await;
+    let mut generation = h.client.subscribe_generation();
+    let before = *generation.borrow_and_update();
+    h.group.hang.store(true, Ordering::Release);
+    source.fresh_hang.store(true, Ordering::Release);
+    h.group.cut_all();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(*generation.borrow(), before, "nothing answers in the silence");
+    source.fresh_hang.store(false, Ordering::Release);
+    let returned = Instant::now();
+    tokio::time::timeout(Duration::from_secs(30), generation.wait_for(|g| *g != before))
+        .await
+        .expect("the link was not reconnected")
+        .unwrap();
+    let took = returned.elapsed();
+    assert!(took < Duration::from_secs(1), "reconnected {took:?} after the network came back");
 }

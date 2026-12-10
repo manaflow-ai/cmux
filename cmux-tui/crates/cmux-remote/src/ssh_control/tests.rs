@@ -30,6 +30,9 @@ enum Mode {
     ServeKeepingStdout,
     AwaitRelease,
     NoSocketOnce,
+    /// The first master never answers (its SYN went into a black hole); every later one
+    /// serves at once.
+    HangFirst,
     /// Exits 255 after `delay_ms`, with `stderr` as ssh's last words: a
     /// refused login ("Permission denied") or a host that is not there
     /// ("Network is unreachable").
@@ -55,6 +58,7 @@ impl FakeSsh {
             Mode::ServeKeepingStdout | Mode::AwaitRelease | Mode::NoSocketOnce => {
                 (false, 0, true, "")
             }
+            Mode::HangFirst => (false, 0, false, ""),
             Mode::Fail { delay_ms, stderr } => (true, delay_ms, false, stderr),
         };
         let probe = serde_json::json!({
@@ -75,6 +79,7 @@ DELAY = {delay}
 KEEP_STDOUT = {keep_stdout}
 AWAIT_RELEASE = {await_release}
 NO_SOCKET_ONCE = {no_socket_once}
+HANG_FIRST = {hang_first}
 PROBE = {probe:?}
 args = sys.argv[1:]
 def option(name):
@@ -93,6 +98,12 @@ if master == "yes":
     log("auth master")
     with open(LOG + ".pid", "w") as handle:
         handle.write(str(os.getpid()))
+    with open(LOG + ".timeouts", "a") as handle:
+        handle.write((option("ConnectTimeout") or "") + "\n")
+    if HANG_FIRST and not os.path.exists(LOG + ".hung"):
+        open(LOG + ".hung", "w").close()
+        while True:
+            signal.pause()
     if AWAIT_RELEASE:
         while not os.path.exists(LOG + ".release"):
             time.sleep(0.01)
@@ -136,6 +147,7 @@ if "remote-probe" in command:
             delay = delay_ms,
             await_release = if matches!(mode, Mode::AwaitRelease) { "True" } else { "False" },
             no_socket_once = if matches!(mode, Mode::NoSocketOnce) { "True" } else { "False" },
+            hang_first = if matches!(mode, Mode::HangFirst) { "True" } else { "False" },
             probe = probe.to_string(),
         );
         write_executable(&binary, script.as_bytes());
@@ -519,4 +531,41 @@ async fn unavailable_socket_is_retried_once_on_reconnect() {
     assert_eq!(fake.authentications(), 2);
     assert_eq!(share.client_arguments(&live.target()).await.unwrap(), live_args);
     assert_eq!(live.authentications(), 1, "reconnect preserves a live master");
+}
+
+/// Item: a master opened while the path was black-holed waited out TCP's SYN backoff after the
+/// path came back (the offline start: 16 s after the network returned). A hedged share starts
+/// another ssh beside the pending one, each with a short ConnectTimeout, and the first that
+/// authenticates wins; the hung one is ended.
+#[tokio::test]
+async fn a_hedged_open_does_not_wait_on_a_master_that_never_answers() {
+    let fake = FakeSsh::new(Mode::HangFirst);
+    let share = SshConnectionShare::new().with_unattended_dials();
+    let target = fake.target();
+
+    let opened = tokio::time::timeout(Duration::from_secs(5), share.client_arguments(&target))
+        .await
+        .expect("the open waited on the master that never answers");
+
+    let arguments = opened.unwrap();
+    assert!(control_path(&arguments).exists());
+    assert_eq!(fake.authentications(), 2, "{:?}", fake.lines());
+    let timeouts = std::fs::read_to_string(fake.log.with_extension("log.timeouts")).unwrap();
+    assert!(
+        timeouts.lines().all(|timeout| timeout == MASTER_HEDGE_CONNECT_SECS.to_string()),
+        "{timeouts}"
+    );
+}
+
+/// An unhedged share (the default) still opens one master: a second would prompt a person
+/// again.
+#[tokio::test]
+async fn an_unhedged_open_starts_one_master() {
+    let fake = FakeSsh::new(Mode::HangFirst);
+    let share = SshConnectionShare::new();
+    let target = fake.target();
+    let opened =
+        tokio::time::timeout(Duration::from_secs(2), share.client_arguments(&target)).await;
+    assert!(opened.is_err(), "the hung master answered");
+    assert_eq!(fake.authentications(), 1, "{:?}", fake.lines());
 }

@@ -527,7 +527,7 @@ impl Command {
 }
 
 /// This process has a controlling terminal (`/dev/tty` opens).
-pub(crate) fn has_controlling_terminal() -> bool {
+pub fn has_controlling_terminal() -> bool {
     #[cfg(unix)]
     {
         // SAFETY: a constant path; the descriptor is closed at once.
