@@ -781,39 +781,33 @@ def slot_rustup_home(p) -> str | None:
     a lease at a fresh PR was a failed full rebuild. Such a host gets a slot-owned rustup home beside the slot caches,
     the cmux-tui channel and the target installed there once; a host whose toolchain has the target, or can add it,
     is left as it is."""
-    try:
-        text = (p["checkout"] / "cmux-tui/rust-toolchain.toml").read_text(encoding="utf-8")
-    except OSError:
+    rustup_home = _rustup_home_module()
+    channel = rustup_home.channel(p["checkout"] / "cmux-tui/rust-toolchain.toml")
+    if not channel:
         return None
-    import re
-    m = re.search(r'(?m)^channel\s*=\s*"([^"]+)"', text)
-    if not m:
-        return None
-    channel = m.group(1)
     name = f"{channel}-aarch64-apple-darwin"
     have = Path(os.environ.get("RUSTUP_HOME") or Path.home() / ".rustup") / "toolchains" / name
     rustlib = have.resolve() / "lib" / "rustlib"
     if (rustlib / WASM_TARGET / "lib").is_dir() or (rustlib.is_dir() and os.access(rustlib, os.W_OK)):
         return None
     home = p["cache"].parent / "rustup"
-    if (home / "toolchains" / name / "lib" / "rustlib" / WASM_TARGET / "lib").is_dir():
+    if rustup_home.has_target(home, channel, WASM_TARGET):
         return str(home)
-    rustup = shutil.which("rustup") or str(Path.home() / ".cargo/bin/rustup")
-    env = dict(os.environ, RUSTUP_HOME=str(home))
     log(f"{name} is read-only here and lacks {WASM_TARGET}: installing it into {home} once")
-    try:
-        done = subprocess.run([rustup, "toolchain", "install", channel, "--profile", "minimal", "--component",
-                               "clippy", "--component", "rustfmt", "--target", WASM_TARGET, "--no-self-update"],
-                              env=env, capture_output=True, text=True, timeout=1800)
-        if done.returncode == 0:
-            subprocess.run([rustup, "default", channel], env=env, capture_output=True, timeout=60)
-    except (OSError, subprocess.SubprocessError) as failure:
+    failure = rustup_home.install(home, channel, WASM_TARGET, components=("clippy", "rustfmt"))
+    if failure:
         log(f"slot rustup home: {failure}")
         return None
-    if done.returncode:
-        log(f"slot rustup home: install failed: {(done.stderr or done.stdout)[-300:]}")
-        return None
     return str(home)
+
+
+def _rustup_home_module():
+    """scripts/cmux-next/rustup_home.py, shared with webviews/scripts/gen-github-refs-wasm.mjs."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("cmux_rustup_home", Path(__file__).resolve().parent / "rustup_home.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def build_env(p, state) -> dict:
