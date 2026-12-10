@@ -357,7 +357,7 @@ pub(crate) fn handle_push(shared: &Arc<Shared>, text: &str, consent: impl FnOnce
                 Decided::Refused(surface, why) => {
                     tracing::info!("{LOG}: {why}; ended");
                     // The app's sheet asks the person for what is missing (acpmux's record).
-                    let _ = crate::cli::cloud_join::record_consent_refusal(surface);
+                    let _ = crate::cloud_join::record_consent_refusal(surface);
                     // Says why, so the viewer reads it rather than a failed stream (the app's host does too).
                     end_later(shared.hub(), &session_id, "consent_required");
                 }
@@ -404,7 +404,7 @@ fn receive_control_approval(shared: &Arc<Shared>, push: Value) {
                 seen,
                 approval::control_allowed(),
                 |entry| approval::append_audit(&dir, entry),
-                crate::cli::cloud_join::grant_signed_in_machines_for,
+                crate::cloud_join::grant_signed_in_machines_for,
             )
         });
         match decision {

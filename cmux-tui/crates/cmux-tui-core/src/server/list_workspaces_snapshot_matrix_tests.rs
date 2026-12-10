@@ -522,3 +522,24 @@ fn the_volatility_matrix_is_zero_on_the_snapshot_path() {
     // The control is a real control: live pages break under these changes.
     assert!(control_hits > 0, "no change broke the live pages: the matrix tests nothing");
 }
+
+/// A rig, not a check: serves a Mac of `CMUX_LIST_MATRIX_WORKSPACES` workspaces (default 3,000)
+/// on the daemon's real socket at `CMUX_LIST_BENCH_SOCKET`, until the file `CMUX_LIST_BENCH_STOP`
+/// exists. The iPhone link bench reads its list over a shaped link
+/// (cmux-next-ios `link_list_bench --daemon-sock`).
+#[test]
+#[ignore = "a rig for link_list_bench: serves until its stop file exists"]
+fn list_bench_serves_a_mac_on_a_socket() {
+    let Ok(socket) = std::env::var("CMUX_LIST_BENCH_SOCKET") else { return };
+    let stop = std::env::var("CMUX_LIST_BENCH_STOP").unwrap_or_else(|_| format!("{socket}.stop"));
+    let count = std::env::var("CMUX_LIST_MATRIX_WORKSPACES")
+        .ok()
+        .and_then(|count| count.parse().ok())
+        .unwrap_or(3000);
+    let mac = mac("list-bench", count);
+    let path = serve(Arc::clone(&mac.mux), Some(socket.into())).unwrap();
+    println!("LIST-BENCH serving {count} workspaces at {}", path.display());
+    while !std::path::Path::new(&stop).exists() {
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+}
