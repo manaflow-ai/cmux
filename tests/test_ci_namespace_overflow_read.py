@@ -56,7 +56,6 @@ NS_SWITCH = re.compile(r"\|\|\s*vars\.CI_GATE_LINUX\s*\|\|\s*vars\.CI_OVERFLOW_L
 # workflow -> jobs that read the Namespace switch.
 NS_JOBS: dict[str, tuple[str, ...]] = {
     "cmux-next-fast-gates.yml": ("compile-route", "static-checks"),
-    "ci-infra-overlay.yml": ("fetch-public",),
     "docs-only-fallback.yml": ("gate",),
     "ios-link-ffi-cache-seed.yml": ("key",),
     "rust-workspaces.yml": ("plan",),
@@ -78,6 +77,7 @@ NS_GATE_JOBS: dict[str, tuple[str, ...]] = {
 NS_RERUN_SWITCH = re.compile(r"\|\|\s*github\.run_attempt\s*>\s*1\s*&&\s*\(vars\.CI_GATE_LINUX\s*\|\|\s*"
                              r"fromJSON\(vars\.RUNNER_POOLS\)\.linux_\d+\)\s*\|\|\s*'cmux-lane-host-linux'\s*}}\s*$")
 NS_RERUN_JOBS: dict[str, tuple[str, ...]] = {
+    "ci-infra-overlay.yml": ("fetch-public",),
     "ci-guards.yml": ("workflow-guard-submodule-forward-only", "workflow-guard-history", "workflow-guard-source-lints", "guard-status"),
     "ci-web.yml": ("web-subarea-scope", "react-apps-check", "webviews-test-durations", "web-status"),
     "cmux-next-guards.yml": ("fast-check-route",),

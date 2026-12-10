@@ -32,13 +32,13 @@ jobs:
   # scripts/ci there, minutes behind ci-stable; cmux#79085 moved NIGHTLY to it). It holds no secret, so it takes the
   # hosted gate switch and never waits in an owned queue: every check of a pull request waits on this job, and on the
   # owned labels (cmux-linux, then cmux-need-gate) its few seconds of work sat behind many minutes of queue (2026-12-10).
-  # With the gate switch on Blacksmith it takes the 2 vCPU pool (RUNNER_POOLS linux_owned_small): the job is a git fetch and an upload, and
-  # every pull request runs it, so at the gate size it held most of the shared Linux vCPU ceiling while the real
-  # checks waited behind it.
+  # It runs on the owned lane hosts (cmux-lane-host-linux, the credential-free light pool, cmux#78052), whatever the gate
+  # switch says: on 2026-12-10 22:53Z these fetches were 1074 of the 1387 jobs queued for cmux-linux, each a few seconds
+  # of git fetch and upload waiting minutes behind builds. A re-run reads the gate switch, else the 4 vCPU pool.
   fetch-public:
     name: cmux-infra scripts/ci at ci-infra/stable (public)
     if: ${{ github.event_name == 'pull_request' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || startsWith(vars.CI_GATE_LINUX, 'blacksmith-') && fromJSON(vars.RUNNER_POOLS).linux_owned_small || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) || 'cmux-lane-host-linux' }}
     timeout-minutes: 5
     permissions: {}
     steps:
