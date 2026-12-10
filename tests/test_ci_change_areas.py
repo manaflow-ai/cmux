@@ -174,7 +174,8 @@ def test_the_router_keeps_guard_references_linux_only() -> None:
     # secret labels, RFD 0106), and a Mac label or a needs expression in place of its own label is no
     # longer plainly Linux.
     runs_on = re.search(r"(?m)^    runs-on:[ \t]*(.*)$", router).group(1)
-    labels = re.findall(r"'([A-Za-z0-9._-]+)'", runs_on)
+    # The labels are the values after && and ||; the quoted operands of == are the conditions' (owner, event).
+    labels = re.findall(r"(?:&&|\|\|)\s*'([A-Za-z0-9._-]+)'", runs_on)
     live = {line.strip() for line in (ROOT / ".github/live-runner-labels.txt").read_text(encoding="utf-8").splitlines()
             if line.strip() and not line.startswith("#")}
     assert labels and set(labels) <= live, (labels, sorted(set(labels) - live))

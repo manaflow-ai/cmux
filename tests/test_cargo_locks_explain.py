@@ -581,6 +581,7 @@ EXPLAINED = {
     ".github/workflows/cmux-tui-windows-check.yml#windows-gnu-check/cargo check cmux-tui-core, cmux-tui and acpmux "
     "for Windows": "explain before Windows build broken",
     "scripts/ci/cmux-next-daemon-tests.sh": "explain stops the retry loop",
+    "scripts/ci/cmux-next-member-tests.sh": "explain stops the retry loop",
     # cmux#42257: their own match of the same three spellings.
     ".github/scripts/rust-workspaces.py": "a refused clippy or test run names the stale lock",
     ".github/scripts/cmux-tui-clippy-changed.py": "cmux#42257",
@@ -615,6 +616,28 @@ PASSES_THROUGH = {
         "set -e stops at cargo; ::error judges its listing",
     ".github/workflows/cmux-tui.yml#cdp-browser-smoke/Run browser host Chromium driver test":
         "set -e stops at cargo; ::error judges its listing",
+    "scripts/ci/app-store-shelf-check.sh": "pipefail stops at the tee'd cargo test; ::error counts the shelf tests",
+    "scripts/ci/cargo_lock_local_versions.py": "a lock check itself: its ::error names the stale Cargo.lock",
+    "scripts/ci/cargo_lock_members.py": "a lock check itself: its ::error names the stale Cargo.lock",
+    "scripts/ci/cmux-next-steps/swift-test-fleet-step.sh": "step() streams cargo; ::error gives the step's exit code",
+    "scripts/ci/cmux-tui-test-target.sh": "set -e stops at the cargo build; ::error is about the runner's disk",
+    "scripts/ci/cmux_tui_lib_changed_tests.py": "prints cargo's whole output before each ::error",
+    "scripts/ci/head_compile.py": "prints each check's whole output; FAIL is the verdict's name",
+    "scripts/ci/nightly_pr_build.py": "streams each helper's cargo output before ::error gives its exit",
+    "scripts/cmux-next/base-autofix-push.sh": "the parity cargo test is tee'd to the log above its ::error",
+    "scripts/cmux-next/large-session-bench.py": "a failed mock build reports its log's tail; FAIL is a row verdict",
+    "scripts/measure/chief-brain-proof.sh": "set -e stops at the cargo build; FAIL is the brain proof's verdict",
+    ".github/workflows/cloud-vm-dogfood.yml#journey/Journey":
+        "set -e stops at the cmux-vm cargo build; ::error checks the inputs",
+    ".github/workflows/cmux-next-fast-gates.yml#compile-ios-rust/Compile the cmux-next-ios/rust workspace at the "
+    "merge (${{ steps.ios-rust-state.outputs.state || 'cold' }} cargo cache)":
+        "cargo's refusal streams to the log above the compile ::error",
+    ".github/workflows/cmux-projection-publish.yml#build/Build":
+        "set -e stops at the cargo build; ::error judges its usage text",
+    ".github/workflows/cmux-tui-spec.yml#acpmux-tests/v2 row 8 gates: 20 live chats against 500, 30 peers (timed)":
+        "the log's ^error lines (cargo's refusal) print; ::error is timing",
+    ".github/workflows/cmux-tui-spec.yml#clippy/visible-only frame work contracts":
+        "pipefail and tee stream cargo; ::error is the time budget or no test",
 }
 
 RUNS_CARGO_LOCKED = re.compile(r"(?<![\w./-])cargo\b(?![-_.\w]).*--locked\b|[\"']cargo[\"'].*[\"']--locked[\"']")
