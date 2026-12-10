@@ -514,6 +514,10 @@ pub fn table() -> Vec<(&'static str, Ask)> {
             method::MUX_ACCOUNT_USAGE,
             Skip("starts the account's `codex app-server`, which asks ChatGPT"),
         ),
+        (
+            method::MUX_ACCOUNTS_USAGE,
+            Skip("starts each Codex account's `codex app-server`, which asks ChatGPT"),
+        ),
         (method::MUX_ACCOUNT_READINESS, Run(json!({}))),
         (method::MUX_ACCOUNT_SIGN_IN, Run(json!({"account": "lso-no-such-account"}))),
         (method::MUX_ACCOUNT_SWITCH, Run(json!({"account": "lso-no-such-account"}))),
