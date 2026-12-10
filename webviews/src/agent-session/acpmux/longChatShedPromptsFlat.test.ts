@@ -183,9 +183,7 @@ test("a chat grown live sheds its prompts to the rail at the same cost per recor
     expect(earlier.length).toBeLessThanOrEqual(4_000);
     expect(PromptHeads.total(earlier) + currentPromptCount).toBe(Math.floor(COUNT / 4));
     expect(PromptHeads.total(shed)).toBe(PromptHeads.total(earlier));
-    expect(PromptHeads.seq(shed, 0)).toBe(
-      PromptHeads.seq(shed, shed.length - 1) - (shed.length - 1) * 4,
-    );
+    expect(PromptHeads.seq(shed, 0)).toBe(PromptHeads.seq(shed, shed.length - 1) - (shed.length - 1) * 4);
     for (const index of [0, 1, earlier.length >> 1, earlier.length - 1]) {
       expect(PromptHeads.seq(earlier, index)).toBe(PromptHeads.seq(shed, index));
       expect(PromptHeads.text(earlier, index)).toBe(`Grown question ${(PromptHeads.seq(earlier, index) - 1) / 4 + 1}`);

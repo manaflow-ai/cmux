@@ -68,14 +68,20 @@ test("history replaces the pending prefix in place and streaming keeps ticks", (
 
 test("count-only prefixes keep retained earlier and later heads at stable rail indices", () => {
   const read = minimapTurns(held(2), "bounded-rail");
-  const earlier = { ...PromptHeads.of([
-    { seq: 10, at: 1, text: "Older 10" },
-    { seq: 11, at: 1, text: "Older 11" },
-  ]), totalLength: 4 };
-  const later = { ...PromptHeads.of([
-    { seq: 20, at: 1, text: "Newer 20" },
-    { seq: 21, at: 1, text: "Newer 21" },
-  ]), totalLength: 5 };
+  const earlier = {
+    ...PromptHeads.of([
+      { seq: 10, at: 1, text: "Older 10" },
+      { seq: 11, at: 1, text: "Older 11" },
+    ]),
+    totalLength: 4,
+  };
+  const later = {
+    ...PromptHeads.of([
+      { seq: 20, at: 1, text: "Newer 20" },
+      { seq: 21, at: 1, text: "Newer 21" },
+    ]),
+    totalLength: 5,
+  };
   const rows = turnRows(read.turns, 0, "bounded-rail", earlier, later);
   expect(rows.length).toBe(4 + 2 + 5);
   expect(rows.heldStart).toBe(4);

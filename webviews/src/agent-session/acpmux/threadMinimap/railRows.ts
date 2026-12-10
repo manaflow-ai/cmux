@@ -60,9 +60,7 @@ export class RailRows<T extends MinimapTick> {
     if (indexed !== undefined)
       return indexed + this.pendingCount + (PromptHeads.total(this.earlier) - this.earlier.length);
     const later = indexedKeyIndex(this.later, this.sessionId, key);
-    return later === undefined
-      ? undefined
-      : later + this.laterStart;
+    return later === undefined ? undefined : later + this.laterStart;
   }
 
   /// Search held prompts only; pending and indexed rows have no row of their own to find.

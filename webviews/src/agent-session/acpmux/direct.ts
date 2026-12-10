@@ -8667,7 +8667,8 @@ export class AcpmuxDirectClient {
         }
         const before = left.prompts.length;
         left.prompts = left.prompts.filter((head) => !(head.steer && head.promptId === pid));
-        if (left.prompts.length !== before) left.promptTotal = Math.max(0, left.promptTotal - (before - left.prompts.length));
+        if (left.prompts.length !== before)
+          left.promptTotal = Math.max(0, left.promptTotal - (before - left.prompts.length));
       }
     } else if (startsTurn(event) || isPersonSteerEvent(event, { raw: true, context: this.incomingContext() })) {
       const promptId = typeof event.msg?.promptId === "string" ? event.msg.promptId : undefined;

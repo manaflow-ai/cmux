@@ -434,11 +434,7 @@ function ThreadMinimapView({
     const kept = railEntries(read.turns, read.ticks, 0, show);
     const keptIndexed = keepsIndexed(show) ? persons.earlier : PromptHeads.EMPTY;
     const keptNewer = keepsIndexed(show) ? persons.later : PromptHeads.EMPTY;
-    if (
-      kept.ticks.length ||
-      PromptHeads.total(keptIndexed) > 0 ||
-      PromptHeads.total(keptNewer) > 0
-    )
+    if (kept.ticks.length || PromptHeads.total(keptIndexed) > 0 || PromptHeads.total(keptNewer) > 0)
       return { ...own(kept, true), earlier: keptIndexed, later: keptNewer, gaps: true };
     return prompts();
   }, [show, read]);

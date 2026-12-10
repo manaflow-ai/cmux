@@ -341,10 +341,7 @@ export const PromptHeads = {
     }
     if (bySeq.size === 0 && replies.size === 0 && start === 0) {
       if (end === heads.length) return heads;
-      return withTotalLength(
-        { ...heads, length: end },
-        Math.max(0, logicalLength(heads) - (heads.length - end)),
-      );
+      return withTotalLength({ ...heads, length: end }, Math.max(0, logicalLength(heads) - (heads.length - end)));
     }
     // Every added prompt newer than the last kept one (a window's shed prompts after the index's): splice the
     // columns, a head object only for each added prompt. 2.2 ms a shed at 10k prompts as heads (RFD 0199 §1).
