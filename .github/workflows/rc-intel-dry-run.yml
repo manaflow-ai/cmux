@@ -42,11 +42,11 @@ on:
 
 permissions: {}
 
-# One queued run per kind: the daily dispatch, a dispatch for one commit (its own run), and each finished build (its
-# own run). Jobs name no group of their own: a job group equal to this one deadlocks (run 48569700962's dispatch
-# failed before a runner).
+# One queued run per kind: the daily dispatch, a dispatch for one commit (its own run), and one per source workflow of
+# a finished build (cmux-tui artifacts, Nightly macOS build; tests/test_ci_cron_concurrency.py). Jobs name no group of
+# their own: a job group equal to this one deadlocks (run 48569700962's dispatch failed before a runner).
 concurrency:
-  group: ${{ github.event_name == 'workflow_run' && format('rc-intel-dry-run-{0}', github.event.workflow_run.id) || inputs.sha != '' && format('rc-intel-dry-run-{0}', github.run_id) || 'rc-intel-dry-run' }}
+  group: ${{ github.event_name == 'workflow_run' && format('rc-intel-dry-run-{0}', github.event.workflow_run.name) || inputs.sha != '' && format('rc-intel-dry-run-{0}', github.run_id) || 'rc-intel-dry-run' }}
   cancel-in-progress: false
 
 env:
