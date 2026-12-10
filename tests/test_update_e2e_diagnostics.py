@@ -153,6 +153,10 @@ class PublishMidRunTests(unittest.TestCase):
         self.assertNotIn('== to_item["build"]', leg)
         self.assertIn("reached_build(", leg)
 
+    def test_no_leg_compares_a_build_to_the_recorded_one_exactly(self):
+        # The stable click leg and the nightly click path race a mid-run publish the same way.
+        self.assertNotIn('== to_item["build"]', SCRIPT.read_text())
+
 
 if __name__ == "__main__":
     unittest.main()
