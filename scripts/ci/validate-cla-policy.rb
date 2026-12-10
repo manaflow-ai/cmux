@@ -105,6 +105,19 @@ CLA_ACTION_RUNNER_SUCCESSOR_PINS = [
     187d3203758bb8d2ee1e7c80fc1181eba29d405220b9c2c016278e3b3dfa4296
     ad54e9097ec6c429f6d593d429b1b1539642934bb021d2bf05d83d489ef8cd10
   ].freeze,
+  # The lanes-bot allowlist successor of the lander-bot allowlist cla.yml
+  # (2026-12-10, cmux#75674 failed CLA as opened by cmux-agents-lanes[bot]):
+  # the same action, steps, runner guard and runs-on; the only change is
+  # allowlist-ids gaining 358218799, cmux-agents-lanes[bot], the sibling of
+  # cmux-agents-lander[bot], plus the comment that names it. Moving main to
+  # these bytes still needs a trusted exact-head review. Listed before the
+  # owned one-job pin so the transition matrix keeps reading the last two
+  # entries.
+  %w[
+    manaflow-ai/cla-github-action@3b78ca23b6d5da6243e24b0b57baf5dca6ad9085
+    ad54e9097ec6c429f6d593d429b1b1539642934bb021d2bf05d83d489ef8cd10
+    06d79e3aaa7c3eef2b76af46b02a9c6709fa4a60f662c1433f01a2bfcb2b94cb
+  ].freeze,
   # The cmux-need-gate successor of the lander-bot allowlist cla.yml
   # (2026-12-09; Leo: "i thought we were getting rid of the gcp labels. we
   # have proper ones now that are provider agnostic and can simply add them to
