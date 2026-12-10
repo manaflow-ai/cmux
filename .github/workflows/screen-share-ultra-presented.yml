@@ -11,6 +11,12 @@ name: Screen share ultra presented frame
 #   gh workflow run screen-share-ultra-presented.yml --ref feat-cmux-next -f host_worker=HOST -f viewer_worker=VIEWER
 
 on:
+  # A dispatch-only workflow is unknown to GitHub until a push on its own path registers it (a dispatch answers 404):
+  # the push registers it; the job runs on dispatch only (tests/test_ci_workflows_registered.py).
+  push:
+    branches: [feat-cmux-next]
+    paths:
+      - .github/workflows/screen-share-ultra-presented.yml
   workflow_dispatch:
     inputs:
       host_worker:
@@ -43,7 +49,7 @@ jobs:
   # The job id ends in -fleet: the gateway runner hook takes a home-repo job on mac-gateway only as a thin cmux-ci
   # client, named so (chat-move-nightly-readback.yml).
   presented-fleet:
-    if: github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != ''
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' && github.repository == 'manaflow-ai/cmux' && vars.CI_EVAL_STEP_GATEWAY != ''
     environment:
       name: cmux-next-cloud-journey
       deployment: false
@@ -91,7 +97,10 @@ jobs:
             echo "::error::the production agent Stack pair is missing from this job's environment"; exit 1
           fi
           client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
-          [[ -x "$client" ]] || { echo "::error::$client is not installed on runner $RUNNER_NAME; nothing ran."; exit 1; }
+          if ! [[ -x "$client" ]]; then
+            echo "::error::$client is not installed on runner $RUNNER_NAME; nothing ran, so no presented time was read."
+            exit 1
+          fi
           out="$RUNNER_TEMP/screen-share-ultra-presented"; rm -rf "$out"; mkdir -p "$out"
           # Both halves copy the same NIGHTLY: the newest is read once here.
           if [ -z "$BUILD" ]; then

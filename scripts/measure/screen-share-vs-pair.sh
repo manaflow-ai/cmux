@@ -214,11 +214,15 @@ vd_stop() {
   vd_pid=""
 }
 # app=nightly: this half's NIGHTLY side copy (side_up makes, signs in and launches it; side_down stops and removes it).
+# The one absolute root both halves of a --pair job agree on, named from this run's secret peer token (so no other
+# account can guess it first): the rig's root, and with -side the NIGHTLY copies' root.
+token_root=""
+[[ -n "$peer_token" ]] && token_root="/tmp/ssvp-rd-$(printf '%s' "$peer_token" | shasum -a 256 | cut -c1-12)"
 side_sh=scripts/cmux-next/side-instance.sh side_root="" side_name="" side_app=""
 if [[ -n "$app_mode" ]]; then
   # Named from the token, as rig_root is, so the host half knows the viewer's copy path; space-free and short
   # enough for the copy's control socket. Each Mac has its own.
-  side_root="/private/tmp/ssvp-side-$(printf '%s' "$peer_token" | shasum -a 256 | cut -c1-12)"
+  side_root="/private$token_root-side"
   export CMUX_SIDE_ROOT="$side_root"
   # The copy can only use a session of its backend's Stack project (cloud-move-latency.sh).
   case "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("project",""))' "$CMUX_CI_SIGNIN_FILE" 2>/dev/null)" in
@@ -318,7 +322,7 @@ if [[ -n "$peer_token" ]]; then
   printf '%s\n' "$peer_token" >"$work/peer-token"; chmod 600 "$work/peer-token"
   # Each cmux-ci step has its own HOME, so the two halves share no home-relative --root: both use one
   # absolute path, named from the token so both halves agree on it, and each removes it when done.
-  rig_root="/tmp/ssvp-rd-$(printf '%s' "$peer_token" | shasum -a 256 | cut -c1-12)"
+  rig_root="$token_root"
 elif [[ "$partner" == self ]]; then
   # partner=self: host and viewer share this step's HOME, which on a fleet worker sits under
   # "/Library/Application Support/...": the home-relative default root had a space, and every unquoted
