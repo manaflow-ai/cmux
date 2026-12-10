@@ -43,12 +43,13 @@ fn a_tasks_outcome_is_one_line_and_a_status() {
     assert_eq!(killed, ("Background command killed: x (signal 9)".to_owned(), "failed"));
     assert_eq!(view(json!({"state": "stopped", "command": "x"})).1, "failed");
     assert_eq!(view(json!({"state": "lost", "command": "x"})).1, "failed");
-    // An exit 0 whose last stage is an echo says its exit may not be the command's own.
+    // An echo that records `$?` to a file is quiet at the end (#77816); a failed job under it is
+    // caught by its cmux-ci verdict (receiptExitCode, below).
     let masked = view(json!({"state": "exited", "exitCode": 0,
         "command": "cmux-ci test -- x > log 2>&1; echo \"cmux-ci exit $?\" >> log"}));
     assert_eq!(
         masked.0,
-        "Background command finished: cmux-ci test -- x > log 2>&1; echo \"cmux-ci exit $?\" >> log (exit 0; this command's exit may not be its own: last stage is echo)"
+        "Background command finished: cmux-ci test -- x > log 2>&1; echo \"cmux-ci exit $?\" >> log (exit 0)"
     );
     assert_eq!(masked.1, "ok");
     // An exit 0 above a cmux-ci receipt whose job failed is a failure (bg-3fb93cf126f0).
