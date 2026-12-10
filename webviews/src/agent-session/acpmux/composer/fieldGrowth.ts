@@ -189,6 +189,10 @@ function growthFrames(arm: FieldGrowthArm, from: number, to: number, remaining?:
   };
 }
 
+/// The longest a frame's own work is read as running before its observers (`follow`'s `busy`); a longer
+/// gap between the timeline and the page's clock is a slowed timeline, not a frame.
+const BUSY_FRAME_CEILING_MS = 1000; // motion-allow: a clock-sanity bound, not an animation's duration
+
 /// Under load the growth lands in one step, as the transcript's folds do (conversation/fold.ts): a page
 /// that drops frames drew the field's height only on its late frames while the rows that move with it
 /// glided on the compositor, so the two parted and the composer jumped (Leo, 2026-12-08: "the composer
@@ -394,7 +398,11 @@ export function fieldGrowth(external: () => boolean): Plugin {
         const frameStart = field.ownerDocument.timeline?.currentTime;
         // This frame already ran past the drop budget before its observers told the edit (the page is
         // busy): the growth lands in the frame its edit draws, field and rows together, as Reduce Motion's.
-        const busy = inFrame && typeof frameStart === "number" && performance.now() - frameStart >= FOLD_DROP_MS;
+        // A timeline slowed from outside (DevTools' animation speed, a test's `Animation.setPlaybackRate`)
+        // trails the page's clock by seconds that no frame ran: past a second the gap is not this frame's
+        // length, and the growth plays (its frames' own gaps still land it, `watchDroppedFrames`).
+        const ran = typeof frameStart === "number" ? performance.now() - frameStart : 0;
+        const busy = inFrame && ran >= FOLD_DROP_MS && ran < BUSY_FRAME_CEILING_MS;
         const running = moving.get(field);
         // Where the field is drawn now: mid-motion, the motion's height this frame.
         const from = running ? field.getBoundingClientRect().height : shown;
