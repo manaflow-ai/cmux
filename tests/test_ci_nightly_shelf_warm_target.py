@@ -11,9 +11,7 @@ import re
 import unittest
 
 from nightly_workflow_text import nightly_text
-
 ROOT = Path(__file__).resolve().parents[1]
-
 
 def job(text: str, name: str) -> str:
     start = text.index(f"\n  {name}:\n")
@@ -22,9 +20,13 @@ def job(text: str, name: str) -> str:
 
 
 def step(text: str, name: str) -> str:
+    """The step's YAML, and the script its run: calls when nightly.yml moved the body into scripts/ci/nightly-steps
+    (#79079 moved 37 inline bodies there verbatim)."""
     start = text.index(f"- name: {name}\n")
     end = re.search(r"\n      (- name: |# )", text[start + 1:])
-    return text[start: start + 1 + end.start()] if end else text[start:]
+    body = text[start: start + 1 + end.start()] if end else text[start:]
+    moved = re.search(r"run: bash (scripts/ci/nightly-steps/[\w.-]+\.sh)\s*$", body, re.M)
+    return body + "\n" + (ROOT / moved.group(1)).read_text() if moved else body
 
 
 class NightlyShelfWarmTarget(unittest.TestCase):

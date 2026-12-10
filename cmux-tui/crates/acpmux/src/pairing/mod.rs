@@ -298,17 +298,50 @@ pub struct Pairing {
     /// record name they were replaced under (`phone-<link id>`), oldest first, at most
     /// [`REPLACED_KEPT`] per name: what the phone sent under an old one is still that phone's
     /// ([`Pairing::current_phone`]). Removing the phone drops its name's. In memory only.
-    replaced: StdMutex<HashMap<String, std::collections::VecDeque<String>>>,
+    replaced: StdMutex<Replaced>,
     /// The runs here that another of the owner's daemons sent for the phone it serves as its Mac
     /// app, each ended when that daemon says the phone's Full access ended ([`AppClaims`]).
     pub app_claims: AppClaims,
 }
 
+/// [`Pairing`]'s replaced phone credentials: each name's, oldest first, and each id's name, so a
+/// lookup of an id (`Pairing::replaced_phone`, on every device request) costs no scan.
+#[derive(Default)]
+struct Replaced {
+    by_name: HashMap<String, std::collections::VecDeque<String>>,
+    name_of: HashMap<String, String>,
+}
+
+impl Replaced {
+    /// Notes `old`, replaced under `name`, dropping that name's oldest past [`REPLACED_KEPT`].
+    fn push(&mut self, name: &str, old: String) {
+        let ids = self.by_name.entry(name.to_owned()).or_default();
+        while ids.len() >= REPLACED_KEPT {
+            if let Some(gone) = ids.pop_front() {
+                self.name_of.remove(&gone);
+            }
+        }
+        ids.push_back(old.clone());
+        self.name_of.insert(old, name.to_owned());
+    }
+
+    /// Drops every id replaced under `name` (the phone was removed).
+    fn forget(&mut self, name: &str) {
+        for gone in self.by_name.remove(name).unwrap_or_default() {
+            self.name_of.remove(&gone);
+        }
+    }
+}
+
 /// How many replaced credentials of one phone [`Pairing::current_phone`] still follows: a bound
 /// on memory only, past what a queued prompt or a running turn meets. The app reissues at each
 /// launch and each reconnect of its sync, and that reconnects at most every 30 s even while acpmux
-/// refuses it, so 256 is over two hours of such a loop.
-const REPLACED_KEPT: usize = 256;
+/// refuses it, so 4096 is over 34 hours of such a loop. Past it, work the phone sent under an
+/// older credential reads as no phone's and is refused as if its Full access had ended (#77642
+/// F6). Memory: an id is 15 bytes; with its `String` in the name's list and in the id index, a
+/// phone at the cap keeps under 1 MB, in memory only. A replaced id is looked up in the index,
+/// with no scan.
+const REPLACED_KEPT: usize = 4096;
 
 /// How many narrowings [`Pairing::unvouch`] keeps before it drops those over
 /// [`NARROWED_KEPT_MS`] older than the newest.
@@ -552,11 +585,7 @@ impl Pairing {
         let mut kept = self.replaced.lock().unwrap_or_else(|e| e.into_inner());
         let (device, replaced) = self.change(|s| s.issue_phone(name, &token, &id, now))?;
         if let Some(old) = replaced {
-            let ids = kept.entry(name.to_owned()).or_default();
-            ids.push_back(old.clone());
-            while ids.len() > REPLACED_KEPT {
-                ids.pop_front();
-            }
+            kept.push(name, old.clone());
             self.revoked_ids.lock().unwrap_or_else(|e| e.into_inner()).insert(old);
         }
         // Every issue counts, a first one too: whatever waits on the phone's record
@@ -613,7 +642,7 @@ impl Pairing {
         if let Some(d) = inner.store.devices.iter().filter(live).find(|d| d.id == id) {
             return Some(read(d));
         }
-        let name = kept.iter().find(|(_, ids)| ids.iter().any(|old| old == id)).map(|(n, _)| n)?;
+        let name = kept.name_of.get(id)?;
         inner.store.devices.iter().filter(live).find(|d| &d.name == name).map(read)
     }
 
@@ -622,7 +651,7 @@ impl Pairing {
     /// closing ([`Pairing::ended`]) and run nothing more (`server/pairing.rs` `gate`), while what
     /// the phone sent under it before reads as its record now ([`Pairing::current_phone`]).
     pub fn replaced_phone(&self, id: &str) -> bool {
-        self.replaced.lock().unwrap_or_else(|e| e.into_inner()).values().flatten().any(|o| o == id)
+        self.replaced.lock().unwrap_or_else(|e| e.into_inner()).name_of.contains_key(id)
     }
 
     /// Whether `id` is itself a live phone record, and its Full-access setting: what a connection
@@ -743,7 +772,7 @@ impl Pairing {
             if let store::Revoked::Device(d, false) = &revoked
                 && d.role == Role::Phone
             {
-                kept.remove(&d.name);
+                kept.forget(&d.name);
             }
             revoked
         };
