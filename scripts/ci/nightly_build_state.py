@@ -25,39 +25,28 @@ just dedicatd one, only, always, and it just incrementally... did the thing? cle
 stuff, etc"). Its runner (`<host>-nightly-next` or glaeda's `<host>-glaeda-nightly-next`)
 runs only nightly-next's app build, so it keeps one DerivedData per identity and builds
 each new tip on it. Every runner of the dedicated nightly-only minis (`<host>-glaeda-nightly-only-K`) does
-the same through the Mac's host build root (below). An incremental build is a real compile of every changed file. It
-starts clean (CLEAN_REASONS) when:
-- the last build on it did not finish (no `mark-built` after `prepare`), unless xcodebuild ran to its end and
-  reported a failed build (fail-host: status 65, a compile error) and the build before it had not failed too.
-  xcodebuild records a task's result only once the task has finished, so the tasks the failed build completed
-  are as reusable as a finished build's, and the import and structure rules below, checked against the failed
-  build's commit, cover what it compiled: every build into the DerivedData since the last clean one was itself
-  checked against the one before it, and no import, structure or key change across each step means none across
-  the chain. Run 43371038867 failed on a Swift error on the signing Mac, and the next build, 43390156751, compiled clean
-  for 438 s. A second failure in a row starts clean, so kept state that breaks the build cannot break every one;
-- the key changed: the toolchain (Xcode, SDK, DEVELOPER_DIR) or a lockfile, toolchain
-  pin or submodule commit (KEY_PATHS). A Cargo.lock is not one: the Release build's cargo
-  phases (Build Diff Sidecar, Bundle optchat-chief, Bundle cmux-mobile-host) list their lockfiles
-  as inputs and build separate executables into Resources/bin, so Xcode reruns them and cargo
-  rebuilds incrementally; the Rust the Swift code links is a pinned binary (Package.swift,
-  Package.resolved); and the nightly bundles cmux-tui after the build (CMUX_NEXT_TUI_MODE=deferred). Three of the last five builder runs started clean on a
-  cmux-tui Cargo.lock change alone;
-- a file that shapes modules or linking changed since the last built commit
-  (STRUCTURE_PATHS: Package.swift, *.pbxproj, *.xcconfig, *.modulemap, ...), or an
-  import or include line was added or removed in a source file. That is the case the
-  2026-10-18 audit found: objects that were not recompiled after an import set changed
-  kept stale autolink and force-load data. In a Swift package target (`.../Sources/<Target>/`)
-  the rule reads the target's import set, not the line: an import that a new, moved or
-  deleted file adds or drops while the target's set of import statements stays the same
-  changes no module graph and no object that is not recompiled anyway (the edited file is),
-  so it builds incrementally (unit_import_set). A conditional-compilation line counts there
-  only in a file with an import inside an #if block. Every other source file keeps the line
-  rule. The line rule alone made almost every NEXT build clean: one nightly window of
-  feat-cmux-next nearly always adds a file with imports (2026-12-10, one-Mac builder: a clean
-  Release build 990-1099 s against 467 s incremental);
-- the downloads a build embeds by pin (CEF, GhosttyKit) changed: their manifests and
-  scripts are in KEY_PATHS, the GhosttyKit pin is the ghostty submodule commit;
-- CLEAN_EVERY incremental builds ran since the last clean one.
+the same through the Mac's host build root (below). An incremental build is a real compile of every changed file.
+
+It never starts from an empty DerivedData because of what changed (Leo, 2026-12-10: "but we should aim for 0 full
+rebuilds"). The wipes this file made before were a guard for one bug, and that bug is gone:
+- 2026-10-18 (#21762) found "stale autolink and force-load data in objects it did not recompile after an import set
+  changed". Those builds replayed old input mtimes into a kept DerivedData, so Xcode skipped files that had changed.
+  Nothing replays mtimes now, and the Release build reads file contents (XCBUILD_FILE_SYSTEM_MODE=checksum-only,
+  app-host-build-root.sh), so every changed source, manifest, module map and setting is seen and its compile reruns.
+  An object whose source did not change has the same imports and the same autolink data; the link reads the build
+  graph's current object list, so an object of a removed file or target is never linked.
+- Xcode itself rebuilds in place when the toolchain, a build setting, Package.swift, Package.resolved, the project,
+  an xcconfig or a module map changes: those are inputs of its build description and of every compile task they
+  reach. The DEV warm slots (scripts/cmux-next/loop) have built every Package.swift and project change on their kept
+  DerivedData since 2026-12-06 with no wipe (2026-12-10: those "mode clean" builds took no longer than the others).
+- With content-keyed compiles a wipe only costs: on the one-Mac builder a wiped Release build took 990-1099 s
+  against 467 s on the kept DerivedData (2026-12-10), and the old rules wiped 25 of 91 15-minute windows of a day.
+What still builds from empty: the first build on a builder (nothing is kept yet; a newer toolchain's or path's
+identity adopts the newest kept DerivedData instead of starting empty), a data volume over HOST_DISK_FULL_PERCENT
+(prune_host: the disk is needed). A crashed Xcode
+build service drops only the build database (XCBuildData), never the objects or the cache. Each build's line
+`NEXT Release build: MODE DerivedData (WHY)` names it, and BUILD_LOG keeps one JSON line per build for the
+clean-build detector (leo-workspace tools/now_nightly_clean_builds_source.py: red on any clean build in a day).
 
 One build root per host (prepare-host, finish-host). Xcode's compilation cache keys hold the
 absolute source, DerivedData and package checkout paths, so a kept DerivedData and cache per
@@ -84,11 +73,6 @@ import time
 from typing import Mapping
 
 STATE_ROOT = 'Library/Caches/cmux-nightly-next'
-# Measured over 199 consecutive nightly-next promotions (2026-10-24..27): 84 changed no
-# KEY_PATHS or STRUCTURE_PATHS file and no import line, so about 58% of builds start clean
-# on their own and a run of more than 10 incremental builds is rare (0.42^10). CLEAN_EVERY
-# bounds that tail anyway: every 10th build is clean (a clean one, then at most 9 incremental).
-CLEAN_EVERY = 10
 INCREMENTAL_STATE = 'incremental.json'
 KEY_PATHS = re.compile(r'(^|/)(Package\.resolved|build\.zig\.zon|rust-toolchain(\.toml)?|\.xcode-version'
                        r'|cef-manifest\.json|ensure-cef\.sh|ensure-remote-browser-host\.sh|download-prebuilt-ghosttykit\.sh'
@@ -463,25 +447,60 @@ def read_state(state_file: Path) -> dict:
 
 
 def clean_reason(state: dict, key: str, workspace: Path) -> str:
-    """Why this build must start clean, or '' to build incrementally."""
-    if not state:
-        return 'no earlier build on this builder'
-    if not checkpoint_complete(state):
-        return 'the kept build state is malformed'
-    if state['built'] is not True and state.get('failed') is not True:
-        return 'the last build did not finish'
-    if state['built'] is not True and state.get('after_failure') is True:
-        return 'the last two builds on this DerivedData failed'
-    if state.get('key') != key:
-        return 'the toolchain, a lockfile or a submodule changed'
-    changed = structure_changed(workspace, str(state.get('sha') or ''))
-    if changed is None:
-        return 'the last built commit cannot be compared'
-    if changed:
-        return f'{changed} changed (module or link structure)'
-    if since_clean(state) + 1 >= CLEAN_EVERY:
-        return f'every {CLEAN_EVERY}th build is clean ({CLEAN_EVERY - 1} incremental since the last clean one)'
+    """Why this build must start from an empty DerivedData, or ''. What changed never does (module docstring);
+    change_note says what Xcode rebuilds in place. To start one by hand, delete the DerivedData."""
+    del state, key, workspace
     return ''
+
+
+def change_note(state: dict, key: str, workspace: Path) -> str:
+    """What changed since the kept DerivedData's last build that makes Xcode rebuild more than the edited files, for
+    the build's log line; '' when only sources changed. Never a reason to start empty."""
+    try:
+        if not checkpoint_complete(state):
+            return 'no readable record of the last build'
+        if state.get('key') != key:
+            return 'the toolchain, a build setting, a lockfile or a submodule changed'
+        changed = structure_changed(workspace, str(state.get('sha') or ''))
+        if changed is None:
+            return 'the last built commit cannot be compared'
+        return f'{changed} changed' if changed else ''
+    except (OSError, ValueError, subprocess.CalledProcessError):
+        return ''
+
+
+BUILD_LOG = 'builds.jsonl'
+
+
+def log_build(state_dir: Path, mode: str, why: str, sha: str, note: str = '') -> None:
+    """One JSON line per build in STATE_ROOT/builds.jsonl and in the shared nightly log directory when there is one, for
+    the clean-build detector. Best effort: a write that fails never fails the build."""
+    line = json.dumps({'at': int(time.time()), 'mode': mode, 'why': why, 'note': note, 'sha': sha,
+                       'host': os.uname().nodename}, sort_keys=True) + '\n'
+    targets = [state_dir / BUILD_LOG]
+    shared = os.environ.get('CMUX_NIGHTLY_BUILD_LOG_DIR', '')
+    if shared:
+        targets.append(Path(shared) / BUILD_LOG)
+    for target in targets:
+        try:
+            with open(target, 'a', encoding='utf-8') as stream:
+                stream.write(line)
+        except OSError:
+            pass
+    if mode == 'clean':
+        print(f'::warning title=NEXT clean build::{why}; the clean-build detector counts each one (target 0 a day)')
+
+
+def adopt_derived_data(derived_data: Path, others: list[Path]) -> bool:
+    """Move the newest other identity's DerivedData (an older toolchain's or path's) into DERIVED_DATA, which does not
+    exist; Xcode rebuilds in place whatever the new toolchain or path needs. True when one was adopted."""
+    kept = [other for other in others if other.is_dir() and not other.is_symlink()]
+    if derived_data.exists() or not kept:
+        return False
+    newest = max(kept, key=lambda path: path.stat().st_mtime)
+    derived_data.parent.mkdir(parents=True, exist_ok=True)
+    newest.rename(derived_data)
+    return True
 
 
 def prepare_incremental(workspace: Path, runner_state: Path, identity: str, key: str) -> tuple[str, str]:
@@ -490,13 +509,19 @@ def prepare_incremental(workspace: Path, runner_state: Path, identity: str, key:
     state_file = kept / INCREMENTAL_STATE
     state = read_state(state_file)
     reason = clean_reason(state, key, workspace)
-    # Another identity's DerivedData (an older toolchain or path) is never linked back.
+    note = change_note(state, key, workspace)
+    derived_data = kept / 'DerivedData'
+    others = [retained for retained in sorted(runner_state.glob('*/DerivedData'))
+              if retained.parent != kept]
+    adopted = not reason and adopt_derived_data(derived_data, others)
+    # Another identity's DerivedData is never linked back: the newest one was adopted above, the rest go.
     for retained in sorted(runner_state.glob('*/DerivedData*')):
         if retained.parent != kept:
             remove(retained)
-    derived_data = kept / 'DerivedData'
     if reason:
         remove(derived_data)
+    elif not derived_data.is_dir():
+        reason = 'no earlier build on this builder'
     else:
         # Steps after the build add to and remove from the app bundle in Products (the OptChat
         # Chief, the notices, the Iroh stub). The bundle is rebuilt each time (link, copy, sign:
@@ -512,7 +537,12 @@ def prepare_incremental(workspace: Path, runner_state: Path, identity: str, key:
     temporary.write_text(json.dumps(state, sort_keys=True))
     temporary.replace(state_file)
     link(workspace / 'build-universal', derived_data)
-    return ('clean', reason) if reason else ('incremental', f'{state["since_clean"]} since the last clean build')
+    if adopted:
+        note = f'adopted the DerivedData of another toolchain or path{"; " + note if note else ""}'
+    mode, why = ('clean', reason) if reason else ('incremental', f'{state["since_clean"]} since the last clean build'
+                                                              + (f'; {note}: Xcode rebuilds what it reaches' if note else ''))
+    log_build(runner_state, mode, why, head, note)
+    return mode, why
 
 
 def mark_built(workspace: Path, home: Path, runner: str) -> bool:
@@ -609,7 +639,8 @@ def prepare(workspace: Path, home: Path, runner: str, track: str, toolchain: str
             return False
     derived = workspace / 'build-universal'
     remove(derived)
-    identity = hashlib.sha256(f'{workspace.resolve()}\n{toolchain}'.encode()).hexdigest()[:32]
+    # One identity per source path: a newer toolchain builds on the same DerivedData (Xcode rebuilds in place).
+    identity = hashlib.sha256(f'{workspace.resolve()}'.encode()).hexdigest()[:32]
     incremental = None
     if dedicated(runner) or flagged():
         try:
@@ -690,18 +721,27 @@ def disk_used_percent(path: Path) -> float:
 
 
 def prune_reason(root: Path) -> str:
-    """Why ROOT's compilation cache and DerivedData must go before this build, or ''."""
-    if (root / HOST_CRASH_MARK).exists():
-        return 'the Xcode build service crashed in the last build'
+    """Why ROOT's compilation cache and DerivedData must go before this build (the data volume is nearly full), or ''."""
     used = disk_used_percent(root)
     if used > HOST_DISK_FULL_PERCENT:
         return f'the data volume is {used:.0f}% used (over {HOST_DISK_FULL_PERCENT}%)'
     return ''
 
 
+# Xcode's build database and build descriptions under DerivedData: what a crashed build service can leave unreadable.
+BUILD_DATABASE = ('Build/Intermediates.noindex/XCBuildData',)
+
+
 def prune_host(root: Path) -> str:
     """Drop ROOT's CAS and DerivedData (only paths this script made) when prune_reason says so; returns
-    the reason, or ''."""
+    the reason, or ''. After a crashed Xcode build service only the build database goes: the objects, the
+    module caches and the CAS stay, and Xcode replans from them."""
+    if (root / HOST_CRASH_MARK).exists():
+        for name in BUILD_DATABASE:
+            remove(root / 'DerivedData' / name)
+        (root / HOST_CRASH_MARK).unlink(missing_ok=True)
+        print(f'NEXT host build root: the Xcode build service crashed in the last build; removed only its build '
+              f'database ({", ".join(BUILD_DATABASE)}) in {root}', flush=True)
     why = prune_reason(root)
     if not why:
         return ''
@@ -709,7 +749,6 @@ def prune_host(root: Path) -> str:
     freed = sum(tree_bytes(path) for path in targets if path.is_dir() and not path.is_symlink())
     for path in targets:
         remove(path)
-    (root / HOST_CRASH_MARK).unlink(missing_ok=True)
     print(f'NEXT host build root pruned: {why}; removed CompilationCache and DerivedData '
           f'({freed / 2**30:.1f} GiB) in {root}', flush=True)
     return why
@@ -723,9 +762,12 @@ def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]
     state = read_state(state_file)
     key = input_key(src, toolchain)
     reason = prune_host(root) or clean_reason(state, key, src)
+    note = '' if reason else change_note(state, key, src)
     derived_data = root / 'DerivedData'
     if reason:
         remove(derived_data)
+    elif not (derived_data / 'Build').is_dir():
+        reason = 'no earlier build on this builder'
     else:
         for bundle in sorted((derived_data / 'Build' / 'Products').glob('*/*.app')):
             remove(bundle)
@@ -742,9 +784,12 @@ def prepare_host(root: Path, workspace: Path, toolchain: str) -> tuple[str, str]
     temporary.write_text(json.dumps(state, sort_keys=True))
     temporary.replace(state_file)
     if reason:
+        log_build(root, 'clean', reason, head)
         return 'clean', reason
     after = ', on a failed build' if state['after_failure'] else ''
-    return 'incremental', f'{state["since_clean"]} since the last clean build{after}'
+    why = f'{state["since_clean"]} since the last clean build{after}' + (f'; {note}: Xcode rebuilds what it reaches' if note else '')
+    log_build(root, 'incremental', why, head, note)
+    return 'incremental', why
 
 
 # xcodebuild's status when it ran to its end and the build failed (a compile or link error). Any other
