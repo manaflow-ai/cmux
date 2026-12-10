@@ -17,14 +17,13 @@ import CmuxNextSidebar
 final class SidebarRows {
     private let model: SidebarModel
     private let document: @MainActor () -> SidebarDocStore?
-    private var live: [SidebarRowSection] = []
+    private(set) var live: [SidebarRowSection] = []
     /// Where each row of `live` sits, found at the first patch after `live` was set (a patch or a fold moves no row).
     private var livePlaces = SidebarRowSection.RowPlaces()
     /// The sidebar document's `shownChanges` `live` was built at (nil: not from its projection): the creates'
     /// rows that wait for the window's current row wait while `live` is a projection behind (`layoutCatchingUp`).
     private var liveShownAt: UInt64?
-    lazy var edits = SidebarRowEdits(model: model, redraw: { [weak self] in self?.show() },
-                                             confirmedFold: { [weak self] in self?.setLive($0, collapsed: $1) })
+    lazy var edits = SidebarRowEdits(model: model, redraw: { [weak self] in self?.show() }, confirmedFold: { [weak self] in self?.setLive($0, collapsed: $1) })
     /// The rows of creates the daemon has not reported yet, at their slots
     /// over the edits (`PendingWorkspaceRows`), and the home workspace.
     private var creating: (rows: [PendingWorkspaceRows.Row], home: String?) = ([], nil)
@@ -90,9 +89,10 @@ final class SidebarRows {
               unlessShown: Bool = false, elsewhere: Set<String>? = nil) {
         let sameElsewhere = elsewhere == nil || elsewhere == self.elsewhere
         if let elsewhere { self.elsewhere = elsewhere }
+        let settledCloses = live != nil && edits.settlePressedCloses(closing: ClosingWorkspaces.shared.ids) // a rows pass after a close ended (option 2a)
         let reprojected = live != nil && shownAt != liveShownAt && !(creating ?? self.creating).rows.isEmpty
         if live != nil { liveShownAt = shownAt }
-        if unlessShown, !reprojected, model.arrangementIsCurrent, let live, let creating, live == self.live, creating == self.creating, sameElsewhere { return }
+        if unlessShown, !reprojected, !settledCloses, model.arrangementIsCurrent, let live, let creating, live == self.live, creating == self.creating, sameElsewhere { return }
         if let live { (self.live, livePlaces) = (live, .init()) }
         if let creating { self.creating = creating }
         #if DEBUG

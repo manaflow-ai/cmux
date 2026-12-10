@@ -21,11 +21,11 @@ enum InstantClose {
         // repairSelections runs; reconstructing the old order afterward can
         // make a last-row close fall back to the first surviving workspace.
         windows.repairSelections(previous: [window: room], only: window, pressed: true) // the press: the close can still be cancelled or refused
-        controller.sidebar.sameTurn.syncNow(rows: true)
+        controller.sidebar.sameTurn.syncNow(rows: !controller.sidebar.rows.edits.closeAtPress(hidden, over: controller.sidebar.rows.live)) // option 2a
         controller.showWorkspace(requested: controller.state.workspaceID)
         for (other, order) in sharing {
             windows.repairSelections(previous: [other.state.id: order], only: other.state.id)
-            other.sidebar.sameTurn.syncNow(rows: true)
+            other.sidebar.sameTurn.syncNow(rows: !other.sidebar.rows.edits.closeAtPress(hidden, over: other.sidebar.rows.live))
             other.showWorkspace(requested: other.state.workspaceID)
         }
         return hidden

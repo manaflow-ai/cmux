@@ -54,6 +54,7 @@ import Testing
             #expect(!Self.listed(controller).contains(closed), "the rows pass after the press listed the closed row again")
             ClosingWorkspaces.shared.end(closed, refused: false, in: nil)
             await Fixture.drainMain()
+            #expect(controller.sidebar.rows.edits.pressedCloses.isEmpty, "the press's edit outlived the close")
         }
     }
 
@@ -66,6 +67,7 @@ import Testing
             ClosingWorkspaces.shared.end(closed, refused: true, in: nil)
             await Fixture.drainMain()
             #expect(Self.listed(controller).contains(closed), "a refused close left its row out")
+            #expect(controller.sidebar.rows.edits.pressedCloses.isEmpty, "the press's edit outlived the refusal")
         }
     }
 }
