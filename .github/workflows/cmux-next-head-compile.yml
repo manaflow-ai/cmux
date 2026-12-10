@@ -60,7 +60,7 @@ jobs:
     with:
       name: cmux-next-head-compile
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   compile-fleet:
     name: cmux-next head compile
@@ -160,6 +160,11 @@ jobs:
 
   report:
     name: cmux-next head compile report
+    # It reads the CI pool keys and tokens, so it names an environment (tests/test_supplychain_security.py), the
+    # shape of cmux-tui-artifacts.yml's pool-key jobs.
+    environment:
+      name: ci-routing-agent
+      deployment: false
     needs: compile-fleet
     if: ${{ !cancelled() && inputs.head == '' && needs.compile-fleet.outputs.verdict != '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
