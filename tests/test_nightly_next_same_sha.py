@@ -1,130 +1,103 @@
 #!/usr/bin/env python3
-"""A nightly-next run never builds a commit another run already published or is building.
-
-517fad3d8 (2026-12-07): retry 47763973602 took the signer 3 s after push run 47762077688 published that commit
-and built it again for 27 min. e32a221ab the same day: its push run took the signer 40 min after a retry
-published it. Both the leave step (before the build) and the two retry dispatchers now read the other runs.
-"""
+"""Exercise the same-source appcast gate through the resolver and the signer."""
 from __future__ import annotations
 
-import importlib.util
-import json
 import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+
 
 ROOT = Path(__file__).resolve().parents[1]
-HELPER = ROOT / "scripts/ci/nightly_next_same_sha.py"
-LEAVE = ROOT / "scripts/ci/nightly-steps/resolve-leave-build-slot.sh"
-DISPATCHERS = [
-    ROOT / "scripts/ci/nightly-steps/retry-ask-push-group.sh",
-    ROOT / "scripts/ci/nightly-steps/slot-left-retry.sh",
-]
-spec = importlib.util.spec_from_file_location("same_sha", HELPER)
-same = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(same)
-
-SHA = "517fad3d85d79430445b424c1694a8c4c47ecc0a"
-OWN, OTHER = 47763973602, 47762077688
+STEPS = ROOT / "scripts/ci/nightly-steps"
+SOURCE_SHA = "a" * 40
+TIP_SHA = "b" * 40
+ARM64 = "appcast-arm64.xml"
+INTEL = "appcast-x86_64.xml"
 
 
-def run(run_id, **kw):
-    return {"id": run_id, "head_sha": SHA, "head_branch": "nightly-next", "status": "in_progress", **kw}
+def item(build, sha):
+    return (f"<item><sparkle:version>{build}</sparkle:version>"
+            f"<cmux:sourceCommit>{sha}</cmux:sourceCommit></item>")
 
 
-def one_job(*, appcast=None, after=None, status="in_progress"):
-    steps = [{"name": same.LEAVE, "status": "completed", "conclusion": "success"}]
-    if after is not None:
-        steps.append({"name": "Point the signing steps at the build products", **after})
-    if appcast is not None:
-        steps.append({"name": same.APPCAST, **appcast})
-    return {"name": "nightly-next-one", "status": status, "steps": steps}
+class PublishedSourceTest(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.dir = Path(scratch.name)
+        gh = self.dir / "gh"
+        gh.write_text(f"#!/bin/sh\ncase $2 in */heads/nightly-next) echo {TIP_SHA} ;; esac\n")
+        gh.chmod(0o755)
+        self.env = {
+            **os.environ,
+            "PATH": f"{self.dir}:{os.environ['PATH']}",
+            "GITHUB_ENV": str(self.dir / "env"),
+            "GITHUB_OUTPUT": str(self.dir / "out"),
+            "GITHUB_STEP_SUMMARY": str(self.dir / "summary"),
+            "TIP_SHA": TIP_SHA,
+            "SOURCE_COMMIT": SOURCE_SHA,
+            "PUBLISHED_SHA": "",
+            "SHOULD_PUBLISH": "true",
+            "FORCE_BUILD": "false",
+            "NIGHTLY_NEXT_FEED_BASE": str(self.dir),
+            "NIGHTLY_FEEDS": ARM64,
+            "REPOSITORY": "example/project",
+            "GITHUB_RUN_ID": "1",
+        }
 
+    def write_feed(self, name, *items):
+        (self.dir / name).write_text(f"<rss><channel>{''.join(items)}</channel></rss>")
 
-PUBLISHED = one_job(appcast={"status": "completed", "conclusion": "success"}, status="completed",
-                    after={"status": "completed", "conclusion": "success"})
-BUILDING = one_job(after={"status": "in_progress", "conclusion": None})
-LEFT = one_job(after={"status": "completed", "conclusion": "skipped"}, status="completed")
-QUEUED_AT_SIGNER = {"name": "nightly-next-one", "status": "queued", "steps": []}
+    def step(self, script, **flags):
+        output = Path(self.env["GITHUB_OUTPUT"])
+        output.write_text("")
+        Path(self.env["GITHUB_ENV"]).write_text("")
+        subprocess.run(["bash", str(STEPS / script)], env={**self.env, **flags},
+                       check=True, capture_output=True, text=True, timeout=10)
+        return output.read_text()
 
+    def resolve(self, **flags):
+        return self.step("resolve-choose-build-commit.sh", **flags)
 
-class SameShaHelperTest(unittest.TestCase):
-    def find(self, runs, jobs, building=True):
-        with patch.object(same, "api", side_effect=[{"workflow_runs": runs}] + [{"jobs": j} for j in jobs]):
-            return same.find("o/r", SHA, str(OWN), building)
+    def test_resolver_compares_actual_build_source(self):
+        self.write_feed(ARM64, item(2, TIP_SHA))
+        self.assertIn("already_published=false", self.resolve())
+        self.write_feed(ARM64, item(2, SOURCE_SHA))
+        self.assertIn("already_published=true", self.resolve())
 
-    def test_published_by_another_run(self):
-        self.assertEqual(self.find([run(OWN), run(OTHER, status="completed")], [[PUBLISHED]]), f"published {OTHER}")
+    def test_only_the_newest_item_proves_publication(self):
+        self.write_feed(ARM64, item(2, SOURCE_SHA), item(3, TIP_SHA))
+        self.assertIn("already_published=false", self.resolve())
+        self.write_feed(ARM64, item(2, SOURCE_SHA), item(3, ""))
+        self.assertIn("already_published=false", self.resolve())
 
-    def test_building_counts_only_when_asked(self):
-        self.assertEqual(self.find([run(OTHER)], [[BUILDING]]), f"building {OTHER}")
-        self.assertIsNone(self.find([run(OTHER)], [[BUILDING]], building=False))
+    def test_all_required_feeds_must_match(self):
+        self.write_feed(ARM64, item(2, SOURCE_SHA))
+        variants = f"{ARM64} {INTEL}"
+        self.assertIn("already_published=false", self.resolve(NIGHTLY_FEEDS=variants))
+        self.write_feed(INTEL, item(2, TIP_SHA))
+        self.assertIn("already_published=false", self.resolve(NIGHTLY_FEEDS=variants))
+        self.write_feed(INTEL, item(2, SOURCE_SHA))
+        self.assertIn("already_published=true", self.resolve(NIGHTLY_FEEDS=variants))
 
-    def test_left_queued_or_other_commit_is_not_a_holder(self):
-        self.assertIsNone(self.find([run(OTHER)], [[LEFT]]))
-        self.assertIsNone(self.find([run(OTHER)], [[QUEUED_AT_SIGNER]]))
-        self.assertIsNone(self.find([run(OTHER, head_sha="b" * 40), run(OWN)], []))
+    def test_invalid_feed_continues_and_matching_feed_preserves_manual_paths(self):
+        (self.dir / ARM64).write_text("<rss>")
+        self.assertIn("already_published=false", self.resolve())
+        self.write_feed(ARM64, item(2, SOURCE_SHA))
+        for flags in ({"FORCE_BUILD": "true"}, {"NIGHTLY_FEEDS": ""}, {"SHOULD_PUBLISH": "false"}):
+            with self.subTest(flags=flags):
+                self.assertIn("already_published=false", self.resolve(**flags))
 
-    def test_failed_appcast_upload_is_not_published(self):
-        failed = one_job(appcast={"status": "completed", "conclusion": "failure"}, status="completed",
-                         after={"status": "completed", "conclusion": "success"})
-        self.assertIsNone(self.find([run(OTHER, status="completed")], [[failed]]))
-
-    def test_unread_github_keeps_the_build(self):
-        with patch("sys.argv", [str(HELPER), "o/r", SHA, str(OWN), "--building"]), patch.object(
-                same, "api", side_effect=subprocess.TimeoutExpired("gh", 10)):
-            self.assertEqual(same.main(), 1)
-
-
-def leave_step(other_job, **env_extra):
-    """resolve-leave-build-slot.sh with nightly-next still at SHA, nothing newer on feat-cmux-next, and one other
-    run at SHA whose nightly-next-one is `other_job`."""
-    with tempfile.TemporaryDirectory() as tmp:
-        (Path(tmp) / "runs.json").write_text(json.dumps({"workflow_runs": [run(OTHER)]}))
-        (Path(tmp) / "jobs.json").write_text(json.dumps({"jobs": [other_job]}))
-        fake = Path(tmp) / "gh"
-        fake.write_text(f"""#!/bin/sh
-case "$2" in
-  */workflows/nightly.yml/runs*) cat {tmp}/runs.json ;;
-  */runs/{OTHER}/jobs*) cat {tmp}/jobs.json ;;
-  */heads/nightly-next) echo {SHA} ;;
-  */heads/feat-cmux-next) echo {SHA} ;;
-  *) exit 1 ;;
-esac
-""")
-        fake.chmod(0o755)
-        out, genv = Path(tmp) / "out", Path(tmp) / "env"
-        env = {k: v for k, v in os.environ.items() if k not in ("LOOP_RETRY", "SUPERSEDE_SKIP", "IN_SLOT")}
-        env.update(PATH=f"{tmp}:{os.environ['PATH']}", GITHUB_OUTPUT=str(out), GITHUB_ENV=str(genv), TIP_SHA=SHA,
-                   REPOSITORY="o/r", GITHUB_RUN_ID=str(OWN), GITHUB_RUN_ATTEMPT="1")
-        env.update(env_extra)
-        subprocess.run(["bash", str(LEAVE)], env=env, check=True, capture_output=True, timeout=120)
-        return out.read_text().strip(), genv.read_text() if genv.exists() else ""
-
-
-class LeaveStepTest(unittest.TestCase):
-    def test_retry_at_the_signer_leaves_a_published_commit(self):
-        out, genv = leave_step(PUBLISHED, LOOP_RETRY="2", IN_SLOT="1")
-        self.assertEqual(out, "superseded=true")
-        self.assertIn("LEFT_SLOT=1", genv)
-
-    def test_push_run_leaves_a_commit_a_retry_is_building(self):
-        self.assertEqual(leave_step(BUILDING)[0], "superseded=true")
-
-    def test_run_builds_when_the_other_run_left_or_waits(self):
-        self.assertEqual(leave_step(LEFT, LOOP_RETRY="1")[0], "superseded=false")
-        self.assertEqual(leave_step(QUEUED_AT_SIGNER)[0], "superseded=false")
-
-
-class DispatcherTest(unittest.TestCase):
-    def test_both_retry_dispatchers_check_the_commit_before_dispatch(self):
-        for script in DISPATCHERS:
-            with self.subTest(script=script.name):
-                text = script.read_text()
-                self.assertLess(text.index("nightly_next_same_sha.py"), text.index("gh workflow run nightly.yml"))
+    def test_late_publication_skips_signing_for_only_the_resolved_source(self):
+        flags = {"IN_SLOT": "1", "BUILD_SHA": SOURCE_SHA}
+        self.write_feed(ARM64, item(2, TIP_SHA))
+        self.assertIn("superseded=false", self.step("resolve-leave-build-slot.sh", **flags))
+        self.write_feed(ARM64, item(2, SOURCE_SHA))
+        self.assertIn("superseded=true", self.step("resolve-leave-build-slot.sh", **flags))
+        self.assertIn("LEFT_SLOT=1", Path(self.env["GITHUB_ENV"]).read_text())
+        self.assertIn("superseded=false", self.step("resolve-leave-build-slot.sh", IN_SLOT="1", BUILD_SHA=""))
 
 
 if __name__ == "__main__":

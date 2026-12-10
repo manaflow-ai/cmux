@@ -48,17 +48,6 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
         steps([{ openCmux(app) }, { pause(1.5); return tap(app.buttons["Tabs"].firstMatch, "Tabs button") }])
     }
 
-    @MainActor
-    private static func openTaskComposer(_ app: XCUIApplication) -> String? {
-        steps([
-            { tap(any(app, "workspaces.newTask"), "New Task button") },
-            { any(app, "taskComposer.prompt").waitForExistence(timeout: 10) ? nil : "composer did not open" },
-            { let next = app.buttons["Continue"].firstMatch
-              if next.waitForExistence(timeout: 1.5), next.isHittable { next.tap() }
-              return nil },
-        ])
-    }
-
     /// Taps until `shows` appears (a tap that lands while the screen still moves is lost): the
     /// short "sending" states last only 2 s, so the hold starts once the state is on screen.
     @MainActor
@@ -117,16 +106,13 @@ final class SpinnerPlacementsCaptureUITests: UIStateCaptureCase {
         Place(id: "workspace-row-working", args: list, hold: 4),
         // AgentChatScreen.swift:670, New Workspace's agent chat starting ("Starting Claude…").
         Place(id: "agent-chat-starting", args: list + ["-cmux-mobile-mock-create-delay", "120"], hold: 4) { app in
-            tap(any(app, "workspaces.new"), "New Workspace button")
+            steps([{ tap(any(app, "workspaces.new"), "New Workspace compose button") },
+                   { tap(any(app, "workspaces.new.primary"), "New Workspace") }])
         },
         // WorkspaceScreen.swift:206, a new tab on its way (the toast over the grid).
         Place(id: "new-tab-pending", args: list + ["-cmux-mobile-mock-create-delay", "120"], hold: 4) { app in
             steps([{ openGrid(app) }, { tap(app.buttons["New"].firstMatch, "New") },
                    { tap(label(app, contains: "New Terminal"), "New Terminal") }])
-        },
-        // TaskComposerScreen.swift:324, New Task's agent pill while the Mac's agents load.
-        Place(id: "task-agents-loading", args: list + ["-cmux-mobile-fresh-task-setup", "-cmux-mobile-task-catalog", "slow"], hold: 4) { app in
-            openTaskComposer(app)
         },
         // AgentChooser.swift:50, New Agent Chat With… while the Mac's agents load.
         Place(id: "agent-chooser-loading", args: list + ["-cmux-mobile-task-catalog", "slow"], hold: 4) { app in

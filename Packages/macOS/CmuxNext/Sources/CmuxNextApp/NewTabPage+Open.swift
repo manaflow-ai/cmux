@@ -101,8 +101,10 @@ extension NewTabPage {
         // Skip a second `showNow` when `openAgentTab`'s `apply` already presented this tab.
         let selectedKey = pane.stripModel.selectedID?.rawValue
         let alreadyShown = selectedKey != nil && selectedKey != beforeKey && pane.currentTabKey == selectedKey && pane.view.hostsContent
-        let showedSpare = alreadyShown || (pane.selectedContentIsAlive && services.presentation.showNow(pane))
-        if showedSpare {
+        let wasAlive = alreadyShown || pane.selectedContentIsAlive
+        // Present New Tab synchronously even on cold opens so its native omnibar swaps atomically with the strip pill.
+        let showedNow = alreadyShown || services.presentation.showNow(pane)
+        if showedNow {
             services.keyRouter.newTabInputCoordinator.tookPage(in: pane) // the view that had the keyboard at the key can be the new tab's now: the hold then drops no key
             services.windowController(showing: pane)?.focus.send(.focusPane(pane.paneKey, source: .intent))
         } else {
@@ -110,7 +112,7 @@ extension NewTabPage {
             BenchSpans.measure("newTab.strip") { pane.view.stripView.sync(fromModel: true) }
             CATransaction.commit()
         }
-        services.newTabSpares.record(.init(spare: spare != nil, idle: spare == nil && showedSpare, crossWindow: spare?.crossWindow == true, // idle: the tab took an idle page at its show (`AgentTabStore.idlePage`), no page of the pool
+        services.newTabSpares.record(.init(spare: spare != nil, idle: spare == nil && wasAlive, crossWindow: spare?.crossWindow == true, // idle: the tab took an idle page at its show (`AgentTabStore.idlePage`), no page of the pool
                                            milliseconds: NewTabSparePool.milliseconds(since: start), refit: spare?.refit == true))
         fillPaletteActions(services)
     }

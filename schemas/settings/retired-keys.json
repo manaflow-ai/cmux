@@ -354,6 +354,27 @@
       "since": "2026-11-25",
       "until": "2027-01-24",
       "why": "The Automatic (N) sidebar row is removed (#55721, taking back #49506; Leo 2026-11-25: \"PLS REMOVE\"); workspace auto-renaming stays as silent behaviour."
+    },
+    {
+      "key": "agentPane.display.layout.messages",
+      "reason": "the chat always draws your messages as bubbles",
+      "since": "2026-12-08",
+      "until": "2027-02-06",
+      "why": "Message Layout (Bubbles, Flat Rows, Cards) is removed from Settings > Chat (Leo, 2026-12-08: \"this is also a really weird option to have? ... i dont think we want those options\"); a stored flat or card reads as nothing, so the chat draws bubbles."
+    },
+    {
+      "key": "home.chiefPetEnabled",
+      "reason": "cmux has no Chief pet",
+      "since": "2026-12-07",
+      "until": "2027-02-05",
+      "why": "The floating Chief pet is removed from every surface (2026-12-07): its mini, notices, reply box, Show Chief Pet and Message the Chief."
+    },
+    {
+      "key": "home.chiefPetMascot",
+      "reason": "cmux has no Chief pet characters",
+      "since": "2026-12-07",
+      "until": "2027-02-05",
+      "why": "The Chief pet's characters are removed with the pet (2026-12-07): a Chief shows its own picture or its monogram."
     }
   ]
 }

@@ -10,4 +10,21 @@ extension AgentPaneNewTab {
         mine.omnibar = theirs.omnibar
         return mine == theirs
     }
+
+    /// Whether a page that drew `then` when its picture was asked for still draws that screen at `now`, when the
+    /// picture is there: the same New Tab screen, or no New Tab page both times. A parked spare is given another
+    /// folder's context while its picture is taken (NewTabSparePool's prepare): that picture is of neither screen.
+    static func stillDraws(_ then: AgentPaneNewTab?, _ now: AgentPaneNewTab?) -> Bool {
+        guard let then, let now else { return then == nil && now == nil }
+        return then.drawsSameScreen(as: now)
+    }
+
+    /// What ``drawsSameScreen(as:)`` compares, less what it skips (the input token, the warm chat list, the bar's
+    /// places): what a kept picture of this screen is kept with (``AgentPaneNewTabFrame``), so a picture holds no
+    /// chat list and no history of the bar.
+    var screenKey: AgentPaneNewTab {
+        var key = self
+        (key.inputToken, key.warm, key.omnibar) = (nil, nil, AgentPaneOmnibar())
+        return key
+    }
 }

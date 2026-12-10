@@ -1,5 +1,6 @@
 public import SwiftUI
 import CmuxNextDesign
+import CmuxNextCompat
 
 /// The Automations page (docs/automations-platonic-ideal.md section 8, option A;
 /// docs/automations-desktop-parity.md): a list grouped Needs you / Today / Later / Paused on the
@@ -63,6 +64,7 @@ public struct AutomationsPageView: View {
     private var canAct: Bool { page.cli != nil }
 
     public var body: some View {
+        let _ = LiveCodeTick.observe()
         VStack(spacing: 0) {
             header
             Divider().overlay(palette.separator)

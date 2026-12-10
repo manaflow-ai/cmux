@@ -1,5 +1,7 @@
 import AppKit
+import CmuxNextAccounts
 import CmuxNextActions
+import CmuxNextAgentIntegrations
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextIcons
@@ -37,8 +39,9 @@ final class SettingsWindowService: InternalPageProvider {
         services.pages.window(showing: .settings, windows: services.windows.controllers)?.window
     }
 
-    private var webPage: PageWebView?
-    private var transientPages: [String: PageWebView] = [:]
+    /// The page kept warm for the next open: made, loaded and drawn at rest, taken at the key (``KeptPage``).
+    private(set) lazy var kept = KeptPage(pool: services.pageHostPool, quiet: { [weak services] in services?.inputDispatch.inputQuiet(for: $0) == true }, size: { [weak services] in services?.newTabSpares.targetPaneSize },
+                                          make: { [weak services] route in services.flatMap { PageFactory(services: $0).settingsPage(route: route) } })
     /// Customize Menu… opens so far (``showMenus(_:)``).
     private var menusOpens = 0
     /// The route the next page view opens on.
@@ -52,6 +55,8 @@ final class SettingsWindowService: InternalPageProvider {
         guard let services, let settings = services.settings else { return nil }
         return ContextMenusSettingsPage(registry: services.registry, settings: settings)
     }
+    /// Shared Billing summary provider so its in-memory stale-while-revalidate cache survives reopens.
+    private(set) lazy var billingUsage = SettingsBillingUsage(cli: { [weak services] in await services?.bundledCLI.resolve() }, planName: { BillingStrings.planName($0) }, accountUsage: { [weak services] in guard let c = services?.cloud, c.isSignedIn else { return nil }; return await c.includedInference.accountUsage() }, cacheKey: { [weak services] in services?.cloud.auth.accountKey })
     var isWaiting: Bool { waiting != nil }
 
     /// Shows Settings on `section`, or on `setting` (a cmux.json key path, card or button
@@ -65,6 +70,7 @@ final class SettingsWindowService: InternalPageProvider {
         Task { [devices = services.devices] in await devices.refresh() }
         // task-owner: one read of this Mac's join status per opening (its consent switches)
         Task { [join = services.joinConsent] in await join.refresh() }
+        if services.cloud.isSignedIn { billingUsage.prewarm() }
         let modelRoute = setting.flatMap { DeepLink.modelSettingsRoute(focus: $0) }
         let place = setting.flatMap(SettingsPageAnchor.init(key:))
         let anchor = modelRoute == nil && place == nil ? setting.flatMap(SettingsAnchor.init(key:)) : nil
@@ -130,21 +136,15 @@ final class SettingsWindowService: InternalPageProvider {
     var symbol: String { "gearshape" }
     var icon: IconName? { .settings }
 
-    /// The kept page when no other tab shows it, else a new one (a second window's tab).
+    /// The page that waits for this open when one does, else one made here; a second tab gets the next one.
     func makeView(for key: String, in window: WindowController?) -> NSView {
         let route = pendingRoute
         pendingRoute = nil
-        if let webPage, webPage.superview == nil {
-            if let route { webPage.reopen(route: route) }
-            return webPage
-        }
-        guard let page = PageFactory(services: services).settingsPage(route: route) else { return NSView() }
-        if webPage == nil { webPage = page } else { transientPages.updateValue(page, forKey: key)?.close() }
-        return page
+        return kept.view(for: key, route: route) ?? NSView()
     }
 
     func tabClosed(_ key: String) {
-        transientPages.removeValue(forKey: key)?.close()
+        kept.closed(key)
         services.settings?.endPreview()
     }
 

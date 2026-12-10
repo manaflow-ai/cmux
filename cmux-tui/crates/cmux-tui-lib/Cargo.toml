@@ -113,6 +113,8 @@ cmux-migrate.workspace = true
 cmux-conversation.workspace = true
 cmux-process.workspace = true
 cmux-scope.workspace = true
+# The 2/3-of-life renewal point every ticket and token shares (carrier/answer.rs TicketCache).
+cmux-deadline = { workspace = true, features = ["tokio"] }
 # `cmux vm`: the cmux VM API CLI (workers/cmux-vm/cli), linked in process so the
 # bundle needs no cmux-vm binary. Its TLS rides this crate's rustls (ring).
 cmux-vm = { path = "../../../workers/cmux-vm/cli/crates/cmux-vm", default-features = false }
@@ -185,13 +187,14 @@ uuid.workspace = true
 wait-timeout.workspace = true
 # Verifies the signed invite-wave flags (feature_flags.rs); tests sign with it.
 ring.workspace = true
+cmux-signed-envelope.workspace = true
 # `cmux acp` and the `acpmux` multicall name (plans/cmux-next/cli.md), unix
 # only; on every platform, the tailnet CLI wrapper `remote_host` shares
 # (acpmux::tailnet). `-p acpmux` checks on Windows in the same CI job.
-# Without its `build-id` feature: this crate installs acpmux's build id at
-# start (acpmux-build-id docs), so a new stamp does not recompile acpmux.
+# Without its `build-id` feature: the cmux-tui binary installs acpmux's build
+# id at start (acpmux-build-id docs), so a new stamp recompiles neither acpmux
+# nor this library, only acpmux-build-id and the binary.
 acpmux = { path = "../acpmux", default-features = false }
-acpmux-build-id = { path = "../acpmux-build-id" }
 # acpmux's terminal UI, its own crate (acpmux is headless): main installs it at start, so
 # `cmux acp attach` (the app's chat-in-a-terminal-tab, `acp.rs` `chat_tab_command`) and the
 # bundle's `acpmux` symlink open it (acpmux `src/tui_entry.rs`).
@@ -344,6 +347,7 @@ cmux-composer-send.workspace = true
 cmux-layout-reducer.workspace = true
 # Seeded-secret tests: the gate sends each payload path's request to a local capture server.
 cmux-egress = { workspace = true, features = ["capture"] }
+aws-lc-rs.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # `cmux carrier dial`: the device's Noise key in the login Keychain (carrier/noise_key.rs).

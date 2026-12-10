@@ -138,4 +138,48 @@ struct CEFPageGestureTests {
         tracker.record(.otherMouseUp, on: 7, button: 2, flags: [], timestamp: 1, byPerson: false)
         #expect(tracker.clicks[7]?.gesture == .middle)
     }
+
+    /// With in-tree Chromium pages on, the page's view is a subview of the main cmux window (`window.parent == nil`).
+    /// Clicks that hit the `CEFInTreePageView` record the page's gesture (so person-only ops like `projectPalette.show`
+    /// succeed instead of falling back), while clicks on a native overlay sitting above it credit no page.
+    @Test func aClickOnAnInTreePageRecordsItsGestureAndSkipsNativeOverlays() throws {
+        let host = NSWindow(contentRect: CGRect(x: 100, y: 100, width: 800, height: 600), styleMask: [], backing: .buffered, defer: false)
+        defer { host.closeAfterTest() }
+        let content = try #require(host.contentView)
+        let container = CEFInTreePageView(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
+        let pageSubview = NSView(frame: container.bounds)
+        container.addSubview(pageSubview)
+        content.addSubview(container)
+        let overlay = NSView(frame: CGRect(x: 0, y: 0, width: 200, height: 600))
+        content.addSubview(overlay)
+
+        let tracker = CEFLinkClickTracker()
+        var gestures: [Int32] = []
+        tracker.onGesture = { browser, _ in gestures.append(browser) }
+        let targetFrame = host.convertToScreen(content.convert(container.frame, to: nil))
+        tracker.targets = { [CEFClickTarget(browser: 9, hostWindow: ObjectIdentifier(host), frame: targetFrame, inTree: true)] }
+
+        let onPage = try #require(NSEvent.mouseEvent(
+            with: .leftMouseUp, location: NSPoint(x: 400, y: 300), modifierFlags: [], timestamp: 10,
+            windowNumber: host.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 0
+        ))
+        tracker.record(onPage)
+        #expect(gestures == [9], "clicking inside an in-tree page must record its gesture")
+        #expect(tracker.clicks[9]?.timestamp == 10)
+
+        gestures = []
+        let onOverlay = try #require(NSEvent.mouseEvent(
+            with: .leftMouseUp, location: NSPoint(x: 50, y: 300), modifierFlags: [], timestamp: 11,
+            windowNumber: host.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0
+        ))
+        tracker.record(onOverlay)
+        #expect(gestures.isEmpty, "clicking a native overlay above an in-tree page must not credit the page")
+        #expect(tracker.lastPressed == nil)
+
+        // A child-window target (`inTree: false`) in the same host window still ignores clicks with `parent == nil`.
+        #expect(CEFLinkClicks.browser(clickedIn: ObjectIdentifier(host), parent: nil,
+                                      at: host.convertPoint(toScreen: NSPoint(x: 400, y: 300)),
+                                      targets: [CEFClickTarget(browser: 9, hostWindow: ObjectIdentifier(host), frame: targetFrame, inTree: false)],
+                                      inTreePageHit: true) == nil)
+    }
 }

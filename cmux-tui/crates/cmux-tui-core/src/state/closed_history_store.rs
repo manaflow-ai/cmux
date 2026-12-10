@@ -647,6 +647,9 @@ fn window_of_workspace(
     connection: &Connection,
     workspace_id: &str,
 ) -> anyhow::Result<Option<String>> {
+    if let Some(window) = super::window_record_parts::window_listing(connection, workspace_id)? {
+        return Ok(Some(window)); // a record in parts lists its workspaces as rows
+    }
     Ok(connection
         .query_row(
             "SELECT r.install_id || '/' || r.window_id

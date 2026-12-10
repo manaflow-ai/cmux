@@ -280,6 +280,10 @@ export default {
     if (url.pathname.startsWith("/v1/inference/")) return inference(url.pathname, request, env, ctx)
     // The live model catalog (models-catalog/route.ts): public reads, internal publish and kill switch.
     if (url.pathname.startsWith("/v1/models/") || url.pathname.startsWith("/internal/v1/models/")) return (await import("./models-catalog/route.ts")).handleModelsCatalog(env, request, url.pathname)
+    // cmux-next feature flags (feature-flags/route.ts): edge evaluation, PostHog exposure bridge, and PlanetScale admin API.
+    if (url.pathname.startsWith("/v1/flags/") || url.pathname === "/internal/v1/flags" || url.pathname.startsWith("/internal/v1/flags/")) {
+      return (await import("./feature-flags/route.ts")).handleFeatureFlags(env, request, url.pathname, ctx)
+    }
     // Home attachments (home-attachments.ts): intent, commit and URL mint need a bearer; the slot and the signed URL are the credential.
     if (url.pathname === "/v1/home/attachments/intent" && request.method === "POST") return handleAttachmentIntent(request, env)
     if (url.pathname === "/v1/home/attachments/commit" && request.method === "POST") return handleAttachmentCommit(request, env)

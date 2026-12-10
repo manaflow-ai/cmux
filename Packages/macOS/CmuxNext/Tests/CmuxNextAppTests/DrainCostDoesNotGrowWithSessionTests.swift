@@ -11,9 +11,10 @@ import Testing
 /// journal named the drain as the owner of main-thread stalls of 0.4 to 1.1 s (2026-12-06). Their stacks stood in two
 /// writes that one apply makes once, each ending every tracking that had read a value the whole session shares:
 ///
-/// - `CloudFrontedChats.rekey`, run for each created agent tab (`OverlayReports.send` > `AgentTabStore.tabCreated`):
-///   `fronts.removeValue(forKey:)` of a key the dictionary does not hold is still a write of the observed fronts,
-///   which every tab's title reads.
+/// - `AgentTabStore.rekey`, run for each created agent tab (`OverlayReports.send` > `AgentTabStore.tabCreated`): it
+///   also renamed the tab's Cloud front, and `fronts.removeValue(forKey:)` of a key the dictionary does not hold was
+///   still a write of the observed fronts, which every tab's title read. The fronts went with Cloud v1; the rename
+///   that is left is counted here.
 /// - `DaemonStore.publishTabListChange`: `tabListRevision` moves when any tab comes, goes or moves, and every lookup
 ///   of one tab by id read it.
 ///
@@ -115,33 +116,26 @@ struct DrainCostDoesNotGrowWithSessionTests {
                 "one tab-added batch woke \(small.values.reduce(0, +)) observers among \(Self.sizes.small) workspaces and \(large.values.reduce(0, +)) among \(Self.sizes.large); grew: \(grew)")
     }
 
-    static func wakesOfACreatedAgentTab(_ count: Int) async throws -> (store: [String: Int], fronts: [String: Int]) {
+    static func wakesOfACreatedAgentTab(_ count: Int) async throws -> [String: Int] {
         try await withWindow(count) { _, controller in
             let tabs = controller.services.agentTabs
             // What the store's report of a created agent tab runs (`onTabCreated` > `tabCreated` > `rekey`), for a
-            // provisional tab that fronts no Cloud chat, as almost every tab.
-            let whole = ObservationWakes()
-            ObservationWakes.$current.withValue(whole) { tabs.rekey("pending_tab_drain_cost", to: "tab_drain_cost") }
+            // provisional tab, as almost every tab.
+            let wakes = ObservationWakes()
+            ObservationWakes.$current.withValue(wakes) { tabs.rekey("pending_tab_drain_cost", to: "tab_drain_cost") }
             await drainMain()
-            let fronts = ObservationWakes()
-            ObservationWakes.$current.withValue(fronts) {
-                tabs.frontedChats.rekey(AgentTabKey(machine: "local", key: "pending_tab_drain_cost_2"), to: AgentTabKey(machine: "local", key: "tab_drain_cost_2"))
-            }
-            return (whole.bySite, fronts.bySite)
+            return wakes.bySite
         }
     }
 
-    /// The rename of a created agent tab that fronts no Cloud chat writes no front: it wakes no reader of the fronts
-    /// (each tab's title), in any session size.
+    /// The rename of a created agent tab (its provisional key to the store's) wakes as many observers among 2,000
+    /// workspaces as among 200: the readers of that tab, never a value every tab's title reads.
     @Test(.timeLimit(.minutes(20)))
-    func theRenameOfACreatedAgentTabThatFrontsNothingWakesNoReaderOfTheFronts() async throws {
+    func theRenameOfACreatedAgentTabWakesAsManyObserversAmong2000WorkspacesAsAmong200() async throws {
         let small = try await Self.wakesOfACreatedAgentTab(Self.sizes.small)
         let large = try await Self.wakesOfACreatedAgentTab(Self.sizes.large)
-        let grew = Self.compare("agent-tab-created", small.store, large.store)
-        _ = Self.compare("fronts-rekey", small.fronts, large.fronts)
-        #expect(small.fronts.isEmpty && large.fronts.isEmpty,
-                "a rename of a tab that fronts nothing woke readers of the fronts: \(small.fronts) among \(Self.sizes.small), \(large.fronts) among \(Self.sizes.large)")
-        #expect(large.store.values.reduce(0, +) == small.store.values.reduce(0, +),
-                "a created agent tab woke \(small.store.values.reduce(0, +)) observers among \(Self.sizes.small) workspaces and \(large.store.values.reduce(0, +)) among \(Self.sizes.large); grew: \(grew)")
+        let grew = Self.compare("agent-tab-created", small, large)
+        #expect(large.values.reduce(0, +) == small.values.reduce(0, +),
+                "a created agent tab woke \(small.values.reduce(0, +)) observers among \(Self.sizes.small) workspaces and \(large.values.reduce(0, +)) among \(Self.sizes.large); grew: \(grew)")
     }
 }

@@ -120,17 +120,7 @@ impl Mux {
             })?;
         // The echo names the request's transaction as its decimal form.
         let echo = transaction.map(|transaction| Arc::<str>::from(transaction.to_string()));
-        if let Some(screen) = commit
-            .result
-            .get("screen")
-            .and_then(Value::as_str)
-            .and_then(|id| ScreenPublicId::parse(id.to_string()).ok())
-            .and_then(|id| {
-                self.with_state(|state| state.resource_indexes.screens.get(&id).copied())
-            })
-        {
-            self.emit_layout_changed(screen, echo);
-        }
+        self.emit_committed_layout_change(&commit.result, echo);
         Ok(())
     }
 }
