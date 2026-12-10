@@ -11,6 +11,10 @@ This pins three things:
 - The build needs only the crate and cmux-tui/rust-toolchain.toml, not the whole cargo workspace (which loads every
   member and path dependency, about 250 MB of a sparse job's blobs): checked by a real build when cargo has the
   wasm32 target (CMUX_GITHUB_REFS_WASM_BUILD=1 makes a missing toolchain a failure instead of a skip).
+- When `rustup target add` fails (Nightly job 149127232336, 2026-12-10: the shared 1.95 toolchain took
+  "Cross-device link (os error 18)", then cargo failed E0463), the build installs the channel with the target into a
+  rustup home of its own (scripts/cmux-next/rustup_home.py, which loop.py's slots use too) and builds with that; when
+  that fails as well it fails with rustup's reason and never runs cargo into E0463.
 - Every job that runs scripts/cmux-next/build-web-bundles.sh from a static sparse list checks out those files, as git
   decides from the list verbatim. There is no allowlist.
 
@@ -32,6 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "webviews/scripts/gen-github-refs-wasm.mjs"
 CRATE = "cmux-tui/crates/cmux-github-refs"
 TOOLCHAIN = "cmux-tui/rust-toolchain.toml"
+RUSTUP_HOME_HELPER = "scripts/cmux-next/rustup_home.py"
 RUNS_BUILD = re.compile(r"scripts/cmux-next/build-web-bundles\.sh\b")
 
 
@@ -42,7 +47,7 @@ def tracked(prefix: str) -> list[str]:
 
 
 def needed() -> list[str]:
-    return [TOOLCHAIN] + tracked(f"{CRATE}/Cargo.toml") + tracked(f"{CRATE}/src")
+    return [TOOLCHAIN, RUSTUP_HOME_HELPER] + tracked(f"{CRATE}/Cargo.toml") + tracked(f"{CRATE}/src")
 
 
 def scratch(files: list[str]) -> Path:
@@ -157,6 +162,78 @@ class GithubRefsWasmSparseTest(unittest.TestCase):
                 misses.append(f"{doc} job {job}: its sparse-checkout leaves out {', '.join(missing)}")
         self.assertEqual(misses, [], f"build-web-bundles.sh builds {CRATE} to wasm; add {CRATE}/ and {TOOLCHAIN}:\n"
                          + "\n".join(misses))
+
+
+FAKE_RUSTUP = r"""#!/bin/sh
+echo "rustup RUSTUP_HOME=${RUSTUP_HOME:-} $*" >> "$FAKE_LOG"
+has() { ls -d "${RUSTUP_HOME:-/nonexistent}"/toolchains/*/lib/rustlib/wasm32-unknown-unknown/lib >/dev/null 2>&1; }
+case "$1 $2" in
+  "target list") has && echo wasm32-unknown-unknown; echo aarch64-apple-darwin; exit 0 ;;
+  "target add") echo "error: could not rename 'component' file: Cross-device link (os error 18)" >&2; exit 1 ;;
+  "toolchain install")
+    [ "$FAKE_INSTALL" = fail ] && { echo "error: could not download the toolchain" >&2; exit 1; }
+    mkdir -p "$RUSTUP_HOME/toolchains/$3-fake/lib/rustlib/wasm32-unknown-unknown/lib"; exit 0 ;;
+esac
+exit 0
+"""
+
+FAKE_CARGO = r"""#!/bin/sh
+echo "cargo RUSTUP_HOME=${RUSTUP_HOME:-} $*" >> "$FAKE_LOG"
+ls -d "${RUSTUP_HOME:-/nonexistent}"/toolchains/*/lib/rustlib/wasm32-unknown-unknown/lib >/dev/null 2>&1 || {
+  echo "error[E0463]: can't find crate for \`std\`" >&2; exit 101; }
+mkdir -p "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release"
+printf 'wasm' > "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/cmux_github_refs.wasm"
+"""
+
+
+class RustupTargetAddFails(unittest.TestCase):
+    """A host whose shared toolchain cannot take the wasm target (Nightly job 149127232336)."""
+
+    def setUp(self):
+        self.tree = scratch(needed())
+        self.bin = self.tree / "fakebin"
+        self.bin.mkdir()
+        for name, body in (("rustup", FAKE_RUSTUP), ("cargo", FAKE_CARGO)):
+            (self.bin / name).write_text(body)
+            (self.bin / name).chmod(0o755)
+        self.log = self.tree / "calls.log"
+        self.log.touch()
+        self.env = {**os.environ, "PATH": f"{self.bin}:{os.environ.get('PATH', '')}", "FAKE_LOG": str(self.log),
+                    "CARGO_TARGET_DIR": str(self.tree / "target")}
+        self.env.pop("RUSTUP_HOME", None)
+
+    def tearDown(self):
+        shutil.rmtree(self.tree, ignore_errors=True)
+
+    def calls(self, tool: str) -> list[str]:
+        return [line for line in self.log.read_text().splitlines() if line.startswith(f"{tool} ")]
+
+    def test_builds_with_a_rustup_home_of_its_own(self):
+        done = run_generator(self.tree, env=self.env)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr + self.log.read_text())
+        own = self.tree / "target" / "rustup"
+        builds = self.calls("cargo")
+        self.assertEqual(len(builds), 1, self.log.read_text())
+        self.assertIn(f"RUSTUP_HOME={own} ", builds[0], "cargo must build with the home that has the target")
+        installs = [c for c in self.calls("rustup") if " toolchain install " in c]
+        self.assertEqual(len(installs), 1, self.log.read_text())
+        self.assertIn("wasm32-unknown-unknown", installs[0])
+        self.assertIn("GITHUB_REFS_WASM", (self.tree / "webviews/src/githubRefs.wasm.ts").read_text())
+
+        # The next build reuses that home: no second install.
+        (self.tree / "webviews/src/githubRefs.wasm.ts").unlink()
+        self.log.write_text("")
+        done = run_generator(self.tree, env=self.env)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr + self.log.read_text())
+        self.assertFalse([c for c in self.calls("rustup") if " toolchain install " in c], self.log.read_text())
+
+    def test_fails_loudly_and_never_runs_cargo_into_e0463(self):
+        done = run_generator(self.tree, env={**self.env, "FAKE_INSTALL": "fail"})
+        self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.calls("cargo"), [], "cargo ran without the target: E0463 hides the real reason")
+        self.assertIn("Cross-device link", done.stderr)
+        self.assertIn("could not download the toolchain", done.stderr)
+        self.assertNotIn("E0463", done.stderr)
 
 
 if __name__ == "__main__":
