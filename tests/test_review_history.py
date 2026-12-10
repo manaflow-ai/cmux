@@ -68,6 +68,29 @@ class CollectFloorGuard(unittest.TestCase):
                 review_history.collect(args)
         self.assertGreaterEqual(quota["remaining"], 5, "a search page took the quota below the floor")
 
+    def test_a_finished_sweep_reports_done_even_near_the_floor(self):
+        # The saved cursor is past --until, so no search page is needed and the quota does not matter.
+        calls = []
+
+        def fake_graphql(query, variables):
+            calls.append(query)
+            return {"rateLimit": {"cost": 1, "remaining": 6, "resetAt": "2026-01-01T00:00:00Z"}}
+
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / "cache.jsonl"
+            cursor = Path(directory) / "cache.jsonl.cursor"
+            cursor.write_text("2026-08-03")
+            args = argparse.Namespace(
+                repo="manaflow-ai/cmux", since="2026-08-01", until="2026-08-02", window_days=2,
+                cache=str(cache), page=20, max_pages=5, floor=10, restart=False, command="collect",
+            )
+            err = io.StringIO()
+            with mock.patch.object(review_history, "graphql", fake_graphql), contextlib.redirect_stderr(err):
+                review_history.collect(args)
+            self.assertIn("done: every window read", err.getvalue())
+            self.assertFalse(cursor.exists(), "the cursor of a finished sweep was kept")
+        self.assertFalse([q for q in calls if "search(" in q])
+
 
 if __name__ == "__main__":
     unittest.main()
