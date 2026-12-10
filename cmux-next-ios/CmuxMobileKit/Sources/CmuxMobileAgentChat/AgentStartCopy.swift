@@ -19,10 +19,22 @@ public enum AgentStartCopy {
         String(localized: "mobile.agentChat.start.notTrusted \(folder)", bundle: .module)
     }
 
+    /// ``notTrusted(_:)`` for the workspace's own agent-home folder, which the Mac makes for a
+    /// workspace with no folder and names by an id nobody reads: say whose folder it is instead.
+    public static var notTrustedWorkspaceFolder: String {
+        String(localized: "mobile.agentChat.start.notTrustedWorkspaceFolder", bundle: .module)
+    }
+
     /// A message that came back because the person marked its folder Don't Trust: the phone asks
     /// no trust question over that answer; it changes on the Mac.
     public static func markedUntrusted(_ folder: String) -> String {
         String(localized: "mobile.agentChat.start.markedUntrusted \(folder)", bundle: .module)
+    }
+
+    /// ``markedUntrusted(_:)`` for the workspace's own agent-home folder (see
+    /// ``notTrustedWorkspaceFolder``): never the id.
+    public static var markedUntrustedWorkspaceFolder: String {
+        String(localized: "mobile.agentChat.start.markedUntrustedWorkspaceFolder", bundle: .module)
     }
 
     /// The Mac's own question before a chat starts in the home folder itself.

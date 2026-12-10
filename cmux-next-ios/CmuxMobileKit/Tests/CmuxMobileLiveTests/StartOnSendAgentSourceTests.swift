@@ -222,6 +222,37 @@ import Testing
         #expect(mac.starts == 1)
     }
 
+    /// A workspace with no folder starts in `…/agent-home/<workspace id>` (cmux#74771): a message
+    /// that comes back from it names the workspace's folder, never the id, for Not Now and for a
+    /// folder marked Don't Trust alike.
+    @Test func theAgentHomeFolderIsNamedAsTheWorkspacesFolderNeverItsID() async throws {
+        let home = "/Users/me/Library/Application Support/cmux-next/agent-home/55e5fa5d-1d5b-4cb6-bb50-921efc27060e"
+        let asked = Mac([.success(.untrusted(cwd: home))])
+        let source = StartOnSendAgentSource(summary: SessionSink.summaryValue, macName: "MacBook Pro", supported: true,
+                                            hooks: asked.trustingHooks())
+        let (store, task) = store(source)
+        defer { task.cancel() }
+        source.send(prompt("hello", "p1"))
+        try await waitUntil { store.pendingPermission != nil }
+        let ask = try #require(store.pendingPermission?.request)
+        store.respond(to: ask, option: ask.options.last)
+        try await waitUntil { store.returnedDraft != nil }
+        #expect(store.clientError == AgentStartCopy.notTrustedWorkspaceFolder)
+
+        let marked = Mac([.success(.untrusted(cwd: home))])
+        marked.distrusted = [home]
+        let markedSource = StartOnSendAgentSource(summary: SessionSink.summaryValue, macName: "MacBook Pro",
+                                                  supported: true, hooks: marked.trustingHooks())
+        let (markedStore, markedTask) = self.store(markedSource)
+        defer { markedTask.cancel() }
+        markedSource.send(prompt("hello", "p1"))
+        try await waitUntil { markedStore.returnedDraft != nil }
+        #expect(markedStore.clientError == AgentStartCopy.markedUntrustedWorkspaceFolder)
+        #expect(markedStore.pendingPermission == nil)
+        #expect(StartOnSendAgentSource.notTrustedCopy("/Users/me/app") == AgentStartCopy.notTrusted("app"))
+        #expect(StartOnSendAgentSource.markedUntrustedCopy("/Users/me/app") == AgentStartCopy.markedUntrusted("app"))
+    }
+
     /// Don't Trust is acpmux's own decision (`decided`) at `untrusted`; an agent's own level, a
     /// folder nobody answered for and a trusted one are not, so those still get the question.
     @Test func dontTrustIsAcpmuxsOwnUntrustedDecision() async throws {
