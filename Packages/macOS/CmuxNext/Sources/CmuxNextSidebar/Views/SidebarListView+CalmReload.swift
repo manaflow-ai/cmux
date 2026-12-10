@@ -36,6 +36,26 @@ extension SidebarListView {
         reload(animated: false, fromModel: true)
     }
 
+    /// Runs `lift`, a drag's lift of the row `press` went down on (`beginDrag`), after a change that waited for the
+    /// pointer has shown, in one step, as it would have when the pointer left. The lift makes its base from the
+    /// model's rows, so its first look showed such a change on the drag's spring: every row that had changed its
+    /// place slid there through the rows between, under the card. `lift` gets the press on the row where the list
+    /// shows it now, at the same place in the row: the card it cuts there is under the pointer at the drag's first
+    /// read (`updateDrag`). With no change waiting, and for one that cannot show now, `lift` runs as before.
+    func liftAfterChangeThatWaited(_ press: SidebarPress, lift: (SidebarPress) -> Void) {
+        abandonSettle() // as the lift does: a drop that still settles and a card that still lands end before the rows are read
+        endLanding()
+        guard holdsModelChange, drag == nil, let before = displayed.row(for: press.key).map({ frame(for: $0) }) else { return lift(press) }
+        let pointer = convert(press.point, to: nil)
+        releaseHeldModelChange()
+        guard !holdsModelChange, let after = displayed.row(for: press.key).map({ frame(for: $0) }) else { return lift(press) }
+        var onRow = press
+        onRow.point.x += after.minX - before.minX
+        onRow.point.y += after.minY - before.minY
+        lift(onRow)
+        drag?.lastY = convert(pointer, from: nil).y // the hand did not move: the first read weighs no turn of the card's
+    }
+
     /// Shows a held change once the pointer is over neither the rows nor this list's shown hover card
     /// (it left the list, or the card it rested on hid).
     func releaseHeldModelChangeIfPointerLeft() {

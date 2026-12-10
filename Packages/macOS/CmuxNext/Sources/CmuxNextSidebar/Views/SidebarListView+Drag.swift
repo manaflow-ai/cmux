@@ -6,7 +6,7 @@ import QuartzCore
 extension SidebarListViewComponents {
     typealias Drag = SidebarListDrag
     func beginDrag(_ press: Press) {
-        withRowGeometry { liftDrag(press) } // the card's rows and the lift's look read the row geometry once
+        liftAfterChangeThatWaited(press) { press in withRowGeometry { liftDrag(press) } } // the lift reads the row geometry once
     }
     /// The lift itself (`beginDrag` makes it one pass over the rows it reads).
     private func liftDrag(_ press: Press) {
