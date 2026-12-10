@@ -31,6 +31,8 @@ export type PaneRenderCallbacks = {
   fastMode: boolean;
   permissionMode: PermissionMode;
   modelPickerPaneId: string | null;
+  /** The demo tour is playing (or paused mid-chapter). */
+  tourPlaying: boolean;
   tourNewTabInput: string | null;
   tourOmnibarOpen: boolean;
   tourOmnibarInput: string | null;
@@ -384,6 +386,7 @@ function PaneLeafView({ pane, cb }: { pane: PaneLeaf; cb: PaneRenderCallbacks })
             onOpenNewTab={() => cb.onAddNewTab(pane.id)}
             onSplitTerminal={() => cb.onSplitFromChat(pane.id, "terminal")}
             onSplitBrowser={() => cb.onSplitFromChat(pane.id, "browser")}
+            tourPlaying={cb.tourPlaying}
           />
         )}
 
@@ -409,7 +412,9 @@ function PaneLeafView({ pane, cb }: { pane: PaneLeaf; cb: PaneRenderCallbacks })
         )}
 
         {activeTab.kind === "newtab" && (
+          // Keyed by tab: each New Tab is its own composer, and opening one runs its focus-on-open.
           <NewTabPane
+            key={activeTab.id}
             embedded
             compact={cb.totalPanes > 1}
             project={cb.project}
@@ -419,6 +424,7 @@ function PaneLeafView({ pane, cb }: { pane: PaneLeaf; cb: PaneRenderCallbacks })
             fastMode={cb.fastMode}
             permissionMode={cb.permissionMode}
             modelPickerOpen={cb.modelPickerPaneId === pane.id}
+            tourPlaying={cb.tourPlaying}
             tourInput={cb.tourNewTabInput}
             tourOmnibarOpen={cb.tourOmnibarOpen}
             tourOmnibarInput={cb.tourOmnibarInput}
