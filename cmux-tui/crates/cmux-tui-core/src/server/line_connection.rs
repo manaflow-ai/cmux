@@ -65,7 +65,7 @@ pub(super) fn serve_line_connection(
     let control = SinkControl::unix(control);
     // Set when the connection went to a new owner (server/takeover.rs): the
     // socket is theirs now, so nothing here shuts it down.
-    let handed_away = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let handed_away = Arc::new(AtomicBool::new(false));
     let writer_keeps_socket = handed_away.clone();
     if write_half.set_write_timeout(Some(STREAM_WRITE_TIMEOUT)).is_err() {
         return;
@@ -87,14 +87,14 @@ pub(super) fn serve_line_connection(
                 input_qos::note_thread_qos("mux-line-out");
                 if write_line_outbound_item(&mut *write_half, item).is_err() {
                     writer_outbound.close();
-                    if !writer_keeps_socket.load(std::sync::atomic::Ordering::Acquire) {
+                    if !writer_keeps_socket.load(Ordering::Acquire) {
                         let _ = write_half.shutdown(Shutdown::Both);
                     }
                     break;
                 }
             }
             writer_close.close();
-            if !writer_keeps_socket.load(std::sync::atomic::Ordering::Acquire) {
+            if !writer_keeps_socket.load(Ordering::Acquire) {
                 let _ = write_half.shutdown(Shutdown::Both);
             }
         })
@@ -136,7 +136,7 @@ pub(super) fn serve_line_connection(
     let mut takeover_asked = false;
     #[cfg(unix)]
     let mut takeover_fresh = matches!(transport, ClientTransport::Unix)
-        && super::takeover::fresh(&mux, client, stream.raw_fd());
+        && takeover::fresh(&mux, client, stream.raw_fd());
     let mut hello = client_hello::HelloGate::new(transport);
     let surface_scheduler = Arc::new(ConnectionSurfaceScheduler::new_inner(
         mux.surface_operation_admission.clone(),
@@ -180,8 +180,8 @@ pub(super) fn serve_line_connection(
             let mut read = line.as_bytes().to_vec();
             read.extend_from_slice(reader.buffer());
             let handed = reader.get_ref().stream().raw_fd().is_some_and(|fd| {
-                super::takeover::first_line(&mux, client, fd, &read, || {
-                    handed_away.store(true, std::sync::atomic::Ordering::Release);
+                takeover::first_line(&mux, client, fd, &read, || {
+                    handed_away.store(true, Ordering::Release);
                     control.release();
                 })
             });
@@ -193,7 +193,7 @@ pub(super) fn serve_line_connection(
                 mux.control_clients().git_lane.abandon(client);
                 disconnect_client(&mux, client, false);
                 let _ = writer_thread.join();
-                super::takeover::forget(&mux, client);
+                takeover::forget(&mux, client);
                 drop(connection_permit);
                 return;
             }
@@ -213,7 +213,7 @@ pub(super) fn serve_line_connection(
             let _ = writer_thread.join();
             control.close();
             #[cfg(unix)]
-            super::takeover::forget(&mux, client);
+            takeover::forget(&mux, client);
             drop(connection_permit);
             return;
         }
@@ -232,7 +232,7 @@ pub(super) fn serve_line_connection(
             let _ = writer_thread.join();
             control.close();
             #[cfg(unix)]
-            super::takeover::forget(&mux, client);
+            takeover::forget(&mux, client);
             drop(connection_permit);
             return;
         }
@@ -289,7 +289,7 @@ pub(super) fn serve_line_connection(
         zeroize_string(&mut line);
         #[cfg(unix)]
         if std::mem::take(&mut takeover_asked) {
-            super::takeover::answered(&mux, client);
+            takeover::answered(&mux, client);
         }
         // A host proxy binds a teammate only on its first line (agent_session_proxy.rs).
         #[cfg(unix)]
@@ -319,7 +319,7 @@ pub(super) fn serve_line_connection(
     let _ = writer_thread.join();
     control.close();
     #[cfg(unix)]
-    super::takeover::forget(&mux, client);
+    takeover::forget(&mux, client);
     drop(connection_permit);
 }
 
