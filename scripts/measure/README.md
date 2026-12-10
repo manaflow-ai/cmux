@@ -333,6 +333,7 @@ actions, including doctor refusal and terminal MCP denial.
 | `browser-use-perf.sh` | cmux browser host REPL against other browser-automation tools, no model. | - | 2026-11-03 | active |
 | `pane-compile-ab.mjs` | The agent pane's JS compile before first paint, A against B, cold or with a warm code cache, in headless Chrome over http; `--attach PORT` checks a running cmux's pane for code cache consumption. | research:startup | 2026-11-23 | active |
 | `cef-tab.sh` | New Chromium tab: input to visible and to page pixels. | PL-cef-tab | 2026-10-27 | active |
+| `tab-close-loading.py` | Native Cmd-W to visible motion and removal of a Chromium tab while its response streams. Generate the capture with `scene` and read its private result directory with `read DIR`. Import the JSON with `scripts/bench/cmux-bench tab-close-loading --build SHA --import REPORT.json`. Use the same scene and display worker for both builds. For the optional `scene --stall` case, `--arg workload=renderer-stall` requires renderer markers on both sides of input. | Browser performance | 2026-12-10 | active |
 | `cef-embedder.sh` | CEF fork embedder tests against an unreleased fork build. | PL-cef-fork | 2026-11-12 | active |
 | `cef-helpers.sh` | Chromium helper check: renderer and GPU helpers start, no V8 OOM. | - | 2026-11-05 | active |
 | `cef-pak-render.sh` | Pages still render after the CEF paks are trimmed. | - | 2026-11-12 | active |
