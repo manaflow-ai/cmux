@@ -16,6 +16,8 @@ public final class CloudTerminalMarks {
     private var surfaces: Set<SurfaceID> = []
     @ObservationIgnored private var terminalChats: [SurfaceID: Chat] = [:]
     @ObservationIgnored private var browserChats: [String: Chat] = [:]
+    @ObservationIgnored private var rehydrationSurfaces: Set<SurfaceID> = []
+    @ObservationIgnored private var rehydrations: [SurfaceID: Task<Void, Never>] = [:]
 
     public init() {}
 
@@ -31,6 +33,19 @@ public final class CloudTerminalMarks {
     public func rehydrate(_ surface: SurfaceID, from process: TerminalProcessInfoRequest.Response?) {
         guard process?.isCloudMachineTerminal == true else { return }
         mark(surface)
+    }
+
+    /// Reads a local terminal's process identity once. The response is asynchronous because the daemon owns the PTY
+    /// process, while the mark remains on this main-actor store for strip observation.
+    public func rehydrate(_ surface: SurfaceID, using connection: DaemonConnection?) {
+        guard !isMarked(surface), !rehydrationSurfaces.contains(surface), let connection else { return }
+        rehydrationSurfaces.insert(surface)
+        rehydrations[surface] = Task { [weak self] in
+            let process = await connection.readProcessInfo(surface, timeout: .seconds(1))
+            guard let self else { return }
+            self.rehydrate(surface, from: process)
+            self.rehydrations.removeValue(forKey: surface)
+        }
     }
 
     /// Whether the terminal on `surface` wears the cloud.
