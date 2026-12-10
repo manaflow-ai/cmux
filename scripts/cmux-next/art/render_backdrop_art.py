@@ -17,9 +17,11 @@ Optional per slug: "quality" (AVIF, default 50), "thumbQuality" (default 60), "d
 "inset" [l, t, r, b] fractions trimmed first (frames, arched tops), "circle" (round works),
 "trim": false (keep near-uniform margins, which are otherwise trimmed).
 Writes OUT_DIR/<slug>.avif, OUT_DIR/<slug>.thumb.avif (480x300, the picker's thumbnail),
-OUT_DIR/preview/<slug>.jpg and OUT_DIR/metadata.json.
+OUT_DIR/preview/<slug>.jpg and OUT_DIR/metadata.json (a right-side work's "work": the painting's
+part of the image, which art/manifest.json carries).
 """
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -92,6 +94,15 @@ def render_side(img, spec):
     focal = [(x + fw / 2) / W, 0.45]
     quiet = "left" if side == "right" else "right"
     return back, focal, quiet
+
+
+def side_work_rect(focal_x):
+    """The clear part of a right-side work, from its rounded focal x, as the manifest's `work`
+    (cmux-design-core `art::side_work_rect`, which tests every entry against this): the painting
+    past its feathered inner edge, plus 4 px for the focal's rounding, rounded up to 3 places."""
+    width = 2 * (1 - focal_x) * W
+    feather = max(math.floor(width * 0.08 + 0.5), 8)
+    return [math.ceil((W - width + feather + 4) / W * 1000) / 1000, 0, 1, 1]
 
 
 def extremes(img):
@@ -191,6 +202,10 @@ def main():
                      "bytes": path.stat().st_size})
         meta[slug] = info
         info["mode"] = spec["mode"]
+        # The window shows only the painting of a side-framed work when it is not placed
+        # (WindowMaterialView); a round one keeps the whole image.
+        if spec["mode"] == "side" and spec["side"] == "right" and not spec.get("circle"):
+            info["work"] = side_work_rect(info["focal"][0])
         print(slug, info["bytes"], info["tone"], info["mean_luminance"], flush=True)
     (out / "metadata.json").write_text(json.dumps(meta, indent=1))
 

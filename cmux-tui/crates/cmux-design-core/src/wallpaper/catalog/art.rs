@@ -108,6 +108,26 @@ pub struct Work {
     pub tint: f64,
     pub darkest: String,
     pub lightest: String,
+    /// `[minX, minY, maxX, maxY]`: for a side-framed work (the painting at full height on the
+    /// right, over a blurred, darkened copy of itself), the painting's clear part, past the
+    /// feathered inner edge; none when the work fills the whole image. The window shows this part
+    /// aspect-filled when no `appearance.backgroundPlacement` places the picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub work: Option<[f64; 4]>,
+}
+
+/// The renderer's canvas width in pixels (`render_backdrop_art.py` `W`).
+const CANVAS_WIDTH: f64 = 1600.0;
+
+/// The clear part of a work `render_backdrop_art.py` framed on the right side (`render_side`),
+/// from its recorded focal x: the painting is `2 * (1 - x)` of the canvas wide, ending at the
+/// right edge; its inner edge is feathered over `max(8, round(8%))` pixels, and 4 more pixels
+/// absorb the focal's rounding to three places. Rounded up to three places.
+pub fn side_work_rect(focal_x: f64) -> [f64; 4] {
+    let width = 2.0 * (1.0 - focal_x) * CANVAS_WIDTH;
+    let feather = (width * 0.08).round().max(8.0);
+    let min_x = ((CANVAS_WIDTH - width + feather + 4.0) / CANVAS_WIDTH * 1000.0).ceil() / 1000.0;
+    [min_x.clamp(0.0, 1.0), 0.0, 1.0, 1.0]
 }
 
 /// A rectangle as fractions of the image (`quietZone`).
@@ -167,6 +187,12 @@ impl Work {
     /// `attribution`: title, artist, year, museum and "Public domain", joined with " · ".
     pub fn attribution(&self) -> String {
         [self.title.as_str(), &self.artist, &self.year, &self.museum, "Public domain"].join(" · ")
+    }
+
+    /// The part of the image the window shows when the picture is not placed: the painting of a
+    /// side-framed work, else the whole image.
+    pub fn work_rect(&self) -> [f64; 4] {
+        self.work.unwrap_or([0.0, 0.0, 1.0, 1.0])
     }
 
     /// `accentHue`: the most colorful dominant color that reads as a hue, the first of equals.
@@ -245,6 +271,7 @@ pub fn describe(work: &Work) -> Value {
         "bundled": work.bundled,
         "focal": work.focal,
         "subject": work.subject,
+        "work": work.work_rect(),
         "tone": work.tone,
         "palette": work.palette_rgb(),
         "quietLeft": work.quiet_left(),

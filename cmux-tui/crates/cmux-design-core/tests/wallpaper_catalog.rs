@@ -639,3 +639,36 @@ fn the_catalog_ops_answer_through_the_dispatch() {
     assert_eq!(op("terminalImageOpacity", json!({"opacity": 2.0})), json!(1.0));
     assert_eq!(op("shownWindowOpacity", json!({"inputOpacity": 0.3})), json!(0.3));
 }
+
+/// A side-framed work (the painting at full height on the right, over a blurred, darkened copy
+/// of itself) records the painting's clear part, which `render_side`'s math gives from its focal
+/// x; a work that fills its image records none, and the window shows the whole image.
+#[test]
+fn a_side_framed_work_records_the_painting_s_part_of_the_image() {
+    let side: Vec<&art::Work> = art::works().iter().filter(|w| w.work.is_some()).collect();
+    assert_eq!(side.len(), 94);
+    for work in &side {
+        let rect = work.work_rect();
+        assert_eq!(rect, art::side_work_rect(work.focal[0]), "{}", work.id);
+        assert!(rect[0] > 0.3 && rect[0] < 0.8, "{}: {rect:?}", work.id);
+        assert_eq!(&rect[1..], &[0.0, 1.0, 1.0], "{}", work.id);
+    }
+    let sunflowers = art::by_raw("van-gogh-sunflowers").expect("sunflowers");
+    assert_eq!(sunflowers.work_rect(), art::side_work_rect(sunflowers.focal[0]));
+    let starry = art::by_raw("van-gogh-starry-night").expect("starry night");
+    assert_eq!(starry.work, None);
+    assert_eq!(starry.work_rect(), [0.0, 0.0, 1.0, 1.0]);
+    assert_eq!(
+        op("art", json!({"id": "van-gogh-starry-night"}))["work"],
+        json!([0.0, 0.0, 1.0, 1.0])
+    );
+}
+
+/// `render_side`'s geometry: a work half the canvas wide (focal x 0.75) starts at x 0.5, its
+/// 64-pixel feather and 4 pixels of rounding slack past it.
+#[test]
+fn the_side_work_rect_skips_the_feathered_edge() {
+    assert_eq!(art::side_work_rect(0.75), [0.543, 0.0, 1.0, 1.0]);
+    // A narrow work keeps the 8-pixel floor on its feather.
+    assert_eq!(art::side_work_rect(0.97), [0.948, 0.0, 1.0, 1.0]);
+}

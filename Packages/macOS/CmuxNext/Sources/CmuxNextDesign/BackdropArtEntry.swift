@@ -33,6 +33,9 @@ public nonisolated struct BackdropArtEntry: Sendable {
     let tint: Double
     let darkest: UInt32
     let lightest: UInt32
+    /// The painting's clear part of a side-framed work, a unit rect of the image from its top-left
+    /// corner (`work` in the manifest); the whole image for a work that fills it (``BackdropWorkFill``).
+    var work = BackdropWorkFill.whole
 
     /// The layout and tonal hints the backdrop renderer reads.
     var metadata: BackdropArtMetadata {

@@ -14,6 +14,18 @@ extension WindowMaterialView {
         Motion.panes.set(layer, "contents", to: artContents(for: image) ?? image, fade: .wallpaper, from: from)
     }
 
+    /// Shows `image` in the art layer at once. Unplaced, a side-framed work's painting fills the
+    /// view (``shownWork``); it is set with the picture, so a new choice still decoding does not
+    /// crop the old one.
+    func showArt(_ image: NSImage?) {
+        artImage = image
+        shownWork = if image != nil, case .art(let art) = loadedSelection?.resolved(dark: loadedDark) { art.workRect } else { BackdropWorkFill.whole }
+        artView.layer?.contents = artContents(for: image)
+        artView.isHidden = hidesArt || artImage == nil
+        applyPlacement()
+        noteGlassSourceChange()
+    }
+
     /// The id of the picture the art shows (`debug.themes` `backdrop.picture`): a Light and Dark
     /// pair resolved to the appearance it loaded for, a dynamic frame as its moment; empty with none.
     var shownPictureID: String {
