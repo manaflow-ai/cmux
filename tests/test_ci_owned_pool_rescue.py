@@ -666,8 +666,8 @@ class QueueBudget(unittest.TestCase):
         self.assertLess(clock.seconds, 40 + 30 + rescue.POLL_SECONDS + 1)
 
     def test_only_ci_and_test_ios_runs_get_the_expected_wait(self):
-        # The iOS kit's picker places with machines free now only.
-        for payload in (e2e_event(path=".github/workflows/cmux-next-ios-kit.yml"),):
+        # iOS screenshots, the Iroh release gate and side-lane runs have no queueing picker.
+        for payload in (e2e_event(path=".github/workflows/ios-screenshots.yml"), e2e_event()):
             clock = Clock()
             api = FakeAPI(clock, lambda s: [e2e_runner()(s)])
             _, summary = run_main(api, clock, payload=payload,
@@ -968,7 +968,7 @@ class Rescuing(unittest.TestCase):
 
 
 def e2e_event(**overrides):
-    return event(**{"path": ".github/workflows/test-ios.yml", "event": "workflow_dispatch",
+    return event(**{"path": ".github/workflows/iroh-release-gate.yml", "event": "workflow_dispatch",
                      "pull_requests": [], **overrides})
 
 
@@ -981,7 +981,7 @@ def kit_event(**overrides):
 
 
 class Dispatch(unittest.TestCase):
-    """A dispatch run whose runner job picked an owned pool (test-ios.yml here)."""
+    """A dispatch run whose runner job picked an owned pool (iroh-release-gate.yml here)."""
 
     def test_only_attempt_1_of_a_same_repository_dispatch(self):
         cases = {
@@ -1016,7 +1016,7 @@ class Dispatch(unittest.TestCase):
         code, summary = run_main(api, clock, payload=e2e_event())
         self.assertEqual(code, 0)
         self.assertEqual(api.calls, ["jobs", f"artifact:macos-pool-persistent-{RUN_ID}-1-"])
-        self.assertIn("a dispatch of .github/workflows/test-ios.yml", summary)
+        self.assertIn("a dispatch of .github/workflows/iroh-release-gate.yml", summary)
 
     def test_a_stuck_kit_pull_request_reruns_after_owned_queue_stall(self):
         def jobs(seconds):
@@ -1955,7 +1955,7 @@ class IOSDispatch(unittest.TestCase):
     """test-ios.yml and ios-screenshots.yml dispatches are watched like an E2E run."""
 
     def test_ios_dispatches_are_targets(self):
-        for path in (".github/workflows/test-ios.yml", ".github/workflows/cmux-next-ios-kit.yml"):
+        for path in (".github/workflows/test-ios.yml", ".github/workflows/ios-screenshots.yml"):
             target = rescue.target_from_event(e2e_event(path=path), "manaflow-ai/cmux")
             self.assertEqual((target.pr_number, target.e2e, target.picker_job, target.path),
                              (0, True, "runner", path))
@@ -1966,13 +1966,10 @@ class IOSDispatch(unittest.TestCase):
         self.assertEqual((target.pr_number > 0, target.e2e, target.picker_job), (True, True, "runner"))
         self.assertIsInstance(rescue.target_from_event(
             event(path=".github/workflows/ios-screenshots.yml"), "manaflow-ai/cmux"), str)
-        # Screenshots, the Iroh release gate and the DEV daily take a controller grant (cmux#75690): no picker job,
-        # no marker, so they are left to the controller on every event and attempt.
-        for path in rescue.CONTROLLER_GRANT_WORKFLOW_PATHS:
-            for payload in (e2e_event(path=path), e2e_event(path=path, run_attempt=2), event(path=path)):
-                reason = rescue.target_from_event(payload, "manaflow-ai/cmux")
-                self.assertIsInstance(reason, str, path)
-                self.assertIn("controller grant", reason, path)
+        # The Iroh release gate's runner job places its Tailscale job the same way.
+        path = ".github/workflows/iroh-release-gate.yml"
+        target = rescue.target_from_event(e2e_event(path=path), "manaflow-ai/cmux")
+        self.assertEqual((target.pr_number, target.e2e, target.picker_job, target.path), (0, True, "runner", path))
         # Signing and streamed validation never take an owned Mac, so they are never watched.
         for path in (".github/workflows/ios-testflight.yml", ".github/workflows/ios-streamed-validate.yml"):
             self.assertIsInstance(rescue.target_from_event(e2e_event(path=path), "manaflow-ai/cmux"), str)
@@ -2005,28 +2002,14 @@ class IOSDispatch(unittest.TestCase):
         def jobs(seconds):
             found = [e2e_runner()(seconds)]
             if seconds >= 40:
-                found.append(job("ios-simulator", labels=[SIM_FIRST], created=40))
+                found.append(job("screenshots", labels=[SIM_FIRST], created=40))
             return found
         clock = Clock()
         api = FakeAPI(clock, jobs, marker=True)
-        code, summary = run_main(api, clock, payload=e2e_event(path=".github/workflows/test-ios.yml"))
+        code, summary = run_main(api, clock, payload=e2e_event(path=".github/workflows/ios-screenshots.yml"))
         self.assertEqual(code, 0)
         self.assertEqual(api.calls[-1], "rerun-failed")
         self.assertIn(f"queued on {SIM_FIRST}", summary)
-
-    def test_a_controller_grant_dispatch_is_left_to_the_controller(self):
-        # ios-screenshots.yml's capture job takes a per-run grant label (cmux#75690) and has no runner job: the
-        # watch must not wait for a picker that never runs, nor cancel or re-run anything.
-        def jobs(seconds):
-            return [job("screenshots", labels=["cmux-555-1-mac", "cmux-sim-1"], created=0)]
-        for path in rescue.CONTROLLER_GRANT_WORKFLOW_PATHS:
-            clock = Clock()
-            api = FakeAPI(clock, jobs, marker=True)
-            code, summary = run_main(api, clock, payload=e2e_event(path=path))
-            self.assertEqual(code, 0, path)
-            self.assertEqual(api.calls, [], path)
-            self.assertIn("controller grant", summary, path)
-            self.assertLess(clock.seconds, 1, path)
 
     def test_a_pull_request_waiting_for_the_simulator_label_is_not_cancelled(self):
         # The same wait on a pull request run: check its head and preserve it.
@@ -2278,7 +2261,7 @@ class Sweeper(unittest.TestCase):
 
     def test_watches_each_marked_run_once(self):
         runs = [listed(1),
-                listed(2, path=".github/workflows/test-ios.yml", event="workflow_dispatch", pull_requests=[]),
+                listed(2, path=".github/workflows/iroh-release-gate.yml", event="workflow_dispatch", pull_requests=[]),
                 listed(3, head_repository={"full_name": "someone/cmux"})]  # a fork never takes the fleet
         api = SweepAPI(runs, picker=[1, 2, 3])
         watched, outcomes = self.sweep(api)
@@ -2475,8 +2458,8 @@ class Workflow(unittest.TestCase):
         paths = self.doc["env"]["SOURCE_WORKFLOW_PATHS"].split()
         self.assertEqual(
             set(paths),
-            {rescue.NIGHTLY_WORKFLOW_PATH, rescue.CI_WORKFLOW_PATH, *rescue.DISPATCH_WORKFLOW_PATHS,
-             *rescue.CONTROLLER_GRANT_WORKFLOW_PATHS, *rescue.SIDE_WORKFLOW_PATHS},
+            {rescue.IOS_SCREENSHOTS_WORKFLOW_PATH, rescue.NIGHTLY_WORKFLOW_PATH, rescue.CI_WORKFLOW_PATH,
+             *rescue.DISPATCH_WORKFLOW_PATHS, *rescue.SIDE_WORKFLOW_PATHS},
         )
         # workflow_run matches by display name: each source's `name:` is listed, and nothing else.
         names = {yaml.safe_load((ROOT / path).read_text(encoding="utf-8"))["name"] for path in paths}

@@ -1446,7 +1446,7 @@ class PrivacyTests(unittest.TestCase):
             self.ocr_calls.append(local.name)
             data = local.read_bytes()
             # TERM: a frame showing the private-terms list's "glow-box".
-            return ["cmux@cmux7s-Mac-mini ~ %"] if b"LEAK" in data else ["ssh glow-box"] if b"TERM" in data else ["ok"]
+            return ["cmux@cmux82s Mac mini ~ %"] if b"LEAK" in data else ["ssh glow-box"] if b"TERM" in data else ["ok"]
 
         def lookup(numbers):
             self.lookups.append(numbers)
@@ -1480,7 +1480,7 @@ class PrivacyTests(unittest.TestCase):
         self.assertEqual(self.landed(), [])
         self.assertIn("7/02-leak.png", err)
         self.assertIn("refused", err)
-        self.assertNotIn("cmux7s", out + err)
+        self.assertNotIn("cmux82s", out + err)
 
     def test_a_clean_capture_is_uploaded_and_checked_once(self):
         clean = written(self.scratch, "shot.png", PNG)
@@ -1511,7 +1511,7 @@ class PrivacyTests(unittest.TestCase):
         self.assertEqual(self.landed(), [])
         self.assertIn("fleet Mac mini name", err)
         self.assertIn("fleet shell prompt", err)
-        self.assertNotIn("cmux7s", out + err)
+        self.assertNotIn("cmux82s", out + err)
 
     def test_the_gif_made_from_an_mp4_is_what_gets_checked(self):
         clip = written(self.scratch, "drag.mp4", MP4)

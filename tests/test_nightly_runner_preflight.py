@@ -351,13 +351,15 @@ class Wiring(unittest.TestCase):
     def test_preflight_runs_on_an_owned_route(self) -> None:
         job = self.JOBS["runner-preflight"]
         decide = self.JOBS["decide"]
+        self.assertFalse(job.get("needs"))
         self.assertEqual(job["if"], decide["if"])
         runs_on = workflow_jobs.single_runs_on(job)
         if decide.get("needs") == "runner-preflight":
             self.assertEqual(runs_on, workflow_jobs.single_runs_on(decide))
         else:
             self.assertNotIn("needs", decide)
-            self.assertIn("'cmux-need-xl'", runs_on)
+            self.assertEqual(runs_on,
+                             "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-xl' }}")
         self.assertEqual(job["permissions"], {"issues": "write"})  # the failure incident only
         # 3 minutes: #75070 folded the one-mini mode (vars.CI_NIGHTLY_MINI, set nowhere) out of the expression.
         self.assertEqual(job["timeout-minutes"], "${{ 3 }}")
@@ -377,7 +379,13 @@ class Wiring(unittest.TestCase):
                      "early-nightly-webviews", "find-nightly-next-recovery", "republish-nightly-next",
                      "pick-nightly-build-runner", "retry-nightly-next"):
             with self.subTest(job=name):
-                self.assertIn("decide" if serial else "runner-preflight", self.JOBS[name]["needs"])
+                job = self.JOBS[name]
+                needs = job["needs"]
+                self.assertIn("decide", [needs] if isinstance(needs, str) else needs)
+                if not serial:
+                    self.assertIn("runner-preflight", needs)
+                    if name not in ("pick-nightly-build-runner", "retry-nightly-next"):
+                        self.assertNotRegex(job["if"], r"\b(?:always|cancelled|failure)\(")
         if serial:
             return
         for name in ("pick-nightly-build-runner", "retry-nightly-next"):
@@ -385,9 +393,14 @@ class Wiring(unittest.TestCase):
 
     def test_the_judged_labels_match_decides_route(self) -> None:
         # #75070 folded vars.CI_NIGHTLY_MINI (set nowhere) out of decide's and the build's routes.
-        self.assertIn(f"vars.CI_NIGHTLY_ONLY_RUNNER || '{preflight.DEDICATED}'",
-                      workflow_jobs.single_runs_on(self.JOBS["decide"]))
-        self.assertNotIn("CI_NIGHTLY_MINI", workflow_jobs.single_runs_on(self.JOBS["decide"]))
+        decide = self.JOBS["decide"]
+        route = workflow_jobs.single_runs_on(decide)
+        if decide.get("needs") == "runner-preflight":
+            self.assertIn(f"vars.CI_NIGHTLY_ONLY_RUNNER || '{preflight.DEDICATED}'", route)
+        else:
+            self.assertIn(f"'refs/heads/nightly-next' && 'cmux-need-xl' || '{preflight.DEDICATED}'", route)
+            self.assertNotIn("vars.", route)
+        self.assertNotIn("CI_NIGHTLY_MINI", route)
 
 
 if __name__ == "__main__":

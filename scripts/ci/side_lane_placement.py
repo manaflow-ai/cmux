@@ -721,7 +721,7 @@ def light_side_label(label: str) -> str:
 def _family(label: str) -> str:
     """`<class>-xcode-<version>` for any glaeda label naming a class, whatever its role or namespace
     (side, fast, trusted, nightly, promote, signing, aws), else "". Wider than pool.OWNED_LABEL alone:
-    the nightly builder's pool (glaeda-trusted-light-xcode-26.6, cmux22) is a light mini, and its queue must
+    the nightly builder's pool (glaeda-trusted-light-xcode-26.6, one host) is a light mini, and its queue must
     hold the light minis too."""
     parts = (label or "").split("-")
     if not parts or parts[0] != "glaeda":
@@ -737,7 +737,7 @@ def light_fast_route(env: Mapping[str, str], runners: Sequence[Mapping[str, Any]
 
     Leo, 2026-11-08, on the PR verdict taking p50 31 minutes against 10: "Ci it's fine to start stuff in
     parallel sometimes the light minis are largely idling rn". Over the 7 days to 2026-11-08 the light
-    minis (cmux17 to cmux23, 16 GB, glaeda class light) averaged 16 to 28% CPU and held 0.1 to 0.3 of their
+    minis (seven of them, 16 GB, glaeda class light) averaged 16 to 28% CPU and held 0.1 to 0.3 of their
     12 capacity units, while the std minis averaged 63 to 80% and glaeda-side-std-xcode-26.6 queued its
     jobs p50 4.7 min and p90 34 min (ci-dash speed.json). On the fast lane the light minis already run
     the fast tier (1,371 runs in 4 days, p50 8.8 min against 10.1 min on the std minis), but only on
@@ -1141,7 +1141,7 @@ FEAT_BRANCH = "refs/heads/feat-cmux-next"
 # on) runs its Mac jobs on the std minis' nightly slot, glaeda-nightly-std-xcode-26.6, a label no other PR job asks
 # for, so a busy side label's queue never holds it. GitHub hands a label's queued jobs out in arrival order, so on
 # 2026-11-17 cmux#45498, the repair of a daemon-test red on every feat-cmux-next head, queued behind about 70 PR jobs
-# on glaeda-side-std-xcode-26.6. claude-sr2-coord, 2026-11-17: "A base-red repair jumping the Mac queue is a route we
+# on glaeda-side-std-xcode-26.6. The coordinator, 2026-11-17: "A base-red repair jumping the Mac queue is a route we
 # need every day ... build it as the standing mechanism (the stack-blocker path), with a test." glaeda's runner hook
 # admits such a job on the slot (STACK_SLOT there) and ranks it right after nightly jobs. The workflow sets STACK_SLOT
 # only on attempt 1 of a labelled same-repository pull request; it overrides every route a Mac job's runs-on reads

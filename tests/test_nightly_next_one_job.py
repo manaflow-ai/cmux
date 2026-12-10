@@ -155,7 +155,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
         # nightly-next-one-push-<host>, any other run's is scoped to the run; tests/test_nightly_next_push_slot_at_build.py.
         self.assertEqual(self.job.get("concurrency"), {
             # One slot per signer Mac: docs/ci/nightly-workflow-notes.md#note-33. No picked host: the run's own slot,
-            # never a shared 'cmux15' one, so no run queues behind one Mac.
+            # never a shared 'a fleet host' one, so no run queues behind one Mac.
             "group": "${{ github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || "
                      "inputs.nightly_next_loop_retry != '') && ((vars.NIGHTLY_NEXT_SLOTS == '2' || "
                      "vars.NIGHTLY_NEXT_SLOTS == '3' || vars.NIGHTLY_NEXT_SLOTS == '4') && true && "

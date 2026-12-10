@@ -715,11 +715,8 @@ class SigningOwnedMacTests(unittest.TestCase):
     def test_the_signer_pick_never_widens(self) -> None:
         """nightly-next-one reads SIGNER_PICKER's pin like an owned pick: whatever the census and holders say, the pin
         starts with the signer label and adds at most one runner label of a runner carrying it."""
-        import importlib.util
         import random
-        spec = importlib.util.spec_from_file_location("nightly_next_signer_pick", ROOT / SIGNER_PICKER)
-        picker = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(picker)
+        import nightly_next_signer_pick as picker  # scripts/ci, on sys.path above
         rng = random.Random(17011)
         names = ["cmux15-glaeda", "cmux15-glaeda-1", "ultra1-glaeda", "ultra1-glaeda-1", "ultra2-glaeda",
                  "cmux7s-mac-mini-glaeda", "cmux15-glaeda-nightly-only-4"]
@@ -920,7 +917,7 @@ class SigningOwnedMacTests(unittest.TestCase):
             runner("cmux15-glaeda", [SIDE], busy=True),
             runner("cmux15-glaeda-nightly", [slot, "glaeda-runner-cmux15-glaeda-nightly"], status="offline"),
         ]
-        # remaining_seconds is at least 60 s, so cmux13's one runner (50 s, read as 60) ends before cmux12's two.
+        # remaining_seconds is at least 60 s, so a fleet host's one runner (50 s, read as 60) ends before a fleet host's two.
         running = {"cmux12-glaeda": started("macOS / Shell regressions (1)", 200),  # 100 s left
                    "cmux12-glaeda-2": started("macOS / Shell regressions (2)", 210),  # 90 s left
                    "cmux13-glaeda": started("macOS / Shell regressions (3)", 250)}  # 50 s left
@@ -1899,12 +1896,138 @@ class ClaimScriptTests(unittest.TestCase):
             # nightly-next-one's reserved class (glaeda#3258) holds its own units and passes too.
             reserved = self.run_claim(tmp, RUNNER_NAME="cmux12-glaeda-3", GLAEDA_JOB_CLAIM="reserved")
             self.assertEqual(reserved.returncode, 0, reserved.stdout + reserved.stderr)
-            (tmp / "keychains" / "build.keychain-db").write_text("left by a killed job")
+            legacy = tmp / "keychains" / "build.keychain-db"
+            legacy.write_text("another job may still use this keychain")
             claimed = self.run_claim(tmp, RUNNER_NAME="cmux12-glaeda-3", GLAEDA_JOB_CLAIM="exclusive")
             self.assertEqual(claimed.returncode, 0, claimed.stdout + claimed.stderr)
             self.assertIn("holds the whole mini", claimed.stdout)
-            self.assertIn("removed the signing keychain build.keychain", claimed.stdout)
-            self.assertFalse((tmp / "keychains" / "build.keychain-db").exists())
+            self.assertIn("kept build.keychain: it is recent", claimed.stdout)
+            self.assertTrue(legacy.exists())
+            # The shared legacy name is safe to clean only after every signing job using it has ended.
+            os.utime(legacy, (1, 1))
+            # A runner name that is no fleet host: public cmux refuses an added line naming one (private-names).
+            stale = self.run_claim(tmp, RUNNER_NAME="mini-glaeda-3", GLAEDA_JOB_CLAIM="exclusive")
+            self.assertEqual(stale.returncode, 0, stale.stdout + stale.stderr)
+            self.assertIn("removed the signing keychain build.keychain", stale.stdout)
+            self.assertFalse(legacy.exists())
+
+
+class PackedSigningJobsTests(unittest.TestCase):
+    """KEYCHAIN_LEASE: two signing jobs packed on one Mac (SIGNING_PACK) each make, use and delete a keychain of their
+    own. Neither job's claim sweep or delete touches the other's keychain or drops it from the search list; a
+    keychain whose job is gone is swept. Run 48218940652 (2026-12-09) lost nightly-next-one's keychain to a packed
+    sibling's claim 8 s before its codesign."""
+
+    SECURITY = """#!/bin/sh
+# a keychain is a file in $KEYCHAINS; the user search list is the file $KEYCHAINS/search
+echo "security $*" >> "$CALLS"
+case "$1" in
+  create-keychain) : > "$KEYCHAINS/$4-db" ;;
+  delete-keychain) [ -e "$KEYCHAINS/$2-db" ] || exit 50; rm -f "$KEYCHAINS/$2-db" ;;
+  unlock-keychain) [ -e "$KEYCHAINS/$4-db" ] || exit 51 ;;
+  find-certificate) printf "%s\\n%s\\n" "-----END CERTIFICATE-----" "-----END CERTIFICATE-----" ;;
+  list-keychains)
+    if [ "$4" = -s ]; then shift 4; : > "$KEYCHAINS/search"; for k in "$@"; do
+      case "$k" in /*) echo "$k" ;; *) echo "$KEYCHAINS/$k-db" ;; esac >> "$KEYCHAINS/search"; done
+    else [ -e "$KEYCHAINS/search" ] && sed 's/^/    "/; s/$/"/' "$KEYCHAINS/search"; fi ;;
+esac
+exit 0
+"""
+
+    def setUp(self) -> None:
+        self.raw = tempfile.TemporaryDirectory()
+        self.tmp = Path(self.raw.name)
+        self.keychains = self.tmp / "keychains"
+        self.keychains.mkdir()
+        (self.keychains / "login.keychain-db").write_text("")
+        (self.keychains / "search").write_text(f"{self.keychains}/login.keychain-db\n")
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        for name, body in (("security", self.SECURITY), ("launchctl", "#!/bin/sh\nexit 0\n"),
+                           ("uuidgen", "#!/bin/sh\necho 00000000-0000-0000-0000-000000000000\n")):
+            (bin_dir / name).write_text(body)
+            (bin_dir / name).chmod(0o755)
+        self.bin = bin_dir
+        self.holders: list[subprocess.Popen] = []
+
+    def tearDown(self) -> None:
+        for holder in self.holders:
+            if holder.poll() is None:
+                holder.kill()
+                holder.wait(timeout=10)
+        self.raw.cleanup()
+
+    def job(self, runner: str, run_id: str) -> dict[str, str]:
+        holder = subprocess.Popen(["sleep", "300"])  # the job's Runner.Worker
+        self.holders.append(holder)
+        temp = self.tmp / f"temp-{runner}"
+        temp.mkdir()
+        return git_fixture_env.fixture_env({
+            "PATH": f"{self.bin}:/usr/bin:/bin", "HOME": os.fspath(self.tmp), "CALLS": os.fspath(self.tmp / "calls"),
+            "KEYCHAINS": os.fspath(self.keychains), "CMUX_KEYCHAIN_DIR": os.fspath(self.keychains),
+            "CMUX_SECURITY_TOOL": os.fspath(self.bin / "security"), "CMUX_LAUNCHCTL_TOOL": os.fspath(self.bin / "launchctl"),
+            "CMUX_FLEET_DIR": os.fspath(self.tmp / "no-fleet"), "RUNNER_TEMP": os.fspath(temp),
+            "RUNNER_NAME": runner, "GITHUB_RUN_ID": run_id, "GITHUB_RUN_ATTEMPT": "1", "GLAEDA_JOB_CLAIM": "exclusive",
+            "CMUX_SIGNING_HOLDER_PID": str(holder.pid),
+            "APPLE_CERTIFICATE_BASE64": "cDEy", "APPLE_CERTIFICATE_PASSWORD": "pw"})
+
+    def run_script(self, env: dict[str, str], *argv: str) -> subprocess.CompletedProcess:
+        done = subprocess.run(["bash", *argv], env=env, capture_output=True, text=True, timeout=60, check=False)
+        self.assertEqual(done.returncode, 0, f"{argv}: {done.stdout}{done.stderr}")
+        return done
+
+    def claim(self, env: dict[str, str]) -> subprocess.CompletedProcess:
+        return self.run_script(env, os.fspath(ROOT / CLAIM))
+
+    def keychain(self, env: dict[str, str], *args: str) -> subprocess.CompletedProcess:
+        return self.run_script(env, os.fspath(ROOT / "scripts/ci/signing-keychain.sh"), *args)
+
+    def name(self, env: dict[str, str]) -> str:
+        return self.keychain(env, "name").stdout.strip()
+
+    def search(self) -> list[str]:
+        return (self.keychains / "search").read_text().split()
+
+    def test_two_packed_signing_jobs_both_sign_and_neither_deletes_the_others_keychain(self) -> None:
+        nightly, sibling = self.job("mini-glaeda", "48218940652"), self.job("mini-glaeda-1", "48215002765")
+        self.claim(nightly)
+        self.keychain(nightly, "create")
+        ours, theirs = self.name(nightly), self.name(sibling)
+        self.assertNotEqual(ours, theirs)
+        self.assertEqual(ours, "cmux-signing-mini-glaeda-48218940652-1.keychain")
+        # the sibling is admitted beside the nightly and runs its claim and create mid-way through the nightly's signing
+        swept = self.claim(sibling)
+        self.assertIn(f"kept {ours}: the job that made it still runs", swept.stdout)
+        self.keychain(sibling, "create")
+        self.assertTrue((self.keychains / f"{ours}-db").exists(), "the sibling's claim deleted the nightly's keychain")
+        self.assertIn(f"{self.keychains}/{ours}-db", self.search())
+        self.assertIn(f"{self.keychains}/{theirs}-db", self.search())
+        # both sign: each unlocks its own keychain after the idle lock (Apple's wait) and finds it
+        self.keychain(nightly, "unlock")
+        self.keychain(sibling, "unlock")
+        # the sibling ends first; the nightly's keychain stays, and stays searchable
+        self.keychain(sibling, "delete")
+        self.assertFalse((self.keychains / f"{theirs}-db").exists())
+        self.assertTrue((self.keychains / f"{ours}-db").exists(), "the sibling's delete took the nightly's keychain")
+        self.assertIn(f"{self.keychains}/{ours}-db", self.search(), "the sibling's delete dropped it from the list")
+        self.keychain(nightly, "unlock")
+        self.keychain(nightly, "delete")
+        self.assertEqual(self.search(), [f"{self.keychains}/login.keychain-db"])
+        self.assertEqual(sorted(p.name for p in self.keychains.glob("*-db")), ["login.keychain-db"])
+
+    def test_a_keychain_whose_job_is_gone_is_swept_and_a_recent_unleased_one_is_kept(self) -> None:
+        killed = self.job("mini-glaeda-2", "1")
+        self.keychain(killed, "create")
+        left = self.name(killed)
+        self.holders[-1].kill()
+        self.holders[-1].wait(timeout=10)
+        (self.keychains / "build.keychain-db").write_text("an older tree's job, no lease")
+        later = self.job("mini-glaeda-3", "2")
+        swept = self.claim(later)
+        self.assertIn(f"removed the signing keychain {left}", swept.stdout)
+        self.assertFalse((self.keychains / f"{left}-db").exists())
+        self.assertIn("kept build.keychain: it is recent", swept.stdout)
+        self.assertTrue((self.keychains / "build.keychain-db").exists())
 
 
 class SearchListTests(unittest.TestCase):
@@ -1923,7 +2046,8 @@ class SearchListTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         calls = (tmp / "calls").read_text().splitlines() if (tmp / "calls").exists() else []
         (tmp / "calls").unlink(missing_ok=True)
-        return [call for call in calls if call.startswith("list-keychains")]
+        # the search list it sets (delete reads the current list first, KEYCHAIN_LEASE)
+        return [call for call in calls if call.startswith("list-keychains") and " -s " in call]
 
     def test_search_list(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

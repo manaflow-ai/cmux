@@ -862,6 +862,15 @@ class WorkflowTests(unittest.TestCase):
             # A step bounded on its own that calls gh needs the hour too, or it times out mid-wait.
             for step in self.jobs[name]["steps"]:
                 if "timeout-minutes" in step and "GH_TOKEN" in step.get("env", {}):
+                    if name == "publish-nightly-reel" and step.get("id") == "clips":
+                        # The fallback publisher can wait for quota when discovery returns no verdict.
+                        self.assertEqual(step["env"].get("GH_BUDGET_WAIT_MAX_SECONDS"), "0")
+                        self.assertEqual(step["timeout-minutes"], 1)
+                        self.assertIs(step.get("continue-on-error"), True)
+                        for step_name in ("Install ffmpeg", "Build and publish the reel"):
+                            fallback = next(s for s in self.jobs[name]["steps"] if s.get("name") == step_name)
+                            self.assertEqual(fallback["if"], "steps.clips.outputs.found != 'false'")
+                        continue
                     script = BOUNDED_WAIT_STEPS.get((name, step.get("name")))
                     if script:
                         # Capped on purpose: its own wait bound sits inside the step's timeout, so it never sleeps to a reset.
@@ -875,7 +884,7 @@ class WorkflowTests(unittest.TestCase):
     def test_the_attestation_signs_offline_and_never_waits_for_the_budget(self) -> None:
         job = self.jobs["attest-nightly-remote-daemon"]
         # The all-nightly reservation, then our nightly-only pool, never Blacksmith (nightlies run only on our runners; run 41717500642
-        # attested on cmux7s-mac-mini-glaeda-nightly-only-3).
+        # attested on cmux67s-glaeda-nightly-only-3).
         cells = workflow_jobs.runs_on_cells(job)
         self.assertIsNotNone(cells, "attest-nightly-remote-daemon: runs-on has a matrix value nothing resolves")
         self.assertEqual(len(cells), 1, cells)

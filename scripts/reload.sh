@@ -1706,7 +1706,7 @@ if [[ "$LIVE_WEB" == 1 && "$LAUNCH" -eq 1 && -n "${TAG_SLUG:-}" && "$BUILD_CONFI
       && -x "$PWD/scripts/cmux-next/dev-live-web.sh" ]] && command -v bun >/dev/null 2>&1; then
   if LIVE_WEB_PORT="$("$PWD/scripts/cmux-next/dev-live-web.sh" port 2>/dev/null)"; then
     LIVE_WEB_URL="http://127.0.0.1:${LIVE_WEB_PORT}/"
-    LIVE_WEB_LOG="${TMPDIR:-/tmp}/cmux-dev-live-web-${TAG_SLUG}.log"
+    LIVE_WEB_LOG="$(mktemp "${TMPDIR:-/tmp}/cmux-dev-live-web.XXXXXX.log")" || exit 1
     echo "==> cmux-next: live web UI from $LIVE_WEB_URL (starting in the background; log $LIVE_WEB_LOG)"
     nohup "$PWD/scripts/cmux-next/dev-live-web.sh" start --port "$LIVE_WEB_PORT" </dev/null >"$LIVE_WEB_LOG" 2>&1 &
   fi
@@ -2442,6 +2442,11 @@ if [[ "$LIVE_CODE_DEV" -eq 1 ]]; then
       echo "==> live code: the CmuxNext symbols changed; linking again so every one can be repointed"
       # The exec keeps this pid, so the tag lock's supervisor is still the parent: tell the new run it holds the lock.
       # Without it the run (CMUX_RELOAD_TAG_LOCK_OWNER was unset above) waited on its own supervisor's lock for good.
+      # Hand the caller's stdout and stderr back first: here fd 1 and 2 are this run's log, and the new run's
+      # `exec 3>&1 4>&2` took the log as its terminal, so its summary ("App path:") and its exit report went
+      # into the log and the caller saw a silent exit 0. Every reload-build.yml DEV build failed "could not
+      # locate built app" (run 48240821215): a fresh runner has no symbol list, so it always relinks.
+      exec 1>&3 2>&4 3>&- 4>&-
       exec env ${TAG:+CMUX_RELOAD_TAG_LOCK_OWNER=$PPID} CMUX_LIVE_CODE_DEV_RELINK=1 \
         CMUX_LIVE_CODE_INTERPOSABLE_LIST="$live_code_list_path" "$SCRIPT_DIR/reload.sh" "${RELOAD_ORIGINAL_ARGS[@]}"
     fi

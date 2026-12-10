@@ -113,6 +113,55 @@ class TheCheckCatches(unittest.TestCase):
         bad, _ = fork_reachable(root)
         self.assertEqual({"cmux-linux"}, {f["label"] for f in bad})
 
+    def test_a_closed_only_workflow_knows_its_action(self):
+        root = _tree("on:\n  pull_request:\n    types: [closed]\njobs:\n"
+                     "  unreachable:\n    if: github.event.action != 'closed'\n    runs-on: cmux-linux\n"
+                     "  reachable:\n    if: github.event.action == 'closed'\n    runs-on: cmux-linux\n")
+        bad, _ = fork_reachable(root)
+        self.assertEqual({f["job"] for f in bad}, {"reachable"})
+
+    def test_multiple_or_unstated_actions_keep_a_reachable_job(self):
+        for trigger in ("types: [opened, closed]", ""):
+            with self.subTest(trigger=trigger):
+                root = _tree("on:\n  pull_request:\n" +
+                             ("    " + trigger + "\n" if trigger else "") +
+                             "jobs:\n  on-open:\n    if: github.event.action != 'closed'\n"
+                             "    runs-on: cmux-linux\n")
+                bad, _ = fork_reachable(root)
+                self.assertEqual({f["job"] for f in bad}, {"on-open"})
+
+    def test_a_pull_request_is_not_a_tag_or_a_dispatch(self):
+        root = _tree("on: pull_request\njobs:\n"
+                     "  tag-only:\n    if: github.ref_type == 'tag'\n    runs-on: cmux-linux\n"
+                     "  dispatch-only:\n    if: inputs.dev_daily == true\n    runs-on: cmux-linux\n"
+                     "  branch:\n    if: github.ref_type == 'branch'\n    runs-on: cmux-linux\n")
+        bad, _ = fork_reachable(root)
+        self.assertEqual({f["job"] for f in bad}, {"branch"})
+
+    def test_a_skipped_need_has_no_result_or_outputs_to_run_a_child(self):
+        root = _tree("on: pull_request\njobs:\n"
+                     "  first:\n    if: github.event.pull_request.head.repo.full_name == github.repository\n"
+                     "    runs-on: cmux-linux\n"
+                     "  by-result:\n    needs: first\n    if: needs.first.result != 'skipped'\n"
+                     "    runs-on: cmux-linux\n"
+                     "  by-output:\n    needs: first\n    if: needs.first.outputs.ready == 'yes'\n"
+                     "    runs-on: cmux-linux\n"
+                     "  unknown-need:\n    needs: external\n    if: needs.external.outputs.ready == 'yes'\n"
+                     "    runs-on: cmux-linux\n")
+        bad, _ = fork_reachable(root)
+        self.assertEqual({f["job"] for f in bad}, {"unknown-need"})
+
+    def test_a_reusable_workflow_still_reads_its_supplied_input(self):
+        root = _tree("on: pull_request\njobs:\n  call:\n"
+                     "    uses: ./.github/workflows/callee.yml\n"
+                     "    with:\n      dev_daily: true\n")
+        (root / ".github/workflows/callee.yml").write_text(
+            "on:\n  workflow_call:\n    inputs:\n      dev_daily:\n        type: boolean\n"
+            "jobs:\n  live:\n    if: inputs.dev_daily == true\n    runs-on: cmux-linux\n",
+            encoding="utf-8")
+        bad, _ = fork_reachable(root)
+        self.assertEqual({f["job"] for f in bad}, {"live"})
+
 
 if __name__ == "__main__":
     unittest.main()

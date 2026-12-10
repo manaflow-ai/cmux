@@ -460,13 +460,20 @@ class FlaggedBuilder(DedicatedBuilder):
         self.RUNNER = 'cmux15-glaeda-1'
         self.assertEqual(self.build()[:2], ('mode=incremental', True))
 
-    def test_a_live_holder_refuses_a_second_job(self):
+    def test_a_live_holder_sends_a_second_job_to_a_cold_build(self):
+        # Refused (this lease records no bound), the second job builds cold in its own workspace, never red, and
+        # leaves the holder's lease alone (cmux-infra#3394).
         tree = self.kept_tree()
         tree.mkdir(parents=True)
-        (tree / state.ONE_JOB_LEASE).write_text(json.dumps({'tracking': 'other', 'run': '7', 'worker': 4242}))
-        with mock.patch.object(state, 'live_worker', return_value=True), self.assertRaises(SystemExit) as refused:
-            state.prepare(self.workspace, self.home, self.RUNNER, 'nightly-next', 'Xcode 26.6')
-        self.assertIn('held by run 7', str(refused.exception))
+        holder = {'tracking': 'other', 'run': '7', 'worker': 4242}
+        (tree / state.ONE_JOB_LEASE).write_text(json.dumps(holder))
+        with mock.patch.object(state, 'live_worker', return_value=True), \
+                mock.patch('builtins.print') as printed:
+            self.assertFalse(state.prepare(self.workspace, self.home, self.RUNNER, 'nightly-next', 'Xcode 26.6'))
+        said = ' '.join(str(a) for c in printed.call_args_list for a in c.args)
+        self.assertIn('held by run 7', said)
+        self.assertIn('::warning', said)
+        self.assertEqual(json.loads((tree / state.ONE_JOB_LEASE).read_text()), holder)
         with mock.patch.object(state, 'live_worker', return_value=False):
             self.assertTrue(state.prepare(self.workspace, self.home, self.RUNNER, 'nightly-next', 'Xcode 26.6'))
 
@@ -632,8 +639,10 @@ class HostBuildRoot(unittest.TestCase):
         self.assertIn('NEXT Release build: incremental DerivedData (2 since the last clean build)', self.build('1'))
 
     def test_a_build_service_crash_drops_the_cas_and_derived_data(self):
-        """Runs 46074261734..46079235693: every build on ultra1 crashed the Xcode build service, clean DerivedData
-        included, on the one CAS kept across clean builds. A crash marks the root; the next build starts without it."""
+        """Every build on the affected runner crashed the Xcode build service, even with clean DerivedData.
+
+        The builds shared a single CAS. A crash marks the root so the next build starts without it.
+        """
         self.build('1')
         (self.host / 'CompilationCache/blob').write_text('cas')
         (self.host / state.HOST_CRASH_MARK).write_text('')

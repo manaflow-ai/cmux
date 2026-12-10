@@ -103,7 +103,7 @@ static NSScreen *screenFor(CGDirectDisplayID display) {
 /// Runs the main run loop until AppKit has handled a screen change (NSApplicationDidChangeScreenParametersNotification)
 /// and, when WANT is set, until DISPLAY is in [NSScreen screens] and AppKit's main screen. AppKit refreshes its
 /// screen list only on the main run loop: an NSThread sleep before the read left the new display out of
-/// [NSScreen screens], so "visible=0x0" (2026-10-25: cmux9s, cmuxs-Mac-mini, cmux20-bench). Bounded by SECONDS.
+/// [NSScreen screens], so "visible=0x0" (2026-10-25: three fleet minis). Bounded by SECONDS.
 static void waitForScreens(CGDirectDisplayID display, BOOL wantMain, NSTimeInterval seconds) {
   __block BOOL changed = NO;
   id token = [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidChangeScreenParametersNotification
@@ -153,7 +153,7 @@ static double medianInterval(CGDirectDisplayID display) {
 /// The median interval (ms) at which a window on SCREEN is drawn, over one second: a CADisplayLink of a view that
 /// repaints every frame, asking for up to 240 fps. Unlike the CVDisplayLink interval (the mode's nominal rate, a
 /// timer), this is the cadence WindowServer gives views on that display, which WebKit's and Chromium's frames
-/// follow: on aws-m4pro-7 the CVDisplayLink of a "120 Hz" virtual display ticked at 8.33 ms while both engines'
+/// follow: on a cloud Mac the CVDisplayLink of a "120 Hz" virtual display ticked at 8.33 ms while both engines'
 /// pages drew at 16.7 ms (step 1f3cd183). 0 when it cannot be measured (before macOS 14 or no callbacks).
 static double drawnInterval(NSScreen *screen) {
   if (!screen) return 0;
