@@ -483,6 +483,25 @@ EDITED_CRATES = ("cmux-tui-core", "cmux-tui")
 EXTRA_CONFIG = [c.strip() for c in os.environ.get("CMUX_RUST_LIVE_CARGO_CONFIG", "").split(";") if c.strip()]
 
 
+# A fleet Mac's kache (cmuxterm-hq mac-kache-install.sh): the binary, and the daemon's socket, which belongs to the
+# account the daemon serves. A build uses it when that account is this one, ahead of sccache: kache keys are
+# path-normalized and it reads the fleet's shared store, so a build host's new tree reuses crates another Mac compiled
+# (sccache misses at a new path). Another account's daemon refuses the connection, so then the build skips kache.
+KACHE_BIN = "/opt/kache/kache"
+KACHE_SOCKET = "/var/run/kache/daemon.sock"
+KACHE_SH = (f"[ -z \"$RUSTC_WRAPPER\" ] && [ -x {KACHE_BIN} ] && [ -S {KACHE_SOCKET} ] && [ -O {KACHE_SOCKET} ] "
+            f"&& export RUSTC_WRAPPER={KACHE_BIN}; ")
+
+
+def host_kache() -> bool:
+    """This account's kache daemon runs here (KACHE_SH's test, for a local build)."""
+    try:
+        st = os.stat(KACHE_SOCKET)
+    except OSError:
+        return False
+    return stat.S_ISSOCK(st.st_mode) and st.st_uid == os.geteuid() and os.access(KACHE_BIN, os.X_OK)
+
+
 def cargo_args(daemons: list[str], target: str | None) -> list[str]:
     argv = ["cargo", "build", "--message-format=short", "--profile", PROFILE]
     if CODEGEN_UNITS:
@@ -719,11 +738,14 @@ class Builder:
             script = (f"cd {self.remote}/cmux-tui && export CARGO_TARGET_DIR=$HOME/{self.remote}/target; "
                       f"export CMUX_TUI_BUILD_IDENTITY_LIVE={shlex.quote(identity)}; "
                       f"export CMUX_TUI_BUILD_IDENTITY_LIVE_HEAD={shlex.quote(head)}; "
+                      f"{KACHE_SH}"
                       "[ -z \"$RUSTC_WRAPPER\" ] && command -v sccache >/dev/null && export RUSTC_WRAPPER=sccache; "
                       f"exec {cargo}")
             result = self.run_build(["ssh", *ssh_options(self.state), self.host, f"bash -lc {shlex.quote(script)}"])
         else:
             env = dict(os.environ, CMUX_TUI_BUILD_IDENTITY_LIVE=identity, CMUX_TUI_BUILD_IDENTITY_LIVE_HEAD=head)
+            if not env.get("RUSTC_WRAPPER") and host_kache():
+                env["RUSTC_WRAPPER"] = KACHE_BIN
             if not env.get("RUSTC_WRAPPER") and shutil.which("sccache"):
                 env["RUSTC_WRAPPER"] = "sccache"
             done = threading.Event()
@@ -984,6 +1006,19 @@ class Swapper:
         staged.chmod(0o755)
         self.swap_in(staged, target)  # the running owner keeps the file it mapped
         self.marks["linked"] = time.monotonic()
+        if self.owner_takes_over():
+            # RFD 0082 path 8: an owner that advertises daemon-takeover-v1 is replaced by `server restart`, which
+            # starts the new owner beside it and hands over the listener and the session: no SIGTERM, no poll.
+            restart = self.cli(target, "server", "restart", timeout=APP_OWNER_SECS)
+            self.marks["takeover"] = time.monotonic()
+            if restart.returncode == 0 and (self.owner_pid(target, timeout=APP_OWNER_SECS) or pid) != pid:
+                self.marks["new_answered"] = time.monotonic()
+                before.unlink(missing_ok=True)
+                return
+            os.replace(before, target)  # the old owner kept the session: only the file goes back
+            raise RuntimeError(f"server restart did not take over from {pid}: "
+                               f"{(restart.stderr or restart.stdout).strip()[:200]}; {target} is back as it was")
+        # An owner without take-over (an older build) keeps the cold path.
         self.terminate_owner(new, pid)
         self.marks["sigterm"] = time.monotonic()
         if self.wait_for_new_owner(new, pid) is None:
@@ -997,6 +1032,17 @@ class Swapper:
                 self.hand_back(target, late)
             raise RuntimeError(f"no new daemon answered {APP_OWNER_SECS} s after the handoff; {target} is back as it was")
         before.unlink(missing_ok=True)
+
+    def owner_takes_over(self) -> bool:
+        """The running owner's `identify` lists daemon-takeover-v1 (cmux-tui server restart then hands over warm)."""
+        sock = self.owner_sock or self.sock
+        if not sock:
+            return False
+        try:
+            caps = request(Path(sock), {"cmd": "identify"}, timeout=1.0).get("capabilities") or []
+        except (OSError, RuntimeError, ValueError, TypeError):
+            return False
+        return "daemon-takeover-v1" in caps
 
     def handoff_to_file(self, pid: int, target: Path) -> int | None:
         """SIGTERM to the owner `pid`; the app's reconnect starts the next one from `target`. Returns

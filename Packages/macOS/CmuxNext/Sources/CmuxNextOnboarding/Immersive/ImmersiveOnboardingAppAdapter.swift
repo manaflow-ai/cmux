@@ -399,19 +399,30 @@ public extension ImmersiveOnboardingAppAdapter {
         }
     }
 
-    func readAndResetDemoSettings(paths: [[String]]) async -> SettingsFileValues? {
+    /// Reads the person's values at `paths`, keeps them on disk (`store`), then clears them for the demo.
+    /// A snapshot an earlier walk left waiting (the app quit, crashed or updated mid-walk) is the
+    /// person's own and wins over this read, which would only see that walk's cleared values. Nothing
+    /// is cleared unless the snapshot is kept first.
+    func readAndResetDemoSettings(paths: [[String]], store: ImmersiveTourSettingsStore) async -> SettingsFileValues? {
         guard let settings,
               let vals = try? await settings.fileValues(at: SettingsController.pathsWritten(by: paths)) else {
             return nil
         }
+        let waiting = store.pending()
         let dirty = paths.filter { vals.values[$0] != nil || settings.snapshot.root.value(at: $0) != nil }
-        guard !dirty.isEmpty else { return nil }
+        guard !dirty.isEmpty else { return waiting }
+        if waiting == nil, !store.keep(vals) { return nil }
         try? await settings.setSettings(dirty.map { ($0, nil) }, by: .user)
-        return vals
+        return waiting ?? vals
     }
 
-    func restoreDemoSettings(_ snapshot: SettingsFileValues) async {
-        try? await settings?.restore(snapshot)
+    /// Writes `snapshot` back; the kept copy goes only once that landed (else the next launch retries).
+    func restoreDemoSettings(_ snapshot: SettingsFileValues, store: ImmersiveTourSettingsStore) async {
+        guard let settings else { return }
+        do {
+            try await settings.restore(snapshot)
+            store.clear()
+        } catch {}
     }
 
     func closeWorkspaces(_ ids: [String]) async {

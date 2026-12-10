@@ -696,7 +696,7 @@ final class CEFRuntime {
         if !Self.applyKeychainItem(keychainItem, to: &switchSet, set: shim.setKeychainItem), !switchSet.useMockKeychain {
             logger.error("keychain item refused")
         }
-        chromiumUsesMockKeychain = switchSet.useMockKeychain
+        chromiumUsesMockKeychain = switchSet.useMockKeychain; _ = CEFUnexportableKeyGroup.configureIfSupported(useMockKeychain: switchSet.useMockKeychain, forkAPIVersion: forkAPIVersion, set: shim.dbsc.setUnexportableKeyAccessGroup)
         // What this launch actually used, for `debug.cef` (a bench arm reads it to prove its switch landed).
         launchSwitches = (switchSet.noFrameRateLimit ? CEFFramePacing.switches.sorted() : [])
             + (switchSet.forcesRendererAccessibility ? [CEFSwitches.forceRendererAccessibility] : [])

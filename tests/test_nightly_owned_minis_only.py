@@ -120,6 +120,8 @@ HOSTED_LOOP_JOBS = {
     # 84 s of a 237 MB upload on the signer after the feed (run 46065369073); the DMG is already on R2.
     "nightly-next-variant-from-r2": "reads the tested DMG back from R2 with the nightly-next R2 keys and uploads the "
                                     "variant artifact; on the signer the upload held the whole Mac",
+    "admit-nightly-next-source": "waits for the same source's publication reservation before allocating a signer",
+    "release-unadopted-nightly-next-source": "releases the R2 reservation after a failed or skipped signer",
 }
 # The secret-free runner preflight ahead of decide left GitHub-hosted Ubuntu on 2026-11-18: the org-wide hosted
 # queue held it 1h25m+ (run 44207617943), and every nightly with it, while the nightly Macs were idle. It now runs on
@@ -162,7 +164,7 @@ NIGHTLY_PINNED_CREDENTIALED_RUNS_ON = "${{ github.repository_owner != 'manaflow-
 # The macOS matrix's secret-free control jobs take the same route as the credentialed pinned ones: the reserved nightly
 # label on the first run, then decide's nightly-only minis. The matrix cells themselves (macos-matrix-vm and its
 # fallback) run on the VM host the runner preflight (or the retry route) picked, one output per matrix index.
-MATRIX_CONTROL_JOBS = ("macos-matrix-due", "macos-matrix-nightly", "macos-matrix-retry-route")
+MATRIX_CONTROL_JOBS = ("macos-matrix-due", "macos-matrix-dmg", "macos-matrix-nightly", "macos-matrix-retry-route")
 VM_HOST_JOBS = {
     "macos-matrix-vm": "needs.runner-preflight.outputs.vm_host_",
     "macos-matrix-vm-fallback": "needs.macos-matrix-retry-route.outputs.host_",
@@ -357,11 +359,10 @@ class EveryJobOnOurMinis(unittest.TestCase):
                                 "a JIT job without a secret or a write token moves to the light runners")
 
     def test_the_hosted_loop_upload_never_reaches_a_mini(self) -> None:
-        # Leo's override covers this one job only, and only on an ephemeral VM: no variable, pick or one-mini mode may
-        # put the release App key on a mini without the whole-Mac claim, so its route is the literal JIT label on every
-        # attempt (the fork branch keeps GitHub-hosted Ubuntu).
+        # Each of these secret jobs uses the reserved Linux label on every attempt. None needs to allocate a Mac.
         self.assertEqual(set(HOSTED_LOOP_JOBS), {"publish-nightly-next-github", "keep-published-dsyms",
-                                                 "nightly-next-variant-from-r2"})
+                                                 "nightly-next-variant-from-r2", "admit-nightly-next-source",
+                                                 "release-unadopted-nightly-next-source"})
         for name in HOSTED_LOOP_JOBS:
             job = JOBS[name]
             resolved = workflow_jobs.resolve(job, name)
@@ -378,8 +379,10 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 self.assertNotIn("pick-nightly-sign-runner", json.dumps(job))
                 # It stays in the loop run, which the next decide reads (tests/test_nightly_next_tail_off_push_group).
                 # nightly-next-variant-from-r2 runs before published-build, only after this run's own feed write.
-                self.assertIn("needs.published-build.outputs.cross_run != 'true'" if name != "nightly-next-variant-from-r2"
-                              else "needs.nightly-next-one.outputs.feed_written == 'true'", str(job.get("if")))
+                if name in {"publish-nightly-next-github", "keep-published-dsyms"}:
+                    self.assertIn("needs.published-build.outputs.cross_run != 'true'", str(job.get("if")))
+                elif name == "nightly-next-variant-from-r2":
+                    self.assertIn("needs.nightly-next-one.outputs.feed_written == 'true'", str(job.get("if")))
                 ids = [step.get("id") for step in steps(name)]
                 self.assertNotIn(CLAIM_GATE_ID, ids)
                 self.assertFalse(any(CLAIM in str(step.get("run", "")) for step in steps(name)))

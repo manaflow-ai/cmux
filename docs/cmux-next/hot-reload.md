@@ -105,6 +105,7 @@ below are for slots, pull requests and built bundles. Agents in cmux learn all o
 | The web UI of every merge, no checkout | Settings > Updates > Web UI Updates > **Every Merge** |
 | Stop your dev server | `cmux live stop`, or **Stop Editing cmux Live** (an installed overlay, if any, still serves) |
 | The shipped pages back | `scripts/cmux-next/web-overlay.sh off` (ignores the file; run `server off` first to stop the server) |
+| Your edits live in a tagged DEV build (Swift and web together) | `./scripts/reload.sh --tag T --launch`: on by default it starts this checkout's dev server while the app builds and launches the app on it, so later web saves need no reload (`--no-live-web` for the bundled pages; `scripts/cmux-next/dev-live-web.sh status`). Only that app loads it: `web-dev.json` is not written |
 | Your Rust edits to the daemon live, terminals kept | `cmux live start --rust [--build-host HOST]` ([below](#the-daemons-rust-live)) |
 | What the app loads its web UI from, and why | `cmux live status` |
 | Your Swift live too, in a tagged build | `cmux live start --swift` restarts it into the live code build of its commit, sessions kept, and patches your edits in and every save; `cmux live stop --swift` restarts into the optimized build of your edits ([live-code.md](live-code.md#live-mode-restart-into-the-live-code-build-and-back)) |

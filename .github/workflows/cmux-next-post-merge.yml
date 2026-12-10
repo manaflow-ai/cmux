@@ -123,6 +123,15 @@ jobs:
       reuse: ${{ steps.plan.outputs.reuse }}
       states: ${{ steps.plan.outputs.states }}
     steps:
+      # Elastic runners reuse their workspace between jobs. Reset tracked edits before checkout so an earlier job
+      # cannot make actions/checkout leave files from the previous tree behind.
+      - name: Reset a reused runner workspace
+        timeout-minutes: 3
+        run: |
+          if [[ -d .git ]]; then
+            git reset --hard HEAD
+            git clean -ffdx
+          fi
       # The checkout takes the tip only, and the next step fetches this ref's history and nothing else: fetching
       # every branch (32,106 of them on 2026-11-22) hung or lost the runner in plan jobs 137288423007,
       # 137313024795, 137322557043 and judge job 137302455752. Each step is bounded and tried once more.
@@ -460,6 +469,15 @@ jobs:
       actions: write
       contents: read
     steps:
+      # Elastic runners reuse their workspace between jobs. Reset tracked edits before checkout so an earlier job
+      # cannot make actions/checkout leave files from the previous tree behind.
+      - name: Reset a reused runner workspace
+        timeout-minutes: 3
+        run: |
+          if [[ -d .git ]]; then
+            git reset --hard HEAD
+            git clean -ffdx
+          fi
       # The checkout takes the tip only, and the next step fetches this ref's history and nothing else: fetching
       # every branch (32,106 of them on 2026-11-22) hung or lost the runner in plan jobs 137288423007,
       # 137313024795, 137322557043 and judge job 137302455752. Each step is bounded and tried once more.
@@ -525,6 +543,20 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-actions: read
           permission-contents: read
+      # The batch tick already dispatches with this App. Probe dispatches need the same quota.
+      - &post-merge-dispatch-token
+        name: Mint the cmux-bot dispatch token
+        id: dispatch-token
+        if: ${{ github.ref_name == 'feat-cmux-next' && vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: write
       # Each red gallery-health shard's red states (gallery-health.yml "Name the red states for a bisect probe"):
       # the batch judge sends them with the bisect's probes, which then render only those.
       - name: Download gallery-health's red states
@@ -541,6 +573,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_READ_TOKEN: ${{ (steps.read-token-bot.outputs.token || steps.read-token.outputs.token) }}
+          DISPATCH_TOKEN: ${{ steps.dispatch-token.outputs.token || github.token }}
           MODE: ${{ inputs.mode || 'batch' }}
           BRANCH: ${{ github.ref_name }}
           # 0: a stuck red whose post-merge revert is open is bisected again anyway (post_merge_batch.py revert_hold_on).
@@ -599,6 +632,15 @@ jobs:
       pieces: ${{ steps.judge.outputs.pieces }}
       piece: ${{ steps.judge.outputs.piece }}
     steps:
+      # Elastic runners reuse their workspace between jobs. Reset tracked edits before checkout so an earlier job
+      # cannot make actions/checkout leave files from the previous tree behind.
+      - name: Reset a reused runner workspace
+        timeout-minutes: 3
+        run: |
+          if [[ -d .git ]]; then
+            git reset --hard HEAD
+            git clean -ffdx
+          fi
       # The checkout takes the tip only, and the next step fetches this ref's history and nothing else: fetching
       # every branch (32,106 of them on 2026-11-22) hung or lost the runner in plan jobs 137288423007,
       # 137313024795, 137322557043 and judge job 137302455752. Each step is bounded and tried once more.
@@ -664,6 +706,7 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-actions: read
           permission-contents: read
+      - *post-merge-dispatch-token
       # Each red gallery-health shard's red states (gallery-health.yml "Name the red states for a bisect probe"):
       # the batch judge sends them with the bisect's probes, which then render only those.
       - name: Download gallery-health's red states
@@ -677,9 +720,13 @@ jobs:
           path: ${{ runner.temp }}/gallery-reds
       - name: Judge the run
         id: judge
+        # A rate-limit deferral is expected control flow: the marker and the next two steps keep it out of the
+        # flaky red/green check history while preserving real judge failures.
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           GH_READ_TOKEN: ${{ (steps.read-token-bot.outputs.token || steps.read-token.outputs.token) }}
+          DISPATCH_TOKEN: ${{ steps.dispatch-token.outputs.token || github.token }}
           MODE: ${{ inputs.mode || 'batch' }}
           BRANCH: ${{ github.ref_name }}
           # 0: a stuck red whose post-merge revert is open is bisected again anyway (post_merge_batch.py revert_hold_on).
@@ -721,13 +768,12 @@ jobs:
             --step "$STEP" --reuse "$REUSE" --states "$STATES" --reds-dir "$GALLERY_REDS_DIR" --skip-suites "$SKIP_SUITES"
       # post_merge_batch.py DEFER_STEP: a judge rate limited past POST_MERGE_JUDGE_DEFER_SECONDS (default 180) gives
       # its runner back instead of sleeping on it up to 65 min; this step names that, and the tick reruns the judge alone.
-      - name: Rerun this judge after the GitHub rate limit resets
-        if: ${{ failure() && steps.judge.outcome == 'failure' }}
-        run: |
-          if [ -f "$RUNNER_TEMP/post-merge-judge-deferred" ]; then
-            echo "::error title=Judge deferred::GitHub's rate limit is spent; the next post-merge tick reruns this judge job alone."
-            exit 1
-          fi
+      - name: Mark this judge for rerun after the GitHub rate limit resets
+        if: ${{ steps.judge.outcome == 'failure' && env.POST_MERGE_JUDGE_DEFERRED == '1' }}
+        run: echo "::warning title=Judge deferred::GitHub's rate limit is spent; the next post-merge tick reruns this judge job alone."
+      - name: Fail a non-deferred judge
+        if: ${{ steps.judge.outcome == 'failure' && env.POST_MERGE_JUDGE_DEFERRED != '1' }}
+        run: exit 1
       # The next batch starts as this one ends when the base has piled up NEXT_POST_MERGE_EVERY_MERGES merges since
       # this run's commit, so batches follow merges, not the 30-minute cron alone. It runs after a successful
       # judge only, and never fails it: a red here would make this batch read as untested.
@@ -738,6 +784,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_READ_TOKEN: ${{ (steps.read-token-bot.outputs.token || steps.read-token.outputs.token) }}
+          DISPATCH_TOKEN: ${{ steps.dispatch-token.outputs.token || github.token }}
           NEXT_POST_MERGE_WINDOW_MINUTES: ${{ vars.NEXT_POST_MERGE_WINDOW_MINUTES }}
           NEXT_POST_MERGE_EVERY_MERGES: ${{ vars.NEXT_POST_MERGE_EVERY_MERGES }}
         working-directory: ${{ runner.temp }}/judge-root
@@ -752,12 +799,21 @@ jobs:
     # The routing App's key lives in ci-routing-agent, which serves the base; a drill branch opens
     # its revert with GITHUB_TOKEN instead (that pull request starts no CI, which a drill needs not).
     environment: ${{ github.ref_name == 'feat-cmux-next' && 'ci-routing-agent' || '' }}
-    # actions: write: hot swap out dispatches its piece probes (scripts/ci/piece_swap.py) with this job's token.
+    # The job token can dispatch piece probes in a drill or when the App token is unavailable.
     permissions:
       actions: write
       contents: write
       pull-requests: write
     steps:
+      # Elastic runners reuse their workspace between jobs. Reset tracked edits before checkout so an earlier job
+      # cannot make actions/checkout leave files from the previous tree behind.
+      - name: Reset a reused runner workspace
+        timeout-minutes: 3
+        run: |
+          if [[ -d .git ]]; then
+            git reset --hard HEAD
+            git clean -ffdx
+          fi
       # The checkout takes the tip only, and the next step fetches this ref's history and nothing else: fetching
       # every branch (32,106 of them on 2026-11-22) hung or lost the runner in plan jobs 137288423007,
       # 137313024795, 137322557043 and judge job 137302455752. Each step is bounded and tried once more.
@@ -862,6 +918,7 @@ jobs:
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
           permission-workflows: write
+      - *post-merge-dispatch-token
       - name: Swap out the piece, or open the revert pull request
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
@@ -873,7 +930,7 @@ jobs:
           GOOD: ${{ needs.judge.outputs.good }}
           ORIGIN: ${{ needs.judge.outputs.origin }}
           BRANCH: ${{ github.ref_name }}
-          DISPATCH_TOKEN: ${{ github.token }}
+          DISPATCH_TOKEN: ${{ steps.dispatch-token.outputs.token || github.token }}
           # Hot swap out first, for classes .github/piece-swap.json lists (drill, web-ui, rust-core); 0 turns it off.
           NEXT_PIECE_SWAP: ${{ vars.NEXT_PIECE_SWAP }}
           PIECES: ${{ needs.judge.outputs.pieces }}

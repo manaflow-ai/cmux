@@ -1,6 +1,7 @@
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import type { PageClient } from "../../shared/pageClient";
 import { installDom } from "../../settings/testDom";
 import { ImmersiveOnboardingRoot, type ImmersivePayload } from "./ImmersiveOnboarding";
 
@@ -55,12 +56,12 @@ function makePayload(overrides: Partial<ImmersivePayload>): ImmersivePayload {
 async function mount(payload: ImmersivePayload) {
   const calls: { op: string; params: unknown }[] = [];
   let push: ((next: ImmersivePayload) => void) | null = null;
-  const client = {
-    call: async (op: string, params: unknown) => {
+  const client: PageClient = {
+    call: async <R,>(op: string, params: unknown): Promise<R> => {
       calls.push({ op, params });
-      return {} as never;
+      return {} as R;
     },
-    subscribe: async <T,>(_stream: string, cb: (val: T) => void) => {
+    subscribe: async (_stream, cb) => {
       push = cb as (next: ImmersivePayload) => void;
       return () => {
         push = null;
@@ -125,7 +126,8 @@ test("renders MobileQR, PricingWall, and Cloud stages and sends expected actions
   await act(async () => subBtn?.click());
   expect(
     pricing.calls.some(
-      (c) => (c.params as { action?: string; plan?: string })?.action === "openBilling" &&
+      (c) =>
+        (c.params as { action?: string; plan?: string })?.action === "openBilling" &&
         (c.params as { plan?: string })?.plan === "next_plus",
     ),
   ).toBe(true);

@@ -256,6 +256,11 @@ RUN_ENDED = re.compile(r"^[✔✘━] Test run with \d+ tests?")
 RUN_COUNT = re.compile(r"^[✔✘━] Test run with (\d{1,9}) tests?")
 # A unittest run (verbose `name (module.Class...) ... ok` lines, or a FAIL/ERROR block) ends with `Ran N tests`.
 UNITTEST_LINE = re.compile(r"^(?:FAIL|ERROR): \w+ \([\w.]+\)|^\w+ \([\w.]+\)(?: \.\.\.|$)")
+# A Python assertion's message (`AssertionError: 'x' unexpectedly found in '<a whole file>'`) quotes what the test
+# compared, so the crash words in it are that text's, never the process dying (cmux#76419, run 47811592468: a
+# test_ci_pr_runner_pool assertion printed .github/workflows/ci-macos.yml, whose comment quotes SwiftPM's "Exited with
+# unexpected signal code N", and land-judge refused a normal exit 1 as "the test process crashed (no signal named)").
+ASSERTION_MESSAGE = re.compile(r"^\s*(?:\w+\.)*AssertionError: ")
 UNITTEST_PENDING = re.compile(r"^\w+ \([\w.]+\) \.\.\. (?!\s*(?:ok|FAIL|ERROR|skipped\b.*|expected failure|unexpected success)\s*$)")
 UNITTEST_VERDICT = re.compile(r"(?: \.\.\. |^\s+)?(?:ok|FAIL|ERROR|skipped\b.*|expected failure|unexpected success)\s*$")
 XC_SUITE_STARTED = re.compile(r"^\s*Test Suite '.+' started at ")
@@ -1253,7 +1258,7 @@ def parse_log(log: str | None, bun: bool = True) -> Result:
             signals.append(str(signal_exit))
         killed = SHELL_SIGNAL.search(text) and not passing and not unit_passed
         runtime = HELPER_KILLED.search(text) or killed or (
-            (CRASH.search(text) or (not quoted and (CRASH_AT_START.search(text) or SIGNALED.search(text))))
+            ((CRASH.search(text) and not ASSERTION_MESSAGE.match(text)) or (not quoted and (CRASH_AT_START.search(text) or SIGNALED.search(text))))
             and not TEST_LINE.search(text) and not HEADING.match(text)
             and not console and not WORKERD_UNCAUGHT.match(text))
         if runtime:

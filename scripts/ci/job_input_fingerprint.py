@@ -10,13 +10,18 @@ passed; a job that passes records its own.
 The key covers:
 
 - what the job reads:
-  - every job here: the commit's full tree hash (`git rev-parse <rev>^{tree}`),
+  - most jobs here: the commit's full tree hash (`git rev-parse <rev>^{tree}`),
     so a pass is reused only on an identical tree (a rerun, or a re-push of the
-    same tree). Any base move changes the key. swift-test, release-compile and
-    generated-files keyed an explicit input list until version 4; a list that
-    misses an input reuses a pass for a change that was never built, so they
-    key the whole tree too (`whole_tree`). Their lists stay: `--list-inputs`
-    prints them and the DEV and nightly product closures read release-compile's.
+    same tree). Any base move changes the key. swift-test and generated-files
+    keyed an explicit input list until version 4; a list that misses an input
+    reuses a pass for a change that was never built, so they key the whole tree
+    too (`whole_tree`). Their lists stay: `--list-inputs` prints them.
+  - release-compile: the product closure (below), the same paths the DEV and
+    nightly app reuse key: every tree entry outside PRODUCT_EXCLUDES, so an
+    unclassified path is an input (fail closed) and a commit that changes only
+    docs, tests or other workflows reuses the compile that built the same app
+    sources. Its own list stays an input inside an excluded directory
+    (product_keeps). Each entry's object id is that subtree's content hash.
     The list is derived from the router (scripts/ci/cmux_next_route.py), the CI
     target graph's `reads` (Packages/macOS/CmuxNext/ci-target-graph.json), the
     web bundles' inputs (scripts/cmux-next/web-bundle-key.py) and the scripts
@@ -211,7 +216,7 @@ JOBS = {
         "cmux-tui/rust-toolchain.toml", "scripts/verify-app-bundle-licenses.sh",
         # Says why the compile runs on a Mac (the build fleet gave no verdict).
         "scripts/ci/fleet_fallback.py",
-    ), whole_tree=True),
+    ), product=True),
     "cmux-tui-artifacts": Job(
         required=(),
         flags=("daemon_tests", "include_windows", "macos_runner"),

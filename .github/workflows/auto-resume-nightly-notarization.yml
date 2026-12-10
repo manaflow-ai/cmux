@@ -514,8 +514,8 @@ jobs:
       - name: Cleanup signing keychain
         if: always()
         run: |
-          ./scripts/ci/signing-keychain.sh delete --keychain build.keychain \
-            || security delete-keychain build.keychain >/dev/null 2>&1 || true
+          ./scripts/ci/signing-keychain.sh delete \
+            || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
 
   poll-outer:
     needs: [preflight, wait-and-staple]
@@ -808,8 +808,8 @@ jobs:
       - name: Cleanup signing keychain
         if: always()
         run: |
-          ./scripts/ci/signing-keychain.sh delete --keychain build.keychain \
-            || security delete-keychain build.keychain >/dev/null 2>&1 || true
+          ./scripts/ci/signing-keychain.sh delete \
+            || security delete-keychain "$(./scripts/ci/signing-keychain.sh name 2>/dev/null || echo build.keychain)" >/dev/null 2>&1 || true
 
   # An outer DMG without stapled_app=true gets the DMG around its stapled
   # app in staple-outer; one still at Apple is polled here like poll-outer does.

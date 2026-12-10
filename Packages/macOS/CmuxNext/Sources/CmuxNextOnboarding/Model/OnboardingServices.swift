@@ -17,8 +17,13 @@ public protocol OnboardingServices: AnyObject {
     /// the Mac's password (LocalAuthentication). False when the person
     /// cancels or fails; nothing is read then.
     func authorizePasswordRead(reason: String) async -> Bool
-    /// Opens a URL with the system (System Settings panes).
+    /// Opens a URL with the system (System Settings panes), in front.
     func openExternal(_ url: URL)
+    /// Sign in to cmux (the onboarding Cloud screens): cmux.com's sign-in page in the browser.
+    func signInToCmux()
+    /// A cmux NEXT plan's checkout (`next_plus`, `next_pro`, `next_max`), or with nil the billing page,
+    /// on cmux.com in the browser (the Pricing Wall and the Cloud screens).
+    func openBilling(plan: String?)
     /// Import from Another Browser… (cx-d0d.65): the browser's export steps,
     /// then the files it exported, into `profile` (nil: the default profile).
     /// Reads no browser's own data, so it works where detection finds nothing.
@@ -65,6 +70,8 @@ public extension OnboardingServices {
     var introWalkSplit: (any IntroWalkSplitSource)? { IntroWalkSplitLog() }
     func canImportPasswords() async -> Bool { false }
     func importFromFiles(into profile: String?) {}
+    func signInToCmux() {}
+    func openBilling(plan: String?) {}
     func browsersAwaitingAccess() async -> [ImportBrowser] { [] }
     func requestFolderAccess(for browser: ImportBrowser) async -> Bool { false }
     func accessFolder(for browser: ImportBrowser) -> URL? { nil }

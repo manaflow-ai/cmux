@@ -155,6 +155,13 @@ struct ForkApi {
   void (*geolocation_permission)(int) = nullptr;
   void (*geolocation_position)(double, double, double, double, double, double, double, double) = nullptr;
   void (*geolocation_error)(int, const char*) = nullptr;
+  // API 44 (CMUX-2534, CMUX-2536): DBSC Secure Enclave access group & CHIPS partitioned cookies.
+  int (*set_unexportable_key_access_group)(const char*) = nullptr;
+  int (*dbsc_is_supported)(void) = nullptr;
+  int (*set_partitioned_cookie)(const char*, const char*, const char*, const char*, const char*, const char*,
+                                int, int, int, int, int, int64_t, const char*, int,
+                                void (*)(void*, int), void*) = nullptr;
+  int (*list_partitioned_cookies)(const char*, void (*)(void*, const char*), void*) = nullptr;
 };
 
 // cef_cmux.h's cmux_external_capture_handler_t: the fork calls start on a Chromium device thread for
@@ -353,7 +360,8 @@ void InstallExtensionUIHandlers();
 void InstallPasswordPromptHandler();
 void RemovePasswordPromptHandler();
 // The visible entry's virtual URL when it is chrome://newtab (the New Tab
-// page, which loads another URL), else `url`.
+// page, which loads another URL) or view-source: (whose frame URL drops the
+// prefix), else `url`.
 std::string DisplayAddress(CefRefPtr<CefBrowser> browser, const std::string& url);
 // "" for the New Tab page's placeholder title (Chromium titles a page
 // without <title> with its URL, "chrome://newtab" or "about:blank"), so the

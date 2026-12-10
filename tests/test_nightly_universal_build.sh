@@ -177,15 +177,16 @@ if ! awk '
   in_prepare && /runs-on: \$\{\{ github\.repository_owner/ { saw_matrix_runner=1 }
   in_prepare && /strategy:/ { saw_serial_fallback=1 }
   in_prepare && /PREPARE_FALLBACK/ { saw_runner_matrix=1; saw_primary_tolerated=1 }
-  # #33340, then #49544: the preparation is Linux work on the owned cmux-linux label, never a
-  # Blacksmith label or a runner-pool variable.
-  in_prepare && /runs-on: .*.cmux-linux./ && !/(blacksmith|LINUX_RUNNER|RUNNER_POOLS)/ { saw_linux_pool=1 }
+  # #33340, #49544, then #76094: the preparation is Linux work on the owned nightly-only labels
+  # (cmux-need-xl, falling back to cmux-need-secret-nightly), never a Blacksmith label or a
+  # runner-pool variable.
+  in_prepare && /runs-on: .*.cmux-need-secret-nightly./ && !/(blacksmith|LINUX_RUNNER|RUNNER_POOLS)/ { saw_linux_pool=1 }
   in_prepare && /env\.PREPARE_FALLBACK == '\''true'\''/ { saw_fallback=1 }
   in_prepare && /actions\/runs\/\$GITHUB_RUN_ID\/artifacts\?name=/ { saw_artifact_probe=1 }
   in_prepare && /steps\.reuse\.outputs\.exists != '\''true'\''/ { saw_reuse_gate=1 }
   END { exit !(saw_matrix_runner && saw_runner_matrix && saw_serial_fallback && saw_linux_pool && saw_fallback && saw_primary_tolerated && saw_artifact_probe && saw_reuse_gate) }
 ' "$WORKFLOW_FILE"; then
-  echo "FAIL: nightly preparation must run on the owned cmux-linux label, keep its fallback, and reuse a successful artifact"
+  echo "FAIL: nightly preparation must run on the owned nightly-only label, keep its fallback, and reuse a successful artifact"
   exit 1
 fi
 if ! awk '
@@ -308,7 +309,7 @@ if ! awk '
   exit 1
 fi
 
-if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_RUNNER || github.ref == 'refs/heads/nightly-next' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && needs.pick-nightly-build-runner.outputs.helper != needs.pick-nightly-build-runner.outputs.dedicated && needs.pick-nightly-build-runner.outputs.helper || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule') && vars.CI_PR_POOL_OWNED == '1' && github.ref == 'refs/heads/main' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'mac-nightly' }}" \
+if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || needs.decide.outputs.track == 'rc' && vars.CI_NIGHTLY_ONLY_RUNNER || github.repository == 'manaflow-ai/cmux' && needs.decide.outputs.track == 'nightly-next' && github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_RUNNER || github.ref == 'refs/heads/nightly-next' && needs.pick-nightly-build-runner.outputs.attempt == github.run_attempt && needs.pick-nightly-build-runner.outputs.helper != needs.pick-nightly-build-runner.outputs.dedicated && needs.pick-nightly-build-runner.outputs.helper || github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule') && vars.CI_PR_POOL_OWNED == '1' && github.ref == 'refs/heads/main' && vars.CI_SEED_TRUSTED_POOL || vars.CI_NIGHTLY_NEXT_BUILD_RUNNER || 'mac-nightly' }}" \
        '
   /^  build-nightly-ghostty-cli-helper:/ { job="helper"; next }
   /^  build-nightly-app:/ { job="app"; next }
@@ -319,10 +320,11 @@ if ! awk -v helper_runner="runs-on: \${{ github.repository_owner != 'manaflow-ai
   # owned pick of the picker, never the dedicated builder), then the owned nightly
   # slot; never Blacksmith, Linux, macOS 15 or a GitHub-hosted Mac (nightlies run
   # only on our own Mac minis). Match the whole expression (#75070 folded the one-mini arm,
-  # vars.CI_NIGHTLY_MINI, set nowhere, out of it).
+  # vars.CI_NIGHTLY_MINI, set nowhere, out of it; #77113 sends rc/* to CI_NIGHTLY_ONLY_RUNNER).
   job == "helper" && index($0, helper_runner) { saw_helper_runner=1 }
   job == "helper" && /build-ghostty-cli-helper\.sh --universal/ { saw_build=1 }
-  job == "helper" && /lipo .* -verify_arch arm64 x86_64/ { saw_arch_assert=1 }
+  # cmux-infra helper-build.sh checks one arch per lipo -verify_arch call: accept that loop too.
+  job == "helper" && /lipo .* -verify_arch (arm64 x86_64|"\$arch")/ { saw_arch_assert=1 }
   job == "helper" && /name: cmux-nightly-ghostty-cli-helper/ { saw_helper_artifact=1 }
   job == "app" && /CMUX_CI_XCODE_APP_MACOS_26/ { saw_app_xcode=1 }
   job == "app" && /select-ci-xcode\.sh/ { saw_app_selection=1 }
@@ -400,8 +402,10 @@ if ! grep -Fq "bundleId: 'com.cmuxterm.app.nightly'," "$WORKFLOW_FILE" || ! grep
   exit 1
 fi
 
-if ! grep -Fq 'cp appcast.xml appcast-universal.xml' "$WORKFLOW_FILE"; then
-  echo "FAIL: nightly workflow must keep the compatibility appcast-universal.xml feed"
+# #76360: every nightly.yml track is arm64 only, so no run rewrites the universal or legacy
+# feeds; they keep their last build. No step may copy a fresh feed over them.
+if grep -Fq 'cp appcast.xml appcast-universal.xml' "$WORKFLOW_FILE"; then
+  echo "FAIL: arm64-only nightlies must not rewrite the compatibility appcast-universal.xml feed"
   exit 1
 fi
 
@@ -501,17 +505,20 @@ fi
 if ! awk '
   /^      - name: Assemble legacy nightly names/ { in_legacy=1; next }
   in_legacy && /^      - name:/ { in_legacy=0 }
-  in_legacy && /cp "\$\{CHANNEL_DMG_PREFIX\}-universal\.dmg" "\$\{CHANNEL_DMG_PREFIX\}\.dmg"/ { saw_universal_legacy=1 }
-  in_legacy && /\$\{CHANNEL_DMG_PREFIX\}-x86_64\.dmg" "\$\{CHANNEL_DMG_PREFIX\}\.dmg/ { saw_intel_legacy=1 }
-  END { exit !(saw_universal_legacy && !saw_intel_legacy) }
+  in_legacy && /-f "\$\{CHANNEL_DMG_PREFIX\}-arm64\.dmg"/ { saw_arm64_dmg=1 }
+  in_legacy && /-f appcast-arm64\.xml/ { saw_arm64_feed=1 }
+  # The legacy DMG keeps its last universal build (#76360): never an Intel or arm64 copy over it.
+  in_legacy && /cp .*\$\{CHANNEL_DMG_PREFIX\}\.dmg"/ { saw_legacy_copy=1 }
+  END { exit !(saw_arm64_dmg && saw_arm64_feed && !saw_legacy_copy) }
 ' "$WORKFLOW_FILE"; then
-  echo "FAIL: the legacy nightly DMG and feed must stay universal: browsers cannot pick an architecture, the app can"
+  echo "FAIL: the legacy-names step must check the arm64 DMG and feed and leave the legacy universal DMG alone"
   exit 1
 fi
 
-# NIGHTLY and nightly-next ship arm64 only (tests/test_nightly_next_arm64_only.py); only RC keeps all three.
-if ! grep -Fq "const variants = fastBuild || track !== 'rc' ? ['arm64'] : ['arm64', 'x86_64', 'universal'];" "$WORKFLOW_FILE"; then
-  echo "FAIL: only the RC channel builds the Intel and universal variants; NIGHTLY and nightly-next are arm64 only (Leo, 2026-11-25)"
+# NIGHTLY and nightly-next ship arm64 only (Leo, 2026-11-25; tests/test_nightly_next_arm64_only.py),
+# and since #76360 RC does too.
+if ! grep -Fq "const variants = ['arm64'];" "$WORKFLOW_FILE" || ! grep -Fq "const feeds = ['appcast-arm64.xml'];" "$WORKFLOW_FILE"; then
+  echo "FAIL: every nightly.yml track builds and publishes arm64 only"
   exit 1
 fi
 
@@ -927,15 +934,15 @@ if ! awk '
   in_publish && /^      - name:/ { in_publish=0 }
   in_publish && /if: needs\.decide\.outputs\.should_publish == '\''true'\''/ { saw_publish_if=1 }
   in_publish && /publish-release-assets\.py/ { saw_publisher=1 }
-  # Main publishes every variant, four aliases and the four feeds decide lists;
-  # nightly-next publishes arm64 only (tests/test_nightly_next_arm64_only.py).
-  in_publish && /variants=\(arm64 x86_64 universal\)/ { saw_all_variants=1 }
+  # Every track publishes the arm64 variant, its alias and the feeds decide lists (#76360;
+  # tests/test_nightly_next_arm64_only.py).
+  in_publish && /variants=\(arm64\)/ { saw_all_variants=1 }
   in_publish && /--immutable .*CHANNEL_DMG_PREFIX.*-\$\{variant\}-\$\{NIGHTLY_BUILD\}\.dmg/ { saw_immutable_variants=1 }
-  in_publish && /aliases=\(.*-arm64\.dmg.*-x86_64\.dmg.*-universal\.dmg" "\$\{CHANNEL_DMG_PREFIX\}\.dmg"\)/ { saw_four_aliases=1 }
+  in_publish && /aliases=\("\$\{CHANNEL_DMG_PREFIX\}-arm64\.dmg"\)/ { saw_four_aliases=1 }
   in_publish && /for feed in \$NIGHTLY_FEEDS/ { saw_feeds=1 }
   END { exit !(saw_publish_if && saw_publisher && saw_all_variants && saw_immutable_variants && saw_four_aliases && saw_feeds) }
-' "$WORKFLOW_FILE" || ! grep -Fq ": ['appcast-arm64.xml', 'appcast-x86_64.xml', 'appcast-universal.xml', 'appcast.xml'];" "$WORKFLOW_FILE"; then
-  echo "FAIL: nightly publication must verify every architecture and publish all aliases before the four feeds"
+' "$WORKFLOW_FILE"; then
+  echo "FAIL: nightly publication must publish the arm64 variant and its alias before the feeds"
   exit 1
 fi
 
@@ -1058,7 +1065,8 @@ if grep -Fq "github.ref_name == 'nightly-next') && 'nightly-shared'" "$WORKFLOW_
   echo "FAIL: nightly-next must not share main's concurrency group (main pushes replace its pending run)"
   exit 1
 fi
-if ! grep -Fq 'python3 scripts/ci/nightly_version.py check-build --build "$build" "${feeds[@]}"' "$WORKFLOW_FILE"; then
+if ! grep -Fq 'check_args=(check-build --build "$build")' "$WORKFLOW_FILE" \
+  || ! grep -Fq 'python3 scripts/ci/nightly_version.py "${check_args[@]}"' "$WORKFLOW_FILE"; then
   echo "FAIL: nightly-next must keep the cross-feed build floor check"
   exit 1
 fi

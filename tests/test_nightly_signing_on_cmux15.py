@@ -42,7 +42,10 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_ci_fork_runner_routing import parse_expression  # noqa: E402
+try:  # the readers' new home once the cmux-infra pin carries it; the retired guard's file until then
+    from fork_runner_routing import parse_expression  # noqa: E402
+except ModuleNotFoundError:
+    from test_ci_fork_runner_routing import parse_expression  # noqa: E402
 from test_nightly_trusted_routing import JIT_ARM, RESERVED_LINUX, evaluate  # noqa: E402
 import test_nightly_never_blacksmith as never_blacksmith  # noqa: E402
 from test_nightly_never_blacksmith import manaflow_route  # noqa: E402

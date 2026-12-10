@@ -250,6 +250,7 @@ final class OnboardingService {
         }
         let host = ImmersiveOnboardingHostImpl(adapter: self, opticalRegistry: opticalScalerRegistry, defaults: firstLaunchDefaults)
         let controller = ImmersiveOnboardingController(host: host, opticalRegistry: opticalScalerRegistry, showDevBar: showDevBar)
+        controller.keepsAppWindowFrame = launchFirstWorkspaceID == nil || immersiveFinishedThisLaunch // only a new person's first window takes the walk's own size
         immersiveHost = host; immersiveController = controller; immersiveFlagsUnsubscribe?()
         immersiveFlagsUnsubscribe = controller.state.bindRuntimeFeatureFlags(
             read: { [weak self] in self.map { OnboardingFeatureFlags(pricingWall: $0.services.featureFlags.peekBool(.onboardingPricingWall), mobileQR: $0.services.featureFlags.peekBool(.onboardingMobileQR), cloud: $0.services.featureFlags.peekBool(.onboardingCloud)) } ?? OnboardingFeatureFlags() },
@@ -258,31 +259,31 @@ final class OnboardingService {
             observe: { services.featureFlags.observeUpdates($0) },
             recordExposure: { [weak self] s in _ = s == .mobileQR ? self?.services.featureFlags.bool(.onboardingMobileQR) : s == .pricingWall ? self?.services.featureFlags.bool(.onboardingPricingWall) : s == .cloud ? self?.services.featureFlags.bool(.onboardingCloud) : nil },
             openBilling: { [weak self] plan in guard let self else { return }; Task { await self.services.paidPlanUpgrade(open: { NSWorkspace.shared.openInForeground($0) }).start(plan: PaidPlanUpgrade.plan(plan), source: .palette) } }, // task-owner: one upgrade start
-            signIn: { [weak self] in _ = await self?.services.cloud.auth.signIn() })
+            signIn: { [weak self] in _ = await self?.services.cloud.auth.signIn() },
+            trackEvent: { [weak self] e, p in self?.services.featureFlags.trackEvent(e, properties: p) })
         controller.present(startingAt: stage, beat: beat, initialBackdropAlpha: initialBackdropAlpha, savedPresentationOptions: savedPresentationOptions)
     }
 
     func closeImmersiveOnboarding(completed: Bool = false) { immersiveController?.dismiss(completed: completed) }
 
     /// Reads and clears any leftover immersive-onboarding demo workspace IDs from a crashed/quit launch.
-    func consumeCrashedDemoWorkspaces() -> [String] {
-        let crashed = firstLaunchDefaults.stringArray(forKey: ImmersiveDemoWorkspaceTracker.demoWorkspacesKey) ?? []
-        if !crashed.isEmpty { firstLaunchDefaults.removeObject(forKey: ImmersiveDemoWorkspaceTracker.demoWorkspacesKey) }
-        return crashed
-    }
+    func consumeCrashedDemoWorkspaces() -> [String] { ImmersiveDemoWorkspaceTracker.consumeCrashed(firstLaunchDefaults) }
 
     /// Presents immersive onboarding (if not already shown or finished) and defers automatic classic migration
-    /// and CLI install prompts until onboarding dismisses.
+    /// and CLI install prompts until onboarding dismisses; exit returns each window's workspace and the Tour's cleared settings (`ImmersivePriorSelection`).
     func startImmersivePostRestore(firstWorkspace: String?, onboarding: AppOnboardingServices) {
-        launchFirstWorkspaceID = firstWorkspace
+        launchFirstWorkspaceID = firstWorkspace; let prior = ImmersivePriorSelection(windowSelections(), launchMade: firstWorkspace)
         if immersiveController == nil, !immersiveFinishedThisLaunch {
             showImmersiveOnboarding(showDevBar: services.environment.immersiveOnboardingDevBar)
         }
         immersivePostRestoreTask?.cancel(); immersivePostRestoreTask = Task {
-            await untilImmersiveOnboardingFinished(); await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
+            await untilImmersiveOnboardingFinished(); await ImmersiveTourSettingsStore(defaults: firstLaunchDefaults).restorePending(into: services.settings)
+            await onboarding.migrateClassicAtLaunch(firstWorkspace: firstWorkspace)
+            prior.reselect(now: windowSelections(), exists: { services.workspace(id: $0) != nil }) { window, id in if let shown = services.windows.controllers.first(where: { $0.state.id == window }) { services.windows.select(id, in: shown.state) } }
             await CLIInstallHandlers.offerAtLaunch(skipsOnboarding: services.environment.launchSteps.skipsFirstRun)
         }
     }
+    private func windowSelections() -> [(window: String, workspace: String?)] { services.windows.controllers.map { (window: $0.state.id, workspace: $0.state.workspaceID) } }
 
     /// Suspends until the currently presented immersive onboarding finishes or is dismissed;
     /// returns immediately if none is presented or it already finished this launch.

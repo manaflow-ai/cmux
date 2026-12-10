@@ -51,6 +51,11 @@ public struct ImmersiveOnboardingDebug {
         public let isMuted: Bool?
         public let showDevBar: Bool?
         public let detectedAgentCount: Int?
+        /// The Agents stage's rows as `id:installed`, `id:install` (an Install cmux offers) or `id:installing`, and
+        /// whether its first read landed: a fresh copy's (`side-instance.sh make --fresh`) readback that Claude Code
+        /// and Codex show as Install, which `agents` (installed only) cannot tell from a read that never landed.
+        public var agentRows: [String] = []
+        public var agentsLoaded = false
     }
 
     public static func run(
@@ -87,8 +92,15 @@ public struct ImmersiveOnboardingDebug {
             beatIndex: ctrl.state.tourBeat.rawValue,
             isMuted: ctrl.state.isMuted,
             showDevBar: ctrl.state.showDevBar,
-            detectedAgentCount: ctrl.state.detectedAgentCount
+            detectedAgentCount: ctrl.state.detectedAgentCount,
+            agentRows: agentRows(ctrl.state.model.agents),
+            agentsLoaded: ctrl.state.model.agents.loaded
         )
+    }
+
+    static func agentRows(_ model: AgentsStepModel) -> [String] {
+        model.agents.map { "\($0.id):installed" }
+            + model.installable.map { "\($0.id):\(model.installs[$0.id] == .installing ? "installing" : "install")" }
     }
 
     public static func runJSON(
@@ -111,10 +123,21 @@ public struct ImmersiveOnboardingDebug {
             cueName: params["cue"]?.stringValue
         )
         let status = run(cmd, current: current, show: show, close: close)
+        // `handoff`: a reason (`accessibility`, `screenRecording`, `fullDiskAccess`, ...) begins that hand-off the way
+        // a step does (System Settings' pane opens; no grant is asked), `end` comes back; every call answers its status.
+        var handoff: CmuxNextSettings.JSONValue = .null
+        if let ctrl = current(), let value = params["handoff"]?.stringValue {
+            if value == "end" { ctrl.handoff.handoffReturn() }
+            if let reason = OnboardingHandoffReason(rawValue: value) { ctrl.handoff.debugBegin(reason) }
+            handoff = .object(ctrl.handoff.debugStatus.mapValues { .string($0) })
+        } else if let ctrl = current(), params["handoff_status"]?.boolValue == true {
+            handoff = .object(ctrl.handoff.debugStatus.mapValues { .string($0) })
+        }
         guard let stage = status.stageLabel, let idx = status.stageIndex, let beat = status.beatIndex else {
             return .object(["immersive_open": .bool(false)])
         }
         return .object([
+            "handoff": handoff,
             "immersive_open": .bool(status.isOpen),
             "stage": .string(stage),
             "stage_index": .number(Double(idx)),
@@ -122,6 +145,8 @@ public struct ImmersiveOnboardingDebug {
             "muted": .bool(status.isMuted ?? false),
             "dev_bar": .bool(status.showDevBar ?? false),
             "agents": .number(Double(status.detectedAgentCount ?? 0)),
+            "agents_loaded": .bool(status.agentsLoaded),
+            "agent_rows": .array(status.agentRows.map { .string($0) }),
         ])
     }
 }

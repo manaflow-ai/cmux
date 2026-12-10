@@ -391,6 +391,9 @@ export function ComposerPickers({
   // entry (Particle), above the person's own logins. This Mac's picker lists none: nothing routes them here yet (a
   // local entry would go lower in the rail, never first).
   const included = v2 && onCloud && !v2Chat ? includedAll : NO_INCLUDED;
+  // The account row: shared-data mode free for everyone signed in (the backend's `free`, cmux issue
+  // https://github.com/manaflow-ai/cmux/issues/74496) is no plan's; elsewhere the plan includes the models.
+  const includedAccount = t(includedTiers?.retention?.free ? "cloudIncluded.accountFree" : "cloudIncluded.account");
   // Short beside the name ("Included · ZDR"), whole in its tooltip.
   const includedNote = (tier: "zdr" | "retained", more?: number) =>
     more
@@ -408,13 +411,13 @@ export function ComposerPickers({
       cloudPickerEntries(cloudV2PickerEntries(allEntries, undefined, () => undefined)),
       offers,
       includedNote,
-      t("cloudIncluded.account"),
+      includedAccount,
     );
   // A started Cloud v2 chat lists them too, around its own entry (Austin 2026-12-06: "we should be able to fork to
   // other models and stuff for the cloud stuff"): a pick of another entry opens a new Cloud chat on it.
-  // On This Mac (whether or not Cloud v2 is enabled), the cmux models endpoint reads as the cmux entry under OpenCode.
+  // On This Mac (whether or not Cloud v2 is enabled), the cmux models endpoint reads as the cmux entry under Antigravity, over OpenCode.
   const localCmuxEntries = (entries: typeof allEntries) =>
-    withLocalCmuxEntry(entries, t("cloudIncluded.account"), includedAll, includedNote);
+    withLocalCmuxEntry(entries, includedAccount, includedAll, includedNote);
   const pickerEntries = v2
     ? onCloud && !v2Chat
       ? cloudNewEntries(included)
@@ -1275,7 +1278,9 @@ export function ComposerPickers({
   // Before a session, Claude Code's chats offer Ultracode on a model that runs Extra High (its harness's
   // kind, as the menu's other models list it).
   const heldUltracode = pickerEntries.some(
-    (entry) => entry.kind === CLAUDE_STDIO_KIND && (entry.id === chipHarness || entry.acpmuxHarness === chipHarness),
+    (entry) =>
+      entry.kind === CLAUDE_STDIO_KIND &&
+      (entry.id === chipHarness || ("acpmuxHarness" in entry && entry.acpmuxHarness === chipHarness)),
   );
   const baseHeldLevels =
     !reported && effortAwaited

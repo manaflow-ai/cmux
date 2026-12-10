@@ -36,7 +36,7 @@ public final class TerminalHostView: NSView {
     /// workspace switch, STATUS 8158).
     private var scroller: TerminalScroller?
     /// The surface's last scrollbar state (Ghostty's scrollbar action), kept while no scroller is built.
-    private var scrollbar: TerminalScrollbar?
+    private var scrollbar: TerminalScrollbar?, scrollbarTracking: CancellableTracking.Held?
     private var shownStatus: TerminalConnectionStatus = .connected
     private var hostLoss: TerminalHostLoss?
     private var hostLossCause: TerminalHostLossCause?
@@ -297,13 +297,13 @@ public final class TerminalHostView: NSView {
     /// every change, while the surface is the current one.
     private func followScrollbar(of surfaceView: TerminalSurfaceView) {
         guard current === surfaceView, let model = surfaceView.session?.model else { return }
-        let bar = withObservationTracking { model.scrollbar } onChange: { [weak self, weak surfaceView] in
+        scrollbarTracking = CancellableTracking.track { model.scrollbar } onChange: { [weak self, weak surfaceView] in
             Task { @MainActor in
                 guard let self, let surfaceView else { return }
                 self.followScrollbar(of: surfaceView)
             }
-        }
-        showScrollbar(bar)
+        }.registration.held // one armed at a time: each show of a surface armed one beside the last
+        showScrollbar(model.scrollbar)
     }
 
     /// Shows `bar` on the scroller. With none built yet, it is built on the first move through the
@@ -382,8 +382,10 @@ public final class TerminalHostView: NSView {
     var followsResizeGesture = false
     /// Active commit motions moving this host's pane (``PaneCommitMotionRiding``).
     var commitMotionRides = 0
-    /// Monotonic token bumped each time a commit motion begins so stale pre-resize frames never unlock it.
-    var commitMotionGeneration: UInt64 = 0
+    /// The commit motion that moves this host's pane is a zoom (``paneCommitMotionWillZoom()``), until its end.
+    var commitMotionZooms = false
+    /// A layout change's wait for this terminal's frame of its new size (``commitWillResize(by:ready:)``).
+    var commitWait = TerminalCommitWait()
 
     /// Keeps the surface at `size` pinned to `anchor` while its pane's layout spring runs (reflows once).
     func holdSurface(size: CGSize, anchor: PaneMotionAnchor) {

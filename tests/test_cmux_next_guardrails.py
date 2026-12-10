@@ -116,6 +116,13 @@ CASES = {
                     "let row = PaletteCommand(id: \"newTab\", symbol: \"plus.square\") // a menu row's icon, not a control\n"),
     "undo-text-write": ("func build() {\n    textView.allowsUndo = true\n}\n",
                         "func build() {\n    textView.allowsUndo = true // undo-safe: TextBoxTextView.replaceText\n}\n"),
+    "default-closure-await": ("public final class Provider {\n    let dial: @Sendable (String) async throws -> Int\n"
+                              "    public init(dial: @escaping @Sendable (String) async throws -> Int = { try await Link.dial($0) }) {\n"
+                              "        self.dial = dial\n    }\n}\n",
+                              "public final class Provider {\n    let dial: @Sendable (String) async throws -> Int\n"
+                              "    public init(dial: (@Sendable (String) async throws -> Int)? = nil, ready: @escaping () async -> Bool = { true }) {\n"
+                              "        self.dial = dial ?? { try await Link.dial($0) }\n"
+                              "        let run: @Sendable () async -> Void = { await Link.warm() }\n    }\n}\n"),
     "raw-observation": ("@MainActor func watch(_ store: Store) {\n    withObservationTracking { _ = store.tabs } onChange: { print(1) }\n}\n",
                         "@MainActor func watch(_ store: Store) -> Task<Void, Never> {\n"
                         "    Task { for await _ in ObservationStream({ ObservationTrigger(store.tab.title) }) { print(1) } }\n}\n"),

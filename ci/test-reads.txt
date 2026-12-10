@@ -11,6 +11,7 @@
 .github/actions/cache-restore/action.yml
 .github/actions/cache-save/**
 .github/actions/cache-save/action.yml
+.github/actions/cargo-build-r2/action.yml
 .github/actions/download-test-product/action.yml
 .github/actions/fleet-client/**
 .github/actions/fleet-client/action.yml
@@ -50,6 +51,7 @@
 .github/nightly-step-coverage.json
 .github/post-merge-batch.json
 .github/post-merge-checks.json
+.github/pr-slow-checks.json
 .github/pull_request_template.md
 .github/release-surface.txt
 .github/review-bot-rules/user-facing-errors.md
@@ -375,8 +377,6 @@ Packages/macOS/CmuxNext/Sources/CmuxNextBrowserAutomation/FrameTree.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/**
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Resources/**
 Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Resources/browser-sources.json
-Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/ChiefMascotPicks.swift
-Packages/macOS/CmuxNext/Sources/CmuxNextChiefPetWiring/WelcomeRule.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCloud/**
 Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/CloudGitHubRepos.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextCloud/API/CloudMachineRules+Record.swift
@@ -482,8 +482,11 @@ ci/run
 ci/shell-guard-reads.txt
 ci/steps.d/**
 ci/steps.d/acpmux-skew-matrix.toml
+ci/steps.d/fast-gate-check-paths.toml
 ci/steps.toml
 ci/test-reads.txt
+cloud-ts/docs/move-and-host-calls.md
+cloud-ts/packages/client/src/move.ts
 cmux-next-ios/AGENTS.md
 cmux-next-ios/App/**
 cmux-next-ios/App/ChiefVoiceIntents.swift
@@ -524,6 +527,7 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveAgentChats.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCloudChats.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/BillingGate.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MacStarts.swift
+cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MacWorkspacesRefusal.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/TaskComposer.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceCreation.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileNotifications/PushActions.swift
@@ -599,7 +603,6 @@ cmux-next-ios/scripts/check-usage-strings.sh
 cmux-next-ios/scripts/demo-build.sh
 cmux-next-ios/scripts/review.sh
 cmux-next-ios/scripts/testflight-build.sh
-cmux-next-ios/scripts/try.sh
 cmux-next-ios/verify/ACCEPTANCE.md
 cmux-next-ios/verify/agent-cli-hybrid/**
 cmux-next-ios/verify/alignment/alignscan.swift
@@ -675,7 +678,6 @@ cmux-tui/crates/acpmux/src/server/remote_guard.rs
 cmux-tui/crates/acpmux/src/store.rs
 cmux-tui/crates/acpmux/src/wire_size_tests.rs
 cmux-tui/crates/acpmux/tests/durable_agents.rs
-cmux-tui/crates/acpmux/tests/remote_guard.rs
 cmux-tui/crates/chatmux-relay/src/lib.rs
 cmux-tui/crates/cmux-action-catalog/src/bindings.rs
 cmux-tui/crates/cmux-action-catalog/src/lib.rs
@@ -1153,7 +1155,6 @@ webviews/src/agent-session/acpmux/conversation/turns.ts
 webviews/src/agent-session/acpmux/direct.ts
 webviews/src/agent-session/acpmux/harnesses/harnesses.css
 webviews/src/agent-session/acpmux/managedBanner.css
-webviews/src/agent-session/acpmux/mascots/ChiefMascotFox.png
 webviews/src/agent-session/acpmux/mockFixture.ts
 webviews/src/agent-session/acpmux/native.ts
 webviews/src/agent-session/acpmux/newtab/projectListStore.ts

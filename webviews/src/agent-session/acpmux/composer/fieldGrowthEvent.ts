@@ -22,6 +22,11 @@ export function markGrowthPending(field: Element, pending: boolean): void {
   else pendingGrowth.delete(field);
 }
 
+/// Whether `field` has an edit whose growth has yet to start.
+export function growthPending(field: Element): boolean {
+  return pendingGrowth.has(field);
+}
+
 /// Whether a field inside `root` has an edit whose growth has yet to start.
 export function growthPendingIn(root: Element): boolean {
   for (const field of pendingGrowth) if (root.contains(field)) return true;

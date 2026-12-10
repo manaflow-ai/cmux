@@ -85,33 +85,22 @@ use serde_json::{Map, Value, json};
 
 pub mod claude_plugin_dirs;
 mod cmux_mcp;
+mod codex_aliases;
 pub mod project_mcp;
 #[cfg(unix)]
 pub mod shared_servers;
 mod upstreams;
 
 pub use claude_plugin_dirs::{CLAUDE_PLUGIN_DIRS_ENV, without_cmux_tui_plugins};
+pub use codex_aliases::{
+    AGENT_HARNESS_ENV, AGENT_SESSION_ENV, AGENT_SESSION_ID_ENV, INHERITED_CALLER_ENV,
+};
 pub use upstreams::{HTTP_FIELD, SHARED_FIELD, takes_http};
 
 /// Directory that overrides where the cmux binaries are looked up.
 pub const BIN_DIR_ENV: &str = "CMUX_AGENT_TOOLS_BIN_DIR";
 /// `0` turns the agent tools off for this daemon.
 pub const SWITCH_ENV: &str = "ACPMUX_AGENT_TOOLS";
-/// The agent session the cmux CLI and `cmux mcp serve` name as their caller
-/// (`caller.agent_session`), so the app opens their tabs beside its chat.
-pub const AGENT_SESSION_ENV: &str = "CMUX_AGENT_SESSION";
-
-/// Caller ids an agent must not inherit from the daemon's own environment
-/// (a daemon an agent started carries that agent's session too, and a
-/// terminal Claude's answer to cmux's tools, [`TOOLS_ANSWER_ENV`]; a chat's own
-/// answer comes from its session env, applied after).
-pub const INHERITED_CALLER_ENV: [&str; 5] = [
-    "CMUX_TUI_TERMINAL_ID",
-    "CMUX_SURFACE_ID",
-    "CMUX_PANEL_ID",
-    AGENT_SESSION_ENV,
-    TOOLS_ANSWER_ENV,
-];
 
 /// The harness families whose ACP server refuses `mcpServers` in `session/new` and
 /// `session/load`: OpenClaw's bridge answers "ACP bridge mode does not support per-session MCP
@@ -859,8 +848,8 @@ pub fn person_entry_env(
 /// program), its config options, the chat's folder and the Codex child's environment
 /// (`login_env::effective_for`, with the profile env's `${keychain:…}` and `${env:…}` references
 /// resolved, as the launch resolves them). An ACP adapter (not a `codex ... app-server` launch)
-/// loads the person's config through the Codex this machine runs (`managed_codex::codex_binary`),
-/// asked with no options; none is no answer. Codex is asked once per start
+/// loads the person's config through its `CODEX_PATH`, else the Codex this machine runs
+/// (`managed_codex::codex_binary`), asked with no options; none is no answer. Codex is asked once per start
 /// (`CodexLaunch::answer`: one chat start, shared by its tool rows, its pool spec and its
 /// `session/new`; one fork), never across starts, so a config the person changes counts at the
 /// next one; how long Codex took is logged. Run it off the runtime ([`warm_codex_answer`]).
@@ -909,16 +898,19 @@ pub(crate) fn persons_cmux_entry_under(
                 .cloned()
                 .or_else(|| launch.argv.first().cloned())
         } else {
-            // The `codex` on the adapter's PATH, else the one this machine runs.
-            effective
-                .get("PATH")
-                .and_then(|path| {
-                    std::env::split_paths(path)
-                        .map(|dir| dir.join("codex"))
-                        .find(|file| file.is_file())
-                        .map(|file| file.to_string_lossy().into_owned())
-                })
-                .or_else(crate::managed_codex::codex_binary)
+            // The profile's `CODEX_PATH` (a Chief turn's own codex, `config/chief_builtins.rs`),
+            // else the `codex` on the adapter's PATH, else the one this machine runs.
+            effective.get("CODEX_PATH").filter(|p| !p.is_empty()).cloned().or_else(|| {
+                effective
+                    .get("PATH")
+                    .and_then(|path| {
+                        std::env::split_paths(path)
+                            .map(|dir| dir.join("codex"))
+                            .find(|file| file.is_file())
+                            .map(|file| file.to_string_lossy().into_owned())
+                    })
+                    .or_else(crate::managed_codex::codex_binary)
+            })
         };
         let Some(program) = program.filter(|p| !p.is_empty()) else {
             return unsure(CmuxEntry::Unknown);

@@ -330,7 +330,7 @@ private final class HoverRevealProbe: NSView {
     private weak var routedWindow: NSWindow?
     private let trackingOptions: NSTrackingArea.Options
     private let tracksPointer: Bool
-    private var closeObserver: Task<Void, Never>?
+    private var closeObserver: Task<Void, Never>? { didSet { oldValue?.cancel() } } // a reassign ends the last one
     /// The layout screen whose one tracking area tells this probe the pointer (``PanePointerRegion``); nil: its own area.
     private weak var servingArea: (any PanePointerArea)?
 
