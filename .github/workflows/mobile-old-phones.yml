@@ -65,7 +65,7 @@ on:
       - cmux-next-ios/rust/crates/cmux-mobile-link/**
       - cmux-next-ios/rust/crates/cmux-mobile-host/**
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - scripts/ci/apt-retry.sh
+      - scripts/ci/apt-ensure.sh
 
 permissions:
   contents: read
@@ -185,7 +185,10 @@ jobs:
           path: scripts/ci
       - name: Install build tools
         run: |
-          bash scripts/ci/apt-retry.sh -y -qq --no-install-recommends ca-certificates curl build-essential pkg-config libssl-dev python3 git
+          # Owned cmux-linux runners are intentionally unprivileged and have these packages pre-provisioned.
+          # apt-ensure skips apt (and therefore sudo) when they are already installed, while still failing
+          # with the missing package list if a runner has drifted.
+          bash scripts/ci/apt-ensure.sh ca-certificates curl build-essential pkg-config libssl-dev python3 git
           curl -fsSL https://sh.rustup.rs | RUSTUP_INIT_SKIP_SUDO_CHECK=yes sh -s -- -y --profile minimal --default-toolchain none
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
