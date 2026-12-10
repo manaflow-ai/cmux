@@ -241,6 +241,9 @@ jobs:
         run: |
           # Why: docs/ci/nightly-workflow-notes/2026-11-28-mac-git-token-header.md
           set -euo pipefail
+          # Why: docs/ci/nightly-workflow-notes/2026-12-10-mac-source-from-local-mirror.md
+          m=/Users/Shared/cmux-build-fleet/git/cmux.git
+          ! git --git-dir=$m cat-file -e "${GITHUB_SHA:-}^{commit}" 2>/dev/null || echo CMUX_SRC_LOCAL=1 >>"$GITHUB_ENV"
           [ -n "${FETCH_TOKEN:-}" ] || exit 0
           header=$(printf 'x-access-token:%s' "$FETCH_TOKEN" | base64 | tr -d '\n')
           echo "::add-mask::$header"
@@ -266,7 +269,7 @@ jobs:
           ci=scripts/ci # fetched, not run here: the job has no checkout yet
           files=("$ci/nightly_runner_preflight.py" "$ci/deadline_http.py" .gitmodules .github/macos-vm-pool.json scripts/fuzz/macos-matrix/images.json)
           m="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
-          if [ -f "$m/glaeda-verified" ] && [ ! -e "$m/glaeda-repair-pending" ] && git --git-dir="$m" cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null; then
+          if [ -f "$m/glaeda-verified" ] && [ ! -e "$m/glaeda-repair-pending" ] && git --git-dir="$m" cat-file -e "${GITHUB_SHA:-}^{commit}" 2>/dev/null; then
             git --git-dir="$m" archive "$GITHUB_SHA" "${files[@]}" | tar -x -C "$GITHUB_WORKSPACE"; from="the host's git mirror"
           else
             for f in "${files[@]}"; do mkdir -p "$(dirname "$f")"; curl -fsS --retry 2 --max-time 20 -o "$f" -H "Authorization: Bearer $GH_TOKEN" \
@@ -1118,7 +1121,7 @@ jobs:
         name: Download the build source
         id: nightly-source-get
         # Why: docs/ci/nightly-workflow-notes/2026-12-10-the-name-is-the-one-the-upload-used-pass-l1120.md
-        if: env.PREPARE_REUSED != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.source_artifact != ''
+        if: env.PREPARE_REUSED != 'true' && env.CMUX_SRC_LOCAL != '1' && needs.resolve-nightly-cmux-tui-client.outputs.source_artifact != ''
         continue-on-error: true
         timeout-minutes: 5
         uses: &a-download actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -5812,7 +5815,7 @@ jobs:
           set -euo pipefail
           for m in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
             { [ -e "$m/cmux-ready" ] && [ ! -e /var/lib/cmux-git/repair ]; } || { [ -f "$m/glaeda-verified" ] && [ ! -e "$m/glaeda-repair-pending" ]; } || continue
-            git --git-dir="$m" cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null || continue
+            git --git-dir="$m" cat-file -e "${GITHUB_SHA:-}^{commit}" 2>/dev/null || continue
             d="$GITHUB_WORKSPACE/${SCRIPTS_DIR:-}" && mkdir -p "$d"
             git --git-dir="$m" archive "$GITHUB_SHA" scripts/ci scripts/prune_nightly_release_assets.py | tar -x -C "$d"
             echo "github.com git fetches this job: 0 (scripts/ci from the host's git mirror)"; echo "ok=true" >> "$GITHUB_OUTPUT"
