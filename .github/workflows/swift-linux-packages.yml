@@ -113,6 +113,12 @@ jobs:
     needs: plan
     # A failed or skipped plan never skips a group: REACHED is then 1 for every group.
     if: ${{ !cancelled() }}
+    # The owned cmux-linux slots reach the controller as their host, which it refuses a submit by tailnet (403,
+    # "admitted by tag:macbuilder alone"); the client sends it again by the public route with the run's OIDC token
+    # (tests/test_ci_linux_controller_jobs_oidc.py).
+    permissions:
+      contents: read
+      id-token: write
     # Runs on every pull request the router starts it for: these suites run here instead of on a Mac, so a
     # red here is the only place a pull request learns it broke one.
     # 32 vCPU: swift build compiles a package's modules in parallel (tests/test_ci_linux_compile_runners.py);
@@ -488,6 +494,12 @@ jobs:
     name: Swift packages Mac fallback
     needs: fallback-plan
     if: ${{ !cancelled() && needs.fallback-plan.outputs.needed == '1' }}
+    # The owned cmux-linux slots reach the controller as their host, which it refuses a submit by tailnet (403,
+    # "admitted by tag:macbuilder alone"); the client sends it again by the public route with the run's OIDC token
+    # (tests/test_ci_linux_controller_jobs_oidc.py).
+    permissions:
+      contents: read
+      id-token: write
     # No overflow switch: its whole work is the tailnet-only controller, and an overflow VM is no tailnet peer (run
     # 48241880444 took an overflow VM and failed "has no route to the controller"). The owned cmux-linux
     # slots reach it; tests/test_ci_gateway_jobs_on_linux.py keeps every controller job off the switch.
