@@ -59,7 +59,9 @@ const card = (rendered: Rendered) =>
 
 const inlineAdd = (family: string) => document.querySelector<HTMLElement>(`[data-models-inline-add="${family}"]`);
 const methodCard = (scope: ParentNode, label: string) =>
-  [...scope.querySelectorAll<HTMLButtonElement>(".models-method-card")].find((card) => card.textContent?.includes(label));
+  [...scope.querySelectorAll<HTMLButtonElement>(".models-method-card")].find((card) =>
+    card.textContent?.includes(label),
+  );
 
 test("Sign In Again on a signed-out Claude login signs that login in, in place", async () => {
   const rendered = await open({ accounts: claudeSignedOut });
