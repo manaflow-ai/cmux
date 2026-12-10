@@ -62,7 +62,7 @@ fn person_local(person: bool, origin: Origin) -> Result<(), RpcError> {
 }
 
 async fn trust(params: &Value) -> Result<Value, RpcError> {
-    use crate::cli::consent_grant::TrustError;
+    use crate::consent_grant::TrustError;
     let id = params
         .get("id")
         .and_then(Value::as_str)
@@ -74,10 +74,10 @@ async fn trust(params: &Value) -> Result<Value, RpcError> {
         .and_then(Value::as_bool)
         .ok_or_else(|| RpcError::invalid_params("trusted must be true or false"))?;
     let changed = tokio::task::spawn_blocking(move || {
-        let authority = crate::cli::cloud_join::authority().map_err(|_| TrustError::Store)?;
-        let account = crate::cli::cloud_join::machine_user_id();
+        let authority = crate::cloud_join::authority().map_err(|_| TrustError::Store)?;
+        let account = crate::cloud_join::machine_user_id();
         let now = crate::store::now_ms();
-        crate::cli::consent_grant::trust(&authority, &id, trusted, account.as_deref(), now)
+        crate::consent_grant::trust(&authority, &id, trusted, account.as_deref(), now)
     })
     .await
     .map_err(|_| RpcError::internal("consent store unavailable"))?;
@@ -99,16 +99,16 @@ async fn screen_auto(params: &Value) -> Result<Value, RpcError> {
     let surface = text("surface")
         .filter(|surface| matches!(surface.as_str(), "screen" | "control"))
         .ok_or_else(|| RpcError::invalid_params("surface must be screen or control"))?;
-    let viewer = crate::cli::consent_grant::Viewer {
+    let viewer = crate::consent_grant::Viewer {
         id: text("viewerId").ok_or_else(|| RpcError::invalid_params("viewerId is required"))?,
         name: text("viewerName"),
         hub_user: text("hubUser"),
     };
     tokio::task::spawn_blocking(move || {
-        let account = crate::cli::cloud_join::machine_user_id();
+        let account = crate::cloud_join::machine_user_id();
         let now = crate::store::now_ms();
-        match crate::cli::cloud_join::authority() {
-            Ok(authority) => crate::cli::consent_grant::screen_auto(
+        match crate::cloud_join::authority() {
+            Ok(authority) => crate::consent_grant::screen_auto(
                 &authority,
                 account.as_deref(),
                 &surface,
@@ -140,12 +140,12 @@ async fn remote_status(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError
     let words = this_mac
         .and_then(|mac| mac.get("publicKey"))
         .and_then(Value::as_str)
-        .and_then(crate::cli::consent_grant::unhex)
-        .map(|key| crate::cli::consent_grant::words(&key));
+        .and_then(crate::consent_grant::unhex)
+        .map(|key| crate::consent_grant::words(&key));
     let request = json!({"op": "status", "grantor": grantor});
     let mut answer = crate::consent_grant_service::remote(hub, &daemon, &request).await;
     let account =
-        tokio::task::spawn_blocking(crate::cli::cloud_join::machine_user_id).await.ok().flatten();
+        tokio::task::spawn_blocking(crate::cloud_join::machine_user_id).await.ok().flatten();
     if let Some(fields) = answer.as_object_mut() {
         fields
             .insert("self".into(), json!({"account": account, "grantor": grantor, "words": words}));
