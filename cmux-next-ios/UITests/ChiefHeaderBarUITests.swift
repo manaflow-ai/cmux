@@ -73,6 +73,59 @@ final class ChiefHeaderBarUITests: XCTestCase {
         attach(app.screenshot(), "\(look)-5-root-again")
     }
 
+    /// Aziz, 2026-12-10: "when I switch tabs to Chief the toolbar moves upwards from a different
+    /// position". The root traces where its bar's "…" and the bar are drawn on each frame for the
+    /// first 40 frames after it appears (`chief.root.barTrace`): the launch, then a switch to Chief
+    /// from Settings and from Workspaces. Every frame the same place.
+    @MainActor
+    func testSwitchingToChiefKeepsTheBarStill() {
+        let app = launch("dark")
+        defer { app.terminate() }
+        XCTAssertTrue(app.navigationBars.buttons["chief.teams"].firstMatch.waitForExistence(timeout: 30),
+                      "Teams\n\(app.debugDescription)")
+        pause(2)
+        var last = assertStillTrace(app, "launch", after: 0)
+        for other in ["Settings", "Workspaces", "Settings"] {
+            tab(app, other).tap()
+            pause(1.5)
+            tab(app, "Chief").tap()
+            attach(app.screenshot(), "switch-from-\(other.lowercased())")
+            pause(2)
+            last = assertStillTrace(app, "\(other) -> Chief", after: last)
+        }
+    }
+
+    @MainActor
+    private func tab(_ app: XCUIApplication, _ name: String) -> XCUIElement {
+        let inBar = app.tabBars.buttons[name].firstMatch
+        return inBar.exists ? inBar : app.buttons[name].firstMatch
+    }
+
+    /// Reads the newest trace (its number past `after`) and checks the drawn "…" and bar never move.
+    @MainActor
+    @discardableResult
+    private func assertStillTrace(_ app: XCUIApplication, _ step: String, after: Int,
+                                  file: StaticString = #filePath, line: UInt = #line) -> Int {
+        let probe = app.descendants(matching: .any)["chief.root.barTrace"].firstMatch
+        let value = probe.exists ? (probe.value as? String ?? "") : ""
+        print("CMUX_CHIEF_BAR_TRACE \(step): \(value)")
+        let parts = value.split(separator: " ")
+        let number = parts.first.flatMap { Int($0.dropFirst()) } ?? 0
+        XCTAssertGreaterThan(number, after, "\(step): no new bar trace (\(value))", file: file, line: line)
+        let frames = parts.dropFirst().compactMap { frame -> (more: Int, bar: Int)? in
+            let fields = frame.split(separator: "/").compactMap { Int($0.filter { $0 != "h" }) }
+            guard fields.count >= 2, fields[0] >= 0 else { return nil }
+            return (fields[0], fields[1])
+        }
+        XCTAssertGreaterThan(frames.count, 5, "\(step): too few frames traced (\(value))", file: file, line: line)
+        let mores = frames.map(\.more), bars = frames.map(\.bar)
+        XCTAssertLessThanOrEqual((mores.max() ?? 0) - (mores.min() ?? 0), 1,
+                                 "\(step): the bar's … moved while Chief appeared: \(mores)", file: file, line: line)
+        XCTAssertLessThanOrEqual((bars.max() ?? 0) - (bars.min() ?? 0), 1,
+                                 "\(step): the bar moved while Chief appeared: \(bars)", file: file, line: line)
+        return number
+    }
+
     @MainActor
     private func assertHeaderOnTheRow(_ app: XCUIApplication, _ step: String, buttons: CGRect, name: CGRect,
                                       file: StaticString = #filePath, line: UInt = #line) {
