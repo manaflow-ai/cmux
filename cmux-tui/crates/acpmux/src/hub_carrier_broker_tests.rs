@@ -30,6 +30,18 @@ fn an_unlisted_twice_listed_or_odd_name_is_refused() {
 }
 
 #[test]
+fn a_refusal_says_which_key_and_whether_it_is_unlisted_or_listed_twice() {
+    let unlisted = admit(Some("/srv/broker.sock"), &book(), &"z".repeat(44)).unwrap_err();
+    assert!(unlisted.message.contains("zzzzzzzzzzzz..."), "{unlisted}");
+    assert!(unlisted.message.contains("in none of the book's 4 rows"), "{unlisted}");
+    let twice = admit(Some("/srv/broker.sock"), &book(), &"b".repeat(44)).unwrap_err();
+    assert!(twice.message.contains("listed as twice, twice-again"), "{twice}");
+    assert!(
+        twice.message.starts_with("the hub's address book does not name the dialing machine once")
+    );
+}
+
+#[test]
 fn a_relative_broker_socket_is_misconfigured() {
     let refused = admit(Some("broker.sock"), &book(), &"a".repeat(44)).unwrap_err();
     assert_eq!(refused.reason, "service.misconfigured");
