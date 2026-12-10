@@ -13,6 +13,9 @@ cloud-journey's --model stub setup, for a chat that moves: no real model and no 
                                          (ANTHROPIC_BASE_URL on the machine's own port, an apiKeyHelper that prints a made-up key)
   codex-stub-home.py remote              print a sh program that does the same on a Cloud machine, in /home/cmux/.codex
                                          (run it with `cmux vm exec MACHINE -- sh -c PROGRAM`; it prints "@@port PORT")
+  codex-stub-home.py cloud-login APP     the same made-up sign-in, imported as a Cloud-serving `chatgpt-plan` connection
+                                         into the acpmux home in ACPMUX_HOME (routes beside CMUX_NEXT_CONFIG_FILE), before
+                                         the app starts; prints "cloud-login ok {...}" or "cloud-login refused CODE: WHY"
 """
 import base64
 import json
@@ -35,7 +38,8 @@ def auth_json(seed: str = "") -> str:
     seed = seed or secrets.token_hex(16)
     now = datetime.now(timezone.utc)
     b64 = lambda o: base64.urlsafe_b64encode(json.dumps(o, separators=(",", ":")).encode()).decode().rstrip("=")
-    claims = {"email": "journey-stub@cmux.invalid", "exp": int((now + timedelta(days=30)).timestamp()),
+    # aud: the Codex CLI client id, which acpmux's chatgpt.import requires of an id_token (chatgpt/import.rs).
+    claims = {"email": "journey-stub@cmux.invalid", "aud": ["app_EMoamEEZ73f0CkXaXp7hrann"], "exp": int((now + timedelta(days=30)).timestamp()),
               "https://api.openai.com/auth": {"chatgpt_plan_type": "pro", "chatgpt_account_id": "acct_journeystub",
                                               "chatgpt_user_id": f"user_{seed[:8]}"}}
     jwt = lambda extra: f"{b64({'alg': 'none', 'typ': 'JWT'})}.{b64({**claims, **extra})}.journeystub"
@@ -111,6 +115,9 @@ def claude_remote() -> str:
     lines = [l for l in lines[:cut] if "auth.json" not in l and "/.codex" not in l or l.startswith("mkdir")]
     lines += [
         "mkdir -p /home/cmux/.claude",
+        # The machine's own settings are kept once, before the first stubbed run writes over them.
+        "[ -f /home/cmux/.claude/settings.json ] && [ ! -e /home/cmux/.claude/settings.json.cmm-orig ] && "
+        "cp /home/cmux/.claude/settings.json /home/cmux/.claude/settings.json.cmm-orig || true",
         "printf '{\"apiKeyHelper\":\"echo cmm-stub-key\",\"env\":{\"ANTHROPIC_BASE_URL\":\"http://127.0.0.1:%s\","
         "\"ANTHROPIC_MODEL\":\"stub-sonnet\"}}\n' \"$port\" > /home/cmux/.claude/settings.json",
         f"echo claude-stub-ready >> {d}/cmm-model-stub.out",
@@ -118,9 +125,69 @@ def claude_remote() -> str:
     return "\n".join(lines) + "\n"
 
 
+def cloud_login(app: Path) -> int:
+    """The stub sign-in as the copy's Cloud Codex login. Without it every Codex move to Cloud was refused before any
+    machine (run 48257106572: 9 of 10 Local to Cloud moves "team unreachable ... not signed in", model_login 0 ms): the
+    bridge's model login asks the daemon for a Cloud-serving codex connection and the copy had none, since a Codex CLI
+    login never serves Cloud. acpmux's CI-only `_acpmux/connections/chatgpt.import` makes one from a Codex auth.json
+    (scripts/cmux-next/codex_chatgpt_import.py, the start matrix's route); here the auth.json is the stub's own, so no
+    real account reaches CI. The import daemon runs on the copy's acpmux home with its own short socket, and stops
+    before the app starts its own daemon there, which then lists the stored connection."""
+    sys.path.insert(0, str(ROOT / "scripts/cmux-next"))
+    import tempfile
+    import codex_chatgpt_import as cci
+    acp_home = Path(os.environ.get("ACPMUX_HOME", ""))
+    config = os.environ.get("CMUX_NEXT_CONFIG_FILE") or None
+    if not acp_home.is_absolute():
+        print("cloud-login refused codex.import_input: no ACPMUX_HOME (eval the copy's cli-env first)")
+        return 1
+    acp_home.mkdir(parents=True, exist_ok=True)
+    exe = cci.bundled_acpmux(app)
+    if not os.access(exe, os.X_OK):
+        print(f"cloud-login refused codex.import_input: no executable acpmux at {exe}")
+        return 1
+    tmp = Path(tempfile.mkdtemp(prefix="cmm-imp-", dir="/tmp"))
+    os.chmod(tmp, 0o700)
+    secret, sock, log_path = tmp / "auth.json", tmp / "i.sock", tmp / "import-daemon.log"
+    fd = os.open(secret, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(auth_json())
+    proc = None
+    imp = cci.Import()
+    try:
+        with log_path.open("wb") as log:
+            proc = subprocess.Popen([str(exe), "daemon", "run"],
+                                    env=cci.daemon_env(acp_home, sock, Path.home(), Path(config) if config else None),
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=log, start_new_session=True)
+        deadline = time.monotonic() + cci.SOCKET_WAIT_S
+        while not sock.exists():
+            if proc.poll() is not None or time.monotonic() >= deadline:
+                said = [l for l in log_path.read_text(errors="replace").splitlines() if l.strip()]
+                print(f"cloud-login refused codex.import_daemon: acpmux made no socket (exit {proc.poll()}): "
+                      f"{(said[-1] if said else '(empty log)')[-300:]}")
+                return 1
+            time.sleep(0.3)
+        conn, why = cci.judge(cci.rpc(sock, cci.METHOD, {"secret_file": str(secret)}))
+        if conn is None:
+            print(f"cloud-login refused codex.import: {why}")
+            return 1
+        print(f"cloud-login ok {json.dumps(conn)}")
+        return 0
+    except OSError as err:
+        print(f"cloud-login refused codex.import_daemon: {err}")
+        return 1
+    finally:
+        secret.unlink(missing_ok=True)
+        if proc is not None:
+            imp._stop(proc)
+        sock.unlink(missing_ok=True)
+
+
 def main(argv: list) -> int:
     if len(argv) == 3 and argv[0] == "local":
         return local(Path(argv[1]), Path(argv[2]))
+    if len(argv) == 2 and argv[0] == "cloud-login":
+        return cloud_login(Path(argv[1]))
     if argv == ["remote"]:
         sys.stdout.write(remote())
         return 0
