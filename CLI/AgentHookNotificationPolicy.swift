@@ -250,12 +250,13 @@ enum AgentHookNotificationClassifier {
     static func containsFailureCue(_ lowercasedText: String) -> Bool {
         failureClauses(lowercasedText).contains { clause in
             let tokens = notificationCueTokens(clause)
+            let resolutions = failureResolutions(in: tokens)
             return tokens.indices.contains { index in
                 guard isFailureToken(tokens[index]) else {
                     return false
                 }
                 return !isFailureNegated(tokens, at: index)
-                    && !isFailureResolvedLater(tokens, at: index)
+                    && resolutions[index] == .none
             }
         }
     }
@@ -387,50 +388,93 @@ enum AgentHookNotificationClassifier {
         return false
     }
 
-    private static func isFailureResolvedLater(_ tokens: [Substring], at index: Int) -> Bool {
-        // Partial failure subjects ("some failures were fixed", "only one error
-        // was fixed", "one of the test failures was fixed") still leave failures open.
-        for pos in stride(from: index - 1, through: 0, by: -1) {
-            let token = tokens[pos]
-            if resolutionClauseConjunctions.contains(token) || isFailureToken(token) {
-                break
-            }
-            if partialResolutionModifiers.contains(token) {
-                return false
-            }
-            if token == "one", pos + 1 < index, tokens[pos + 1] == "of" {
-                return false
-            }
-        }
+    private enum FailureResolution {
+        case none
+        case singular
+        case plural
+    }
 
-        guard index + 1 < tokens.count else { return false }
+    /// Computes resolution state for every failure token in a clause in a
+    /// single O(n) right-to-left pass, avoiding repeated suffix scans across
+    /// coordinated failure chains.
+    private static func failureResolutions(in tokens: [Substring]) -> [FailureResolution] {
+        var resolutions = Array(repeating: FailureResolution.none, count: tokens.count)
+        for index in stride(from: tokens.count - 1, through: 0, by: -1) {
+            guard isFailureToken(tokens[index]) else { continue }
 
-        // Coordinated failure nouns sharing one resolution ("All errors and
-        // failures have been resolved.", "The build error and lint error were
-        // fixed."), without letting a failed-verb clause ("Lint failed and the
-        // build error was fixed.") piggyback on a later fix.
-        if !tokens[index].contains("failed"),
-           index + 2 < tokens.count,
-           tokens[index + 1] == "and" || tokens[index + 1] == "or" {
+            // Partial failure subjects ("some failures were fixed", "only one
+            // error was fixed", "one of the test failures was fixed") still
+            // leave failures open.
+            var hasPartialPrefix = false
+            var hasStandalonePrefixVerb = false
+            for pos in stride(from: index - 1, through: 0, by: -1) {
+                let token = tokens[pos]
+                if resolutionClauseConjunctions.contains(token) || isFailureToken(token) {
+                    break
+                }
+                if partialResolutionModifiers.contains(token)
+                    || (token == "one" && pos + 1 < index && tokens[pos + 1] == "of") {
+                    hasPartialPrefix = true
+                    break
+                }
+                if coordinationPrefixVerbs.contains(token) {
+                    hasStandalonePrefixVerb = true
+                }
+            }
+            if hasPartialPrefix {
+                continue
+            }
+
+            let direct = directFailureResolution(tokens, at: index)
+            if direct != .none {
+                resolutions[index] = direct
+                continue
+            }
+
+            // Coordinated failure nouns sharing one resolution ("All errors and
+            // failures have been resolved.", "The build error and lint error
+            // were fixed."), without letting a failed-verb clause or an
+            // independent clause ("There is still a build error and the
+            // exception handler is now fixed.") piggyback on a later fix.
+            guard !hasStandalonePrefixVerb,
+                  !tokens[index].contains("failed"),
+                  index + 2 < tokens.count else {
+                continue
+            }
+            let conjunction = tokens[index + 1]
+            guard conjunction == "and" || conjunction == "or" else { continue }
             let searchEnd = min(tokens.count, index + 5)
             for nextIndex in (index + 2)..<searchEnd {
                 let candidate = tokens[nextIndex]
                 if resolutionClauseConjunctions.contains(candidate)
                     || partialResolutionModifiers.contains(candidate)
                     || resolutionNegators.contains(candidate)
+                    || coordinationPrefixVerbs.contains(candidate)
+                    || candidate == "all"
                     || isContractionNegator(tokens, at: nextIndex) {
                     break
                 }
                 if isFailureToken(candidate) {
-                    if !candidate.contains("failed"),
-                       isFailureResolvedLater(tokens, at: nextIndex) {
-                        return true
+                    if !candidate.contains("failed") {
+                        let nextResolution = resolutions[nextIndex]
+                        if conjunction == "and" {
+                            if nextResolution == .plural {
+                                resolutions[index] = .plural
+                            }
+                        } else if nextResolution != .none {
+                            resolutions[index] = nextResolution
+                        }
                     }
                     break
                 }
             }
         }
+        return resolutions
+    }
 
+    private static func directFailureResolution(_ tokens: [Substring], at index: Int) -> FailureResolution {
+        guard index + 1 < tokens.count else { return .none }
+        var auxiliaryNumber: FailureResolution = .none
         for pos in (index + 1)..<tokens.count {
             let token = tokens[pos]
             if resolutionClauseConjunctions.contains(token)
@@ -438,18 +482,30 @@ enum AgentHookNotificationClassifier {
                 || partialResolutionModifiers.contains(token)
                 || resolutionNegators.contains(token)
                 || isContractionNegator(tokens, at: pos) {
-                return false
+                return .none
+            }
+            if token == "are" || token == "were" || token == "have" {
+                auxiliaryNumber = .plural
+            } else if token == "is" || token == "was" || token == "has" {
+                auxiliaryNumber = .singular
             }
             if (token == "fixed" || token == "resolved"),
                failureFixedQualifiers.contains(tokens[pos - 1]) {
                 let partiallyFixedAfter = pos + 1 < tokens.count
                     && partialResolutionModifiers.contains(tokens[pos + 1])
                 if !partiallyFixedAfter {
-                    return true
+                    let qualifier = tokens[pos - 1]
+                    if qualifier == "are" || qualifier == "were" {
+                        return .plural
+                    }
+                    if qualifier == "is" || qualifier == "was" {
+                        return .singular
+                    }
+                    return auxiliaryNumber == .plural ? .plural : .singular
                 }
             }
         }
-        return false
+        return .none
     }
 
     private static let failureNegators: Set<Substring> = ["no", "without", "never"]
@@ -472,6 +528,11 @@ enum AgentHookNotificationClassifier {
         "once", "unless", "until",
     ]
     private static let resolutionNegators: Set<Substring> = ["not", "no", "never", "cannot", "cant", "neither"]
+    private static let coordinationPrefixVerbs: Set<Substring> = [
+        "is", "are", "was", "were", "has", "have", "had",
+        "still", "remain", "remains", "remained", "exist", "exists",
+        "found", "hit", "saw", "got", "occurred", "happened",
+    ]
     private static let partialResolutionModifiers: Set<Substring> = [
         "some", "only", "half", "most", "several", "few",
         "partially", "partly", "incompletely",
