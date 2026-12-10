@@ -78,6 +78,22 @@ test("Appearance lists the library top first, each entry with its switch", async
   expect(entry("night").textContent).toContain("a darker theme at night");
 });
 
+test("the library shows a read-only before/after miniature from the active layer's swatches", async () => {
+  await open();
+  const preview = card()!.querySelector<HTMLElement>("[data-library-preview]")!;
+  expect(preview).not.toBeNull();
+  expect(preview.textContent).toContain("Preview");
+  expect(preview.textContent).toContain("night");
+  const before = preview.querySelector<HTMLElement>("[data-library-preview-before]")!;
+  const after = preview.querySelector<HTMLElement>("[data-library-preview-after]")!;
+  expect(before.textContent).toContain("Before");
+  expect(after.textContent).toContain("After");
+  expect(before.querySelector<HTMLElement>(".library-preview-strip")!.dataset.muted).toBe("");
+  expect(after.querySelector<HTMLElement>(".library-preview-strip")!.dataset.muted).toBeUndefined();
+  expect(before.querySelectorAll(".library-preview-swatch")).toHaveLength(3);
+  expect(after.querySelectorAll(".library-preview-swatch")).toHaveLength(3);
+});
+
 test("a conflict says which entry wins and on what, under the one that loses", async () => {
   await open();
   const beaten = entry("roomy").querySelector<HTMLElement>("[data-library-beaten]")!;
