@@ -380,7 +380,7 @@ describe("growth that needs the room rendered", () => {
     spacer.append(thread);
     view.append(spacer);
     doc.body.append(view);
-    if (!follows) view.scrollTop = 400;
+    if (!follows) offsets.set(view, 400);
     const measured: number[] = [];
     const motion = watchDockMotion(stack.dock, view, (left) => measured.push(left), {
       follows: () => follows,
