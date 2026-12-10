@@ -445,9 +445,16 @@ const FILLED: &str = "cmux-filled";
 /// it already has, and from peers; everything else goes to upstream.
 const PARTIAL_ONLY: &str = "cmux-partial-only";
 /// One background full fill's bound; a fill cut here leaves what it already kept, and the next
-/// miss after `FILL_RETRY` starts another from there.
+/// miss after `fill_retry` starts another from there.
 const FILL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const FILL_RETRY: Duration = Duration::from_secs(10 * 60);
+/// The longest wait after fills that keep ending unfinished (`fill_retry`).
+const CUT_RETRY_MAX: Duration = Duration::from_secs(24 * 60 * 60);
+/// The longest bound a fill gets after fills that keep ending unfinished (`fill_timeout`).
+const FILL_TIMEOUT_MAX: Duration = Duration::from_secs(8 * 60 * 60);
+/// The marker that counts a mirror's fills in a row that ended unfinished (timed out or failed
+/// with room to spare). It outlives a restart of the cache, so a relaunch does not reset the wait.
+const FILL_CUTS: &str = "cmux-fill-cuts";
 /// How long a filled mirror's incremental fetch may hold a clone before it goes upstream.
 const SYNC_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// How long a clone's own sync fetch (from a peer, or a filled mirror's upstream increment) may run before
@@ -471,6 +478,61 @@ struct Fill {
     running: bool,
     /// The last fill was refused or stopped by the disk floor.
     no_room: bool,
+}
+
+/// How long after a fill starts the next one may start. A fill that ends unfinished for any other
+/// reason than the floor leaves nothing: its partial pack is cleared, so the next start downloads
+/// the whole repository again. On a heavily loaded Mac a first fill of manaflow-ai/cmux (about 4.3M
+/// objects, at the lowest priority) ran past its 30-minute bound every time, and each miss 10 min
+/// later started the same whole download again, for good: a near-full clone always running,
+/// unpacking into the cache and keeping the file-event daemon busy. Each fill cut in a row doubles
+/// the wait, up to `CUT_RETRY_MAX`; a finished fill resets it.
+fn fill_retry(no_room: bool, cuts: u32) -> Duration {
+    if no_room {
+        return NO_ROOM_RETRY;
+    }
+    FILL_RETRY.saturating_mul(1u32.checked_shl(cuts.min(16)).unwrap_or(u32::MAX)).min(CUT_RETRY_MAX)
+}
+
+/// How long a fill may run after `cuts` fills in a row ended unfinished. A fill cut mid-transfer
+/// keeps nothing: `git fetch` writes no part of a pack it has not finished, and `after_stop` clears
+/// the partial one. So a fill that needs longer than `FILL_TIMEOUT` on a loaded Mac never finished
+/// at a fixed bound, however long it waited between tries. Each cut doubles the bound, up to
+/// `FILL_TIMEOUT_MAX`, so a fill that makes any headway at the lowest priority finishes on a later
+/// try and its download is not paid again; a finished fill resets it.
+fn fill_timeout(cuts: u32) -> Duration {
+    FILL_TIMEOUT
+        .saturating_mul(1u32.checked_shl(cuts.min(16)).unwrap_or(u32::MAX))
+        .min(FILL_TIMEOUT_MAX)
+}
+
+/// The fills of `dir` in a row that ended unfinished (`FILL_CUTS`), 0 when none.
+fn fill_cuts(dir: &Path) -> u32 {
+    std::fs::read_to_string(dir.join(FILL_CUTS))
+        .ok()
+        .and_then(|t| t.trim().parse().ok())
+        .unwrap_or(0)
+}
+
+/// When the last fill of `dir` that ended unfinished ended (`FILL_CUTS`' time).
+fn last_cut(dir: &Path) -> Option<std::time::SystemTime> {
+    std::fs::metadata(dir.join(FILL_CUTS)).ok()?.modified().ok()
+}
+
+/// Records how a fill of `dir` ended: a finished one clears the count, an unfinished one (not the
+/// floor's) adds one; the floor's own stop keeps its 6 h wait and leaves the count as it is.
+fn record_fill_end(dir: &Path, ok: bool, no_room: bool) -> u32 {
+    if ok {
+        let _ = std::fs::remove_file(dir.join(FILL_CUTS));
+        return 0;
+    }
+    let cuts = fill_cuts(dir);
+    if no_room || !dir.is_dir() {
+        return cuts;
+    }
+    let cuts = cuts.saturating_add(1);
+    let _ = std::fs::write(dir.join(FILL_CUTS), format!("{cuts}\n"));
+    cuts
 }
 
 /// Bytes the mirror's packs (and loose objects) hold now.
@@ -842,8 +904,8 @@ impl Mirrors {
     }
 
     /// One background full fill of the mirror from upstream at the lowest CPU and I/O priority
-    /// (`nice -n 19`, `ionice -c 2 -n 7`), bounded by `FILL_TIMEOUT`, at most one per mirror and
-    /// one start per `FILL_RETRY`. Resumable: the fill negotiates from every pack the mirror
+    /// (`nice -n 19`, `ionice -c 2 -n 7`), bounded by `fill_timeout` (longer after each cut fill), at most one per mirror and
+    /// one start per `fill_retry` (longer after each cut fill). Resumable: the fill negotiates from every pack the mirror
     /// already kept or fetched, so a cut fill's next start fetches only what is still missing.
     /// The clone that asked never waits on it.
     pub fn fill_later(&self, dir: PathBuf, upstream_url: String, authorization: Option<Vec<u8>>) {
@@ -853,10 +915,17 @@ impl Mirrors {
         let now = std::time::Instant::now();
         {
             let mut fills = self.fills.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let cuts = fill_cuts(&dir);
             if let Some(f) = fills.get(&dir)
-                && (f.running
-                    || now.duration_since(f.started)
-                        < if f.no_room { NO_ROOM_RETRY } else { FILL_RETRY })
+                && (f.running || now.duration_since(f.started) < fill_retry(f.no_room, cuts))
+            {
+                return;
+            }
+            // A restart forgets `fills`; the count on disk keeps the wait after cut fills.
+            if cuts > 0
+                && let Some(at) = last_cut(&dir)
+                && std::time::SystemTime::now().duration_since(at).unwrap_or_default()
+                    < fill_retry(false, cuts)
             {
                 return;
             }
@@ -936,7 +1005,7 @@ impl Mirrors {
                         &upstream_url,
                         authorization.as_deref(),
                         "fill",
-                        FILL_TIMEOUT,
+                        fill_timeout(fill_cuts(&dir)),
                     )
                     .await
                 } else {
@@ -972,6 +1041,16 @@ impl Mirrors {
                 now.elapsed().as_secs_f64()
             );
             let no_room = refused || stopped_by_floor;
+            let cuts = record_fill_end(&dir, ok, no_room);
+            if cuts > 0 && !no_room {
+                eprintln!(
+                    "git-cache: fill {} ended unfinished {cuts} times in a row: next try in {} min, \
+                     bounded at {} min",
+                    dir.display(),
+                    fill_retry(false, cuts).as_secs() / 60,
+                    fill_timeout(cuts).as_secs() / 60
+                );
+            }
             let mut fills = fills.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(f) = fills.get_mut(&dir) {
                 f.running = false;
@@ -1215,6 +1294,71 @@ mod tests {
         m.fill_later(dir.clone(), "http://127.0.0.1:9/never".to_owned(), None);
         assert!(!m.filling(&dir), "a partial-only repository started a full fill");
         assert!(!dir.join("objects").exists(), "a partial-only repository got a mirror");
+    }
+
+    #[test]
+    fn a_fill_cut_again_and_again_waits_longer_each_time() {
+        assert_eq!(fill_retry(false, 0), FILL_RETRY);
+        assert_eq!(fill_retry(false, 1), FILL_RETRY * 2);
+        assert_eq!(fill_retry(false, 3), FILL_RETRY * 8);
+        assert_eq!(fill_retry(false, 40), CUT_RETRY_MAX);
+        assert_eq!(fill_retry(true, 0), NO_ROOM_RETRY);
+        assert_eq!(fill_retry(true, 5), NO_ROOM_RETRY);
+    }
+
+    #[test]
+    fn a_fill_cut_again_and_again_gets_a_longer_bound_each_time() {
+        assert_eq!(fill_timeout(0), FILL_TIMEOUT);
+        assert_eq!(fill_timeout(1), FILL_TIMEOUT * 2);
+        assert_eq!(fill_timeout(2), FILL_TIMEOUT * 4);
+        assert_eq!(fill_timeout(40), FILL_TIMEOUT_MAX);
+    }
+
+    /// A first fill of a big repository on a loaded Mac took longer than `FILL_TIMEOUT` (cut at
+    /// 1,800-1,806 s again and again, its partial pack cleared each time). At a fixed bound it never
+    /// finished; with the bound read from the cut count on disk it finishes on its third try.
+    #[test]
+    fn a_fill_that_needs_longer_than_its_first_bound_finishes_on_its_third_try() {
+        let dir = tempfile::tempdir().unwrap();
+        let needs = Duration::from_secs(100 * 60);
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let ok = fill_timeout(fill_cuts(dir.path())) >= needs;
+            record_fill_end(dir.path(), ok, false);
+            if ok || tries == 10 {
+                break;
+            }
+        }
+        assert_eq!(tries, 3, "cut twice, finished on the third try");
+        assert_eq!(fill_cuts(dir.path()), 0, "a finished fill clears the count");
+        assert_eq!(fill_timeout(fill_cuts(dir.path())), FILL_TIMEOUT);
+    }
+
+    #[test]
+    fn the_cut_count_grows_per_cut_fill_and_a_finished_fill_clears_it() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(fill_cuts(dir.path()), 0);
+        assert_eq!(record_fill_end(dir.path(), false, false), 1);
+        assert_eq!(record_fill_end(dir.path(), false, false), 2);
+        // The floor's stop has its own 6 h wait and leaves the count alone.
+        assert_eq!(record_fill_end(dir.path(), false, true), 2);
+        assert_eq!(fill_cuts(dir.path()), 2);
+        assert!(last_cut(dir.path()).is_some());
+        assert_eq!(record_fill_end(dir.path(), true, false), 0);
+        assert_eq!(fill_cuts(dir.path()), 0);
+    }
+
+    #[tokio::test]
+    async fn a_mirror_whose_last_fill_was_cut_starts_no_fill_until_its_wait_ends() {
+        let root = tempfile::tempdir().unwrap();
+        let m = Mirrors::new(root.path().to_owned());
+        let dir = m.dir("machine", "manaflow-ai/cmux");
+        std::fs::create_dir_all(&dir).unwrap();
+        // A fill cut just now, as a cache restarted since would find it on disk.
+        record_fill_end(&dir, false, false);
+        m.fill_later(dir.clone(), "http://127.0.0.1:9/never".to_owned(), None);
+        assert!(!m.filling(&dir), "a fill started again right after one was cut");
     }
 
     #[test]
