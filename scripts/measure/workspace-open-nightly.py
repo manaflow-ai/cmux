@@ -138,7 +138,8 @@ def wait_for_paint(events, session, begin, deadline):
         forced_reveal = FORCED_REVEAL in message
         if not forced_reveal and session_field not in message.split():
             continue
-        when = datetime.fromisoformat(packet["timestamp"]).timestamp()
+        # Unified log timestamps use a compact UTC offset, such as +0000.
+        when = datetime.strptime(packet["timestamp"], "%Y-%m-%d %H:%M:%S.%f%z").timestamp()
         if when < begin:
             if not forced_reveal and PAINT.search(message):
                 last_mark = "session painted before selection"
