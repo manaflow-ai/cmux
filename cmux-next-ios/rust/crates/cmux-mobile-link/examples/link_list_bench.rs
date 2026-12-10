@@ -33,6 +33,13 @@
 //! hears nothing and moves to TURN over TLS in its first seconds (a path change under the bind).
 //! The paths are shaped as in `link_flood_bench`. Prints one JSON line.
 //!
+//! `--daemon-sock PATH` reads the list from a real cmux daemon instead of the model: the Mac's
+//! end asks the daemon on that Unix socket for each page (`list-workspaces` with `limit`, `after`
+//! and `snapshot`, one daemon connection per list channel, as the Mac's host does) and sends the
+//! daemon's own reply bytes over the link. The page counts are read from the daemon first, so
+//! `--pages`, `--page-kb` and the serve times are the daemon's, not flags. Windowed pages ask the
+//! snapshot by rows, three quarters of the first page's each, as the phone does.
+//!
 //! ```text
 //! cargo run --release -p cmux-mobile-link --features testing --example link_list_bench -- \
 //!     --row turn-tls --relay-rtt 300 --mbit 1.5 --chat-kbs 1000 --policy before
@@ -220,6 +227,10 @@ struct Args {
     first_serve_ms: u64,
     chat_kbs: u64,
     browser_kbs: u64,
+    /// A file transfer beside them (counted with the browser's bytes).
+    file_kbs: u64,
+    /// The phone probes the link every this many seconds (a Mac whose signaling refreshes), 0: never.
+    probe_s: u64,
     stall_s: u64,
     ceiling_s: u64,
     rebind_s: u64,
@@ -229,6 +240,8 @@ struct Args {
     limit_s: u64,
     /// `after` only: how many page requests are on their way at once (1: each waits for the last).
     window: u64,
+    /// A real daemon's socket: the list's pages are its replies.
+    daemon_sock: String,
 }
 
 fn args() -> Args {
@@ -246,6 +259,8 @@ fn args() -> Args {
         first_serve_ms: 0,
         chat_kbs: 0,
         browser_kbs: 0,
+        file_kbs: 0,
+        probe_s: 0,
         stall_s: 15,
         ceiling_s: 180,
         rebind_s: 2,
@@ -254,6 +269,7 @@ fn args() -> Args {
         redial_s: 1,
         limit_s: 300,
         window: 6,
+        daemon_sock: String::new(),
     };
     let mut iter = std::env::args().skip(1);
     while let Some(flag) = iter.next() {
@@ -274,6 +290,9 @@ fn args() -> Args {
             "--first-serve-ms" => parsed.first_serve_ms = number(),
             "--chat-kbs" => parsed.chat_kbs = number(),
             "--browser-kbs" => parsed.browser_kbs = number(),
+            "--file-kbs" => parsed.file_kbs = number(),
+            "--probe-s" => parsed.probe_s = number(),
+            "--daemon-sock" => parsed.daemon_sock = value.clone(),
             "--stall-s" => parsed.stall_s = number(),
             "--ceiling-s" => parsed.ceiling_s = number(),
             "--rebind-s" => parsed.rebind_s = number(),
@@ -305,6 +324,184 @@ fn number_at(bytes: &[u8], at: usize) -> Option<u64> {
 #[derive(Default)]
 struct Daemon {
     snapshot_served: Mutex<Option<Instant>>,
+    /// Real daemon: what its list is, and where the serial reads are.
+    real: Mutex<Real>,
+}
+
+/// A real daemon's list as the bench reads it.
+#[derive(Default)]
+struct Real {
+    /// The snapshot the pages are read from.
+    snapshot: String,
+    /// Rows a windowed request asks for, the row its first one starts at, and how many rows there are.
+    chunk: u64,
+    first_next: u64,
+    total: u64,
+    /// `after` of each page of a serial read (live pages, and snapshot pages): page n's is the
+    /// `next` page n-1 answered.
+    live: Vec<u64>,
+    serial: Vec<u64>,
+    /// Bytes of the list's replies the daemon wrote.
+    bytes: u64,
+}
+
+/// One connection to the real daemon.
+struct DaemonLine {
+    read: tokio::io::BufReader<tokio::net::unix::OwnedReadHalf>,
+    write: tokio::net::unix::OwnedWriteHalf,
+    id: u64,
+}
+
+impl DaemonLine {
+    async fn open(path: &str) -> Option<Self> {
+        let stream = tokio::net::UnixStream::connect(path).await.ok()?;
+        let (read, write) = stream.into_split();
+        let mut line = Self { read: tokio::io::BufReader::new(read), write, id: 0 };
+        // As the phone declares itself: the rows come in the shape it reads.
+        line.call(serde_json::json!({"cmd": "set-client-info", "name": "bench", "kind": "ios",
+            "device_kind": "iphone", "device_name": "bench", "device_id": "bench",
+            "capabilities": ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1",
+                "list-workspaces-omit-empty-v1", "list-workspaces-slim-v1", "list-workspaces-snapshot-v1"]}))
+            .await?;
+        Some(line)
+    }
+
+    /// One command: its reply line (the bytes the Mac's host would send on) and its `data`.
+    async fn call(&mut self, mut request: serde_json::Value) -> Option<(Vec<u8>, serde_json::Value)> {
+        use tokio::io::AsyncBufReadExt;
+        self.id += 1;
+        request["id"] = serde_json::json!(self.id);
+        let mut out = serde_json::to_vec(&request).ok()?;
+        out.push(b'\n');
+        self.write.write_all(&out).await.ok()?;
+        loop {
+            let mut line = Vec::new();
+            if self.read.read_until(b'\n', &mut line).await.ok()? == 0 {
+                return None;
+            }
+            let Ok(value) = serde_json::from_slice::<serde_json::Value>(&line) else { continue };
+            if value.get("id").and_then(serde_json::Value::as_u64) != Some(self.id) {
+                continue;
+            }
+            let data = value.get("data").cloned().unwrap_or(serde_json::Value::Null);
+            return Some((line, data));
+        }
+    }
+
+    async fn list(&mut self, mut params: serde_json::Value) -> Option<(Vec<u8>, serde_json::Value)> {
+        params["cmd"] = serde_json::json!("list-workspaces");
+        self.call(params).await
+    }
+}
+
+const PAGE_LIMIT: u64 = 100_000;
+
+fn rows(data: &serde_json::Value) -> u64 {
+    data.get("workspaces").and_then(serde_json::Value::as_array).map_or(0, |rows| rows.len() as u64)
+}
+
+fn next_of(data: &serde_json::Value) -> Option<u64> {
+    data.get("next").and_then(serde_json::Value::as_u64)
+}
+
+/// Reads the real daemon's list once, to learn how many pages each way of reading it takes.
+/// Returns (serial pages, windowed pages, bytes of a serial read).
+async fn measure(path: &str, daemon: &Daemon) -> Option<(u64, u64, u64)> {
+    let mut line = DaemonLine::open(path).await?;
+    let (first, data) = line.list(serde_json::json!({"limit": PAGE_LIMIT, "snapshot": true})).await?;
+    let id = data.get("snapshot").and_then(serde_json::Value::as_str)?.to_owned();
+    let total = data.get("total").and_then(serde_json::Value::as_u64)?;
+    let per = rows(&data);
+    let (mut pages, mut bytes, mut next) = (1u64, first.len() as u64, next_of(&data));
+    let first_next = next.unwrap_or(total);
+    while let Some(after) = next {
+        let (reply, data) =
+            line.list(serde_json::json!({"limit": PAGE_LIMIT, "after": after, "snapshot": id})).await?;
+        pages += 1;
+        bytes += reply.len() as u64;
+        next = next_of(&data);
+    }
+    let chunk = (per * 3 / 4).max(1);
+    let windowed = 1 + (total - first_next).div_ceil(chunk);
+    let mut real = lock(&daemon.real);
+    real.chunk = chunk;
+    real.first_next = first_next;
+    real.total = total;
+    Some((pages, windowed, bytes))
+}
+
+/// One list request answered by the real daemon: the reply's bytes, or `None` for "the snapshot
+/// is gone".
+async fn real_page(
+    line: &mut DaemonLine,
+    daemon: &Daemon,
+    kind: u8,
+    page: u64,
+    windowed: bool,
+) -> Option<Option<Vec<u8>>> {
+    let at = usize::try_from(page).unwrap_or(0);
+    match kind {
+        b'F' => {
+            let (reply, _) = line.list(serde_json::json!({"limit": PAGE_LIMIT})).await?;
+            Some(Some(reply))
+        }
+        b'P' => {
+            let after = if page == 0 { None } else { lock(&daemon.real).live.get(at).copied() };
+            let params = match after {
+                Some(after) => serde_json::json!({"limit": PAGE_LIMIT, "after": after}),
+                None => serde_json::json!({"limit": PAGE_LIMIT}),
+            };
+            let (reply, data) = line.list(params).await?;
+            let mut real = lock(&daemon.real);
+            let size = real.live.len().max(at + 2);
+            real.live.resize(size, 0);
+            real.live[at + 1] = next_of(&data).unwrap_or(0);
+            Some(Some(reply))
+        }
+        b'S' => {
+            let (reply, data) = line.list(serde_json::json!({"limit": PAGE_LIMIT, "snapshot": true})).await?;
+            let mut real = lock(&daemon.real);
+            real.snapshot =
+                data.get("snapshot").and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
+            real.serial = vec![0, next_of(&data).unwrap_or(0)];
+            Some(Some(reply))
+        }
+        _ => {
+            let (snapshot, chunk, first_next, total, serial) = {
+                let real = lock(&daemon.real);
+                (real.snapshot.clone(), real.chunk, real.first_next, real.total, real.serial.get(at).copied())
+            };
+            if windowed {
+                // A request by rows; one the daemon's byte bound cut short is followed by its rest.
+                let mut after = first_next + (page - 1) * chunk;
+                let end = (after + chunk).min(total);
+                let mut out = Vec::new();
+                while after < end {
+                    let (reply, data) = line
+                        .list(serde_json::json!({"limit": end - after, "after": after, "snapshot": snapshot}))
+                        .await?;
+                    if data.get("snapshot_expired").is_some() || rows(&data) == 0 {
+                        return Some(None);
+                    }
+                    after += rows(&data);
+                    out.extend_from_slice(&reply);
+                }
+                return Some(Some(out));
+            }
+            let after = serial.unwrap_or(0);
+            let (reply, data) = line
+                .list(serde_json::json!({"limit": PAGE_LIMIT, "after": after, "snapshot": snapshot}))
+                .await?;
+            if data.get("snapshot_expired").is_some() {
+                return Some(None);
+            }
+            let mut real = lock(&daemon.real);
+            let size = real.serial.len().max(at + 2);
+            real.serial.resize(size, 0);
+            real.serial[at + 1] = next_of(&data).unwrap_or(0);
+            Some(Some(reply))
+        }
+    }
 }
 
 /// Bytes each side stream delivered to the phone.
@@ -322,8 +519,37 @@ async fn serve(link: cmux_mobile_link::Link, daemon: Arc<Daemon>, args: Arc<Args
             "list" => {
                 let (daemon, args) = (Arc::clone(&daemon), Arc::clone(&args));
                 tokio::spawn(async move {
+                    let mut line = if args.daemon_sock.is_empty() {
+                        None
+                    } else {
+                        let Some(line) = DaemonLine::open(&args.daemon_sock).await else { return };
+                        Some(line)
+                    };
                     while let Some(ChannelEvent::Data(request)) = receiver.recv().await {
                         let kind = request.first().copied().unwrap_or(b'P');
+                        if let Some(line) = line.as_mut() {
+                            let page = number_at(&request, 1).unwrap_or(0);
+                            let windowed = args.policy == "after" && args.window > 1;
+                            let Some(answer) = real_page(line, &daemon, kind, page, windowed).await else {
+                                return;
+                            };
+                            let (tag, body) = match answer {
+                                Some(body) => (b'D', body),
+                                None => (b'X', Vec::new()),
+                            };
+                            lock(&daemon.real).bytes += body.len() as u64;
+                            let mut head = vec![tag];
+                            head.extend_from_slice(&(body.len() as u64).to_be_bytes());
+                            if sender.send(Bytes::from(head)).await.is_err() {
+                                return;
+                            }
+                            for chunk in body.chunks(CHUNK) {
+                                if sender.send(Bytes::copy_from_slice(chunk)).await.is_err() {
+                                    return;
+                                }
+                            }
+                            continue;
+                        }
                         let idle = Duration::from_secs(args.snapshot_idle_s);
                         let expired = kind == b'R'
                             && lock(&daemon.snapshot_served).is_none_or(|served| served.elapsed() > idle);
@@ -365,8 +591,12 @@ async fn serve(link: cmux_mobile_link::Link, daemon: Arc<Daemon>, args: Arc<Args
                     }
                 });
             }
-            name @ ("chat" | "browser") => {
-                let rate = if name == "chat" { args.chat_kbs } else { args.browser_kbs } * 1000;
+            name @ ("chat" | "browser" | "file") => {
+                let rate = match name {
+                    "chat" => args.chat_kbs,
+                    "browser" => args.browser_kbs,
+                    _ => args.file_kbs,
+                } * 1000;
                 tokio::spawn(async move {
                     // Chunks at the offered rate, slower when the link takes less.
                     let began = Instant::now();
@@ -581,7 +811,21 @@ async fn main() {
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .with_writer(std::io::stderr)
         .try_init();
-    let args = Arc::new(args());
+    let mut args = args();
+    let daemon = Arc::new(Daemon::default());
+    if !args.daemon_sock.is_empty() {
+        let Some((serial, windowed, bytes)) = measure(&args.daemon_sock, &daemon).await else {
+            eprintln!("link_list_bench: the daemon at {} did not answer a snapshot read", args.daemon_sock);
+            std::process::exit(2);
+        };
+        args.pages = if args.policy == "after" && args.window > 1 { windowed } else { serial };
+        args.page_kb = bytes / serial.max(1) / 1024;
+        eprintln!(
+            "link_list_bench: real daemon: {} rows, {serial} pages serial, {windowed} windowed, {bytes} bytes",
+            lock(&daemon.real).total
+        );
+    }
+    let args = Arc::new(args);
     LAN_ONE_WAY_US.store(args.lan_rtt_ms * 500, Ordering::Relaxed);
     RELAY_ONE_WAY_US.store(args.relay_rtt_ms * 500, Ordering::Relaxed);
     let rate = args.mbit * 1_000_000.0 / 8.0;
@@ -651,7 +895,6 @@ async fn main() {
             std::process::exit(2);
         }
     }
-    let daemon = Arc::new(Daemon::default());
     let mac = SignalingClient::connect(&server.base_url, "user:alice", "team", &mac_id).await.expect("mac");
     {
         let (daemon, args) = (Arc::clone(&daemon), Arc::clone(&args));
@@ -705,7 +948,9 @@ async fn main() {
         }
         let link = connected.link.clone();
         // What else the phone has open: a chat that is streaming and a browser stream.
-        for (name, offered) in [("chat", args.chat_kbs), ("browser", args.browser_kbs)] {
+        for (name, offered) in
+            [("chat", args.chat_kbs), ("browser", args.browser_kbs), ("file", args.file_kbs)]
+        {
             if offered == 0 {
                 continue;
             }
@@ -716,6 +961,19 @@ async fn main() {
                 while let Some(ChannelEvent::Data(bytes)) = receiver.recv().await {
                     let counter = if name == "chat" { &counters.chat } else { &counters.browser };
                     counter.fetch_add(bytes.len() as u64, Ordering::Relaxed);
+                }
+            });
+        }
+        if args.probe_s > 0 {
+            // A Mac whose signaling socket reconnects: the phone probes its link each time.
+            let (link, every) = (link.clone(), Duration::from_secs(args.probe_s));
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(every).await;
+                    let _ = link.probe(Duration::from_secs(5)).await;
+                    if link.closed_state().borrow().is_some() {
+                        return;
+                    }
                 }
             });
         }
