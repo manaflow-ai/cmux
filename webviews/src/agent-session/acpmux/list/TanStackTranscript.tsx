@@ -15,6 +15,16 @@
 //     mounting stale top rows on open or chat switch
 
 import React, { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { pageAway } from "../../shared/pageReveal";
+import {
+  type TurnEndCapture,
+  type TurnEndFold,
+  captureTurnEnd,
+  endsTurn,
+  playTurnEnd,
+  settleTurnEnd,
+} from "../conversation/turnEndFold";
+import { BeforeCommit, type TurnRows } from "./useListFolds";
 import { type VirtualItem } from "@tanstack/react-virtual";
 import { experimentArm } from "../../../experiments/experiment";
 import { followShownScrollerFade, SHOWN_INK_PROPERTIES } from "../../../scrollers";
@@ -444,6 +454,19 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const scroller = useRef<HTMLDivElement>(null);
   const thread = useRef<HTMLDivElement>(null);
   const released = useHiddenRelease(scroller, undefined, sessionId);
+  // A turn's end folds its work into "Worked for" in one motion (conversation/turnEndFold.ts), as the
+  // anchored list plays it (useListFolds.tsx): the rows drawn before the commit are read, and the fold
+  // plays from them to the rows this commit placed. Without it the ended turn's lines drop in one frame
+  // and the rows under them jump up by their height (chat-flow-shift-budget compaction-steer: 40 px).
+  const turnEnd = useRef<{ capture?: TurnEndCapture; end?: TurnEndFold }>({});
+  const readTurnEnd = useCallback((before: TurnRows, next: TurnRows) => {
+    if (before.sessionId !== next.sessionId) {
+      turnEnd.current.capture = undefined;
+      return;
+    }
+    if (endsTurn(before.rows, next.rows) && !pageAway())
+      turnEnd.current.capture = captureTurnEnd(thread.current, scroller.current, next.rows, next.sessionId);
+  }, []);
   const releasedRef = useRef(released);
   useLayoutEffect(() => {
     releasedRef.current = released;
@@ -2723,81 +2746,103 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const dockSpace = stack.space;
   const restingSpace = useRestingDock(height, sessionId, dock, dockSpace);
 
+  // The turn that just ended folds from the rows drawn then to the rows this commit placed.
+  useLayoutEffect(() => {
+    const capture = turnEnd.current.capture;
+    if (!capture) return;
+    turnEnd.current.capture = undefined;
+    const host = thread.current;
+    if (!host) return;
+    settleTurnEnd(host, turnEnd.current.end);
+    turnEnd.current.end = playTurnEnd(host, capture, sessionId, scroller.current);
+  }, [rows, sessionId]);
+  // Another chat shown, or the list unmounting: a playing fold ends at once.
+  useLayoutEffect(
+    () => () => {
+      settleTurnEnd(thread.current, turnEnd.current.end);
+      turnEnd.current.end = undefined;
+    },
+    [sessionId],
+  );
+
   return (
-    <ListShell
-      readOnly={readOnly}
-      retryTarget={retryTarget}
-      livePulse={livePulse}
-      runDisclosure={runDisclosure}
-      ref={scroller}
-      slimFollow
-      liveLineMounted={mountedIndexOf(rows, mountedRanges, LIVE_THINKING) >= 0}
-      onAnchor={onAnchor}
-      t={t}
-      onScroll={handleScroll}
-      onWheel={NOOP}
-      pendingScroll={pendingScroll}
-      renderScroll={renderScroll}
-      origin={0}
-      renderFollowing={following}
-      jumpButton={jumpButton}
-      behind={behind}
-      dockSpace={dockSpace}
-      corner={corner}
-      dockHoles={stack.holes}
-      topInset={topInset}
-      showMinimap={showMinimap}
-      rows={rows}
-      layout={placedLayout}
-      height={height}
-      rowsChange={arrivals.rowsChange}
-      earlier={earlier}
-      canLoadNewer={canLoadNewer}
-      canLoadOlder={canLoadOlder}
-      footRoom={footRoom}
-      openHeld={openHold.held}
-      loading={loading}
-      later={later}
-      promptCount={promptCount}
-      loadThrough={loadThrough}
-      loadPromptIndex={loadPromptIndex}
-      loadTurnPreview={loadTurnPreview}
-      sessionId={sessionId}
-      room={baseBottomPadding}
-      railBox={{
-        height: height - topInset,
-        foot: height - topInset - (restingSpace || dockSpace),
-        live: height - topInset - dockSpace,
-      }}
-      paneWidth={box.paneWidth}
-      width={box.width}
-      minimapPlaced={minimapPlaced}
-      mover={mover}
-      endReserve={endReserve}
-      find={find}
-      countReveal={countReveal}
-      findReveal={findReveal}
-      lane={box.lane}
-      lift={subpixelLift}
-      standIns={NO_RANGES}
-      frameKey={arrivals.frameKey}
-      thread={thread}
-      pointAt={pointAt}
-      rowFrames={rowFrames}
-      afterLatest={afterLatest}
-      dockHeight={stack.height}
-      sinceKey={sinceKey}
-      onJumpToSince={onJumpToSince}
-      sinceRow={since.sinceRow}
-      clearTop={clearTop}
-      sinceIndex={since.sinceIndex}
-      jumpUp={up.jumpUp}
-      upShown={up.upShown}
-      jumpBackHeld={up.jumpBackHeld}
-      pressUp={up.pressUp}
-      working={working}
-      onJumpLatest={onJumpLatest}
-      needsYou={needsYou}
-    />
+    <>
+      <BeforeCommit<TurnRows> view={{ rows, sessionId, rowsAreCopy: false }} read={readTurnEnd} />
+      <ListShell
+        readOnly={readOnly}
+        retryTarget={retryTarget}
+        livePulse={livePulse}
+        runDisclosure={runDisclosure}
+        ref={scroller}
+        slimFollow
+        liveLineMounted={mountedIndexOf(rows, mountedRanges, LIVE_THINKING) >= 0}
+        onAnchor={onAnchor}
+        t={t}
+        onScroll={handleScroll}
+        onWheel={NOOP}
+        pendingScroll={pendingScroll}
+        renderScroll={renderScroll}
+        origin={0}
+        renderFollowing={following}
+        jumpButton={jumpButton}
+        behind={behind}
+        dockSpace={dockSpace}
+        corner={corner}
+        dockHoles={stack.holes}
+        topInset={topInset}
+        showMinimap={showMinimap}
+        rows={rows}
+        layout={placedLayout}
+        height={height}
+        rowsChange={arrivals.rowsChange}
+        earlier={earlier}
+        canLoadNewer={canLoadNewer}
+        canLoadOlder={canLoadOlder}
+        footRoom={footRoom}
+        openHeld={openHold.held}
+        loading={loading}
+        later={later}
+        promptCount={promptCount}
+        loadThrough={loadThrough}
+        loadPromptIndex={loadPromptIndex}
+        loadTurnPreview={loadTurnPreview}
+        sessionId={sessionId}
+        room={baseBottomPadding}
+        railBox={{
+          height: height - topInset,
+          foot: height - topInset - (restingSpace || dockSpace),
+          live: height - topInset - dockSpace,
+        }}
+        paneWidth={box.paneWidth}
+        width={box.width}
+        minimapPlaced={minimapPlaced}
+        mover={mover}
+        endReserve={endReserve}
+        find={find}
+        countReveal={countReveal}
+        findReveal={findReveal}
+        lane={box.lane}
+        lift={subpixelLift}
+        standIns={NO_RANGES}
+        frameKey={arrivals.frameKey}
+        thread={thread}
+        pointAt={pointAt}
+        rowFrames={rowFrames}
+        afterLatest={afterLatest}
+        dockHeight={stack.height}
+        sinceKey={sinceKey}
+        onJumpToSince={onJumpToSince}
+        sinceRow={since.sinceRow}
+        clearTop={clearTop}
+        sinceIndex={since.sinceIndex}
+        jumpUp={up.jumpUp}
+        upShown={up.upShown}
+        jumpBackHeld={up.jumpBackHeld}
+        pressUp={up.pressUp}
+        working={working}
+        onJumpLatest={onJumpLatest}
+        needsYou={needsYou}
+      />
+    </>
   );
 }
