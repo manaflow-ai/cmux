@@ -33,24 +33,24 @@ jobs:
       name: artifacts
       deployment: false
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }} # owned-only: uses a protected environment: its secrets must not reach a vendor runner
-    timeout-minutes: 8
+    timeout-minutes: 12
     continue-on-error: true
     permissions:
       contents: read
     steps:
-      # The digest reads git objects of the newest 60 first-parent commits (app_input_digest.py); only the scripts
+      # The digest reads git objects of the newest 200 first-parent commits (app_input_digest.py); only the scripts
       # are written to disk.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         timeout-minutes: 5
         with:
           persist-credentials: false
-          fetch-depth: 80
+          fetch-depth: 220
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /scripts/ci/
             /scripts/cmux-next/
       - name: Pick the newest landed commit with a notarized build and write the shadow feed and the row
-        timeout-minutes: 5
+        timeout-minutes: 9
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
@@ -58,4 +58,7 @@ jobs:
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           POINTER_HEAD: ${{ github.sha }}
           RUN_ID: ${{ github.run_id }}
+          # 200, not the script default 60: a DEV tip build is recorded hours after its commit lands, so the newest
+          # recorded build was always past 60 commits and every row picked nothing.
+          POINTER_DEPTH: "200"
         run: python3 scripts/ci/app_pointer_publisher.py

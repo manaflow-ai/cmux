@@ -53,7 +53,7 @@ jobs:
     with:
       name: cmux-next-react-doctor
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   # Whether this pull request touches an input of React Doctor (scripts/ci/fast-check-inputs.json: the React projects
   # and the gate's own files). A pull request that touches none skips the gate job before it takes a Blacksmith
