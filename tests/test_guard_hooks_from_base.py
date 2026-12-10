@@ -10,8 +10,7 @@ A merge is judged by the landing gate installed from cmuxterm-hq main (tools/age
 which guards-sync keeps current every 10 minutes), never by a copy in this repository: a copy here reached a
 worktree only through a base merge or a fetch, and after hq#2830 #23472 still ran a guard without its gh-throttle
 fix (deputy-2, 2026-10-21). guards-from-base.sh defers to the installed gate when this account registers it, runs it
-when only the file is there, and lets the merge through with a warning when it is not installed: no guard blocks a
-merge it can't judge, only a compile that finished red (2026-10-21, #24265).
+when only the file is there, and refuses the merge when the gate is missing or cannot judge it.
 """
 from __future__ import annotations
 
@@ -183,15 +182,14 @@ class GuardsRunFromTheBase(unittest.TestCase):
         self.assert_refused(self.hook(MERGE, env={"CLAUDE_CONFIG_DIR": str(self.tmp / "other")})[1],
                             "installed landing gate")
 
-    def test_a_merge_with_no_installed_landing_gate_goes_ahead_with_a_warning(self):
-        """No guard blocks a merge it can't judge (#24265): a merge with no gate to judge it goes ahead, saying how to
-        install the gate."""
+    def test_a_merge_with_no_installed_landing_gate_is_refused(self):
+        """A merge with no landing gate has no judge and must not run."""
         for registered_in in (None, self.home / ".claude"):  # a registration whose file is gone runs nothing
             with self.subTest(registered=registered_in is not None):
                 self.install_gate(file=False, registered_in=registered_in)
                 code, out, err = self.hook(MERGE)
                 self.assertEqual(code, 0, err)
-                self.assert_let_through(out, "require-cmux-guards", "guards-sync", "install.py", "merging anyway")
+                self.assert_refused(out, "landing gate", "Install it with guards-sync", "install.py")
 
     def test_the_pull_requests_copy_of_the_launcher_does_not_judge_its_merge(self):
         code, out, err = self.hook(MERGE)
@@ -233,9 +231,8 @@ class GuardsRunFromTheBase(unittest.TestCase):
         git(self.lane, "remote", "set-url", "origin", str(self.tmp / "gone.git"))
         git(self.lane, "update-ref", "refs/remotes/origin/feat-cmux-next", old)
 
-    def test_a_merge_whose_guards_cannot_be_read_goes_ahead_with_a_warning(self):
-        """A merge the hook can't judge goes ahead with a warning the agent and the person both see, never with only a
-        stderr line (2026-10-21: timed-out reads held #23660 and #23371 for hours with every gate met)."""
+    def test_a_merge_whose_base_guards_cannot_be_read_keeps_the_gate_decision(self):
+        """The installed landing gate still judges a merge when the base advisory cannot be read."""
         self.install_gate(registered_in=self.home / ".claude", text=GATE_HOLD)
         self.unreadable_launcher()
         code, out, err = self.hook(MERGE)
@@ -325,18 +322,23 @@ class GuardsRunFromTheBase(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assert_let_through(out, "cannot read the guards")
 
-    def test_a_gate_or_warning_that_crashes_never_blocks_a_merge(self):
-        """Codex review of #24265: a hook that exits 2 (a bash syntax error does) blocks the tool call in Claude
-        Code, though no compile finished red. Every failure of a guard is a warning."""
+    def test_a_landing_gate_that_crashes_refuses_the_merge(self):
+        """A landing gate that exits cannot judge the merge, so the merge is refused."""
         for broken in ("if then fi\n", "exit 2\n", "exit 3\n"):
             with self.subTest(gate=broken):
                 self.install_gate(text=broken)
                 code, out, err = self.hook(MERGE)
-                self.assertNotEqual(code, 2, err)
-                self.assert_let_through(out, "require-cmux-guards.sh exited", "merging anyway")
+                self.assertEqual(code, 0, err)
+                self.assert_refused(out, "landing gate", "exited")
         self.land_on_base("scripts/ci/base-merge-warning-hook.sh", "exit 2\n")
         code, out, err = self.hook(UPDATE)
         self.assertNotEqual(code, 2, err)
+
+    def test_a_landing_gate_with_malformed_output_refuses_the_merge(self):
+        self.install_gate(text="printf '%s\\n' not-json\n")
+        code, out, err = self.hook(MERGE)
+        self.assertEqual(code, 0, err)
+        self.assert_refused(out, "landing gate", "malformed output")
 
     def test_the_settings_hook_never_exits_2_when_the_launcher_itself_breaks(self):
         self.land_on_base("scripts/ci/guards-from-base.sh", "exit 2\n")
