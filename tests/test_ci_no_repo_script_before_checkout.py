@@ -111,11 +111,14 @@ class NoRepoScriptBeforeCheckout(unittest.TestCase):
         self.assertEqual(scan("j", [hosted, warm, later]), [])
         self.assertEqual(scan("j", [{"uses": "actions/checkout@v4"}, claim]), [])
         self.assertEqual(scan("j", [hosted, {**claim, "if": "runner.environment != 'self-hosted'"}, warm]), [])
-        # A claim that fetches its own copy when the tree is missing (#79023's fix) runs no repository path.
-        fetched = {"name": claim["name"], "run": 's=scripts/ci/signing-runner-claim.sh\n'
-                   'if [ ! -f "$s" ]; then curl -fsSL -o "$RUNNER_TEMP/c.sh" "https://x/$s"; s="$RUNNER_TEMP/c.sh"; fi\n'
-                   'bash "$s"'}
-        self.assertEqual(scan("j", [hosted, fetched, warm]), [])
+        # #79023's fix: a step places the script under .nightly-signing-control/ (the workspace copy, else the workflow
+        # commit's, fetched), and the claim runs that copy, so neither runs a repository path before the owned checkout.
+        place = {"name": "Place the claim script at the workflow commit",
+                 "run": 'd=scripts/ci; s="$d/signing-runner-claim.sh"\nmkdir -p ".nightly-signing-control/$d"\n'
+                        'if [ -f "$s" ]; then cp "$s" ".nightly-signing-control/$s"; '
+                        'else curl -fsSL -o ".nightly-signing-control/$s" "https://x/$s"; fi'}
+        placed = {"name": claim["name"], "run": "bash .nightly-signing-control/scripts/ci/signing-runner-claim.sh"}
+        self.assertEqual(scan("j", [hosted, place, placed, warm]), [])
 
 
 if __name__ == "__main__":
