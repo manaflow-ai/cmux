@@ -36,6 +36,8 @@ public struct AgentModelRace: Codable, Equatable, Identifiable, Sendable {
     public var updatedAt: Double
 
     public var isActive: Bool { state == "running" || state == "reviewing" }
+    /// Failed reviews may leave child sessions running until explicitly cancelled.
+    public var canCancel: Bool { isActive || state == "failed" }
     public var winner: AgentRaceCandidate? { candidates.first { $0.id == winnerId } }
 }
 

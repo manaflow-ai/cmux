@@ -137,7 +137,7 @@ struct AgentRaceSheet: View {
                     }
                 }
             }
-            if race.isActive {
+            if race.canCancel {
                 Section {
                     Button(RaceText.cancel, systemImage: "stop.circle", role: .destructive) {
                         Task { await model.cancel(race.id) }

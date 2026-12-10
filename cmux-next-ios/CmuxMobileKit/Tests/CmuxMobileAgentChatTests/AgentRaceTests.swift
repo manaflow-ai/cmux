@@ -54,6 +54,22 @@ import Testing
         #expect(try Self.race(state: "reviewing").isActive)
     }
 
+    @Test func failedRacesCanStopRetainedChildrenWithoutBeingMarkedActive() async throws {
+        let source = Source()
+        let model = AgentRaceStore(source: source)
+        let failed = try Self.race(state: "failed")
+        #expect(!failed.isActive)
+        #expect(failed.canCancel)
+        #expect(try Self.race().canCancel)
+        #expect(try Self.race(state: "reviewing").canCancel)
+        #expect(try !Self.race(state: "completed").canCancel)
+        #expect(try !Self.race(state: "cancelled").canCancel)
+        model.receive(failed)
+        await model.cancel(failed.id)
+        #expect(source.cancellations == [failed.id])
+        #expect(model.races.first?.state == "cancelled")
+    }
+
     @Test func launchForwardsTaskModelsAndReviewerWithoutChangingTheirSettings() async throws {
         let source = Source()
         let model = AgentRaceStore(source: source)
