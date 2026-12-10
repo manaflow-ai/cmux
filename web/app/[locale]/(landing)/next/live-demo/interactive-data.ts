@@ -53,7 +53,7 @@ export const PERMISSION_MODES = [
 export type PermissionMode = (typeof PERMISSION_MODES)[number];
 
 export const PROJECTS = ["cmux", "cmux-web", "cmux-ios"] as const;
-export const MACHINES = ["This Mac", "cmux Cloud · 16 vCPU", "build-box (SSH)"] as const;
+export const MACHINES = ["This Mac", "Cloud"] as const;
 
 export type ChatToolStep = {
   tool: string;

@@ -3,9 +3,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ClaudeMark, GeminiMark, OpenAIMark, OpenCodeMark } from "./brand-marks";
 import { PackIcon, TOOLBAR_GLYPH } from "./browser-toolbar-icons";
-import { ArrowUp, Laptop, Mic, Plus, SquarePlus } from "./icons";
+import { ArrowUp, Mic, Plus, SquarePlus } from "./icons";
 import {
-  MACHINES,
   PROJECTS,
   type ModelOption,
   type PermissionMode,
@@ -13,7 +12,7 @@ import {
   type ReasoningLevel,
 } from "./interactive-data";
 import { ModelPickerPopover } from "./model-picker-popover";
-import { NewTabPicker } from "./new-tab-pickers";
+import { MachineMenu, ProjectMenu, type ProjectFolder } from "./new-tab-pickers";
 import { PermissionMenuButton } from "./permission-popover";
 
 type Props = {
@@ -242,12 +241,18 @@ function NewTabOmnibar({
   );
 }
 
-const MACHINE_HINTS: Record<string, string> = {
-  "This Mac": "local",
-  "cmux Cloud · 16 vCPU": "cloud",
-  "build-box (SSH)": "ssh",
-};
-const MACHINE_OPTIONS = MACHINES.map((label) => ({ label, hint: MACHINE_HINTS[label] }));
+// Recent folders in the project menu; the first three are the demo's projects.
+const FOLDERS: ProjectFolder[] = [
+  ...PROJECTS.map((name, i) => ({
+    name,
+    where: i === 0 ? "~/code" : undefined,
+    branches: [8, 3, 2][i],
+    app: i === 0,
+  })),
+  { name: "manaflow" },
+  { name: "scratch" },
+  { name: "tmp" },
+];
 
 /**
  * Pixel-perfect cmux NEXT New Tab page with interactive top omnibar dropdown (6.36.11 / 6.36.19 PM),
@@ -327,23 +332,17 @@ export function NewTabPane({
       <div className={`cm-nt-center${compact ? " is-compact" : ""}`}>
         <div className="cm-nt-stack">
           <div className="cm-nt-pickers">
-            <NewTabPicker
-              icon={<span className="cm-nt-proj-thumb" aria-hidden="true" />}
+            <ProjectMenu
               label={project}
-              options={PROJECTS.map((label) => ({ label }))}
+              folders={FOLDERS}
               selected={projectIndex}
-              filterPlaceholder="Filter projects"
-              action="Open Folder…"
-              onSelect={onSelectProject}
+              onSelect={(i) => (i < PROJECTS.length ? onSelectProject(i) : onNeedsApp())}
               onAction={onNeedsApp}
             />
-            <NewTabPicker
-              icon={<Laptop size={13} strokeWidth={1.7} className="cm-nt-laptop" />}
+            <MachineMenu
               label={machine}
-              options={MACHINE_OPTIONS}
               selected={machineIndex}
-              filterPlaceholder="Filter machines"
-              action="Add Remote Host…"
+              otherDevices={2}
               onSelect={onSelectMachine}
               onAction={onNeedsApp}
             />

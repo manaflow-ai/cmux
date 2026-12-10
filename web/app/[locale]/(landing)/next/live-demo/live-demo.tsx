@@ -90,6 +90,38 @@ function PauseIcon() {
   );
 }
 
+function StopIcon() {
+  return (
+    <svg width="10" height="10" viewBox="0 0 10 10" fill="currentColor" aria-hidden="true">
+      <rect x="0.5" y="0.5" width="9" height="9" rx="2" />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg
+      width="10"
+      height="10"
+      viewBox="0 0 10 10"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="m1.5 1.5 7 7m0-7-7 7" />
+    </svg>
+  );
+}
+
+/** The page's UI font: SF on Apple platforms, Inter elsewhere. */
+function detectUiFont(): "system" | "inter" {
+  const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
+  const platform = nav.userAgentData?.platform || navigator.platform || navigator.userAgent;
+  return /Mac|iPhone|iPad|macOS/.test(platform) ? "system" : "inter";
+}
+
 function ReplayIcon() {
   return (
     <svg
@@ -148,32 +180,65 @@ function TourControlBar({
         <div className="cm-tour-actions">
           {status === "playing" ? (
             <>
-              <button type="button" className="cm-tour-ctl primary" onClick={onPause}>
+              <button
+                type="button"
+                className="cm-tour-ctl primary is-icon"
+                aria-label="Pause"
+                title="Pause"
+                onClick={onPause}
+              >
                 <PauseIcon />
-                <span>Pause</span>
               </button>
-              <button type="button" className="cm-tour-ctl" onClick={onStop}>
-                Stop
+              <button
+                type="button"
+                className="cm-tour-ctl is-icon"
+                aria-label="Stop"
+                title="Stop"
+                onClick={onStop}
+              >
+                <StopIcon />
               </button>
             </>
           ) : status === "paused" ? (
             <>
-              <button type="button" className="cm-tour-ctl primary" onClick={onResume}>
+              <button
+                type="button"
+                className="cm-tour-ctl primary is-icon"
+                aria-label="Resume"
+                title="Resume"
+                onClick={onResume}
+              >
                 <PlayIcon />
-                <span>Resume</span>
               </button>
-              <button type="button" className="cm-tour-ctl" onClick={onStop}>
-                Stop
+              <button
+                type="button"
+                className="cm-tour-ctl is-icon"
+                aria-label="Stop"
+                title="Stop"
+                onClick={onStop}
+              >
+                <StopIcon />
               </button>
             </>
           ) : (
             <>
-              <button type="button" className="cm-tour-ctl primary" onClick={onDone}>
-                Done
+              <button
+                type="button"
+                className="cm-tour-ctl primary is-icon"
+                aria-label="Done"
+                title="Done"
+                onClick={onDone}
+              >
+                <CloseIcon />
               </button>
-              <button type="button" className="cm-tour-ctl" onClick={onStart}>
+              <button
+                type="button"
+                className="cm-tour-ctl is-icon"
+                aria-label="Replay tour"
+                title="Replay tour"
+                onClick={onStart}
+              >
                 <ReplayIcon />
-                <span>Replay tour</span>
               </button>
             </>
           )}
@@ -430,6 +495,19 @@ type TourDragPreview = {
   dropTarget: DragHoverTarget | null;
 };
 
+/** Your own drag wins over the tour's scripted one. */
+function pickDrag<D>(
+  own: D | null,
+  ownTarget: DragHoverTarget | null,
+  tour: TourDragPreview | null,
+): { drag: D | TourDragPreview | null; target: DragHoverTarget | null } {
+  if (own) return { drag: own, target: ownTarget };
+  return { drag: tour, target: tour?.dropTarget ?? null };
+}
+
+/** The tour is running (playing or paused), so the window ignores the visitor. */
+const isTourLive = (status: string) => status === "playing" || status === "paused";
+
 /**
  * Interactive, pixel-matched cmux NEXT window for /next with a prominent guided "Play tour"
  * experience (live macOS cursor, typing, Chief spawning agents, model picker, tabs, splits,
@@ -508,9 +586,7 @@ export function LiveDemo({ label }: { label: string }) {
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(el);
-    const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
-    const platform = nav.userAgentData?.platform || navigator.platform || navigator.userAgent;
-    setUiFont(/Mac|iPhone|iPad|macOS/.test(platform) ? "system" : "inter");
+    setUiFont(detectUiFont());
     return () => ro.disconnect();
   }, []);
 
@@ -1037,7 +1113,7 @@ export function LiveDemo({ label }: { label: string }) {
     });
   };
 
-  const tourLocked = tour.status === "playing" || tour.status === "paused";
+  const tourLocked = isTourLive(tour.status);
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (tourLocked) return;
@@ -1093,8 +1169,7 @@ export function LiveDemo({ label }: { label: string }) {
     if (!ringPane) markWorkspaceRead(id);
   };
 
-  const effectiveDrag = activeDrag ?? tourDrag;
-  const effectiveDropTarget = activeDrag ? dropTarget : (tourDrag?.dropTarget ?? null);
+  const { drag: effectiveDrag, target: effectiveDropTarget } = pickDrag(activeDrag, dropTarget, tourDrag);
 
   const paneCallbacks: PaneRenderCallbacks = {
     project,

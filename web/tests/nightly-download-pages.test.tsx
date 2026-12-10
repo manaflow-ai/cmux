@@ -66,20 +66,19 @@ describe("nightly download pages", () => {
     expect(html).not.toContain('src="/next/icon-96.webp"');
     // The header carries the cmux logo; the tagline is the page heading.
     expect(html.match(/<h1[\s\S]*?<\/h1>/)?.[0]).toContain(enMessages.next.landing.tagline);
-    // The page closes on a call to action, with no NIGHTLY blurb.
-    expect(html).toContain(`>${enMessages.next.landing.ctaTitle}</h2>`);
+    // The page closes on the home page's Download and GitHub buttons, with no NIGHTLY blurb.
+    expect(html).toContain('id="download"');
     expect(html).not.toContain(enMessages.next.description);
     expect(html).not.toContain("cmux-nightly-macos.dmg");
   });
 
-  test("/next is the tour, the demo cards, then the FAQ and the home page's Community list", () => {
+  test("/next is the tour, then the FAQ and the home page's Community list", () => {
     const html = render(NextNightlyPage, "en");
     expect(html).not.toContain("<video");
-    const cardsAt = html.indexOf('class="next-card');
+    expect(html).not.toContain('class="next-card');
     const faqAt = html.indexOf('id="faq"');
     const communityAt = html.indexOf('data-dev="community"');
-    expect(cardsAt).toBeGreaterThan(-1);
-    expect(faqAt).toBeGreaterThan(cardsAt);
+    expect(faqAt).toBeGreaterThan(-1);
     expect(communityAt).toBeGreaterThan(faqAt);
   });
 

@@ -13,6 +13,7 @@ import { buildAlternates, openGraphDefaults, twitterSummary } from "@/i18n/seo";
 import { SiteHeader } from "@/app/[locale]/components/site-header";
 import { DownloadButton } from "@/app/[locale]/components/download-button";
 import { GitHubButton } from "@/app/[locale]/components/github-button";
+import { WaitlistCallout } from "@/app/[locale]/components/waitlist-callout";
 import { CommunitySection } from "@/app/[locale]/components/community-section";
 import { CyclingTagline } from "./cycling-tagline";
 import {
@@ -22,7 +23,6 @@ import {
   OpenCodeMark,
 } from "./live-demo/brand-marks";
 import { LiveDemo } from "./live-demo/live-demo";
-import { NextDemos, type NextDemosCopy } from "./next-demos";
 import { NextShot } from "./next-shot";
 import "./next-landing.css";
 
@@ -224,6 +224,7 @@ function HeroSubtitle({ subtitle, className }: { subtitle: string; className: st
  */
 export default function NextLandingPage() {
   const t = useTranslations("next");
+  const tc = useTranslations("common");
   const locale = useLocale();
   const tagline = t("landing.tagline");
 
@@ -310,11 +311,7 @@ export default function NextLandingPage() {
           </div>
         </div>
 
-        <div className="relative left-1/2 my-20 w-[min(84rem,100vw_-_3rem)] -translate-x-1/2">
-          <NextDemos copy={t.raw("landing.showcases") as NextDemosCopy} />
-        </div>
-
-        <section id="faq" className="mb-10 max-w-2xl pt-8">
+        <section id="faq" className="mb-10 mt-6 max-w-2xl sm:mt-8">
           <h2 className="mb-3 text-xs font-medium tracking-tight text-muted">
             {t("landing.faqTitle")}
           </h2>
@@ -337,18 +334,28 @@ export default function NextLandingPage() {
           fold={{ shown: 6, label: t("landing.communityMore") }}
         />
 
-        {/* Closing call to action: the headline and Download, no painting. */}
-        <section
-          id="download"
-          className="next-cta relative left-1/2 mt-16 flex w-[min(84rem,100vw_-_3rem)] -translate-x-1/2 flex-col items-center justify-center gap-7 overflow-hidden rounded-[14px] px-6 py-24 text-center sm:py-32"
-        >
-          <h2 className="relative text-[28px] font-semibold tracking-[-0.03em] text-foreground text-balance sm:text-[40px]">
-            {t("landing.ctaTitle")}
-          </h2>
-          <div className="relative">
-            <DownloadButton location="next-bottom" macHref={CMUX_NEXT_DOWNLOAD_PATH} />
-          </div>
-        </section>
+        {/* Bottom CTA, as on the home page. */}
+        <div id="download" className="mt-12 flex flex-wrap items-center justify-center gap-3">
+          <DownloadButton location="next-bottom" macHref={CMUX_NEXT_DOWNLOAD_PATH} />
+          <GitHubButton />
+        </div>
+        <div className="mt-3 flex justify-center">
+          <WaitlistCallout location="next-bottom" />
+        </div>
+        <div className="mt-6 flex justify-center gap-4">
+          <Link
+            href="/docs/getting-started"
+            className="text-sm text-muted hover:text-foreground transition-colors underline underline-offset-2 decoration-link-underline hover:decoration-foreground"
+          >
+            {tc("readTheDocs")}
+          </Link>
+          <Link
+            href="/docs/changelog"
+            className="text-sm text-muted hover:text-foreground transition-colors underline underline-offset-2 decoration-link-underline hover:decoration-foreground"
+          >
+            {tc("viewChangelog")}
+          </Link>
+        </div>
       </main>
     </div>
   );

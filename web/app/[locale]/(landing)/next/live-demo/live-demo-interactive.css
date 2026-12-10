@@ -471,3 +471,110 @@
     animation: none;
   }
 }
+
+/* The app's New Tab menus (ProjectMenu, MachineMenu): a macOS dark menu with
+   30 px rows, a grey hover, icons on the left and counts, chevrons and the
+   check on the right. */
+.cmux-demo .cm-nt-pop.cm-nt-menu {
+  padding: 5px;
+  border-radius: 12px;
+  background: rgba(50, 50, 53, 0.97);
+  box-shadow:
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.16),
+    0 18px 40px -12px rgba(0, 0, 0, 0.7);
+}
+
+.cmux-demo .cm-nt-menu.is-project {
+  width: 340px;
+}
+
+.cmux-demo .cm-nt-menu.is-machine {
+  min-width: 200px;
+}
+
+.cmux-demo .cm-nt-menu-search {
+  height: 30px;
+  padding: 0 9px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: #f2f4f7;
+  font: inherit;
+  font-size: 13px;
+}
+
+.cmux-demo .cm-nt-menu-search::placeholder {
+  color: rgba(242, 244, 247, 0.45);
+}
+
+.cmux-demo .cm-nt-pop-sep.is-full {
+  margin: 3px 0;
+}
+
+.cmux-demo .cm-nt-menu-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #ececef;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.cmux-demo .cm-nt-menu-row:hover,
+.cmux-demo .cm-nt-menu-row:focus-visible {
+  outline: none;
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.cmux-demo .cm-nt-menu-ic {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 18px;
+  color: rgba(236, 236, 239, 0.78);
+}
+
+.cmux-demo .cm-nt-menu-ic img {
+  border-radius: 4px;
+}
+
+.cmux-demo .cm-nt-menu-ic.is-cloud {
+  color: #5aa2ff;
+}
+
+.cmux-demo .cm-nt-menu-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cmux-demo .cm-nt-menu-where {
+  color: rgba(236, 236, 239, 0.5);
+}
+
+.cmux-demo .cm-nt-menu-meta {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: rgba(236, 236, 239, 0.6);
+  font-variant-numeric: tabular-nums;
+}
+
+.cmux-demo .cm-nt-menu-check {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  color: rgba(236, 236, 239, 0.85);
+}
