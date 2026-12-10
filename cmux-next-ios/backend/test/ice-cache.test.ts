@@ -190,7 +190,11 @@ it("reads TURN from the colo cache on an isolate miss only when ICE_COLO_CACHE=o
     burst64OffP50: pct(offBurst, 0.5), burst64OffP95: pct(offBurst, 0.95),
     burst64OnP50: pct(onBurst, 0.5), burst64OnP95: pct(onBurst, 0.95)
   }))
+  // The proof that the colo cache serves the burst is the call count: none of the 64 reached the Durable Object.
+  // Wall-clock bounds stay below one modelled round trip; a 64-way burst on a loaded runner measured 61 ms once,
+  // so half a round trip was a scheduler race, not a cache miss.
+  expect(on.readIce).toHaveBeenCalledTimes(1)
   expect(pct(onTimes, 0.5)).toBeLessThan(DO_RTT_MS / 2)
-  expect(pct(onBurst, 0.95)).toBeLessThan(DO_RTT_MS / 2)
+  expect(pct(onBurst, 0.95)).toBeLessThan(DO_RTT_MS)
   expect(pct(offTimes, 0.5)).toBeGreaterThanOrEqual(DO_RTT_MS - 5)
 })
