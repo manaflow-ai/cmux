@@ -680,16 +680,18 @@ def carrier_ssh():
 
 
 def probe_back(since, seconds=180):
-    """Seconds from `since` until the host terminal answers again: a probe line goes to the host's shell every second
-    (the output differs from the typed text), and the first answer ends it. None when none answers in `seconds`."""
-    sent, token = {"at": 0.0, "n": 0}, f"{random.randint(16**5, 16**6):x}"  # this call's own: earlier probes stay on screen
+    """Seconds from `since` until the host terminal's shell runs typed input again: once a second a line goes to the
+    host terminal (terminal.sendText, through the link) that appends a token to a file on the host, read over ssh.
+    It does not need the terminal on screen (a Cmd-N or a Space switch may show another). None after `seconds`."""
+    sent, token = {"at": 0.0, "n": 0}, f"{random.randint(16**5, 16**6):x}"
+    probe = f"{REMOTE_DIR}/probe.log"
 
     def answered():
         if time.time() - sent["at"] >= 1:
             sent["n"] += 1
             sent["at"] = time.time()
-            send(S["term"], f"printf 'RSP''ROBE-%s\\n' {token}-{sent['n']}\n")
-        return re.search(rf"^RSPROBE-{token}-\d+", terminal_text(S["term"]), re.M)
+            send(S["term"], f"echo {token}-{sent['n']} >> {probe}\n")
+        return token in ssh(f"cat {probe} 2>/dev/null || true", timeout=20)
     got = wait(answered, "the host terminal answers", seconds)
     return round(time.time() - since, 2) if got else None
 
@@ -854,8 +856,9 @@ def chat_in_mac_workspace():
     here = wait(lambda: next((t for t in tabs(workspaces().get(ws)) if t.get("kind") == chat_tab.get("kind")
                               and t["id"] not in (S.get("local_term"),)), None), "the chat tab in This Mac's workspace", 30)
     if not here:
-        record("chat", "C7", "UNVERIFIED", why="tab.moveToWorkspace did not put the chat in This Mac's workspace",
-               reply=moved, chat_tab=chat_tab)
+        record("chat", "C7", "UNVERIFIED", why="no way to put the host's chat in This Mac's workspace on this build: "
+               "tab.moveToWorkspace refuses (a session of another machine never binds to it), and New Chat there is C6, "
+               "refused by the host's pinned daemon", reply=moved, chat_tab=chat_tab)
         return
     act("space.switch", {"space": "default"})
     act("tab.focus", target={"kind": "tab", "id": here["id"]})
