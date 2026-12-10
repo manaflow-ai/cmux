@@ -1557,8 +1557,12 @@ public final class WorkspaceSync {
     /// Whether the setup asks `macID` for one screen of rows first: its list was long (over
     /// `progressiveRows`) and cut from a snapshot the last time it was read whole, and the
     /// progressive read is on. A Mac not read yet, a short list and an older Mac are asked as before.
+    ///
+    /// Off unless `cmuxMobile.workspaces.firstScreen` is set: the request was measured against the
+    /// real daemon (the list bench), and the read that follows it has not been checked on screen yet.
     nonisolated static func asksScreenful(_ macID: String) -> Bool {
-        progressiveEnabled && UserDefaults.standard.stringArray(forKey: longMacsKey)?.contains(macID) == true
+        progressiveEnabled && UserDefaults.standard.bool(forKey: "cmuxMobile.workspaces.firstScreen")
+            && UserDefaults.standard.stringArray(forKey: longMacsKey)?.contains(macID) == true
     }
 
     nonisolated static func noteLong(_ long: Bool, macID: String) {
