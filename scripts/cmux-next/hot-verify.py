@@ -2269,6 +2269,8 @@ def unshipped_edit_key(tree: Path) -> str | None:
     probe run 48491866490, 2026-12-10: apply 18.5 s of its 19.3 s for a fixture edit on the Nightly's commit)."""
     if os.environ.get("CMUX_WEB_BUN_VERSION") or os.environ.get("CMUX_WEB_NODE_VERSION"):
         return None
+    if not (tree / ".git").exists():
+        return None
     try:
         head = git(tree, "rev-parse", "--verify", "HEAD^{commit}")
         if not SHA.fullmatch(head):
