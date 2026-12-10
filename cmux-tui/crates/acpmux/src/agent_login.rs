@@ -1079,11 +1079,8 @@ pub(crate) fn google_oauth_status(
 ) -> Result<Value, LoginError> {
     machine.refuse_shared()?;
     let store = cli.store(agent);
-    let has_file =
-        |path: PathBuf| std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() > 0);
     let signed_in = match agent {
-        Agent::Antigravity => antigravity_token_paths(cli, &store).into_iter().any(has_file),
-        Agent::Gemini => has_file(store.join("oauth_creds.json")),
+        Agent::Antigravity | Agent::Gemini => google_account::signed_in(cli, agent, &store),
         _ => return Err(LoginError::new(reason::UNSUPPORTED, "unsupported machine login")),
     };
     let api_key = cli.var("GEMINI_API_KEY").is_some()

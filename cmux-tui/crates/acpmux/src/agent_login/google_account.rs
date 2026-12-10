@@ -21,6 +21,18 @@ pub(crate) struct GoogleAccount {
     pub(crate) others: Vec<String>,
 }
 
+/// Whether `agent` has its own Google OAuth login in `store`.
+pub(crate) fn signed_in(cli: &Cli, agent: Agent, store: &Path) -> bool {
+    let has_file = |path: &Path| {
+        std::fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
+    };
+    match agent {
+        Agent::Antigravity => antigravity_token_paths(cli, store).iter().any(|path| has_file(path)),
+        Agent::Gemini => has_file(&store.join("oauth_creds.json")),
+        _ => false,
+    }
+}
+
 /// The account for `agent` with its store at `store` (`~/.gemini` or `$GEMINI_HOME`).
 pub(crate) fn read(cli: &Cli, agent: Agent, store: &Path) -> GoogleAccount {
     let listed = std::fs::read_to_string(store.join("google_accounts.json"))
@@ -43,6 +55,21 @@ pub(crate) fn read(cli: &Cli, agent: Agent, store: &Path) -> GoogleAccount {
         }
     }
     GoogleAccount { email, others }
+}
+
+/// The `/status` label for a Google OAuth account. A remembered Gemini account cannot label an
+/// Antigravity chat after Antigravity itself has signed out.
+pub(crate) fn auth_source(cli: &Cli, agent: Agent) -> Option<String> {
+    let store = cli.store(agent);
+    if !signed_in(cli, agent, &store) {
+        return None;
+    }
+    let account = read(cli, agent, &store);
+    let email = account.email?;
+    Some(match account.others.len() {
+        0 => format!("{email} (Google account)"),
+        n => format!("{email} (Google account; {n} more on this machine)"),
+    })
 }
 
 fn text(v: Option<&Value>) -> Option<String> {
@@ -133,5 +160,18 @@ mod tests {
     fn nothing_signed_in_names_no_account() {
         let d = tempfile::tempdir().unwrap();
         assert_eq!(read(&cli_at(d.path()), Agent::Gemini, d.path()), GoogleAccount::default());
+    }
+
+    #[test]
+    fn signed_out_antigravity_does_not_use_geminis_remembered_account() {
+        let d = tempfile::tempdir().unwrap();
+        let mut cli = cli_at(d.path());
+        cli.env.insert("GEMINI_HOME".into(), d.path().display().to_string());
+        std::fs::write(
+            d.path().join("google_accounts.json"),
+            r#"{"active":"home@gmail.com","old":["work@corp.com"]}"#,
+        )
+        .unwrap();
+        assert_eq!(auth_source(&cli, Agent::Antigravity), None);
     }
 }
