@@ -142,7 +142,7 @@ const faqTags = {
 
 function BrowserChipIcon() {
   return (
-    <svg width="17" height="17" viewBox="0 0 135.47 135.47" aria-hidden="true">
+    <svg width="13" height="13" viewBox="0 0 135.47 135.47" aria-hidden="true">
       <path
         d="m67.733 67.733 29.33 16.933-29.33 50.8c37.408 0 67.733-30.325 67.733-67.733 0-12.341-3.3168-23.901-9.0837-33.867h-58.65z"
         fill="#afccf9"
@@ -184,8 +184,8 @@ function HeroSubtitle({ subtitle, className }: { subtitle: string; className: st
         <img
           src="/next/live/ghostty-icon.png"
           alt=""
-          width={31}
-          height={31}
+          width={24}
+          height={24}
           className="next-chip-ghostty-img"
           draggable={false}
         />
@@ -193,16 +193,16 @@ function HeroSubtitle({ subtitle, className }: { subtitle: string; className: st
       terminals, agent chats{" "}
       <span className="next-chip-stack" aria-hidden="true">
         <span className="next-chip next-chip-tilt-l">
-          <ClaudeMark size={14} />
+          <ClaudeMark size={11} />
         </span>
         <span className="next-chip next-chip-tilt-s">
-          <OpenAIMark size={14} className="text-foreground" />
+          <OpenAIMark size={11} className="text-foreground" />
         </span>
         <span className="next-chip next-chip-tilt-r">
-          <GeminiMark size={14} idSuffix="hero" />
+          <GeminiMark size={11} idSuffix="hero" />
         </span>
         <span className="next-chip next-chip-tilt-s">
-          <OpenCodeMark size={12} className="text-foreground" />
+          <OpenCodeMark size={9} className="text-foreground" />
         </span>
       </span>
       , and Chromium{" "}

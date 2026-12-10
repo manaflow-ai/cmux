@@ -286,13 +286,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 7px;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
   background: var(--next-chip-bg);
   box-shadow: inset 0 0 0 1px var(--next-chip-ring), var(--next-chip-shadow);
-  vertical-align: middle;
-  margin: -2px 2px 0;
+  /* Small enough to sit inside the 24px text line, so the subtitle keeps
+     the home page's size and wrap. */
+  vertical-align: -4px;
+  margin: 0 1px;
   position: relative;
   cursor: pointer;
   z-index: 1;
@@ -313,8 +315,8 @@
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
-  width: 31px;
-  height: 31px;
+  width: 24px;
+  height: 24px;
   max-width: none;
   object-fit: contain;
   display: block;
@@ -325,8 +327,8 @@
 .next-chip-stack {
   display: inline-flex;
   align-items: center;
-  vertical-align: middle;
-  margin: -2px 5px 0;
+  vertical-align: -4px;
+  margin: 0 3px;
 }
 
 .next-chip-stack .next-chip {
@@ -334,7 +336,7 @@
 }
 
 .next-chip-stack .next-chip + .next-chip {
-  margin-left: -6px;
+  margin-left: -5px;
 }
 
 .next-chip-stack .next-chip:nth-child(1) {
@@ -444,18 +446,18 @@
 .next-hero-stage {
   position: relative;
   overflow: visible;
-  padding: 28px 24px 44px;
+  padding: 28px 24px 16px;
 }
 
 @media (min-width: 640px) {
   .next-hero-stage {
-    padding: 36px 40px 56px;
+    padding: 36px 40px 20px;
   }
 }
 
 @media (min-width: 1024px) {
   .next-hero-stage {
-    padding: 44px 64px 68px;
+    padding: 44px 64px 24px;
   }
 }
 
