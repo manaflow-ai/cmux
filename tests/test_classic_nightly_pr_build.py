@@ -3,7 +3,7 @@
 
 classic-pr-build.yml must compile what nightly.yml compiles, for each
 architecture it ships, route Swift the way ci.yml's release_build area does,
-and stay advisory.
+and require a passing verdict when they run.
 """
 
 from __future__ import annotations
@@ -53,11 +53,18 @@ class ClassicNightlyPrBuildTest(unittest.TestCase):
         self.assertIn("--script scripts/ci/classic-nightly-release-compile.sh", WORKFLOW)
         self.assertIn("--arg=--archs --arg=\"$ARCH\"", WORKFLOW)
 
-    def test_every_job_is_advisory(self) -> None:
+    def test_every_job_is_required(self) -> None:
         names = re.findall(r"^    name: (.+)$", WORKFLOW, re.M)
         self.assertEqual(len(names), 3)
         for name in names:
-            self.assertTrue(name.endswith("(advisory)"), name)
+            self.assertFalse(name.endswith("(advisory)"), name)
+
+    def test_fleet_verdict_failures_fail_the_job(self) -> None:
+        self.assertIn("cmux-ci is not installed", WORKFLOW)
+        self.assertIn("exit 1", WORKFLOW)
+        self.assertIn('69|75|124)', WORKFLOW)
+        self.assertIn('exit "$status"', WORKFLOW)
+        self.assertNotIn("not judged", WORKFLOW)
 
     def test_gateway_jobs_are_fleet_clients(self) -> None:
         # The gateway runner's hook refuses any job whose id does not end in
