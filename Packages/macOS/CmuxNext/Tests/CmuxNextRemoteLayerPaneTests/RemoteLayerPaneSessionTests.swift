@@ -1,0 +1,296 @@
+import AppKit
+@testable import CmuxNextRemoteLayerPane
+import CmuxNextWakeupsTestSupport
+import CmuxRemoteLayerWire
+import Darwin
+import Synchronization
+import Testing
+
+/// An any-content pane's session against a stand-in helper: a socket pair the test speaks the protocol on, and exits
+/// the test reports. No helper process runs, so each state (starting, running, not responding, crashed, quit, paused)
+/// is reached on purpose, and cmux's side is what is tested.
+@MainActor @Suite(.serialized)
+struct RemoteLayerPaneSessionTests {
+    /// The helper's end of the pane: what cmux sent, and a way to answer.
+    final class StandInHelper: Sendable {
+        private let received = Mutex<[RemoteLayerMessage]>([])
+        private let closed = Mutex<RemoteLayerChannel.CloseReason?>(nil)
+        private let channel = Mutex<RemoteLayerChannel?>(nil)
+        let fd: Int32
+
+        init(fd: Int32) {
+            self.fd = fd
+        }
+
+        func open() {
+            let made = RemoteLayerChannel(fd: fd, queue: DispatchQueue(label: "test.helper"), onMessage: { [weak self] message in
+                self?.received.withLock { $0.append(message) }
+            }, onClose: { [weak self] reason in
+                self?.closed.withLock { $0 = reason }
+            })
+            channel.withLock { $0 = made }
+        }
+
+        var messages: [RemoteLayerMessage] { received.withLock { $0 } }
+        var closeReason: RemoteLayerChannel.CloseReason? { closed.withLock { $0 } }
+
+        func send(_ message: RemoteLayerMessage) {
+            _ = channel.withLock { $0?.send(message) }
+        }
+
+        /// Raw bytes, for a helper that breaks the protocol.
+        func write(_ text: String) {
+            _ = text.withCString { Darwin.write(fd, $0, strlen($0)) }
+        }
+
+        func close() {
+            channel.withLock { $0?.close() }
+        }
+    }
+
+    /// Hands out a socket pair per start; exits are reported by the test.
+    final class StandInLauncher: RemoteLayerHelperLaunching {
+        enum Refusal: Error { case refused }
+        private let state = Mutex<(helpers: [StandInHelper], exits: [pid_t: @Sendable (RemoteLayerHelperExit) -> Void], refuse: Bool)>(([], [:], false))
+        let pid: pid_t
+
+        /// `pid` 0 is an attached helper (no process); another pid is only reported, never signalled by the test.
+        init(pid: pid_t = 0) {
+            self.pid = pid
+        }
+
+        var helpers: [StandInHelper] { state.withLock { $0.helpers } }
+        func refuseStarts() { state.withLock { $0.refuse = true } }
+
+        func start(_ source: RemoteLayerHelperSource) async throws -> RemoteLayerHelperHandle {
+            if state.withLock({ $0.refuse }) { throw Refusal.refused }
+            var pair: [Int32] = [-1, -1]
+            guard socketpair(AF_UNIX, SOCK_STREAM, 0, &pair) == 0 else { throw Refusal.refused }
+            let helper = StandInHelper(fd: pair[1])
+            helper.open()
+            state.withLock { $0.helpers.append(helper) }
+            return RemoteLayerHelperHandle(fd: pair[0], pid: pid)
+        }
+
+        func watchExit(of pid: pid_t, ended: @escaping @Sendable (RemoteLayerHelperExit) -> Void) {
+            state.withLock { $0.exits[pid] = ended }
+        }
+
+        func exit(_ exit: RemoteLayerHelperExit) {
+            let ended = state.withLock { $0.exits.removeValue(forKey: pid) }
+            ended?(exit)
+        }
+    }
+
+    static let source = RemoteLayerHelperSource.launch(path: "/Applications/Stand In.app", arguments: ["--flag"])
+
+    /// The session's view in a window, so it can say hello (the first message needs the pane's size and place).
+    static func host(_ session: RemoteLayerPaneSession) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 480, height: 320), styleMask: [.borderless],
+                              backing: .buffered, defer: true)
+        session.view.frame = NSRect(x: 0, y: 0, width: 480, height: 320)
+        window.contentView?.addSubview(session.view)
+        return window
+    }
+
+    static func until(_ condition: @MainActor () -> Bool, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !condition() {
+            guard ContinuousClock.now < deadline else {
+                Issue.record("timed out", sourceLocation: sourceLocation)
+                return
+            }
+            try await Task.sleep(for: .milliseconds(10)) // test: polls a condition, with a deadline
+        }
+    }
+
+    /// A session whose stand-in helper is connected and has said hello back.
+    static func running(_ launcher: StandInLauncher, clock: any Clock<Duration> = ContinuousClock())
+        async throws -> (RemoteLayerPaneSession, StandInHelper, NSWindow) {
+        let session = RemoteLayerPaneSession(source: source, launcher: launcher, clock: clock)
+        let window = host(session)
+        try await until { launcher.helpers.count == 1 }
+        let helper = try #require(launcher.helpers.first)
+        try await until { helper.messages.contains { $0.type == "hello" } }
+        helper.send(.ready(.init(pid: 42, name: "Stand In")))
+        helper.send(.context(.init(id: 77)))
+        try await until { session.phase == .running }
+        return (session, helper, window)
+    }
+
+    @Test func aRestoredPaneWaitsForThePerson() async throws {
+        let launcher = StandInLauncher()
+        let session = RemoteLayerPaneSession(source: Self.source, restored: true, launcher: launcher)
+        #expect(session.phase == .paused)
+        #expect(session.view.statusState == "paused")
+        try await Task.sleep(for: .milliseconds(50)) // test: proves nothing starts by itself
+        #expect(launcher.helpers.isEmpty)
+        session.start()
+        #expect(session.phase == .starting)
+        try await Self.until { launcher.helpers.count == 1 }
+    }
+
+    @Test func anEmptyPaneStartsNothing() {
+        let session = RemoteLayerPaneSession(source: nil, launcher: StandInLauncher())
+        #expect(session.phase == .empty)
+        #expect(session.view.statusState == "empty")
+    }
+
+    @Test func helloCarriesThePaneAndTheContextShowsIt() async throws {
+        let launcher = StandInLauncher()
+        let (session, helper, window) = try await Self.running(launcher)
+        guard case .hello(let hello) = try #require(helper.messages.first) else {
+            Issue.record("the first message is not hello")
+            return
+        }
+        #expect(hello.geometry.width == 480)
+        #expect(hello.geometry.height == 320)
+        #expect(session.view.contextID == 77)
+        #expect(session.view.statusState == "running")
+        #expect(session.tabTitle == "Stand In")
+        window.close()
+    }
+
+    @Test func contextZeroKeepsThePaneStarting() async throws {
+        let launcher = StandInLauncher()
+        let session = RemoteLayerPaneSession(source: Self.source, launcher: launcher)
+        let window = Self.host(session)
+        try await Self.until { launcher.helpers.count == 1 }
+        let helper = try #require(launcher.helpers.first)
+        helper.send(.context(.init(id: 0)))
+        helper.send(.title(.init(text: "after")))
+        try await Self.until { session.title == "after" }
+        #expect(session.phase == .starting)
+        window.close()
+    }
+
+    @Test func anotherProtocolVersionEndsTheHelperAsACrash() async throws {
+        let launcher = StandInLauncher()
+        let session = RemoteLayerPaneSession(source: Self.source, launcher: launcher)
+        let window = Self.host(session)
+        try await Self.until { launcher.helpers.count == 1 }
+        launcher.helpers.first?.send(.ready(.init(version: remoteLayerProtocolVersion + 1, pid: 1, name: "Future")))
+        try await Self.until { if case .ended(_, true) = session.phase { true } else { false } }
+        #expect(session.view.statusState == "crashed")
+        #expect(session.lastError?.contains("protocol") == true)
+        window.close()
+    }
+
+    @Test func aBrokenLineEndsTheHelperAsACrash() async throws {
+        let launcher = StandInLauncher()
+        let (session, helper, window) = try await Self.running(launcher)
+        helper.write("this is not a message\n")
+        try await Self.until { if case .ended(_, true) = session.phase { true } else { false } }
+        #expect(session.view.contextID == 0)
+        window.close()
+    }
+
+    @Test func aHelperThatStopsAnsweringIsNotRespondingThenRecovers() async throws {
+        let clock = ManualClock()
+        let launcher = StandInLauncher()
+        let (session, helper, window) = try await Self.running(launcher, clock: clock)
+        // The ping after hello is unanswered: its deadline passes.
+        try await clock.waitForSleeper()
+        clock.advance(by: RemoteLayerPaneSession.hangTimeout)
+        try await Self.until { session.phase == .notResponding }
+        #expect(session.view.statusState == "not_responding")
+        #expect(session.view.contextID == 77)  // the last picture stays, dimmed
+        let seq = try #require(helper.messages.compactMap(\.inputSequence).max())
+        helper.send(.ack(.init(seq: seq)))
+        try await Self.until { session.phase == .running }
+        window.close()
+    }
+
+    @Test func anAnsweredPingIsNoHang() async throws {
+        let clock = ManualClock()
+        let launcher = StandInLauncher()
+        let (session, helper, window) = try await Self.running(launcher, clock: clock)
+        let seq = try #require(helper.messages.compactMap(\.inputSequence).max())
+        helper.send(.ack(.init(seq: seq)))
+        helper.send(.title(.init(text: "acked")))
+        try await Self.until { session.title == "acked" }
+        clock.advance(by: RemoteLayerPaneSession.hangTimeout * 2)
+        try await Task.sleep(for: .milliseconds(50)) // test: a cancelled deadline must not fire
+        #expect(session.phase == .running)
+        window.close()
+    }
+
+    @Test(arguments: [
+        (RemoteLayerHelperExit.signaled(SIGSEGV), true, "crashed"),
+        (RemoteLayerHelperExit.exited(3), true, "crashed"),
+        (RemoteLayerHelperExit.exited(0), false, "ended"),
+    ])
+    func anExitShowsItsState(exit: RemoteLayerHelperExit, crashed: Bool, shown: String) async throws {
+        let launcher = StandInLauncher(pid: 999_999)
+        let (session, _, window) = try await Self.running(launcher)
+        launcher.exit(exit)
+        try await Self.until { if case .ended = session.phase { true } else { false } }
+        guard case .ended(_, let wasCrash) = session.phase else { return }
+        #expect(wasCrash == crashed)
+        #expect(session.view.statusState == shown)
+        #expect(session.view.contextID == 0)
+        #expect(session.exits == [exit.description])
+        window.close()
+    }
+
+    @Test func aReportedErrorDoesNotMakeACleanQuitACrash() async throws {
+        let launcher = StandInLauncher(pid: 999_999)
+        let (session, helper, window) = try await Self.running(launcher)
+        helper.send(.error(.init(message: "a file was missing", fatal: false)))
+        try await Self.until { session.lastError == "a file was missing" }
+        launcher.exit(.exited(0))
+        try await Self.until { if case .ended = session.phase { true } else { false } }
+        #expect(session.phase == .ended(reason: RemoteLayerHelperExit.exited(0).description, crashed: false))
+        window.close()
+    }
+
+    @Test func forceQuitOfAnAttachedHelperIsACrash() async throws {
+        let launcher = StandInLauncher()
+        let (session, _, window) = try await Self.running(launcher)
+        #expect(session.forceQuit() == 0)
+        try await Self.until { if case .ended = session.phase { true } else { false } }
+        #expect(session.phase == .ended(reason: RemoteLayerStrings.forcedToQuit, crashed: true))
+        window.close()
+    }
+
+    @Test func aHelperThatCannotStartIsACrashAndCanBeReopened() async throws {
+        let launcher = StandInLauncher()
+        launcher.refuseStarts()
+        let session = RemoteLayerPaneSession(source: Self.source, launcher: launcher)
+        try await Self.until { if case .ended(_, true) = session.phase { true } else { false } }
+        #expect(session.starts == 1)
+        session.start()
+        #expect(session.starts == 2)
+    }
+
+    @Test func closingThePaneTellsTheHelperToQuit() async throws {
+        let launcher = StandInLauncher()
+        let (session, helper, window) = try await Self.running(launcher)
+        session.close()
+        try await Self.until { helper.messages.contains { $0.type == "quit" } }
+        try await Self.until { helper.closeReason == .endOfStream }
+        #expect(session.phase == .paused)
+        window.close()
+    }
+
+    @Test func routesRoundTrip() {
+        let sources: [RemoteLayerHelperSource] = [Self.source, .launch(path: "/usr/local/bin/tool", arguments: []),
+                                                  .attach(socket: "/tmp/helper.sock")]
+        for source in sources { #expect(RemoteLayerHelperSource(route: source.route) == source) }
+        #expect(RemoteLayerHelperSource(route: "launch:") == nil)
+        #expect(RemoteLayerHelperSource(route: "exec:/bin/sh") == nil)
+        #expect(Self.source.displayName == "Stand In")
+        #expect(RemoteLayerHelperSource.attach(socket: "/tmp/helper.sock").displayName == "helper.sock")
+    }
+
+    @Test func openParametersNameTheHelper() throws {
+        let bundle = URL(filePath: "/Applications/cmux DEV.app", directoryHint: .isDirectory)
+        #expect(try RemoteLayerPanes.source(["path": "/bin/tool", "args": ["-v"]], appBundle: bundle)
+            == .launch(path: "/bin/tool", arguments: ["-v"]))
+        #expect(try RemoteLayerPanes.source(["socket": "/tmp/s"], appBundle: bundle) == .attach(socket: "/tmp/s"))
+        #expect(try RemoteLayerPanes.source(["empty": true], appBundle: bundle) == nil)
+        let sample = try RemoteLayerPanes.source(["sample": true], appBundle: bundle)
+        #expect(sample?.route.hasSuffix("Contents/Library/RemoteLayerSample/cmux-remote-layer-sample") == true)
+        #expect(throws: RemoteLayerPanes.OpenError.self) { try RemoteLayerPanes.source([:], appBundle: bundle) }
+    }
+}

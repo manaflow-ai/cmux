@@ -44,9 +44,14 @@ final class RemoteLayerWindow: NSWindow {
     var contextID: UInt32 {
         guard var layer = contentView?.layer else { return 0 }
         while let parent = layer.superlayer { layer = parent }
+        // crash-allow: `responds(to:)` is checked first; a missing SPI or key reads as no context (0), never a trap
         let selector = NSSelectorFromString("context")
+        // crash-allow: checked with `responds(to:)` before the key is read
+        let idSelector = NSSelectorFromString("contextId")
         guard layer.responds(to: selector), let context = layer.perform(selector)?.takeUnretainedValue() as? NSObject,
-              let id = context.value(forKey: "contextId") as? NSNumber else { return 0 }
+              context.responds(to: idSelector) else { return 0 }
+        // crash-allow: the key was checked just above (`responds(to:)`), and the result is cast with `as?`
+        guard let id = context.value(forKey: "contextId") as? NSNumber else { return 0 }
         return id.uint32Value
     }
 

@@ -10,6 +10,7 @@ import os
 /// reading (hung, or stuck in a loop) and the channel closes with ``CloseReason/peerStoppedReading``. A line past
 /// ``RemoteLayerFraming/maxLine`` or a line that is no message closes it with ``CloseReason/protocolError(_:)``.
 /// `onMessage` and `onClose` run on `queue`; `onClose` runs once.
+// crash-allow: mutable state is the lock's `State`; `framing` is touched on `ioQueue` only, the rest is immutable
 public final class RemoteLayerChannel: @unchecked Sendable {
     /// 4 MiB of unread messages: thousands of input events, or a large drop.
     public static let maxPending = 4 * 1024 * 1024
@@ -146,16 +147,24 @@ public final class RemoteLayerChannel: @unchecked Sendable {
             guard fd >= 0 else { return }
             let count = chunk.withUnsafeMutableBytes { Darwin.read(fd, $0.baseAddress, $0.count) }
             if count > 0 {
-                let messages: [RemoteLayerMessage]
+                var messages: [RemoteLayerMessage] = []
+                let failure: RemoteLayerFraming.Failure?
                 do {
-                    messages = try framing.feed(Data(chunk[0..<count]))
+                    try framing.feed(Data(chunk[0..<count]), into: &messages)
+                    failure = nil
                 } catch {
-                    close(.protocolError(error == .lineTooLong ? "a line longer than \(RemoteLayerFraming.maxLine) bytes" : "\(error)"))
-                    return
+                    failure = error
                 }
+                // The messages before a bad line are delivered, then the close: what arrives never depends on how
+                // the bytes were split into reads.
                 if !messages.isEmpty {
                     let onMessage = onMessage
-                    deliveryQueue.async { messages.forEach(onMessage) }
+                    let delivered = messages
+                    deliveryQueue.async { delivered.forEach(onMessage) }
+                }
+                if let failure {
+                    close(.protocolError(failure == .lineTooLong ? "a line longer than \(RemoteLayerFraming.maxLine) bytes" : "\(failure)"))
+                    return
                 }
                 continue
             }

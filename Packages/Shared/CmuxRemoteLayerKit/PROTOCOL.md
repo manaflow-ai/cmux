@@ -1,0 +1,297 @@
+# Any-content panes: protocol and SDK
+
+## Overview
+
+An any-content pane shows another program's view inside cmux. The program, a helper, is its own process: it draws
+its view into a Core Animation context it owns and tells cmux that context's id. cmux shows the context in a pane
+through a `CALayerHost`, so the picture moves, clips and resizes with the pane, and sends everything the person does
+in the pane (mouse, keys, text, scrolls, gestures, drops, accessibility actions) to the helper over one Unix socket.
+If the helper crashes, hangs or misbehaves, the pane says so and cmux keeps running.
+
+The package has three products:
+
+| Product | What it is |
+| --- | --- |
+| `CmuxRemoteLayerWire` | The messages and their framing. Foundation only; cmux and Swift helpers both use it. |
+| `CmuxRemoteLayerKit` | The helper SDK: `RemoteLayerHelper` hosts an `NSView` and replays cmux's input on it. |
+| `cmux-remote-layer-sample` | The sample helper. |
+
+## Versions
+
+The protocol version is `1` (`remoteLayerProtocolVersion`). cmux sends it in `hello`; the helper sends its own in
+`ready`. cmux compares the two exactly: a helper whose `ready.version` differs is ended, and the pane shows it as
+crashed with "the helper speaks protocol N, cmux 1".
+
+Messages with a `t` the reader doesn't know are skipped, and extra keys in a known message are ignored. New message
+types and new optional fields can therefore be added without a version change. Changing or removing a field, or
+adding a required one, needs a new version.
+
+## Connecting
+
+A helper reaches cmux one of two ways. The SDK's `run()` picks the right one from the environment.
+
+**cmux starts the helper.** cmux makes a socket pair and starts the helper with one end as file descriptor 3, and
+sets `CMUX_REMOTE_LAYER_FD=3`. The helper's stdin is `/dev/null`; stdout and stderr are cmux's. When the socket
+closes, the helper should exit (the SDK does, with status 0).
+
+**The helper is already running.** The helper listens on a Unix socket, given as `CMUX_REMOTE_LAYER_LISTEN` or
+`--listen PATH`, and cmux connects to it. The SDK's listener:
+
+- removes any file at the path, binds, sets the socket file to mode `0600`, and listens with a backlog of 1;
+- accepts only a peer whose user id (`getpeereid`) is its own, and closes any other connection;
+- serves one pane at a time; when that pane closes, it waits for the next connection.
+
+cmux checks the same thing from its side: after connecting, it refuses a helper that runs as another user.
+
+## Wire format
+
+- One message per line: a JSON object followed by `\n` (newline-delimited JSON). Empty lines are skipped.
+- The key `t` names the message type. The other keys of the same object are its fields; there is no nested payload.
+- Every field in the tables below is required unless it is marked optional. A known message missing a field, or a
+  line that isn't a JSON object with a string `t`, is a protocol error.
+- A line may be at most 8 MiB (`RemoteLayerFraming.maxLine`). A longer line is a protocol error.
+- An unknown `t` is skipped, never an error.
+- Coordinates are in points, measured from the pane's top-left corner, unless a field says otherwise.
+- `modifiers` is `NSEvent.ModifierFlags.rawValue`. Phases are `NSEvent.Phase.rawValue`. Drag operations are
+  `NSDragOperation.rawValue`.
+
+```json
+{"t":"ready","version":1,"pid":4242,"name":"Color Picker"}
+{"t":"context","id":2193827}
+{"t":"ack","seq":1}
+```
+
+## Messages
+
+### cmux to helper
+
+| `t` | Fields | Meaning |
+| --- | --- | --- |
+| `hello` | `version`, `geometry` (object), `appearance` (object), `focused`, `active` | The first message cmux sends, once the pane has a window and a size. `geometry` and `appearance` have the fields of the messages below, without `t`. |
+| `geometry` | `width`, `height`, `screenX`, `screenY`, `scale` | The pane's size in points, its bottom-left corner in AppKit screen coordinates, and its screen's backing scale. Size your view to `width` x `height` and draw at `scale`. |
+| `appearance` | `dark`, `background`, `foreground`, `accent` | Light or dark, and the theme's colors as `#rrggbb`, so the helper can match the pane around it. |
+| `focus` | `focused` | The pane got or lost cmux's keyboard. |
+| `activation` | `active` | cmux's window holding the pane is key in the active cmux. Draw controls active or inactive to match. |
+| `mouse` | `seq`, `kind`, `x`, `y`, `button`, `buttonNumber`, `clicks`, `modifiers`, `pressure` | `kind` is `down`, `up`, `dragged`, `moved`, `entered` or `exited`. `button` is 0 left, 1 right, 2 other (see `buttonNumber`). `clicks` is set for `down` and `up`. |
+| `scroll` | `seq`, `x`, `y`, `dx`, `dy`, `precise`, `phase`, `momentum`, `modifiers` | `dx`, `dy` as `scrollingDeltaX/Y`; `precise` for a trackpad or Magic Mouse; `phase` the touch phase and `momentum` the inertia phase. |
+| `gesture` | `seq`, `kind`, `x`, `y`, `phase`, `magnification`, `rotation`, `dx`, `dy`, `pressure`, `stage`, `modifiers` | `kind` is `magnify` (`magnification`), `rotate` (`rotation`, degrees), `swipe` (`dx`, `dy`: -1, 0 or 1), `smartMagnify`, or `pressure` (`pressure` 0 to 1 within `stage`: 0 none, 1 click, 2 force click). Unused fields are 0. |
+| `key` | `seq`, `kind`, `keyCode`, `characters`, `charactersIgnoringModifiers`, `modifiers`, `isRepeat` | A raw key: `kind` is `down`, `up` or `flagsChanged`. Sent when the helper's focused view doesn't take text, and for shortcuts cmux doesn't own. |
+| `text` | `seq`, `op`, `text`, `command`, `selectedLocation`, `selectedLength`, `replacementLocation`, `replacementLength` | The result of cmux's input method, for a focused view that takes text. `op` is `insert`, `mark` (composition), `unmark`, or `command` (`command` is a selector such as `insertNewline:` or `deleteBackward:`). Ranges use `NSNotFound` for "none", as AppKit does. |
+| `edit` | `seq`, `action` | An Edit action aimed at the pane: `copy:`, `cut:`, `paste:`, `selectAll:`, `undo:`, `redo:` or `delete:`. Send it down your responder chain. |
+| `drag` | `seq`, `phase`, `x`, `y`, `operations`, `items` | A drag over the pane. `phase` is `enter`, `update`, `exit` or `drop`. `operations` is what the source allows. `items` (on `enter` and `drop` only) holds the first pasteboard item, one entry per type: `{type, string?, base64?}`, with `type` a UTI such as `public.file-url`. |
+| `axAction` | `seq`, `id`, `verb` | An assistive app acted on node `id` of your last `axTree`. `verb` is `press`, `focus`, `increment` or `decrement`. |
+| `ping` | `seq` | A liveness check. Answer with `ack` from your main thread. |
+| `quit` | none | The pane is closing. cmux closes the socket right after sending it. |
+
+### Helper to cmux
+
+| `t` | Fields | Meaning |
+| --- | --- | --- |
+| `ready` | `version`, `pid`, `name` | The helper is up. Send it first. `name` names the tab until a `title` arrives. |
+| `context` | `id` | The Core Animation context cmux should show (see [The context](#the-context)). `0` shows nothing. Send it again whenever the id changes. |
+| `ack` | `seq` | Input up to and including `seq` has been handled. |
+| `cursor` | `name`, `png` (optional), `hotX`, `hotY` | The pointer's look over the pane. `name` is one of `arrow`, `iBeam`, `pointingHand`, `openHand`, `closedHand`, `crosshair`, `resizeLeftRight`, `resizeUpDown`, `operationNotAllowed`, `dragCopy`, `dragLink`, `contextualMenu`, `iBeamVertical`, `disappearingItem`, or `custom` with a base64 PNG in `png` and its hot spot in points. Unknown names show the arrow. |
+| `textState` | `accepts`, `hasMarkedText`, `caretX`, `caretY`, `caretWidth`, `caretHeight` | Whether your focused view takes text, whether it has a composition, and the caret's rect. cmux runs its input method only while `accepts` is true, and places the candidate window at the caret. |
+| `dragReply` | `seq`, `operation`, `accepted` | Your answer to `drag` message `seq`: the operation you take, and for a drop whether you took it. |
+| `axTree` | `nodes` | Your accessibility tree, sent whenever it changes. Each node: `id`, `parent` (-1 at the top), `role`, `subrole`, `label`, `value`, `help`, `x`, `y`, `width`, `height`, `enabled`, `focused`, `actions` (verbs). cmux shows the nodes as the pane's accessibility children. |
+| `title` | `text` | The tab's title. An empty string goes back to `ready.name`. |
+| `error` | `message`, `fatal` | cmux shows `message` in a banner over the pane. With `fatal` true, cmux ends the helper and shows the pane as crashed. |
+
+## The context
+
+cmux shows a helper's picture with `CALayerHost`, a QuartzCore layer that displays the root layer of another
+process's Core Animation context, given that context's 32-bit id. The id is `-[CAContext contextId]`. Both classes are
+private QuartzCore API; browsers use the same pair to show content drawn in another process.
+
+What this means for a helper:
+
+- You need a `CAContext` whose root layer is your view's layer tree. The SDK gets one for free: the view lives in a
+  borderless `NSWindow`, and the id is read from the window's root layer (`-[CALayer context]`, then `contextId`).
+- The window is never seen. Its alpha is 0, it ignores mouse events, it never becomes key or main, and it sits at the
+  pane's place on screen only so it draws at that screen's scale.
+- cmux puts the hosted layer at the pane's bottom-left corner, anchored at its origin, and clips it to the pane.
+  Size your root layer to the pane's `width` x `height` in points.
+- If the id changes (the window was recreated, for example), send `context` again. cmux swaps the picture without
+  an animation.
+
+## Opening a pane
+
+Panes are opened over cmux's control socket, for example with `cmux rpc METHOD 'JSON'`.
+
+**`remoteLayer.open`** opens a new pane tab after the selected tab of a pane. It returns `{"tab": KEY}` or
+`{"error": ...}`. Parameters, checked in this order:
+
+| Parameter | Meaning |
+| --- | --- |
+| `path` (+ `args`) | Start this executable or `.app` bundle (its `CFBundleExecutable`) with these arguments. `~` is expanded. |
+| `socket` | Connect to a helper listening on this Unix socket. `~` is expanded. |
+| `sample: true` | Start the sample helper. Only development builds carry it. |
+| `empty: true` | An empty pane with a "Choose Helper..." button. |
+| `pane` | The pane to open in (optional; default the focused pane of the active window). |
+| `focus` | Whether to focus the new tab (optional; default true). |
+
+```sh
+cmux rpc remoteLayer.open '{"path": "~/bin/my-helper", "args": ["--theme", "auto"]}'
+cmux rpc remoteLayer.open '{"socket": "~/Library/Caches/my-helper.sock"}'
+```
+
+**`remoteLayer.state`** with `{"tab": KEY}` returns one pane's state, or every pane's under `tabs`: `phase`, `name`,
+`title`, `pid`, `context_id`, `starts`, `exits`, `error`, `sent_seq`, `acked_seq`, `route`, and what the pane shows
+(text input, cursor, accessibility node count, focus, size, scale, dark).
+
+**`debug.remote_layer`**, in development builds only, drives a pane for tests without real input devices:
+`{"tab": KEY, "op": OP}` with `op` one of `kill`, `stop` (SIGSTOP), `cont` (SIGCONT), `start`, or `input` with an
+`event` (`click`, `drag`, `move`, `exit`, `scroll`, `magnify`, `rotate`, `swipe`, `smart_magnify`, `pressure`, `key`,
+`text`, `compose`, `edit`, `drop`) and its fields. `tab` may be left out when only one pane exists.
+
+A pane's route (`launch:PATH` or `attach:SOCKET`) is saved with the tab, so the pane comes back after cmux restarts.
+
+## Input and acknowledgements
+
+Every input message (`mouse`, `scroll`, `gesture`, `key`, `text`, `edit`, `drag`, `axAction`, `ping`) carries a
+`seq`. Numbers count up from 1 per connection, shared across all input types. The helper answers each with an `ack`
+once it has handled the input on its main thread. An ack covers every earlier `seq` too.
+
+cmux sends one `ping` right after `hello`, so a helper that never answers counts as not responding even before any
+input arrives.
+
+The not-responding rule: when cmux sends input and no check is running, it starts a 3-second timer for that `seq`.
+If the timer ends before an ack for that `seq`, the pane shows "not responding". If the ack arrived but later input
+is still unacknowledged, a new 3-second timer starts for it. Any ack clears the not-responding state.
+
+Before each input message cmux re-reads the pane's place on screen and sends `geometry` first if it changed (a window
+can move without telling the pane), so anything the helper opens on input lands in the right place.
+
+## Keyboard and text input
+
+- cmux keeps its own shortcuts. Its key router takes every key bound to a cmux action before the pane sees it. Only
+  keys nothing in cmux took reach the helper.
+- Command-C, X, V, A, Z and Shift-Command-Z arrive as `edit` actions, since a helper may have no menu bar. Other
+  Command or Control keys arrive as `key` down events; the SDK offers them to the window's key equivalents, then
+  the main menu, then the first responder.
+- While `textState.accepts` is true, keys go through cmux's own input method. Dead keys, Pinyin, Kana, the emoji
+  viewer and dictation compose in cmux, and the helper gets `text` messages (`mark` while composing, `insert` for the
+  result, `command` for actions such as `insertNewline:`). Key-ups aren't sent in this mode. When the pane loses
+  focus during a composition, cmux sends `unmark`.
+- When `accepts` is false, keys go raw as `key` messages, including key-ups and `flagsChanged`.
+- Keep `textState` current: send it when the focused view changes, when it starts or stops taking text, and when the
+  caret moves.
+
+## States a pane shows
+
+| State | When | What the pane offers |
+| --- | --- | --- |
+| Empty | No helper was chosen. | "Choose Helper...", an open panel for an app or executable. |
+| Paused | The pane came back after cmux restarted. A stored route never starts a program by itself. | "Start NAME". |
+| Starting | The helper was started or reached and hasn't sent `context` yet. | A spinner. |
+| Running | The first `context` arrived. | The helper's picture. A non-fatal `error` shows as a banner over it. |
+| Not responding | Input went unacknowledged for 3 seconds. | The last picture, dimmed, and "Force Quit". |
+| Crashed | The helper ended any way but a clean exit, cmux ended it, or it couldn't start. | The reason, and "Reopen". |
+| Quit | The helper exited with status 0, or an attached helper closed its socket. | "Reopen". |
+
+"Crashed" covers: a signal or nonzero exit status, a launch failure (for example, the path isn't executable or no
+helper is listening at the socket), a version mismatch, a protocol error, a helper that stopped reading, and a fatal
+`error`.
+
+## Isolation and safety
+
+- A helper is a separate process. A crash is an exit the kernel reports to cmux; nothing a helper does runs in cmux.
+- A started helper gets its own process group, so a signal sent to cmux's group never reaches it.
+- Only descriptors 0 to 3 reach a started helper. cmux's own descriptors are close-on-exec. `CMUX_REMOTE_LAYER_LISTEN`
+  is removed from its environment.
+- Writes never block either side. Unread messages queue up to 4 MiB (`RemoteLayerChannel.maxPending`); past that the
+  peer has stopped reading, and the connection closes. cmux then ends the helper.
+- A protocol error (a bad line or one past 8 MiB) closes the connection, and cmux ends the helper.
+- When a pane closes, cmux sends `quit` and closes the socket. A started helper that is still running 2 seconds later
+  is killed with SIGKILL. Force Quit sends SIGKILL at once.
+- cmux doesn't own an attached helper's process. Ending one only closes the socket.
+- Attach works only between processes of the same user, checked on both ends. The helper sees everything typed into
+  its pane, so the socket is its whole surface: keep it `0600`.
+
+## Using the Swift SDK
+
+Add the `CmuxRemoteLayerKit` product (macOS 14 or later) and hand `RemoteLayerHelper` your view:
+
+```swift
+import AppKit
+import CmuxRemoteLayerKit
+
+MainActor.assumeIsolated {
+    let view = PickerView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+    let helper = RemoteLayerHelper(name: "Color Picker", view: view)
+    helper.onTheme = { theme in view.tint = theme.accentColor }
+    helper.run()  // never returns
+}
+```
+
+`run()` connects through `CMUX_REMOTE_LAYER_FD`, or listens at `CMUX_REMOTE_LAYER_LISTEN` or `--listen PATH`. With
+neither, it prints a usage line and exits with status 64.
+
+The SDK does the protocol work: it sends `ready` and `context`, acks every input after the events it caused have been
+handled, and sends `textState`, `cursor` and `axTree` (at most once per run-loop turn) when they change. It replays
+input as AppKit would deliver it: clicks and drags are posted to the app's event queue so control tracking loops
+work, keys go to the window, text goes to the first responder's `NSTextInputClient`, scrolls and gestures go to the
+view under the point, hover drives your tracking areas and cursor rects, and drops reach views registered for the
+dragged types.
+
+Hooks and calls:
+
+| API | Use |
+| --- | --- |
+| `onTheme: (Theme) -> Void` | cmux's look changed (and once on connect). `NSApp.appearance` already follows it. |
+| `onFocus: (Bool) -> Void` | The pane got or lost the keyboard. |
+| `onResize: (NSSize) -> Void` | The pane's size changed; the view is already resized. |
+| `onConnection: (Bool) -> Void` | A pane connected or closed. |
+| `setTitle(_:)` | Sets the tab's title. |
+| `report(_:fatal:)` | Shows an error over the pane; `fatal` ends the helper. |
+
+`RemoteLayerApplication` is the SDK's `NSApplication` subclass; creating a `RemoteLayerHelper` makes it the shared
+application. The helper runs as an accessory app and is never really active, so `RemoteLayerApplication` reports
+cmux's activation instead: AppKit then draws selections and controls active, blinks carets, and delivers a first
+click without `acceptsFirstMouse`, as in one of cmux's own windows. Don't create another `NSApplication` first.
+
+## Writing a helper in another language
+
+You need a process that can own a Core Animation context, which in practice means a macOS app using AppKit or
+QuartzCore. At minimum:
+
+1. Read `CMUX_REMOTE_LAYER_FD` and use that descriptor (or listen as in [Connecting](#connecting)).
+2. Send `ready` with `version: 1`, your pid and a name.
+3. Read `hello` and size your content to its `geometry`, at its `scale`.
+4. Send `context` with the id of a `CAContext` you own, and again whenever it changes.
+5. Answer every input message, including `ping`, with an `ack` of its `seq` from your main thread, within 3 seconds.
+6. Exit when the socket closes or `quit` arrives.
+
+Send every required field, even when it is 0 or empty. Parse numbers as 64-bit integers where they can be large:
+`NSNotFound` in `text` ranges is 9223372036854775807. Everything else (cursor, text state, drags, accessibility,
+titles) is optional, but without `textState` cmux sends raw keys only, and without `dragReply` a drop is offered as a
+copy.
+
+## The sample helper
+
+`cmux-remote-layer-sample` puts every kind of forwarded input on a control and lists each event in a log, so a
+screenshot shows what arrived. It has a text field (input methods work), a button, a checkbox, a slider, a pop-up
+menu, a gesture canvas, a drop zone, a hover zone, a scrolling text view, and the event log. It sets the tab title
+from the text field.
+
+It can also misbehave on purpose, for the pane's states:
+
+- `--start-delay SECONDS` waits before connecting, to show the starting state.
+- "Crash Helper" raises SIGSEGV, to show the crashed state.
+- "Hang Helper" blocks the main thread forever, to show the not-responding state.
+
+Development builds of cmux carry it inside the app and open it with `remoteLayer.open {"sample": true}`.
+
+## Limits
+
+| Limit | Value |
+| --- | --- |
+| One message line | 8 MiB |
+| Unread messages queued for a peer | 4 MiB, then the connection closes |
+| Unacknowledged input before "not responding" | 3 seconds |
+| Time a started helper has to exit after `quit` | 2 seconds, then SIGKILL |
+| Drag data | The first pasteboard item only; non-text data about 4 MiB in total |
+| Custom cursor image | 256 x 256 points, else the arrow |
+| Accessibility tree (SDK) | 2,000 nodes |
+| Panes per listening helper (SDK) | One at a time |
+| Listen socket path | Must fit `sockaddr_un.sun_path` (103 bytes) |

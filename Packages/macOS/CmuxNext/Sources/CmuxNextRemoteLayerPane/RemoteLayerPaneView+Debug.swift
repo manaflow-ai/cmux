@@ -5,7 +5,7 @@ import AppKit
 /// as AppKit calls them for the person's pointer, trackpad and keyboard, so a check needs no real input device and
 /// never moves the person's pointer or focus.
 extension RemoteLayerPaneView {
-    /// One input event through this view's own event methods (`debug.remote_layer` `input`; RemoteLayerControl.swift
+    /// One input event through this view's own event methods (`debug.remote_layer` `input`; the `case`s below
     /// lists the events). Nil, or why it could not.
     public func debugInput(_ params: [String: Any]) -> String? {
         let view = self

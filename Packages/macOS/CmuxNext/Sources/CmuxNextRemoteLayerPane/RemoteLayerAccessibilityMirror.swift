@@ -56,11 +56,13 @@ final class RemoteLayerAccessibilityElement: NSAccessibilityElement {
     override func isAccessibilityElement() -> Bool { true }
 
     override func accessibilityChildren() -> [Any]? {
+        // main-proof: AppKit serves accessibility requests to an element on the main thread
         MainActor.assumeIsolated { childIDs.compactMap { pane?.accessibility.element($0) } }
     }
 
     /// The node's frame (points from the pane's top left) on screen.
     override func accessibilityFrame() -> NSRect {
+        // main-proof: AppKit serves accessibility requests to an element on the main thread
         MainActor.assumeIsolated {
             guard let pane, let window = pane.window else { return .zero }
             let local = NSRect(x: node.x, y: pane.bounds.height - node.y - node.height, width: node.width, height: node.height)
@@ -71,6 +73,7 @@ final class RemoteLayerAccessibilityElement: NSAccessibilityElement {
     private func perform(_ verb: RemoteLayerMessage.AccessibilityVerb) -> Bool {
         guard node.actions.contains(verb) else { return false }
         let id = node.id
+        // main-proof: AppKit serves accessibility requests to an element on the main thread
         return MainActor.assumeIsolated { pane?.session?.send { .accessibilityAction(.init(seq: $0, id: id, verb: verb)) } ?? false }
     }
 

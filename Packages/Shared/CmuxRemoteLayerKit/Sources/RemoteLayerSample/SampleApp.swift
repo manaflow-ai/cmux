@@ -6,21 +6,25 @@ import CmuxRemoteLayerKit
 //   --start-delay SECONDS   wait before connecting (the pane's loading state)
 //   Crash / Hang buttons    end the process with a signal / block its main thread
 
-let arguments = CommandLine.arguments
-func argument(_ name: String) -> String? {
-    arguments.firstIndex(of: name).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
-}
-if let delay = argument("--start-delay").flatMap(Double.init) { Thread.sleep(forTimeInterval: delay) }
-
-MainActor.assumeIsolated {
-    let view = SampleView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
-    let helper = RemoteLayerHelper(name: "Sample Helper", view: view)
-    helper.onTheme = { view.apply($0) }
-    helper.onFocus = { view.log($0 ? "focus: pane has the keyboard" : "focus: keyboard left the pane") }
-    helper.onResize = { view.log("resize: \(Int($0.width))x\(Int($0.height)) @\(view.window?.backingScaleFactor ?? 0)x") }
-    helper.onConnection = { view.log($0 ? "connected to cmux" : "pane closed") }
-    view.onTitle = { helper.setTitle($0) }
-    helper.run()
+@main
+enum SampleMain {
+    /// The process's entry: main-actor code from the start, as an AppKit app's is.
+    @MainActor
+    static func main() {
+        let arguments = CommandLine.arguments
+        func argument(_ name: String) -> String? {
+            arguments.firstIndex(of: name).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
+        }
+        if let delay = argument("--start-delay").flatMap(Double.init) { Thread.sleep(forTimeInterval: delay) }
+        let view = SampleView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
+        let helper = RemoteLayerHelper(name: "Sample Helper", view: view)
+        helper.onTheme = { view.apply($0) }
+        helper.onFocus = { view.log($0 ? "focus: pane has the keyboard" : "focus: keyboard left the pane") }
+        helper.onResize = { view.log("resize: \(Int($0.width))x\(Int($0.height)) @\(view.window?.backingScaleFactor ?? 0)x") }
+        helper.onConnection = { view.log($0 ? "connected to cmux" : "pane closed") }
+        view.onTitle = { helper.setTitle($0) }
+        helper.run()
+    }
 }
 
 @MainActor
@@ -203,14 +207,16 @@ final class GestureCanvas: NSView {
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
-        dot = point(event)
-        log?("mouse: down \(Int(dot!.x)),\(Int(dot!.y)) clicks \(event.clickCount)")
+        let at = point(event)
+        dot = at
+        log?("mouse: down \(Int(at.x)),\(Int(at.y)) clicks \(event.clickCount)")
         needsDisplay = true
     }
 
     override func mouseDragged(with event: NSEvent) {
-        dot = point(event)
-        log?("mouse: drag \(Int(dot!.x)),\(Int(dot!.y))")
+        let at = point(event)
+        dot = at
+        log?("mouse: drag \(Int(at.x)),\(Int(at.y))")
         needsDisplay = true
     }
 

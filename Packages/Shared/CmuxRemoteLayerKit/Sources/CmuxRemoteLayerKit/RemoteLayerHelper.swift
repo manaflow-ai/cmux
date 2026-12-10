@@ -13,10 +13,10 @@ import Darwin
 /// ```
 ///
 /// How the helper meets cmux:
-/// - cmux started it (`cmux pane open-helper PATH`, a pane restored after a relaunch): the connection is the
+/// - cmux started it (`remoteLayer.open {path}`, or Start in a pane restored after a relaunch): the connection is the
 ///   descriptor `CMUX_REMOTE_LAYER_FD` names.
 /// - It started on its own: it listens on the Unix socket `CMUX_REMOTE_LAYER_LISTEN` (or `--listen PATH`) names, and
-///   cmux connects to it (`cmux pane attach-helper PATH`). One pane at a time; when the pane closes it waits for the next.
+///   cmux connects to it (`remoteLayer.open {socket}`). One pane at a time; when the pane closes it waits for the next.
 @MainActor
 public final class RemoteLayerHelper {
     /// cmux's look, as the pane around the view has it.
@@ -42,10 +42,10 @@ public final class RemoteLayerHelper {
     private let window: RemoteLayerWindow
     private let input: RemoteLayerInput
     private let accessibility: RemoteLayerAccessibility
-    private var channel: RemoteLayerChannel?
+    private var channel: RemoteLayerMainChannel?
     private var drag: RemoteLayerDragSession?
     private var listener: Int32 = -1
-    private var listenSource: (any DispatchSourceRead)?
+    private var listenSource: RemoteLayerMainReadSource?
     private var sentContext: UInt32 = 0
     private var lastTextState: RemoteLayerMessage.TextState?
     private var accessibilityPending = false
@@ -101,13 +101,11 @@ public final class RemoteLayerHelper {
     // MARK: Connection
 
     private func connect(fd: Int32, exitWhenClosed: Bool) {
-        let channel = RemoteLayerChannel(fd: fd, queue: .main, label: "cmux.remote-layer.helper", onMessage: { message in
-            MainActor.assumeIsolated { [weak self] in self?.handle(message) }
-        }, onClose: { _ in
-            MainActor.assumeIsolated { [weak self] in
-                self?.disconnected()
-                if exitWhenClosed { exit(0) }
-            }
+        let channel = RemoteLayerMainChannel(fd: fd, label: "cmux.remote-layer.helper", onMessage: { [weak self] message in
+            self?.handle(message)
+        }, onClose: { [weak self] _ in
+            self?.disconnected()
+            if exitWhenClosed { exit(0) }
         })
         self.channel = channel
         sentContext = 0
@@ -149,10 +147,7 @@ public final class RemoteLayerHelper {
         }
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
         listener = fd
-        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .main)
-        source.setEventHandler { MainActor.assumeIsolated { [weak self] in self?.acceptNext() } }
-        listenSource = source
-        source.activate()
+        listenSource = RemoteLayerMainReadSource(fd: fd) { [weak self] in self?.acceptNext() }
     }
 
     private func acceptNext() {
@@ -289,13 +284,12 @@ public final class RemoteLayerHelper {
         }
         guard !accessibilityPending else { return }
         accessibilityPending = true
-        // Once per run-loop turn at most: a layout pass can change many views.
-        RunLoop.main.perform { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.accessibilityPending = false
-                if let tree = self.accessibility.treeIfChanged() { self.send(.accessibilityTree(.init(nodes: tree))) }
-            }
+        // Once per main-actor turn at most: a layout pass can change many views.
+        // task-owner: at most one pending (`accessibilityPending`); it only reads the window's views and sends.
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.accessibilityPending = false
+            if let tree = self.accessibility.treeIfChanged() { self.send(.accessibilityTree(.init(nodes: tree))) }
         }
     }
 

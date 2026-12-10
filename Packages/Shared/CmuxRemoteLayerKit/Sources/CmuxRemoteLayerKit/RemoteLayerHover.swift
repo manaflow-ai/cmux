@@ -145,6 +145,8 @@ enum RemoteLayerCursorCapture {
         let originalImplementation = unsafeBitCast(method_getImplementation(original), to: SetFunction.self)
         let block: @convention(block) (NSCursor) -> Void = { cursor in
             originalImplementation(cursor, #selector(NSCursor.set))
+            guard Thread.isMainThread else { return }
+            // main-proof: checked on the line above (AppKit sets cursors on the main thread; another thread is ignored)
             MainActor.assumeIsolated {
                 last = cursor
                 serial &+= 1

@@ -156,6 +156,7 @@ final class RemoteLayerInput {
     func text(_ t: RemoteLayerMessage.TextInput) {
         let replacement = NSRange(location: t.replacementLocation, length: t.replacementLength)
         if t.op == .command {
+            // crash-allow: an input method command (insertNewline:, moveLeft:...): doCommand / tryToPerform ignore one no responder implements
             let selector = NSSelectorFromString(t.command)
             if let client = textClient { client.doCommand(by: selector) } else { _ = window.firstResponder?.tryToPerform(selector, with: nil) }
             return
@@ -184,6 +185,7 @@ final class RemoteLayerInput {
 
     func edit(_ e: RemoteLayerMessage.Edit) {
         let action = e.action.hasSuffix(":") ? e.action : e.action + ":"
+        // crash-allow: an edit action (copy:, paste:...): tryToPerform ignores one no responder implements
         let selector = NSSelectorFromString(action)
         // The responder chain from the first responder up to the window, as NSApp.sendAction walks it for a key window.
         if window.firstResponder?.tryToPerform(selector, with: nil) == true { return }

@@ -19,14 +19,14 @@ public final class RemoteLayerPaneSession {
         /// Started, no picture yet.
         case starting
         case running
-        /// Input has gone unacknowledged for the hang timeout (``defaultHangTimeout``).
+        /// Input has gone unacknowledged for ``hangTimeout``.
         case notResponding
         /// The helper ended: `crashed` when it did not end on its own cleanly.
         case ended(reason: String, crashed: Bool)
     }
 
     /// How long input may go unacknowledged before the pane says the helper is not responding.
-    public static let defaultHangTimeout: Duration = .seconds(3)
+    public static let hangTimeout: Duration = .seconds(3)
     /// How long a helper that was sent `quit` has before it is killed.
     public static let quitGrace: Duration = .seconds(2)
 
@@ -38,6 +38,8 @@ public final class RemoteLayerPaneSession {
     public private(set) var pid: pid_t = 0
     public private(set) var contextID: UInt32 = 0
     public private(set) var lastError: String?
+    /// Why cmux ended the helper (a broken protocol, Force Quit): its end is then a crash whatever its exit status.
+    private var endedByCmux: String?
     public private(set) var starts = 0
     public private(set) var exits: [String] = []
     /// The pane's view; one for every helper the session starts.
@@ -46,13 +48,13 @@ public final class RemoteLayerPaneSession {
     public var onTitle: ((String) -> Void)?
 
     private let launcher: any RemoteLayerHelperLaunching
-    private var channel: RemoteLayerChannel?
+    private var channel: RemoteLayerMainChannel?
     /// Bumped per start, so late callbacks of an earlier helper change nothing.
     private var generation = 0
     private var sentSeq: UInt64 = 0
     private var ackedSeq: UInt64 = 0
-    private let hangTimeout: Duration
-    private let hangTimer = DemandTimer(owner: "remote-layer.hang-check")
+    private let clock: any Clock<Duration>
+    private let hangTimer: DemandTimer
     /// The input sequence the armed hang check waits for (nil: none armed).
     private var hangWaitsFor: UInt64?
     /// Helpers sent `quit`, each killed when its grace ends unless it exited first.
@@ -62,10 +64,11 @@ public final class RemoteLayerPaneSession {
 
     public init(source: RemoteLayerHelperSource?, restored: Bool = false,
                 launcher: any RemoteLayerHelperLaunching = RemoteLayerHelperLauncher(),
-                hangTimeout: Duration = RemoteLayerPaneSession.defaultHangTimeout) {
+                clock: any Clock<Duration> = ContinuousClock()) {
         self.source = source
         self.launcher = launcher
-        self.hangTimeout = hangTimeout
+        self.clock = clock
+        hangTimer = DemandTimer(owner: "remote-layer.hang-check", clock: clock)
         name = source?.displayName ?? RemoteLayerStrings.emptyTitle
         phase = source == nil ? .empty : (restored ? .paused : .starting)
         view = RemoteLayerPaneView(frame: .zero)
@@ -86,6 +89,7 @@ public final class RemoteLayerPaneSession {
         let generation = generation
         starts += 1
         lastError = nil
+        endedByCmux = nil
         set(.starting)
         // task-owner: one launch at a time; `stop` cancels it and a late result of an earlier start is discarded.
         // Off main: the launcher checks the file, spawns or connects; its one step on main is `launched`.
@@ -119,16 +123,12 @@ public final class RemoteLayerPaneSession {
             return
         }
         pid = handle.pid
-        channel = RemoteLayerChannel(fd: handle.fd, queue: .main, label: "cmux.remote-layer.pane", onMessage: { message in
-            MainActor.assumeIsolated { [weak self] in
-                guard let self, self.generation == generation else { return }
-                self.handle(message)
-            }
-        }, onClose: { reason in
-            MainActor.assumeIsolated { [weak self] in
-                guard let self, self.generation == generation else { return }
-                self.channelClosed(reason)
-            }
+        channel = RemoteLayerMainChannel(fd: handle.fd, label: "cmux.remote-layer.pane", onMessage: { [weak self] message in
+            guard let self, self.generation == generation else { return }
+            self.handle(message)
+        }, onClose: { [weak self] reason in
+            guard let self, self.generation == generation else { return }
+            self.channelClosed(reason)
         })
         let exited = handle.pid
         launcher.watchExit(of: handle.pid) { exit in
@@ -152,6 +152,7 @@ public final class RemoteLayerPaneSession {
     @discardableResult
     public func forceQuit() -> pid_t {
         let killed = pid
+        if endedByCmux == nil { endedByCmux = RemoteLayerStrings.forcedToQuit }
         if killed > 0 { Darwin.kill(killed, SIGKILL) } else { channel?.close() }
         return killed
     }
@@ -173,7 +174,7 @@ public final class RemoteLayerPaneSession {
         if pid > 0 {
             // The helper got `quit`; one that ignores it has a moment, then is killed. Its exit is reaped by the watcher.
             let ending = pid
-            let grace = DemandTimer(owner: "remote-layer.quit-grace")
+            let grace = DemandTimer(owner: "remote-layer.quit-grace", clock: clock)
             quitting[ending] = grace
             grace.schedule(after: Self.quitGrace) { @MainActor [weak self] in
                 guard self?.quitting.removeValue(forKey: ending) != nil else { return }
@@ -231,6 +232,7 @@ public final class RemoteLayerPaneSession {
         case .ready(let ready):
             guard ready.version == remoteLayerProtocolVersion else {
                 lastError = "the helper speaks protocol \(ready.version), cmux \(remoteLayerProtocolVersion)"
+                endedByCmux = lastError
                 forceQuit()
                 stop(reason: nil)
                 set(.ended(reason: lastError ?? "", crashed: true))
@@ -242,7 +244,8 @@ public final class RemoteLayerPaneSession {
         case .context(let context):
             contextID = context.id
             view.show(contextID: context.id)
-            if phase == .starting { set(.running) }
+            // Id 0: the helper has no picture (yet); the pane keeps starting.
+            if phase == .starting, context.id != 0 { set(.running) }
         case .ack(let ack):
             ackedSeq = max(ackedSeq, ack.seq)
             if ackedSeq >= sentSeq { cancelHangCheck() }
@@ -261,7 +264,10 @@ public final class RemoteLayerPaneSession {
         case .error(let report):
             lastError = report.message
             view.showError(report.message)
-            if report.fatal { forceQuit() }
+            if report.fatal {
+                endedByCmux = report.message
+                forceQuit()
+            }
         default:
             break
         }
@@ -271,7 +277,7 @@ public final class RemoteLayerPaneSession {
         guard hangWaitsFor == nil else { return }
         let waitingFor = sentSeq
         hangWaitsFor = waitingFor
-        hangTimer.schedule(after: hangTimeout) { @MainActor [weak self] in self?.hangCheckFired(waitingFor) }
+        hangTimer.schedule(after: Self.hangTimeout) { @MainActor [weak self] in self?.hangCheckFired(waitingFor) }
     }
 
     private func hangCheckFired(_ waitingFor: UInt64) {
@@ -296,9 +302,11 @@ public final class RemoteLayerPaneSession {
         switch reason {
         case .protocolError(let detail):
             lastError = "the helper broke the protocol: \(detail)"
+            endedByCmux = lastError
             forceQuit()
         case .peerStoppedReading:
             lastError = "the helper stopped reading its input"
+            endedByCmux = lastError
             forceQuit()
         default:
             break
@@ -322,8 +330,10 @@ public final class RemoteLayerPaneSession {
         contextID = 0
         view.show(contextID: 0)
         helloSent = false
-        let crashed = !exit.isClean || lastError != nil
-        set(.ended(reason: lastError ?? exit.description, crashed: crashed))
+        // A helper that ended on its own with status 0 (or closed its socket) quit; any other end is a crash. A non-fatal
+        // error it reported earlier does not make a clean quit a crash.
+        let crashed = !exit.isClean || endedByCmux != nil
+        set(.ended(reason: endedByCmux ?? exit.description, crashed: crashed))
     }
 
     /// State for `remoteLayer.state` (tests, the report).

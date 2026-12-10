@@ -152,9 +152,10 @@ final class RemoteLayerStatusView: NSView {
         panel.allowedContentTypes = [.application, .unixExecutable]
         panel.message = RemoteLayerStrings.chooseMessage
         guard let window else { return }
-        panel.beginSheetModal(for: window) { [weak self] response in
-            guard response == .OK, let url = panel.url else { return }
-            MainActor.assumeIsolated { self?.onChoose?(url) }
+        // task-owner: the open panel's sheet; it ends when the person chooses or cancels.
+        Task { [weak self] in
+            guard await panel.beginSheetModal(for: window) == .OK, let url = panel.url else { return }
+            self?.onChoose?(url)
         }
     }
 }

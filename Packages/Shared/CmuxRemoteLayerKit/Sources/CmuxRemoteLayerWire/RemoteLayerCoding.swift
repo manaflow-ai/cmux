@@ -79,6 +79,8 @@ public struct RemoteLayerFraming: Sendable {
     }
 
     private var buffer = Data()
+    /// Bytes of `buffer` already searched for a newline, so a long line is scanned once, not once per chunk.
+    private var scanned = 0
 
     public init() {}
 
@@ -94,12 +96,20 @@ public struct RemoteLayerFraming: Sendable {
 
     /// Takes bytes read from the peer; returns the whole messages they finish, in order.
     public mutating func feed(_ bytes: Data) throws(Failure) -> [RemoteLayerMessage] {
-        buffer.append(bytes)
         var messages: [RemoteLayerMessage] = []
+        try feed(bytes, into: &messages)
+        return messages
+    }
+
+    /// Takes bytes read from the peer and appends the whole messages they finish to `messages`, in order. When a line
+    /// breaks the protocol it throws, and `messages` still holds every message before that line.
+    public mutating func feed(_ bytes: Data, into messages: inout [RemoteLayerMessage]) throws(Failure) {
+        buffer.append(bytes)
         let decoder = JSONDecoder()
-        while let newline = buffer.firstIndex(of: 0x0A) {
+        while let newline = buffer[(buffer.startIndex + scanned)...].firstIndex(of: 0x0A) {
             let line = buffer[buffer.startIndex..<newline]
             buffer.removeSubrange(buffer.startIndex...newline)
+            scanned = 0
             if line.isEmpty { continue }
             do {
                 messages.append(try decoder.decode(RemoteLayerMessage.self, from: line))
@@ -107,7 +117,7 @@ public struct RemoteLayerFraming: Sendable {
                 throw .badMessage(String(decoding: line.prefix(200), as: UTF8.self))
             }
         }
+        scanned = buffer.count
         if buffer.count > Self.maxLine { throw .lineTooLong }
-        return messages
     }
 }

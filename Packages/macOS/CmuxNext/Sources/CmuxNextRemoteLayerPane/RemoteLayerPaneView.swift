@@ -82,7 +82,8 @@ public final class RemoteLayerPaneView: NSView {
             contextID = id
         }
         CATransaction.commit()
-        accessibility.update([], in: self)
+        // A gone helper's elements go with its picture; a new context keeps them until the helper sends its tree.
+        if id == 0 { accessibility.update([], in: self) }
     }
 
     func showPhase(_ phase: RemoteLayerPaneSession.Phase, name: String) {

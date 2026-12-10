@@ -2,7 +2,7 @@
 # Xcode "Bundle remote layer sample" phase of the cmux-next target: builds the any-content pane sample helper
 # (Packages/Shared/CmuxRemoteLayerKit, product cmux-remote-layer-sample) and puts it at
 #   Contents/Library/RemoteLayerSample/cmux-remote-layer-sample
-# where `remoteLayer.open {sample: true}` finds it (RemoteLayerControl.bundledSample).
+# where `remoteLayer.open {sample: true}` finds it (RemoteLayerPanes.sample(in:)).
 # DEV builds only, by construction: a Debug configuration whose bundle id is com.cmuxterm.app.debug[.<tag>]. Every
 # other build embeds nothing and removes a stale copy. It never fails the build: a host that cannot build it (no
 # Swift toolchain for macOS, a cross-build) skips it with one note line, and the pane then offers no sample.

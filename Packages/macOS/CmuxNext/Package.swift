@@ -2164,6 +2164,16 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             ],
             swiftSettings: uiSwiftSettings
         ),
+        // An any-content pane's session against a stand-in helper (states, crash and hang handling, routes).
+        .testTarget(
+            name: "CmuxNextRemoteLayerPaneTests",
+            dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
+                "CmuxNextRemoteLayerPane",
+                "CmuxNextWakeupsTestSupport",
+                .product(name: "CmuxRemoteLayerWire", package: "CmuxRemoteLayerKit"),
+            ],
+            swiftSettings: uiSwiftSettings
+        ),
         // CmuxScreenKit's rules are Rust (cmux-rd-core screen_kit); its
         // Swift is thin wrappers over the C ABI, so its tests link
         // CCmuxAppFFI here instead of running in their own package.
