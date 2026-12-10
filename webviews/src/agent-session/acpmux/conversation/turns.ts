@@ -1131,9 +1131,11 @@ const inferredHarnessBase = new WeakMap<AcpmuxRow, AcpmuxRow>();
 /// in a later turn, finished or still running. An answer means whatever cut the failed turn (no
 /// capacity, a rate limit, the gateway, the connection, a sign-in) is gone, so its card is stale
 /// from then, not from that later turn's end (Lawrence, 2026-12-07: "we have capacity now but the
-/// error message still exists… applies to all our error messages").
+/// error message still exists… applies to all our error messages"). A thought or call too (tap.rs `from_the_model`).
 const wentOn = (row: AcpmuxRow) =>
-  (row.kind === "turnSummary" && row.status === "completed") || (isAnswer(row) && Boolean(row.text?.trim()));
+  (row.kind === "turnSummary" && row.status === "completed") ||
+  (isAnswer(row) && Boolean(row.text?.trim())) ||
+  (row.kind === "activity" && Boolean(row.items?.length));
 
 /// Marks `recovered` each failed summary the chat went on past (`wentOn`): Continue, acpmux's own
 /// continuation, a fork or a new message got an answer, so its error card (or capacity wait) is
