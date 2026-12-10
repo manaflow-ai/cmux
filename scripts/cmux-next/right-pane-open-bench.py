@@ -756,8 +756,8 @@ def click_probe(run, chat, target):
 
 
 # The header buttons whose second click closes the split the first opened (AgentChatSplitToggles.panels), timed for
-# --motion: Browser (a Chromium page). Changes' second click left the chat's pane without its chat on the fleet
-# (2026-11-06), so the rows after it measured nothing.
+# --motion: Browser (a Chromium page) and Terminal (a terminal split). Changes' second click left the chat's pane
+# without its chat on the fleet (2026-11-06), so the rows after it measured nothing.
 TOGGLES = ("browser", "terminal")
 # A run of unchanged composited frames this long inside a transition splits it into two motions (about 33 ms at 120 Hz).
 PHASE_GAP_FRAMES = 4
