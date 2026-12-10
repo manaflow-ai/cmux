@@ -20,28 +20,24 @@ final class AgentRaceStore {
         // coalesces reconnect notices without creating a task for every event.
         let events = source.raceEvents()
         let refreshes = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { @MainActor in
-                defer { refreshes.continuation.finish() }
-                // A source without live events still gets its initial list read.
-                refreshes.continuation.yield(())
-                for await event in events {
-                    guard !Task.isCancelled else { return }
-                    switch event {
-                    case .changed(let race): self.receive(race)
-                    case .refresh: refreshes.continuation.yield(())
-                    }
-                }
+        async let refreshWorker: Void = consumeRefreshRequests(refreshes.stream)
+        // A source without live events still gets its initial list read.
+        refreshes.continuation.yield(())
+        for await event in events {
+            guard !Task.isCancelled else { break }
+            switch event {
+            case .changed(let race): receive(race)
+            case .refresh: refreshes.continuation.yield(())
             }
-            group.addTask { @MainActor in
-                for await _ in refreshes.stream {
-                    guard !Task.isCancelled else { return }
-                    await self.refresh()
-                }
-            }
-            for await _ in group {
-                if Task.isCancelled { group.cancelAll() }
-            }
+        }
+        refreshes.continuation.finish()
+        await refreshWorker
+    }
+
+    private func consumeRefreshRequests(_ requests: AsyncStream<Void>) async {
+        for await _ in requests {
+            guard !Task.isCancelled else { return }
+            await refresh()
         }
     }
 
