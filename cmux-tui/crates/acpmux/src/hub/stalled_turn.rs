@@ -440,6 +440,7 @@ impl Hub {
                         && let (Some(child), Some(sid)) =
                             (child, session.read_meta(|m| m.agent_session_id.clone()))
                     {
+                        super::cut_cause::set(&session, super::cut_cause::stalled(silent_ms));
                         let _ =
                             child.notify(method::SESSION_CANCEL, json!({"sessionId": sid})).await;
                     }
