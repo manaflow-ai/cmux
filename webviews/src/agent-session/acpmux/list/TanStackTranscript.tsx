@@ -1826,7 +1826,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
     }
   }, [pendingScroll, rows, box.height, checkOlder, maybeFetchNewer]);
 
-  useEffect(
+  useLayoutEffect(
     () => () => {
       stopListGlide();
       cancelAnimationFrame(clampRetryRafRef.current);
@@ -1835,9 +1835,14 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       writeGraceRafRef.current = 0;
       cancelAnimationFrame(reportRafRef.current);
       reportRafRef.current = 0;
-      if (restTimerRef.current !== undefined) clearTimeout(restTimerRef.current);
+      if (restTimerRef.current !== undefined) {
+        clearTimeout(restTimerRef.current);
+        restTimerRef.current = undefined;
+        placeDueRef.current = false;
+        onAnchor?.(followingRef.current ? null : currentAnchor());
+      }
     },
-    [stopListGlide],
+    [currentAnchor, onAnchor, stopListGlide],
   );
 
   useEffect(() => {
