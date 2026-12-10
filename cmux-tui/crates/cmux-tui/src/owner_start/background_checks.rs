@@ -102,7 +102,7 @@ const MAX_REGISTRY_BODY_BYTES: usize = 4 * 1024 * 1024;
 #[cfg(unix)]
 fn get_bounded(url: &str, max_bytes: usize, follow_redirects: bool) -> Result<Option<Vec<u8>>, String> {
     // reqwest's rustls-no-provider build needs the workspace's ring provider.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()

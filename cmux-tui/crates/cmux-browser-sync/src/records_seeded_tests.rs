@@ -6,7 +6,7 @@ use super::*;
 
 #[tokio::test]
 async fn seeded_secrets_ride_only_in_authorization_and_the_body() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     let token = "SEEDbrowserSyncToken-7c41";
     let profile_name = "SEEDprofileName Work-2e9a";

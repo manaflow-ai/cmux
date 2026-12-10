@@ -41,8 +41,8 @@ serde_json.workspace = true
 socket2 = "0.6"
 thiserror.workspace = true
 tokio.workspace = true
-# TURN over TLS (dial/turn.rs); ring only, like every other TLS here.
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
+# TURN over TLS (dial/turn.rs); aws-lc-rs (X25519MLKEM768 first), like every other TLS here.
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12", "logging"] }
 tokio-tungstenite.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true

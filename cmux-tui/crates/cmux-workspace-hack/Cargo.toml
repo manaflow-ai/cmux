@@ -67,7 +67,7 @@ lock_api = { version = "0.4", features = ["arc_lock"] }
 log = { version = "0.4", default-features = false, features = ["std"] }
 memchr = { version = "2" }
 nom = { version = "7" }
-noq = { version = "1", default-features = false, features = ["fast-apple-datapath", "ring", "runtime-tokio", "rustls"] }
+noq = { version = "1", default-features = false, features = ["aws-lc-rs", "fast-apple-datapath", "runtime-tokio", "rustls"] }
 noq-udp = { version = "1", default-features = false, features = ["fast-apple-datapath", "tracing"] }
 num-bigint = { version = "0.4" }
 num-traits = { version = "0.2", features = ["i128", "libm"] }
@@ -98,7 +98,7 @@ rquickjs-core = { version = "0.14", default-features = false, features = ["alloc
 rusqlite = { version = "0.39", default-features = false, features = ["bundled", "cache", "hooks", "limits", "serialize"] }
 rustc-hash-dff4ba8e3ae991db = { package = "rustc-hash", version = "1" }
 rustc-hash-f595c2ba2a3f28df = { package = "rustc-hash", version = "2" }
-rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "logging", "ring", "std", "tls12", "prefer-post-quantum"] }
 rustls-webpki = { version = "0.103", default-features = false, features = ["ring", "std"] }
 schemars = { version = "1", features = ["uuid1"] }
 sec1 = { version = "0.7", features = ["pem", "std", "subtle"] }
@@ -203,7 +203,7 @@ lock_api = { version = "0.4", features = ["arc_lock"] }
 log = { version = "0.4", default-features = false, features = ["std"] }
 memchr = { version = "2" }
 nom = { version = "7" }
-noq = { version = "1", default-features = false, features = ["fast-apple-datapath", "ring", "runtime-tokio", "rustls"] }
+noq = { version = "1", default-features = false, features = ["aws-lc-rs", "fast-apple-datapath", "runtime-tokio", "rustls"] }
 noq-udp = { version = "1", default-features = false, features = ["fast-apple-datapath", "tracing"] }
 num-bigint = { version = "0.4" }
 num-traits = { version = "0.2", features = ["i128", "libm"] }
@@ -234,7 +234,7 @@ rquickjs-core = { version = "0.14", default-features = false, features = ["alloc
 rusqlite = { version = "0.39", default-features = false, features = ["bundled", "cache", "hooks", "limits", "serialize"] }
 rustc-hash-dff4ba8e3ae991db = { package = "rustc-hash", version = "1" }
 rustc-hash-f595c2ba2a3f28df = { package = "rustc-hash", version = "2" }
-rustls = { version = "0.23", default-features = false, features = ["logging", "ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "logging", "ring", "std", "tls12", "prefer-post-quantum"] }
 rustls-webpki = { version = "0.103", default-features = false, features = ["ring", "std"] }
 schemars = { version = "1", features = ["uuid1"] }
 sec1 = { version = "0.7", features = ["pem", "std", "subtle"] }

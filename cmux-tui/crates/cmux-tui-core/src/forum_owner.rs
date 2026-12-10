@@ -97,7 +97,7 @@ impl ForumOwner {
 
     /// The forum at `url` for `team`, signing with the agent key `key`.
     pub(crate) fn at(url: String, team: &str, key: &str) -> Self {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let Ok(headers) = cmux_build_space::headers() else {
             return Self { forum: Err("build_space"), runtime: OnceLock::new() };
         };

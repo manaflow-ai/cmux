@@ -123,7 +123,7 @@ impl App {
     fn new(credential: Option<&'static str>) -> Self {
         // `run_if_requested` installs ring before it serves; these tests call `serve` directly, and
         // under nextest each test is its own process, so no other test has installed it either.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let (input, lines) = mpsc::unbounded_channel();
         let (sender, events) = mpsc::unbounded_channel();
         tokio::spawn(serve(lines, move |event: Value| {
@@ -565,7 +565,7 @@ async fn a_refresh_running_when_a_new_start_begins_answers_that_its_session_ende
 /// `cmux_tui::cli::cloud_hands::socket`.
 #[tokio::test]
 async fn the_socket_sends_the_bearer_only_in_authorization() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     let token = "SEEDhandsSocketBearer-6d2c";
     let ended = super::socket::session(

@@ -55,6 +55,9 @@ PATTERNS = {
     "rsa": r"RSASSA-PKCS1|RSA-PSS|RSA-OAEP|[\"'](RS|PS)(256|384|512)[\"']|rsa::|RsaPrivateKey|-algorithm\s+RSA\b"
            r"|ring::signature::RSA_(?:PKCS1|PSS)|rsaSignatureMessage|kSecAttrKeyTypeRSA|crypto/rsa"
            r"|generateKeyPair(?:Sync)?\(\s*[\"']rsa[\"']|ssh-keygen\b[^#\n]*-t\s+rsa\b|openssl\s+genrsa\b",
+    # rustls's ring provider has no ML-KEM: a TLS client built on it offers X25519 only. Use
+    # rustls::crypto::aws_lc_rs::default_provider() (X25519MLKEM768 first).
+    "tls-classical-kx": r"crypto::ring::default_provider",
 }
 COMPILED = re.compile("|".join(f"(?P<{name.replace('-', '_')}>{p})" for name, p in PATTERNS.items()))
 # Exact literal superset of every branch in PATTERNS: C-level substring check skips non-matching files fast.
@@ -64,7 +67,7 @@ FAST_TOKENS = (
     "SECP", "secp", "prime256v1", "elliptic.P", "KeyAgreement", "ECDH", "ecdh",
     "ring::agreement", "-algorithm", "snow::", "hpke::", "boringtun", "RSA", "rsa",
     "RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "RsaPrivateKey",
-    "generateKeyPair", "ssh-keygen", "openssl",
+    "generateKeyPair", "ssh-keygen", "openssl", "crypto::ring::default_provider",
 )
 
 

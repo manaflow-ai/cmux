@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 const PROJECT: &str = "p1";
 
 fn answer(input: &[u8]) -> Value {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(run(input))
 }
 

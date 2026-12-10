@@ -956,7 +956,7 @@ mod live {
                 .map(str::to_owned)
                 .or_else(|| env(TEAM_ENV))
                 .filter(|team| !team.trim().is_empty());
-            let _ = rustls::crypto::ring::default_provider().install_default();
+            let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
             let (base, http) = cmux_cloud_client::http(
                 &origin,
                 Some(&credential),

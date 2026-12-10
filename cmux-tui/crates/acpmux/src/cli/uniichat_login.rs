@@ -41,7 +41,7 @@ pub async fn run(options: Options) -> Result<()> {
         dirs::home_dir(),
     )
     .map_err(anyhow::Error::msg)?;
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let client = crate::happy_dial::http_client()
         .connect_timeout(Duration::from_secs(15))
         .user_agent(concat!("acpmux-uniichat/", env!("CARGO_PKG_VERSION")))

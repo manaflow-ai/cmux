@@ -149,7 +149,7 @@ fn certificates() -> (Arc<rustls::ServerConfig>, Arc<rustls::ClientConfig>) {
     let mut roots = rustls::RootCertStore::empty();
     roots.add(cert.der().clone()).unwrap();
     let client = rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
+        rustls::crypto::aws_lc_rs::default_provider(),
     ))
     .with_safe_default_protocol_versions()
     .unwrap()
@@ -210,6 +210,55 @@ async fn rpc(ws: &mut ClientWs, method: &str, params: Value) -> Value {
             }
         }
     }
+}
+
+#[tokio::test]
+async fn tailnet_ingress_tls_negotiates_x25519mlkem768_and_handles_hrr() {
+    let (server_tls, client_tls) = certificates();
+    let (client, server) = tokio::io::duplex(65536);
+    let accept = tokio::spawn({
+        let server_tls = server_tls.clone();
+        async move {
+            let stream = tokio_rustls::TlsAcceptor::from(server_tls).accept(server).await.unwrap();
+            stream.get_ref().1.negotiated_key_exchange_group().map(|g| g.name())
+        }
+    });
+    let sni = rustls::pki_types::ServerName::try_from(NAME.to_owned()).unwrap();
+    let tls =
+        tokio_rustls::TlsConnector::from(client_tls).connect(sni.clone(), client).await.unwrap();
+    let client_group = tls.get_ref().1.negotiated_key_exchange_group().map(|g| g.name());
+    let server_group = accept.await.unwrap();
+    assert_eq!(client_group, Some(rustls::NamedGroup::X25519MLKEM768));
+    assert_eq!(server_group, Some(rustls::NamedGroup::X25519MLKEM768));
+
+    // Classical-only client (X25519 only): tailnet_ingress must still complete the handshake cleanly.
+    let key = rcgen::KeyPair::generate().unwrap();
+    let cert = rcgen::CertificateParams::new(vec![NAME.into()]).unwrap().self_signed(&key).unwrap();
+    let pem = format!("{}{}", cert.pem(), key.serialize_pem());
+    let server_tls = tls_config(NAME, pem.as_bytes()).unwrap();
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(cert.der().clone()).unwrap();
+    let classical_client = Arc::new(
+        rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth(),
+    );
+    let (client, server) = tokio::io::duplex(65536);
+    let accept = tokio::spawn(async move {
+        let stream = tokio_rustls::TlsAcceptor::from(server_tls).accept(server).await.unwrap();
+        stream.get_ref().1.negotiated_key_exchange_group().map(|g| g.name())
+    });
+    let tls =
+        tokio_rustls::TlsConnector::from(classical_client).connect(sni, client).await.unwrap();
+    assert_eq!(
+        tls.get_ref().1.negotiated_key_exchange_group().map(|g| g.name()),
+        Some(rustls::NamedGroup::X25519)
+    );
+    assert_eq!(accept.await.unwrap(), Some(rustls::NamedGroup::X25519));
 }
 
 #[tokio::test]

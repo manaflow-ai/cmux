@@ -315,7 +315,7 @@ fn json_answers_are_one_object_with_ok() {
 /// for `cmux_tui::cli::api_tokens`.
 #[test]
 fn seeded_secrets_ride_only_in_their_headers() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     let sign_in = "SEEDapiTokensBearer-2f61";
     let team = "SEEDapiTokensTeam-a07c";

@@ -75,7 +75,7 @@ impl AnthropicModel {
     /// The same client for another model id (the refusal fallback).
     pub fn with_model(config: &Config, model: &str) -> AnthropicModel {
         AnthropicModel {
-            agent: ureq::AgentBuilder::new()
+            agent: crate::tls::agent_builder()
                 .timeout(config.http_timeout)
                 .build(),
             url: format!("{}/v1/messages", config.base_url.trim_end_matches('/')),

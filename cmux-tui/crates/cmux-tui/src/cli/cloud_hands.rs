@@ -66,7 +66,7 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         eprintln!("cmux cloud hands takes its commands as JSON lines on stdin");
         return Some(2);
     }
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else {
         return Some(1);
     };

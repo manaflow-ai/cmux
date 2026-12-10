@@ -41,7 +41,7 @@ pub struct Pending {
 }
 
 pub(super) fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
+    optchat_host::tls::agent_builder()
         .redirects(0)
         .timeout(Duration::from_secs(20))
         .build()

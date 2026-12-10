@@ -1851,7 +1851,7 @@ fn the_new_tab_pick_reads_the_settings_file() {
 /// tests/egress_seeded.json names this test for `cmux_tui::cli::ext::share`.
 #[test]
 fn search_sends_the_github_token_only_in_authorization() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::capture::install().unwrap();
     let token = "SEEDextSearchToken-4b9e";
     let words = "SEEDextSearchWords-c07a";

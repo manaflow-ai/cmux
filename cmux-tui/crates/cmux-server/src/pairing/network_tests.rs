@@ -70,7 +70,7 @@ fn loopback_http() -> Network {
 }
 
 fn loopback_http_in(space: Option<cmux_build_space::BuildSpace>) -> Network {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     Network {
         space,
         client_version: "1.2.3".into(),

@@ -397,7 +397,7 @@ pub fn runtime_and_client() -> Result<(tokio::runtime::Runtime, reqwest::Client)
 /// The one HTTP client of a call (tests use it too). reqwest is built without a default rustls crypto
 /// provider, so this installs ring first: a process that builds a client before any install panics.
 pub fn http_client() -> Result<reqwest::Client, String> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     cmux_egress::client_builder("cmux_cloud_api::machine_io")
         .default_headers(cmux_build_space::headers().map_err(|e| e.to_string())?)
         .redirect(reqwest::redirect::Policy::none())

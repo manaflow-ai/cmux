@@ -163,7 +163,7 @@ impl Remote {
     }
 
     pub fn new(origin: String, bearer: String) -> Result<Remote> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let client = crate::happy_dial::http_client()
             .default_headers(cmux_build_space::headers()?)
             .redirect(reqwest::redirect::Policy::none())
