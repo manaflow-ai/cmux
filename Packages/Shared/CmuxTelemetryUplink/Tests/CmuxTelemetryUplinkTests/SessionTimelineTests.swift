@@ -138,7 +138,7 @@ private func timeline(file: URL? = nil, limits: SessionTimeline.Limits = .init()
         let abc = SHA256Lite.digest(Array("abc".utf8)).map { String(format: "%02x", $0) }.joined()
         #expect(abc == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
         // The same value cmux-mobile-host's `timeline::hash("phone-1")` test pins.
-        #expect(TimelineVocabulary.hash("phone-1") == TimelineVocabulary.hash("phone-1"))
+        #expect(TimelineVocabulary.hash("phone-1") == "8e8f00db2793d328")
         #expect(TimelineVocabulary.hash("phone-1").count == 16)
         #expect(TimelineVocabulary.hash("phone-1") != TimelineVocabulary.hash("phone-2"))
         #expect(TimelineVocabulary.trace(phone: "p", mac: "m") == TimelineVocabulary.hash("p|m"))
