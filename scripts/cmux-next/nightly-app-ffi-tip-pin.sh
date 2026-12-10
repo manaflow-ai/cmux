@@ -126,9 +126,9 @@ pin_built_from_source() {
   archs="$(
     for arch in $archs; do
       case "$arch" in
-        arm64|aarch64) printf 'arm64\n' ;;
-        x86_64) printf 'x86_64\n' ;;
-        *) echo "error: unsupported architecture $arch" >&2; exit 2 ;;
+        (arm64|aarch64) printf 'arm64\n' ;;
+        (x86_64) printf 'x86_64\n' ;;
+        (*) echo "error: unsupported architecture $arch" >&2; exit 2 ;;
       esac
     done | LC_ALL=C sort -u
   )" || return 2
