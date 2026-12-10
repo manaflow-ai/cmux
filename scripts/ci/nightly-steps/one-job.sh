@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # nightly.yml nightly-next-one: the hand-offs between the split jobs' steps, in one workspace (no artifacts).
 #   one-job.sh paths     before the build: the app path, mktemp under $RUNNER_TEMP, and no keychain an ended
-#                        job left (the job holds the whole Mac, so a build.keychain-db now is a leftover)
+#                        job left (its lease's holder is gone, or no lease and older than any signing job)
 #   one-job.sh inputs    after the build: the build number, the Ghostty helper and license trees for prepare
 #   one-job.sh signed    after notarization: the verify steps read the signed app restored from its tarball
-#   one-job.sh deltas-start   after notarization, with no key and no token: in the background, the keyless
+#   one-job.sh deltas-start   before notarization, with no key and no token: in the background, the keyless
 #                        nearest deltas (appcast-with-nearest-deltas.sh prebuild) and the git fetch of the span
 #                        the release notes cover, beside the verify steps, the launch smoke and the size budget
 # (Why the grace: docs/ci/nightly-workflow-notes/2026-11-28-nightly-next-one-deltas-with-the-feed.md)
@@ -14,6 +14,9 @@
 #                        (NIGHTLY_NEXT_PREBUILD_GRACE_SECONDS, 150) so the feed's first item carries its deltas,
 #                        then stops it; the post-feed delta step then does its work itself
 #   one-job.sh final-dmg the final DMG where verify-final-dmg.sh, the launch smoke and the size budget read it
+#   one-job.sh final-dmg-verify-start   the final DMG, attached once (final-dmg-mount.sh) for every check
+#                        after it, and verify-final-dmg.sh in the background beside the matrix hand-off upload
+#   one-job.sh final-dmg-verify-join    before the launch smoke: waits for that verify; a failure fails the step
 #   one-job.sh final-feed after the keyed appcast step: this build's appcast and deltas beside it
 #   one-job.sh source    publish-nightly's "Select the build to publish", for this job's own build only
 #   one-job.sh wipe      last: this job's temp files and copies, and its hold on the kept tree; the workspace
@@ -27,11 +30,11 @@ case "${1:-}" in
     # The keyless prebuild's deltas outlive this job for nightly-next-deltas, the job after the feed that signs them
     # when it lands on this Mac (its `done` names the build and the DMG's digest; anything else is rebuilt there).
     echo "NIGHTLY_NEXT_PREBUILT=$HOME/.cmux-nightly-next-prebuilt" >> "$GITHUB_ENV"
-    leftover="$HOME/Library/Keychains/build.keychain-db"
-    if [ -e "$leftover" ]; then
-      echo "Deleting the signing keychain an ended job left: $leftover"
-      security delete-keychain "$leftover" 2>/dev/null || rm -f "$leftover"
-    fi
+    # Only a keychain whose job ended (its lease's holder is gone, or no lease and older than any signing job): a
+    # packed sibling signing job's keychain is live (run 48218940652 lost its keychain this way). KEYCHAIN_LEASE.
+    # shellcheck source=../lib/signing-runtime-guard.sh
+    source "$(dirname "${BASH_SOURCE[0]}")/../lib/signing-runtime-guard.sh"
+    cmux_signing_keychain_sweep "${CMUX_KEYCHAIN_DIR:-$HOME/Library/Keychains}" "${CMUX_SECURITY_TOOL:-security}"
     ;;
   inputs)
     [[ "$BUILD" =~ ^[0-9]+$ ]] || { echo "no daemon build: $BUILD" >&2; exit 1; }
@@ -43,8 +46,28 @@ case "${1:-}" in
   signed)
     { echo "CHANNEL_APP_PATH=signed/$APP_NAME.app"; echo "STAPLED_APP_FALLBACK_ID=$FALLBACK"; } >> "$GITHUB_ENV"
     ;;
+  bases-start)
+    # Before the notary wait: the earlier builds' DMGs and the notes span need neither the notarized DMG nor a key.
+    state="$RUNNER_TEMP/nightly-helper-builds"
+    [ -z "${SPARKLE_PRIVATE_KEY:-}${NEXT_SPARKLE_PRIVATE_KEY:-}${GH_TOKEN:-}${GITHUB_TOKEN:-}" ] \
+      || { echo "error: the background work beside the notary wait gets no key and no token" >&2; exit 1; }
+    if [ "$TRACK" = nightly-next ] && grep -q '"${1:-}" = bases' scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh 2>/dev/null; then
+      python3 "$PUBLISH_TOOLING/ci/background_build.py" start --state "$state" nearest-bases -- \
+        bash scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh bases
+    fi
+    if [ "$SHOULD_PUBLISH" = true ] && [[ "$NOTES_HEAD" =~ ^[0-9a-f]{40}$ ]] && [ -f scripts/cmux-next/fetch-release-notes-span.sh ]; then
+      python3 "$PUBLISH_TOOLING/ci/background_build.py" start --state "$state" notes-span -- \
+        bash "$PUBLISH_TOOLING/ci/nightly-steps/publish-prepare-release-notes.sh" prefetch
+    fi
+    ;;
   deltas-start)
     state="$RUNNER_TEMP/nightly-helper-builds"
+    # The bases fetch started beside the notary wait: take its bases (a failed or slow one is stopped and the
+    # prebuild fetches its own).
+    if [ -f "$state/nearest-bases.pid" ]; then
+      python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$state" nearest-bases --timeout 90 \
+        || python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$state" nearest-bases || true
+    fi
     [ -z "${SPARKLE_PRIVATE_KEY:-}${NEXT_SPARKLE_PRIVATE_KEY:-}${GH_TOKEN:-}${GITHUB_TOKEN:-}" ] \
       || { echo "error: the background work beside the bundle's checks gets no key and no token" >&2; exit 1; }
     # A build tree from before the keyless prebuild builds its deltas in the keyed step, as before.
@@ -52,14 +75,15 @@ case "${1:-}" in
       python3 "$PUBLISH_TOOLING/ci/background_build.py" start --state "$state" nearest-deltas -- \
         bash scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh prebuild
     fi
-    if [ "$SHOULD_PUBLISH" = true ] && [[ "$NOTES_HEAD" =~ ^[0-9a-f]{40}$ ]] && [ -f scripts/cmux-next/fetch-release-notes-span.sh ]; then
+    if [ "$SHOULD_PUBLISH" = true ] && [[ "$NOTES_HEAD" =~ ^[0-9a-f]{40}$ ]] && [ -f scripts/cmux-next/fetch-release-notes-span.sh ] \
+        && [ ! -f "$state/notes-span.pid" ]; then
       python3 "$PUBLISH_TOOLING/ci/background_build.py" start --state "$state" notes-span -- \
         bash "$PUBLISH_TOOLING/ci/nightly-steps/publish-prepare-release-notes.sh" prefetch
     fi
     ;;
   deltas-join)
     state="$RUNNER_TEMP/nightly-helper-builds"
-    for name in nearest-deltas notes-span; do
+    for name in nearest-bases nearest-deltas notes-span size-budget; do
       [ -f "$state/$name.pid" ] || continue
       if [ "$name" = nearest-deltas ] && [ "${NIGHTLY_NEXT_DELTAS_AFTER_FEED:-}" = true ] && [ ! -f "$state/$name.status" ]; then
         # A bounded grace, so the pushed build carries its nearest deltas (ask-1f1e9b8ec5): stopped at once, the
@@ -70,6 +94,17 @@ case "${1:-}" in
         fi
         python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$state" "$name"
         echo "::notice title=nightly-next $name::the prebuild did not finish beside the checks; the deltas after the feed build it"
+        # Where the window went (run 47451759537 stopped it with no line of its log shown).
+        echo "::group::$name so far"; tail -n 60 "$state/$name.log" 2>/dev/null | sed 's/^::/: :/' || true; echo "::endgroup::"
+        continue
+      fi
+      if [ "$name" = size-budget ]; then
+        # Started beside the smoke; a red budget is reported after the feed, never before it.
+        if ! python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$state" "$name" --timeout 300; then
+          python3 "$PUBLISH_TOOLING/ci/background_build.py" stop --state "$state" "$name"
+          echo "BUDGET_RESULT=failed" >> "$GITHUB_ENV"
+          echo "::warning title=Bundle size budget::red; the run fails after the feed is published"
+        fi
         continue
       fi
       if ! python3 "$PUBLISH_TOOLING/ci/background_build.py" join --state "$state" "$name" --timeout "${DELTAS_JOIN_SECONDS:-900}"; then
@@ -77,10 +112,31 @@ case "${1:-}" in
         echo "::warning title=nightly-next $name::the background $name did not finish; the step that did it before does it"
       fi
     done
+    # The size budget was the last reader of the final DMG's one mount (final-dmg-verify-start); the keyed appcast
+    # step attaches the DMG itself, so the mount goes before it.
+    bash "$(dirname "$0")/final-dmg-mount.sh" detach
     ;;
   final-dmg)
     mkdir -p final-dmg
     cp "$CHANNEL_DMG_PREFIX"-*.dmg final-dmg/
+    ;;
+  final-dmg-verify-start)
+    # One attach of the final DMG (and one hdiutil checksum pass) for the verify, the launch smoke, the acpmux soak
+    # and the size budget: each attached it again, and the size budget's attach beside the smoke's was refused
+    # ("attach failed - Resource busy", run 47706480801). The verify (about 1 min of codesign, spctl and notice
+    # reads, no network) runs beside the matrix hand-off upload (about 1.5 min of network), not before it.
+    bash "$0" final-dmg
+    lines="$(bash "$(dirname "$0")/final-dmg-mount.sh" attach "final-dmg/${CHANNEL_DMG_PREFIX}-${NIGHTLY_VARIANT}.dmg")"
+    while IFS= read -r line; do
+      export "${line?}"
+      printf '%s\n' "$line" >> "${GITHUB_ENV:-/dev/null}"
+    done <<< "$lines"
+    python3 "$(dirname "$0")/../background_build.py" start --state "$RUNNER_TEMP/nightly-helper-builds" verify-final-dmg \
+      -- bash "$(dirname "$0")/verify-final-dmg.sh"
+    ;;
+  final-dmg-verify-join)
+    python3 "$(dirname "$0")/../background_build.py" join --state "$RUNNER_TEMP/nightly-helper-builds" verify-final-dmg \
+      --timeout "${VERIFY_JOIN_SECONDS:-900}"
     ;;
   final-feed)
     cp appcast*.xml final-dmg/

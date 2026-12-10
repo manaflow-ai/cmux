@@ -27,8 +27,7 @@ public struct CrossWindowInputGuard {
     }
 
     /// True when a key typed into `eventWindow` would reach `keyWindow`, a window outside the cmux window it was typed
-    /// into: another cmux window always; a window no cmux window owns (a floating panel such as the Quick Agent Chat or
-    /// the Chief pet's reply box) only for a held key (`heldRun`) whose run began while that window was key. A window keeps
+    /// into: another cmux window always; a window no cmux window owns (a floating panel such as the Quick Agent Chat) only for a held key (`heldRun`) whose run began while that window was key. A window keeps
     /// its first responder when it stops being key, so a line held for a terminal went into a panel the person opened
     /// during the hold, and its Return sent it to an agent (review of #35275; the dogfood v2.2.3 class). A key typed now may
     /// reach a panel that became key after it was typed (the person opened it and typed into it at once), and so may a held

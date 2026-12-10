@@ -43,9 +43,11 @@ pub fn enabled() -> bool {
     on(&doc)
 }
 
-/// `cloud.autoCloud` in a settings document: only a JSON `true` turns it on.
+/// `cloud.autoCloud` in a settings document: only a JSON `true` turns it on, and only with the
+/// `labs.autoCloud` flag on (AutoCloud not ready for launch).
 pub fn on(doc: &Value) -> bool {
-    crate::user_settings::value(doc, SETTING).and_then(|v| v.as_bool()) == Some(true)
+    crate::placement::labs_auto_cloud_in(doc)
+        && crate::user_settings::value(doc, SETTING).and_then(|v| v.as_bool()) == Some(true)
 }
 
 /// The machine the starting chat runs on, as the caller knows it.

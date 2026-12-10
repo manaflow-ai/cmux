@@ -44,7 +44,7 @@ jobs:
   gate:
     name: Bench due
     if: ${{ github.repository_owner == 'manaflow-ai' && vars.CI_EVAL_STEP_GATEWAY != '' }}
-    runs-on: cmux-linux
+    runs-on: ${{ vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 3
     permissions:
       actions: read

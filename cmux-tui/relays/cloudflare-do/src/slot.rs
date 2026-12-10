@@ -21,7 +21,8 @@ use crate::attachment::{InlineState, SlotAttachment, SlotPhase};
 use crate::auth::{DEFAULT_TICKET_ISSUER, TicketExpectation, issue_ticket, verify_ticket};
 use crate::daemon::{
     current_registration, live_daemon, next_registration_number, owed_handover_after_close,
-    owed_handover_after_fallback, record_ping, replaced_by_register, still_allocated_to,
+    owed_handover_after_fallback, record_ping, registered_idle_deadline_ms, replaced_by_register,
+    still_allocated_to,
 };
 use crate::forward::{
     CLOSE_OVERLOADED, CLOSE_UNSUPPORTED, outbound_queue_close, persist_peer_before_forward,
@@ -1192,7 +1193,7 @@ impl RelaySlot {
                 )
                 .await
             }
-            RelayControl::Ping { nonce }
+            RelayControl::Ping { nonce, pausing }
                 if attachment.phase == SlotPhase::Registered
                     && attachment.expires_at > self.now() =>
             {
@@ -1203,9 +1204,8 @@ impl RelaySlot {
                 // slot's parked Connects and unjoined circuits.
                 let current = self.is_current_registration(socket, &attachment);
                 let handover = record_ping(&mut attachment, current, now_ms);
-                attachment.idle_deadline_ms = now_ms
-                    .saturating_add(DAEMON_CONTROL_IDLE_TIMEOUT_MS)
-                    .min(attachment.expires_at.saturating_mul(1_000));
+                attachment.idle_deadline_ms =
+                    registered_idle_deadline_ms(now_ms, attachment.expires_at, pausing);
                 socket.serialize_attachment(&attachment)?;
                 self.ensure_cleanup_alarm(attachment.idle_deadline_ms).await?;
                 send_control(socket, &RelayControl::Pong { nonce })?;
@@ -1225,7 +1225,7 @@ impl RelaySlot {
                 }
                 Ok(())
             }
-            RelayControl::Ping { nonce }
+            RelayControl::Ping { nonce, .. }
                 if attachment.phase == SlotPhase::Standby && attachment.expires_at > self.now() =>
             {
                 // A standby's idle deadline is its ticket's expiry; a Ping only shows its daemon is alive

@@ -26,6 +26,8 @@
 #    checks of the "cmux-next checks" CI job, ast-grep, SwiftFormat and SwiftLint
 #    on what the push changes and refuses a push that adds a violation. Skip once with
 #    CMUX_NEXT_CHECKS_SKIP_REASON="<check> fails in files this push does not touch".
+# 2a. Profanity (unless the pass cache answers): scripts/check-profanity.py (from the checks copy) refuses a push that adds a profane word in
+#    a line or a commit message (CLAUDE.md); a false positive goes in scripts/profanity/allowlist.txt.
 # 3. Base-merge warning (always, never refuses): scripts/ci/base_merge_warning.py says when the push
 #    merges the base into a branch whose old head still has CI running, which the push cancels.
 # 4. Namespace autofix (opt-in): only when installed with --namespace-fix.
@@ -45,10 +47,18 @@
 #    the gate's --base/--head run) to that job, for a push of a branch other than feat-cmux-next, main and perf/*;
 #    every hook-only layer still runs here. A pass recorded that way answers only another loaded run.
 #    A run where a step was stopped at its time limit or the web lint's findings were let through records nothing.
+# Owner's interactive Mac (opt-in, off when unset): CMUX_PREPUSH_LEAVE_TO_CI=1, which the host's own tooling exports on
+#    a Mac a person works at (leo-workspace's hook does on Leo's), runs only what CI cannot repeat. It leaves the
+#    profanity check and the web lint to CI's `profanity` step and `web lint` job (each refuses there as it would
+#    here), and always runs the gate as on a loaded host (the CI layers to the PR's fast-gates job; every hook-only
+#    layer, the guardrails and the arch ratchet still refuse here). A push to feat-cmux-next, main or perf/* keeps
+#    every gate layer (the gate decides), and still runs the profanity check and the web lint. On a loaded owner's
+#    Mac those three steps took most of a push's hook time, and the PR's CI ran all of them again.
 # Time limits: every step but the extras and the namespace autofix runs in its own process group under a wall-clock
 # limit; past it the group is stopped (SIGTERM, SIGKILL 5 s later), one line names the limit, and the push goes on
 # (CI checks it). Each limit's variable, in seconds (0: none): checks refresh CMUX_PREPUSH_REFRESH_TIMEOUT_SECONDS
-# [120], fast tier CMUX_PREPUSH_FAST_TIER_TIMEOUT_SECONDS [120], web lint CMUX_WEB_LINT_TIMEOUT_SECONDS [60],
+# [120], fast tier CMUX_PREPUSH_FAST_TIER_TIMEOUT_SECONDS [120], profanity CMUX_PREPUSH_PROFANITY_TIMEOUT_SECONDS [60],
+# web lint CMUX_WEB_LINT_TIMEOUT_SECONDS [60],
 # cmux-next gate CMUX_PREPUSH_GATE_TIMEOUT_SECONDS [180], base-merge warning CMUX_PREPUSH_BASE_MERGE_TIMEOUT_SECONDS
 # [60]. The web lint ran 19, 19 and 54 minutes on a loaded 2-core VM until someone stopped it (cmuxterm-hq#16030).
 # Each run that checks commits ends with one `pre-push: hook times:` line on stderr (each phase's seconds and the
@@ -81,7 +91,7 @@ phase() {  # phase NAME: end the running phase (if any) and start NAME; `phase "
 }
 finish() {
     local status=$?
-    rm -f "$REFS_FILE" "$REFS_FILE.let-through"
+    rm -f "$REFS_FILE" "$REFS_FILE.let-through" "$REFS_FILE.swift-paths"
     (( TIMED )) || return 0
     local failed="$PHASE"
     phase ""
@@ -199,6 +209,20 @@ if [[ "${LOAD1%%.*}" =~ ^[0-9]+$ && "$CPUS" =~ ^[0-9]+$ && "$PER_CPU" =~ ^[0-9]+
     LOADED=1
 fi
 
+# Owner's interactive Mac (header): only a push of PR branches leaves checks to CI; one to an integration branch has
+# no PR CI before it lands.
+LEAVE_TO_CI=0
+if [[ "${CMUX_PREPUSH_LEAVE_TO_CI:-0}" == 1 ]]; then
+    LEAVE_TO_CI=1
+    while IFS=' ' read -r _ LEAVE_SHA LEAVE_REF _; do
+        [[ -n "$LEAVE_SHA" && ! "$LEAVE_SHA" =~ ^0+$ ]] || continue
+        case "$LEAVE_REF" in
+            refs/heads/feat-cmux-next|refs/heads/main|refs/heads/perf/*|refs/tags/*) LEAVE_TO_CI=0 ;;
+        esac
+    done < "$REFS_FILE"
+    (( ! LEAVE_TO_CI )) || LOADED=1
+fi
+
 # The pass cache (header). The key is computed once, before the queue, and handed to the queued run with the queue's
 # own variable, so a retry of a judged push waits for no turn and starts no check.
 PASS_KEY=""
@@ -228,7 +252,7 @@ if [[ "${CMUX_PREPUSH_PASS_CACHE:-1}" != 0 ]]; then
             2>/dev/null || echo unreadable)"$'\n'
         PASS_SOURCE+="remote ${1:-} ${2:-}"$'\n'
         for PASS_VAR in CMUX_WEB_LINT_SKIP_REASON CMUX_WEB_LINT_REMOTE CMUX_NEXT_CHECKS_SKIP_REASON \
-                CMUX_LOCAL_HEAVY_CHECKS CMUX_LOCAL_HEAVY_WHEN_FREE_GB CMUX_FAST_TIER_DISABLED CMUX_NEXT_GATE_LIMIT_SECONDS; do
+                CMUX_LOCAL_HEAVY_CHECKS CMUX_LOCAL_HEAVY_WHEN_FREE_GB CMUX_FAST_TIER_DISABLED CMUX_NEXT_GATE_LIMIT_SECONDS CMUX_PREPUSH_LEAVE_TO_CI; do
             PASS_SOURCE+="$PASS_VAR=${!PASS_VAR-<unset>}"$'\n'
         done
         while IFS=' ' read -r PASS_LOCAL_REF PASS_LOCAL_SHA PASS_REMOTE_REF PASS_REMOTE_SHA; do
@@ -508,7 +532,7 @@ fi
 
 if [[ -n "$PASS_HIT" ]]; then
     phase pass-cache
-    echo "pre-push: these refs already passed the fast tier, the web lint and the cmux-next gate in this clone" \
+    echo "pre-push: these refs already passed the fast tier, the profanity check, the web lint and the cmux-next gate in this clone" \
         "($PASS_HIT pass, key ${PASS_KEY:0:12}: the same commits, base and installed checks); not judged again." \
         "CMUX_PREPUSH_PASS_CACHE=0 judges anyway." >&2
 fi
@@ -524,8 +548,20 @@ if [[ -f "$FAST_TIER" ]]; then
     bounded "fast tier" CMUX_PREPUSH_FAST_TIER_TIMEOUT_SECONDS 120 "CI runs these suites" refuse -- \
         "$PYTHON3_BIN" -I "$FAST_TIER" --repo "$REPO_ROOT" --remote "$PUSHED_REMOTE" < "$REFS_FILE"
 fi
+# Profanity (unless the pass cache answers): the installed checks copy's scripts/check-profanity.py refuses a push whose net added lines or
+# commit messages hold a word from scripts/profanity/words.rot13 (CLAUDE.md); the pushed head's allowlist applies.
+PROFANITY="$CHECKS/check-profanity.py"
+phase profanity
+if (( LEAVE_TO_CI )); then
+    echo "pre-push: profanity check left to CI's \`profanity\` step (CMUX_PREPUSH_LEAVE_TO_CI=1)." >&2
+elif [[ -f "$PROFANITY" ]]; then
+    bounded "profanity check" CMUX_PREPUSH_PROFANITY_TIMEOUT_SECONDS 60 "CI's \`profanity\` step checks it" refuse -- \
+        "$PYTHON3_BIN" -I "$PROFANITY" --repo "$REPO_ROOT" --pre-push "$PUSHED_REMOTE" < "$REFS_FILE"
+fi
 phase web-lint
-if [[ -f "$WEB_LINT" ]]; then
+if (( LEAVE_TO_CI )); then
+    echo "pre-push: web lint left to CI's \`web lint\` job (CMUX_PREPUSH_LEAVE_TO_CI=1)." >&2
+elif [[ -f "$WEB_LINT" ]]; then
     bounded "web lint" CMUX_WEB_LINT_TIMEOUT_SECONDS 60 "CI's \`web lint\` job checks it" pass -- \
         "$PYTHON3_BIN" -I "$WEB_LINT" --pre-push --repo "$REPO_ROOT" \
         --remote "$PUSHED_REMOTE" --trusted-scripts-dir "$CHECKS" < "$REFS_FILE"
@@ -551,6 +587,53 @@ if [[ -f "$GATE" ]]; then
 else
     echo "pre-push: cmux-next checks gate is missing; rerun scripts/install-git-hooks.sh." >&2
     exit 1
+fi
+# 2b. Typecheck (always; refuses only on a finding or a compile error): the Swift files this push changes are read by
+#    swift_build_break_lint.py, the copy install-git-hooks.sh puts beside this hook, never the pushed tree's (public
+#    declarations using a type from a plain `import`, seconds, no toolchain), then `cmux-typecheck-changed` is run if the machine provides one on PATH (it typechecks only the
+#    Swift packages the push touches and gives no verdict past its own bound). With no such command a one-line notice
+#    says so and CI's `cmux-next/compile` judges it. Skip once with CMUX_PREPUSH_TYPECHECK_SKIP_REASON="<why>".
+#    On 2026-12-05 NEXT's Release compile (8-10 min) was the first place `public func` over an internally imported
+#    type failed, and 13 PRs merged with that check red in 31 h. Limit CMUX_PREPUSH_TYPECHECK_TIMEOUT_SECONDS [150].
+phase typecheck
+TYPECHECK_LINT="$HOOK_DIR/swift_build_break_lint.py"  # the reviewed copy beside this hook, never the pushed tree's
+if [[ -n "${CMUX_PREPUSH_TYPECHECK_SKIP_REASON:-}" ]]; then
+    echo "pre-push: typecheck skipped: $CMUX_PREPUSH_TYPECHECK_SKIP_REASON" >&2
+elif (( HAS_WORK_TREE )); then
+    TYPECHECK_CHANGED=()
+    # Use the same push scope as the gate above. A new branch may have been cut from main or another integration ref.
+    SCOPE_STATUS=0
+    if [[ -f "$CHECKS/push_range.py" ]]; then
+        bounded "Swift typecheck scope" CMUX_PREPUSH_TYPECHECK_TIMEOUT_SECONDS 150 "CI's swift build-break lint checks it" refuse -- \
+            "$PYTHON3_BIN" -I "$CHECKS/push_range.py" "$REPO_ROOT" "$PUSHED_REMOTE" < "$REFS_FILE" > "$REFS_FILE.swift-paths" || SCOPE_STATUS=$?
+    else
+        echo "pre-push: push_range.py is missing; rerun scripts/install-git-hooks.sh." >&2
+        SCOPE_STATUS=2
+    fi
+    if (( SCOPE_STATUS == 2 )); then
+        echo "pre-push: Swift typecheck scope unavailable; CI's swift build-break lint checks it." >&2
+        printf '%s\n' "Swift typecheck scope" >> "$REFS_FILE.let-through"
+    elif (( SCOPE_STATUS != 0 )); then
+        exit "$SCOPE_STATUS"
+    else
+        while IFS= read -r -d '' f; do
+            [[ -f "$REPO_ROOT/$f" ]] && TYPECHECK_CHANGED+=("$f")
+        done < "$REFS_FILE.swift-paths"
+    fi
+    if (( ${#TYPECHECK_CHANGED[@]} )); then
+        if [[ -f "$TYPECHECK_LINT" ]]; then
+            bounded "swift break lint" CMUX_PREPUSH_TYPECHECK_TIMEOUT_SECONDS 150 "CI's swift build-break lint checks it" refuse -- \
+                bash -c 'cd "$1" && lint="$2" && shift 2 && "$0" -I "$lint" --changed "$@"' \
+                "$PYTHON3_BIN" "$REPO_ROOT" "$TYPECHECK_LINT" "${TYPECHECK_CHANGED[@]}"
+        fi
+        TYPECHECK_CMD="$(command -v cmux-typecheck-changed || command -v check-typecheck-changed || true)"
+        if [[ -n "$TYPECHECK_CMD" ]]; then
+            bounded "typecheck" CMUX_PREPUSH_TYPECHECK_TIMEOUT_SECONDS 150 "CI's cmux-next/compile checks it" refuse -- \
+                bash -c 'cd "$1" && shift && "$0" "$@"' "$TYPECHECK_CMD" "$REPO_ROOT" "${TYPECHECK_CHANGED[@]}"
+        else
+            echo "pre-push: typecheck skipped: no cmux-typecheck-changed on PATH; CI's cmux-next/compile judges it." >&2
+        fi
+    fi
 fi
 # All three passed (a failure exited above): record the key under the checks copy that judged it (a refresh above may
 # have moved the link), so the same push is not judged twice. Records past the TTL go with each write.

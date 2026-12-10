@@ -1276,6 +1276,7 @@ fn daemon_shutdown_atomically_fences_native_browser_ownership() {
             keep_layout: false,
             restart: None,
             if_idle: false,
+            hand_listener_to: None,
         },
         &requester_writer,
     )
@@ -1301,6 +1302,7 @@ fn daemon_shutdown_atomically_fences_native_browser_ownership() {
             keep_layout: false,
             restart: None,
             if_idle: false,
+            hand_listener_to: None,
         },
         &requester_writer,
     )
@@ -1423,7 +1425,7 @@ fn pane_and_screen_close_detach_views_without_closing_terminal_hosts() {
         let command = if close_screen {
             Command::CloseScreen { screen, end_terminals: false }
         } else {
-            Command::ClosePane { pane, end_terminals: false }
+            Command::ClosePane { pane, end_terminals: false, close_sizing: None }
         };
         handle_command(&mux, mux.local_test_client(0), command, &test_writer()).unwrap();
 

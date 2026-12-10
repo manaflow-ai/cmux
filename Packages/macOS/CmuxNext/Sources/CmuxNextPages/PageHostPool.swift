@@ -49,6 +49,9 @@ public final class PageHostPool {
     public internal(set) var spans: [(name: String, milliseconds: Double)] = []
     public var onSpan: ((String, Double) -> Void)?
     public var onSpareReady: ((PageWebView) -> Void)?
+    /// The spare claimed ahead of its page's first open and not shown yet (``claimingAhead(_:dropped:)``), with what
+    /// its owner does when the pool drops it. No other spare is made while it waits (``shouldBuild``).
+    var ahead: (host: PageWebView, dropped: @MainActor () -> Void)?
     /// Whether a projection window is open (``WebProjection``). The pool keeps no spare then: a spare holds
     /// the shipped document, so a claim of the same page loads nothing the projection could send to its
     /// server, and one parked in the projection window would reload from the worktree and later serve an
@@ -106,6 +109,7 @@ public final class PageHostPool {
         latestClaimOptions = options
         isLikely = true
         if target == nil, let window { follow(window) }
+        if ahead?.host.descriptor != descriptor { yieldAhead() } // another page's open finds its spare, as before
         guard let host = spare, spareReady, host.isPooled else {
             scheduleBuild()
             return nil
@@ -131,6 +135,7 @@ public final class PageHostPool {
     /// Releases a claimed host. Only an untouched host may return to the spare slot.
     public func release(_ host: PageWebView) {
         host.removeFromSuperview()
+        if ahead?.host === host { ahead = nil }
         guard claimed.removeValue(forKey: ObjectIdentifier(host)) != nil else {
             host.close()
             return
@@ -161,8 +166,9 @@ public final class PageHostPool {
         scheduleBuild()
     }
 
-    /// Drops the parked spare, for memory pressure or teardown.
+    /// Drops the parked spare, and a host claimed ahead that nobody was shown, for memory pressure or teardown.
     public func dropSpare() {
+        dropAhead()
         timer.cancel()
         guard let host = spare else { return }
         spare = nil
@@ -179,5 +185,16 @@ public final class PageHostPool {
     static func milliseconds(since start: ContinuousClock.Instant) -> Double {
         let (seconds, attoseconds) = (ContinuousClock.now - start).components
         return Double(seconds) * 1_000 + Double(attoseconds) / 1e15
+    }
+}
+
+extension PageHostPool {
+    /// `debug.page_host_pool {action}`: `drop` drops the parked spare; in DEBUG and bench builds `reload_spare`
+    /// reloads it in place as a web update does (`WebUpdates.look()`, cmux#73974).
+    public func debugAction(_ action: String?) {
+        if action == "drop" { dropSpare() }
+        #if DEBUG || CMUX_BENCH_HOOKS
+        if action == "reload_spare", let spare { WebBundleServedViews.swapReload([spare.webKitView]) }
+        #endif
     }
 }

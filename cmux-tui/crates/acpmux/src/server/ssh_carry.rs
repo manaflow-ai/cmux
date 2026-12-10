@@ -352,7 +352,7 @@ fn run(argv: Vec<String>, text: Vec<u8>) -> Carry {
     let (program, lead) = crate::agent_host::scope::low_weight(std::ffi::OsStr::new("ssh"));
     let mut cmd = cmux_process::Command::new(program);
     cmd.args(lead).args(argv);
-    match crate::cli::owned_child::owned(&mut cmd, Some(text), CARRY_DEADLINE, "the ssh carry") {
+    match crate::owned_child::owned(&mut cmd, Some(text), CARRY_DEADLINE, "the ssh carry") {
         Ok(done) => outcome(
             done.status.code(),
             &String::from_utf8_lossy(&done.stdout),
@@ -412,8 +412,9 @@ pub(super) fn outcome(code: Option<i32>, stdout: &str, stderr: &str) -> Carry {
     }
 }
 
-/// ssh's stderr says it never logged in.
-fn not_connected(stderr: &str) -> bool {
+/// ssh's stderr says it never logged in (also a move's folder made before the freeze,
+/// `session_move_folder.rs` `stage`).
+pub(crate) fn not_connected(stderr: &str) -> bool {
     const NEVER: &[&str] = &[
         "Could not resolve hostname",
         "Name or service not known",

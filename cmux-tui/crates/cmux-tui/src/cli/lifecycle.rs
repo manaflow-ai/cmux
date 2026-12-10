@@ -41,6 +41,11 @@ pub(super) enum ServerAction {
         /// first stop an owner that accepts but does not answer `identify`
         /// (`local_owner::replace_if_unresponsive`), then ensure as usual.
         replace_unresponsive: bool,
+        /// Private app contract (RFD 0082 path 4, the app's version
+        /// handoff): spawn an owner that takes the session over warm from
+        /// this `PID:GENERATION` owner (`--take-over-from`), which the app
+        /// did not stop.
+        take_over_from: Option<String>,
     },
     Stop {
         force: bool,
@@ -152,6 +157,7 @@ pub(super) fn run(mut global: GlobalArgs, plan: ServerPlan) -> i32 {
         progress,
         websocket,
         replace_unresponsive,
+        take_over_from,
     } = plan.action
     {
         // Read before anything else: stdin is the app's pipe, never argv/env.
@@ -168,7 +174,7 @@ pub(super) fn run(mut global: GlobalArgs, plan: ServerPlan) -> i32 {
             install_key,
             (socket, socket_is_derived),
             (progress, replace_unresponsive),
-            (websocket, None),
+            (websocket, None, take_over_from),
             global.output,
         );
     }
@@ -183,14 +189,14 @@ pub(super) fn run(mut global: GlobalArgs, plan: ServerPlan) -> i32 {
     // The new owner takes the stopped owner's session (its `identify`), so a
     // restart by `--socket` alone never starts a "main" owner beside it.
     // It starts with the stopped owner's launch flags and environment.
-    let ensure_after_stop = |session: Option<String>, stopped: Option<(u32, CarriedLaunch)>| {
+    let ensure_after_stop = |session: Option<String>, stopped: Option<Stopped>| {
         run_ensure(
             session,
             (None, None),
             None,
             (socket.clone(), socket_is_derived),
             (false, false),
-            (None, stopped),
+            (None, stopped, None),
             global.output,
         )
     };
@@ -525,6 +531,19 @@ pub(super) fn run(mut global: GlobalArgs, plan: ServerPlan) -> i32 {
                     1,
                 );
             }
+            // A restart of an owner that hands over warm sends no stop: the
+            // new owner asks for the listener and the session itself and
+            // views resume where they were (RFD 0082 path 4). Older owners
+            // and `--force` stop first and the new owner restores.
+            if restart && !force && supports(&identity, DAEMON_TAKEOVER_CAPABILITY) {
+                let stopped = Stopped {
+                    pid,
+                    launch: CarriedLaunch::of_owner(pid),
+                    take_over_from: Some(format!("{pid}:{generation}")),
+                };
+                drop(connection);
+                return ensure_after_stop(Some(actual_session.to_owned()), Some(stopped));
+            }
             // Read while the old owner still runs: the new one repeats it.
             let launch = restart.then(|| CarriedLaunch::of_owner(pid));
             let mut request = json!({
@@ -599,7 +618,8 @@ pub(super) fn run(mut global: GlobalArgs, plan: ServerPlan) -> i32 {
                 if let Err(message) = wait_for_exit(pid, Instant::now() + Duration::from_secs(10)) {
                     return local_error("server.stop_incomplete", &message, global.output, 3);
                 }
-                return ensure_after_stop(Some(actual_session.to_owned()), Some((pid, launch)));
+                let stopped = Stopped { pid, launch, take_over_from: None };
+                return ensure_after_stop(Some(actual_session.to_owned()), Some(stopped));
             }
             // A running owner never holds the start lock (only a bind does),
             // and the owner already closed its socket: remove the lock now.
@@ -922,21 +942,46 @@ fn read_install_key_from_stdin() -> std::io::Result<cmux_tui_core::server::Front
 /// and `--replace-unresponsive`. `stopped` is the owner a `server restart`
 /// stopped and its launch: an owner this call starts repeats that launch and
 /// reports `restarted` with the carried flags.
+/// The owner a `server restart` replaces: its pid, its launch, and the
+/// `PID:GENERATION` the new owner takes it over from when it hands over warm.
+struct Stopped {
+    pid: u32,
+    launch: CarriedLaunch,
+    take_over_from: Option<String>,
+}
+
+/// Whether the owner's `identify` lists `capability`.
+fn supports(identity: &Value, capability: &str) -> bool {
+    identity
+        .get("capabilities")
+        .and_then(Value::as_array)
+        .is_some_and(|values| values.iter().any(|value| value == capability))
+}
+
+#[cfg(unix)]
+const DAEMON_TAKEOVER_CAPABILITY: &str = cmux_tui_core::server::DAEMON_TAKEOVER_CAPABILITY;
+#[cfg(not(unix))]
+const DAEMON_TAKEOVER_CAPABILITY: &str = "daemon-takeover-v1";
+
 fn run_ensure(
     expected_session: Option<String>,
     (terminal_reap_grace, exit_with_pid): (Option<Duration>, Option<crate::local_owner::ExitWith>),
     install_key: Option<cmux_tui_core::server::FrontendKey>,
     (socket, socket_is_derived): (std::path::PathBuf, bool),
     (progress, replace_unresponsive): (bool, bool),
-    (websocket, stopped): (
+    (websocket, stopped, app_take_over): (
         Option<crate::local_owner::EnsureWebSocket>,
-        Option<(u32, CarriedLaunch)>,
+        Option<Stopped>,
+        Option<String>,
     ),
     output: OutputMode,
 ) -> i32 {
     let messages = &crate::localization::catalog().local_server;
     let socket_output = socket.to_string_lossy().into_owned();
-    let (previous_pid, launch) = stopped.unzip();
+    let (previous_pid, launch, take_over_from) = match stopped {
+        Some(Stopped { pid, launch, take_over_from }) => (Some(pid), Some(launch), take_over_from),
+        None => (None, None, app_take_over),
+    };
     let mut spec = crate::local_owner::OwnerSpec {
         session: expected_session.clone().unwrap_or_else(|| "main".to_string()),
         socket,
@@ -954,6 +999,7 @@ fn run_ensure(
         chief_brains: cmux_tui_core::chief_brains::taken(),
         websocket,
         carried_env: Vec::new(),
+        take_over_from,
     };
     let carried_flags = launch.as_ref().map(CarriedLaunch::flags);
     if let Some(launch) = launch {
@@ -1352,9 +1398,9 @@ fn wait_for_exit(pid: u32, deadline: Instant) -> Result<(), String> {
         let Ok(pid) = libc::pid_t::try_from(pid) else {
             return Ok(());
         };
-        // SAFETY: signal 0 only checks that the pid exists. EPERM means
-        // another user's process holds the pid now: the owner is gone.
-        while unsafe { libc::kill(pid, 0) } == 0 {
+        // EPERM means another user's process holds the pid now: the owner
+        // is gone. So is a zombie.
+        while cmux_process::pid::running(pid) {
             if Instant::now() >= deadline {
                 return Err(crate::localization::catalog().local_server.stop_timeout.to_string());
             }

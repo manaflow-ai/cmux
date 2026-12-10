@@ -29,15 +29,19 @@ public struct TabsKitTab: Identifiable, Hashable, Sendable {
     /// the page's top color.
     public var statusBarStyle: TabsKitStatusBarStyle?
     /// The page's own background at its top edge (a terminal's theme background, a chat's
-    /// backdrop). The paged strip's band under the top bar takes it, so the page runs up under
-    /// the bar to the top of the screen with no seam. Nil: the page draws no band (it runs
-    /// under the bar as it is, as with the strip off).
+    /// backdrop, a web page's under-page color). The top bar reads it for its own light or dark
+    /// (chip titles that stay legible over the page); the kit draws nothing in it: what shows
+    /// under the bar is the page itself, through its native scroll edge effect. Nil: the bar
+    /// follows the screen's appearance.
     public var pageColor: Color?
     /// The identity of the tab's views (its page, its row above the toolbar, its chip): `id`
     /// unless the tab took over another's views. A tab opened on this device before its backend
     /// made it shows at once under a local id; when the backend's tab arrives with its own id it
     /// keeps the local one here, so the page on screen stays the same view and nothing moves.
     public var viewID: ID
+    /// The group the paged strip lists the tab in (its pane): a divider stands between two
+    /// neighboring chips of different groups. Nil: no group.
+    public var stripGroup: String? = nil
 
     public init(id: ID, kind: TabsKitTabKind, title: String, subtitle: String = "", systemImage: String = "globe",
                 address: TabsKitAddress, navigation: TabsKitNavigationState = TabsKitNavigationState(),
@@ -129,6 +133,9 @@ public struct TabsKitTabFeatures: OptionSet, Hashable, Sendable {
     public static let addressEditing = TabsKitTabFeatures(rawValue: 1 << 2)
     /// The page menu glyph at the capsule's leading end.
     public static let pageMenu = TabsKitTabFeatures(rawValue: 1 << 3)
+    /// With the paged strip in the top bar, the source's accessory row draws the page's ‹ ›
+    /// (a browser's bottom row: `[‹ ›] [address] [keyboard]`), so the kit draws no Thumb Dock.
+    public static let accessoryHistory = TabsKitTabFeatures(rawValue: 1 << 4)
 
     /// Everything a web page has.
     public static let web: TabsKitTabFeatures = [.history, .reload, .addressEditing, .pageMenu]
@@ -168,6 +175,10 @@ public struct TabsKitMenuItem: Identifiable {
     public var isDestructive: Bool
     /// Runs after the menu starts closing.
     public var action: @MainActor () -> Void
+    /// A submenu: the page menu shows these groups in its place, under a back row titled with this
+    /// row's title, as a system menu's submenu opens (`action` does not run). The tab drawer lists
+    /// them inline. Empty: a plain row.
+    public var children: [[TabsKitMenuItem]]
 
     public init(id: String? = nil, title: String, systemImage: String, isEnabled: Bool = true, isDestructive: Bool = false,
                 action: @escaping @MainActor () -> Void) {
@@ -177,7 +188,37 @@ public struct TabsKitMenuItem: Identifiable {
         self.isEnabled = isEnabled
         self.isDestructive = isDestructive
         self.action = action
+        self.children = []
     }
+
+    /// A row that opens `children` in the page menu's place.
+    public init(id: String? = nil, title: String, systemImage: String, children: [[TabsKitMenuItem]]) {
+        self.init(id: id, title: title, systemImage: systemImage) {}
+        self.children = children.filter { !$0.isEmpty }
+    }
+
+    /// `groups` with each submenu row replaced by its rows, in place: a menu that shows no submenus
+    /// (the tab drawer, the command palette).
+    public static func flattened(_ groups: [[TabsKitMenuItem]]) -> [[TabsKitMenuItem]] {
+        groups.flatMap { group -> [[TabsKitMenuItem]] in
+            guard group.contains(where: { !$0.children.isEmpty }) else { return [group] }
+            var out: [[TabsKitMenuItem]] = [[]]
+            for item in group {
+                if item.children.isEmpty { out[out.count - 1].append(item) } else { out += flattened(item.children) + [[]] }
+            }
+            return out
+        }.filter { !$0.isEmpty }
+    }
+}
+
+/// Where a tab's menu opens (`TabsDataSource.pageMenu(for:from:)`): the same tab can offer a
+/// different list in each place.
+public enum TabsKitMenuSurface: Hashable, Sendable {
+    /// The drawer that opens out of the active chip of the paged strip (`TabDrawer`).
+    case tabDrawer
+    /// The page menu: the bar's capsule, or a page's own row (`TabsKitContentContext.openPageMenu`).
+    /// `besideDrawer`: the paged strip is on screen, so the tab's drawer is one tap away too.
+    case pageMenu(besideDrawer: Bool)
 }
 
 /// Direction of a back/forward history list.

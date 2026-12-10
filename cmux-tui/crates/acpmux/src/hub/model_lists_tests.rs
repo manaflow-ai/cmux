@@ -44,6 +44,32 @@ fn a_disk_list_is_stale_and_never_replaces_a_reported_one() {
 }
 
 #[test]
+fn a_profile_change_resets_the_fallback_warning() {
+    let lists = ModelLists::default();
+    let refuse_fallback = |harness| {
+        lists.put_acp_with(
+            harness,
+            AcpModelList {
+                models: pairs(&["configured"]),
+                from_model_option: true,
+                ..Default::default()
+            },
+            None,
+            1,
+            true,
+            lists.stamp(),
+        );
+        assert!(!lists.put_acp(harness, pairs(&["fallback"]), lists.stamp()));
+    };
+    refuse_fallback("acme");
+    refuse_fallback("other");
+    lists.profile_changed("acme");
+    let logged = lists.logged_fallbacks.lock().unwrap();
+    assert!(!logged.contains("acme"));
+    assert!(logged.contains("other"));
+}
+
+#[test]
 fn a_changed_binary_turns_only_its_live_list_stale() {
     let lists = ModelLists::default();
     let key = |len| CacheKey { program: "/bin/claude".into(), len, modified_ns: 1 };

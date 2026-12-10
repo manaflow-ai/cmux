@@ -60,7 +60,7 @@ pub const NETWORK_BUSY: &str = "(network)";
 /// person's or an agent's transfer: the VPN and mesh daemons, remote access, the remote desktop
 /// daemon and cmux's own relay. Their sockets never make the network busy (nor do those of any
 /// [`SYSTEM_PROCESSES`] entry). Their CPU is judged as before.
-/// Leo, 2026-12-03, on a machine these kept running: "wtf we already have subsecond pausing".
+/// Leo, 2026-12-03, on a machine these kept running: "we already have subsecond pausing".
 pub const KEEPALIVE_PROCESSES: &[&str] =
     &["warp-svc", "warp-dex", "tailscaled", "sshd", "sshd-session", "cmux-rd", "cmux-server"];
 
@@ -133,8 +133,18 @@ pub const SYSTEM_PROCESS_PREFIXES: &[&str] = &["cmux-tui", "__terminal"];
 /// most named busy process `claude`, then `opencode`. The agent's children (a build, a test, a dev
 /// server it started) still count by their own CPU, and an agent a person runs in a terminal
 /// counts as any process does.
-pub const AGENT_PROCESSES: &[&str] =
-    &["claude", "codex", "codex-acp", "opencode", "gemini", "pi", "cursor-agent", "amp"];
+pub const AGENT_PROCESSES: &[&str] = &[
+    "claude",
+    "codex",
+    "codex-acp",
+    "opencode",
+    "gemini",
+    "pi",
+    "cursor-agent",
+    "amp",
+    // Warmed claude-agent-acp under bun (cmux#77188).
+    "node-MainThread",
+];
 
 /// The chat launcher's `comm`: an agent it started, through no shell and no terminal host, is a
 /// chat's agent.

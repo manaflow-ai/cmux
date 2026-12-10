@@ -3,7 +3,7 @@
 // next-step box at the end of the turn when the turn leaves a decision: the question with its
 // answers. The recap is not drawn (the agent writes it in its answer): a recap alone is a card with
 // no question, which draws nothing but still takes back an earlier question. The call's row goes. Leo, 2026-11-03, watching Claude Code Desktop: "yo
-// wtf i want this kind of feature in cmux-next too".
+// i want this kind of feature in cmux-next too".
 import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";

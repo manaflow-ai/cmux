@@ -263,7 +263,7 @@ public final class HomeDirectory {
         for _ in 0..<Self.maxFlowCalls {
             let request: [String: Any] = ["flow": flow, "chiefs": Self.encode(chiefs), "step": step, "event": event,
                                           "nonce": UUID().uuidString.lowercased()]
-            guard let answer = Self.rule("directory.step", request) as? [String: Any] else { return (["badReply": true], thrown) }
+            guard let answer = Self.composeRule("directory.step", request) as? [String: Any] else { return (["badReply": true], thrown) }
             if let list: [HomeChiefRecord] = Self.decode(answer["chiefs"]) { chiefs = list }
             if let hidden = answer["hidden"] as? [String] { hiddenCloudChiefs = Set(hidden) }
             hiddenCloudChiefs.formUnion(answer["hide"] as? [String] ?? [])

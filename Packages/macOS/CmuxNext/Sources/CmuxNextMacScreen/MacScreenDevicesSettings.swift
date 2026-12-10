@@ -290,7 +290,7 @@ public final class MacScreenDevicesSettings {
     }
 
     /// ``status(_:)`` with the hub link's redial held back (Leo, 2026-11-14: "i also want all our
-    /// connectivity stuff to shut the f*** up"): the socket redials on its own, so "Connecting…" says
+    /// connectivity stuff to be quiet"): the socket redials on its own, so "Connecting…" says
     /// nothing for ``ScreenSession/reconnectNoticeDelay`` (10 s, the sidebar's and every reconnect
     /// label's wait). Under it the last status that was not a redial stays (none on a first connect).
     /// A link that will not redial (removed, replaced, signed out) is never held.

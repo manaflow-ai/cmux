@@ -816,6 +816,12 @@ impl Hub {
         let heard_at = session.last_model_at.load(Ordering::Relaxed);
         // After `turn`: a retry's turn that started since is seen there (`retry_row`).
         let (retry, retry_deciding) = self.retry_row(session, m.last_turn.as_ref());
+        // The running turn's model answered (`Session::prompt_heard`), and since that turn began
+        // (`prompt_heard` is set only once its prompt is written, so between its start and then it
+        // still holds the turn before's): whatever cut the turn before it (capacity, a rate limit)
+        // is gone (`capacity_wait::of`).
+        let answered = turn.as_ref().is_some_and(|t| heard_at >= t.started_at)
+            && session.heard.load(Ordering::SeqCst) != session.prompt_heard.load(Ordering::SeqCst);
         let loop_episode = if m.status == SessionStatus::Closed
             || turn.as_ref().is_none_or(|current| {
                 session.stalled_counted.lock().unwrap_or_else(|e| e.into_inner()).as_deref()
@@ -838,7 +844,7 @@ impl Hub {
             name: m.name.clone(),
             handle: Some(m.spoken_handle().into_owned()),
             display_name: m.handle.clone().filter(|h| crate::session_handle::valid(h)),
-            icon: m.icon.clone(),
+            icon: m.icon.clone().or_else(|| cloud_v2_agent_icon(&m)),
             name_given: m.name_given,
             former_names: m.former_names.clone(),
             harness: m.harness.clone(),
@@ -901,7 +907,7 @@ impl Hub {
             approved_plan: m.approved_plan.clone(),
             queued: session.queued(),
             // The person's unsent text (`set_composer_draft`): an idle app update waits for it.
-            has_draft: m.composer_draft.as_deref().is_some_and(|d| !d.trim().is_empty()),
+            has_draft: has_draft(&m),
             pinned: m.pinned,
             // Background work no turn shows: an idle app update waits for it too.
             working_below: self.holds_work_below_read(session),
@@ -1053,6 +1059,7 @@ impl Hub {
                 retry.as_ref(),
                 retry_deciding,
                 session.rate_hold.until(),
+                answered,
             ),
             // A retry of its failed last turn waits, or is being decided (`auto_resume.rs`).
             retry,
@@ -1104,12 +1111,6 @@ impl Hub {
         if let Some(cold) = &m.cold {
             extras.push(("coldArchive", json!(cold)));
         }
-        // Auto mode (`auto_session/record.rs`): where the chat runs and what the person can do.
-        // On every row, so the pane tells Auto off from a daemon without Auto.
-        extras.push((
-            "autoSession",
-            crate::auto_session::record::AutoRecord::row_of(m.auto_session.as_ref()),
-        ));
         // Who closed it, why, and how its work ended (`close_why.rs`): a fleet tool lists the
         // unfinished closes from `ls --closed --json`.
         if m.status == SessionStatus::Closed
@@ -1418,6 +1419,12 @@ impl Hub {
             // macOS: whether this daemon's agents can read the login keychain
             // (`daemon/login_session.rs`); absent elsewhere.
             "loginSession": daemon_login_session(),
+            // macOS: what the last health check after a failed turn found (`login_session::ended`):
+            // the ended login's sessions, `{ended: false}`, or null before any check. Never asked here.
+            "loginSessionEnded": daemon_login_session_ended(),
+            // macOS: the GUI login this daemon runs in (its audit session id), null for an ssh
+            // login. The app hands off a daemon whose GUI login is not the app's own.
+            "guiSession": daemon_gui_session(),
             "ownHome": crate::daemon::login_placement::own_home(
                 &crate::config::home(),
                 &crate::config::default_home()
@@ -1622,6 +1629,33 @@ fn daemon_login_session() -> Value {
     Value::Null
 }
 
+/// The audit session id of the GUI login this daemon runs in, current or ended; null for an ssh
+/// login, when it cannot be read, and off macOS. One `SessionGetInfo` call, no subprocess.
+fn daemon_gui_session() -> Value {
+    #[cfg(target_os = "macos")]
+    return crate::daemon::login_session::own_gui_session_id().map_or(Value::Null, |id| json!(id));
+    #[cfg(not(target_os = "macos"))]
+    Value::Null
+}
+
+/// `{"daemonSession", "loginSession", "checkedAtMs"}` when the last health check found this
+/// daemon's login ended, `{"ended": false, "checkedAtMs"}` when it found the login current,
+/// null before any check that could read both sessions, and off macOS.
+fn daemon_login_session_ended() -> Value {
+    #[cfg(target_os = "macos")]
+    return match crate::daemon::login_session::last_checked() {
+        Some(c) => match c.ended {
+            Some(e) => {
+                json!({"daemonSession": e.daemon, "loginSession": e.login, "checkedAtMs": c.at_ms})
+            }
+            None => json!({"ended": false, "checkedAtMs": c.at_ms}),
+        },
+        None => Value::Null,
+    };
+    #[cfg(not(target_os = "macos"))]
+    Value::Null
+}
+
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "views_time_breakdown_tests.rs"]
 mod time_breakdown_tests;
@@ -1634,3 +1668,48 @@ mod status_budget_tests;
 #[cfg(all(test, acpmux_tests_hub, unix))]
 #[path = "composer_status_cost_tests.rs"]
 mod composer_status_cost_tests;
+
+/// The icon of a Cloud v2 chat that set none: its agent's mark. Such a chat is a session of the
+/// `cloud-v2` bridge harness, whose model ids name the agent the machine runs
+/// (`claude/claude-opus-5-5`, `codex/default`), so the tab, the sidebar row and the chat lists draw
+/// Claude or Codex as they do for the current Cloud, never the bridge profile's own monogram. None
+/// for any other harness, and until the chat's model names a known agent.
+fn cloud_v2_agent_icon(m: &SessionMeta) -> Option<crate::session_icon::SessionIcon> {
+    if m.harness != crate::config::CLOUD_V2_PROFILE {
+        return None;
+    }
+    let model = crate::hub::model_options::current_model(m)?;
+    cloud_v2_agent_brand(&model).map(|brand| crate::session_icon::SessionIcon::Brand {
+        brand: brand.to_owned(),
+        source: "session".to_owned(),
+    })
+}
+
+/// The agent a Cloud v2 model id names (`<agent>/<model>`), when it is one Cloud v2 runs.
+fn cloud_v2_agent_brand(model: &str) -> Option<&'static str> {
+    let (agent, rest) = model.split_once('/')?;
+    if rest.is_empty() {
+        return None;
+    }
+    ["claude", "codex"].into_iter().find(|known| *known == agent)
+}
+
+#[cfg(all(test, acpmux_tests_hub))]
+mod cloud_v2_agent_icon_tests {
+    use super::cloud_v2_agent_brand;
+
+    #[test]
+    fn a_cloud_v2_model_id_names_its_agent() {
+        assert_eq!(cloud_v2_agent_brand("claude/claude-opus-5-5"), Some("claude"));
+        assert_eq!(cloud_v2_agent_brand("codex/default"), Some("codex"));
+        assert_eq!(cloud_v2_agent_brand("claude-opus-5-5"), None);
+        assert_eq!(cloud_v2_agent_brand("gemini/pro"), None);
+        assert_eq!(cloud_v2_agent_brand("claude/"), None);
+    }
+}
+
+/// The person's unsent text (`set_composer_draft`): the summary's `hasDraft`, which an idle app
+/// update waits for, and what a census's `activeOnly` keeps an idle chat for (`page_first.rs`).
+pub(super) fn has_draft(m: &SessionMeta) -> bool {
+    m.composer_draft.as_deref().is_some_and(|d| !d.trim().is_empty())
+}

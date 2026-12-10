@@ -8267,6 +8267,16 @@
           "screen": {
             "$ref": "#/types/daemon.Id"
           },
+          "transaction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "workspace": {
             "$ref": "#/types/daemon.Id"
           }
@@ -11499,14 +11509,6 @@
       "name": "link/tabs",
       "params": true,
       "service": "tabs"
-    },
-    {
-      "capability": "try-pr-v1",
-      "description": "Try a pull request's build.",
-      "kind": "request",
-      "name": "link/try-pr",
-      "params": true,
-      "service": "try-pr"
     },
     {
       "description": "A file from the phone to the Mac.",
