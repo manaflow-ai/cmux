@@ -257,7 +257,7 @@ pub(crate) fn text<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 
 /// The program's identity for the cache: its real path, size and
 /// modification time. Unset when the program cannot be read.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CacheKey {
     pub program: PathBuf,
     pub len: u64,
@@ -286,7 +286,14 @@ impl CacheKey {
 struct CacheFile<M> {
     key: CacheKey,
     models: M,
+    /// The list's format ([`CACHE_FORMAT`]); an older file is probed again.
+    #[serde(default)]
+    format: u32,
 }
+
+/// The live list format: 1 marks Claude Code's default model (`is_default`), which a
+/// list cached before it does not, so that list is probed again.
+const CACHE_FORMAT: u32 = 1;
 
 /// The last good live list per harness, one file each.
 pub struct Cache {
@@ -337,7 +344,10 @@ impl Cache {
         let file: CacheFile<Vec<LiveModel>> =
             serde_json::from_slice(&std::fs::read(self.path(harness)).ok()?).ok()?;
         let current = CacheKey::of(program.unwrap_or(&file.key.program))?;
-        (current == file.key && !file.models.is_empty()).then_some((file.models, current))
+        // An older list that marks no default (Claude Code's, before CACHE_FORMAT 1) is
+        // probed again; Codex lists always marked theirs.
+        let marked = file.format >= CACHE_FORMAT || file.models.iter().any(|m| m.is_default);
+        (current == file.key && marked && !file.models.is_empty()).then_some((file.models, current))
     }
 
     /// Keeps `models` for `harness` (write to a temporary file, then rename).
@@ -354,7 +364,8 @@ impl Cache {
         crate::home_fs::create_dir_all(&self.dir, 0o777)?;
         let path = self.path(harness);
         let tmp = path.with_extension("json.tmp");
-        let body = serde_json::to_vec(&CacheFile { key: key.clone(), models })?;
+        let body =
+            serde_json::to_vec(&CacheFile { key: key.clone(), models, format: CACHE_FORMAT })?;
         crate::home_fs::write_synced(&tmp, &body)?;
         crate::home_fs::rename(&tmp, &path)
     }
@@ -549,6 +560,14 @@ pub fn overlay(models: &mut [Value], live: &[LiveModel]) {
         {
             entry["serviceTiers"] = json!(model.service_tiers);
         }
+    }
+    // Claude Code's own "default" choice names the release it runs, so a picker
+    // can show that release ("Opus 5.5") where it would say "Default".
+    if let Some(default) = live.iter().find(|m| m.is_default)
+        && let Some(choice) = models.iter_mut().find(|m| m["id"] == "default")
+        && choice.get("resolvedModel").and_then(Value::as_str).is_none_or(str::is_empty)
+    {
+        choice["resolvedModel"] = json!(default.id);
     }
     if let Some(default) = live.iter().find(|m| m.is_default)
         && let Some(at) = models.iter().position(|m| m["id"] == default.id.as_str())
