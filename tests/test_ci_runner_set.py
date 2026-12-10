@@ -18,14 +18,10 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
 import workflow_jobs  # noqa: E402
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
-# A re-run rung (`github.run_attempt == 1 && 'OWNED' || 'nscloud-...'`, #77009) is judged by
-# tests/test_ci_owned_linux_spill.py; these tests read the attempt-1 label.
-from owned_linux_spill import unrung  # noqa: E402
+from owned_linux_spill import spills_on_rerun, unrung  # noqa: E402
 
 # The owned pool's light slice (#78407): short routing jobs stop queueing behind long ones and stay on our runners.
 OWNED_LIGHT_TAIL = "|| 'cmux-fleet-linux-x64-light' }}"
-from owned_linux_spill import spills_on_rerun, unrung  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -151,7 +147,7 @@ class RunnerSetTests(unittest.TestCase):
         # reads RUNNER_POOLS (whose x64 pools lead with persistent machines) and never a shared persistent label:
         # a fork takes ubuntu-24.04 (#68244), any other run CI_TRUSTED_RUNNER; not the PR control JIT label, which backed up.
         job = yaml.safe_load((WORKFLOWS / "pr-checks.yml").read_text(encoding="utf-8"))["jobs"]["advisory"]
-        runs_on = unrung(runs_on_text(job, "pr-checks.yml#advisory"))
+        runs_on = runs_on_text(job, "pr-checks.yml#advisory")
         self.assertNotIn("cmux-need-gate-control", runs_on)
         # A re-run spills off the one-job owned label to Namespace (#77009, tests/test_ci_owned_linux_spill.py);
         # attempt 1 still takes CI_TRUSTED_RUNNER's frozen label (cmux-need-secret since #68244).
