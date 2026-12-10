@@ -665,38 +665,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   const contentStart = topInset + THREAD_TOP;
   const baseBottomPadding = Math.max(0, Math.max(stack.space, copyDock) + restExtra);
 
-  // The composer's card that shrinks while the view follows (a draft cleared, Shift-Return lines
-  // deleted) leaves its room under the last row instead of drawing every row down by it: the anchored
-  // list's rule (listStackRoom.ts, conversation/roomUnder.ts `stackHolds`, the shipped list's
-  // `heldRoom`). Rows that grow fill the kept room (by the estimate's growth, in the same commit), and
-  // it goes at the next send or Jump to latest (`pinToLatest`), when the reader leaves the end, and with
-  // another chat. Without it the browser clamped `scrollTop` as the spacer shrank and every row came
-  // down by the card's lines (chat-flow-shift-budget's typing flow, "clear draft": follow reversed 67-104 px).
-  const [bottomHold, setBottomHold] = useState<{
-    session: string | undefined;
-    seen: number;
-    floor: number;
-    rowsAt: number;
-  }>({ session: sessionId, seen: baseBottomPadding, floor: 0, rowsAt: estimate.totalHeight });
-  const holdLive = following && !canLoadNewer && !pendingScroll && bottomHold.session === sessionId;
-  const heldBottomPadding = holdLive
-    ? Math.max(0, bottomHold.floor - Math.max(0, estimate.totalHeight - bottomHold.rowsAt))
-    : 0;
-  if (
-    bottomHold.session !== sessionId ||
-    bottomHold.seen !== baseBottomPadding ||
-    (!holdLive && bottomHold.floor > 0)
-  ) {
-    const kept = Math.max(heldBottomPadding, bottomHold.seen);
-    const shrank = holdLive && baseBottomPadding < bottomHold.seen;
-    setBottomHold({
-      session: sessionId,
-      seen: baseBottomPadding,
-      floor: shrank ? kept : holdLive ? heldBottomPadding : 0,
-      rowsAt: estimate.totalHeight,
-    });
-  }
-
   // Estimated content span (without footRoom) for openHold settling and foot-seating short chats.
   // `estimate.totalHeight` already includes `firstGap` and every row height + inter-row gap (O(1)).
   const estimatedRowsHeight = Math.max(0, estimate.totalHeight - firstGap);
@@ -764,7 +732,7 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
   });
   const olderRoomPx = reservePlan.older;
   const newerRoomPx = reservePlan.newer;
-  const paddingEnd = Math.max(baseBottomPadding, heldBottomPadding) + sendTopRoom + newerRoomPx;
+  const paddingEnd = baseBottomPadding + sendTopRoom + newerRoomPx;
   const origin = Math.max(olderRoomPx, footRoom);
   const paddingStart = contentStart + origin + firstGap;
 
@@ -1721,7 +1689,6 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       }
       followingRef.current = true;
       setFollowingState(true);
-      setBottomHold((hold) => (hold.floor > 0 ? { ...hold, floor: 0 } : hold));
       behindRef.current = false;
       setBehind(false);
       onFollowingChange?.(true);

@@ -29,7 +29,8 @@
 // check that cannot catch a planted shift would pass a real one.
 //
 //   CMUX_BROWSER_TESTS=1 bun test test/chat-flow-shift-budget-browser.test.ts
-// FLOW_SHIFT_OUT=DIR (or $FAST_CHECKS_OUT) writes flow-shift.json with every step's numbers.
+// FLOW_SHIFT_OUT=DIR (or $FAST_CHECKS_OUT) writes flow-shift.json with every step's numbers;
+// FLOW_SHIFT_SHOTS=DIR writes a screenshot before and after each step.
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
@@ -71,6 +72,8 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
   }
 
   const OUT = process.env.FLOW_SHIFT_OUT ?? process.env.FAST_CHECKS_OUT;
+  /// FLOW_SHIFT_SHOTS=DIR: a screenshot before and after each unseeded step, for a PR's before and after.
+  const SHOTS = process.env.FLOW_SHIFT_SHOTS;
   const update = (body: Record<string, unknown>) => ({
     method: "session/update",
     params: { sessionId: "agent-1", update: body },
@@ -624,7 +627,15 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         for (const text of await page.locator(TRANSCRIPT_ROW).allInnerTexts())
           rowsBefore.set(text, (rowsBefore.get(text) ?? 0) + 1);
         for (const [index, [step, play]] of flows(turn)[flow].entries()) {
+          const shot = async (when: string) => {
+            if (!SHOTS || seeded) return;
+            fs.mkdirSync(SHOTS, { recursive: true });
+            const name = `${engine}-${flow}-${index}-${step.replace(/\W+/g, "-")}-${when}.png`;
+            await page.screenshot({ path: path.join(SHOTS, name) });
+          };
+          await shot("before");
           report.push(await measure(page, step, () => play(pane!, page), seeded && index === 1));
+          await shot("after");
           if (SHOWS[step]) expect(await page.locator(".acpmux-scroll").innerText()).toMatch(SHOWS[step]!);
         }
         // The flow drew what it plays (a fixture that renders nothing would pass with 0px): rows it did
