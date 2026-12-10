@@ -38,13 +38,13 @@ pub(crate) enum EndTarget {
 pub(super) fn parse(rest: &[String]) -> Option<Result<Action, String>> {
     match rest.first().map(String::as_str) {
         Some("ls" | "list") => {
-            if rest.len() > 1 {
-                return Some(Err(format!("unexpected argument: {}", rest[1])));
+            if let Some(extra) = rest.get(1) {
+                return Some(Err(format!("unexpected argument: {extra}")));
             }
             Some(Ok(Action::List))
         }
-        Some("end") => Some(parse_end(&rest[1..])),
-        Some(verb) if verb == WATCH_VERB => Some(parse_watch(&rest[1..])),
+        Some("end") => Some(parse_end(rest.get(1..).unwrap_or_default())),
+        Some(verb) if verb == WATCH_VERB => Some(parse_watch(rest.get(1..).unwrap_or_default())),
         _ => None,
     }
 }
@@ -89,7 +89,7 @@ fn parse_watch(args: &[String]) -> Result<Action, String> {
     };
     validate_side_name(name)?;
     let mut ttl_secs = default_idle_ttl_secs();
-    let mut iter = args[1..].iter();
+    let mut iter = args.iter().skip(1);
     while let Some(arg) = iter.next() {
         if arg == "--ttl" {
             let value = iter.next().ok_or("--ttl requires seconds")?;
@@ -202,11 +202,7 @@ impl ProcessEnv for SystemProcesses {
     }
 
     fn is_alive(&self, pid: i32) -> bool {
-        if pid <= 0 {
-            return false;
-        }
-        // SAFETY: kill(pid, 0) only checks process existence without delivering a signal.
-        unsafe { libc::kill(pid, 0) == 0 }
+        cmux_process::pid::running(pid)
     }
 
     fn send_term(&self, pid: i32) {

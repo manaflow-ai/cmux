@@ -120,10 +120,13 @@ final class LocationTrailService {
         // the focus coordinator yet: this settle still describes the
         // workspace it left. Not a place the user went; recording it cut off
         // the forward entries of a Back or Forward between workspaces.
-        if let shown = controller.state.workspaceID, state.topology.workspace != shown {
+        // The Chief (the docked Home) is a step like any workspace (Leo, 2026-12-07: "the chief does not appear in the
+        // forward/back history of workspaces"): its dock page has the keys, which no pane-scoped settle names.
+        let home = homeLocation(in: controller)
+        if let shown = controller.state.workspaceID, state.topology.workspace != shown, home == nil || state.topology.workspace != nil {
             return log.skipped("settle of workspace left (shown \(shown))", window: controller.state.id, workspace: state.topology.workspace)
         }
-        guard let location = location(of: state, in: controller) else {
+        guard let location = location(of: state, in: controller) ?? home else {
             log.skipped("no location (target \(state.target), pane \(state.pane ?? "-"))", window: controller.state.id,
                         workspace: state.topology.workspace)
             // The shown page may have changed (another tab): the arrows re-read it.

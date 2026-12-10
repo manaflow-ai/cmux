@@ -33,7 +33,7 @@ extension AppOnboardingServices {
         case "1": return true
         default:
             let shipping = ["com.cmuxterm.app", "com.cmuxterm.app.nightly", "com.cmuxterm.app.rc", "com.cmuxterm.app.staging",
-                            "com.cmuxterm.app.nightly.cmux-next"]
+                            "com.cmuxterm.app.nightly.cmux-next", "com.cmuxterm.app.nightly.cmux-next-stable"]
             return services.environment.launch.bundleID.map(shipping.contains) ?? false
         }
     }
@@ -60,13 +60,13 @@ extension AppOnboardingServices {
 
     /// One migration run. Runs never overlap: a second one waits for the first. `progress`
     /// hears the share of the plan's classic workspaces handled (opened or left), 0...1.
-    func migrateClassic(_ mode: ClassicImportMode, firstWorkspace: String? = nil,
+    func migrateClassic(_ mode: ClassicImportMode, firstWorkspace: String? = nil, refuseWhileClassicRunning: Bool = false, parksBackgroundTerminals: Bool? = nil,
                         confirmation: @escaping @MainActor (ClassicImportPreview) async -> ClassicImportAnswer,
                         progress: (@MainActor (Double) -> Void)? = nil) async throws -> ClassicMigrationOutcome {
         let previous = owner.classicMigrationRun
         let run = Task { @MainActor in
             _ = await previous?.result
-            return try await runClassicMigration(mode, firstWorkspace: firstWorkspace, confirmation: confirmation, progress: progress)
+            return try await runClassicMigration(mode, firstWorkspace: firstWorkspace, refuseWhileClassicRunning: refuseWhileClassicRunning, parksBackgroundTerminals: parksBackgroundTerminals, confirmation: confirmation, progress: progress)
         }
         owner.classicMigrationRun = run
         return try await run.value
@@ -85,7 +85,7 @@ extension AppOnboardingServices {
         return ClassicImportClient(connection: connection, bundleID: classicBundleID)
     }
 
-    private func runClassicMigration(_ mode: ClassicImportMode, firstWorkspace: String?,
+    private func runClassicMigration(_ mode: ClassicImportMode, firstWorkspace: String?, refuseWhileClassicRunning: Bool = false, parksBackgroundTerminals: Bool? = nil,
                                      confirmation: @escaping @MainActor (ClassicImportPreview) async -> ClassicImportAnswer,
                                      progress: (@MainActor (Double) -> Void)?) async throws -> ClassicMigrationOutcome {
         let client = try classicImportClient()
@@ -143,23 +143,21 @@ extension AppOnboardingServices {
             throw error
         }
         let restored = try await restoreClassicWorkspaces(reply, client: client, mode: mode,
-            firstContact: firstContact, firstWorkspace: firstWorkspace,
+            firstContact: firstContact, firstWorkspace: firstWorkspace, refuseWhileClassicRunning: refuseWhileClassicRunning, parksBackgroundTerminals: parksBackgroundTerminals,
             observed: settingsError == nil ? probe.observed : nil, progress: progress)
         if let settingsError { throw settingsError }
         return restored
     }
 
     private func restoreClassicWorkspaces(_ reply: ClassicImportReply, client: ClassicImportClient,
-                                          mode: ClassicImportMode, firstContact: Bool, firstWorkspace: String?,
+                                          mode: ClassicImportMode, firstContact: Bool, firstWorkspace: String?, refuseWhileClassicRunning: Bool = false, parksBackgroundTerminals: Bool? = nil,
                                           observed: String?, progress: (@MainActor (Double) -> Void)?) async throws -> ClassicMigrationOutcome {
         var outcome = ClassicMigrationOutcome(decision: reply.decision)
         let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        if reply.decision?.reason == "classic_running" {
+        if reply.decision?.reason == "classic_running" || (refuseWhileClassicRunning && reply.classicRunning) {
             if firstContact { try await client.record(.seen) }
-            if let bundle = reply.sourceBundleID {
-                outcome.notice = ClassicImportStrings.classicOpen(ClassicImportStrings.appName(bundle))
-                owner.classicImportNotice = outcome.notice
-            }
+            if let bundle = reply.sourceBundleID { outcome.notice = ClassicImportStrings.classicOpen(ClassicImportStrings.appName(bundle)); owner.classicImportNotice = outcome.notice }
+            if outcome.decision == nil { outcome.decision = ClassicImportReply.Decision(decision: "skip", reason: "classic_running") }
             return outcome
         }
         guard let plan = reply.plan, let source = reply.source else {
@@ -209,7 +207,7 @@ extension AppOnboardingServices {
         }
         let hosts = connecting
         let run = ClassicMigrationRunState(
-            client: client, outcome: outcome, mode: mode, plan: plan, groups: groups, hosts: hosts, progress: progress,
+            client: client, outcome: outcome, mode: mode, plan: plan, groups: groups, hosts: hosts, parksBackgroundTerminals: parksBackgroundTerminals, progress: progress,
             targets: plan.windows.indices.map { $0 == 0 ? windows.targetWindow(preferring: firstWindow) : UUID().uuidString.lowercased() })
 
         // One window after another: creating windows side by side was five
@@ -236,9 +234,9 @@ extension AppOnboardingServices {
         }
         outcome = run.outcome
         let lastError = run.lastError, reveal = run.reveal, openedInFirstWindow = run.openedInFirstWindow
-        // Leave a wholly failed import in progress so the next launch can resume it.
+        // Leave a wholly or partially failed import in progress so the next launch/retry resumes only what failed.
         if outcome.opened.isEmpty, let lastError { throw lastError }
-        try await client.record(.finish(source: nil, cloudVMKeys: [], appVersion: appVersion), observed: observed)
+        if outcome.failures.isEmpty { try await client.record(.finish(source: nil, cloudVMKeys: [], appVersion: appVersion), observed: observed) }
         // Set within the run, so whoever awaits the run reads it.
         if mode == .automatic, !outcome.opened.isEmpty { owner.classicImportNotice = ClassicImportStrings.notice(outcome.summary) }
 
@@ -252,17 +250,16 @@ extension AppOnboardingServices {
         return outcome
     }
 
-    /// One classic window's workspaces, in order; returns the SSH ones whose
-    /// host was not up at their turn, for after the local ones.
+    /// One classic window's workspaces, plus its Dock (restored into the right dock, hidden by default); returns waiting SSH turns.
     fileprivate func makeClassicWindow(_ index: Int, run: ClassicMigrationRunState) async throws -> [ClassicWorkspaceTurn] {
         var waiting: [ClassicWorkspaceTurn] = []
         for saved in run.plan.windows[index].workspaces {
             if let remote = saved.remote, let host = run.hosts[remote.sshDestination], host.connection == nil {
-                waiting.append(ClassicWorkspaceTurn(index: index, saved: saved))
-                continue
+                waiting.append(ClassicWorkspaceTurn(index: index, saved: saved)); continue
             }
             try await makeClassicWorkspace(saved, window: index, run: run)
         }
+        if let dock = run.plan.windows[index].dock { try await makeClassicDock(dock, window: index, run: run) }
         return waiting
     }
 
@@ -302,8 +299,8 @@ extension AppOnboardingServices {
         await applyClassicIdentity(saved, to: made, groups: run.groups)
         try await client.record(.workspace(key: saved.key, stage: .done, nextWorkspace: made))
         run.outcome.opened.append(made)
-        // The launch's run only: Import from Classic is the person asking now, its terminals open live.
-        if run.mode == .automatic, saved.key != window.selectedKey { await parkClassicTerminals(of: made, saved: saved) }
+        // Park background workspaces during automatic runs, Stage 4 onboarding, and large manual imports so PTYs never exhaust.
+        if run.parksBackgroundTerminals, saved.key != window.selectedKey { await parkClassicTerminals(of: made, saved: saved) }
         if index == 0 { run.openedInFirstWindow = true }
         if index == 0, saved.key == window.selectedKey { run.reveal = made }
     }
@@ -312,7 +309,7 @@ extension AppOnboardingServices {
     /// tabs stay, each starting when the workspace is first shown (`DaemonService.wakeParkedTabs`), so a session with more
     /// terminals than macOS has PTYs comes over whole. Classic scrollback keeps its shell running (it prints at the prompt).
     /// Every tab the daemon lists goes, with no wait for each to run: `park-tabs` leaves pages and ended terminals.
-    private func parkClassicTerminals(of id: String, saved: ClassicSessionWorkspace) async {
+    func parkClassicTerminals(of id: String, saved: ClassicSessionWorkspace) async {
         let local = services.machines.local
         guard local.supports(DaemonCapability.tabPark.rawValue), local.supports(DaemonCapability.tabRestartKeptLayout.rawValue),
               saved.remote == nil, !saved.layout.tabs.contains(where: { $0.scrollback != nil || $0.agent != nil }),

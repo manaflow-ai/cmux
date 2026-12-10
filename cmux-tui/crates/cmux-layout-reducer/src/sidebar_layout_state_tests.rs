@@ -183,6 +183,7 @@ fn insert_op(section: &Section, k: usize, pending: &[usize], active: Option<&str
         nodes: neighbours(section, k, pending),
         pending: pending.to_vec(),
         active: active.map(str::to_owned),
+        keycaps: None,
     }))
 }
 
@@ -204,6 +205,7 @@ fn insert_oracle(
         metrics: metrics(),
         options: o.clone(),
         pending: pending.iter().copied().collect(),
+        keycaps: None,
     }))))
 }
 
@@ -218,6 +220,7 @@ fn remove_op(section: &Section, k: usize, workspace: &Workspace, active: Option<
             ..ws(&workspace.id, 0.0)
         },
         active: active.map(str::to_owned),
+        keycaps: None,
     }))
 }
 
@@ -233,6 +236,7 @@ fn remove_oracle(
         removal: Removal { section: section.clone(), node: k, workspace: workspace.clone() },
         metrics: metrics(),
         options: o.clone(),
+        keycaps: None,
     }))))
 }
 

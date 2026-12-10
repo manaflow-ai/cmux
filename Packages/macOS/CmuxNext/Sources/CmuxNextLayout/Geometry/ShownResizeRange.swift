@@ -57,7 +57,8 @@ public nonisolated struct ShownResizeRange {
     public func trade(_ left: LayoutColumn, _ right: LayoutColumn, by delta: Double, in layout: ScreenLayout) -> (left: Double, right: Double)? {
         guard let leftFrame = geometry.columns[left.id], let rightFrame = geometry.columns[right.id] else { return nil }
         let input = TradeInput(
-            isColumns: geometry.isColumns, stripWidth: geometry.stripWidth, gap: style.stripGap, scale: scale, delta: delta,
+            isColumns: geometry.isColumns, stripWidth: geometry.stripWidth, gap: style.stripGap, outerGap: style.stripOuterGap,
+            scale: scale, delta: delta,
             leftMinX: leftFrame.minX, leftMaxX: leftFrame.maxX, leftWidth: leftFrame.width,
             rightMinX: rightFrame.minX, rightMaxX: rightFrame.maxX, rightWidth: rightFrame.width,
             leftMinimumWidth: left.minimumSize(style: style).width, rightMinimumWidth: right.minimumSize(style: style).width,

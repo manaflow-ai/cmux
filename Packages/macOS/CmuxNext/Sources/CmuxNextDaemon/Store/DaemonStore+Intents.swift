@@ -45,7 +45,7 @@ extension DaemonStore {
     /// The overlay moved a workspace or changed its group: one sidebar
     /// flattening once the visible state is complete.
     private func recomputeSidebarIfNeeded() {
-        guard sidebarNeedsRecompute else { return }
+        guard sidebarNeedsRecompute else { return publishSidebarSplices() }
         sidebarNeedsRecompute = false
         recomputeSidebar()
     }
@@ -162,6 +162,7 @@ extension DaemonStore {
         guard !standInTargets.isEmpty else { return }
         let targets = Set(intentLog.entries.compactMap { entry -> PaneID? in
             if case .splitPane(let target, _, _, _) = entry.kind { return target }
+            if case .splitTab(_, _, let target, _, _) = entry.kind { return target }
             if case .createTab(let target, _) = entry.kind { return target }
             return nil
         })

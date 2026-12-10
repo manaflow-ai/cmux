@@ -127,6 +127,13 @@ env:
 # measurement. It bypasses the opportunistic fleet plan; receipts carry
 # runner_class so rows from unlike hardware are never compared.
 jobs:
+  ci-infra-overlay:
+    uses: ./.github/workflows/ci-infra-overlay.yml
+    with:
+      name: cmux-next-perf-budgets
+    secrets:
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
+
   blacksmith-mac:
     name: manual GUI perf (${{ inputs.tip_sha && inputs.tip_sha || 'none' }})
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.tip_sha != '' && inputs.parts != '' && github.repository == 'manaflow-ai/cmux' }}
@@ -134,6 +141,7 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 180
+    needs: ci-infra-overlay
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -146,6 +154,12 @@ jobs:
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       # reload.sh builds the web bundles with Bun, and the fade proof runs Bun too: every part needs it
       # (the GUI parts failed at "need bun 1.4.4" without it, run 41142613858).
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
@@ -403,9 +417,36 @@ jobs:
       # 2026-11-27 12:20Z-13:27Z five ticks in a row read no state ("GitHub rate limit (the state was not read)")
       # while the cron needs about 16 calls a tick. The cmux-bot App (which the dispatcher already mints) has its own
       # limit; the run's token stays the fallback when it is not configured or does not mint.
+      - name: Take a CI pool token over the routing App (cmux-bot-token)
+        id: cmux-bot-token-pool
+        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          # Leo, 2026-12-10: "we need that to be useing all our apps". Reads take a pool App token
+          # by headroom; none over POOL_FLOOR mints the App below as before. Writes keep their App.
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "1000"
+        run: &pool-pick |
+          set -u
+          # weight = calls left per second to the hour's reset; a weighted draw spreads jobs over the pool Apps
+          now=$(date +%s); toks=(); scores=(); total=0; best=""
+          for t in $POOL_TOKENS; do
+            rl=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null | tr -d ' \n')
+            left=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
+            reset=$(printf '%s' "$rl" | sed -n 's/.*"core":{[^}]*"reset":\([0-9]*\).*/\1/p')
+            [ "${left:--1}" -gt "$POOL_FLOOR" ] || continue
+            win=$(( ${reset:-0} - now )); [ "$win" -gt 0 ] || win=3600; [ "$win" -ge 60 ] || win=60
+            s=$(( left * 1000 / win + 1 )); toks+=("$t"); scores+=("$s"); total=$(( total + s ))
+          done
+          if [ "$total" -gt 0 ]; then
+            r=$(( (RANDOM * 32768 + RANDOM) % total ))
+            for i in "${!toks[@]}"; do r=$(( r - scores[i] )); if [ "$r" -lt 0 ]; then best=${toks[i]}; break; fi; done
+          fi
+          if [ -n "$best" ]; then echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"; fi
       - name: Mint the cmux-bot read token
-        id: cmux-bot-token
-        if: vars.CMUX_BOT_APP_ID != ''
+        id: cmux-bot-token-mint
+        if: ${{ (vars.CMUX_BOT_APP_ID != '') && steps.cmux-bot-token-pool.outputs.token == '' }}
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -414,6 +455,13 @@ jobs:
           private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
           permission-actions: read
           permission-contents: read
+      - name: App token (cmux-bot-token)
+        id: cmux-bot-token
+        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
+        env:
+          POOL: ${{ steps.cmux-bot-token-pool.outputs.token }}
+          MINT: ${{ steps.cmux-bot-token-mint.outputs.token }}
+        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
       - name: Read the state and pick this tick's work
         id: plan
@@ -625,7 +673,7 @@ jobs:
   linux:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: perf cron part (Linux) ${{ matrix.part }}
-    needs: plan
+    needs: [ci-infra-overlay, plan]
     # A tick's parts (the plan's linux_matrix), or the one long part of a run of its own (inputs.linux_matrix, with
     # linux_sha and linux_runner: the plan job is skipped there, hence !cancelled()).
     if: ${{ !cancelled() && ((inputs.linux_matrix != '' && inputs.linux_sha != '' && inputs.linux_runner != '' && inputs.tip_sha == '' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next') || (needs.plan.result == 'success' && needs.plan.outputs.action == 'part' && needs.plan.outputs.linux_matrix != '' && needs.plan.outputs.linux_matrix != '[]')) }}
@@ -657,6 +705,12 @@ jobs:
         if: ${{ !startsWith(matrix.part, 'web-ui') }}
         run: ./scripts/install-rust-ci.sh
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -673,10 +727,27 @@ jobs:
         run: bun install --frozen-lockfile
 
       # The web UI benches drive headless Chromium and WebKit (the measured commit's Playwright).
+      - name: Cache Playwright's apt packages
+        if: ${{ startsWith(matrix.part, 'web-ui') }}
+        uses: ./.github/actions/playwright-apt-cache
+        with:
+          engines: webkit
+
       - name: Install Playwright browsers
         if: ${{ startsWith(matrix.part, 'web-ui') }}
         working-directory: webviews
-        run: ./node_modules/.bin/playwright install --with-deps webkit && "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
+        run: |
+          set -euo pipefail
+          # Perf runners keep the browser libraries in their image and grant no root. Avoid
+          # --with-deps in that case: it needlessly enters apt and fails before the bench starts.
+          # The probe remains the source of truth for this decision.
+          missing="$($GITHUB_WORKSPACE/scripts/ci/playwright-apt-deps.sh missing webkit)"
+          if [[ -n "$missing" ]]; then
+            ./node_modules/.bin/playwright install --with-deps webkit
+          else
+            ./node_modules/.bin/playwright install webkit
+          fi
+          "$(git rev-parse --show-toplevel)/scripts/ci/ensure-system-chrome.sh"
 
       # The measured commit's own benches; the perf cron script from the branch tip judges them.
       - name: Fetch the perf cron script of the branch tip

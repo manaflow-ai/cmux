@@ -18,9 +18,13 @@
 // A tailnet address (100.64.0.0/10) is none of those: App Transport Security refuses URLSession's
 // plain http to it (NSURLErrorDomain -1022, both of Aziz's iPhones, 2026-12-06), so the post to one
 // goes over a plain TCP connection (`PerfDashboardPlainPost`), which that policy does not cover.
+// Both go through the egress gate (docs/privacy.md, "Egress gate"). The gate already passes IP literals,
+// `.local`, `.ts.net` and unqualified names; a collector at a public DNS name passes because the person named it
+// (`CmuxEgress.allowNamed`, which lets that host through for the rest of the process, as for any setting).
 // The collector is `scripts/perf-dashboard.py`. Only numbers, the names above and the build's label
 // leave the phone.
 #if os(iOS) && DEBUG
+import CmuxEgress
 import CmuxMobileDesign
 import CmuxMobileModel
 import Darwin
@@ -221,6 +225,9 @@ struct PerfDashboardPostError: Error, CustomStringConvertible {
 /// One `POST` over a plain TCP connection, for a collector at a tailnet address: URLSession's plain
 /// http to 100.64.0.0/10 is refused by App Transport Security, which Network.framework is not under.
 enum PerfDashboardPlainPost {
+    /// The egress gate's name for this client.
+    static let site = "CmuxMobileShell.PerfDashboardPlainPost"
+
     /// An IPv4 literal in 100.64.0.0/10 (Tailscale's range).
     static func isTailnetAddress(_ host: String) -> Bool {
         let fields = host.split(separator: ".", omittingEmptySubsequences: false)
@@ -235,7 +242,7 @@ enum PerfDashboardPlainPost {
             queue.async { done(nil, nil) }
             return
         }
-        let connection = NWConnection(host: NWEndpoint.Host(host), port: port, using: .tcp)
+        let connection = CmuxEgress.connection(host: NWEndpoint.Host(host), port: port, using: .tcp, site: site)
         let called = OSAllocatedUnfairLock(initialState: false)
         let finish: @Sendable (Int?, (any Error)?) -> Void = { status, error in
             let first = called.withLock { was -> Bool in
@@ -323,6 +330,8 @@ final class PerfDashboardCore: Sendable {
     static let maxPending = 300
     static let maxBatch = 60
 
+    /// The egress gate's name for this client.
+    static let site = "CmuxMobileShell.PerfDashboardCore"
     let queue = DispatchQueue(label: "dev.cmux.mobile.perf-dashboard", qos: .utility)
     private let log = Logger(subsystem: "dev.cmux.mobile", category: "perf-dashboard")
     private let endpoint: URL
@@ -335,6 +344,8 @@ final class PerfDashboardCore: Sendable {
 
     init(endpoint: URL, mainThread: thread_act_t, device: [String: String], plainSocket: Bool? = nil) {
         self.endpoint = endpoint
+        // The person named the collector (a switch or the launch environment): a public DNS name passes the gate.
+        CmuxEgress.allowNamed(endpoint)
         self.plainSocket = plainSocket ?? PerfDashboardPlainPost.isTailnetAddress(endpoint.host ?? "")
         self.mainThread = mainThread
         deviceJSON = (try? JSONSerialization.data(withJSONObject: device)) ?? Data("{}".utf8)
@@ -345,7 +356,7 @@ final class PerfDashboardCore: Sendable {
         configuration.httpMaximumConnectionsPerHost = 1
         configuration.httpCookieStorage = nil
         configuration.urlCache = nil
-        session = URLSession(configuration: configuration)
+        session = CmuxEgress.session(site: Self.site, configuration: configuration)
     }
 
     /// Ends the session on the queue, behind any sample that is running, so no post starts on an
@@ -401,6 +412,23 @@ final class PerfDashboardCore: Sendable {
         }
     }
 
+    /// The frame interval the display link kept in this window: `nominal` (what the link said the
+    /// next frame was due in), unless the ticks came at a steady whole multiple of it. On a screen
+    /// where nothing moves, iOS calls the link at 30 Hz while it still names a 60 Hz target: an
+    /// iPhone 16 Plus reported 239 idle seconds as "30 fps of 60, 30 dropped, 500 ms late a second,
+    /// longest frame 33.3 ms" with its main thread at 1 to 4 percent (2026-12-07). Those are not
+    /// drops: no frame was late, the link was called half as often. A window counts as a steady
+    /// slower cadence when nine in ten of its gaps are within a tenth of its median gap and the
+    /// median is two or more frames; a window with real hitches in it keeps the nominal interval.
+    static func cadence(of intervals: [Double], nominal: Double) -> Double {
+        guard nominal > 0.001, intervals.count >= 8 else { return nominal }
+        let median = intervals.sorted()[intervals.count / 2]
+        let multiple = (median / nominal).rounded()
+        guard multiple >= 2, abs(median - multiple * nominal) < nominal * 0.2 else { return nominal }
+        let steady = intervals.filter { abs($0 - median) < median * 0.1 }.count
+        return steady * 10 >= intervals.count * 9 ? median : nominal
+    }
+
     func count(_ name: String, _ by: Double) {
         let key = String(name.prefix(64))
         state.withLock { state in
@@ -449,7 +477,8 @@ final class PerfDashboardCore: Sendable {
 
         // Frames: the gaps between display-link ticks on the main run loop (common modes), summed with
         // the same math as the frame log (a hitch is a gap over 1.5 frames; hitch time is the time late).
-        let stats = FrameIntervalStats(label: "perf", intervals: window.intervals, expected: window.expected)
+        let expected = Self.cadence(of: window.intervals, nominal: window.expected)
+        let stats = FrameIntervalStats(label: "perf", intervals: window.intervals, expected: expected)
         var stall50 = 0
         var stall250 = 0
         for interval in window.intervals {
@@ -478,7 +507,7 @@ final class PerfDashboardCore: Sendable {
             ] as [String: Any],
             "frames": [
                 "fps": round2(Double(stats.frames) / window.elapsed),
-                "targetFps": round2(window.expected > 0 ? 1 / window.expected : 0),
+                "targetFps": round2(expected > 0 ? 1 / expected : 0),
                 "dropped": stats.droppedFrames,
                 "hitchMsPerS": round2(stats.hitchMsPerSecond),
                 "longestMs": round2(stats.maxMs),

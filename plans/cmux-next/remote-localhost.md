@@ -79,26 +79,38 @@ old route carries nothing more) and reloads the machine's tabs.
 "Every site from this Mac" uses a second store and listener (profile x machine
 x this Mac): the machine's `localhost:3000` and this Mac's are different sites
 under one origin, so a cookie, cache or service worker one of them left must
-never apply to the other. Switching to or from it re-makes the machine's tabs'
-pages in the other store (`TabContentCache.reroute`) instead of reloading them. It is kept in
-UserDefaults (`cmux.next.browser.cloudEgress`) across relaunches;
-`debug.remote-localhost` reports it as `cloud_egress`.
+never apply to the other. Switching to or from it closes the old store's
+listener (`RemoteLocalhostProxy.closeListener`) and re-makes the machine's tabs'
+pages in the other store (`TabContentCache.reroute`) instead of reloading them.
+It is kept in UserDefaults (`cmux.next.browser.cloudEgress`) across relaunches;
+`debug.remote-localhost` reports it as `cloud_egress`. A restored Cloud browser
+tab stays blank (`.blank`) until its proxy machine registers again, never
+falling back into the person's main Mac browser profile.
 
-What keeps the rebinding protection of this section:
+What keeps the rebinding and proxy-bypass protection of this section:
 
-- Automatic and "this Mac" connect public names from this Mac and refuse one
-  whose peer is this Mac's loopback. Automatic also refuses this Mac's private
-  networks (RFC 1918, link-local, 100.64.0.0/10, fc00::/7, fe80::/10,
-  multicast): its localhost pages are served by the Cloud machine and must not
-  reach the person's LAN or tailnet through this Mac. "This Mac" is the
-  person's choice to browse as this Mac, so it may. "This Mac" reaches this Mac's loopback only
+- Every remote/Cloud browser Chromium request context sets
+  `webrtc.ip_handling_policy = "disable_non_proxied_udp"` (`ContextProxyFor`),
+  so WebRTC UDP cannot bypass the proxy or leak this Mac's IP/LAN.
+- Automatic and "this Mac" resolve names up front (`getaddrinfo`) and check
+  every candidate IP before opening a TCP socket (failing closed on unresolved
+  names, with no TCP handshake to refused addresses so there is no port-scan
+  oracle and no pollution of `CmuxEgress.allowNamed`). Automatic refuses this
+  Mac's loopback and private/special networks (RFC 1918, link-local,
+  100.64.0.0/10, 198.18.0.0/15, fc00::/7, fe80::/10, fec0::/10, NAT64
+  `64:ff9b::/96`, 6to4 `2002::/16`, IPv4-mapped/translated forms, multicast):
+  its localhost pages are served by the Cloud machine and must not reach the
+  person's LAN or tailnet through this Mac. "This Mac" is the person's choice
+  to browse as this Mac, so it may. "This Mac" reaches this Mac's loopback only
   when the page named it outright (`localhost`, `127.x`, `::1`), and never the
   proxy's own listeners.
 - "Every site from the machine" resolves nothing here: the app's proxy hands
   every target to the Cloud v2 bridge's proxy as the name the page used. The
-  machine resolves the name itself and connects to the address it checked
-  (cloud-ts `apps/machine/src/ext/net.ts` `tunnelTarget`): a public name that
-  resolves to the machine's loopback is refused, as are link-local and metadata
+  machine resolves the name itself and checks the raw IPv4/IPv6 bytes before
+  connecting (cloud-ts `apps/machine/src/ext/net.ts` `tunnelTarget` /
+  `egressAllowed`, catching hex IPv4-mapped `::ffff:a9fe:a9fe`, non-compressed
+  `0::1`, NAT64, IPv4-translated and 6to4 forms): a public name that resolves
+  to the machine's loopback is refused, as are link-local and metadata
   addresses (169.254.0.0/16, fe80::/10, fc00::/7), the unspecified address and
   multicast. Where the control plane or the machine does not carry public
   hosts (capability `netEgress`), the bridge's proxy refuses them (`403`,
