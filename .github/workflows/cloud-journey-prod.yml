@@ -59,6 +59,11 @@ on:
         description: "Preclaim burst size (1-20)"
         type: string
         default: "10"
+      standby_size:
+        description: "Cloud v2 warm-standby size for a production Claude run"
+        type: choice
+        options: [default, sm, md, lg, xl, 2xl]
+        default: default
       journey_ref:
         description: "A commit already on feat-cmux-next to run instead of its head (time both sides of a change)"
         type: string
@@ -83,7 +88,7 @@ permissions:
 # pending run per group and cancels the older one, so one shared 'dispatch' group let any newer dispatch (a different
 # journey_ref, model or preclaim) silently cancel another lane's queued measurement (run 46233985782).
 concurrency:
-  group: cloud-journey-prod-${{ github.event.schedule || format('dispatch-{0}-{1}-{2}-{3}-{4}-{5}', inputs.model, inputs.agent, inputs.preclaim, inputs.ensure_bench, inputs.journey_ref, inputs.idle_pause) }}
+  group: cloud-journey-prod-${{ github.event.schedule || format('dispatch-{0}-{1}-{2}-{3}-{4}-{5}-{6}', inputs.model, inputs.agent, inputs.preclaim, inputs.ensure_bench, inputs.journey_ref, inputs.idle_pause, inputs.standby_size) }}
   cancel-in-progress: false
 
 env:
@@ -378,6 +383,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MAC_BACK: ${{ github.event_name == 'workflow_dispatch' && inputs.mac_back || '0' }}
           IDLE_PAUSE: ${{ github.event_name == 'workflow_dispatch' && inputs.idle_pause && '1' || '' }}
+          STANDBY_SIZE: ${{ github.event_name == 'workflow_dispatch' && inputs.standby_size || 'default' }}
           # The dedicated private sandbox repository (OWNER/REPO) the test team's GitHub connection lists: the live
           # GitHub cells. Unset (the repository variable is not set): skipped.
           CMUX_JOURNEY_GITHUB_REPO: ${{ vars.CMUX_JOURNEY_GITHUB_REPO }}
@@ -406,6 +412,16 @@ jobs:
           # mac_back (dispatch): the Mac side cut mid-turn N times, the turn left to the VM, each reconnect timed.
           case "$MAC_BACK" in ''|*[!0-9]*) echo "::error::mac_back must be a whole number 0-100, got '$MAC_BACK'"; exit 2;; esac
           if [ "$MAC_BACK" -gt 0 ]; then home_chat_args+=(--mac-back "$MAC_BACK"); fi
+          case "$STANDBY_SIZE" in
+            default) ;;
+            sm|md|lg|xl|2xl)
+              if [ "$AGENT" != claude ]; then
+                echo "::error::standby_size requires the production Claude stub"; exit 2
+              fi
+              home_chat_args+=(--v2-standby-size "$STANDBY_SIZE")
+              ;;
+            *) echo "::error::standby_size must be default, sm, md, lg, xl, or 2xl"; exit 2 ;;
+          esac
           # The Claude stub's first turn takes the provider's 429 and 529 answers first, so the agent's retry path runs as it
           # does against the real API (Leo, 2026-12-01: "we can just mock anthopic tho"). It adds about 2 s to that turn.
           if [ "$AGENT" = claude ] && [ "$MODEL" = stub ]; then home_chat_args+=(--stub-retries); fi
@@ -557,6 +573,11 @@ jobs:
     permissions:
       contents: read
     steps:
+      - name: Check dispatch inputs
+        if: inputs.standby_size != '' && inputs.standby_size != 'default'
+        run: |
+          echo "::error::standby_size requires the production Claude stub (preclaim must be false)"
+          exit 2
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         id: preclaim-checkout
         with:
