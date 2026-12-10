@@ -132,8 +132,9 @@ public struct WorkspaceListLoad: Sendable, Codable, Equatable, Identifiable {
     public var bytes: Int { requests.reduce(0) { $0 + $1.bytes } }
     /// The WireGuard (or other) handshake as the dial measured it.
     public var handshakeMs: Double? { dialSteps.first { $0.name.contains("handshake") }?.ms }
-    /// Time list pages spent waiting for their first byte (round trips, one per page when they
-    /// are read one after another).
+    /// Time list pages spent waiting for their first byte, summed over the pages. Pages of one
+    /// window are read at once (`WorkspaceSync.listWindow`), so the sum can be longer than the
+    /// "pages" phase: that phase is the wall time.
     public var pageWaitMs: Double { listRequests.reduce(0) { $0 + $1.waitMs } }
     public var pageTransferMs: Double { listRequests.reduce(0) { $0 + $1.transferMs } }
     /// The end of the load: "Updating…" cleared, else the list live, else the last step seen.
