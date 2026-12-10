@@ -256,12 +256,13 @@ def cloud_sign_in(cli: Cli, out: Path, backend: str | None) -> dict:
         time.sleep(1)
 
     # No tag here: the CLI answer contains a credential. Only the result below goes into the receipt.
-    code, answer, _ = cli(["--json", "auth", "token"], 35)
+    code, answer, text = cli(["--json", "auth", "token"], 35)
     minted = code == 0 and bool(answer.get("access_token"))
-    failure = answer.get("error")
-    refusal = failure.get("code") if isinstance(failure, dict) else None
+    # JSON errors go to stderr, which Cli includes only in the combined text.
+    refusal = error_of(text).get("code") if code else None
     if refusal not in ("not_signed_in", "no_team", "method_not_found", "app.transport",
-                       "app.unreachable", "credential.mint_failed"):
+                       "app.unreachable", "app.not_found", "app.invalid_response", "socket.unreachable",
+                       "socket.wrong_kind", "socket.no_app", "credential.mint_failed"):
         refusal = None
     origin = answer.get("api_origin")
     evidence = {
