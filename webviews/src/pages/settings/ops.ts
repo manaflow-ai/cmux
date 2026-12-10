@@ -1277,6 +1277,9 @@ export type HarnessRow = {
   update?: { command: string; elevated: boolean } | null;
   /** The update owner runs this channel (npm, Bun or native); without it Update is not offered. */
   ownerUpdate?: boolean;
+  /** Older than the oldest version cmux runs (acpmux `harness_health/minimum.rs` `updateNeeded`): the
+   * one record every Update prompt reads. `outdated` (a newer release exists) is no reason to ask. */
+  updateNeeded?: boolean;
   /** acpmux auto-updates when a check finds it outdated (on unless turned off). */
   autoUpdate?: boolean;
   /** What auto-update last did for it. */
