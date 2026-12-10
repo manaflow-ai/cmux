@@ -1,8 +1,9 @@
-// A row above the view that is measured again while the reader scrolls up moves the scroll offset by its own size
-// change, so the rows in view stay still. virtual-core's default compensates a re-measure only when the reader is not
-// scrolling up, so in a chat of many tool calls each body drawn after its row's first frame moved the rows in view
-// against the wheel. Leo, 2026-12-10, of Lucas's screen: "the situation where there are a lot of tool calls in the
-// transcript e.g. from gemini and scrolling up will cause hitches up and down a little bit".
+// The scroll-up bench's resize rules (useChatVirtualizer `resizeMovesScroll`, installed only under the bench's probe):
+// virtual-core's own, which compensates a re-measure only when the reader is not scrolling up, and the `anchor` rule,
+// which compensates a re-measured row wholly above the offset in every direction. Leo, 2026-12-10, of Lucas's screen:
+// "the situation where there are a lot of tool calls in the transcript e.g. from gemini and scrolling up will cause
+// hitches up and down a little bit". The bench found no re-measure above the view while scrolling up, so the app keeps
+// virtual-core's rule; these pin what each rule does for the A/B the bench reruns.
 import { expect, test } from "bun:test";
 import { Virtualizer } from "@tanstack/virtual-core";
 import { adjustsScrollOnResize, resizeMovesScroll } from "../src/ui/useChatVirtualizer";
@@ -52,7 +53,14 @@ test("virtual-core's default leaves the offset when a row above re-measures duri
   expect(scrolledUpList(undefined)).toEqual([]);
 });
 
-test("the chat's rule moves the offset by the row's growth during a scroll up", () => {
-  // The row grew by 70 (90 to 160), so the offset moves down by 70 and the rows in view stay still.
-  expect(scrolledUpList(resizeMovesScroll)).toEqual([70]);
+test("the probe's rule is virtual-core's unless the bench asks for the anchor rule", () => {
+  const probe = globalThis as { __cmuxResizeRule?: string };
+  expect(scrolledUpList(resizeMovesScroll)).toEqual([]);
+  probe.__cmuxResizeRule = "anchor";
+  try {
+    // The row grew by 70 (90 to 160), so the offset moves down by 70 and the rows in view stay still.
+    expect(scrolledUpList(resizeMovesScroll)).toEqual([70]);
+  } finally {
+    delete probe.__cmuxResizeRule;
+  }
 });

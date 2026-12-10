@@ -78,6 +78,13 @@ const SPLIT = process.env.SPLIT === "1";
 /// RESTYLE=1 (Chromium): a timeline trace of the run, and the elements each frame restyled (UpdateLayoutTree's
 /// elementCount, summed per painted frame), unminified so each forced pass names its forcer. Its own runs: the trace slows the page, so read no frame times there.
 const RESTYLE = process.env.RESTYLE === "1";
+/// WIDTH=N: the window's width in px (default 1100), so the transcript pane is as narrow as a split pane's.
+const WIDTH = Number(process.env.WIDTH ?? 1100);
+/// RULE=anchor: a re-measured row wholly above the offset moves the offset in every direction (useChatVirtualizer
+/// `__cmuxResizeRule`), against virtual-core's own rule (the default), in the same build.
+const RULE = process.env.RULE === "anchor" ? "anchor" : undefined;
+/// DETAIL=verbose: the chat at the Verbose detail level (every tool group open) instead of the default Normal.
+const DETAIL = process.env.DETAIL ?? "normal";
 /// Rows mounted per 1,000 px the view moved, over frames that moved with no older page landing, and the px a
 /// moving frame scrolled (p50): a window that mounts what scrolls into it keeps the first flat at any chat length.
 function mountsPerScroll(
@@ -186,7 +193,20 @@ async function run(name: string, engine: BrowserType) {
     // (the page's clock there), and each React commit through the DevTools hook React calls in production too.
     // One init script, so the split's phases and the asks go through one `__cmuxOlderTrace` whatever order
     // init scripts run in.
-    const page = await pane.open({ width: 1100, height: 800 }, async (page) => {
+    const page = await pane.open({ width: WIDTH, height: 800 }, async (page) => {
+      // The resize probe (useChatVirtualizer `__cmuxResizeTrace`), the offset's writers (scrollController
+      // `__cmuxScrollTrace`) and the rough-estimate refine (TanStackTranscript `__cmuxRefineTrace`), on the page's clock.
+      await page.addInitScript(
+        ([rule, depth]: [string | undefined, number]) => {
+          const holder = globalThis as Record<string, unknown>;
+          holder.__cmuxResizeTrace = [];
+          holder.__cmuxScrollTrace = [];
+          holder.__cmuxRefineTrace = [];
+          if (rule) holder.__cmuxResizeRule = rule;
+          holder.__dumpDepth = depth;
+        },
+        [RULE, Number(process.env.DUMP_DEPTH ?? 4)] as [string | undefined, number],
+      );
       await page.addInitScript((splitting: boolean) => {
         const wire = {
           sent: new Map<number, { before: number; limit: number; sentAt: number }>(),
@@ -266,6 +286,13 @@ async function run(name: string, engine: BrowserType) {
       }, SPLIT);
     });
     await page.emulateMedia({ reducedMotion: "no-preference" });
+    // DETAIL=verbose: the chat at Verbose (every tool group opened, chatDetail.ts), toggled as the chat menu's command does.
+    if (DETAIL === "verbose") {
+      await page.evaluate(() => window.dispatchEvent(new Event("cmux-acpmux-toggleVerboseTranscript")));
+      await page.waitForTimeout(1500);
+    }
+    // SHOT=path: a picture of the pane as the wheel starts.
+    if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
     // PLAIN=1: no shadows, filters or blends, to tell an engine's raster cost from the page's work.
     if (process.env.PLAIN === "1")
       await page.addStyleTag({
@@ -464,6 +491,28 @@ async function run(name: string, engine: BrowserType) {
       profiledAt = (await page.evaluate(() => performance.now())) as number;
     }
     const traces: Awaited<ReturnType<typeof traceUpwardAnchors>>[] = [];
+    // The resize probe, by what each size change was: `first|re` measure, where the row sat against the offset
+    // (`above` wholly, `edge` spanning the top, `view`, `below`), the direction (`up` backward), and whether the
+    // offset moved with it (`held`) or the rows in view moved (`moved`). Each reversal frame names the changes
+    // and offset writes stamped since the frame before it.
+    type ResizeEntry = {
+      at: number;
+      index: number;
+      first: boolean;
+      start: number;
+      size: number;
+      delta: number;
+      offset: number;
+      view: number;
+      backward: boolean;
+      adjusted: boolean;
+      kind?: string;
+    };
+    const resizeBuckets = new Map<string, { count: number; px: number }>();
+    const firstErrorsByKind = new Map<string, number[]>();
+    const reversalWhy: string[] = [];
+    const reversalCauses = new Map<string, { frames: number; px: number }>();
+    let refines: number[] = [];
     const driftLog: string[] = [];
     const blankLog: string[] = [];
     const roundLog: string[] = [];
@@ -501,6 +550,100 @@ async function run(name: string, engine: BrowserType) {
           );
       }
       traces.push({ ...trace, samples: trace.samples.map((sample) => ({ ...sample, rowBoxIds: [] })) });
+      const probe = await page.evaluate(() => {
+        const holder = globalThis as unknown as {
+          __cmuxResizeTrace: ResizeEntry[];
+          __cmuxScrollTrace: { writer: string; from: number; to: number; at: number }[];
+          __cmuxRefineTrace: { at: number; following: boolean }[];
+        };
+        const resizes = holder.__cmuxResizeTrace.splice(0);
+        // A first measure's row is still mounted right after its frame: its kind, from its class.
+        for (const entry of resizes)
+          if (entry.first && Math.abs(entry.delta) > 1) {
+            const row = document.querySelector<HTMLElement>(`.acpmux-row[aria-posinset="${entry.index + 1}"]`);
+            entry.kind = row
+              ? [...row.classList].find((name) => name.startsWith("acpmux-") && !name.startsWith("acpmux-row"))
+              : undefined;
+            // The row's boxes, three deep, with their heights: what the estimate missed.
+            if (row && entry.kind && !(holder as unknown as { __dumped?: Set<string> }).__dumped?.has(entry.kind)) {
+              const dumped = ((holder as unknown as { __dumped?: Set<string> }).__dumped ??= new Set());
+              dumped.add(entry.kind);
+              const walk = (node: Element, depth: number): string =>
+                `${node.className.toString().split(/\s+/).slice(0, 2).join(".")}:${Math.round(node.getBoundingClientRect().height)}` +
+                (depth < Number((globalThis as { __dumpDepth?: number }).__dumpDepth ?? 4) && node.children.length
+                  ? `[${[...node.children]
+                      .slice(0, 12)
+                      .map((child) => walk(child, depth + 1))
+                      .join(" ")}]`
+                  : "");
+              entry.kind += ` ${row.dataset.rowId} est ${entry.size} drawn ${entry.size + entry.delta} ${walk(row, 0)}`;
+            }
+          }
+        return {
+          resizes,
+          writes: holder.__cmuxScrollTrace.splice(0),
+          refines: holder.__cmuxRefineTrace.splice(0),
+        };
+      });
+      refines = refines.concat(probe.refines.map((each) => (each.following ? 1 : 0)));
+      const where = (entry: ResizeEntry) =>
+        entry.start + entry.size <= entry.offset
+          ? "above"
+          : entry.start < entry.offset
+            ? "edge"
+            : entry.start < entry.offset + entry.view
+              ? "view"
+              : "below";
+      const bucketOf = (entry: ResizeEntry) =>
+        `${entry.first ? "first" : "re"} ${where(entry)} ${entry.backward ? "up" : "still"} ${entry.adjusted ? "held" : "moved"}`;
+      for (const entry of probe.resizes) {
+        const bucket = resizeBuckets.get(bucketOf(entry)) ?? { count: 0, px: 0 };
+        bucket.count += 1;
+        bucket.px += Math.abs(entry.delta);
+        resizeBuckets.set(bucketOf(entry), bucket);
+        if (entry.kind?.includes(" est ")) console.log(`transcript-scroll-up ${name} dump ${entry.kind}`);
+        if (entry.first) {
+          const kind = entry.kind?.split(" ")[0] ?? (Math.abs(entry.delta) > 1 ? "unmounted" : "exact");
+          firstErrorsByKind.set(kind, [...(firstErrorsByKind.get(kind) ?? []), entry.delta]);
+        }
+      }
+      for (let index = 1; index < trace.samples.length; index++) {
+        const sample = trace.samples[index]!;
+        if (sample.drift === null || sample.wheelPixels === 0) continue;
+        const moved = sample.drift - sample.wheelPixels;
+        // Every frame whose row under the pointer moved off the wheel: a reversal (against it) or a drift.
+        if (Math.abs(sample.drift) <= 1) continue;
+        const reversed = sample.wheelPixels < 0 ? moved < -1 : moved > 1;
+        const from = trace.samples[index - 1]!.readAt;
+        const inFrame = <T extends { at: number }>(list: T[]) =>
+          list.filter((each) => each.at > from && each.at <= sample.readAt);
+        const resizes = inFrame(probe.resizes);
+        const writes = inFrame(probe.writes);
+        // The size changes that moved the rows in view: rows above or across the top edge the offset did not follow.
+        const unheld = resizes.filter((each) => !each.adjusted && where(each) !== "view" && where(each) !== "below");
+        const cause = writes.some((each) => each.writer === "older")
+          ? "older page"
+          : unheld.length
+            ? `${unheld.some((each) => each.first) ? "first" : "re"}-measure above, not held`
+            : resizes.some((each) => each.adjusted)
+              ? "held resize"
+              : writes.length
+                ? `write ${[...new Set(writes.map((each) => each.writer))].join("+")}`
+                : "none traced";
+        const label = `${reversed ? "reversal" : "drift"} ${cause}`;
+        const tally = reversalCauses.get(label) ?? { frames: 0, px: 0 };
+        tally.frames += 1;
+        tally.px += Math.abs(reversed ? moved : sample.drift);
+        reversalCauses.set(label, tally);
+        if (reversalWhy.length < 40 && (reversed || reversalWhy.length < 20))
+          reversalWhy.push(
+            `round ${rounds} frame ${sample.frame}: ${reversed ? "reversal" : "drift"} ${sample.drift.toFixed(1)} moved ${moved.toFixed(1)} (wheel ${sample.wheelPixels.toFixed(1)}) cause ${cause}; resizes ${resizes
+              .map((each) => `${each.index}:${bucketOf(each)}:${each.delta.toFixed(1)}`)
+              .join(
+                ", ",
+              )}; writes ${writes.map((each) => `${each.writer}:${(each.to - each.from).toFixed(1)}`).join(", ")}`,
+          );
+      }
       // Where each round left the view: the room held above the loaded rows, the offset and the height.
       if (roundLog.length < 40)
         roundLog.push(
@@ -979,6 +1122,9 @@ async function run(name: string, engine: BrowserType) {
       thumbDownMax: round2(thumbDownMax),
       mode: MODE,
       fixture: FLAT ? `flat ${ROWS} rows` : `${GEMINI ? "gemini" : "ordinary"} ${TURNS} turns`,
+      width: WIDTH,
+      rule: RULE ?? "virtual-core",
+      detail: DETAIL,
       asks: wire.asks.length,
       askToDrawnP50: round2(percentile(askToDrawn, 50)),
       askToDrawnP95: round2(percentile(askToDrawn, 95)),
@@ -1033,6 +1179,20 @@ async function run(name: string, engine: BrowserType) {
       if (key !== "engine") console.log(`transcript-scroll-up ${name} ${key}: ${JSON.stringify(value)}`);
     for (const line of blankLog) console.log(`transcript-scroll-up ${name} blank ${line}`);
     for (const line of driftLog) console.log(`transcript-scroll-up ${name} drift ${line}`);
+    for (const [bucket, { count, px }] of [...resizeBuckets].sort((a, b) => b[1].px - a[1].px))
+      console.log(`transcript-scroll-up ${name} resize ${bucket}: ${count} (${Math.round(px)} px)`);
+    for (const [kind, deltas] of [...firstErrorsByKind].sort((a, b) => b[1].length - a[1].length)) {
+      const abs = deltas.map(Math.abs);
+      console.log(
+        `transcript-scroll-up ${name} first-measure ${kind}: ${deltas.length} rows, |error| p50 ${round2(percentile(abs, 50))} p95 ${round2(percentile(abs, 95))} max ${round2(Math.max(0, ...abs))} px, mean ${round2(deltas.reduce((sum, each) => sum + each, 0) / Math.max(1, deltas.length))}`,
+      );
+    }
+    console.log(
+      `transcript-scroll-up ${name} refines: ${refines.length} (${refines.filter((each) => each === 0).length} skipped, not following)`,
+    );
+    for (const [cause, { frames, px }] of reversalCauses)
+      console.log(`transcript-scroll-up ${name} cause ${cause}: ${frames} frames (${Math.round(px)} px)`);
+    for (const line of reversalWhy) console.log(`transcript-scroll-up ${name} why ${line}`);
     for (const [at, line] of roundLog.entries()) console.log(`transcript-scroll-up ${name} round ${at} ${line}`);
     // The first painted frames' heights: whether the room was there when the reader began.
     console.log(

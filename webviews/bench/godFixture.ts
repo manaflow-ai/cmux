@@ -333,6 +333,27 @@ function pushGeminiTurn(push: Push, turn: number, at: number, random: () => numb
   const calls = 8 + Math.floor(random() * 33);
   for (let call = 0; call < calls; call++) {
     const id = `gem-${turn}-${call}`;
+    // agy and Gemini CLI think between calls (a bold title, then a paragraph) and often say a short line before
+    // the next call; both fold into the turn's run (thoughts drawn from Thinking up, notes always).
+    const between = random();
+    if (between < 0.35)
+      push((clock += 300), {
+        update: {
+          sessionUpdate: "agent_thought_chunk",
+          content: {
+            type: "text",
+            text: `**Examining step ${turn} scheduling**\n\nI'm checking whether scheduleStep${turn} is retried before its timeout fires, since the flaky failures line up with the retry path in packages/feature${(turn + call) % 37}.`,
+          },
+        },
+      });
+    else if (between < 0.55)
+      push((clock += 300), {
+        update: text(
+          call % 2
+            ? `Now I'll check the callers of scheduleStep${turn} in packages/feature${(turn + call) % 37} to see which one passes a retry count.`
+            : `Let me run the step ${turn} tests.`,
+        ),
+      });
     const dir = `packages/feature${(turn + call) % 37}/src/internal/scheduling`;
     const file = `${dir}/step${turn}_${call}.ts`;
     const pick = random();
@@ -405,8 +426,34 @@ function pushGeminiTurn(push: Push, turn: number, at: number, random: () => numb
         ],
       };
     }
+    // agy sends each call twice: `tool_call` in progress with its name and arguments, then `tool_call_update`
+    // completed with its content (subagents_antigravity_tests.rs).
+    const { content, rawOutput, ...head } = update;
+    const name = {
+      read: "view_file",
+      search: "grep_search",
+      fetch: "read_url_content",
+      execute: "run_command",
+      edit: "replace_file_content",
+    }[head.kind as string];
+    push((clock += 100), {
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: id,
+        status: "in_progress",
+        name,
+        rawInput: { title: head.title },
+        ...head,
+      },
+    });
     push((clock += 250 + Math.floor(random() * 1500)), {
-      update: { sessionUpdate: "tool_call", toolCallId: id, status: "completed", ...update },
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: id,
+        status: "completed",
+        ...(content === undefined ? {} : { content }),
+        ...(rawOutput === undefined ? {} : { rawOutput }),
+      },
     });
   }
   push((clock += 800), {
