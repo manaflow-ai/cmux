@@ -104,4 +104,5 @@ export function restoredStripSlot(sessionId: string | undefined, doc?: Document)
 export function resetRestoredDraftsForTests(): void {
   replaced.clear();
   copySlots.clear();
+  ahead.clear();
 }
