@@ -9,7 +9,11 @@ import Testing
 /// change of its waiting set: a request it starts waiting on is asked; one answered, revoked or
 /// reset is asked no longer. A request it lets in by itself never enters the set, so that phone is
 /// only held and never says "Approve this iPhone".
-@MainActor @Suite struct IPhoneHostPairAskingTests {
+///
+/// The tests wait with `IPhoneHostDaemonRetryTests.until`, which yields until its condition holds: the
+/// time limit turns a list that never loads into a failure instead of a hung CI job, as in the suite
+/// those helpers come from.
+@MainActor @Suite(.timeLimit(.minutes(1))) struct IPhoneHostPairAskingTests {
     static let identity = "04" + String(repeating: "aa", count: 64)
     static let approval = "04" + String(repeating: "bb", count: 64)
     static let request = MobileHostPairRequest(phoneDeviceID: "p1", name: "iPhone", identityKey: identity, approvalKey: approval)
