@@ -33,6 +33,7 @@ mod archive_group_tests;
 mod archive_tests;
 pub mod check;
 pub mod doc;
+mod drop_plan;
 #[cfg(test)]
 mod drop_table_tests;
 pub mod migrate;

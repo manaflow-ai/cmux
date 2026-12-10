@@ -29,6 +29,8 @@ import SwiftUI
     /// What every still depends on: the page and card sizes, the scale and the appearance.
     struct Layout: Equatable {
         var page: CGSize
+        /// The still's size: the whole page at the dock card's scale (`QuickSlideGeometry.dockStillSize`;
+        /// wider than the card where the card shows the page's band, iPhone Duo's inner display).
         var card: CGSize
         var scale: CGFloat
         var dark: Bool
