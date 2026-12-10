@@ -88,17 +88,27 @@ def bearer(claude: bool, login: str) -> str:
 def browser_shell(browser_url: str) -> str:
     """The shell that opens the page in the machine's browser and prints the title the browser rendered.
 
-    agent-browser when the machine has it; else the Chromium every Cloud machine ships (/usr/local/bin/chromium-browser,
-    headless). Run 48136781935 prod: the machine profile has no agent-browser (`agent-browser: not found`), so the
-    stub's turn read no page and the proof failed on "no browser navigation and page readback" with every step ok.
-    The page's title only: example.com has no h1 any more (2026-12-08). A browser that never ran prints no title and
-    exits non-zero, so the proof still fails on it."""
+    agent-browser first; when it is missing or reads no title, each headless Chromium the machine ships. Run
+    48136781935 prod: the machine profile had no agent-browser. Runs 48498004674 (staging) and its prod leg: the
+    browser step navigated but read no title, every day since the fallback landed, and the reason was nowhere,
+    because agent-browser present but failing never reached Chromium, and Chromium in a machine's container takes no
+    sandbox (`--no-sandbox`). The page's title only: example.com has no h1 any more (2026-12-08). With no title the
+    step prints "no browser read the page" and each browser's last error lines and exits non-zero, so the proof
+    fails on it and its events say why. Each browser is bounded (`timeout 90` where the machine has it), so one that
+    hangs leaves the next one its turn."""
     url = shlex.quote(browser_url)
-    return (f"u={url}; if command -v agent-browser >/dev/null 2>&1; then "
-            "agent-browser open \"$u\" >/dev/null && agent-browser get title; "
-            "else d=$(mktemp -d) && dom=$(chromium-browser --headless=new --disable-gpu --user-data-dir=\"$d\" "
-            "--dump-dom \"$u\" 2>/dev/null | tr '\\n' ' '); rm -rf \"$d\"; "
-            "printf '%s\\n' \"$dom\" | grep -o '<title>[^<]*' | sed 's/^<title>//' | head -n 1 | grep .; fi")
+    return (f"u={url}; t=; l=$(mktemp -d); to=; command -v timeout >/dev/null 2>&1 && to='timeout 90'; "
+            "if command -v agent-browser >/dev/null 2>&1; then "
+            "$to agent-browser open \"$u\" >\"$l/agent-browser\" 2>&1 && "
+            "t=$($to agent-browser get title 2>>\"$l/agent-browser\" | head -n 1); fi; "
+            "for c in chromium-browser chromium google-chrome; do [ -n \"$t\" ] && break; "
+            "command -v \"$c\" >/dev/null 2>&1 || continue; d=$(mktemp -d); "
+            "dom=$($to \"$c\" --headless=new --no-sandbox --disable-gpu --disable-dev-shm-usage --user-data-dir=\"$d\" "
+            "--dump-dom \"$u\" 2>\"$l/$c\" | tr '\\n' ' '); rm -rf \"$d\"; "
+            "t=$(printf '%s\\n' \"$dom\" | grep -o '<title>[^<]*' | sed 's/^<title>//' | head -n 1); done; "
+            "if [ -n \"$t\" ]; then rm -rf \"$l\"; printf '%s\\n' \"$t\"; else echo 'no browser read the page'; "
+            "for f in \"$l\"/*; do [ -f \"$f\" ] && { echo \"${f##*/}:\"; tail -n 4 \"$f\"; }; done; "
+            "rm -rf \"$l\"; exit 1; fi")
 
 
 def script(browser_url: str, marker: str, folder_file: str | None,
