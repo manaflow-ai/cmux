@@ -171,10 +171,7 @@ final class CloudService {
                 } else {
                     // An expired or remotely ended session never runs signOut(): clear the account's
                     // chat tails and peer tails here too (idempotent after signOut()).
-                    if transition == .ended {
-                        AgentPaneTailCache.shared.clear()
-                        try? await self.clearPeerTails(LaunchIdentity.current().build, self.work)
-                    }
+                    if transition == .ended { AgentPaneTailCache.shared.clear(); try? await self.clearPeerTails(LaunchIdentity.current().build, self.work) }
                     self.machines.cloudLimits = nil
                     self.planReadError = nil
                     await self.installIdentity.unbind()
@@ -282,7 +279,7 @@ final class CloudService {
         isSigningOut = true
         defer { isSigningOut = false }
         for hook in willSignOut { hook() }
-        machines.cloudLimits = nil
+        // cloudLimits: the account observer clears it on every session end.
         if let stackUser = auth.user?.id {
             let auth = auth
             await installIdentity.signOut(stackUser: stackUser, session: { try await auth.tokens().access })
