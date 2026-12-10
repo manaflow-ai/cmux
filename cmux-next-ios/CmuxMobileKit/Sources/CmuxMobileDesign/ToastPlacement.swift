@@ -39,7 +39,8 @@ enum ToastTopEdge {
             guard !view.isHidden, view.alpha > 0.01 else { continue }
             if view is UINavigationBar || view is TopBannerMarkView {
                 let frame = view.convert(view.bounds, to: window)
-                if !frame.isEmpty, frame.intersects(window.bounds), shown(view) {
+                // Hidden or faded ancestors were skipped above, so a bar seen here is on screen.
+                if !frame.isEmpty, frame.intersects(window.bounds) {
                     if view is UINavigationBar { bars.append(frame) } else { banners.append(frame) }
                 }
                 if view is TopBannerMarkView { continue }
@@ -47,17 +48,6 @@ enum ToastTopEdge {
             stack.append(contentsOf: view.subviews)
         }
         return inset(top: probe.convert(CGPoint.zero, to: window).y, bars: bars, banners: banners)
-    }
-
-    /// No ancestor hides it.
-    @MainActor
-    private static func shown(_ view: UIView) -> Bool {
-        var next = view.superview
-        while let ancestor = next {
-            if ancestor.isHidden || ancestor.alpha <= 0.01 { return false }
-            next = ancestor.superview
-        }
-        return true
     }
 }
 

@@ -21,6 +21,7 @@ final class TopToastPlacementUITests: XCTestCase {
             let bar = app.navigationBars["Workspaces"]
             XCTAssertTrue(bar.waitForExistence(timeout: 10), "\(look): the Workspaces bar\n\(app.debugDescription)")
             let buttons = bar.buttons.allElementsBoundByIndex.map(\.frame).filter { !$0.isEmpty }
+            XCTAssertFalse(buttons.isEmpty, "\(look): the bar's menu and filter buttons are found\n\(app.debugDescription)")
             tapNewWorkspace(app)
             let toast = toastTitle(app)
             XCTAssertTrue(toast.waitForExistence(timeout: 20), "\(look): the toast\n\(app.debugDescription)")
