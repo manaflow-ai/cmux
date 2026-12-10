@@ -234,6 +234,7 @@ def parse_values(raw: str) -> dict[str, str]:
         if not separator or not name or not re.fullmatch(r"[A-Za-z0-9_]+", name):
             # The line's text is not printed: only runner labels belong in this public log.
             raise ValueError(f"{RUNS_ON_VARIABLES_ENV} line {number} is not NAME=value")
+        name = name.upper()  # GitHub variable names ignore case, so a name in another case is a repeat
         if name in values:
             raise ValueError(f"{RUNS_ON_VARIABLES_ENV} repeats {name}: a variable's value spans lines")
         values[name] = value
