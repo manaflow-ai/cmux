@@ -316,6 +316,19 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          filter: blob:none
+          sparse-checkout-cone-mode: false
+          # The helper scripts and Cargo workspaces are the complete source set for this job. Keeping the
+          # checkout sparse removes unrelated app/web history and makes the checkout proportional to what it builds.
+          sparse-checkout: |
+            /.cargo/
+            /.github/actions/runner-cargo-home/
+            /.github/actions/setup-cmux-tui-rust/
+            /Native/DiffSidecar/
+            /Native/OptChat/
+            /cmux-next-ios/rust/
+            /cmux-tui/
+            /scripts/
           submodules: false
       - name: Use the merge ref's Nightly driver for the source checkout
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
