@@ -16,7 +16,7 @@ import Testing
 
     @Test func aPagesCloseLiftsItsHideOnce() {
         let recorder = Recorder(), hides = PageCloseHides()
-        hides.hide(["a"], keepsATab: true, by: recorder.hide)
+        hides.hide(["a"], by: recorder.hide)
         #expect(hides.contains("a"))
         hides.pageRequested("a", close: true)
         hides.lift(["a"]) // the close's own prepare: already lifted
@@ -27,25 +27,28 @@ import Testing
 
     @Test func aPageThatAsksBringsItsTabBack() {
         let recorder = Recorder(), hides = PageCloseHides()
-        hides.hide(["a", "b"], keepsATab: true, by: recorder.hide)
+        hides.hide(["a", "b"], by: recorder.hide)
         hides.pageRequested("b", close: false)
         #expect(recorder.events == ["restore b"])
         #expect(hides.contains("a") && !hides.contains("b"))
     }
 
-    @Test func aPaneLeftWithNoTabWaitsForItsPage() {
+    @Test func aFinalTabAlsoHidesWhileItsPageDecides() {
         let recorder = Recorder(), hides = PageCloseHides()
-        hides.hide(["a"], keepsATab: false, by: recorder.hide)
-        #expect(!hides.contains("a") && recorder.events.isEmpty)
+        hides.hide(["a"], by: recorder.hide)
+        #expect(hides.contains("a") && recorder.events.isEmpty)
     }
 
     @Test func aSilentPageClosesPastTheLimit() async throws {
         let recorder = Recorder(), hides = PageCloseHides()
         hides.limit = .milliseconds(50)
-        hides.hide(["a"], keepsATab: true, by: recorder.hide)
+        hides.hide(["a"], by: recorder.hide)
         let until = ContinuousClock.now + .seconds(5)
         while recorder.events.isEmpty, ContinuousClock.now < until { try await Task.sleep(for: .milliseconds(10)) }
         #expect(recorder.events == ["close a"])
         #expect(!hides.contains("a"))
+        hides.pageRequested("a", close: false)
+        hides.pageRequested("a", close: true)
+        #expect(recorder.events == ["close a"], "late page events must not end an expired hide again")
     }
 }

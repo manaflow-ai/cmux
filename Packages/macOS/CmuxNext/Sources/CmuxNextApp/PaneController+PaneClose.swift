@@ -1,12 +1,28 @@
 import CmuxNextBridge
 import CmuxNextFocus
 import CmuxNextLayout
+import CmuxNextTabs
 
 /// A pane that closes as a whole (its last tab, or Close Pane) leaves its layout in the key's
 /// turn, with the even sizes the close leaves: the next frame shows its neighbours in its space,
 /// not the frame after the daemon's echo. The daemon still decides: a refused close brings
 /// the pane back.
 extension PaneController {
+    /// A browser or terminal hide shows its pane leaving; a refused close restores its selection and focus.
+    func hiddenClosePresentation(emptied: Bool? = nil, keeping: StripTabID? = nil) -> @MainActor (Bool) -> Void {
+        let selected = stripModel.selectedID, focused = isFocusedInWorkspace
+        return { [self] restored in
+            apply(snapshot())
+            if !restored, let keeping, stripModel.tab(keeping) != nil { select(keeping) }
+            if !restored, emptied ?? stripModel.tabs.isEmpty { _ = showPaneClose() }
+            if restored, !stripModel.tabs.isEmpty, let workspace, workspace.layoutModel.withdrawPaneClose(layoutPaneID) {
+                workspace.applyCurrent()
+                if focused { workspace.layoutModel.focus(layoutPaneID, notify: false); PaneHandlers.focus(layoutPaneID, in: workspace) }
+            }
+            if restored, let selected { applySelection(selected) }
+        }
+    }
+
     /// Shows this pane's close now; nil when the layout leaves it to the daemon's tree (the
     /// screen's last pane, a zoomed screen). A column's only pane takes its column, a row's only
     /// pane its row.

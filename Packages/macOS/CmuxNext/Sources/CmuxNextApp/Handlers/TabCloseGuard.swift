@@ -45,16 +45,7 @@ enum TabCloseGuard {
         // Rolled back, an emptied pane comes back with its focus (any tab back shows a pane a later close hid: #32898); lifted, its hold is handed off to the proceeding close without restoring the pane or double-committing.
         let hidden = !hides ? nil : HiddenTabClose.hide(parts.flatMap { part in part.ids.compactMap { part.pane.tab($0)?.surface } }, in: daemon.store,
                                                         panes: zip(parts, emptied).map { part, emptied in
-            let pane = part.pane, selected = pane.stripModel.selectedID, focused = pane.isFocusedInWorkspace
-            return { @MainActor restored in
-                pane.apply(pane.snapshot()); if !restored, let keeping, keeping.pane === pane, pane.stripModel.tab(keeping.id) != nil { pane.select(keeping.id) } // the kept tab shows in this turn (cmux-ad i7)
-                if emptied, !restored { _ = pane.showPaneClose() }
-                if restored, !pane.stripModel.tabs.isEmpty, let workspace = pane.workspace, workspace.layoutModel.withdrawPaneClose(pane.layoutPaneID) {
-                    workspace.applyCurrent()
-                    if focused { workspace.layoutModel.focus(pane.layoutPaneID, notify: false); PaneHandlers.focus(pane.layoutPaneID, in: workspace) }
-                }
-                if restored, let selected { pane.applySelection(selected) }
-            }
+            part.pane.hiddenClosePresentation(emptied: emptied, keeping: keeping.flatMap { $0.pane === part.pane ? $0.id : nil })
         }, lifted: zip(parts, emptied).filter { $0.1 }.map { part in { @MainActor in part.0.pane.workspace?.layoutModel.handOffPaneClose(part.0.pane.layoutPaneID) } })
         Task { @MainActor in
             let (prompt, asked) = await promptAndAnswers(closing: tabs, on: daemon, services: services, confirmed: true) // no answer asks

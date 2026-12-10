@@ -62,26 +62,16 @@ final class CloseUndoToasts {
     let pageDecidedCloses = PageDecidedCloses<PaneController, PreparedTabClose>(
         prepare: { pane, ids in pane.prepareClose(ids) }, send: { PaneController.send($0, from: $1, userClose: $2) })
 
-    /// Takes `ids` of `pane`, whose pages decide their close, out of its strip in this turn (`PageCloseHides`), unless
-    /// that leaves the pane no tab: `leaving` is every tab of the pane the same close takes out.
-    func hidePages(_ ids: [StripTabID], in pane: PaneController, leaving: [StripTabID]) {
-        pageHides.hide(ids.map(\.rawValue), keepsATab: pane.orderedIDs.contains { !leaving.contains($0) && !TabCloseGuard.asking.contains($0.rawValue) }) { [weak pane] id in
+    /// Takes `ids` of `pane`, whose pages decide their close, out of its strip in this turn (`PageCloseHides`).
+    /// An emptied pane uses the same reversible close as a terminal's pending close (`TabCloseGuard`).
+    func hidePages(_ ids: [StripTabID], in pane: PaneController) {
+        pageHides.hide(ids.map(\.rawValue)) { [weak pane] id in
             guard let pane, let surface = pane.tab(StripTabID(id))?.surface else { return nil }
-            let selected = pane.stripModel.selectedID, show = { @MainActor [weak pane] (restored: Bool) -> Void in
-                guard let pane else { return }
-                pane.apply(pane.snapshot()); if restored, let selected { pane.applySelection(selected) } }
-            return HiddenTabClose.hide([surface], in: pane.daemon.store, panes: [show]).map { hide in
-                .init(lift: hide.lift, restore: hide.restore, close: { [weak pane] in
-                    hide.lift()
-                    pane?.close([StripTabID(id)], userClose: false)
-                }) }
+            return HiddenTabClose.hide([surface], in: pane.daemon.store, panes: [pane.hiddenClosePresentation()], lifted: [{
+                pane.workspace?.layoutModel.handOffPaneClose(pane.layoutPaneID)
+            }]).map { hide in
+                .init(lift: hide.lift, restore: hide.restore, close: { hide.lift(); pane.close([StripTabID(id)], userClose: false) }) }
         }
-    }
-
-    /// A page whose tab is out of its strip while it decides (`PageCloseHides`) closes it, or asks and it comes back.
-    func pageRequested(_ id: String, _ intent: BrowserTabIntent) {
-        guard pageHides.contains(id) else { return }
-        if case .close = intent { pageHides.pageRequested(id, close: true) } else if case .activate = intent { pageHides.pageRequested(id, close: false) }
     }
 
     /// ``pageDecidesClose``'s answer in the app: the tab's browser page decides.
@@ -156,7 +146,7 @@ final class CloseUndoToasts {
         for part in resolved { for id in part.ids { undoToasts?.pageClosing.end(id.rawValue) } }
         let rest = undoToasts?.pageDecidedCloses.absorb(resolved) ?? resolved
         // A page's own close that a close of several tabs still waits for stays out of its strip until that close sends it.
-        for part in resolved { undoToasts?.hidePages(part.ids.filter { id in part.pane.tab(id) != nil && !rest.contains { $0.pane === part.pane && $0.ids.contains(id) } }, in: part.pane, leaving: part.ids) }
+        for part in resolved { undoToasts?.hidePages(part.ids.filter { id in part.pane.tab(id) != nil && !rest.contains { $0.pane === part.pane && $0.ids.contains(id) } }, in: part.pane) }
         let parts = rest.map { part in (pane: part.pane, ids: part.ids.filter { !pending.contains($0) }) }.filter { !$0.ids.isEmpty }
         guard let first = parts.first?.pane else { return }
         let user = isUserClose, services = first.services, daemon = first.daemon
@@ -187,7 +177,7 @@ final class CloseUndoToasts {
                     for id in deciders { if let page = pane.services.cache.browsers[id.rawValue]?.tab { undo.pageClosing.begin(id.rawValue, page: page) { [weak undo] in _ = undo?.pageHides.restore(id.rawValue) } } }
                     // Leo 2026-12-04, "waiting for a tab to load then closing instead of just closing it": the tab
                     // leaves now and its neighbour shows; the page decides in the background (`PageCloseHides`).
-                    undo.hidePages(deciders, in: pane, leaving: part.ids)
+                    undo.hidePages(deciders, in: pane)
                 }
                 closing.append((pane, part.ids.filter { !deciders.contains($0) }))
                 if !deciders.isEmpty { deciding.append((pane, deciders)) }
