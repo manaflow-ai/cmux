@@ -19,6 +19,7 @@ export type RaceRecord = {
   reviewerSessionId?: string;
   winnerId?: string;
   reason?: string;
+  cleanupPending?: boolean;
   createdAt: number;
   updatedAt: number;
 };

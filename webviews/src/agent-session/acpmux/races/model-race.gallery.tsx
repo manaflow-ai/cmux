@@ -30,6 +30,16 @@ export default componentEntry<ComponentProps<typeof RaceCompareView>>({
     );
   },
   variants: {
+    "cleanup-pending": {
+      props: props({
+        ...raceFixture,
+        state: "cancelled",
+        winnerId: undefined,
+        reason: undefined,
+        cleanupPending: true,
+      }),
+      note: "Cancelled race with a retry for pending cleanup.",
+    },
     completed: {
       props: props(raceFixture),
       note: "Actual reply text and the reviewer-selected winner; no synthetic proof cards.",

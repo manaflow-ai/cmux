@@ -15,7 +15,7 @@ export function RacePanel({
 }: {
   parent: string;
   catalog: AcpmuxSnapshot["catalog"];
-  client: RaceClient;
+  client?: RaceClient;
   initialRace?: RaceRecord;
   onClose(): void;
   onOpenSession?: (sessionId: string) => void;
@@ -27,12 +27,14 @@ export function RacePanel({
   const [prompt, setPrompt] = useState("");
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string>();
+  const [listError, setListError] = useState<string>();
   const [races, setRaces] = useState<RaceRecord[]>([]);
   const [opened, setOpened] = useState<RaceRecord | undefined>(initialRace);
   useEffect(() => {
     if (initialRace) setOpened(initialRace);
   }, [initialRace]);
   useEffect(() => {
+    if (!client) return;
     let active = true;
     const liveRevisions = new Map<string, number>();
     const merge = (incoming: RaceRecord[], fromFetch = false, fetchRevisions?: Map<string, number>) => {
@@ -57,9 +59,12 @@ export function RacePanel({
     });
     const fetchRevisions = new Map(liveRevisions);
     void client.listRaces(parent).then(
-      (next) => merge(next, true, fetchRevisions),
+      (next) => {
+        if (active) setListError(undefined);
+        merge(next, true, fetchRevisions);
+      },
       (reason: unknown) => {
-        if (active) setError(String(reason));
+        if (active) setListError(String(reason));
       },
     );
     return () => {
@@ -93,11 +98,11 @@ export function RacePanel({
         </>
       ) : (
         <>
-          {error && <p role="alert">{error}</p>}
+          {(error ?? listError) && <p role="alert">{error ?? listError}</p>}
           <form
             onSubmit={(event) => {
               event.preventDefault();
-              if (!reviewerChoice || candidates.length < 2 || !prompt.trim() || starting) return;
+              if (!client || !reviewerChoice || candidates.length < 2 || !prompt.trim() || starting) return;
               setStarting(true);
               setError(undefined);
               void client
@@ -168,7 +173,10 @@ export function RacePanel({
             >
               {t("race.empty")}
             </p>
-            <button type="submit" disabled={starting || candidates.length < 2 || !reviewerChoice || !prompt.trim()}>
+            <button
+              type="submit"
+              disabled={!client || starting || candidates.length < 2 || !reviewerChoice || !prompt.trim()}
+            >
               {t(starting ? "race.starting" : "race.start")}
             </button>
           </form>

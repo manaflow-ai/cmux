@@ -6126,7 +6126,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     setRaceInitial(undefined);
   }, [snapshot.sessionId, newTabGeneration]);
   const viewedSandbox = sandboxViewing && snapshot.sessionId ? sandboxView : undefined;
-  const raceVisible = !!raceParent && raceParent === snapshot.sessionId && !!directClient.current;
+  const raceVisible = !!raceParent && raceParent === snapshot.sessionId;
   const openRace = (race?: RaceRecord) => {
     const parent = snapshotRef.current?.sessionId;
     if (!parent || directClient.current?.selectedSession !== parent || (race && race.parent !== parent)) return;
@@ -12870,12 +12870,12 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     />
   );
   const racePanel =
-    raceVisible && raceParent && directClient.current ? (
+    raceVisible && raceParent ? (
       <RacePanel
         key={raceParent}
         parent={raceParent}
         catalog={snapshot.catalog}
-        client={directClient.current}
+        client={connected ? directClient.current : undefined}
         initialRace={raceInitial}
         onOpenSession={openOfferChat}
         onClose={() => {

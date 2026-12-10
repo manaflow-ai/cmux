@@ -35,7 +35,7 @@ export function fixtureRaceClient(race: RaceRecord): RaceClient {
     getRace: async () => race,
     getRaceStats: async () => ({}),
     listRaces: async () => [race],
-    cancelRace: async () => ({ ...race, state: "cancelled" }),
+    cancelRace: async () => ({ ...race, state: "cancelled", cleanupPending: false }),
     watchRaces: () => () => undefined,
   };
 }
