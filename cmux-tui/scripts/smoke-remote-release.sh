@@ -36,7 +36,12 @@ trap cleanup EXIT
   2>"$RUN_DIR/daemon.stderr.log" &
 DAEMON_PID=$!
 
-for _ in $(seq 1 200); do
+# A deadline, not a count of sleeps: a loaded runner can take more than ten
+# seconds to start the release daemon (run 48410365530), and a daemon that
+# dies still fails at once through the kill -0 check below.
+LINK_WAIT_SECONDS="${CMUX_TUI_SMOKE_LINK_WAIT_SECONDS:-60}"
+LINK_DEADLINE=$((SECONDS + LINK_WAIT_SECONDS))
+while (( SECONDS < LINK_DEADLINE )); do
   [[ -S "$RUN_DIR/link.sock" ]] && break
   if ! kill -0 "$DAEMON_PID" 2>/dev/null; then
     cat "$RUN_DIR/daemon.stderr.log" >&2
@@ -48,7 +53,7 @@ done
 
 if [[ ! -S "$RUN_DIR/link.sock" ]]; then
   cat "$RUN_DIR/daemon.stderr.log" >&2
-  echo "release daemon did not publish its Unix link" >&2
+  echo "release daemon did not publish its Unix link within ${LINK_WAIT_SECONDS}s" >&2
   exit 1
 fi
 
