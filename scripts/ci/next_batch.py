@@ -41,6 +41,7 @@ from typing import Any, Callable
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import base_red_excuse  # noqa: E402
 import gh_pages  # noqa: E402
+import pr_head_ref  # noqa: E402  (a missing refs/pull/N/head falls back to the head commit)
 import merge_main_resolver as mmr  # noqa: E402
 import next_batch_groups as groups  # noqa: E402
 
@@ -1414,8 +1415,9 @@ class Controller:
 
     def fetch(self, prs: list[PullRequest]) -> str:
         refspecs = [f"+refs/heads/{BASE}:refs/remotes/origin/{BASE}"]
-        refspecs += [f"+refs/pull/{pr.number}/head:refs/next-batch/pr/{pr.number}" for pr in prs]
-        self.git("fetch", "--quiet", "--no-tags", "origin", *refspecs)
+        refspecs += [pr_head_ref.spec(pr.number, f"refs/next-batch/pr/{pr.number}") for pr in prs]
+        pr_head_ref.fetch_pull_heads(lambda specs: self.git("fetch", "--quiet", "--no-tags", "origin", *specs),
+                                     refspecs, {pr.number: pr.sha for pr in prs})
         return self.git("rev-parse", f"refs/remotes/origin/{BASE}")
 
     def push(self, sha: str, ref: str) -> None:

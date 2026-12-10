@@ -4348,6 +4348,12 @@
       "title" : "Developer Tools for cmux Pages",
       "type" : "boolean"
     },
+    "developerTools.pointAtElement" : {
+      "default" : false,
+      "description" : "Adds Point at Element… to right-click menus.",
+      "title" : "Point at Element in Menus",
+      "type" : "boolean"
+    },
     "deviceHub.url" : {
       "default" : "",
       "description" : "The device hub for Mac Screen sharing. Empty uses the built-in one.",
