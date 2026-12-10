@@ -51,6 +51,7 @@ pub mod lazy;
 mod low_priority;
 pub mod mirror;
 pub mod pkt;
+pub mod quiet;
 pub mod room;
 pub mod route;
 pub mod server;
