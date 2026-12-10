@@ -16,6 +16,7 @@ public actor LoopbackForwardClient {
     /// This client's receive window per stream.
     public static let receiveWindow = 256 * 1024
     public static let capability = DaemonCapability.loopbackForward.rawValue
+    public static let remoteEgressCapability = DaemonCapability.remoteEgress.rawValue
 
     private let endpoint: EndpointProvider
     let requestTimeout: Duration
@@ -30,6 +31,8 @@ public actor LoopbackForwardClient {
     private var nextStream: UInt64 = 1
     /// The connected daemon has `browser-runtime-v1` and this connection opted in.
     var runtimeEnabled = false
+    /// The connected daemon has `remote-egress-v1` and this connection opted in.
+    public private(set) var remoteEgressEnabled = false
 
     public init(requestTimeout: Duration = DaemonConnection.defaultRequestTimeout, openTimeout: Duration = .seconds(5),
                 endpoint: @escaping EndpointProvider) {
@@ -134,11 +137,15 @@ public actor LoopbackForwardClient {
             }
             // Browser runtimes share this connection: they end with it, like its streams.
             let runtime = identity.supports(BrowserRuntimeRequest.capability)
+            let remoteEgress = identity.supports(Self.remoteEgressCapability)
+            let caps = [Self.capability]
+                + (runtime ? [BrowserRuntimeRequest.capability] : [])
+                + (remoteEgress ? [Self.remoteEgressCapability] : [])
             _ = try await DaemonConnection.perform(
-                SetClientInfoRequest(name: "cmux-next loopback", kind: "loopback-forward",
-                                     capabilities: [Self.capability] + (runtime ? [BrowserRuntimeRequest.capability] : [])),
+                SetClientInfoRequest(name: "cmux-next loopback", kind: "loopback-forward", capabilities: caps),
                 on: transport, timeout: requestTimeout)
             runtimeEnabled = runtime
+            remoteEgressEnabled = remoteEgress
         } catch let error as LoopbackForwardError {
             throw error
         } catch let error as DaemonError {
