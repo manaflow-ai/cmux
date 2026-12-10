@@ -173,6 +173,7 @@ jobs:
       short_sha: ${{ steps.decide.outputs.short_sha }}
       published_sha: ${{ steps.decide.outputs.published_sha }}
       should_publish: ${{ steps.decide.outputs.should_publish }}
+      skip_reason: ${{ steps.decide.outputs.skip_reason }}
       variants: ${{ steps.decide.outputs.variants }}
       legacy_variant: ${{ steps.decide.outputs.legacy_variant }}
       fast_build: ${{ steps.decide.outputs.fast_build }}
@@ -344,6 +345,7 @@ jobs:
       short_sha: ${{ needs.decide-main.outputs.short_sha || steps.decide.outputs.short_sha }}
       published_sha: ${{ needs.decide-main.outputs.published_sha || steps.decide.outputs.published_sha }}
       should_publish: ${{ needs.decide-main.outputs.should_publish || steps.decide.outputs.should_publish }}
+      skip_reason: ${{ needs.decide-main.outputs.skip_reason || steps.decide.outputs.skip_reason }}
       variants: ${{ needs.decide-main.outputs.variants || steps.decide.outputs.variants }}
       legacy_variant: ${{ needs.decide-main.outputs.legacy_variant || steps.decide.outputs.legacy_variant }}
       fast_build: ${{ needs.decide-main.outputs.fast_build || steps.decide.outputs.fast_build }}
@@ -863,6 +865,9 @@ jobs:
             core.setOutput('short_sha', headSha.slice(0, 7));
             core.setOutput('published_sha', publishedSha || '');
             core.setOutput('should_publish', shouldPublish ? 'true' : 'false');
+            // A false build/publish decision must never disappear as a green, unexplained run.
+            // The final publication-outcome job consumes this value and fails closed when it is empty.
+            core.setOutput('skip_reason', appBuildSelected && shouldPublish ? '' : decisionReason);
             core.summary
               .addHeading(`${channelIdentity.releaseName} build decision`)
               .addTable([
@@ -4519,3 +4524,38 @@ jobs:
               // commit, which supersedes nothing), unless a newer publication already did.
               releaseTag: process.env.CHANNEL_RELEASE_TAG,
             });
+
+  # GitHub treats a graph made entirely of successful and skipped jobs as a successful run. Keep
+  # that from hiding a missed nightly: every non-publication must carry decide's explicit reason,
+  # while a normal publishing build records the notarization continuation handoff. This job is the
+  # final fail-closed witness and exposes the result for API consumers as well as in the summary.
+  publication-outcome:
+    needs: [decide, build-nightly-app, build-sign-notarize-nightly, verify-signed-nightly, publish-nightly, report-nightly-failure]
+    if: "!cancelled()"
+    timeout-minutes: 5
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).overflow_linux_s) || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    permissions: {}
+    outputs:
+      outcome: ${{ steps.outcome.outputs.outcome }}
+      skip_reason: ${{ steps.outcome.outputs.skip_reason }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci/nightly_publication_outcome.py
+          sparse-checkout-cone-mode: false
+      - name: Require a publication or an allowed skip
+        id: outcome
+        env:
+          DECIDE_RESULT: ${{ needs.decide.result }}
+          SHOULD_BUILD: ${{ needs.decide.outputs.should_build }}
+          SHOULD_PUBLISH: ${{ needs.decide.outputs.should_publish }}
+          DECIDE_SKIP_REASON: ${{ needs.decide.outputs.skip_reason }}
+          BUILD_RESULT: ${{ needs.build-nightly-app.result }}
+          SIGN_RESULT: ${{ needs.build-sign-notarize-nightly.result }}
+          VERIFY_RESULT: ${{ needs.verify-signed-nightly.result }}
+          PUBLISH_RESULT: ${{ needs.publish-nightly.result }}
+          TAG_STATUS: ${{ needs.publish-nightly.outputs.tag_status }}
+          PROBE_MODE: ${{ inputs.probe_mode || 'off' }}
+          PROMOTE_SHA: ${{ inputs.promote_nightly_next_sha || '' }}
+        run: python3 scripts/ci/nightly_publication_outcome.py

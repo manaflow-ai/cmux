@@ -74,6 +74,9 @@ EXEMPT = {
     "nightly-next-canary.yml:verdict": NIGHTLY,
     "nightly-next-canary.yml:failed": NIGHTLY,
     "nightly-next-feed-watch.yml:watch": NIGHTLY,
+    "nightly-next-cmuxd-mirror.yml:mirror": ("github.token only when the newest build's cmuxd-remote set is missing "
+                                             "on the release: one release view and one upload per build; a tick "
+                                             "with all 5 URLs served makes no API call (curl of public URLs only)"),
     "nightly-next-health.yml:start": NIGHTLY,
     "nightly-next-launch-smoke.yml:pick": NIGHTLY,
     "nightly-next-launch-smoke.yml:crashed": NIGHTLY,
