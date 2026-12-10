@@ -41,9 +41,13 @@ jobs:
   # owned labels (cmux-linux, then cmux-need-gate) its few seconds of work sat behind many minutes of queue (2026-12-10).
   fetch-public:
     name: cmux-infra scripts/ci at ci-infra/stable (public)
-    # A dispatchable caller (inputs.public) takes it on every event: it passes no key.
-    if: ${{ github.event_name == 'pull_request' || inputs.public }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
+    # A dispatchable caller (inputs.public) takes it on every event: it passes no key. Every job here holds the
+    # same-repository gate, so a fork's pull_request_target run starts none (its jobs run cmux's own scripts/ci), and an
+    # event an outsider can raise (an issue, a comment, a review) fetches on a GitHub-hosted runner, never on our pools
+    # (tests/test_ci_fork_runner_routing.py; the coordinators' call, 2026-12-10: "Any workflow an outsider can trigger
+    # ... runs on a GitHub-hosted runner, never on our self-hosted, overflow or retry-spill pools").
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name == 'pull_request' || inputs.public) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('["pull_request_target","issue_comment","issues","pull_request_review","pull_request_review_comment","discussion","discussion_comment"]'), github.event_name) && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || vars.CI_GATE_LINUX || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 5
     permissions: {}
     steps:
@@ -85,7 +89,7 @@ jobs:
     name: cmux-infra scripts/ci at ci-stable
     # Every other event of a caller that is not dispatchable (push, schedule, NIGHTLY's callers) keeps the key read on
     # owned runners.
-    if: ${{ github.event_name != 'pull_request' && !inputs.public }}
+    if: ${{ (github.event_name != 'pull_request_target' || github.event.pull_request.head.repo.full_name == github.repository) && github.event_name != 'pull_request' && !inputs.public }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-need-gate' || 'cmux-linux' }} # owned-only: needs a secret that must not reach a vendor runner
     timeout-minutes: 5
     permissions: {}
