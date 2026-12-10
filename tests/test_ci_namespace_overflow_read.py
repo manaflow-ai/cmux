@@ -72,6 +72,13 @@ NS_GATE_JOBS: dict[str, tuple[str, ...]] = {
 }
 
 
+# cmux#78052 lets a credential-free cmux-lane-host-linux job re-run (attempt > 1) on the vendor gate, reading
+# vars.CI_GATE_LINUX in that one shape. tests/test_lane_host_attempt_spill.py owns those jobs (it finds them by
+# their label and refuses a credentialed one), so this guard leaves them to it rather than list each here: before
+# this, every job #78052 moved read as "a new job reads CI_GATE_LINUX" and the base went red.
+LANE_HOST_SPILL = ("github.run_attempt > 1 && (vars.CI_GATE_LINUX || fromJSON(vars.RUNNER_POOLS).linux_4) "
+                   "|| 'cmux-lane-host-linux' }}")
+
 def job_runs_on(text: str, job: str) -> str | None:
     body = re.search(rf"^  {re.escape(job)}:\n(.*?)(?=^  [\w-]+:\n|\Z)", text, re.S | re.M)
     if body is None:
@@ -109,7 +116,7 @@ class LinuxOverflowNamespaceRead(unittest.TestCase):
                 continue
             for job in re.findall(r"^  ([\w-]+):\n", text, re.M):
                 runs_on = job_runs_on(text, job) or ""
-                if "CI_GATE_LINUX" in runs_on:
+                if "CI_GATE_LINUX" in runs_on and not runs_on.rstrip().endswith(LANE_HOST_SPILL):
                     with self.subTest(workflow=path.name, job=job):
                         self.assertIn((path.name, job), listed, "a new job reads CI_GATE_LINUX: read it for "
                                       "owned-host needs (netem, KVM, /var/lib/cmux-git with no fallback, host cache) "
