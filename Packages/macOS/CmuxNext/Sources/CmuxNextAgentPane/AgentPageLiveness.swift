@@ -88,7 +88,8 @@ public enum AgentPageRole: String, CaseIterable, Sendable {
     case tab
     /// The New Tab pool's prewarmed page.
     case spare
-    /// A closed New Tab page waiting in the pool's parking for its tab's release (``AgentPaneSpareReturns``).
+    /// A closed New Tab page on its way back to the pool (``AgentPaneSpareReturns``): in its window, hidden where its
+    /// pane left it or in the pool's parking, until its tab's release came and a turn at rest made it a spare.
     case returning
     /// A closed chat kept whole for Reopen Closed (``AgentPageRetirer``, at most two, 30 s each).
     case kept

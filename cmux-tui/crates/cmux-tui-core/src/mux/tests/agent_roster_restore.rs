@@ -81,7 +81,7 @@ fn corrupt_seal_and_drop_roster_snapshot(
     for segment_id in &store.seals[seal] {
         connection
             .execute(
-                "DELETE FROM journal_segment_reducer_records WHERE segment_id = ?1",
+                "DELETE FROM journal_segment_reducer_packs WHERE segment_id = ?1",
                 rusqlite::params![segment_id],
             )
             .unwrap();

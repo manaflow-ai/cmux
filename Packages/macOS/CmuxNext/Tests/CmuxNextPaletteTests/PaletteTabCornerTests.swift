@@ -27,18 +27,30 @@ struct PaletteTabCornerTests {
 
         let row = PaletteTableRowView(frame: NSRect(x: 0, y: 0, width: PaletteLayout.width, height: PaletteLayout.rowHeight))
         row.layout()
-        let rowCorner = PaletteLayout.corner(PaletteLayout.Spec.rowCornerRadius)
-        #expect(row.fill.cornerRadius == rowCorner, "\(preset): the selected row is \(row.fill.cornerRadius) pt, the spec's \(rowCorner) pt")
+        let card = PaletteLayout.corner(PaletteLayout.Spec.cornerRadius)
+        let rowCorner = Metrics.cornerRadius(nestedIn: card, inset: inset,
+                                             size: CGSize(width: PaletteLayout.listWidth - inset * 2, height: PaletteLayout.rowHeight))
+        #expect(row.fill.cornerRadius == rowCorner, "\(preset): the selected row is \(row.fill.cornerRadius) pt, concentric \(rowCorner) pt")
         #expect(row.fill.cornerCurve == .continuous, "\(preset): the selected row's corner is continuous")
 
         // The same gap on every side of the rows: left and right of a row's fill, above the first and below the last.
         #expect(row.fill.frame.minX == inset && row.bounds.maxX - row.fill.frame.maxX == inset,
                 "\(preset): the row's fill sits \(row.fill.frame.minX) pt in, the list's inset is \(inset) pt")
-        #expect(content.listContentInsets.top == inset && content.listContentInsets.bottom == inset,
+        // The list runs up under the field (it scrolls and blurs there): the first row starts the inset below the field.
+        #expect(content.listUnderField > 0 && content.listContentInsets.top == content.listUnderField + inset && content.listContentInsets.bottom == inset,
                 "\(preset): rows sit \(content.listContentInsets) from the list's edges, \(inset) pt at the sides")
+        // The thumb's track starts with the rows (AppKit insets it by the content inset): no scroller inset adds the field
+        // a second time.
+        #expect(content.listScrollerInsets.top == 0, "\(preset): the scroller is inset \(content.listScrollerInsets.top) pt more than the rows")
 
-        let card = PaletteLayout.corner(PaletteLayout.Spec.cornerRadius)
         #expect(content.glass.cornerRadius == card, "\(preset): the card is \(content.glass.cornerRadius) pt, the spec's \(card) pt")
+        #expect(PaletteLayout.scopeChipCornerRadius() == Metrics.cornerRadius(nestedIn: card, inset: PaletteLayout.scopeChipInset),
+                "\(preset): the scope chip corner is concentric with the card")
+        #expect(PaletteLayout.tileCornerRadius == Metrics.cornerRadius(nestedIn: rowCorner, inset: PaletteLayout.tileInset,
+                                                                       size: CGSize(width: PaletteLayout.iconBox, height: PaletteLayout.iconBox)),
+                "\(preset): the icon tile corner is concentric with the row highlight")
+        #expect(PaletteLayout.actionsMenuRowCornerRadius == Metrics.cornerRadius(nestedIn: PaletteLayout.actionsMenuCornerRadius, inset: inset),
+                "\(preset): the actions menu row corner is concentric with the actions panel")
 
         #expect(PaletteLayout.keycapCornerRadius == PaletteLayout.corner(PaletteLayout.Spec.keyCornerRadius),
                 "\(preset): a key plate's corner is not the spec's")
@@ -52,18 +64,21 @@ struct PaletteTabCornerTests {
         design.densityTokens = DensityPreset.cozy.tokens
         guard PaletteLayout.sizeScale == 1, PaletteLayout.typeScale == 1 else { return }
         #expect(PaletteLayout.listWidth == 750)
-        #expect(PaletteLayout.searchHeight == 58)
+        #expect(PaletteLayout.searchHeight == 55)
         #expect(PaletteLayout.bodyHeight == 417)
-        #expect(PaletteLayout.height == 475)
+        #expect(PaletteLayout.height == 472)
         #expect(PaletteLayout.footerHeight == 50)
         #expect(PaletteLayout.rowHeight == 38)
         #expect(PaletteLayout.cornerRadius == 26)
-        #expect(PaletteLayout.rowCornerRadius == 10)
+        #expect(PaletteLayout.rowCornerRadius == 18)
+        #expect(PaletteLayout.scopeChipCornerRadius() == 18)
+        #expect(PaletteLayout.tileCornerRadius == 10)
+        #expect(PaletteLayout.actionsMenuRowCornerRadius == 10)
         #expect(PaletteLayout.gutter == 16 && PaletteLayout.iconBox == 22 && PaletteLayout.iconGap == 12)
         #expect(PaletteLayout.keycapSize == 20 && PaletteLayout.keycapCornerRadius == 5 && PaletteLayout.keycapGap == 2)
-        #expect(PaletteLayout.footPillHeight == 34 && PaletteLayout.footInset == 8)
+        #expect(PaletteLayout.footPillHeight == 36 && PaletteLayout.footPillPadding == 4 && PaletteLayout.footInset == 8)
         #expect(PaletteLayout.actionsMenuWidth == 350 && PaletteLayout.actionsMenuCornerRadius == 18)
         #expect(PaletteLayout.actionsMenuRowHeight == 36 && PaletteLayout.actionsMenuSearchHeight == 48)
-        #expect(PaletteLayout.fieldFont.pointSize == 20 && PaletteLayout.rowFont.pointSize == 13.5 && PaletteLayout.headerFont.pointSize == 12)
+        #expect(PaletteLayout.fieldFont.pointSize == 18 && PaletteLayout.rowFont.pointSize == 13.5 && PaletteLayout.headerFont.pointSize == 12)
     }
 }
