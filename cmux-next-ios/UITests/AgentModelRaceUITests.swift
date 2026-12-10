@@ -31,34 +31,33 @@ final class AgentModelRaceUITests: XCTestCase {
 
             let prompt = app.textViews["chat.race.prompt"]
             XCTAssertTrue(prompt.exists)
+            let form = app.collectionViews.containing(.button, identifier: "chat.race.start").firstMatch
+            XCTAssertTrue(form.exists, app.debugDescription)
             prompt.tap()
             dismissKeyboardIntro(app)
             prompt.typeText("Compare retry strategies.")
             XCTAssertFalse(start.isEnabled, "a prompt alone cannot start")
 
             let claude = app.switches["Claude · Opus 5.5"]
-            reveal(claude, in: app)
-            claude.tap()
+            setSwitch(claude, on: true, in: app, form: form)
             XCTAssertFalse(start.isEnabled, "one model cannot start")
             let codex = app.switches["Codex · GPT-5.5 Codex"]
-            reveal(codex, in: app)
-            codex.tap()
+            setSwitch(codex, on: true, in: app, form: form)
             XCTAssertFalse(start.isEnabled, "two models still need a reviewer")
 
             let reviewer = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Reviewer")).firstMatch
-            reveal(reviewer, in: app)
+            reveal(reviewer, in: app, form: form)
             reviewer.tap()
             let choice = app.buttons["Claude · Opus 5.5"]
             XCTAssertTrue(choice.waitForExistence(timeout: 5), app.debugDescription)
             choice.tap()
             enabled(start, is: true)
 
-            reveal(claude, in: app, upward: false)
-            claude.tap()
+            setSwitch(claude, on: false, in: app, form: form, upward: false)
             enabled(start, is: false)
-            claude.tap()
+            setSwitch(claude, on: true, in: app, form: form, upward: false)
             enabled(start, is: true)
-            reveal(start, in: app)
+            reveal(start, in: app, form: form)
             capture(app, "model-race__compose-ready__\(look)")
             start.tap()
 
@@ -173,23 +172,40 @@ final class AgentModelRaceUITests: XCTestCase {
     }
 
     @MainActor
-    private func reveal(_ element: XCUIElement, in app: XCUIApplication, upward: Bool = true) {
+    private func setSwitch(_ row: XCUIElement, on: Bool, in app: XCUIApplication,
+                           form: XCUIElement, upward: Bool = true) {
+        XCTAssertTrue(row.waitForExistence(timeout: 10), app.debugDescription)
+        // The SwiftUI row carries the label and value. The nested UISwitch receives the tap.
+        let knob = row.switches.firstMatch
+        if knob.exists, knob.frame != row.frame {
+            reveal(knob, in: app, form: form, upward: upward)
+            knob.tap()
+        } else {
+            reveal(row, in: app, form: form, upward: upward)
+            row.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        }
+        XCTAssertEqual(row.value as? String, on ? "1" : "0", "the \(row.label) switch did not change")
+    }
+
+    @MainActor
+    private func reveal(_ element: XCUIElement, in app: XCUIApplication,
+                        form: XCUIElement? = nil, upward: Bool = true) {
         XCTAssertTrue(element.waitForExistence(timeout: 10), app.debugDescription)
         for _ in 0..<6 where !element.isHittable {
-            // Drag inside the visible Form, above the keyboard, so the keyboard cannot
-            // consume an app-wide swipe while composing the prompt.
-            let form = app.collectionViews.firstMatch
-            let frame = form.exists ? form.frame : app.frame.insetBy(dx: 0, dy: 100)
+            // Avoid the prompt's TextEditor and the keyboard's raised glass edge.
+            let collection = form ?? app.collectionViews.firstMatch
+            let frame = collection.exists ? collection.frame : app.frame.insetBy(dx: 0, dy: 100)
             let keyboard = app.keyboards.firstMatch
             let top = max(frame.minY + 24, app.frame.minY + 100)
-            let bottom = min(frame.maxY - 24, keyboard.exists ? keyboard.frame.minY - 24 : frame.maxY - 24)
+            let bottom = min(frame.maxY - 24, keyboard.exists ? keyboard.frame.minY - 56 : frame.maxY - 24)
             guard bottom - top > 40 else {
                 XCTFail("the Form has no visible scrolling area\n\(app.debugDescription)")
                 return
             }
             let origin = app.coordinate(withNormalizedOffset: .zero)
-            let high = origin.withOffset(CGVector(dx: frame.midX - app.frame.minX, dy: top - app.frame.minY))
-            let low = origin.withOffset(CGVector(dx: frame.midX - app.frame.minX, dy: bottom - app.frame.minY))
+            let x = (form == nil ? frame.midX : frame.minX + 28) - app.frame.minX
+            let high = origin.withOffset(CGVector(dx: x, dy: top - app.frame.minY))
+            let low = origin.withOffset(CGVector(dx: x, dy: bottom - app.frame.minY))
             if upward { low.press(forDuration: 0.05, thenDragTo: high) }
             else { high.press(forDuration: 0.05, thenDragTo: low) }
         }
