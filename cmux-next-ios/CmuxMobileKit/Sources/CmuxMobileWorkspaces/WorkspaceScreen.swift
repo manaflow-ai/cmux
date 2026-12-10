@@ -470,6 +470,12 @@ struct WorkspaceHostBar: ViewModifier {
                     } else {
                         ToolbarItem(placement: .topBarTrailing) {
                             Button {
+                                // The page's field gives up the keyboard before the zoom turns the
+                                // page's touches off: dropped by UIKit then instead, a web page's
+                                // field took its keyboard down but left WebKit's form bar (up, down,
+                                // Done) over the grid, on Done. The kit's own Tabs button ran first
+                                // in the same turn; this one opens the grid through the binding.
+                                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                                 showsGrid = true
                             } label: {
                                 Label("Tabs", systemImage: "square.on.square")
