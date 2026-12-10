@@ -106,9 +106,12 @@ public final class PhoneTabView: NSView {
         switcherButton.isEnabled = ready
         shotButton.isEnabled = ready && caps.contains(.screenshot)
         let recording = service.recording != nil
-        recordButton.title = recording ? PhoneStrings.stop : PhoneStrings.record
+        PhoneTabChrome.setSymbol(recordButton, recording ? "stop.circle.fill" : "record.circle",
+                                 title: recording ? PhoneStrings.stop : PhoneStrings.record)
+        recordButton.contentTintColor = recording ? .systemRed : .labelColor
         recordButton.isEnabled = (ready && caps.contains(.recordVideo)) || recording
-        sendButton.isEnabled = recording
+        // A recording's notes and Send to Chief join the dock only while it records.
+        sendButton.isHidden = !recording
         notesField.isHidden = !recording
         if recording { status.stringValue = PhoneStrings.recordingHint }
         else if selected?.state == .shutdown { status.stringValue = PhoneStrings.shutDownHint }

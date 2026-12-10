@@ -12,8 +12,8 @@ public final class SimulatorSurfaceSources {
 
         public var description: String {
             switch self {
-            case .notPhoneTab: "that tab is not a phone tab on this Mac"
-            case .noPhone: "that phone tab shows no simulator, and no simulator is booted on this Mac"
+            case .notPhoneTab: "That tab is not a phone tab on this Mac."
+            case .noPhone: "No simulator is booted on this Mac. Boot one in the Mac's phone tab."
             }
         }
     }

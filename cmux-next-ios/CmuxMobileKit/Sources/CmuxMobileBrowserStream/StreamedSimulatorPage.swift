@@ -120,6 +120,8 @@ public struct StreamedSimulatorAccessory: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity)
+        // Nothing to press until the simulator streams: the buttons dim while it connects or failed.
+        .disabled(model.phase != .live)
     }
 
     private func button(_ title: String, _ symbol: String, _ id: String, action: @escaping () -> Void) -> some View {

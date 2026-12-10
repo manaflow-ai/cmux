@@ -24,9 +24,9 @@ public final class SimulatorSurfaceServer {
 
         public var description: String {
             switch self {
-            case .notSimulator: "only a booted iOS simulator streams to a phone"
-            case .noLiveScreen: "this Xcode gives no live simulator screen"
-            case .listener(let reason): "the surface source did not start: \(reason)"
+            case .notSimulator: "Only a booted iOS simulator streams to a phone."
+            case .noLiveScreen: "This Mac has no Xcode with live simulator screens. Install Xcode to see the simulator here."
+            case .listener(let reason): "The simulator stream did not start: \(reason)"
             }
         }
     }

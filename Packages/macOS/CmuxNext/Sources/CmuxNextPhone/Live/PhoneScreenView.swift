@@ -10,6 +10,9 @@ import IOSurface
 @MainActor
 public final class PhoneScreenView: NSView, NSMenuItemValidation {
     private let content = CALayer()
+    /// The device around the screen: a thin dark band with a hairline edge and a soft shadow. With no
+    /// screen yet (shut down, booting) it is an empty phone outline, so the tab never shows a bare void.
+    private let bezel = CALayer()
     private static let contentsChanged = privateSelector("setContentsChanged")
     /// Hardware-decoded H.264 frames (Android live screens), shown over `content` while streaming.
     private var video: AVSampleBufferDisplayLayer?
@@ -40,11 +43,21 @@ public final class PhoneScreenView: NSView, NSMenuItemValidation {
     override public init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
+        layer?.addSublayer(bezel)
         layer?.addSublayer(content)
         content.contentsGravity = .resizeAspect
         content.cornerRadius = 18
+        content.cornerCurve = .continuous
         content.masksToBounds = true
         content.backgroundColor = NSColor.black.cgColor
+        bezel.cornerCurve = .continuous
+        bezel.backgroundColor = NSColor(white: 0.06, alpha: 1).cgColor
+        bezel.borderWidth = 1
+        bezel.borderColor = NSColor(white: 1, alpha: 0.14).cgColor
+        bezel.shadowColor = NSColor.black.cgColor
+        bezel.shadowOpacity = 0.35
+        bezel.shadowRadius = 18
+        bezel.shadowOffset = CGSize(width: 0, height: -6)
         setAccessibilityRole(.image)
     }
 
@@ -120,9 +133,39 @@ public final class PhoneScreenView: NSView, NSMenuItemValidation {
         super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        content.frame = mapping.drawnRect == .zero ? bounds : mapping.drawnRect
+        let drawn = mapping.drawnRect
+        let screenRect = drawn == .zero ? Self.placeholderRect(in: bounds) : drawn
+        let radius = Self.cornerRadius(for: screenRect.size)
+        content.frame = screenRect
+        content.cornerRadius = radius
         video?.frame = content.frame
+        video?.cornerRadius = radius
+        let band = Self.bezelWidth(for: screenRect.size)
+        bezel.frame = screenRect.insetBy(dx: -band, dy: -band)
+        bezel.cornerRadius = radius + band
+        bezel.shadowPath = CGPath(roundedRect: bezel.bounds, cornerWidth: radius + band, cornerHeight: radius + band, transform: nil)
         CATransaction.commit()
+    }
+
+    /// A phone's screen corners scale with it (about 13% of a tall phone's width, as on Face ID iPhones);
+    /// a squarer screen (iPad, a phone on its side) has smaller ones.
+    nonisolated static func cornerRadius(for size: CGSize) -> CGFloat {
+        guard size.width > 0, size.height > 0 else { return 0 }
+        let short = min(size.width, size.height), long = max(size.width, size.height)
+        return (long / short > 1.8 ? 0.13 : 0.045) * short
+    }
+
+    /// The device band around the screen: a few points, thinner on a small screen.
+    nonisolated static func bezelWidth(for size: CGSize) -> CGFloat {
+        min(8, max(3, min(size.width, size.height) * 0.022))
+    }
+
+    /// An empty phone outline (19.5:9, as an iPhone) fit in `bounds`, for a tab with no screen yet.
+    nonisolated static func placeholderRect(in bounds: CGRect) -> CGRect {
+        let ratio: CGFloat = 9 / 19.5
+        let height = min(bounds.height * 0.92, bounds.width * 0.9 / ratio)
+        let size = CGSize(width: height * ratio, height: height)
+        return CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2, width: size.width, height: size.height)
     }
 
     // MARK: Input
