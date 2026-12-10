@@ -418,7 +418,6 @@ public struct LiveAPI: Sendable {
     }
 
     /// The request ``call(_:_:body:)`` sends, before its bearer.
-    /// The request ``call(_:_:body:)`` sends, before its bearer.
     func makeRequest(_ method: String, _ path: String, body: [String: Any]? = nil) throws -> URLRequest {
         var request = URLRequest(url: baseURL.appending(path: path))
         request.httpMethod = method

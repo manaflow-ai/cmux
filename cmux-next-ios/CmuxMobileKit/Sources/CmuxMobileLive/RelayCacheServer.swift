@@ -11,8 +11,8 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "relay-cache-se
 /// Leo, 2026-11-30: "like the server can serve the cache instead of relying on the mac/phone
 /// to do that".
 ///
-/// Off unless `relayCacheServer` holds an `https://` origin (empty by default), and used only
-/// with relay catch-up on (``RelayCatchUp/enabled(_:)``). With it set, three pings to each side
+/// Off unless `relayCacheServer` holds an `https://` origin (empty by default). With it set,
+/// three pings to each side
 /// run once per ``remeasureAfter``; Rust (`relayCacheRoute`) picks the host only when it is
 /// measurably faster, and a failed read on the host goes to the service for the rest of that
 /// window. The Mac must publish to the same host (`LINK_RELAY_CACHE_URL`).
@@ -29,10 +29,9 @@ actor RelayCacheServer {
     private var chosen: (origin: URL, own: Bool, at: ContinuousClock.Instant)?
     private let session = CmuxEgress.session(site: "CmuxMobileLive.RelayCacheServer")
 
-    /// The override origin, when set to a usable `https://` URL and relay catch-up is on.
+    /// The override origin, when set to a usable `https://` URL.
     nonisolated static func override(_ defaults: UserDefaults = .standard) -> URL? {
-        guard RelayCatchUp.enabled(defaults),
-              let text = defaults.string(forKey: overrideKey)?.trimmingCharacters(in: .whitespaces), !text.isEmpty,
+        guard let text = defaults.string(forKey: overrideKey)?.trimmingCharacters(in: .whitespaces), !text.isEmpty,
               let url = URL(string: text), url.scheme == "https", url.host != nil
         else { return nil }
         return url

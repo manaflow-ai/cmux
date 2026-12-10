@@ -7,7 +7,7 @@
 //! only when it answered at least [`MIN_ANSWERS`] pings and its median round trip beats the
 //! service's by [`MARGIN_MS`]; anything else (no answers, a tie, a slower host) keeps the
 //! service, so the override can only make a read faster. The app asks only when the override is
-//! set (`cmuxMobile.settings.relayCacheServer`, empty by default) and relay catch-up is on.
+//! set (`cmuxMobile.settings.relayCacheServer`, empty by default).
 
 /// Pings our host must answer before it can be chosen: one lucky answer is not a route.
 pub const MIN_ANSWERS: usize = 2;
