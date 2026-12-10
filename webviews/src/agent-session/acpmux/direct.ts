@@ -2169,6 +2169,7 @@ export class AcpmuxDirectClient {
   onCatalogChanged?: () => void;
   /// For session-info/processes.ts
   private readonly processListeners = new Set<(process: unknown) => void>();
+  private readonly accountsListeners = new Set<(change: unknown) => void>();
   private readonly raceListeners = new Set<(race: RaceRecord) => void>();
   /// Context prompt in flight.
   private contextInFlight = false;
@@ -4250,6 +4251,10 @@ export class AcpmuxDirectClient {
       if (!stale && !this.closed) this.onCatalogChanged?.();
     } else if (notification.method === "_acpmux/process_update")
       for (const listener of this.processListeners) listener(notification.params?.process);
+    // An account changed on this Mac (signed in or out, expired, switched), whichever surface did it
+    // (`_acpmux/accounts_changed`, account_lifecycle.rs): every open account list reads again.
+    else if (notification.method === "_acpmux/accounts_changed")
+      for (const listener of this.accountsListeners) listener(notification.params);
     // A new chat's start mode may have changed (a config reload, the
     // `agents.defaultPermissionMode` setting): pending chats ask acpmux again (startMode.ts).
     else if (notification.method === "_acpmux/start_mode_changed") startModeChanged();
@@ -5814,6 +5819,13 @@ export class AcpmuxDirectClient {
   /// Stops chat `sessionId`'s background task `id`.
   bgStop(sessionId: string, id: string): Promise<unknown> {
     return this.request("_acpmux/bg/stop", { sessionId, id }, 15_000);
+  }
+
+  /// `_acpmux/accounts_changed {revision, family, account, state}`; returns remover. A daemon
+  /// without it sends none, and a list reads again after its own gestures as before.
+  watchAccounts(listener: (change: unknown) => void): () => void {
+    this.accountsListeners.add(listener);
+    return () => void this.accountsListeners.delete(listener);
   }
 
   /// `_acpmux/process_update`; returns remover.

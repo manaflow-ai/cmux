@@ -587,6 +587,11 @@ export function useAccountList(open: boolean, account: QuickMenu["account"], req
   const accounts = account?.accounts;
   const family = sessionId ? undefined : (requestedFamily ?? account?.family);
   const scopeKey = sessionId ? `s:${sessionId}` : family ? `f:${family}` : undefined;
+  // A sign-in or sign-out anywhere else (Settings, another chat, the CLI) reads the open list again.
+  useEffect(() => {
+    if (!open || !accounts?.subscribe) return;
+    return accounts.subscribe(() => setReloadTick((tick) => tick + 1));
+  }, [open, accounts]);
   useEffect(() => {
     if (!open || !accounts) return;
     if (sessionId) {

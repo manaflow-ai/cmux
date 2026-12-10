@@ -2497,6 +2497,14 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
               },
               onSignedIn: recheckAuth,
             }),
+            subscribe: (onChange) => {
+              const client = directClient.current;
+              if (!client) return () => undefined;
+              return client.watchAccounts(() => {
+                recheckAuth();
+                onChange();
+              });
+            },
             signOut: async (routeId) => {
               const client = directClient.current;
               if (!client) throw new Error("acpmux.notConnected");

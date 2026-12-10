@@ -144,6 +144,8 @@ type Calls = {
   listFamilyCalls: string[];
   recheckAuthCalls: number;
   signedOut?: string[];
+  /// The open list's `ChatAccounts.subscribe` listener: calling it is acpmux's `_acpmux/accounts_changed`.
+  accountsChanged?: () => void;
 };
 
 function Harness({
@@ -197,6 +199,12 @@ function Harness({
       if (session.failSwitch) throw new Error("route.unavailable");
     },
     ...(session.accountSignIn ? { signIn: session.accountSignIn } : {}),
+    subscribe: (onChange: () => void) => {
+      calls.accountsChanged = onChange;
+      return () => {
+        if (calls.accountsChanged === onChange) delete calls.accountsChanged;
+      };
+    },
     ...(session.signOut
       ? {
           signOut: async (routeId: string) => {
@@ -2800,4 +2808,19 @@ test("no Sign out without the daemon's sign-out, or on the CLI's own login", asy
   });
   await openCard();
   expect(signOutButtons()).toEqual([]);
+});
+
+test("an account change acpmux announces anywhere reads the open accounts list again", async () => {
+  const calls = await openMenu([claude, codex], "medium", undefined, {
+    family: "codex",
+    current: "codex-Sol",
+    noSessionId: true,
+    listFamily: twoCodexAccounts,
+  });
+  await openCard();
+  const before = calls.listFamilyCalls.length;
+  expect(calls.accountsChanged).toBeDefined();
+  await act(async () => calls.accountsChanged!());
+  await settle();
+  expect(calls.listFamilyCalls.length).toBe(before + 1);
 });
