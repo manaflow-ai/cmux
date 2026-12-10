@@ -72,8 +72,8 @@ NS_GATE_JOBS: dict[str, tuple[str, ...]] = {
 }
 
 # Secret-holding gate and status jobs that cmux#79871 moved to owned runners only (tests/test_secret_jobs_owned_only_overflow.py):
-# attempt 1 asks the gate label, every attempt ends on our own `cmux-linux`; no switch variable and no vendor label.
-OWNED_GATE_TAIL = re.compile(r"\|\|\s*(?:github\.run_attempt == 1 && cmux-need-gate \|\|\s*)?cmux-linux\s*}}\s*$")
+# attempt 1 asks the gate label, every attempt ends on our own cmux-linux; no switch variable and no vendor label.
+OWNED_GATE_TAIL = re.compile(r"\|\|\s*(?:github\.run_attempt == 1 && 'cmux-need-gate' \|\|\s*)?'cmux-linux'\s*}}\s*$")
 OWNED_GATE_JOBS: dict[str, tuple[str, ...]] = {
     "cmux-next-fast-gates.yml": ("post",),
     "pr-router.yml": ("route", "land-tier-status", "ios-fast-status", "ui-proof-status"),
