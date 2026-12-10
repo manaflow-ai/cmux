@@ -7,7 +7,8 @@
 // "github-refs-wasm"): postinstall, typecheck, build, the test preload and build-web-bundles.sh run
 // this first. It is skipped when the file's `source` line matches the crate's sources, so a warm run
 // costs one hash of a few files. Needs cargo; adds the wasm32-unknown-unknown target when rustup
-// lacks it. --best-effort (postinstall) warns instead of failing, a missing crate included.
+// lacks it, into a rustup home of its own when the toolchain cannot take it (ensureTarget). --best-effort
+// (postinstall) warns instead of failing, a missing crate included.
 //
 // The crate builds alone, from a standalone copy of its manifest under the target dir, never through the
 // cmux-tui workspace: cargo loads every workspace member and path dependency first, so a sparse checkout
@@ -98,6 +99,52 @@ function sources() {
   return hash.digest("hex").slice(0, 16);
 }
 
+/** Whether rustup (with ENV's RUSTUP_HOME) lists the target; null when there is no rustup. */
+function targetInstalled(run) {
+  try {
+    return run("rustup", ["target", "list", "--installed"]).split("\n").includes(TARGET);
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+/**
+ * Makes the wasm target there for cargo, or throws rustup's reason: cargo with no target only says E0463.
+ * When `rustup target add` fails (a toolchain linked into the fleet's shared volume: "Read-only file system" or
+ * "Cross-device link (os error 18)", Nightly job 149127232336), the pinned channel and the target go into a rustup home
+ * of the build's own under the target dir, once, through scripts/cmux-next/rustup_home.py (loop.py's slots use it
+ * too), and ENV builds with that home. No rustup at all: cargo below says whether its toolchain has the target.
+ */
+function ensureTarget(env, target, run, cwd) {
+  const installed = targetInstalled(run);
+  if (installed !== false) return;
+  let addFailure = "";
+  try {
+    execFileSync("rustup", ["target", "add", TARGET], { cwd, env, stdio: "pipe" });
+    if (targetInstalled(run)) return;
+    addFailure = "it exited 0 but the target is not listed";
+  } catch (error) {
+    addFailure = `${error.stderr?.toString().trim() || error.message}`;
+  }
+  const home = join(target, "rustup");
+  const helper = join(webviews, "..", "scripts", "cmux-next", "rustup_home.py");
+  console.warn(
+    `gen-github-refs-wasm: \`rustup target add ${TARGET}\` failed (${addFailure}); using RUSTUP_HOME=${home}`,
+  );
+  try {
+    execFileSync(
+      "python3",
+      ["-I", helper, "--toolchain-file", join(tui, "rust-toolchain.toml"), "--home", home, "--target", TARGET],
+      { env, stdio: ["ignore", "pipe", "pipe"] },
+    );
+  } catch (error) {
+    const why = error.stderr?.toString().trim() || error.message;
+    throw new Error(`rustup could not add ${TARGET}: ${addFailure}; and a rustup home of our own failed: ${why}`);
+  }
+  env.RUSTUP_HOME = home;
+}
+
 function build(key) {
   const env = { ...process.env, ...PROFILE };
   const target = process.env.CARGO_TARGET_DIR || join(tui, "target");
@@ -111,12 +158,7 @@ function build(key) {
   writeFileSync(join(standalone, "Cargo.toml"), standaloneManifest());
   const run = (cmd, args) =>
     execFileSync(cmd, args, { cwd: standalone, env, stdio: ["ignore", "pipe", "inherit"] }).toString();
-  try {
-    if (!run("rustup", ["target", "list", "--installed"]).split("\n").includes(TARGET))
-      run("rustup", ["target", "add", TARGET]);
-  } catch {
-    // No rustup: cargo below says whether the target is there.
-  }
+  ensureTarget(env, target, run, standalone);
   run("cargo", [
     "build",
     "--manifest-path",
