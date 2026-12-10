@@ -117,7 +117,7 @@ import Testing
         #expect(failures.reads == 2)
     }
 
-    /// While the read fails, the Needs you row says why and that it is read again: no empty card.
+    /// While the read fails, the Needs you row says why and what to do: no empty card, no retrying state.
     @Test func whileTheReadFailsTheRowSaysWhy() async throws {
         let failures = Failures(100)
         let (hub, store, _, _) = try await Self.wired(failures, delays: [.seconds(60)])
@@ -126,17 +126,18 @@ import Testing
         let row = try #require(store.item(id: LiveFeed.unreadAsksID("s1")))
         #expect(row.needsYou)
         #expect(row.markdown.hasPrefix("Couldn't load the question: "))
-        #expect(row.markdown.hasSuffix(". Retrying."))
+        #expect(row.markdown.hasSuffix(". " + LiveFeed.unreadAsksQuietLine))
+        #expect(!row.markdown.localizedCaseInsensitiveContains("retrying"))
         #expect(row.markdown.localizedCaseInsensitiveContains("event log busy"))
         #expect(store.needsYouIDs == [LiveFeed.unreadAsksID("s1")])
     }
 
-    /// Retries are bounded: after the last one the row says how to get it, and reads stop.
+    /// Retries are bounded: after the last one the row still says how to get it, and reads stop.
     @Test func retriesAreBounded() async throws {
         let failures = Failures(100)
         let (hub, store, telemetry, journal) = try await Self.wired(failures, delays: [.milliseconds(5), .milliseconds(5)])
         defer { withExtendedLifetime(hub) {} }
-        await Self.settle { store.item(id: LiveFeed.unreadAsksID("s1"))?.markdown.hasSuffix("Retrying.") == false }
+        await Self.settle { failures.reads >= 3 }
         try? await Task.sleep(for: .milliseconds(100)) // test: no read after the last retry
         #expect(failures.reads == 3)
         #expect(store.item(id: LiveFeed.unreadAsksID("s1"))?.markdown.hasSuffix(LiveFeed.unreadAsksQuietLine) == true)

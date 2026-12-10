@@ -139,18 +139,19 @@ public final class LiveFeed: FeedActions {
     /// The Feed id of the Needs you row of a waiting chat whose open asks could not be read.
     static func unreadAsksID(_ sessionID: String) -> String { "asks-unread-\(sessionID)" }
 
-    /// What that row says: why the ask could not be read, and what comes next.
-    static func unreadAsksText(reason: String, retrying: Bool) -> String {
+    /// What that row says: why the ask could not be read, and what the person can do. The hub's
+    /// reads again (after each of its delays and on every new connection) stay quiet: the row
+    /// names no retrying state (check-connection-notices) and asks for no retry
+    /// (check-retry-prompts); it names its one action, the tap that opens the chat, where the ask
+    /// can be answered. `retrying` only says whether the hub reads again on its own.
+    static func unreadAsksText(reason: String, retrying _: Bool) -> String {
         var reason = reason.trimmingCharacters(in: .whitespacesAndNewlines)
         while reason.hasSuffix(".") { reason.removeLast() }
         if reason.isEmpty { reason = "the Mac didn't send it" }
-        return "Couldn't load the question: \(reason). " + (retrying ? "Retrying." : unreadAsksQuietLine)
+        return "Couldn't load the question: \(reason). " + unreadAsksQuietLine
     }
 
-    /// The row's last line once the hub's retries are spent. The person is never asked to retry
-    /// (check-retry-prompts): the hub reads the asks again on its own, after each of its delays
-    /// and on every new connection, and tapping the row opens the chat, where the ask can be
-    /// answered.
+    /// The row's last line: its action.
     static let unreadAsksQuietLine = "Open the chat to answer it."
 
     /// A waiting chat whose open asks could not be read keeps a Needs you row that says so, in
