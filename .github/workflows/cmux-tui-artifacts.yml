@@ -2172,7 +2172,7 @@ jobs:
     # aarch64-apple-darwin leg sat queued 65 min on its fat label. A leg queued 15 min with no runner and no leg
     # still running fails this watch (the marker) and cancels the run; cmux-tui-artifacts-retry.yml reruns its
     # failed and cancelled jobs as attempt 2, where the legs take linux_retry_runner and finished jobs keep their
-    # results (scripts/ci/cmux_tui_queued_leg_watch.py, tests/test_cmux_tui_queued_leg_watch.py).
+    # results (scripts/ci/cmux_tui_queued_leg_watch.py, from cmux-infra).
     if: >-
       ${{ !cancelled() && github.repository_owner == 'manaflow-ai' && github.run_attempt == 1 && github.event_name == 'push' &&
           (github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') &&
@@ -2193,6 +2193,12 @@ jobs:
           persist-credentials: false
           sparse-checkout: scripts/ci
           sparse-checkout-cone-mode: true
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Watch for a build leg queued past its bound
         id: watch
         env:
@@ -2201,7 +2207,13 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           WATCH_DEADLINE_SECONDS: "2580"
-        run: python3 -I scripts/ci/cmux_tui_queued_leg_watch.py
+        run: |
+          # The script comes from cmux-infra (its ci-stable overlay); until it reaches this run there is no watch.
+          if [[ ! -f scripts/ci/cmux_tui_queued_leg_watch.py ]]; then
+            echo "::notice title=queued-leg watch::scripts/ci/cmux_tui_queued_leg_watch.py is not in this run's scripts/ci yet; no watch"
+            exit 0
+          fi
+          python3 -I scripts/ci/cmux_tui_queued_leg_watch.py
       - name: Cancel the run so the retry reruns the stalled leg
         if: ${{ failure() && steps.watch.outputs.stalled == 'true' }}
         env:
