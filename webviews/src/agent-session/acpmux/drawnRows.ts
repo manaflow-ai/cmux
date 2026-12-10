@@ -7,6 +7,7 @@
 // turn's activity rows but the few that keep their own row (a call waiting on its permission).
 import type { AcpmuxRow, AcpmuxSnapshot } from "./model";
 import { WORKED } from "./conversation/turns";
+import { isThought } from "./conversation/thoughts";
 import { oneRowChangeFrom } from "./rowChanges";
 
 /// The ids of the running turn's rows the transcript drew while that turn's work sat under its
@@ -16,6 +17,14 @@ let shownUnderFold: Set<string> | undefined;
 /// Whether that closed "Working for" was drawn with nothing to open yet (turns.ts `foldEmpty`): its
 /// chevron unseen until a step lands under it.
 let foldDrawnEmpty = false;
+/// How many thoughts each of the running turn's activity rows drew in the transcript's last draw, by
+/// row id: what the reader saw, which can be fewer than the row holds (a thought the open read found
+/// draws nothing while its turn runs, turns.ts `withoutReadWork`). The turn's end reads it
+/// (turnEndKeep.ts `liveThoughtCounts`).
+let thoughtsDrawn: ReadonlyMap<string, number> = new Map();
+
+/// The thoughts each running-turn activity row drew in the transcript's last draw (`thoughtsDrawn`).
+export const drawnThoughtCounts = (): ReadonlyMap<string, number> => thoughtsDrawn;
 
 /// What the transcript drew of the running turn, read from the end back to the turn's prompt, so
 /// O(the running turn's rows), not the chat's. VirtualTranscript calls it (through
@@ -24,16 +33,23 @@ export function drewRunningTurn(rows: readonly AcpmuxRow[] | undefined): void {
   const shown = new Set<string>();
   let folded = false;
   let empty = false;
+  const thoughts = new Map<string, number>();
   if (rows)
     for (let index = rows.length - 1; index >= 0; index -= 1) {
       const row = rows[index]!;
       if (row.kind === "user") break;
       shown.add(row.id);
+      if (row.kind === "activity") {
+        let count = 0;
+        for (const item of row.items ?? []) if (isThought(item)) count += 1;
+        thoughts.set(row.id, (thoughts.get(row.id) ?? 0) + count);
+      }
       if (row.kind === WORKED && row.turnPhase === "running" && row.foldOpen === false) {
         folded = true;
         empty = row.foldEmpty === true;
       }
     }
+  thoughtsDrawn = thoughts;
   shownUnderFold = folded ? shown : undefined;
   foldDrawnEmpty = folded && empty;
 }

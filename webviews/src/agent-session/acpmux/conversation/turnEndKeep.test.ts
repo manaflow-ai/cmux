@@ -8,11 +8,13 @@
 // drew, at the same height, until they are off screen; the browser half is
 // test/completion-no-shift.browser.test.ts.
 import { expect, test } from "bun:test";
+import { drewRunningTurn } from "../drawnRows";
 import { layoutConversation, type AcpmuxRow } from "../model";
 import { shapeThoughts, withTurnEndKept } from "./thoughts";
 import {
   cutCalls,
   liveCallRows,
+  liveThoughtCounts,
   liveThoughtRows,
   stoppedFoldClosed,
   TurnEndKeep,
@@ -303,4 +305,35 @@ test("a thought that reaches the pane only with the end stays out of the row the
   expect(keep.release(["a60"])).toBe(false);
   expect(keep.release(["later"])).toBe(true);
   expect(keep.late.size).toBe(0);
+});
+
+test("a thought the live transcript never drew is held out of its row at the end, though the data held it", () => {
+  // The live app, a chat opened mid-turn: the open read found the turn's thought (`readAtOpen`), so
+  // the running turn drew its row as the call alone (32 px, turns.ts `withoutReadWork`), while the
+  // row's data held the thought. The end drew it (84 px) over the reply.
+  const call = { kind: "tool", text: "Read", tool: { id: "c8", kind: "read", title: "Read", status: "completed" } };
+  const late = { kind: "thought", text: THOUGHT, startedAt: 1_000, endedAt: 1_400 };
+  const work = (items: NonNullable<AcpmuxRow["items"]>, version: number) =>
+    row("a80", "activity", 1_000, { items, version });
+  const live = [prompt, work([late, call], 1), reply];
+  expect(liveThoughtCounts(live, new Map()).get("a80")).toBe(1);
+  expect(liveThoughtCounts(live, new Map([["a80", 0]])).get("a80")).toBe(0);
+  try {
+    drewRunningTurn([prompt, work([call], 1), reply]);
+    const keep = new TurnEndKeep();
+    keep.keptFor("chat", true, live, ["p1", "a80", "a1"]);
+    const end = [prompt, work([late, call], 2), reply, summary];
+    keep.keptFor("chat", false, end, ["p1", "a80", "a1"]);
+    expect([...keep.late]).toEqual([["a80", 0]]);
+    const shown = withoutTurnEndHidden(end, keep.hidden, keep.cut, keep.late).find((each) => each.id === "a80")!;
+    expect(shown.items?.map((item) => item.kind)).toEqual(["tool"]);
+    // A thought the transcript drew is kept as drawn.
+    drewRunningTurn(live);
+    const drew = new TurnEndKeep();
+    drew.keptFor("chat", true, live, ["p1", "a80", "a1"]);
+    drew.keptFor("chat", false, end, ["p1", "a80", "a1"]);
+    expect(drew.late.size).toBe(0);
+  } finally {
+    drewRunningTurn(undefined);
+  }
 });
