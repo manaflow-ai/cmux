@@ -128,8 +128,10 @@ else
 fi
 # The front Worker (wrangler.front.jsonc, src/front.ts): the small Worker for the root, the wire ticket and the
 # wire sockets; it reaches this Worker over a service binding and binds its Durable Objects by script_name (no
-# class, migration or data moves). It is deployed after this Worker so its bindings resolve. It owns no hostname
-# yet: the API's custom domain moves to it in its own change, once its secrets are confirmed set. Previews have no front.
+# class, migration or data moves). It is deployed after this Worker so its bindings resolve, and it owns the API's
+# public hostname (front-config.ts FRONT_ROUTES). It gets the same secrets file as this Worker; a front without
+# JWT_PRIVATE_JWK and STACK_SECRET_SERVER_KEY serves only the root and passes the rest on (src/front.ts frontServes),
+# so a deploy that sends no secrets never changes an answer. Previews have no front.
 case "$target" in
   preview-*) ;;
   *)

@@ -146,7 +146,6 @@
       "r2_buckets": [{ "binding": "HOME_ATTACHMENTS", "bucket_name": "cmux-home-attachments-staging" }],
       // PS_MYSQL/PS_MYSQL_RO: PlanetScale MySQL cmux-next-vitess staging (readwriter / reader), the projection primary since the staging cutover (vitess-migration-DESIGN.md step 3).
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "9761093781aa4d6f8a1ad00848663266" }, { "binding": "HYPERDRIVE_RO", "id": "10bbf30d021f40db9a52eae8d0deb523" }, { "binding": "PS_MYSQL", "id": "7262c6189a304aa691bb10a88732f65c" }, { "binding": "PS_MYSQL_RO", "id": "5127d85285c7461f8e6a8f799646fbd5" }],
-      "routes": [{ "pattern": "cloud-api-staging.cmux.dev", "custom_domain": true }],
       // The platform cutover (src/platform-forward.ts; cmux-platform docs/port-cloud-worker.md 3.1, 3.3): PLATFORM_SURFACES
       // above names the surfaces cmux-platform-staging serves over this binding, and CLOUD_DO above is that Worker's
       // CloudDO (script_name): this Worker's own callers (owner outboxes, the socket route, Chief, automations) reach it
@@ -209,7 +208,6 @@
       // Hyperdrive cmux-next-vitess-production / cmux-next-vitess-ro-production (caching disabled). The projection primary
       // since the production cutover (vitess-migration-DESIGN.md step 5); Postgres (HYPERDRIVE) is the best-effort shadow.
       "hyperdrive": [{ "binding": "HYPERDRIVE", "id": "ef387ca3b20b4ea7878e02746d9545ef" }, { "binding": "HYPERDRIVE_RO", "id": "6badee5cbb964e9f9c09c6f175a14c85" }, { "binding": "PS_MYSQL", "id": "0533eedddc1e4195adf0d42a4c325fce" }, { "binding": "PS_MYSQL_RO", "id": "d3bc1fb86f494cd09810b4872238ceb1" }],
-      "routes": [{ "pattern": "cloud-api.cmux.dev", "custom_domain": true }],
       // The platform cutover (src/platform-forward.ts; cmux-platform docs/port-cloud-worker.md 3.1, 3.3): PLATFORM_SURFACES
       // above names the surfaces cmux-platform-production serves over this binding, and CLOUD_DO above is that Worker's
       // CloudDO (script_name): this Worker's own callers (owner outboxes, the socket route, Chief, automations) reach it
