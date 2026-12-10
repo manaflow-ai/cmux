@@ -7,127 +7,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Top and Bottom"
+            "value" : "Top Apps and Bottom Bar"
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "上部と下部"
+            "value" : "上部のアプリと下部のバー"
           }
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top and Bottom"
+            "state" : "translated",
+            "value" : "التطبيقات العلوية والشريط السفلي"
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top and Bottom"
+            "state" : "translated",
+            "value" : "Gornje aplikacije i donja traka"
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top and Bottom"
+            "state" : "translated",
+            "value" : "Øverste apps og nederste bjælke"
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top and Bottom"
+            "state" : "translated",
+            "value" : "Obere Apps und untere Leiste"
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top and Bottom"
+            "state" : "translated",
+            "value" : "Apps superiores y barra inferior"
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top and Bottom"
+            "state" : "translated",
+            "value" : "Apps du haut et barre du bas"
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top and Bottom"
+            "state" : "translated",
+            "value" : "App in alto e barra in basso"
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top and Bottom"
+            "state" : "translated",
+            "value" : "កម្មវិធីខាងលើ និងរបារខាងក្រោម"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top and Bottom"
+            "state" : "translated",
+            "value" : "상단 앱 및 하단 막대"
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top and Bottom"
+            "state" : "translated",
+            "value" : "Øverste apper og nederste linje"
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top and Bottom"
+            "state" : "translated",
+            "value" : "Aplikacje u góry i pasek u dołu"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top and Bottom"
+            "state" : "translated",
+            "value" : "Apps do topo e barra inferior"
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top and Bottom"
+            "state" : "translated",
+            "value" : "Приложения сверху и нижняя панель"
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top and Bottom"
+            "state" : "translated",
+            "value" : "แอปด้านบนและแถบด้านล่าง"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top and Bottom"
+            "state" : "translated",
+            "value" : "Üst Uygulamalar ve Alt Çubuk"
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top and Bottom"
+            "state" : "translated",
+            "value" : "Програми вгорі та нижня панель"
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top and Bottom"
+            "state" : "translated",
+            "value" : "Ứng dụng phía trên và thanh phía dưới"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top and Bottom"
+            "state" : "translated",
+            "value" : "顶部应用和底部栏"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Top and Bottom"
+            "state" : "translated",
+            "value" : "頂部 App 和底部列"
           }
         }
       }

@@ -1731,13 +1731,14 @@
         },
         {
           "key": "sidebar.minimalMode",
+          "note": "Which parts of the sidebar hide until the pointer is over it (R54). top: the sections pinned above the workspace list (by default Chief and the App Store; on the sidebar document they draw as list blocks, SidebarListView.aboveBlockRegions). bottom: the band below the list and the footer row (the account button, Search). Each choice's summary names what it hides (user 2026-12-08: 'what is top and bottom?').",
           "title": {
             "key": "settings.sidebar.minimalMode",
-            "text": "Hide Bands Until Hover"
+            "text": "Hide Sidebar Parts Until Hover"
           },
           "help": {
             "key": "settings.sidebar.minimalMode.help",
-            "text": "Hides the chosen sections until the pointer is over the sidebar."
+            "text": "Hides the chosen parts of the sidebar until the pointer is over it. Top Apps: Chief, the App Store and anything pinned above your workspaces. Bottom Bar: your account button, Search and any apps pinned below your workspaces."
           },
           "kind": "choice",
           "choices": [
@@ -1746,27 +1747,43 @@
               "title": {
                 "key": "settings.choice.off",
                 "text": "Off"
-              }
-            },
-            {
-              "value": "bottom",
-              "title": {
-                "key": "settings.choice.minimalBottom",
-                "text": "Settings and Account Row"
+              },
+              "summary": {
+                "key": "settings.sidebar.minimalMode.off.summary",
+                "text": "Every part of the sidebar always shows."
               }
             },
             {
               "value": "top",
               "title": {
                 "key": "settings.choice.minimalTop",
-                "text": "Top Sections"
+                "text": "Top Apps (Chief, App Store)"
+              },
+              "summary": {
+                "key": "settings.sidebar.minimalMode.top.summary",
+                "text": "Chief, App Store and other top items hide until hover."
+              }
+            },
+            {
+              "value": "bottom",
+              "title": {
+                "key": "settings.choice.minimalBottom",
+                "text": "Bottom Bar (Account, Search)"
+              },
+              "summary": {
+                "key": "settings.sidebar.minimalMode.bottom.summary",
+                "text": "Your account button and Search hide until hover."
               }
             },
             {
               "value": "both",
               "title": {
                 "key": "settings.choice.minimalBoth",
-                "text": "Top and Bottom"
+                "text": "Top Apps and Bottom Bar"
+              },
+              "summary": {
+                "key": "settings.sidebar.minimalMode.both.summary",
+                "text": "Top items, account button and Search hide until hover."
               }
             }
           ],
@@ -1777,7 +1794,13 @@
             "hide",
             "hover",
             "settings",
-            "account"
+            "account",
+            "search",
+            "top",
+            "bottom",
+            "chief",
+            "app store",
+            "pinned"
           ],
           "swift_enum": {
             "name": "SidebarMinimalMode",

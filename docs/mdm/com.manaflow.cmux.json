@@ -7128,14 +7128,14 @@
     },
     "sidebar.minimalMode" : {
       "default" : "off",
-      "description" : "Hides the chosen sections until the pointer is over the sidebar.",
+      "description" : "Hides the chosen parts of the sidebar until the pointer is over it. Top Apps: Chief, the App Store and anything pinned above your workspaces. Bottom Bar: your account button, Search and any apps pinned below your workspaces.",
       "enum" : [
         "off",
-        "bottom",
         "top",
+        "bottom",
         "both"
       ],
-      "title" : "Hide Bands Until Hover",
+      "title" : "Hide Sidebar Parts Until Hover",
       "type" : "string"
     },
     "sidebar.nav" : {
@@ -7158,7 +7158,7 @@
     "sidebar.nowPlaying.enabled" : {
       "default" : false,
       "description" : "A player for what is playing, at the bottom of the sidebar.",
-      "title" : "Show Now Playing",
+      "title" : "Show Media Player",
       "type" : "boolean"
     },
     "sidebar.nowPlaying.otherApps" : {

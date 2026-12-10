@@ -124,7 +124,11 @@ test("every schema summary fits 60 characters in every language", () => {
   const catalog = readCatalog(catalogFile) as {
     strings: Record<string, { localizations?: Record<string, { stringUnit?: { value?: string } }> }>;
   };
-  const keys = schema.rows.flatMap((row) => (row.summary?.key ? [row.summary.key] : []));
+  // A choice's summary is the row's line while it is set (`sidebar.minimalMode`): the same limit.
+  const keys = schema.rows.flatMap((row) => [
+    ...(row.summary?.key ? [row.summary.key] : []),
+    ...(row.choices ?? []).flatMap((choice) => (choice.summary?.key ? [choice.summary.key] : [])),
+  ]);
   expect(keys.length).toBeGreaterThan(0);
   const long: string[] = [];
   for (const key of keys) {

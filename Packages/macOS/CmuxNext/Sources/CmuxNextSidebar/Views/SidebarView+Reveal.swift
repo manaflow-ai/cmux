@@ -3,7 +3,7 @@ import CmuxNextDesign
 
 // The pointer over the sidebar reveals, in Minimal Mode (`sidebar.minimal`, user 2026-11-15) or with Show Sidebar
 // Controls Only on Hover (`sidebar.controlsOnHover`, Lawrence 2026-10-27), its New Workspace button, spaces strip, profile control and Search
-// button; and in Hide Bands Until Hover (`sidebar.minimalMode`, R54) the chosen pinned bands. It
+// button; and in Hide Sidebar Parts Until Hover (`sidebar.minimalMode`, R54) the chosen pinned bands. It
 // never reveals a scroller: those show only while their view scrolls. By default the controls always show.
 extension SidebarViewComponents {
     /// Fades the hover chrome in or out (``SidebarChromeReveal``). Keyboard and VoiceOver users
@@ -36,6 +36,9 @@ extension SidebarViewComponents {
             newWorkspaceOptionsButton.animator().alphaValue = target.newButton
             if free(profileBar) { profileBar.animator().alphaValue = target.spaces }
             if free(aboveFade) { aboveFade.animator().alphaValue = target.topBand }
+            // On the sidebar document the sections pinned above the workspaces draw in the list, as blocks.
+            list.aboveBlocksAlpha = target.topBand
+            for region in list.aboveBlockRegions { region.animator().alphaValue = target.topBand }
             if free(belowFade) { belowFade.animator().alphaValue = belowRegion.restAlpha(hiddenByMode: target.bottomBand == 0) }
             footerRegion.animator().alphaValue = target.footer
             searchButton.animator().alphaValue = target.footer

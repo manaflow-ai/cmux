@@ -7,127 +7,127 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "value" : "Hides the chosen parts of the sidebar until the pointer is over it. Top Apps: Chief, the App Store and anything pinned above your workspaces. Bottom Bar: your account button, Search and any apps pinned below your workspaces."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ポインタがサイドバーに乗るまで、選んだセクションを隠します。"
+            "value" : "選んだサイドバーの部分を、ポインタを置くまで隠します。上部のアプリ: Chief、App Store、ワークスペースの上に固定した項目。下部のバー: アカウントボタン、検索、ワークスペースの下に固定したアプリ。"
           }
         },
         "ar" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "يُخفي أجزاء الشريط الجانبي التي تختارها حتى يصبح المؤشر فوقه. التطبيقات العلوية: Chief وApp Store وكل ما ثبّتّه فوق مساحات العمل. الشريط السفلي: زر حسابك والبحث وأي تطبيقات مثبتة أسفل مساحات العمل."
           }
         },
         "bs" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Skriva odabrane dijelove bočne trake dok pokazivač nije iznad nje. Gornje aplikacije: Chief, App Store i sve što je zakačeno iznad vaših radnih prostora. Donja traka: dugme vašeg računa, Pretraga i aplikacije zakačene ispod radnih prostora."
           }
         },
         "da" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Skjuler de valgte dele af sidepanelet, indtil markøren er over det. Øverste apps: Chief, App Store og alt, der er fastgjort over dine arbejdsområder. Nederste bjælke: din kontoknap, Søg og apps, der er fastgjort under dine arbejdsområder."
           }
         },
         "de" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Blendet die gewählten Teile der Seitenleiste aus, bis der Zeiger darüber ist. Obere Apps: Chief, der App Store und alles, was über deinen Workspaces angeheftet ist. Untere Leiste: deine Kontotaste, die Suche und Apps, die unter deinen Workspaces angeheftet sind."
           }
         },
         "es" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Oculta las partes de la barra lateral que elijas hasta que el puntero esté sobre ella. Apps superiores: Chief, la App Store y todo lo fijado encima de tus espacios de trabajo. Barra inferior: el botón de tu cuenta, Buscar y las apps fijadas debajo de tus espacios de trabajo."
           }
         },
         "fr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Masque les parties choisies de la barre latérale jusqu’à ce que le pointeur la survole. Apps du haut : Chief, l’App Store et tout ce qui est épinglé au-dessus de vos espaces de travail. Barre du bas : le bouton de votre compte, Rechercher et les apps épinglées sous vos espaces de travail."
           }
         },
         "it" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Nasconde le parti scelte della barra laterale finché il puntatore non ci passa sopra. App in alto: Chief, l’App Store e tutto ciò che è fissato sopra i tuoi spazi di lavoro. Barra in basso: il pulsante del tuo account, Cerca e le app fissate sotto i tuoi spazi di lavoro."
           }
         },
         "km" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "លាក់ផ្នែកនៃរបារចំហៀងដែលអ្នកជ្រើស រហូតដល់ទស្សន៍ទ្រនិចនៅលើវា។ កម្មវិធីខាងលើ៖ Chief, App Store និងអ្វីៗដែលខ្ទាស់នៅពីលើកន្លែងធ្វើការរបស់អ្នក។ របារខាងក្រោម៖ ប៊ូតុងគណនីរបស់អ្នក ការស្វែងរក និងកម្មវិធីដែលខ្ទាស់នៅខាងក្រោមកន្លែងធ្វើការ។"
           }
         },
         "ko" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "선택한 사이드바 부분을 포인터가 올라갈 때까지 숨깁니다. 상단 앱: Chief, App Store, 워크스페이스 위에 고정한 항목. 하단 막대: 계정 버튼, 검색, 워크스페이스 아래에 고정한 앱."
           }
         },
         "nb" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Skjuler de valgte delene av sidepanelet til pekeren er over det. Øverste apper: Chief, App Store og alt som er festet over arbeidsområdene dine. Nederste linje: kontoknappen din, Søk og apper som er festet under arbeidsområdene dine."
           }
         },
         "pl" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Ukrywa wybrane części paska bocznego, dopóki kursor nie znajdzie się nad nim. Aplikacje u góry: Chief, App Store i wszystko przypięte nad obszarami roboczymi. Pasek u dołu: przycisk konta, Szukaj i aplikacje przypięte pod obszarami roboczymi."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Oculta as partes da barra lateral que você escolher até o ponteiro passar por ela. Apps do topo: Chief, a App Store e tudo o que está fixado acima dos seus espaços de trabalho. Barra inferior: o botão da sua conta, Buscar e os apps fixados abaixo dos seus espaços de trabalho."
           }
         },
         "ru" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Скрывает выбранные части боковой панели, пока на неё не наведён указатель. Приложения сверху: Chief, App Store и всё, что закреплено над рабочими пространствами. Нижняя панель: кнопка аккаунта, Поиск и приложения, закреплённые под рабочими пространствами."
           }
         },
         "th" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "ซ่อนส่วนของแถบข้างที่คุณเลือกจนกว่าจะวางเมาส์บนแถบข้าง แอปด้านบน: Chief, App Store และทุกอย่างที่ปักหมุดไว้เหนือเวิร์กสเปซ แถบด้านล่าง: ปุ่มบัญชีของคุณ การค้นหา และแอปที่ปักหมุดไว้ใต้เวิร์กสเปซ"
           }
         },
         "tr" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Kenar çubuğunun seçtiğiniz bölümlerini işaretçi üzerine gelene kadar gizler. Üst uygulamalar: Chief, App Store ve çalışma alanlarınızın üstüne sabitlenen her şey. Alt çubuk: hesap düğmeniz, Ara ve çalışma alanlarınızın altına sabitlenen uygulamalar."
           }
         },
         "uk" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Приховує вибрані частини бічної панелі, доки на неї не наведено вказівник. Програми вгорі: Chief, App Store і все, що закріплено над робочими просторами. Нижня панель: кнопка облікового запису, Пошук і програми, закріплені під робочими просторами."
           }
         },
         "vi" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "Ẩn các phần bạn chọn của thanh bên cho đến khi con trỏ ở trên nó. Ứng dụng phía trên: Chief, App Store và mọi thứ được ghim phía trên các không gian làm việc. Thanh phía dưới: nút tài khoản, Tìm kiếm và các ứng dụng được ghim bên dưới không gian làm việc."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "在指针移到边栏上之前，隐藏所选的边栏部分。顶部应用：Chief、App Store 以及固定在工作区上方的所有内容。底部栏：你的账户按钮、搜索以及固定在工作区下方的应用。"
           }
         },
         "zh-Hant" : {
           "stringUnit" : {
-            "state" : "needs_review",
-            "value" : "Hides the chosen sections until the pointer is over the sidebar."
+            "state" : "translated",
+            "value" : "在指標移到側邊欄上之前，隱藏所選的側邊欄部分。頂部 App：Chief、App Store 以及固定在工作區上方的所有內容。底部列：你的帳號按鈕、搜尋以及固定在工作區下方的 App。"
           }
         }
       }

@@ -107,7 +107,7 @@ nonisolated extension AppFeature {
                        keywords: ["music", "media", "widget"]),
             AppFeature(id: "media.sidebar", setting: "sidebar.nowPlaying.enabled", on: .toggle,
                        category: .media, preview: .window(.sidebarBottom, .mediaPlay),
-                       name: t("store.feature.nowPlaying.name", "Now Playing"),
+                       name: t("store.feature.nowPlaying.name", "Media Player"),
                        summary: t("store.feature.nowPlaying.summary", "A player for what is playing, at the bottom of the sidebar."),
                        keywords: ["music", "media", "player"]),
             AppFeature(id: "editor.splitDiff", setting: "diff.layout", on: .choice("split"),

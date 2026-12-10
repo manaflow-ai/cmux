@@ -84,6 +84,6 @@ struct NowPlayingSettingTests {
         let descriptor = try #require(SettingsSchema.descriptor(for: ["sidebar", "nowPlaying", "otherApps"]))
         #expect(descriptor.defaultValue == .bool(false))
         let card = try #require(SettingsSchema.descriptor(for: ["sidebar", "nowPlaying", "enabled"]))
-        #expect(descriptor.section == card.section && descriptor.group == card.group, "not next to Show Now Playing")
+        #expect(descriptor.section == card.section && descriptor.group == card.group, "not next to Show Media Player")
     }
 }

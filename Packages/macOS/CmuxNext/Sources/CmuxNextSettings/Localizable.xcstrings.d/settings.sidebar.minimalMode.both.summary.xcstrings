@@ -1,0 +1,138 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.sidebar.minimalMode.both.summary" : {
+      "comment" : "Settings: Hide Sidebar Parts Until Hover, the summary while Top Apps and Bottom Bar is chosen.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Top items, account button and Search hide until hover."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "تختفي عناصر الأعلى وزر الحساب والبحث حتى التمرير."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gornje stavke, dugme računa i Pretraga skriveni do prelaska."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Øverste emner, kontoknap og Søg skjules indtil hover."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Obere Elemente, Kontotaste und Suche erst beim Überfahren."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Oculta lo de arriba, tu cuenta y Buscar hasta pasar."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le haut, le compte et Rechercher masqués jusqu’au survol."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Voci in alto, account e Cerca nascosti fino al passaggio."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上部の項目、アカウントボタン、検索をホバーまで隠します。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ធាតុខាងលើ ប៊ូតុងគណនី និងការស្វែងរក ត្រូវលាក់រហូតដល់ដាក់ទស្សន៍ទ្រនិច។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "상단 항목, 계정 버튼, 검색을 마우스를 올릴 때까지 숨깁니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Øverste elementer, kontoknapp og Søk skjules til hover."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elementy u góry, konto i Szukaj ukryte do najechania."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Itens do topo, conta e Buscar ocultos até passar o ponteiro."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Верхние элементы, аккаунт и Поиск скрыты до наведения."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "รายการด้านบน ปุ่มบัญชี และการค้นหาซ่อนจนกว่าจะวางเมาส์"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Üst öğeler, hesap düğmesi ve Ara üzerine gelince görünür."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Верхні елементи, акаунт і Пошук приховано до наведення."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mục phía trên, nút tài khoản, Tìm kiếm ẩn đến khi rê chuột."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "顶部项目、账户按钮和搜索在悬停前隐藏。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "頂部項目、帳號按鈕和搜尋在懸停前隱藏。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

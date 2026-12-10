@@ -662,12 +662,12 @@
             },
             {
               "key": "sidebar.minimalMode",
-              "title": "Hide sections until hover",
-              "summary": "Hides the chosen sections until hovering over the sidebar."
+              "title": "Hide sidebar parts until hover",
+              "summary": "Hides the chosen parts of the sidebar until the pointer is over it."
             },
             {
               "key": "sidebar.nowPlaying.enabled",
-              "title": "Show Now Playing",
+              "title": "Show media player",
               "summary": "Show a compact media player at the bottom of the sidebar."
             },
             {

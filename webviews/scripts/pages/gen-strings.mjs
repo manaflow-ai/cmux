@@ -79,7 +79,10 @@ export function schemaKeys(schemaFile) {
   for (const row of schema.rows ?? []) {
     for (const field of ["title", "help", "summary", "group", "default_label"])
       if (row[field]?.key) keys.add(row[field].key);
-    for (const choice of row.choices ?? []) if (choice.title?.key) keys.add(choice.title.key);
+    for (const choice of row.choices ?? []) {
+      if (choice.title?.key) keys.add(choice.title.key);
+      if (choice.summary?.key) keys.add(choice.summary.key);
+    }
   }
   return keys;
 }
