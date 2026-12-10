@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48565140196",
+  "recorded_at": "2026-12-10T14:30:17Z",
+  "reason": "cmux-tui 1d8b51f75f7b changes the image's cmux-tui (pinned 602c45bd85f2)",
+  "dry_run": false,
+  "cmux_tui": "1d8b51f75f7b6ec1235a66aa423a11d2b51cceeb",
+  "fixes": [
+    {
+      "sha": "1f4703231f929ae8c03d767a777b8d20b45fdaf7",
+      "mergedAt": "2026-12-10T05:22:25-08:00",
+      "subject": "acpmux: restart skips replayed chat metadata session.json already holds; god_daemon loaded legs bar god vs small; lab loaded phase 90 min (#67999)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T14:30:17Z",
+    "snapshot_id": "sh-a746d7c7a90c47819eab0ec942b15ff4",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48565140196): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "74dfeb24c0969b787bd4252b3028c1a0d999496d",
+    "image": "cloud-native-auto-1d8b51f7-48565140196-1",
+    "revision": "ci-48565140196-1",
+    "at": "2026-12-10T14:30:17Z"
+  },
+  "rolled_back": false
+}
