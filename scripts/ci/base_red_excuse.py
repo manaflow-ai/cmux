@@ -8808,9 +8808,9 @@ def worker_crash(repo: str, name: str, job: dict, github, notes: list | None = N
 
 # Our runner hook's own words when the pool machine under a job is lost mid-step or gone before a step: the step's
 # result is unknown or the step never ran, so the red is the machine's, never the PR's. hq#52781 at 07e0c576
-# (2026-12-09 20:33Z, jobs 148642627461 'Workflow file size' and 148642628452 'Unbounded calls', both on owned-ovh-2)
-# failed on "cmux runner-hook: worker lost: owned-ovh-2 stopped answering mid-step (silent for 51 s) ..." and "the job's
-# machine owned-ovh-2 is gone (its session ended earlier in this job); this step did not run"; the classifier compared
+# (2026-12-09 20:33Z, jobs 148642627461 'Workflow file size' and 148642628452 'Unbounded calls', both on one pool machine)
+# failed on "cmux runner-hook: worker lost: <machine> stopped answering mid-step (silent for 51 s) ..." and "the job's
+# machine <machine> is gone (its session ended earlier in this job); this step did not run"; the classifier compared
 # them with main's green runs ("is not red on main") and the land stopped own_red twice, though each rerun passed.
 # land_judge's runner_lost_job read these words only for deterministic checks. Refused in merge_hold's setup words, the
 # red cmux-gh's land queue reruns once per (head, run) and keeps queued. Detector: tests/test_base_red_excuse_runner_hook_lost.py.
