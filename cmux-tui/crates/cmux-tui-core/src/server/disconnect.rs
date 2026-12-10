@@ -282,7 +282,11 @@ pub(super) fn complete_daemon_shutdown_after_ack(
     // Keep the owner alive until every detached client has received the
     // shutdown notice. The committed handoff reservation fences new work
     // while these notices are being flushed.
+    #[cfg(unix)]
+    super::takeover::trace::mark("notified");
     mux.request_daemon_shutdown();
+    #[cfg(unix)]
+    super::takeover::trace::mark("shutdown-requested");
     requester_notice_sent
 }
 
