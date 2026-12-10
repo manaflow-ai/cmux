@@ -99,6 +99,45 @@ class PickTest(unittest.TestCase):
         chosen, _ = pointer.pick([sha(4)], {sha(4): dig(4)}.get, fetch)
         self.assertIsNone(chosen)
 
+    def test_a_stalled_read_is_a_miss_and_never_aborts_the_row(self):
+        # Run 48594447043 (job 149323021396): one files.cmux.com read past its 20 s deadline raised out of pick, and
+        # serial reads of 200 commits ran the step into its 9 minute bound; the landing got no row.
+        class Stalls(Fetcher):
+            def __call__(self, url):
+                if url == nightly(dig(3)):
+                    raise pointer.deadline_http.RequestTimeout("TLS with files.cmux.com: past the 20 s deadline")
+                return super().__call__(url)
+        failed = []
+        fetch = Stalls({nightly(dig(2)): manifest(sha(2), dig(2))})
+        chosen, passed = pointer.pick([sha(3), sha(2)], {sha(3): dig(3), sha(2): dig(2)}.get, fetch, failed=failed)
+        self.assertEqual(chosen["commit"], sha(2))
+        self.assertEqual([p["commit"] for p in passed], [sha(3)])
+        self.assertEqual([f["url"] for f in failed], [nightly(dig(3))])
+
+    def test_reads_run_in_parallel(self):
+        # 200 commits with distinct digests are 600 reads; one at a time at 50 ms each is 30 s, in parallel about 2.
+        import time
+        commits = [sha(n) for n in range(200, 0, -1)]
+        def slow(url):
+            time.sleep(0.05)
+            return None
+        started = time.monotonic()
+        chosen, passed = pointer.pick(commits, lambda c: dig(int(c, 16)), slow)
+        self.assertIsNone(chosen)
+        self.assertEqual(len(passed), 200)
+        self.assertLess(time.monotonic() - started, 10)
+
+    def test_digests_past_the_deadline_are_passed_over_not_waited_for(self):
+        import time
+        fetch = Fetcher({nightly(dig(2)): manifest(sha(2), dig(2))})
+        def digest_of(commit):
+            time.sleep(0.2)
+            return dig(int(commit, 16))
+        chosen, passed = pointer.pick([sha(3), sha(2), sha(1)], digest_of, fetch, deadline=time.monotonic() + 0.3)
+        self.assertEqual(chosen["commit"], sha(2))
+        self.assertEqual(passed, [{"commit": sha(3), "digest": dig(3), "why": "no notarized build"}])
+        self.assertNotIn(pointer.COMMIT_STORE.format(commit=sha(1)), fetch.urls)
+
     def test_commit_without_digest_is_passed_over(self):
         fetch = Fetcher({nightly(dig(1)): manifest(sha(1), dig(1))})
         chosen, passed = pointer.pick([sha(2), sha(1)], {sha(1): dig(1)}.get, fetch)
