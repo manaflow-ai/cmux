@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use base64::Engine as _;
 use cmux::raw::{Client, ClientConfig, ConversationBindRequest, Error as SdkError};
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 
 /// The default Chief's participant id.
 pub const DEFAULT_CHIEF: &str = cmux_chief::rules::AGENT_MUX;
@@ -880,23 +880,24 @@ fn import_clone_memory(
     let known = crate::memory_sync::local_known(&target_paths)?;
     let source = format!("chief:{source_id}");
     let (plan, fresh) = crate::memory_sync::make_plan(&source, items, &known);
-    let (before, written, backup) = crate::memory_sync_state::with_host_stopped(
-        &target_paths,
-        true,
-        || {
+    let (before, written, backup) =
+        crate::memory_sync_state::with_host_stopped(&target_paths, true, || {
             let before = crate::claude_import::existing_messages(
                 &target_paths.chat,
                 &target_paths.memory_db,
             )?;
             let (written, backup) = crate::memory_sync::write_local(&target_paths, &fresh)?;
             Ok((before, written, backup))
-        },
-    )?;
+        })?;
     if written > 0 {
         crate::memory_sync_state::record(
             &target_paths,
             &crate::memory_sync_state::Run {
-                batch: format!("clone-{}-{}", source_id, chrono::Utc::now().timestamp_millis()),
+                batch: format!(
+                    "clone-{}-{}",
+                    source_id,
+                    chrono::Utc::now().timestamp_millis()
+                ),
                 to: "local".into(),
                 source: source.clone(),
                 written,
@@ -922,12 +923,7 @@ impl ProfileClient {
             !MANAGE_FIELDS.contains(&k.as_str())
                 && !matches!(
                     k.as_str(),
-                    "action"
-                        | "chief"
-                        | "source"
-                        | "avatar_path"
-                        | "clear_avatar"
-                        | "to_rev"
+                    "action" | "chief" | "source" | "avatar_path" | "clear_avatar" | "to_rev"
                 )
         }) {
             return Err(format!("chiefs: no field {unknown}"));
@@ -1014,6 +1010,10 @@ impl ProfileClient {
                 Ok(pretty(&v.get("value").cloned().unwrap_or(v)))
             }
             "clone" => {
+                let picture = match path {
+                    Some(p) => Some(read_picture(p)?),
+                    None => None,
+                };
                 let display_name = args
                     .get("display_name")
                     .and_then(Value::as_str)
@@ -1096,12 +1096,14 @@ impl ProfileClient {
                     p.insert("chief".into(), json!(id));
                     p.insert("media_type".into(), json!(media_type));
                     p.insert("data".into(), json!(data));
-                    let set = self.v2_raw("chief.profile.avatar.set", p, true, None).map_err(|e| {
-                        format!(
-                            "chiefs: clone created {id}, but copying its avatar failed: {}",
-                            manage_denied(e)
-                        )
-                    })?;
+                    let set = self
+                        .v2_raw("chief.profile.avatar.set", p, true, None)
+                        .map_err(|e| {
+                            format!(
+                                "chiefs: clone created {id}, but copying its avatar failed: {}",
+                                manage_denied(e)
+                            )
+                        })?;
                     let brain = record.get("brain").cloned();
                     record = set.get("value").cloned().unwrap_or(set);
                     if let (Some(brain), Some(fields)) = (brain, record.as_object_mut()) {
@@ -1122,9 +1124,15 @@ impl ProfileClient {
                     clone_brain_home(&chief_root, &source_id)
                 };
                 let target_home = clone_brain_home(&chief_root, &id);
-                let memory = import_clone_memory(&source_id, &source_home, &target_home)
-                    .map_err(|e| format!("chiefs: clone created {id}, but memory import failed: {e}"))?;
-                Ok(format!("{}\n{memory}\n{}", pretty(&record), brain_note(&record)))
+                let memory =
+                    import_clone_memory(&source_id, &source_home, &target_home).map_err(|e| {
+                        format!("chiefs: clone created {id}, but memory import failed: {e}")
+                    })?;
+                Ok(format!(
+                    "{}\n{memory}\n{}",
+                    pretty(&record),
+                    brain_note(&record)
+                ))
             }
             "create" | "update" => {
                 let picture = match path {
@@ -1337,6 +1345,56 @@ fn denied(error: SdkError) -> String {
         }
     }
     format!("profile: {error}")
+}
+
+#[cfg(test)]
+mod clone_tests {
+    use super::*;
+
+    #[test]
+    fn clone_brain_home_uses_the_lowercase_id_tail() {
+        let home = Path::new("/tmp/chiefs");
+        assert_eq!(
+            clone_brain_home(home, "agent_ABC12345"),
+            PathBuf::from("/tmp/chiefs/c/abc12345")
+        );
+        assert_eq!(
+            clone_brain_home(home, "short"),
+            PathBuf::from("/tmp/chiefs/c/short")
+        );
+    }
+
+    #[test]
+    fn clone_fields_flatten_profile_and_engine_values() {
+        let source = json!({
+            "role": "builder",
+            "personality": "direct",
+            "instructions": "ship it",
+            "tools": ["chiefs", "spawn"],
+            "harnesses": ["codex"],
+            "self_edit": ["instructions"],
+            "engine": {"harness": "codex", "model": "gpt-6.2-sol", "effort": "high"}
+        });
+        let fields = clone_fields(&source, "Chief Two").unwrap();
+        assert_eq!(fields.get("display_name"), Some(&json!("Chief Two")));
+        assert_eq!(fields.get("tools"), Some(&json!(["chiefs", "spawn"])));
+        assert_eq!(fields.get("harness"), Some(&json!("codex")));
+        assert_eq!(fields.get("model"), Some(&json!("gpt-6.2-sol")));
+        assert_eq!(fields.get("effort"), Some(&json!("high")));
+    }
+
+    #[test]
+    fn clone_avatar_requires_complete_media_payload() {
+        assert_eq!(clone_avatar(&json!({"avatar": null})).unwrap(), None);
+        assert_eq!(
+            clone_avatar(&json!({
+                "avatar": {"media_type": "image/png", "data": "aGVsbG8="}
+            }))
+            .unwrap(),
+            Some(("image/png".into(), "aGVsbG8=".into()))
+        );
+        assert!(clone_avatar(&json!({"avatar": {"data": "aGVsbG8="}})).is_err());
+    }
 }
 
 /// `chiefs` create_channel (plans/cmux-next/chief-channels-DESIGN.md): this
