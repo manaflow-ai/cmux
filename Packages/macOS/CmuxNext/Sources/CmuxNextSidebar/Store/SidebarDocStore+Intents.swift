@@ -96,6 +96,19 @@ extension SidebarDocStore {
         return true
     }
 
+    /// Pin (`pinned`) or Unpin `items`. With `sameTurn` (a person's press, the window it was made in), the change shows
+    /// in the turn of the press, as a create's placement does: the mirror already holds it, so the document is shown
+    /// again and that window's rows pass runs now. Without it the mark and the row's move waited for the document's
+    /// follower, then the observed rows pass, then the render: each a later turn. The daemon's answer still confirms
+    /// the change or takes it back. Nil `sameTurn` (automation) keeps the follower's pace.
+    public func setPinned(_ items: [String], pinned: Bool, title: String, showingNowIn sameTurn: SidebarSameTurn?,
+                          live: @autoclosure () -> [SidebarDocWorkspaceRef]) {
+        pinned ? pin(items, title: title) : unpin(items, title: title)
+        guard let sameTurn, !items.isEmpty else { return }
+        reshow(live: live())
+        sameTurn.syncNow(rows: true)
+    }
+
     /// Reprojects the accepted create placement before the next display pass. Only `shown` and its adopts: the live
     /// set and the connected remotes stay `show`'s, so a remote that dropped since cannot read as closed workspaces.
     public func reshow(live: [SidebarDocWorkspaceRef]) {

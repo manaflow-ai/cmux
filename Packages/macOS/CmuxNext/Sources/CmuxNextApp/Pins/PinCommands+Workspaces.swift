@@ -36,7 +36,7 @@ extension PinCommands {
     func setWorkspacePinned(_ id: String, pinned: Bool, origin: ActionOrigin) throws {
         if let store = doc.store, store.isActive {
             if let item = doc.item(workspace: id) ?? (pinned ? nil : refs.ref(forWorkspace: id).flatMap { ref in context.services.windows.controllers.lazy.compactMap { $0.sidebar.model.layout.pinnedItem(ref)?.rawValue }.first }) {
-                pinned ? store.pin([item], title: PinStrings.pinWorkspace) : store.unpin([item], title: PinStrings.unpinWorkspace)
+                store.setPinned([item], pinned: pinned, title: pinned ? PinStrings.pinWorkspace : PinStrings.unpinWorkspace, showingNowIn: origin == .user ? context.activeWindow?.sidebar.sameTurn : nil, live: doc.docMachines.liveRefs())
                 // The document is the home daemon's: the workspace's own daemon (any session) gets the flag too.
                 return WorkspacePinFlags.live(owner: context.services.machines.workspace(id:)).mirror([id], pinned: pinned)
             }
