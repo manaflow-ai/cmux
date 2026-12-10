@@ -40,6 +40,7 @@ _git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+import gh_expressions  # noqa: E402
 import proof_record  # noqa: E402
 import ui_proof_verdict as u  # noqa: E402
 
