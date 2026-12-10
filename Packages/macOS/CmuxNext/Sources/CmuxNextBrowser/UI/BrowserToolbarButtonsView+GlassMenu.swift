@@ -46,15 +46,15 @@ extension BrowserToolbarButtonsView {
             if same { return }
         }
         guard let anchor = nextAnchor, let window = anchor.window else {
-            if sharedAnchorSwitched, let pressed = nextAnchor as? ChromeIconButton {
+            if sharedAnchorSwitched, let pressed = nextAnchor as? any GlassMenuAnchorControl {
                 pressed.pressTracker = nil
                 pressed.isMenuOpen = false
             }
             return
         }
         let glass = GlassMenu(menu: menu)
-        if button == .overflow { glass.chromeStyle = .browserMore }
-        let pressed = anchor as? ChromeIconButton
+        if button == .overflow || button == .zoom { glass.chromeStyle = .browserMore }
+        let pressed = anchor as? any GlassMenuAnchorControl
         weak var focused = window.firstResponder
         glass.onClose = { [weak self, weak window, weak glass] in
             if let self {
@@ -63,7 +63,7 @@ extension BrowserToolbarButtonsView {
                     self.openGlassButton = nil
                 }
                 let activeAnchor = self.openGlassButton.flatMap { self.anchor(for: $0) }
-                if activeAnchor !== pressed {
+                if activeAnchor !== (pressed as AnyObject?) {
                     pressed?.pressTracker = nil
                     pressed?.isMenuOpen = false
                 }

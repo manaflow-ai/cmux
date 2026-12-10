@@ -1726,7 +1726,10 @@ jobs:
           echo "gib=$gib" >> "$GITHUB_OUTPUT"
           minutes=$(( 15 + 3 * n )); (( minutes >= 25 )) || minutes=25
           target="${CLIPPY_SEED_DIR:-cmux-tui/target}"
-          fingerprints="$(find -L "$target" -mindepth 3 -maxdepth 4 -type d -path '*/.fingerprint/*' 2>/dev/null | wc -l)"
+          # A seed that hit its own bound leaves no target at all: find then exits 1, and under the step's `bash -e` with
+          # pipefail the assignment ended the step before it wrote `minutes`, so the cold compile ran at the 25-min
+          # default instead of its +20 and timed out with no compile error. A missing target is the coldest one: 0.
+          fingerprints="$( { find -L "$target" -mindepth 3 -maxdepth 4 -type d -path '*/.fingerprint/*' 2>/dev/null || true; } | wc -l | tr -d ' ')"
           warmth="warm ($fingerprints fingerprints)"
           if (( fingerprints < 200 )); then minutes=$(( minutes + 20 )); warmth="cold ($fingerprints fingerprints): +20 min"; fi
           (( minutes <= 60 )) || minutes=60

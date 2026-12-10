@@ -470,9 +470,9 @@ app = next((s.get("app_path") or s.get("app") for s in st.get("slots", []) if s.
             and str(s.get("slot")) == str(d.get("slot", "a")) and s.get("built_sha") == sys.argv[1]), "")
 if app:
     print("%s\t%s\t%s\t%s" % (d["host"], app, d.get("rung", "?"), d.get("total_s", "?")))
-' "$head" "$loop" <<<"$warm_json" 2>/dev/null || true)"
+' "$head" "$loop" < <(printf "%s\n" "$warm_json") 2>/dev/null || true)"
         if [[ $warm_code -eq 0 && -n "$warm" ]]; then
-          IFS=$'\t' read -r warm_host warm_app warm_rung warm_s <<<"$warm"
+          IFS=$'\t' read -r warm_host warm_app warm_rung warm_s < <(printf "%s\n" "$warm")
           out="$side_root/builds/pr-$pr-${head:0:12}-warm"
           mkdir -p "$out"
           # The slot's own Mac: a local copy (APFS clone). Another Mac: app_delta (only the files this Mac lacks,

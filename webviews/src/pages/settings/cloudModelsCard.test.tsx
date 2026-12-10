@@ -703,7 +703,7 @@ test.each(["openai", "google", "vertex-express", "xai"])(
     await act(async () => rendered.history.push("/settings/models"));
     const local = rendered.container.querySelector(`[data-card="models"] [data-connection="${id}"]`)!;
     await click(local.querySelector("[data-menu]")!);
-    expect(local.textContent).toContain("API key");
+    expect(local.querySelector(".models-row-detail")).toBeNull();
     expect(document.querySelector('[data-value="setCloud"]')).toBeNull();
   },
 );

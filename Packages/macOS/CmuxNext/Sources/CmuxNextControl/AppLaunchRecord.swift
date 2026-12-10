@@ -51,6 +51,9 @@ public final class AppLaunchRecord {
         self.snapshot = snapshot
     }
 
+    /// The saves of this launch (`LaunchRecordWriter.saves`); none with no file to save to.
+    public var saves: LaunchRecordSaves { writer?.saves ?? LaunchRecordSaves() }
+
     public func setImage(_ image: LaunchRecordImage?, forWindow id: String) {
         images[id] = image
         schedule()

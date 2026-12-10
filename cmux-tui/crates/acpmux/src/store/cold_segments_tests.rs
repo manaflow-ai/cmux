@@ -117,6 +117,31 @@ fn cold_segments_page_back_as_before() {
     assert_eq!(all(&reopened), expected(1501));
 }
 
+/// A record longer than a chunk may hold goes cold in pieces, reads back whole and pages back as
+/// before. 2026-12-09: a 1.6 MB line made segment 30 of a coordinator chat fail its
+/// read-back at every pass, and no later segment went cold (28 of 1,151).
+#[test]
+fn a_record_longer_than_a_chunk_goes_cold_in_pieces() {
+    let home = tempfile::tempdir().unwrap();
+    let sessions = home.path().join("sessions");
+    let store = store(&sessions);
+    let mut want = Vec::new();
+    for seq in 1..=600 {
+        let mut rec = record(seq);
+        if seq == 200 || seq == 201 {
+            rec.msg = serde_json::json!({"text": "y".repeat(2 << 20)});
+        }
+        store.append(ID, &rec).unwrap();
+        want.push(rec);
+    }
+    store.close_log(ID);
+    let local = pages(&store);
+    let segs = store.segment_files(ID).unwrap().len() as u64;
+    assert_eq!(move_all(&store), segs - 1);
+    assert_eq!(all(&store), want);
+    assert_eq!(pages(&store), local);
+}
+
 /// Segment `000000`, a fork's or moved chat's history, goes cold with the other sealed ones
 /// and reads back as it was; written again afterwards, the new one is the log and the next
 /// settle sets the old archive aside.
@@ -332,6 +357,78 @@ fn a_full_disk_while_archiving_keeps_the_segment_and_the_next_pass_moves_it() {
     assert_eq!(all(&store), expected(1200));
     assert!(move_all(&store) > 0, "the next pass moves it");
     assert_eq!(all(&store), expected(1200));
+}
+
+/// A segment holding a line longer than a chunk's old limit (a prompt with an image inline,
+/// megabytes) goes cold and reads back whole, and so do the segments after it. Before, its archive
+/// failed its own read-back and every pass stopped at it, so the chat's later segments stayed
+/// plain too.
+#[test]
+fn a_segment_with_a_line_of_megabytes_goes_cold_and_the_next_ones_follow() {
+    let home = tempfile::tempdir().unwrap();
+    let sessions = home.path().join("sessions");
+    let store = store(&sessions);
+    let big = |seq: u64| EventRecord {
+        seq,
+        at: seq,
+        dir: "in".into(),
+        kind: "session/prompt".into(),
+        msg: serde_json::json!({"image": "QUJD".repeat(900_000)}),
+        host_seq: None,
+    };
+    let mut want = Vec::new();
+    for seq in 1..=1200u64 {
+        let rec = if seq == 40 || seq == 41 { big(seq) } else { record(seq) };
+        store.append(ID, &rec).unwrap();
+        want.push(rec);
+    }
+    store.close_log(ID);
+    let segs = store.segment_files(ID).unwrap();
+    assert!(segs.len() > 4, "{} segments", segs.len());
+    let line = std::fs::read(&segs[0].1).unwrap().len();
+    assert!(line as u64 > CHUNK_RAW as u64 * 4 + (1 << 20), "{line} bytes");
+    assert_eq!(move_all(&store), segs.len() as u64 - 1);
+    let listed = store.segment_files(ID).unwrap();
+    assert!(listed[..listed.len() - 1].iter().all(|(_, p)| is_cold(p)));
+    assert_eq!(all(&store), want);
+    let comp: u64 = names(&sessions.join(ID).join(COLD_DIR))
+        .iter()
+        .map(|n| std::fs::metadata(sessions.join(ID).join(COLD_DIR).join(n)).unwrap().len())
+        .sum();
+    assert!(comp < line as u64, "{comp} compressed bytes for a {line}-byte first segment");
+}
+
+/// Before and after on a copy of a real chat's store: `ACPMUX_COLD_COPY=<sessions>/<id>` (a
+/// copy, never the live one) moves every sealed segment and prints the `events/` + `cold-segments/`
+/// bytes before and after. `cargo test ... a_copied_store -- --ignored --nocapture`.
+#[test]
+#[ignore = "needs ACPMUX_COLD_COPY, a copy of a chat's folder"]
+fn a_copied_store_goes_cold_whole() {
+    let Some(dir) = std::env::var_os("ACPMUX_COLD_COPY").map(PathBuf::from) else { return };
+    let (sessions, id) = (
+        dir.parent().unwrap().to_path_buf(),
+        dir.file_name().unwrap().to_string_lossy().into_owned(),
+    );
+    let bytes = |d: &Path| -> u64 {
+        std::fs::read_dir(d)
+            .map_or(0, |rd| rd.flatten().map(|e| e.metadata().map_or(0, |m| m.len())).sum())
+    };
+    let size = || bytes(&dir.join("events")) + bytes(&dir.join(COLD_DIR));
+    let store = LocalStore::new(sessions, 8 << 20).unwrap();
+    let before = store.segment_files(&id).unwrap();
+    let (raw, hot) = (size(), before.iter().filter(|(_, p)| !is_cold(p)).count());
+    let mut moved = 0;
+    while let Some(staged) = store.stage_cold_segments(&id, 2, DEFAULT_LEVEL).unwrap() {
+        moved += store.commit_cold_segments(&id, staged).unwrap().segments;
+    }
+    let after = size();
+    println!(
+        "COPY {id}: {} segments, {hot} hot before; moved {moved}; {raw} -> {after} bytes ({:.2}x)",
+        before.len(),
+        raw as f64 / after as f64
+    );
+    let left = store.segment_files(&id).unwrap().iter().filter(|(_, p)| !is_cold(p)).count();
+    assert_eq!(left, 1, "every sealed segment went cold");
 }
 
 /// An archive whose bytes are wrong before its check never goes in place: the segment stays.

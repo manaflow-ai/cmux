@@ -277,14 +277,7 @@ extension AppServices {
 
     func launchRecordSnapshot(images: [String: LaunchRecordImage], socketPath: String) -> LaunchRecordSnapshot {
         let ordered = orderedNormalControllers()
-        let shown = Set(ordered.flatMap { $0.mountedContents.filter { !$0.isParked }.map { $0.workspace.id } })
-        var seen = Set<String>()
-        let sidebars = ordered.flatMap { controller in
-            let model = controller.sidebar.model
-            let sidebar = SidebarSnapshot(model)
-            return sidebar.sections.flatMap(\.nodes).flatMap { $0.workspace.map { [$0] } ?? $0.group?.workspaces ?? [] }
-        }.filter { !shown.contains($0.id) && seen.insert($0.id).inserted }
-            .map { LaunchRecordSidebarSnapshot(id: $0.id, title: $0.title, iconKey: $0.icon ?? "") }
+        // The windows only, no row of any sidebar: the record's size follows the windows on screen (`LaunchRecordSnapshot`).
         let windows = ordered.compactMap { controller -> LaunchRecordWindowSnapshot? in
             guard let window = controller.window else { return nil }
             let tabs = controller.mountedContents.filter { !$0.isParked }.flatMap { content in
@@ -293,7 +286,7 @@ extension AppServices {
             return WindowLaunchImages.snapshot(id: controller.state.id, window: window, background: controller.themeScope.tokens.surfaceBackground,
                 image: images[controller.state.id], workspaceID: controller.state.workspaceID ?? "", tabIDs: tabs)
         }
-        return LaunchRecordSnapshot(windows: windows, sidebarRows: sidebars, sessionSocketPath: socketPath)
+        return LaunchRecordSnapshot(windows: windows, sessionSocketPath: socketPath)
     }
 
     /// The layout cache for every window but incognito ones, front first (LayoutCacheWriter): gathered on main, encoded off it.

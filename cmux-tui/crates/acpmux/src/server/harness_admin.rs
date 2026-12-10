@@ -76,6 +76,7 @@ pub(super) const METHODS: &[&str] = &[
     method::MUX_HARNESS_UPDATE_PREPARE,
     method::MUX_HARNESS_UPDATE,
     method::MUX_SESSIONS_RESTART_HARNESS,
+    method::MUX_PICK_NEXT,
 ];
 
 pub(super) async fn handle(
@@ -84,6 +85,10 @@ pub(super) async fn handle(
     m: &str,
     params: &Value,
 ) -> Result<Value, RpcError> {
+    // Pure, per daemon: the model picker's next pick (`pick_rule.rs`); it runs nothing.
+    if m == method::MUX_PICK_NEXT {
+        return hub.next_pick(params);
+    }
     if matches!(m, method::MUX_HARNESS_UPDATE_PLAN | method::MUX_HARNESS_UPDATE_PREPARE) {
         if origin != Origin::Local {
             return Err(RpcError::invalid_params("harness_update_plan.not_trusted"));
@@ -425,6 +430,18 @@ pub(super) async fn handle(
         method::MUX_SESSIONS_RESTART_HARNESS => {
             let harnesses = id_set(params, "harnesses", "harnesses must be harness ids")?;
             let sessions = id_set(params, "sessions", "sessions must be session ids")?;
+            // `session restart --cwd`: one named chat moves to the folder first, through the same
+            // remote-folder checks its spawn runs (`Hub::set_restart_cwd`).
+            if let Some(cwd) = params.get("cwd").filter(|v| !v.is_null()) {
+                let cwd = cwd
+                    .as_str()
+                    .ok_or_else(|| RpcError::invalid_params("cwd must be a folder path"))?;
+                let one = sessions.as_ref().filter(|ids| ids.len() == 1 && harnesses.is_none());
+                let Some(id) = one.and_then(|ids| ids.iter().next()) else {
+                    return Err(RpcError::invalid_params("cwd moves exactly one named session"));
+                };
+                hub.set_restart_cwd(id, cwd).await?;
+            }
             let done = hub.restart_harnesses(harnesses.as_ref(), sessions.as_ref()).await;
             let errors: Vec<Value> = done
                 .failed

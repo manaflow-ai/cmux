@@ -76,9 +76,12 @@ public final class HomeChiefOnboardingChief {
         return write(HomeChiefCardRules.harnessPick(id, shown: shown, local: source.isLocal).fields)
     }
 
-    /// The person picked model `value` (nil: Default); an effort the model does not take is cleared with it.
+    /// The person picked model `value` (nil: the harness's default); an effort the model does not take is
+    /// cleared with it. The row that stands for the default, picked while no model is chosen, writes
+    /// nothing, so the Chief keeps following the harness's default.
     @discardableResult
     public func pickModel(_ value: String?) -> Task<Void, Never> {
+        if let engine, !engine.modelChosen, value == engine.model { return Task {} }
         picked.model = .some(value)
         // The settings card's rule: a model that takes no Fast clears Fast with it.
         var fields = HomeChiefCardRules.modelPick(value, shown: shown)
@@ -155,14 +158,20 @@ public final class HomeChiefOnboardingChief {
         let titles = HomeChiefEngineTitles(view(of: snapshot, harness: harness, running: running, model: model, effort: effort,
                                                 catalog: catalog))
         // One flat menu: the families' headers are left out (Lucas 2026-12-08: "no need to have the categories").
-        var models = [HomeChiefOnboardingEngine.Item(value: nil, title: titles.defaultModel)]
+        var models: [HomeChiefOnboardingEngine.Item] = []
         for case .model(let item) in titles.menu.entries { models.append(.init(value: item.value, title: item.title)) }
-        let modelTitle = model.map { value in models.first { $0.value == value }?.title ?? value } ?? titles.defaultModel
-        let efforts = Self.named(titles.efforts.map { HomeChiefOnboardingEngine.Item(value: $0.value, title: $0.title) })
+        // No "Default" item: while no model is chosen the row of the model that runs is checked, so the
+        // card says "Opus 5.5" (Lucas 2026-12-08). A pinned FFI older than the standing rows keeps Default.
+        let standing = model == nil ? titles.standingModel : nil
+        if model == nil, standing == nil || models.isEmpty { models.insert(.init(value: nil, title: titles.defaultModel), at: 0) }
+        let shownModel = model ?? standing
+        let modelTitle = shownModel.map { value in models.first { $0.value == value }?.title ?? value } ?? titles.defaultModel
+        let efforts = titles.namedEfforts.map { HomeChiefOnboardingEngine.Item(value: $0.value, title: $0.title) }
         let shownEffort = effort.flatMap { value in efforts.contains { $0.value == value } ? value : nil }
+            ?? titles.standingEffort.flatMap { value in efforts.contains { $0.value == value } ? value : nil }
             ?? (harness == running ? snapshot.effective?.effort : nil)
-        return HomeChiefOnboardingEngine(harnesses: harnesses, harness: harness, models: models, model: model, modelTitle: modelTitle,
-                                         efforts: efforts, effort: shownEffort)
+        return HomeChiefOnboardingEngine(harnesses: harnesses, harness: harness, models: models, model: shownModel, modelTitle: modelTitle,
+                                         efforts: efforts, effort: shownEffort, modelChosen: model != nil)
     }
 
     /// The snapshot the titles read for `harness`: the brain's own while it is the harness the brain runs; another
@@ -187,25 +196,19 @@ public final class HomeChiefOnboardingChief {
         guard let shown else { return [] }
         let running = HomeChiefOnboardingEngine.card(for: shown.harness ?? shown.effective?.harness ?? ChiefBackend.claude.id)
         let titles = HomeChiefEngineTitles(view(of: shown, harness: harness, running: running, model: value, effort: nil, catalog: catalog))
-        return named(titles.efforts.map { HomeChiefOnboardingEngine.Item(value: $0.value, title: $0.title) }).compactMap(\.value)
-    }
-
-    /// The levels the app has a name for: one it does not know shows as its raw id ("ultra"), out of place in the
-    /// segmented row (Lucas 2026-12-08: "remove ultra from here"). Every level when it knows none.
-    static func named(_ efforts: [HomeChiefOnboardingEngine.Item]) -> [HomeChiefOnboardingEngine.Item] {
-        let named = efforts.filter { $0.title != $0.value }
-        return named.isEmpty ? efforts : named
+        return titles.namedEfforts.map(\.value)
     }
 
     /// `harness`'s models in the catalog (`_acpmux/models` `harnesses[].models`), in the catalog's top order first,
-    /// without the ones this account cannot run.
-    static func catalogModels(_ harness: String, catalog: JSONValue?) -> [ChiefEngineReport.Model] {
+    /// without the ones this account cannot run. `keepDefault` keeps acpmux's "default" row, whose
+    /// `resolvedModel` says which model the harness's default runs.
+    static func catalogModels(_ harness: String, catalog: JSONValue?, keepDefault: Bool = false) -> [ChiefEngineReport.Model] {
         guard let entries = catalog?["harnesses"]?.arrayValue,
               let entry = entries.first(where: { $0["harness"]?.stringValue == harness }),
               let rows = entry["models"]?.arrayValue else { return [] }
         let decoder = JSONDecoder()
         let models = rows.compactMap { row -> ChiefEngineReport.Model? in
-            guard row["unavailable"] == nil, let id = row["id"]?.stringValue, id != "default" else { return nil }
+            guard row["unavailable"] == nil, let id = row["id"]?.stringValue, keepDefault || id != "default" else { return nil }
             if let data = try? JSONEncoder().encode(row), let model = try? decoder.decode(ChiefEngineReport.Model.self, from: data) {
                 return model
             }

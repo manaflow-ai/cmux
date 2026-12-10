@@ -132,6 +132,16 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2
+          # The first checkout left a sparse-checkout config in the workspace; without this input the second checkout
+          # keeps it and materializes only the routing paths (FileNotFoundError across changed tests). "/*" widens
+          # the same config to every path, fetching the blobs with the checkout's credentials.
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /*
+
+      - name: Verify the full checkout for changed tests
+        if: steps.candidates.outputs.full == 'true'
+        run: python3 tests/test_ci_changed_tests_full_tree.py
 
       - name: Route every changed test file (scripts/ci/changed_test_files.py)
         id: route
