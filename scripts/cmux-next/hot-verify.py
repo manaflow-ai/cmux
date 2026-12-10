@@ -1390,10 +1390,17 @@ def window_id(pid: int) -> int | None:
 
 class Shooter:
     """The copy's main window into a PNG: the kit's window shot (screencapture, else CuaDriver) when there is a
-    kit, else screencapture of the window by its id. Never the display."""
+    kit, else screencapture of the window by its id. Never the display.
+
+    A fleet Mac whose step user has no Screen Recording grant fails every `screencapture -l` ("could not create
+    image from window"): cmux#78469's look (2026-12-10) recorded its drag frames in-app but took no still, so its
+    proof had no after/light.png. A copy whose socket is known (`sockets`, filled by the look's copy_of) is then
+    asked for its own window image, `debug.window_snapshot`, which a bench or DEV build serves without the grant; a
+    release build has no such method and the shot fails with both reasons."""
 
     def __init__(self, kit_steps=None):
         self.kit_steps = kit_steps
+        self.sockets: dict[int, str] = {}
 
     def __call__(self, pid: int, path: Path) -> str:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1404,9 +1411,18 @@ class Shooter:
             raise LookError("the copy has no on-screen window")
         done = subprocess.run(["screencapture", "-x", "-o", f"-l{wid}", str(path)], capture_output=True, text=True,
                               timeout=30)
-        if done.returncode != 0 or not path.is_file() or path.stat().st_size == 0:
-            raise LookError(f"screencapture -l{wid}: {why_failed(done.stderr or done.stdout, 200)}")
-        return "screencapture"
+        if done.returncode == 0 and path.is_file() and path.stat().st_size > 0:
+            return "screencapture"
+        why = f"screencapture -l{wid}: {why_failed(done.stderr or done.stdout, 200)}"
+        sock = self.sockets.get(pid)
+        if sock:
+            # A stale file (the repaint watch's scratch shot) must never pass for this shot.
+            path.unlink(missing_ok=True)
+            answer = rpc(sock, "debug.window_snapshot", {"path": str(path)}, timeout=40)
+            if "error" not in answer and path.is_file() and path.stat().st_size > 0:
+                return "debug.window_snapshot"
+            why += f"; debug.window_snapshot: {str(answer.get('error') or 'wrote no file')[:200]}"
+        raise LookError(why)
 
 
 # The clip name the look's own recording takes in the kit's Recorder: an underscore, which a steps file's clip name
@@ -3153,6 +3169,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         pid = int(found.group(1))
         named = side.socket()
         sock = copy_socket(side, pid, named)
+        shoot.sockets[pid] = sock
         until("the copy's window", WINDOW_SECONDS, lambda: window_id(pid) if kit is None else True)
         repaint = Repaint(shoot, pid, scratch)
         repaint.wait("launch", REPAINT_LAUNCH)
