@@ -58,6 +58,7 @@ HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent.parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(REPO_ROOT / "cmux-next-ios" / "FlowSuite"))
+import deadline_http  # noqa: E402
 import ios_gate_screen_diff  # noqa: E402
 import proof_record  # noqa: E402
 import select_flows  # noqa: E402
@@ -618,9 +619,7 @@ def simulator_p90(read=None, environ=os.environ) -> float | None:
     url = f"{controller_url(environ)}/v1/status"
     try:
         if read is None:
-            import urllib.request
-            with urllib.request.urlopen(url, timeout=10) as response:
-                body = response.read()
+            body = deadline_http.request(url, 10, raise_errors=True)[1]
         else:
             body = read(url)
         value = float(json.loads(body)["step_queue_wait_p90_seconds"]["simulator"])

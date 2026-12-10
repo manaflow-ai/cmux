@@ -72,6 +72,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/fleet_client_fetch.py
             /.gitmodules
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
       - name: Compile the shim on a fleet Mac
         run: |

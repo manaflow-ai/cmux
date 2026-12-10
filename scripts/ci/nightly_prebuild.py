@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gh_http  # noqa: E402
 from github_refusal import describe  # noqa: E402
 
 CONSUMER_JOB = "nightly-next-one"
@@ -64,8 +65,8 @@ def api_fetch(path: str) -> dict:
         os.environ.get("GITHUB_API_URL", "https://api.github.com") + path,
         headers={"Authorization": f"Bearer {os.environ['GH_TOKEN']}", "Accept": "application/vnd.github+json"},
     )
-    with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 - the GitHub API
-        return json.load(response)
+    _, body, _ = gh_http.request(request, 30, raise_errors=True)
+    return json.loads(body)
 
 
 def jobs(fetch: Fetch, repo: str, run_id: str) -> dict[str, dict]:

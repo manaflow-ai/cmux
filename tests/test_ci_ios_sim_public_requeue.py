@@ -73,8 +73,9 @@ class RequeueTest(unittest.TestCase):
                               env=self.env, capture_output=True, text=True, timeout=60)
 
     def test_a_requeued_step_gets_a_fresh_run_budget(self) -> None:
-        # 1.2 s running, 0.6 s queued, 1.2 s running, then done: 3 s in all, each run under its 1.5 s budget.
-        Handler.states = ["running"] * 12 + ["queued"] * 6 + ["running"] * 12 + ["done"]
+        # 0.8 s running, 0.6 s queued, 0.8 s running, then done: 2.2 s in all, each run under its 1.5 s budget.
+        # Each poll is two HTTP calls (a token and the status), so 0.7 s of each run is left for a loaded runner.
+        Handler.states = ["running"] * 8 + ["queued"] * 6 + ["running"] * 8 + ["done"]
         r = self.run_client("--timeout", "1.5", "--queue-timeout", "1", "--total", "30")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("done, exit 0", r.stdout)

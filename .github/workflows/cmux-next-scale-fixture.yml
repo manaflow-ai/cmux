@@ -86,6 +86,7 @@ jobs:
           sparse-checkout: |
             /.gitmodules
             scripts/ci/fleet_client_fetch.py
+            scripts/ci/deadline_http.py
           sparse-checkout-cone-mode: false
       # No checkout: the gateway runner takes only thin cmux-ci clients. The Mac checks the sha out itself.
       - name: Scale fixture on a fleet GUI Mac
