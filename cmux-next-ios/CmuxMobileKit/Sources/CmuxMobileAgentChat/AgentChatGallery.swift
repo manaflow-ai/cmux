@@ -291,6 +291,7 @@ final class GallerySession: AgentSessionSource {
         var race = raceRecords[index]
         if race.canCancel {
             race.state = "cancelled"
+            race.cleanupPending = false
             race.updatedAt += 1
             for candidate in race.candidates.indices where race.candidates[candidate].state == "running" {
                 race.candidates[candidate].state = "cancelled"

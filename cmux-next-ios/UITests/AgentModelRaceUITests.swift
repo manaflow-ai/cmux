@@ -1,7 +1,7 @@
 import XCTest
 
 /// The shipping sheet, store and navigation callbacks with DEBUG gallery race RPCs. These tests
-/// never start agents; their screenshots cover compose, running, reviewing, completed and failed states.
+/// never start agents; their screenshots include compose, results and cleanup recovery.
 final class AgentModelRaceUITests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
@@ -87,6 +87,21 @@ final class AgentModelRaceUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["The candidate could not finish."].firstMatch.exists)
         capture(app, "model-race__failed__dark")
         cancel(app, look: "failed-dark")
+    }
+
+    @MainActor
+    func testCancelledRaceOffersRetryUntilCleanupCompletes() {
+        let app = launch("cleanup", look: "dark")
+        defer { app.terminate() }
+        openRecent(app)
+        XCTAssertTrue(app.staticTexts["Cancelled"].firstMatch.waitForExistence(timeout: 5))
+        let retry = app.buttons["chat.race.cancel"]
+        reveal(retry, in: app)
+        XCTAssertEqual(retry.label, "Retry")
+        capture(app, "model-race__cleanup-retry__dark")
+        retry.tap()
+        XCTAssertTrue(retry.waitForNonExistence(timeout: 5))
+        capture(app, "model-race__cleanup-complete__dark")
     }
 
     @MainActor

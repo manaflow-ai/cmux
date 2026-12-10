@@ -101,9 +101,6 @@ struct AgentRaceSheet: View {
         if let error = model.error {
             Section {
                 Text(error).foregroundStyle(.secondary).textSelection(.enabled)
-                Button(RaceText.retry) { Task { await model.refresh() } }
-                    .disabled(model.loading || model.busy)
-                    .accessibilityIdentifier("chat.race.retry")
             }
         }
     }
@@ -139,7 +136,9 @@ struct AgentRaceSheet: View {
             }
             if race.canCancel {
                 Section {
-                    Button(RaceText.cancel, systemImage: "stop.circle", role: .destructive) {
+                    Button(race.needsCleanupRetry ? RaceText.retry : RaceText.cancel,
+                           systemImage: race.needsCleanupRetry ? "arrow.clockwise" : "stop.circle",
+                           role: .destructive) {
                         Task { await model.cancel(race.id) }
                     }
                     .disabled(model.busy)
@@ -170,6 +169,7 @@ private enum RaceText {
     static let open = String(localized: "mobile.race.openCandidate", defaultValue: "Open chat", bundle: .module)
     static let winner = String(localized: "mobile.race.openWinner", defaultValue: "Open winning chat", bundle: .module)
     static let cancel = String(localized: "race.cancel", defaultValue: "Cancel race", bundle: .module)
+    // retry-prompt-ok: Retrying cleanup can stop retained child sessions.
     static let retry = String(localized: "mobile.race.retry", defaultValue: "Retry", bundle: .module)
     static let unavailable = String(localized: "mobile.race.unavailable", defaultValue: "Model races are unavailable for this chat.", bundle: .module)
 

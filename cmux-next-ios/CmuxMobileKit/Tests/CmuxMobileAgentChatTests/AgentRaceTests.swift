@@ -35,7 +35,9 @@ import Testing
         func cancelRace(_ id: String) async throws -> AgentModelRace {
             cancellations.append(id)
             if failure { throw AgentFeatureUnavailable("cancel refused") }
-            return try AgentRaceTests.race(state: "cancelled", at: 2)
+            var race = try AgentRaceTests.race(state: "cancelled", at: 2)
+            race.cleanupPending = false
+            return race
         }
         func raceEvents() -> AsyncStream<AgentRaceEvent> {
             AsyncStream {
@@ -61,6 +63,7 @@ import Testing
         #expect(race.winner?.sessionId == "child-a")
         #expect(race.candidates[1].error == "provider refused")
         #expect(race.candidates[1].sessionId == nil)
+        #expect(race.cleanupPending == nil, "older servers omit cleanupPending")
         #expect(!race.isActive)
         #expect(try Self.race(state: "reviewing").isActive)
     }
@@ -79,6 +82,32 @@ import Testing
         await model.cancel(failed.id)
         #expect(source.cancellations == [failed.id])
         #expect(model.races.first?.state == "cancelled")
+    }
+
+    @Test func cancelledRaceRetainsCleanupRetryAfterAnErrorUntilCleanupSucceeds() async throws {
+        let source = Source()
+        let model = AgentRaceStore(source: source)
+        var pending = try Self.race(state: "cancelled")
+        pending.cleanupPending = true
+        // Decode the server's new field as well as preserving old-wire compatibility above.
+        pending = try JSONDecoder().decode(AgentModelRace.self, from: JSONEncoder().encode(pending))
+        #expect(!pending.isActive)
+        #expect(pending.needsCleanupRetry)
+        #expect(pending.canCancel)
+        model.receive(pending)
+        source.failure = true
+        await model.cancel(pending.id)
+        #expect(model.error != nil)
+        #expect(!model.busy)
+        #expect(model.races.first?.needsCleanupRetry == true)
+        source.failure = false
+        await model.cancel(pending.id)
+        #expect(source.cancellations == [pending.id, pending.id])
+        #expect(model.error == nil)
+        #expect(!model.busy)
+        #expect(model.races.first?.state == "cancelled")
+        #expect(model.races.first?.cleanupPending == false)
+        #expect(model.races.first?.canCancel == false)
     }
 
     @Test func launchForwardsTaskModelsAndReviewerWithoutChangingTheirSettings() async throws {
