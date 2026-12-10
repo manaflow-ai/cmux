@@ -1353,9 +1353,9 @@ const LINK_HANDOFF_EVERY: Duration = Duration::from_secs(2);
 /// recorded for it, else the one by this process's environment. The transport's rule
 /// (`wireguard.rs`): there the link is the one key holder and acpmux takes no key lock.
 fn link_serves(home: &std::path::Path) -> bool {
-    let link_dir = crate::cli::mesh_node_key::recorded_link_dir(home)
-        .or_else(crate::wireguard::env_link_state_dir);
-    crate::cli::mesh_node_key::link_serves_node_key(link_dir.as_deref(), home)
+    let link_dir =
+        crate::mesh_node_key::recorded_link_dir(home).or_else(crate::wireguard::env_link_state_dir);
+    crate::mesh_node_key::link_serves_node_key(link_dir.as_deref(), home)
 }
 
 /// The key lock the carrier took itself, with no WireGuard transport running: held while the
@@ -1451,7 +1451,7 @@ fn node_key(
     state_dir: &std::path::Path,
     held: Arc<cmux_link::key_holder::KeyHolder>,
 ) -> Result<(Arc<cmux_link::key_holder::KeyHolder>, zeroize::Zeroizing<[u8; 32]>), String> {
-    let (_, private) = crate::cli::mesh_node_key::load_or_create_held(state_dir, &held)
+    let (_, private) = crate::mesh_node_key::load_or_create_held(state_dir, &held)
         .map_err(|e| format!("no node key: {e:#}"))?;
     Ok((held, private))
 }
@@ -1459,7 +1459,7 @@ fn node_key(
 /// The node key where a cmux link serves it, read with no lock as a Noise static key (never
 /// created: the link adopted the key, so it exists; none means the carrier stays off).
 fn linked_node_key(state_dir: &std::path::Path) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
-    crate::cli::mesh_node_key::read_noise_static(state_dir)
+    crate::mesh_node_key::read_noise_static(state_dir)
         .map_err(|e| format!("no node key to read beside the cmux link: {e:#}"))
 }
 
@@ -1562,7 +1562,7 @@ pub async fn start_configured(
     let check: KeyCheck = Arc::new(move |public: &[u8; 32]| {
         let held =
             holder.as_ref().is_none_or(|holder| holder.upgrade().is_some()) || link_serves(&home);
-        held && crate::cli::mesh_node_key::public_key_at(&home).is_some_and(|now| now == *public)
+        held && crate::mesh_node_key::public_key_at(&home).is_some_and(|now| now == *public)
     });
     let carrier = HubCarrier::with_key_check(
         Arc::new(PlatformTickets { hub: client, shown: config.shown() }),

@@ -27,6 +27,9 @@ env:
 
 jobs:
   watch:
+    # The push only registers this workflow for dispatch (.github/post-merge-checks.json): the watch runs on a
+    # dispatch or from main's weekly twin, never as a post-merge verdict on a change.
+    if: github.event_name != 'push'
     permissions:
       contents: read
     name: Post-quantum deadlines and library pins
