@@ -1,0 +1,127 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48462765039",
+  "recorded_at": "2026-12-10T03:29:37Z",
+  "reason": "cmux-tui 0ba5ec716ff3 changes the image's cmux-tui (pinned d4927703bba1)",
+  "dry_run": false,
+  "cmux_tui": "0ba5ec716ff33103a59a530639d2a3cd0719ca29",
+  "fixes": [
+    {
+      "sha": "2b4a1a792a2e829e452323edf74bea4ec2dab959",
+      "mergedAt": "2026-12-09T18:59:49-08:00",
+      "subject": "fixing=base-red-cause: browser host: a release that closes its tab is delivered; real-Chromium tests sized to the runner's CPUs (#76036)"
+    },
+    {
+      "sha": "e8b4263e09266f4a2ae242975495c6ef143a93aa",
+      "mergedAt": "2026-12-10T02:23:03Z",
+      "subject": "perf(palette): reserve score capacity (#78955)"
+    },
+    {
+      "sha": "81aee00bdec09f6e62fc3665561354aa15576cf2",
+      "mergedAt": "2026-12-09T18:03:21-08:00",
+      "subject": "feat(onboarding): polish immersive onboarding, splash audio, plans cards, and post-onboarding agents (#78786)"
+    },
+    {
+      "sha": "d1661f83d98d6c8e65e6b14feb1f7645136c1be6",
+      "mergedAt": "2026-12-10T01:50:30Z",
+      "subject": "acpmux: a segment with a megabyte line goes cold; one bad segment no longer stalls a chat store (#78477)"
+    },
+    {
+      "sha": "051b0e082160b707b47af9736a4d350ea7050847",
+      "mergedAt": "2026-12-09T17:50:13-08:00",
+      "subject": "acpmux: the phone's prompt on the owner's other Mac ends with its access, not with a new credential (T45, #77642 gaps) (#78973)"
+    },
+    {
+      "sha": "d1059e346d70bd364900dc1911a9aede9e9a97ef",
+      "mergedAt": "2026-12-09T17:48:24-08:00",
+      "subject": "feat(ssh): open native workspace from cmux ssh and wire SSH browser egress (#76980) (#77022)"
+    },
+    {
+      "sha": "2ea04ac28ca371b26bd42425cba32c67397e78eb",
+      "mergedAt": "2026-12-09T17:45:35-08:00",
+      "subject": "Ultra encoder: measurement knobs for its QP ceiling, speed and quality (#78950)"
+    },
+    {
+      "sha": "ea7d0898c40d6b3150a95c930291a50bb2b38f92",
+      "mergedAt": "2026-12-09T17:21:45-08:00",
+      "subject": "fix(daemon): a stale agent row does not let a park end the command run after it (#78920)"
+    },
+    {
+      "sha": "7ce2f20840ca0198dbddd8d1e355cec9c107e6b0",
+      "mergedAt": "2026-12-09T16:44:22-08:00",
+      "subject": "acpmux: export Codex session identity aliases (#75797)"
+    },
+    {
+      "sha": "38ad7afa24733e11a4a36a9a249d93471c3b7d35",
+      "mergedAt": "2026-12-10T00:41:00Z",
+      "subject": "cmux move: mint the bridge's first token while the app names its daemon (#78506)"
+    },
+    {
+      "sha": "d11cdd48d72c6aa831eb779feb6d100699ac136b",
+      "mergedAt": "2026-12-10T00:35:13Z",
+      "subject": "acpmux: a SendMessage-continued helper counts as work, so the idle pass stops killing it (#78717)"
+    },
+    {
+      "sha": "740f9a20398558139612359fc2e273402007c668",
+      "mergedAt": "2026-12-09T15:51:29-08:00",
+      "subject": "measure: allow the ultra guard and QP-floor host env in screen-share-vs (#78877)"
+    },
+    {
+      "sha": "f88ab6451dd040500f2f1d38ae7e2bb05d8c05d5",
+      "mergedAt": "2026-12-09T15:38:53-08:00",
+      "subject": "agent pane policy: allow the Cloud v2 icon rename, a reply's take over wait; list default.set as refused today (#78843)"
+    },
+    {
+      "sha": "91a15af7092d97ddccbd420c889908236b0dcea1",
+      "mergedAt": "2026-12-09T15:28:39-08:00",
+      "subject": "fix(acpmux): what the phone queued as the app keeps its sender and ends with its Full access (#77642)"
+    },
+    {
+      "sha": "0769ff6234e6d3053649b0a0579f3622361c3928",
+      "mergedAt": "2026-12-09T15:06:54-08:00",
+      "subject": "acpmux, Chief: the Chief's own sessions pass the saturated hold; its kept turn session survives a host restart (#78409)"
+    },
+    {
+      "sha": "0f298d74eb29d58ef03e10dd029acd8a949396a7",
+      "mergedAt": "2026-12-09T23:03:17Z",
+      "subject": "ci: make every CI venv from python3's real file, links resolved (#75659)"
+    },
+    {
+      "sha": "0fd5cd471558773ab5fef2ae15a3f861e70358d0",
+      "mergedAt": "2026-12-09T23:01:08Z",
+      "subject": "acpmux tool_inventory test: turn the Forum page on in its own settings (#78672)"
+    },
+    {
+      "sha": "2d909f0705f8bed66456758193426e7bb1839779",
+      "mergedAt": "2026-12-09T22:47:29Z",
+      "subject": "cmux-tui: handoff-gap-path4 waits on running terminals, so it runs on macOS (#78685)"
+    },
+    {
+      "sha": "88c32cab4cd6e378ad8290849d140276fc947d7b",
+      "mergedAt": "2026-12-09T14:27:06-08:00",
+      "subject": "fix(daemon): park never relaunches an interactive command (#77894)"
+    },
+    {
+      "sha": "301cdeb63783a66f778c3b6593f30bd57c7b59fa",
+      "mergedAt": "2026-12-09T14:26:13-08:00",
+      "subject": "sidebar: plan a drag's drop on an archived group so the row joins it and the group stays archived (#78231)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T03:29:37Z",
+    "snapshot_id": "sh-3c2deae0c72e415d984c758258056002",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48462765039): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "bc2d318e5c43209ad2de0d0f6d7cfd2a1496e8ca",
+    "image": "cloud-native-auto-0ba5ec71-48462765039-1",
+    "revision": "ci-48462765039-1",
+    "at": "2026-12-10T03:29:37Z"
+  },
+  "rolled_back": false
+}
