@@ -285,6 +285,12 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
+      - name: Lay ci-stable scripts/ci (RFD 0284)
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: ci-infra-overlay-*
+          merge-multiple: true
+          path: scripts/ci
       - name: Test the lane's routing and selection
         run: python3 tests/test_ci_billing_lane.py
 
@@ -296,12 +302,6 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: git fetch --no-recurse-submodules --no-tags --depth=1 origin "$BEFORE" || echo "push base $BEFORE unavailable; every billing job runs"
 
-      - name: Lay ci-stable scripts/ci (RFD 0284)
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          pattern: ci-infra-overlay-*
-          merge-multiple: true
-          path: scripts/ci
       - name: Route billing jobs
         id: route
         env:
