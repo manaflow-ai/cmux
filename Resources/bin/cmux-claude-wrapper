@@ -329,32 +329,12 @@ cmux_claude_wrapper_target_looks_like_reexec_shim() {
         # the guard was exported into the launched Claude process, and every
         # nested `claude` from a child shell hit the inherited target history
         # and exited 126. Keep the re-entry classification when the launcher
-        # names the bare `claude` command anywhere: a spawn/lookup line that
-        # also carries the token, or an assignment of the bare token to a name.
+        # names the bare `claude` command anywhere, including a fallback such
+        # as `process.env.AGENT || "claude"` that a later spawn line resolves.
         case "$first_line" in
             *node*|*Node*)
-                local node_line claude_reentry=false
-                while IFS= read -r node_line; do
-                    case "$node_line" in
-                        *'=claude'*|*'="claude"'*|*"='claude'"*|*'= "claude"'*|*"= 'claude'"*)
-                            claude_reentry=true
-                            break
-                            ;;
-                    esac
-                    case "$node_line" in
-                        *exec*|*spawn*|*which*|*'command -v'*)
-                            case "$node_line" in
-                                *claude*)
-                                    claude_reentry=true
-                                    break
-                                    ;;
-                            esac
-                            ;;
-                    esac
-                done <<< "$snippet"
-                if [[ "$claude_reentry" != true ]]; then
-                    return 1
-                fi
+                local bare_claude='(^|[^[:alnum:]_-])claude([^[:alnum:]_-]|$)'
+                [[ "$snippet" =~ $bare_claude ]] || return 1
                 ;;
         esac
         local launcher_line
