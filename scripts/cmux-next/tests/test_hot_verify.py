@@ -3269,8 +3269,8 @@ class GithubRefsSeedTest(unittest.TestCase):
         digest = hashlib.sha256(b'{"CARGO_PROFILE_RELEASE_STRIP":"true","CARGO_PROFILE_RELEASE_OPT_LEVEL":"3"}')
         for rel in ["/crates/cmux-github-refs/Cargo.toml", "/rust-toolchain.toml",
                     "/crates/cmux-github-refs/src/ffi.rs", "/crates/cmux-github-refs/src/lib.rs"]:
-            digest.update(rel.encode()).update(b"\0")
-            digest.update((tui / rel.lstrip("/")).read_bytes()).update(b"\0")
+            digest.update(rel.encode() + b"\0")
+            digest.update((tui / rel.lstrip("/")).read_bytes() + b"\0")
         return digest.hexdigest()[:16]
 
     def test_a_workspace_generator_head_gets_the_wasm_built_outside_the_workspace(self):
