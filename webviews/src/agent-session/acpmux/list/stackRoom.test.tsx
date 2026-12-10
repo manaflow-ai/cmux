@@ -1131,9 +1131,9 @@ for (const list of ["shipped", "anchored"] as const) {
         const plays = playsOnThread();
         try {
           await act(async () => {
-          fieldGrows(chat.stack.field, 62);
-          await nextFrame();
-        });
+            fieldGrows(chat.stack.field, 62);
+            await nextFrame();
+          });
           expect(plays.list.length).toBe(1);
           await chat.wheelBy(-600);
           expect(plays.calls).toEqual(HELD);
@@ -1154,9 +1154,9 @@ for (const list of ["shipped", "anchored"] as const) {
         const plays = playsOnThread();
         try {
           await act(async () => {
-          fieldGrows(chat.stack.field, 62);
-          await nextFrame();
-        });
+            fieldGrows(chat.stack.field, 62);
+            await nextFrame();
+          });
           await chat.wheelBy(-600);
           const before = chat.tops();
           // The field lands, and the stack reports its height once more.
@@ -1175,9 +1175,9 @@ for (const list of ["shipped", "anchored"] as const) {
         const plays = playsOnThread();
         try {
           await act(async () => {
-          fieldGrows(chat.stack.field, 62);
-          await nextFrame();
-        });
+            fieldGrows(chat.stack.field, 62);
+            await nextFrame();
+          });
           await chat.wheelBy(-600);
           const before = chat.tops();
           // fixed-wait: the quiet window itself (HELD_RISE_QUIET_MS) is the input under test.
