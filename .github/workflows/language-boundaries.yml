@@ -23,7 +23,7 @@ permissions: {}
 
 concurrency:
   group: language-boundaries-${{ github.event.pull_request.number }}
-  cancel-in-progress: ${{ github.event.action != 'labeled' && github.event.action != 'unlabeled' }}
+  cancel-in-progress: true
 
 env:
   # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).

@@ -254,6 +254,12 @@ def label_triggered(doc: dict) -> bool:
 NO_LABEL_CANCEL = "github.event.action != 'labeled' && github.event.action != 'unlabeled'"
 
 
+# Label-triggered workflows that keep a label event's cancel, and why; every other one is ratcheted.
+LABEL_CANCEL_EXEMPT: dict[str, str] = {
+    "language-boundaries.yml": "changing the boundary check needs Leo",
+}
+
+
 def concurrency_blocks(doc: dict) -> list[tuple[str, object]]:
     """(job or '<workflow>', cancel-in-progress) for every concurrency block of DOC."""
     blocks = []
@@ -373,7 +379,7 @@ def main() -> int:
         failures.append("cmux-next.yml: a push no longer cancels the older head's run")
     if not label_cancel_failures("selftest.yml", {"concurrency": {"group": "g", "cancel-in-progress": True}}):
         failures.append("label_cancel_failures: a bare cancel-in-progress: true reads as safe")
-    for name in sorted(found):
+    for name in sorted(found - set(LABEL_CANCEL_EXEMPT)):
         doc = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
         failures.extend(label_cancel_failures(name, doc))
 
