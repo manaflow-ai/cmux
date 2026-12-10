@@ -219,7 +219,7 @@ test("folded work stays between the header and final answer while they move", as
 });
 
 test("a long fold resolves on the settle, its frames under the bound up to what the straight line fits", async () => {
-  // Leo, 2026-11-11, on the long fold that ran up to 1.2 s: "It looks like the f***ing Star Wars
+  // Leo, 2026-11-11, on the long fold that ran up to 1.2 s: "It looks like the Star Wars
   // scroll-up animation ... it should not be slow." Every fold now ends with the settle; review of
   // #40350 (F1) still holds where the straight line can: no 120 Hz frame past the bound.
   const { turnEndFoldTiming } = await import("./turnEndFold");

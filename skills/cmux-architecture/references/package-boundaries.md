@@ -55,15 +55,19 @@ Vendored third-party directories may keep their upstream ignore policy. CI runs
 
 ## Feature flags
 
-A feature flag means a remote PostHog runtime flag. Unless the user explicitly
-asks for a compile-time flag, local setting, or environment variable, declare it
-with a `FLAG(key: …)` comment in Swift (or in `web/app/lib/feature-flags.ts` for
-web) with an owner, a `reviewBy` date and `defaultWhenUnavailable`, evaluate it
-in one place, give it live update behavior, and add focused tests.
-`scripts/lint-feature-flags.py` enforces the naming, ownership, review-date,
-default and single-evaluation rules, and keys in
-`scripts/retired-feature-flags.txt` may never return. A local override may
-support dogfood but must not be the production control plane.
+In `cmux-next`, a feature flag means a self-hosted PlanetScale Vitess (`cmux-next-vitess`)
++ Cloudflare Worker (`cmux-api`) runtime flag evaluated via `CmuxFeatureFlags` /
+`CmuxFeatureFlagsStore` and controlled with `scripts/cmux-flags` or the MCP server
+(`scripts/cmux-next/flags/mcp.ts`); see `docs/cmux-next/feature-flags.md`. Do **not**
+create, query, or wire PostHog feature flags for `cmux-next` (PostHog is only an analytics
+funnel sink fed by our Worker's exposure and event bridge). Unless the user explicitly
+asks for a compile-time flag, local setting, or environment variable, declare the flag
+with a `FLAG(key: …)` comment in `CmuxFeatureFlags.swift` with an owner, a `reviewBy`
+date and `defaultWhenUnavailable`, evaluate it in one place, give it live update behavior,
+and add focused tests. `scripts/lint-feature-flags.py` enforces the naming, ownership,
+review-date, default and single-evaluation rules, and keys in
+`scripts/retired-feature-flags.txt` may never return. A local `CMUX_FEATURE_FLAGS`
+override may support dogfood but must not be the production control plane.
 
 ## pbxproj wiring
 

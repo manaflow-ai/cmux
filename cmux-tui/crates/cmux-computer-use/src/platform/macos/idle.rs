@@ -16,6 +16,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use super::sys;
+use crate::desktop::Point;
 use crate::engine::PersonActivity;
 use crate::takeover::{IdleClock, IdlePoll};
 
@@ -75,4 +77,15 @@ impl IdleClock for HidIdle {
 
 pub fn person_activity() -> Arc<dyn PersonActivity> {
     Arc::new(IdlePoll(HidIdle))
+}
+
+/// Where the person's real pointer is (global desktop points, top-left
+/// origin): where a new agent cursor starts ([`super::overlay`]) and what
+/// the takeover check compares with a target window.
+pub(super) fn pointer_location() -> Option<Point> {
+    // SAFETY: a null source makes a plain event at the pointer; released by Cf.
+    let event = sys::Cf::created(unsafe { sys::CGEventCreate(std::ptr::null()) })?;
+    // SAFETY: event is a live CGEvent.
+    let at = unsafe { sys::CGEventGetLocation(event.ptr()) };
+    Some(Point { x: at.x, y: at.y })
 }

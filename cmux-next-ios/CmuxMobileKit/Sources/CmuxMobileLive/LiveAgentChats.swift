@@ -253,12 +253,7 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
     /// bounded, rather than refused at once.
     private func readyAcpmux(_ macID: String) async throws -> AcpmuxHub {
         guard canManage(on: macID) else { throw WorkspaceCreationError("Not connected") }
-        guard let acpmux else {
-            throw WorkspaceCreationError("Agents on this Mac aren't connected. Try again in a moment.", isForPerson: true)
-        }
-        if !acpmux.isReady, !(await acpmux.waitUntilReady(timeout: acpmux.readyGrace, clock: ContinuousClock())) {
-            throw WorkspaceCreationError("Agents on this Mac aren't connected. Try again in a moment.", isForPerson: true)
-        }
+        guard let acpmux = await readyAgents() else { throw WorkspaceCreationError(Self.agentsAway, isForPerson: true) }
         return acpmux
     }
 
@@ -273,7 +268,7 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
     private func listedTab(_ id: String, workspace: String) async throws -> WorkspaceTab {
         let tree = try await sync.listNow()
         guard let tab = tree.workspaces.first(where: { $0.id == workspace })?.tabs.first(where: { $0.id == id })
-            ?? tree.workspaces.flatMap(\.tabs).first(where: { $0.id == id }) else {
+            ?? tree.workspaces.first(where: { $0.tabStubs.contains { $0.id == id } })?.tabs.first(where: { $0.id == id }) else {
             throw WorkspaceCreationError("The new tab didn't appear on the Mac")
         }
         return tab
@@ -321,13 +316,13 @@ extension LiveWorkspaceCreationBackend: TerminalChatBackend {
     }
 
     /// The Mac's adopt (`AgentPaneAdopt.reply` with `watch`), in the terminal's folder when known
-    /// (acpmux otherwise reads it from the harness's own record), under the asking policy every
-    /// chat a phone starts has.
+    /// (acpmux otherwise reads it from the harness's own record). No policy, as the Mac's own adopt:
+    /// the Mac's start level decides, never a phone-only asking floor (T45, Aziz:
+    /// "Everything should be allowed by default").
     nonisolated static func terminalChatParams(harness: String, session: String, cwd: String?) -> JSONValue {
         var params: [String: JSONValue] = [
             "mcpServers": .array([]),
             "_meta": .object(["acpmux": .object([
-                "policy": .string("ask"),
                 "adopt": .object(["harness": .string(harness), "agentSessionId": .string(session), "watch": .bool(true)]),
             ])]),
         ]

@@ -1,5 +1,5 @@
 // One "While you were away" card per chat (Leo, 2026-11-11, of a chat with eight stacked recaps
-// that all said the same thing: "oh shit this is way too much"). acpmux now keeps one recap per
+// that all said the same thing: "oh stuff this is way too much"). acpmux now keeps one recap per
 // chat and writes none that says nothing new (`hub/away_recap.rs`); a chat logged before that
 // still holds a recap per return. Drawn here, only the newest recap shows, and none at or before
 // one the person dismissed on this device (recapDismissed.ts): dismissing the newest never brings

@@ -829,6 +829,8 @@ impl Inner {
         if !Self::retire(this, connection) {
             return;
         }
+        // Its worker went with it: no session it listed acts now (the menu bar lists none).
+        Self::note_activity(this, &Value::Null);
         let upgraded = std::mem::take(&mut *lock(&this.upgrade_pending));
         if connection.quit.load(std::sync::atomic::Ordering::Relaxed)
             || Self::quit_standing(this, connection.record.epoch())
@@ -1090,17 +1092,14 @@ impl crate::mux::Mux {
             return;
         };
         let mux = Arc::downgrade(self);
+        // Only sessions whose owner lives reach the app (computer_use_reaper.rs); while one
+        // acts, its live preview reaches the app from the worker.
         self.remote_host.on_activity(Arc::new(move |payload| {
             if let Some(mux) = mux.upgrade() {
-                // An agent acts: its live preview reaches the app from the worker.
-                let acting = payload
-                    .get("sessions")
-                    .and_then(Value::as_array)
-                    .is_some_and(|s| !s.is_empty());
-                mux.emit(crate::MuxEvent::ComputerUseActivity(Arc::new(payload)));
-                if acting {
-                    mux.ensure_computer_use_preview();
-                }
+                mux.relay_computer_use_activity(
+                    crate::computer_use_reaper::Source::Remote,
+                    payload,
+                );
             }
         }));
         self.remote_host.configure(paths_for(daemon_socket, &state_root), Arc::downgrade(self));

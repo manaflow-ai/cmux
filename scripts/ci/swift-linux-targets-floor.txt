@@ -6,4 +6,7 @@
 #   CmuxMobileKit, CmuxConversation and CmuxMobileBilling and deleted CmuxMobileDesignCore and its tests (the
 #   11-22 code has no such target); no target that still exists left Linux. Generate the list on Linux: the
 #   CmuxVNC and CmuxSentryTelemetry manifests drop targets only under `#if os(Linux)`.
-139
+# 139 -> 109: #73745 put the Linux gating back on CmuxConversation, CmuxMobileBilling and CmuxMobileKit, so 30 of
+#   the 34 put-back targets #73778 listed are no longer in those packages' Linux shapes (`--verify` failed on
+#   every base run after it). No target that built on Linux before #73277 left Linux.
+109

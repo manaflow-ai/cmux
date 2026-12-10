@@ -33,7 +33,7 @@ jobs:
   verify:
     name: GhosttyKit release check
     if: ${{ vars.CI_POST_MERGE_GHOSTTYKIT == 'on' && (inputs.only == '' || inputs.only == 'verify') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     timeout-minutes: 20
     steps:
       - name: Checkout repository

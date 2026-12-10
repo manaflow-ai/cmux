@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Where every pull request job for feat-cmux-next declares its inputs, and the fixer for the ones that do not.
 
-Leo, 2026-11-21: "we have auto fixers and we have the fucking like proper fucking routers ourselves. And we have just
-a ton of skips and just only the fucking most absolutely necessary and possibly relevant bits." A job a diff cannot
+Leo, 2026-11-21: "we have auto fixers and we have the like proper routers ourselves. And we have just
+a ton of skips and just only the most absolutely necessary and possibly relevant bits." A job a diff cannot
 affect should not run; for that each job has to say what it reads. A job of a workflow that a pull request to
 feat-cmux-next starts (pull_request or pull_request_target, with no branch filter or one that takes feat-cmux-next)
 is declared by the first of these that names it:

@@ -130,9 +130,6 @@ public final class AgentPaneSeedSource {
     public var workspaceContext = false
     /// A Sandboxed send that already ended, shown by this new page (``AgentPaneSeed/sandboxResult``).
     public var sandboxResult: AgentPaneSeed.SandboxResult?
-    /// This new page is a Mac tab's own again after the Cloud chat it showed in place went: it says so
-    /// (``AgentPaneView/showCloudChatEnded(machine:promptBack:)``, cmux#55066), naming the machine.
-    public var cloudChatEnded: (machine: String?, promptBack: Bool)?
     /// Runs once, when ``take()`` hands the page the seed's draft (not when the source is made: a host
     /// that fails before its handshake never takes it).
     public var onDraftTaken: (() -> Void)?
@@ -184,6 +181,19 @@ public final class AgentPaneSeedSource {
             && value.adopt == nil && value.surface == nil
             && value.harness == nil && value.model == nil && value.mode == nil && value.effort == nil && value.hostedMcpServers == nil && value.host == nil && value.folderNeeded == nil && value.pastChat == nil && !value.showsHarnesses
             && !value.picksCloud && value.cloudStartHandoff == nil
+    }
+
+    /// A page that answered its handshake already can take this seed (``AgentPaneSeedAdopter``): it is known now
+    /// (no read from another tab, no hand-off still to come) and holds only what such a page takes from its adopt
+    /// event: a folder, a draft, a prompt with its attachments, a harness, a model, an effort. Anything a handshake
+    /// alone carries or starts (an outside chat to resume, past turns, another machine, a surface, a Cloud pick or
+    /// hand-off, a missing folder, the workspace context, a first-prompt hold) keeps the chat on a page of its own.
+    public var handsAfterHandshake: Bool {
+        guard read == nil, lateDraft == nil, sandboxResult == nil, firstPromptHold == nil,
+              !workspaceContext, folderNeeded == nil, surface == nil, let value else { return false }
+        return value.adopt == nil && value.surface == nil && value.host == nil && value.mode == nil && value.hostedMcpServers == nil
+            && value.folderNeeded == nil && value.pastChat == nil && !value.showsHarnesses && !value.picksCloud
+            && value.cloudStartHandoff == nil && value.autoCloudStartKey == nil && value.sandboxResult == nil && value.revealTurn == nil
     }
 
     /// The seed names a chat of this Mac: an outside chat it resumes (`adopt`) or a past chat of

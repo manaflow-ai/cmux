@@ -33,6 +33,20 @@ export function loadNewTab(): Promise<NewTabModules> {
   return pending;
 }
 
+export function shouldEagerLoadNewTab(
+  win: { __cmuxNewTabContext?: unknown } | undefined = typeof window === "undefined"
+    ? undefined
+    : (window as { __cmuxNewTabContext?: unknown }),
+): boolean {
+  return win?.__cmuxNewTabContext !== undefined;
+}
+
+// When the host injected New Tab context at document start, kick off the New Tab chunk immediately
+// in parallel with React boot instead of waiting for LazyNewTabScreen to mount.
+if (shouldEagerLoadNewTab()) {
+  void loadNewTab().catch(() => undefined);
+}
+
 /// Loads the chunk at the first idle moment after the page has drawn (no-op once loaded).
 export function preloadNewTabWhenIdle(): void {
   if (loaded || pending || typeof window === "undefined") return;

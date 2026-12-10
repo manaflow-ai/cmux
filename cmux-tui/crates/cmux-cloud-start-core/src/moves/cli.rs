@@ -24,9 +24,6 @@ pub const DEFAULT_TIMEOUT_SECONDS: u64 = 30 * 60;
 /// 30 minutes of [`DEFAULT_TIMEOUT_SECONDS`], with the composer's start card silent all along.
 pub const START_CHAT_LEDGER_TIMEOUT_SECONDS: u64 = 60;
 
-/// `link project stop`: a signal to a process group of this Mac and two file removals, no network.
-pub const PROJECT_STOP_TIMEOUT_SECONDS: u64 = 10;
-
 /// `link start-chat preflight`: its count stops at the copy's limits, so a huge folder answers in
 /// seconds; two minutes covers a slow disk, and past it the start goes on to the copy's own count.
 pub const START_CHAT_PREFLIGHT_TIMEOUT_SECONDS: u64 = 120;
@@ -46,8 +43,11 @@ pub struct Answer {
     pub transfer_id: Option<String>,
     /// `link sync pull`'s `sync_conflict`: the paths changed on both sides.
     pub conflicts: Vec<String>,
-    /// `link agent move`'s `machine_outdated`: the daemon it is about, `source` or `target`.
+    /// `link agent move`'s `machine_outdated` or call refusal: the daemon it is about, `source` or `target`.
     pub side: Option<String>,
+    /// `link agent move`: the step that failed (`state`, `gate`, `bulk_sync`, `connect`, `begin`,
+    /// `frozen_sync`, `receive`, `copy`, `finish`, `commit`, `give_back`, `resolve`).
+    pub failed_step: Option<String>,
     /// `link machine update`: whether the machine's cmux-tui changed.
     pub updated: bool,
     /// `link machine update`: the build the machine runs after it; with
@@ -174,6 +174,7 @@ pub fn parse(output: &Output) -> (Answer, Option<Map<String, Value>>) {
             _ => Vec::new(),
         },
         side: string(&object, "side"),
+        failed_step: string(&object, "failed_step"),
         updated: boolean(&object, "updated").unwrap_or(false),
         build: string(&object, "build"),
         not_older: boolean(&object, "not_older").unwrap_or(false),
@@ -460,12 +461,6 @@ pub enum Call {
         local: String,
         remote: String,
     },
-    /// `link project stop --at REMOTE`: ends the folder server this Mac started for the push of a
-    /// move that then failed before the chat moved, so it does not outlive the move (it served the
-    /// machine a folder no chat reads). A move whose outcome is unknown keeps it: a rerun finishes there.
-    ProjectStop {
-        remote: String,
-    },
     /// `link seed fetch --find-root` (Transfer to This Mac): the first copy of the machine's folder
     /// of a chat in a new folder here; `adopt` (the chat moves here) keeps the sync records.
     TransferFetch {
@@ -748,11 +743,6 @@ pub fn invocation(call: &Call) -> Invocation {
         Call::SeedPush { socket, local, remote } => {
             plain(words(&["link", "seed", "push", "--socket", socket, local, remote]))
         }
-        Call::ProjectStop { remote } => Invocation {
-            args: words(&["link", "project", "stop", "--at", remote]),
-            timeout_seconds: Some(PROJECT_STOP_TIMEOUT_SECONDS),
-            min_timeout_seconds: None,
-        },
         Call::TransferFetch { socket, local, remote, adopt } => {
             let mut args =
                 words(&["link", "seed", "fetch", "--socket", socket, local, remote, "--find-root"]);
@@ -1123,6 +1113,7 @@ pub fn read(reading: Reading, output: &Output) -> Value {
             if let Some(refusal) = verdict.refusal() {
                 reply.insert("refusal".into(), Value::String(refusal.to_owned()));
             }
+            super::target_ask::name_agent(object.as_ref(), &mut reply);
             reply.insert("verdict".into(), to_value(&verdict));
         }
         Reading::Reservation => {

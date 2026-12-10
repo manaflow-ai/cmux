@@ -126,13 +126,21 @@ impl Mux {
         let StripRequest { mutation, operation, fingerprint, expected_revision } = request;
         // What the commit wrote that the presentation cache holds.
         let written = std::cell::RefCell::new(None);
+        // The tab, when the commit wrote one of the two fields of it that a tree lists (its
+        // attention mark, its browser's owner): its `tab-changed` goes out after the commit.
+        // Zoom, icon, the unread mark, the back and forward lists and emulation are no tree
+        // field (`pane_json`), so a commit of only those sends no tree event: it sent
+        // `tree-changed` for each, and every delta client read the whole tree again.
+        let tree_tab = std::cell::Cell::new(None);
         let committed = self.commit_state_refreshing(
             &mutation,
             &operation,
             &fingerprint,
             expected_revision,
-            true,
+            false,
             |transaction, state| {
+                let surface =
+                    self.resolve_in_state(state, crate::ResourceTarget::Tab, &selectors)?.tab;
                 let (tab, browser, update) =
                     self.tab_record_update(state, &selectors, update.clone())?;
                 // No stored row of this tab yet: write nothing here (an
@@ -154,16 +162,25 @@ impl Mux {
                     None => None,
                 };
                 let owner = browser.zip(update.owner);
-                *written.borrow_mut() = Some((tab, attention, owner));
+                *written.borrow_mut() = Some((tab, attention, owner, surface));
                 Ok(StateChanges::new(value, changes))
             },
             |_| {
-                if let Some((tab, attention, owner)) = written.take() {
+                // Runs only for a commit that was applied (not a replay, not unchanged).
+                if let Some((tab, attention, owner, surface)) = written.take() {
+                    if attention.is_some() || owner.is_some() {
+                        tree_tab.set(surface);
+                    }
                     self.patch_tab_presentation(&tab, attention, owner);
                 }
                 Ok(())
             },
         );
+        if let Some(surface) = tree_tab.get() {
+            // After the registry lock is released, with the cache already patched: the delta's
+            // entity carries the new mark or owner.
+            self.emit_tab_changed(surface);
+        }
         let commit = match committed {
             Ok(commit) => commit,
             Err(error) if error.is::<TabRowNotStored>() => {

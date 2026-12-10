@@ -2,7 +2,7 @@ import CoreGraphics
 @testable import CmuxNextSidebar
 import Testing
 
-/// Leo, 2026-11-29: "man what the fuck is happening with cmux everything is lagging to absolute fucking bits". A
+/// Leo, 2026-11-29: "man what is happening with cmux everything is lagging to absolute bits". A
 /// relayout of the list asks Rust again only for the lists and machines that changed: his 729-machine NIGHTLY spent 63
 /// of its 162 list-relayout samples encoding every list's folds and every machine to JSON on each pass.
 @MainActor struct SidebarRustReplyCacheTests {

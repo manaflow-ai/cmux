@@ -78,19 +78,8 @@ struct PaneCloseMotionTests {
             return 240
         }
 
-        var widthIntents: [(ColumnID, Double)] {
-            intents.compactMap { intent in
-                guard case let .setColumnWidth(column, _, width, _, .ended) = intent else { return nil }
-                return (column, width)
-            }
-        }
-
-        var ratioIntents: [(SplitID, Double)] {
-            intents.compactMap { intent in
-                guard case let .setSplitRatio(split, ratio, _, .ended) = intent else { return nil }
-                return (split, ratio)
-            }
-        }
+        var widthIntents: [(ColumnID, Double)] { intents.flatMap(\.endedWidthChanges) }
+        var ratioIntents: [(SplitID, Double)] { intents.flatMap(\.endedRatioChanges) }
 
         func tearDown() { window.closeAfterTest() }
     }
@@ -157,14 +146,18 @@ struct PaneCloseMotionTests {
         #expect(screen.intents.isEmpty)
     }
 
-    /// An accepted close yields to the next snapshot (asked after the close committed): a daemon
-    /// that kept the pane shows it again instead of hiding it for good.
+    /// Pre-settlement snapshots keep hiding the closing pane, while the first snapshot after `settlePaneClose` clears
+    /// the hold so a pane kept by the daemon (concurrent tab add, partial double close, or timeout) is never stuck hidden.
     @Test func aSettledCloseYieldsToTheNextSnapshot() throws {
         let screen = Screen(.splits(Self.row))
         defer { screen.tearDown() }
         let close = try #require(screen.close("p2"))
+        screen.show(Self.row)
+        #expect(screen.model.isClosing("p2"))
+        #expect(screen.model.screens.first?.layout.contains("p2") == false)
         screen.model.settlePaneClose(close)
         screen.show(Self.row)
+        #expect(!screen.model.isClosing("p2"))
         #expect(screen.model.screens.first?.layout.contains("p2") == true)
     }
 
@@ -195,7 +188,7 @@ struct PaneCloseMotionTests {
         LayoutColumn(id: "c2", width: 0.5, root: .leaf("p2")),
     ]
 
-    /// Leo 2026-10-25: "we should never block shit on the tab animation". The right column's only
+    /// Leo 2026-10-25: "we should never block stuff on the tab animation". The right column's only
     /// pane stayed, empty, until the daemon's tree without it came back, while its strip played the
     /// tab's close; it leaves with its column in the key's turn now: the focus goes left, the column
     /// left takes its final width in that turn, and it moves from the key's first frame.

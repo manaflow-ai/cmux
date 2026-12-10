@@ -1583,10 +1583,16 @@ fn extend(
 /// target may be outside the head.
 fn head_files(manifest: &cmux_projection::manifest::Manifest) -> Vec<String> {
     use cmux_projection::manifest::Kind;
-    (1..u32::try_from(manifest.len()).unwrap_or(u32::MAX))
-        .filter(|index| manifest.entry(*index).is_some_and(|entry| entry.kind == Kind::File))
-        .map(|index| manifest.path_of(index))
-        .collect()
+    // `"/"` marks the root directory's immediate entries as present in the head mount, so shallow
+    // root listings (`LS`, `Glob("*")`) and root file reads go ahead immediately while deeper
+    // subtrees still wait for the full extend.
+    let mut lines = vec![String::from("/")];
+    lines.extend(
+        (1..u32::try_from(manifest.len()).unwrap_or(u32::MAX))
+            .filter(|index| manifest.entry(*index).is_some_and(|entry| entry.kind == Kind::File))
+            .map(|index| manifest.path_of(index)),
+    );
+    lines
 }
 
 /// Marks the folder's sync barrier ready, when a `"head": true` dial left it held at the head.

@@ -2,11 +2,12 @@
 
 import PackageDescription
 
-// The one spinner of the cmux surfaces outside CmuxNextDesign (the iPhone app, the shared Home and
-// Screen packages): a thin arc that turns clockwise once per spinner period, the period every
-// cmux spinner turns at (schemas/motion-scale/motion-scale.json `spinner`; Leo 2026-11-07: "Let's
-// have all our spinners go at that speed."). The macOS app's own spinners draw the same arc in
-// CmuxNextDesign's StatusIndicatorLayer on the same period.
+// The one spinner family of the cmux surfaces outside CmuxNextDesign (the iPhone app, the shared
+// Home and Screen packages): on the phone spokes, or dots for an agent at work; on the Mac the
+// classic arc. Each moves on the spinner period, the period every cmux spinner turns at
+// (schemas/motion-scale/motion-scale.json `spinner`; Leo 2026-11-07: "Let's have all our spinners
+// go at that speed."). The macOS app's own spinners draw the same classic arc in CmuxNextDesign's
+// StatusIndicatorLayer on the same period.
 let package = Package(
     name: "CmuxSpinner",
     defaultLocalization: "en",

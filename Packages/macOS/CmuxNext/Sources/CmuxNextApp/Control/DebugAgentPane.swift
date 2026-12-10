@@ -37,7 +37,7 @@ import WebKit
 /// `select_session` (`session`), `pick_folder` (`cwd`: the folder chip's pick), `compose_send` (`text`: the
 /// composer's own Return, so a new chat with Cloud picked starts on a Cloud machine), `run_mode` (`mode`:
 /// `persistent`, `sandboxed` or `cloud`, the run row's pick; omitted reads it), `answer_permission` (`option`, `allow`,
-/// `decision`), `toast` (`text`: a pane toast), `open_changes` (the latest turn's changes view), `set_files` (`paths`, `selector` default
+/// `decision`), `toast` (`text`: a pane toast), `open_changes` (the latest turn's changes view), `drop_files` (`paths`: a Finder drop), `set_files` (`paths`, `selector` default
 /// `.acpmux-attach-input`: the composer's file input gets those files as a pick in Chromium's open panel),
 /// `models` (the harness's models), `set_model` (`model`, `effort`), `layout_watch` (`ms`, `tolerance`; layoutWatch.ts),
 /// `readiness` (page body, transcript and composer metrics), `cloud_auth` (the native
@@ -187,8 +187,8 @@ enum DebugAgentPane {
         if action == "click" {
             return await DebugAgentPaneClick.click(params, pane: pane, view: view, services: services)
         }
-        if action == "set_files" {
-            return .object(["pane": .string(pane), "error": await view.debugSetFiles(selector: params["selector"]?.stringValue ?? ".acpmux-attach-input", paths: params["paths"]?.arrayValue?.compactMap(\.stringValue) ?? []).map(JSONValue.string) ?? .null]) }
+        if action == "set_files" || action == "drop_files" { let paths = params["paths"]?.arrayValue?.compactMap(\.stringValue) ?? [] // drop_files: a Finder drop's two halves (AgentPaneView+DropFocus.swift)
+            return .object(["pane": .string(pane), "error": await (action == "drop_files" ? view.debugDropFiles(paths: paths) : view.debugSetFiles(selector: params["selector"]?.stringValue ?? ".acpmux-attach-input", paths: paths)).map(JSONValue.string) ?? .null]) }
         if action == "hover" { return await DebugAgentPaneClick.hover(params, pane: pane, view: view) }
         if action == "pacer" { return .object(["pane": .string(pane), "pacer": JSONValue(foundation: view.debugPacerState) ?? .null]) }
         if action == "inspector" || action == "menu_item" { return action == "inspector" ? await view.debugToggleInspector(open: params["open"]?.boolValue, pane: pane) : view.debugRunMenuItem(title: params["title"]?.stringValue ?? "", pane: pane) }
