@@ -835,6 +835,7 @@
         "Wait for the macOS matrix job's verdict": {"nightly_only": "waits for this run's macos-matrix-nightly job, which launches the final notarized DMG in a VM of each supported macOS on the VM host, and fails closed on anything but its pass; only a release run has a DMG (tests/test_ci_macos_matrix_gate.py runs the wait on fixtures)"},
         "Package unsigned app for signer shadow": {"plumbing": true},
         "Record unsigned app digest for signer shadow": {"plumbing": true},
+        "Sign a copy on the fleet's sign workers (shadow)": {"nightly_only": "submits the prepared app to the fleet sign workers under the nightly-next OIDC pin (audience cmux-nightly-sign), which a pull request cannot mint"},
         "Refuse stray processes before the Sparkle key": {"nightly_only": "reads the signing Mac's own process table (ps -E, lsof); tests/test_refuse_stray_processes.py runs scripts/ci/refuse_stray_processes.py on fixtures and on a real detached child"},
         "Put this build's appcast and deltas beside the final DMG": {"plumbing": true},
         "Derive Sparkle public key from private key": {"nightly_only": "derives key from Sparkle private key"},
