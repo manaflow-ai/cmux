@@ -421,17 +421,3 @@ test("a recovered mark lands as soon as the later turn's answer streams in, not 
   const next = turnViewFrom([...base, answer("a2", 240_000)], folds, { now: 300_000, working: true }, first);
   expect(next.rows.find((row) => row.id === "s1")!.recovered).toBe(true);
 });
-
-// The continuation thinks before it writes: acpmux ends the wait then, so no red card over its thought.
-test("capacity: no red card once the continuation thinks, before it writes", async () => {
-  const failedTurn = [prompt("p1", 1_000, { turnId: "t1" }), summary("s1", 2_000, { turnId: "t1" })];
-  const thought = { kind: "thought" as const, text: "Reading the README headings", startedAt: 40_000, endedAt: 40_000 };
-  const thinking: AcpmuxRow = { id: "act-2", version: 1, at: 40_000, kind: "activity", items: [thought] };
-  const [failed] = footers([...failedTurn, prompt("p1~resume-1", 35_000, { incoming: { kind: "hidden" } }), thinking]);
-  expect(failed!.recovered).toBe(true);
-  await act(async () => root.render(<TurnFooter row={failed!} />));
-  expect(host.querySelector(".cv-turn-error")).toBeNull();
-  // It fails again and its thought folds away: the first card stays gone, the new one draws.
-  const again = footers([...failedTurn, prompt("p1~resume-1", 35_000), thinking, summary("s2", 50_000)]);
-  expect(again.map((row) => row.recovered)).toEqual([true, undefined]);
-});

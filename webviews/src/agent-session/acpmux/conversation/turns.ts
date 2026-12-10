@@ -508,7 +508,7 @@ export type TurnView = {
   /// Position of each next-step card in `rows`, with the row as its turn shaped it (`settleNextSteps`).
   nextSteps: NextStepAt[];
   /// Position of each failed turn's summary in `rows`, and the last row that shows the chat went on
-  /// (`wentOn`, or a turn's first row when its model thought or called (`modelSpoke`); `markRecovered`), -1 for none.
+  /// (`wentOn`: a completed turn summary or an answer; `markRecovered`), -1 for none.
   failures: number[];
   /// Positions of rows where the chat switched harnesses (`forked` / `failover`), with the harness
   /// that ran before each boundary (`markFailureHarnesses`).
@@ -1002,8 +1002,6 @@ export function turnViewFrom(
       firstVisible ??= at;
       visible = at;
     } else dated[at] = false;
-    // The model's thought or call is an answer too (tap.rs `from_the_model`), folded or drawn.
-    if (drawn.length && rows.slice(start + 1, end).some(modelSpoke)) lastWentOn = out.length;
     for (const row of drawn) {
       if (row.kind === NEXT_STEP && row.nextStep) nextSteps.push({ at: out.length, row });
       else if (isFailed(row)) failures.push(out.length);
@@ -1136,8 +1134,6 @@ const inferredHarnessBase = new WeakMap<AcpmuxRow, AcpmuxRow>();
 /// error message still exists… applies to all our error messages").
 const wentOn = (row: AcpmuxRow) =>
   (row.kind === "turnSummary" && row.status === "completed") || (isAnswer(row) && Boolean(row.text?.trim()));
-const modelSpoke = (row: AcpmuxRow) =>
-  row.kind === "activity" && (row.items ?? []).some((item) => item.tool || item.text?.trim());
 
 /// Marks `recovered` each failed summary the chat went on past (`wentOn`): Continue, acpmux's own
 /// continuation, a fork or a new message got an answer, so its error card (or capacity wait) is
