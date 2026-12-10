@@ -716,7 +716,7 @@ pub(super) const LOCK_WAIT_ENV: &str = "CMUX_APP_TRY_LOCK_WAIT_S";
 /// its pid and start into the file, so a waiter says at once who it waits on, and a wait that
 /// runs out ends with that holder named instead of printing nothing.
 ///
-/// Before (2026-12-09, cmux14): `cmux app try .` printed nothing for 25 minutes once and hit a
+/// Before (2026-12-09, a fleet Mac): `cmux app try .` printed nothing for 25 minutes once and hit a
 /// 15-minute timeout once; `Store::lock` was an unbounded `flock`, so a try behind a wedged
 /// earlier try (or its swap) waited forever with no output.
 pub(super) fn store_lock(root: &Path) -> Result<cmux_file_lock::FileLock, String> {
