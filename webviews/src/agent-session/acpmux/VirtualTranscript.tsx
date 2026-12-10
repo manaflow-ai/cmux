@@ -234,6 +234,7 @@ import {
 } from "./jumpUp";
 import { jumpUpButton } from "./jumpUp.experiment";
 import { experimentArm } from "../../experiments/experiment";
+import { useExperimentArm } from "../../experiments/useExperimentArm";
 import { MOTION_MS, MOTION_SEND_CURVE, MOTION_SEND_MS } from "../../motion/scale.generated";
 import { motionToken, warmMotionTokens } from "../../ui/motion/motionTokens";
 import { followShownScrollerFade, SHOWN_INK_PROPERTIES } from "../../scrollers";
@@ -1345,9 +1346,9 @@ function TranscriptView({
   /// (`experiments.chat_render_pipeline`): `off` (default) changes no row.
   const [pipelineArm] = useState(() => experimentArm(chatRenderPipeline));
   const skipSettledRows = useChatRenderPipeline() || pipelineArm === "on";
-  /// Jump up's arm (jumpUp.experiment.ts), read once: `off` (default) draws no Jump up and keeps no
-  /// place on scroll.
-  const [jumpUpOn] = useState(() => experimentArm(jumpUpButton) === "on");
+  /// Jump up's arm (jumpUp.experiment.ts), following its Settings switch so an open chat updates
+  /// without a remount. `off` (default) draws no Jump up and keeps no place on scroll.
+  const jumpUpOn = useExperimentArm(jumpUpButton) === "on";
   const chasing = followArm !== "eased";
   /// The `send` arm (the product's): only a send's rise chases; a streaming reply, arriving row and
   /// turn end move rows at once, as Claude Code's transcript only appends (Leo, 2026-11-09: "these
