@@ -86,7 +86,7 @@
       "outcome": "failure",
       "exit": 1,
       "all": true,
-      "message": "fatal: could not read Username for 'https://github.com': No such device or address; could not resolve cmux-infra refs/heads/ci-stable"
+      "message": "fatal: checked-in scripts/ci overlay was unavailable"
      }
     }
    }
@@ -106,7 +106,7 @@
       "outcome": "failure",
       "exit": 1,
       "all": true,
-      "message": "fatal: could not read Username for 'https://github.com': No such device or address; could not resolve cmux-infra refs/heads/ci-stable"
+      "message": "fatal: checked-in scripts/ci overlay was unavailable"
      }
     }
    }

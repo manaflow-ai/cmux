@@ -312,7 +312,10 @@ jobs:
           echo "cmux-infra scripts/ci: [${sha:0:12}](https://github.com/manaflow-ai/cmux-infra/commit/$sha) (checked in at .github/ci-infra.pin)" >> "$GITHUB_STEP_SUMMARY"
           work=$(mktemp -d "$RUNNER_TEMP/ci-infra.XXXXXXXX") || fail "no room for the CI script overlay"
           trap 'rm -rf "$work"' EXIT
-          find "$GITHUB_WORKSPACE" -maxdepth 4 -type d -path '*/scripts/ci' -not -path "$src" -not -path '*/node_modules/*' -prune \
+          find "$GITHUB_WORKSPACE" -maxdepth 4 \
+            -path "$src" -prune -o \
+            -path '*/node_modules/*' -prune -o \
+            -type d -path '*/scripts/ci' -print \
             > "$work/checkouts" || fail "could not find cmux checkouts for the CI script overlay"
           if [ ! -s "$work/checkouts" ]; then
             echo "cmux-infra overlay: no scripts/ci checkout yet"
