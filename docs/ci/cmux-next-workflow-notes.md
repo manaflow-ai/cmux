@@ -1519,9 +1519,8 @@ The GUI jobs' last resort when the placement names neither a GUI route nor a GUI
 below). Fork branch first, as every runs-on here: a fork never names a Blacksmith label.
 
 swift-test and daemon-test take `mac-std` as that last resort, not `mac-gui`: they need no display, and
-each writes 50-70 GiB. Run 48652172796 (12-10 21:56Z) had a failed placement, so its daemon tests fell to
-`mac-gui`. They landed on cmuxs-mac-mini-6's glaeda-13, the host's only GUI listener, and were refused there for disk
-(JOB_DISK_OWN_NEED). The refusal's record then held that listener off while GUI jobs queued (cmux#79844).
+they are among the largest disk writers. On a failed placement they fell to `mac-gui`, landed on a mini's only GUI
+listener, were refused there for disk, and the refusal held that listener off while GUI jobs queued (cmux#79844).
 
 ## note-124
 
