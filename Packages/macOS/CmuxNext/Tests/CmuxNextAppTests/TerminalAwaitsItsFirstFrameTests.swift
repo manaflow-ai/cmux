@@ -83,6 +83,7 @@ import Testing
         #expect(pane.pane.paintHold.kept === before, "the pane dropped the tab it showed for a terminal with no frame")
         #expect(pane.shown.contains { $0 === before } && !pane.shown.contains { $0 === terminal.host },
                 "the pane showed a terminal with no frame: its ground with no text and no cursor")
+        try await terminal.parses("you@mac ~ % ")
         terminal.shows(sequence: 1)
         #expect(await terminal.settles { pane.pane.paintHold.kept == nil }, "its first frame showed and the pane still kept the tab before")
         pane.pane.layoutSubtreeIfNeeded()
@@ -101,6 +102,7 @@ import Testing
         let surface = terminal.session.surfaceView
         surface.framePresenter?.pass() // a size the reveal gave the surface lands: nothing else holds what waits on it
         try #require(pane.pane.paintHold.kept === before, "the pane dropped the tab it showed for a terminal with no frame")
+        try await terminal.parses("you@mac ~ % ")
         // In one turn, so no refresh of the window's presenter comes between the steps.
         terminal.shows(sequence: 0)
         surface.resolveRevealRedraws() // what its present asks of the main thread
@@ -120,6 +122,7 @@ import Testing
         Window.show(old, in: root)
         root.show(new)
         #expect(new.alphaValue == 0 && !old.isHidden, "the window showed a workspace whose terminal has no frame: its strip over an empty page")
+        try await terminal.parses("you@mac ~ % ")
         terminal.shows(sequence: 1)
         #expect(await terminal.settles { new.alphaValue == 1 && old.isHidden }, "its terminal's first frame showed and the window still kept the workspace before")
     }

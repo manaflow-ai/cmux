@@ -115,6 +115,7 @@ struct TerminalRevealAndLifecycleTests {
         if session.surfaceView.surface != nil {
             #expect(host.awaitsFirstPaint && host.neverPainted && host.paintHoldLimit == nil, "no frame yet: it waits for its first, as long as a page does")
         }
+        session.surfaceView.bridge.takeUnretainedValue().presents.contentsParsed(inFlight: 0) // its first contents are parsed
         session.surfaceView.bridge.takeUnretainedValue().presents.record(
             TerminalPresents.Present(widthPixels: 1280, heightPixels: 800, reason: .resize, sequence: 1, hostTime: 1))
         #expect(!host.neverPainted && host.paintHoldLimit == .milliseconds(100))
