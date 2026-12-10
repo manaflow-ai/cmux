@@ -276,12 +276,12 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
     /// Keeps the outgoing content until its unpainted pages paint, or show their pictures after two frames of its screen.
     let paintHold = PanePaintHold(owner: "window.paint-hold", frames: 2)
 
-    /// Replaces the shown content. A workspace's view stays in the window, hidden (its controller
-    /// keeps it mounted and removes it at teardown), so a switch moves no view out of the window or
-    /// back: no window re-entry, no observer churn (I6). Other content leaves. A top page that has not
-    /// painted (a transparent web view) shows once it paints; the outgoing content stays until
-    /// then, as in a pane (no-flicker audit).
-    func show(_ view: NSView) {
+    /// Replaces the shown content. A workspace's view stays in the window, hidden (its controller keeps it mounted and
+    /// removes it at teardown), so a switch moves no view out of the window or back: no window re-entry, no observer
+    /// churn (I6). Other content leaves. A top page that has not painted (a transparent web view) shows once it paints;
+    /// the outgoing content stays until then, as in a pane (no-flicker audit). `shown`: the workspaces on screen before
+    /// the swap; when one is being closed (`ClosingWorkspaces`) the hold ends at its usual limit, as a close always did.
+    func show(_ view: NSView, replacing shown: [String] = []) {
         guard content !== view else { return }
         let previous = content
         // While an earlier swap waits, the view on screen is the one it keeps.
@@ -318,7 +318,7 @@ final class WindowRootView: NSView, WindowSurfacePainting, PaintHoldHosting {
         notifyContentAreaMotionIfActive(for: view)
         let paneCards = (view as? WorkspaceContentView)?.layoutView as? any PaneCardSource
         if holds, let outgoing {
-            paintHold.begin(outgoing: outgoing, incoming: view, in: contentHost, release: { [weak self] outgoing in
+            paintHold.begin(outgoing: outgoing, incoming: view, in: contentHost, endsAtLimit: shown.contains { ClosingWorkspaces.shared.ids.contains($0) }, release: { [weak self] outgoing in
                 guard let self, outgoing.superview === contentHost, outgoing !== content else { return }
                 withdraw(outgoing)
             }, ended: { [weak self, weak view] in
