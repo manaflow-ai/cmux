@@ -35,6 +35,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: "${{ (github.repository == 'manaflow-ai/cmux' && (vars.CMUX_TUI_CHANNEL_HEAL || '1') != '0') }}"
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: cmux-tui-channel-heal

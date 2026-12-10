@@ -55,6 +55,7 @@ env:
 
 jobs:
   ci-infra-overlay:
+    if: "${{ (github.ref == 'refs/heads/feat-cmux-next' && inputs.nightly_build == '') }}"
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: auto-journey
