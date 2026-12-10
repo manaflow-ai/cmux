@@ -847,6 +847,12 @@ OWNED_IDLE_HEADROOM = 4
 # CI_FLEET_GATES reading (gates_queues(), its "labels" rows) clears a mark the older snapshot set, so a wait the
 # snapshot saw that already drained does not hold a pool on Blacksmith.
 OWNED_STALL_MINUTES = 2
+# Owned labels whose queue is read as their lead's (gates_queues(), a "queues" row cmuxterm-hq's ci_dash writes for each,
+# FLEET_GATES_QUEUE_LABELS): the lead's pools name the lead, the jobs name the sibling. linux_32 names
+# cmux-fleet-linux-x64 and cmux-tui-artifacts.yml's `linux_fat_runner` turns that into cmux-owned-build-x64, which no
+# pool names, so a queue there never moved the pool and every cmux-tui tree waited (docs/handbook/
+# owned-job-waits-unrescued.md, 2026-12-09, NIGHTLY unpublished from 11:53Z).
+LEAD_SIBLINGS = {"cmux-fleet-linux-x64": ("cmux-owned-build-x64",)}
 
 
 def owned_stalled(label: str, queued: int, oldest: float) -> bool:
@@ -892,6 +898,21 @@ def gates_queues(gates: Mapping[str, Any] | None, *, now: dt.datetime
                     found[label] = (0, 0.0)
             except (TypeError, ValueError):
                 continue
+    # A sibling's wait is its lead's wait (LEAD_SIBLINGS): the fat legs name a label the pools do not, so judging the
+    # lead alone read a full fleet as free (2026-12-09: 3 cmux-tui legs queued 100+ min on cmux-owned-build-x64 while
+    # linux_32 kept naming cmux-fleet-linux-x64).
+    for lead, siblings in LEAD_SIBLINGS.items():
+        for sibling in siblings:
+            row = queues.get(sibling)
+            if not isinstance(row, Mapping):
+                continue
+            try:
+                waiting, oldest = int(row.get("queued") or 0), float(row.get("oldest_queued_s") or 0) / 60
+            except (TypeError, ValueError):
+                continue
+            if waiting > 0:
+                before = found.get(lead, (0, 0.0))
+                found[lead] = (before[0] + waiting, max(before[1], oldest))
     return as_of, found
 
 
