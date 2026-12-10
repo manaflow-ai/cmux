@@ -9,12 +9,23 @@ import { entry, rootResponse, servedAtFront } from "./wire-entry.ts"
  *
  * The Durable Objects stay in the full Worker: the front binds them by `script_name`, so no class moves and no
  * migration runs. Crons, workflows and named entrypoints stay there too.
+ *
+ * It owns the API's public hostname (scripts/front-config.ts FRONT_ROUTES), so it must never answer differently
+ * from the API Worker: until both secrets the ticket and socket paths read are set on it (deploy-worker.sh puts
+ * them where the deploy holds them), it serves only the root and passes everything else on (frontServes).
  */
 export type FrontEnv = RawEnv & { readonly API: Fetcher }
 
+/** The secrets authenticate (auth.ts) and the Stack team heal (stack-server.ts) read on the ticket and socket paths. */
+export const FRONT_SECRETS = ["JWT_PRIVATE_JWK", "STACK_SECRET_SERVER_KEY"] as const
+
+/** Whether the front answers this path itself: the root always; the ticket and sockets only with every FRONT_SECRETS set. */
+export const frontServes = (request: Request, path: string, raw: FrontEnv): boolean =>
+  path === "/" || (FRONT_SECRETS.every((k) => typeof raw[k] === "string" && raw[k] !== "") && servedAtFront(request, path))
+
 export default {
   async fetch(request: Request, raw: FrontEnv): Promise<Response> {
-    if (!servedAtFront(request, new URL(request.url).pathname)) return raw.API.fetch(request)
+    if (!frontServes(request, new URL(request.url).pathname, raw)) return raw.API.fetch(request)
     const entered = await entry(request, raw)
     if ("response" in entered) return entered.response
     // Only the root gets here: entry answers the ticket and every socket.
