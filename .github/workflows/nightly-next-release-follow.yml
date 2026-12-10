@@ -33,12 +33,28 @@ jobs:
   check:
     if: github.repository_owner == 'manaflow-ai'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    timeout-minutes: 5
+    timeout-minutes: 10
+    env:
+      # A short bounded wait keeps this scheduled comparison from turning a spent GitHub budget into a job timeout.
+      GH_BUDGET_WAIT_MAX_SECONDS: 300
     permissions:
       contents: read # the nightly-next tag and release body
     outputs:
       behind: ${{ steps.compare.outputs.behind }}
     steps:
+      - name: Check out the GitHub API retry helper
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: .gh-budget-tooling
+          filter: blob:none
+          sparse-checkout: |
+            scripts/ci/gh_budget_wait.sh
+            scripts/ci/gh_budget_wait.cjs
+          sparse-checkout-cone-mode: false
+      - name: Wait through GitHub API rate limits in the comparison
+        run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install
       - name: Compare the tag and release with the feed's newest build
         id: compare
         shell: bash
@@ -62,11 +78,27 @@ jobs:
     if: needs.check.outputs.behind == 'true'
     environment: release
     # our JIT VMs are ephemeral labels for key-holding jobs (tests/test_ci_secret_jobs_secret_jit.py).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-need-secret-nightly' }}
-    timeout-minutes: 10
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && github.run_attempt == 1 && 'cmux-need-secret-nightly' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 15
+    env:
+      # Leave five minutes after the bounded budget wait for the tag/release writes and read-back.
+      GH_BUDGET_WAIT_MAX_SECONDS: 600
     permissions:
       contents: read
     steps:
+      - name: Check out the GitHub API retry helper
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          path: .gh-budget-tooling
+          filter: blob:none
+          sparse-checkout: |
+            scripts/ci/gh_budget_wait.sh
+            scripts/ci/gh_budget_wait.cjs
+          sparse-checkout-cone-mode: false
+      - name: Wait through GitHub API rate limits in the follow-up
+        run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install
       - name: Mint release tag app token
         id: release-tag-token
         timeout-minutes: 2
