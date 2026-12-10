@@ -53,6 +53,9 @@ first_env=()
 # 1. Build and link, with the last list when there is one, else nothing interposable yet.
 app="$(reload "$out/reload.log" "$@" ${first_env[@]+"${first_env[@]}"})"
 [[ -n "$app" && -d "$app" ]] || fail_build "$out/reload.log"
+# Where a build's seconds go, printed with "built in" (swift-rebuild-delta reads it): a warm one-file edit took
+# 136 s of which xcodebuild's tasks were 8 s.
+t=$SECONDS; t_reload=$((t - build_start)); t_relink=0
 # The full build's xcodebuild log holds the frontend commands a patch compiles with; the relink
 # below writes a new one.
 log="$out/xcodebuild.log"
@@ -74,7 +77,9 @@ if [[ -d "$dd/Build" ]]; then
   python3 -I scripts/live-code/lib/carry_commands.py "$log" "$dd/live-code-commands.log" \
     "-module-name (CmuxNext[A-Za-z0-9_]*|$(live_code_shared_modules | paste -sd '|' -)) " >&2 || true
 fi
+t_carry=$((SECONDS - t)); t=$SECONDS
 live_code_list "$bin" "$out"
+t_list=$((SECONDS - t)); t=$SECONDS
 list="$list_dir/live-code-interposable-$(shasum "$out/interposable.txt" | cut -c1-12).txt"
 if [[ -n "$prev_list" && "$list" == "$prev_list" ]]; then
   echo "live-code build: the CmuxNext symbols are unchanged; the first pass linked with their list, no second link" >&2
@@ -83,6 +88,7 @@ else
   app="$(reload "$out/reload-2.log" "$@" CMUX_LIVE_CODE_INTERPOSABLE_LIST="$list")"
   [[ -n "$app" && -d "$app" ]] || fail_build "$out/reload-2.log"
   printf '%s\n' "$list" > "$list_dir/live-code-interposable.path"
+  t_relink=$((SECONDS - t)); t=$SECONDS
 fi
 # Whether the CmuxNext modules compiled a file at a time, unoptimized and testable, as the live build
 # asks; printed before the check, which a whole-module module can fail.
@@ -100,8 +106,9 @@ while IFS= read -r module; do
     echo "live-code build: $module frontend commands: $total, whole-module: $wmo, -Onone: $onone, -enable-testing: $testing, live code defined: $defined" >&2
   fi
 done < <(live_code_targets)
+t_flags=$((SECONDS - t)); t=$SECONDS
 live_code_check "$bin" "$out" || exit 1
-echo "live-code build: built in $((SECONDS - build_start)) s"
+echo "live-code build: built in $((SECONDS - build_start)) s (reload $t_reload s, carry $t_carry s, list $t_list s, relink $t_relink s, flags $t_flags s, check $((SECONDS - t)) s)"
 grep -E -- "-module-name (CmuxNext[A-Za-z0-9_]*|$(live_code_shared_modules | paste -sd '|' -)) " "$log" > "$out/cmuxnext-commands.log" || true
 printf '%s\n' "$app" > "$out/app-path"
 echo "$app"
