@@ -23,9 +23,11 @@ public final class ListScrollKnob: NSObject {
     private weak var list: UICollectionView?
     private let view = UIView()
     private let bar = UIView()
-    private let captionView = UIView()
-    private let captionTitle = UILabel()
-    private let captionDetail = UILabel()
+    /// The label beside the indicator while a finger holds it: made when a list gives `caption` and
+    /// a finger first needs it, so a list with no label (the Workspaces list) adds nothing to itself.
+    private var captionView: UIView?
+    private var captionTitle: UILabel?
+    private var captionDetail: UILabel?
     private var press: UILongPressGestureRecognizer?
     /// The strip of the list that takes a finger for the indicator while it shows (the list hit
     /// tests it first, in its own `hitTest`).
@@ -84,23 +86,6 @@ public final class ListScrollKnob: NSObject {
         bar.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.5) : UIColor(white: 0, alpha: 0.36) }
         view.addSubview(bar)
         list.addSubview(view)
-        captionView.isHidden = true
-        captionView.alpha = 0
-        captionView.isUserInteractionEnabled = false
-        captionView.isAccessibilityElement = false
-        captionView.layer.zPosition = 1001
-        captionView.layer.cornerRadius = 10
-        captionView.layer.cornerCurve = .continuous
-        captionView.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.17, alpha: 0.96) : UIColor(white: 0.96, alpha: 0.96) }
-        captionTitle.font = UIFontMetrics(forTextStyle: .caption1).scaledFont(for: .systemFont(ofSize: 12, weight: .semibold))
-        captionTitle.adjustsFontForContentSizeCategory = true
-        captionTitle.textColor = .label
-        captionDetail.font = .preferredFont(forTextStyle: .caption2)
-        captionDetail.adjustsFontForContentSizeCategory = true
-        captionDetail.textColor = .secondaryLabel
-        captionView.addSubview(captionTitle)
-        captionView.addSubview(captionDetail)
-        list.addSubview(captionView)
         let press = UILongPressGestureRecognizer(target: self, action: #selector(pressed(_:)))
         press.minimumPressDuration = Self.hold
         press.delegate = self
@@ -237,34 +222,59 @@ public final class ListScrollKnob: NSObject {
     /// inside the list. It floats over the rows (no layout, no row moves for it).
     private func showCaption(at place: CGFloat) {
         guard let list, let text = caption?(place) else { return hideCaption() }
-        captionTitle.text = text.title
-        captionDetail.text = text.detail
+        let (view, title, detail) = captionParts(in: list)
+        title.text = text.title
+        detail.text = text.detail
         let maxWidth = max(120, min(280, list.bounds.width - 72))
         let inner = CGSize(width: maxWidth - 24, height: .greatestFiniteMagnitude)
-        let title = captionTitle.sizeThatFits(inner)
-        let detail = text.detail.isEmpty ? .zero : captionDetail.sizeThatFits(inner)
-        let width = min(maxWidth, max(title.width, detail.width) + 24)
-        let height = title.height + (detail.height > 0 ? detail.height + 2 : 0) + 16
-        captionTitle.frame = CGRect(x: 12, y: 8, width: width - 24, height: title.height)
-        captionDetail.frame = CGRect(x: 12, y: 8 + title.height + 2, width: width - 24, height: detail.height)
+        let titleSize = title.sizeThatFits(inner)
+        let detailSize = text.detail.isEmpty ? .zero : detail.sizeThatFits(inner)
+        let width = min(maxWidth, max(titleSize.width, detailSize.width) + 24)
+        let height = titleSize.height + (detailSize.height > 0 ? detailSize.height + 2 : 0) + 16
+        title.frame = CGRect(x: 12, y: 8, width: width - 24, height: titleSize.height)
+        detail.frame = CGRect(x: 12, y: 8 + titleSize.height + 2, width: width - 24, height: detailSize.height)
         let edges = trackEdges(list)
         let top = list.bounds.minY + edges.top
-        let level = view.frame.minY + bar.frame.midY - height / 2
+        let level = self.view.frame.minY + bar.frame.midY - height / 2
         let y = min(max(level, top), max(top, list.bounds.maxY - height - 8))
-        let x = view.frame.minX + bar.frame.minX - 10 - width
-        UIView.performWithoutAnimation { captionView.frame = CGRect(x: x, y: y, width: width, height: height) }
-        if captionView.isHidden {
-            captionView.isHidden = false
-            move(0.1) { self.captionView.alpha = 1 }
+        let x = self.view.frame.minX + bar.frame.minX - 10 - width
+        UIView.performWithoutAnimation { view.frame = CGRect(x: x, y: y, width: width, height: height) }
+        if view.isHidden {
+            view.isHidden = false
+            move(0.1) { view.alpha = 1 }
         }
     }
 
     private func hideCaption() {
-        guard !captionView.isHidden else { return }
-        move(0.12) { self.captionView.alpha = 0 } completion: { [weak self] _ in
+        guard let captionView, !captionView.isHidden else { return }
+        move(0.12) { captionView.alpha = 0 } completion: { [weak self] _ in
             guard let self, drag == nil else { return }
             captionView.isHidden = true
         }
+    }
+
+    private func captionParts(in list: UICollectionView) -> (UIView, UILabel, UILabel) {
+        if let captionView, let captionTitle, let captionDetail { return (captionView, captionTitle, captionDetail) }
+        let view = UIView(), title = UILabel(), detail = UILabel()
+        view.isHidden = true
+        view.alpha = 0
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        view.layer.zPosition = 1001
+        view.layer.cornerRadius = 10
+        view.layer.cornerCurve = .continuous
+        view.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 0.17, alpha: 0.96) : UIColor(white: 0.96, alpha: 0.96) }
+        title.font = UIFontMetrics(forTextStyle: .caption1).scaledFont(for: .systemFont(ofSize: 12, weight: .semibold))
+        title.adjustsFontForContentSizeCategory = true
+        title.textColor = .label
+        detail.font = .preferredFont(forTextStyle: .caption2)
+        detail.adjustsFontForContentSizeCategory = true
+        detail.textColor = .secondaryLabel
+        view.addSubview(title)
+        view.addSubview(detail)
+        list.addSubview(view)
+        (captionView, captionTitle, captionDetail) = (view, title, detail)
+        return (view, title, detail)
     }
 
     // MARK: A finger on it
