@@ -92,6 +92,11 @@ class ClassicNightlyPrBuildTest(unittest.TestCase):
         for path in ("Sources/**", "Packages/**", "cmux.xcodeproj/**", "cmux-tui/**", "ghostty"):
             self.assertIn(f'- "{path}"', WORKFLOW)
 
+    def test_controller_step_key_names_the_head(self) -> None:
+        # A content key reused at another head is a 409 from the controller (sameStep compares Ref).
+        self.assertIn('--key "$KEY-${SHA:0:12}"', WORKFLOW)
+        self.assertNotIn('--key "$KEY" ', WORKFLOW)
+
     def test_keys_ignore_docs_and_cover_shipped_archs(self) -> None:
         keys = build.keys("HEAD")
         self.assertEqual(set(keys), {*build.ARCHS, "helpers"})

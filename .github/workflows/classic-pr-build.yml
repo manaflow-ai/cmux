@@ -134,8 +134,12 @@ jobs:
             exit 0
           fi
           status=0
+          # The controller's step key carries the head: KEY hashes content (docs and tests left out), and the
+          # controller answers a key it already holds for another --ref with 409 "step_key already names a
+          # different step" (sameStep compares Ref; cmux#79420 at 006d9e4d60e0, run 48580124869). The pass
+          # cache stays keyed by KEY alone, so a docs-only push still reuses a green compile.
           "$client" run --class light --script scripts/ci/classic-nightly-release-compile.sh --ref "$SHA" \
-            --repo "$GITHUB_REPOSITORY" --arg=--archs --arg="$ARCH" --key "$KEY" \
+            --repo "$GITHUB_REPOSITORY" --arg=--archs --arg="$ARCH" --key "$KEY-${SHA:0:12}" \
             --reason "classic nightly pr build #$PR $ARCH" --timeout 3600 --queue-timeout 3600 || status=$?
           case "$status" in
             0) echo "passed=true" >> "$GITHUB_OUTPUT" ;;
