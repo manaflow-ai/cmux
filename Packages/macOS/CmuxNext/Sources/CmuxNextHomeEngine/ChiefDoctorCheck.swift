@@ -8,8 +8,8 @@ package import CmuxNextSettings
 /// ("unknown variant `session/new`", reason `harness_protocol_mismatch`) and the card reverted
 /// every switch to Codex. That one failure leaves the verdict to acpmux's own probe of the harness
 /// (its `_acpmux/harnesses` profile): no `probeError` and not `unavailable` passes.
-package struct ChiefDoctorCheck {
-    package init() {}
+package nonisolated struct ChiefDoctorCheck {
+    package nonisolated init() {}
     /// Whether `report` lets a Chief switch to the harness whose catalog entry is `profile`.
     package static func passed(_ report: JSONValue, profile: JSONValue?) -> Bool {
         if report["ok"]?.boolValue == true { return true }
