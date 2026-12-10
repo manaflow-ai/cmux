@@ -24,24 +24,19 @@ export const PAGE_OPERATIONS: Readonly<Record<string, PageOperations>> = {
       "apps.asset.get",
       "apps.catalog.get",
       "apps.catalog.list",
-      "apps.catalog.sections",
-      "apps.features.list",
       "apps.grants.get",
       "apps.installed.list",
-      "apps.logs",
-      "apps.updates.list"
+      "apps.logs"
     ],
     "gesture": [
-      "apps.features.set",
       "apps.grant.revoke",
-      "apps.hidden.set",
-      "apps.install"
+      "apps.hidden.set"
     ],
     "confirm": [
       "apps.grant.set",
+      "apps.install",
       "apps.set",
-      "apps.uninstall",
-      "apps.update"
+      "apps.uninstall"
     ]
   },
   "bookmarks": {
@@ -52,6 +47,13 @@ export const PAGE_OPERATIONS: Readonly<Record<string, PageOperations>> = {
     "gesture": [
       "bookmarks.apply"
     ],
+    "confirm": []
+  },
+  "bookmarks-bar": {
+    "read": [
+      "bookmarks.children"
+    ],
+    "gesture": [],
     "confirm": []
   },
   "feed": {
@@ -66,17 +68,6 @@ export const PAGE_OPERATIONS: Readonly<Record<string, PageOperations>> = {
       "feed.github.refresh",
       "feed.intent",
       "feed.reports.reply"
-    ],
-    "confirm": []
-  },
-  "forum": {
-    "read": [
-      "forum.snapshot",
-      "forum.thread.get"
-    ],
-    "gesture": [
-      "forum.thread.post",
-      "forum.thread.reply"
     ],
     "confirm": []
   },
@@ -101,6 +92,24 @@ export const PAGE_OPERATIONS: Readonly<Record<string, PageOperations>> = {
       "chief.profile.list",
       "chief.profile.update",
       "palette.rank",
+      "participant.avatar.get"
+    ],
+    "gesture": [
+      "chief.profile.create",
+      "chief.profile.delete",
+      "chief.profile.undo",
+      "workspace.open_url"
+    ],
+    "confirm": []
+  },
+  "home-messages": {
+    "read": [
+      "chief.profile.avatar.get",
+      "chief.profile.avatar.set",
+      "chief.profile.get",
+      "chief.profile.history",
+      "chief.profile.list",
+      "chief.profile.update",
       "participant.avatar.get"
     ],
     "gesture": [
@@ -157,11 +166,9 @@ export const ROUTED_NAMESPACES: Readonly<Record<string, RoutedNamespace>> = {
       "apps.asset.get",
       "apps.catalog.get",
       "apps.catalog.list",
-      "apps.catalog.sections",
       "apps.grants.get",
       "apps.installed.list",
-      "apps.logs",
-      "apps.updates.list"
+      "apps.logs"
     ],
     "mutation": [
       "apps.grant.revoke",
@@ -169,17 +176,7 @@ export const ROUTED_NAMESPACES: Readonly<Record<string, RoutedNamespace>> = {
       "apps.hidden.set",
       "apps.install",
       "apps.set",
-      "apps.uninstall",
-      "apps.update"
-    ]
-  },
-  "apps_features": {
-    "owner": "apps.features",
-    "read": [
-      "apps.features.list"
-    ],
-    "mutation": [
-      "apps.features.set"
+      "apps.uninstall"
     ]
   },
   "bookmarks": {
@@ -219,17 +216,6 @@ export const ROUTED_NAMESPACES: Readonly<Record<string, RoutedNamespace>> = {
       "feed.presence.set",
       "feed.reports.reply",
       "feed.withdraw"
-    ]
-  },
-  "forum": {
-    "owner": "forum.hosted",
-    "read": [
-      "forum.snapshot",
-      "forum.thread.get"
-    ],
-    "mutation": [
-      "forum.thread.post",
-      "forum.thread.reply"
     ]
   },
   "tasks": {
