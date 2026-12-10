@@ -2222,20 +2222,82 @@ def head_web_key(tree: Path) -> str | None:
         return None
     if not SHA.fullmatch(head):
         return None
-    value = fetch_json(f"{WEB_BASE}/head/{head}.json", timeout=HEAD_KEY_SECONDS)
+    return pointed_web_key(head)
+
+
+def pointed_web_key(commit: str) -> str | None:
+    """The key head/COMMIT.json names for COMMIT, in one bounded fetch; None when CI wrote none for it."""
+    value = fetch_json(f"{WEB_BASE}/head/{commit}.json", timeout=HEAD_KEY_SECONDS)
     key = str((value or {}).get("key"))
-    return key if (value or {}).get("head") == head and re.fullmatch(r"[0-9a-f]{64}", key) else None
+    return key if (value or {}).get("head") == commit and re.fullmatch(r"[0-9a-f]{64}", key) else None
+
+
+# The web publish workflow, whose push paths name every file a web bundle builds from (web-bundle-key.py INPUTS and
+# what webviews sources import outside webviews/; tests/test_web_bundle_key_inputs.sh keeps the list complete).
+WEB_PUBLISH_WORKFLOW = ".github/workflows/cmux-next-web-bundle-publish.yml"
+# Files under webviews/ that the bundles hash but never ship: no Vite entry imports a test, a benchmark or their
+# fixtures, so the bundles built with or without an edit to one are the same files.
+UNSHIPPED_WEB = re.compile(r"^webviews/(?:test|tests|bench)/|^webviews/.+\.(?:test|spec|bench)\.[cm]?[jt]sx?$")
+
+
+def bundle_pathspecs(tree: Path, commit: str) -> list[str]:
+    """COMMIT's web publish push paths as git pathspecs (`webviews/**` is `:(glob)webviews/**`), read from git, so
+    a sparse TREE without the workflow file reads them too; empty when the workflow is not there or not parsed."""
+    text = git(tree, "show", f"{commit}:{WEB_PUBLISH_WORKFLOW}", check=False)
+    block = re.search(r"^  push:\n(?:    .*\n)*?    paths:\n((?:      .*\n|[ \t]*\n)+)", text or "", re.M)
+    if block is None:
+        return []
+    paths = []
+    for line in block.group(1).splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        listed = re.fullmatch(r'- "([^"!]+)"', line)
+        if listed is None:
+            return []  # a form this reader does not know (a negation, an unquoted entry): trust nothing
+        paths.append(f":(glob){listed.group(1)}")
+    return paths
+
+
+def unshipped_edit_key(tree: Path) -> str | None:
+    """The published key of the newest first-parent ancestor of TREE's HEAD that changed a bundle input, when TREE
+    differs from it in no bundle input but tests, benchmarks and their fixtures (UNSHIPPED_WEB), edits and
+    untracked files included: its bundles are byte for byte the ones TREE builds. Else None. CI writes head/<sha>.json
+    only for a push that changes a bundle input, so the Nightly's own commit has none; and an edit to a webviews
+    benchmark fixture changes the source key though no bundle changes. Both took the cold path: hash the tree
+    (about 5 s), find no manifest, start a dev server and wait for it to serve the agent pane (team-dev-build-swap
+    probe run 48491866490, 2026-12-10: apply 18.5 s of its 19.3 s for a fixture edit on the Nightly's commit)."""
+    if os.environ.get("CMUX_WEB_BUN_VERSION") or os.environ.get("CMUX_WEB_NODE_VERSION"):
+        return None
+    try:
+        head = git(tree, "rev-parse", "--verify", "HEAD^{commit}")
+        if not SHA.fullmatch(head):
+            return None
+        specs = bundle_pathspecs(tree, head)
+        if not specs:
+            return None
+        base = git(tree, "log", "--first-parent", "-1", "--format=%H", head, "--", *specs)
+        if not SHA.fullmatch(base):
+            return None
+        changed = git(tree, "diff", "--name-only", "-z", base, "--", *specs).split("\0")
+        untracked = git(tree, "ls-files", "-z", "--others", "--exclude-standard", "--", *specs).split("\0")
+    except (Usage, LookError, OSError, subprocess.SubprocessError):
+        return None
+    if any(path and not UNSHIPPED_WEB.search(path) for path in changed + untracked):
+        return None
+    return pointed_web_key(base)
 
 
 def tree_web_key(tree: Path) -> str | None:
     """TREE's web source key as it is on disk, edits and untracked files included (web-bundle-key.py hashes
     every file git sees under the bundle inputs), when CI published bundles for exactly that key; else None.
     A clean checkout of a commit CI published reads its key from head/<sha>.json instead (head_web_key): that
-    pointer is written only after the bundles are."""
+    pointer is written only after the bundles are. A tree that differs from its last published bundle-input commit
+    only in tests, benchmarks and fixtures reads that commit's (unshipped_edit_key)."""
     script = tree / "scripts/cmux-next/web-bundle-key.py"
     if not script.is_file():
         return None
-    published = head_web_key(tree)
+    published = head_web_key(tree) or unshipped_edit_key(tree)
     if published:
         return published
     key = tree_source_key(tree, script)
