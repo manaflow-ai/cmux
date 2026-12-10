@@ -2934,6 +2934,58 @@ def step_errors(view: FailedView) -> set[tuple[str, str]]:
 SOURCE_EXCERPT = re.compile(r"^\s*\d*\s\|\s")
 
 
+# Whether a red job's log ran tests, read in its failed sections alone when the job is a pipeline that names them
+# (`##[error]step NAME exited N; see its log group`, scripts/ci's step runner, each step's output in a `##[group]NAME`
+# block). 2026-12-10, cmux#79493 at 525c7fe7 ('pr pipeline / linux', run 48586656326): its one failed step,
+# cmux-tui-spec-routes, printed one `##[error]` line (a workflow's paths miss scripts/ci/apt-retry.sh) and ran no test,
+# while passing steps beside it printed `Ran 32 tests in ...`; the whole-log read said "its log ran tests but names no
+# failing test; nothing is compared with the base", so its error line was never compared with the base's. A failed
+# step that ran tests still counts: its red stays refused unless it names them.
+PIPELINE_STEP_FAILED = re.compile(r"^##\[error\]step (\S+) exited \d+; see its log group$")
+PIPELINE_GROUP = re.compile(r"^##\[group\](.+)$")
+
+
+def ran_tests_in(lines: list[str]) -> bool:
+    """Whether LINES (test_reds.lines_of) ran tests: in the failed pipeline steps' groups alone when the log names
+    them (the rule above), else anywhere."""
+    failed = {m.group(1) for line in lines if (m := PIPELINE_STEP_FAILED.match(line))}
+    if not failed:
+        return any(test_reds.RAN.search(line) for line in lines)
+    inside = False
+    for line in lines:
+        if (m := PIPELINE_GROUP.match(line)) is not None:
+            inside = m.group(1).strip() in failed
+            continue
+        if line.startswith("##[endgroup]"):
+            inside = False
+            continue
+        if inside and test_reds.RAN.search(line):
+            return True
+    return False
+
+
+# A check whose workflow runs on pull requests alone (CLA_PR_ONLY_WORKFLOWS: the CLA bot and the CLA policy guard)
+# never has a base run, by design: no base verdict is asked for, and the refusal says so instead of "no feat-cmux-next
+# run of its workflow has a verdict" (2026-12-10: cmux#78343's 'CLA Assistant' and cmux#78552's 'CLA policy guard'
+# read as base gaps). The red stays this PR's own once other PRs' heads do not share it (other_pr_peer_verdict ran
+# first): a CLA red is the PR's signature or its edit of the guard, and excusing it would merge an unsigned change.
+CLA_PR_ONLY_WORKFLOWS = re.compile(r"^(?:CLA Assistant|CLA policy guard|cla(?:[-_ ].*)?)$", re.I)
+
+
+def pr_only_check_refusal(name: str, workflow_info: dict, why_not_peers: str) -> str | None:
+    """The refusal of red NAME when its workflow (WORKFLOW_INFO's name) or the job is a PR-only CLA check (the rule
+    above), WHY_NOT_PEERS saying why other PRs do not share it; else None."""
+    workflow = str((workflow_info or {}).get("name") or "")
+    if not (CLA_PR_ONLY_WORKFLOWS.match(workflow) or CLA_PR_ONLY_WORKFLOWS.match(name)):
+        return None
+    fix = ("each committer signs the CLA in the PR (the CLA Assistant comment), then the check is rerun"
+           if "assistant" in f"{workflow} {name}".lower() else
+           "read the guard's own error in its log: a PR that edits the CLA guard or its allowlist fails it until that "
+           "change is fixed")
+    return (f"'{name}': a PR-only check ({workflow or name} runs on pull requests alone, so no base run exists and "
+            f"none is asked for); its red is this PR's own, not shared by other PRs ({why_not_peers[:300]}): {fix}")
+
+
 class UnplacedSignature(NamedTuple):
     steps: Counter  # (name, conclusion) of each failed step, counted (#41158's review F1)
     tests: Counter
@@ -2999,7 +3051,7 @@ def unplaced_signature(job: dict, log: str) -> UnplacedSignature:
         errors = last_words(output)
     crashes = frozenset(first or second for first, second in CRASH.findall("\n".join(output)))
     return UnplacedSignature(steps, tests, errors, crashes, tuple(dict.fromkeys(unnamed)),
-                             any(test_reds.RAN.search(line) for line in output))
+                             ran_tests_in(output))
 
 
 # A shell step that ends its red with a plain sentence and exit 1 names no test and no error line: only the runner's
@@ -3175,6 +3227,11 @@ def test_name_verdict(name: str, base: str, placed: tuple, found: UnplacedSignat
         raise Refused(f"{refused}: its failed steps ({'; '.join(missing)[:300]}) are not {where}'s")
     if new := sorted(test for test in tests if test not in found.tests):
         raise Refused(f"{refused}: not failing on {where}: {'; '.join(new)[:500]}")
+    # A compile error, a guard or a shell check the base never printed is the PR's own even when every named test
+    # fails on the base too (#3566's rule; #4141 dropped this check and left its test red: 2026-12-10).
+    if own := sorted(error for error in errors if error not in found.errors and not TEST_DETAIL.match(error)):
+        raise Refused(f"{refused}: error lines {where} never printed that are no failing test's own detail: "
+                      f"{'; '.join(own)[:500]}")
     return (f"excused '{name}': its base verdict's log does not map onto its steps, so {TEST_NAME_WHY}: each of its "
             f"{len(tests)} failing test(s) fails on {where} too: {'; '.join(sorted(tests))[:400]}")
 
@@ -8673,7 +8730,7 @@ def compare_window(repo: str, base: str, name: str, head: tuple, head_view: Fail
     head_text = view_text(head_view)
     known = test_reds.flaky_failures(head_text, name, workflow, flake_state) if base == "feat-cmux-next" else {}
     base_tests |= known.keys()
-    ran_tests = any(test_reds.RAN.search(line) for line in test_reds.lines_of(head_text))
+    ran_tests = ran_tests_in(test_reds.lines_of(head_text))
     if ran_tests and not head_tests:
         raise Refused(f"'{name}': its log ran tests but names no failing test; nothing is compared with the base")
     verdict = test_reds.classify_any(
@@ -11084,6 +11141,8 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
             # the PR run's workflow gave no verdict), not only the one that gave a verdict (#47687's review F1).
             if (cut := search_cut_any(job_reads, (workflow, name), (caller, caller_name))) is not None:
                 raise Refused(cut_refusal(name, base, cut))
+            if (pr_only := pr_only_check_refusal(name, workflow_info, why_not_peers)) is not None:
+                raise Refused(pr_only)
             dispatch = base_dispatch(repo, base, workflow_info, evidence.runs(workflow), github)
             raise Refused(f"'{name}': no {base} run of its workflow has a verdict for it to compare with "
                           + (f"in {vrepo}, where {repo}'s {base} is verified (BASE_VERDICT_REPO), "
