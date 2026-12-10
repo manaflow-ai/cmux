@@ -254,6 +254,48 @@ class DedicatedBuilder(unittest.TestCase):
         self.commit({'Sources/a.swift': 'let a = 3\n'})
         self.assertEqual(self.build()[0], 'mode=incremental')
 
+    def test_a_swift_target_with_the_same_import_set_stays_incremental(self):
+        """In a package target (Sources/<Target>/) the rule compares the target's import set: a file that adds or
+        drops an import the target already has, a comment that says import, or an #if with no import inside
+        changes no module graph."""
+        unit = 'Packages/macOS/App/Sources/Lab'
+        self.commit({f'{unit}/a.swift': 'import Foundation\npublic import Bar\nlet a = 1\n'})
+        for files in ({f'{unit}/b.swift': 'import Foundation  // the same one\npublic import Bar\nlet b = 1\n'},
+                      {f'{unit}/b.swift': 'let b = 2 // import nothing\n/// Pages import the gate.\n'},
+                      {f'{unit}/c.swift': 'import Foundation\n#if DEBUG\nlet c = 1\n#else\nlet c = 2\n#endif\n'},
+                      {'cmux-next-ios/App/Sources/X/a.swift': 'import UIKit\n',
+                       'scripts/measure/probe/main.swift': 'import AppKit\n',
+                       'Packages/iOS/Kit/Sources/Kit/a.swift': 'import UIKit\n'}):
+            with self.subTest(files=sorted(files)):
+                self.build()
+                self.commit(files)
+                self.assertEqual(self.build()[0], 'mode=incremental')
+        self.build()
+        self.git('rm', '-q', f'{unit}/b.swift')
+        self.git('commit', '-qm', 'drop b')
+        self.assertEqual(self.build()[0], 'mode=incremental')
+
+    def test_a_swift_target_import_set_change_makes_it_clean(self):
+        unit = 'Packages/macOS/App/Sources/Lab'
+        self.commit({f'{unit}/a.swift': 'import Foundation\nlet a = 1\n', f'{unit}/b.swift': 'import Bar\n',
+                     f'{unit}/e.swift': '#if os(macOS)\nimport Baz\n#endif\n'})
+        for files in ({f'{unit}/c.swift': 'import AppKit\n'},
+                      {f'{unit}/e.swift': '#if os(iOS)\nimport Baz\n#endif\n'},
+                      {f'{unit}/c.swift': 'public import AppKit\n'},
+                      {f'{unit}/a.swift': '@_exported import Foundation\nlet a = 1\n'},
+                      {f'{unit}/d.swift': '#if canImport(Baz)\nimport Baz\n#endif\n'},
+                      {f'{unit}/d.swift': '#if os(macOS)\nimport Baz\n#endif\n'},
+                      {'App/main.swift': 'import Foundation\n'},
+                      {'Packages/Shared/Kit/Sources/Kit/k.h': '#include "y.h"\n'}):
+            with self.subTest(files=files):
+                self.build()
+                self.commit(files)
+                self.assertEqual(self.build()[0], 'mode=clean')
+        self.build()
+        self.git('rm', '-q', f'{unit}/b.swift')
+        self.git('commit', '-qm', 'drop the last import of Bar')
+        self.assertEqual(self.build()[0], 'mode=clean')
+
     def test_a_malformed_kept_state_falls_back_to_a_clean_build(self):
         state_file = self.kept_tree()
         for text in ('null', '[]', '"x"', '{'):
@@ -591,7 +633,7 @@ class HostBuildRoot(unittest.TestCase):
         env = {**self.env, 'GITHUB_WORKSPACE': str(workspace), 'RUNNER_NAME': f'runner-{slot}'}
         if hold:
             env['CMUX_NIGHTLY_HOST_ROOT'] = str(hold)
-        result = subprocess.run(['bash', '-c', script], cwd=workspace, env=env, capture_output=True, text=True)
+        result = subprocess.run(['bash', '-c', script], cwd=workspace, env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         return result.stdout + result.stderr
 
@@ -694,7 +736,7 @@ class HostBuildRoot(unittest.TestCase):
     def test_a_failure_after_a_finished_build_changes_nothing(self):
         self.build('1')
         python = subprocess.run(['python3', str(ROOT / 'scripts/ci/nightly_build_state.py'), 'fail-host', str(self.host), '65'],
-                                env={**self.env, 'GITHUB_WORKSPACE': str(self.slots['1'])}, capture_output=True, text=True)
+                                env={**self.env, 'GITHUB_WORKSPACE': str(self.slots['1'])}, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
         self.assertEqual(python.returncode, 0, python.stderr)
         self.assertNotIn('failed', json.loads((self.host / state.HOST_STATE).read_text()))
 
@@ -710,7 +752,7 @@ class HostBuildRoot(unittest.TestCase):
         self.host.mkdir()
         holder = subprocess.Popen(['python3', '-c', 'import fcntl,sys,time\n'
                                    f'f=open({str(self.host / "lock")!r},"a");fcntl.flock(f,fcntl.LOCK_EX);'
-                                   'print("held",flush=True);time.sleep(60)'], stdout=subprocess.PIPE, text=True)
+                                   'print("held",flush=True);time.sleep(60)'], stdout=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL)
         self.addCleanup(holder.wait)
         self.addCleanup(holder.kill)
         self.addCleanup(holder.stdout.close)
@@ -743,14 +785,14 @@ class HostBuildRoot(unittest.TestCase):
                             ('cold', 'local cache (a cold-cache run)'),
                             ('fallback', 'local cache after the fleet cache failed')):
             summary.write_text('')
-            subprocess.run(['bash', str(script), str(log), cache], env=env, check=True)
+            subprocess.run(['bash', str(script), str(log), cache], env=env, check=True, stdin=subprocess.DEVNULL, timeout=300)
             text = summary.read_text()
             self.assertIn('- compile cache: 435 hits / 517 cacheable tasks (84%), 82 missed', text)
             self.assertIn(f'- cache: {said}', text)
         # Xcode 26.6's compact line for a build with no hits (tests/test_build_metrics.py XCODE_26_6_COMPACT).
         log.write_text('note: 0/316 cacheable tasks\n')
         summary.write_text('')
-        subprocess.run(['bash', str(script), str(log), 'fleet'], env=env, check=True)
+        subprocess.run(['bash', str(script), str(log), 'fleet'], env=env, check=True, stdin=subprocess.DEVNULL, timeout=300)
         self.assertIn('- compile cache: 0 hits / 316 cacheable tasks (0%), 316 missed', summary.read_text())
 
     def test_the_release_build_never_depends_on_the_summary_helper(self):

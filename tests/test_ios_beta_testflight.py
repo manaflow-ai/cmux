@@ -280,7 +280,7 @@ build_number_re='^[0-9]+(\\.[0-9]+)?$'
 app_id=6843544087 app_name="cmux β" submittable=0 marketing=$1 build_number=$2
 """
         return subprocess.run(["bash", "-c", "set -euo pipefail\n" + stub + block, "_", marketing, number],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_a_record_with_no_train_and_no_build_takes_the_first_rc(self):
         for empty in ('{"data":null,"links":{}}', '{"data":[],"links":{}}'):
@@ -799,7 +799,7 @@ class Notes(unittest.TestCase):
                 with self.subTest(existing=existing):
                     if existing:
                         (root / "notes/what-to-test.txt").write_text(existing)
-                    result = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True)
+                    result = subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     note = (root / "what-to-test.txt").read_text()
                     self.assertTrue(note.strip())

@@ -322,6 +322,7 @@ tests/test_ci_universal_release_settings.sh
 tests/test_ci_upload_artifact_retention.py
 tests/test_ci_visual_baseline.py
 tests/test_ci_vm_image_qcow2.py
+tests/test_ci_warm_target_reseed.py
 tests/test_ci_web_bundle_matrix_prepared.py
 tests/test_ci_web_bundles_compiler_cache.py
 tests/test_ci_web_test_verdict.py

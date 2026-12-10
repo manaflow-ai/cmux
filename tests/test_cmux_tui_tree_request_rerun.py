@@ -169,7 +169,7 @@ class NeverStartedTest(unittest.TestCase):
             gh.chmod(0o755)
             env = {**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "REPOSITORY": "o/r", "RUN_ID": "5"}
             out = subprocess.run([sys.executable, str(SCRIPT), "--attempt", "2", "--conclusion", "cancelled"],
-                                 capture_output=True, text=True, check=True, env=env).stdout.strip()
+                                 capture_output=True, text=True, check=True, env=env, stdin=subprocess.DEVNULL).stdout.strip()
             self.assertEqual(out, "full")
 
 

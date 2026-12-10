@@ -46,7 +46,15 @@ starts clean (CLEAN_REASONS) when:
   (STRUCTURE_PATHS: Package.swift, *.pbxproj, *.xcconfig, *.modulemap, ...), or an
   import or include line was added or removed in a source file. That is the case the
   2026-10-18 audit found: objects that were not recompiled after an import set changed
-  kept stale autolink and force-load data;
+  kept stale autolink and force-load data. In a Swift package target (`.../Sources/<Target>/`)
+  the rule reads the target's import set, not the line: an import that a new, moved or
+  deleted file adds or drops while the target's set of import statements stays the same
+  changes no module graph and no object that is not recompiled anyway (the edited file is),
+  so it builds incrementally (unit_import_set). A conditional-compilation line counts there
+  only in a file with an import inside an #if block. Every other source file keeps the line
+  rule. The line rule alone made almost every NEXT build clean: one nightly window of
+  feat-cmux-next nearly always adds a file with imports (2026-12-10, one-Mac builder: a clean
+  Release build 990-1099 s against 467 s incremental);
 - the downloads a build embeds by pin (CEF, GhosttyKit) changed: their manifests and
   scripts are in KEY_PATHS, the GhosttyKit pin is the ghostty submodule commit;
 - CLEAN_EVERY incremental builds ran since the last clean one.
@@ -108,6 +116,20 @@ STRUCTURE_PATHS = re.compile(r'(^|/)(Package\.swift|[^/]+\.pbxproj|[^/]+\.xcconf
 # Top-level trees the Release app build never reads (no project or package in it references them), so
 # a change there leaves the kept DerivedData valid.
 OUTSIDE_APP_BUILD = ('Prototypes/',)
+# Trees whose source files the Release app build never compiles into an object Xcode links: the iOS app and its
+# packages (the macOS project reads cmux-next-ios only as an input of the cmux-mobile-host cargo phase, which builds
+# a separate executable) and scripts/ (the project compiles App/, its fixture and the local packages; scripts/ gives
+# it shell and Python tools). An import line there cannot leave stale autolink data in a kept object, so the import
+# rule skips them; their structure files (entitlements, Package.swift) still count.
+IMPORT_OUTSIDE_APP_BUILD = (*OUTSIDE_APP_BUILD, 'cmux-next-ios/', 'Packages/iOS/', 'scripts/')
+# A Swift package target's own source directory: the unit whose import set the clean rule compares.
+SWIFT_TARGET_UNIT = re.compile(r'^(?P<unit>(?:.+/)?Sources/[^/]+)/.+\.swift$')
+# One Swift import statement (attributes and an access level allowed), as the set compares it.
+SWIFT_IMPORT = re.compile(r'^\s*(?:@[A-Za-z_]+(?:\([^)]*\))?\s+)*'
+                          r'(?:(?:public|package|internal|private|fileprivate|open)\s+)?import\s+\S')
+CONDITIONAL_OPEN = re.compile(r'^\s*#\s*if\b')
+CONDITIONAL_CLOSE = re.compile(r'^\s*#\s*endif\b')
+CONDITIONAL_LINE = re.compile(r'^[+-](?![+-])\s*#\s*(if|elseif|else|endif)\b')
 # A Swift package's Tests/ tree holds its test targets and the support targets only they link
 # (tests/test_nightly_build_state.py checks every Package.swift for that). The Release build of the
 # app scheme compiles none of them, so an import or a structure line there leaves the kept
@@ -350,16 +372,71 @@ def structure_changed(workspace: Path, since: str) -> str | None:
         return changed
     try:
         diff = git(workspace, 'diff', '-U0', '--no-renames', since, 'HEAD', '--', *IMPORT_SOURCES,
-                   *(f':(exclude){tree}' for tree in OUTSIDE_APP_BUILD), PACKAGE_TESTS_GLOB)
+                   *(f':(exclude){tree}' for tree in IMPORT_OUTSIDE_APP_BUILD), PACKAGE_TESTS_GLOB)
     except subprocess.CalledProcessError:
         return None
     current = ''
+    previous = ''
+    units: dict[str, str] = {}
+    conditionals: dict[str, str] = {}
     for line in diff.splitlines():
-        if line.startswith('+++ b/'):
-            current = line[6:]
-        elif IMPORT_LINE.search(line):
-            return f'an import or a conditional-compilation line in {current or "a source file"}'
+        if line.startswith('--- '):
+            previous = line[6:] if line.startswith('--- a/') else ''
+            continue
+        if line.startswith('+++ '):
+            current = line[6:] if line.startswith('+++ b/') else ''
+            continue
+        if not IMPORT_LINE.search(line):
+            continue
+        # A Swift target file, at either side (a deleted file has no +++ b/ name, an added one no --- a/ name).
+        name = current or previous
+        unit = SWIFT_TARGET_UNIT.match(name)
+        if unit is None or (previous and current and SWIFT_TARGET_UNIT.match(previous) is None):
+            return f'an import or a conditional-compilation line in {name or "a source file"}'
+        units.setdefault(unit['unit'], name)
+        if CONDITIONAL_LINE.search(line):
+            conditionals.setdefault(name, unit['unit'])
+    for name in conditionals:
+        if any(conditional_import(workspace, rev, name) for rev in (since, 'HEAD')):
+            return f'a conditional-compilation line around an import in {name}'
+    for unit, name in units.items():
+        if unit_import_set(workspace, since, unit) != unit_import_set(workspace, 'HEAD', unit):
+            return f'the import set of {unit} ({name})'
     return ''
+
+
+def unit_import_set(workspace: Path, rev: str, unit: str) -> frozenset[str]:
+    """The distinct import statements of the Swift files under UNIT at REV, each with its spacing and
+    trailing comment dropped (a statement that differs in any other way counts as a change)."""
+    try:
+        out = git(workspace, 'grep', '-h', '-I', '--no-color', '-F', '-e', 'import', rev, '--',
+                  f':(glob){unit}/**/*.swift')
+    except subprocess.CalledProcessError as error:
+        if error.returncode == 1:  # no match (or no such directory at REV): an empty set
+            return frozenset()
+        raise
+    found = set()
+    for line in out.splitlines():
+        if SWIFT_IMPORT.match(line):
+            found.add(' '.join(line.split('//', 1)[0].rstrip(' ;\t').split()))
+    return frozenset(found)
+
+
+def conditional_import(workspace: Path, rev: str, name: str) -> bool:
+    """Whether NAME at REV has an import statement inside an #if block (a missing file has none)."""
+    try:
+        text = git(workspace, 'show', f'{rev}:{name}')
+    except subprocess.CalledProcessError:
+        return False
+    depth = 0
+    for line in text.splitlines():
+        if CONDITIONAL_OPEN.match(line):
+            depth += 1
+        elif CONDITIONAL_CLOSE.match(line):
+            depth = max(depth - 1, 0)
+        elif depth and SWIFT_IMPORT.match(line):
+            return True
+    return False
 
 
 def checkpoint_complete(state: dict) -> bool:

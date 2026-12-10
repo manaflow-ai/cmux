@@ -83,7 +83,10 @@ class Take(unittest.TestCase):
         self.assertLessEqual(pb.RUN_WAIT_SECONDS, 30 * 60)
 
     def test_download_timeout_compiles_and_discards_partial_archive(self):
-        for waited, expected_timeout in [(0, pb.DOWNLOAD_WAIT_SECONDS), (pb.RUN_WAIT_SECONDS - 10, 10)]:
+        # A prebuild that finished at the end of the wait still gets the whole download budget (run 48510828754 gave
+        # it the 43 s left of the wait and compiled for 31 min).
+        for waited, expected_timeout in [(0, pb.DOWNLOAD_WAIT_SECONDS), (pb.RUN_WAIT_SECONDS - 10, pb.DOWNLOAD_WAIT_SECONDS),
+                                         (pb.RUN_WAIT_SECONDS + 60, pb.DOWNLOAD_WAIT_SECONDS)]:
             with self.subTest(waited=waited), tempfile.TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 output, github_env = root / "output", root / "env"
@@ -102,7 +105,7 @@ class Take(unittest.TestCase):
                     patch.object(pb, "STAGING", stage),
                     patch.object(pb, "take_wait", return_value=("ready", "")),
                     patch.object(pb, "sign_only", return_value=False),
-                    patch.object(pb.time, "monotonic", side_effect=[0, waited]),
+                    patch.object(pb.time, "monotonic", return_value=waited),
                     patch.object(pb.subprocess, "run", side_effect=stall) as run,
                     contextlib.redirect_stdout(log),
                 ):

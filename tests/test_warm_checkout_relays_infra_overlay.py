@@ -51,7 +51,7 @@ class Relay(unittest.TestCase):
         e.pop("CI_INFRA_SHA", None)
         e.update(env)
         return subprocess.run(["bash", str(STEPS / "relay-infra-overlay.sh")], env=e, text=True,
-                              capture_output=True, check=True)
+                              capture_output=True, check=True, stdin=subprocess.DEVNULL, timeout=300)
 
     def read(self, rel: str) -> str:
         return (self.ws / rel).read_text()

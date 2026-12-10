@@ -45,7 +45,7 @@ class ElasticRunnerClaim(unittest.TestCase):
 
     def pool_dir(self, name: str, **env: str) -> str:
         out = subprocess.run(["bash", str(SCRIPT), "pool-dir", TRIPLE], env={**self.env, "RUNNER_NAME": name, **env},
-                             capture_output=True, text=True, check=True)
+                             capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL, timeout=300)
         return out.stdout.strip()
 
     def leave_tree(self, owner: str) -> pathlib.Path:

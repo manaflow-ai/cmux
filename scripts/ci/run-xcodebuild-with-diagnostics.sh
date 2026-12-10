@@ -301,7 +301,8 @@ fi
 # ("The request timed out.", run 48471380662, 2026-12-09). The build runs again after each delay of
 # CMUX_SWIFTPM_RESOLVE_RETRY_DELAYS (default "5 20": three tries), the bound and classifier `swift package
 # resolve` uses (swiftpm-binary-module-guard.sh). CMUX_XCODEBUILD_RESOLVE_TRY counts the tries across the reruns.
-read -r -a resolve_retry_delays <<<"${CMUX_SWIFTPM_RESOLVE_RETRY_DELAYS-5 20}"
+# A process substitution, not a here-string: a here-string can hang bash 5.3 on macOS 27 (tests/test_shell_no_here_strings.py).
+read -r -a resolve_retry_delays < <(printf "%s\n" "${CMUX_SWIFTPM_RESOLVE_RETRY_DELAYS-5 20}")
 resolve_try="${CMUX_XCODEBUILD_RESOLVE_TRY:-1}"
 if [[ "$status" -ne 0 && "$build_stalled" -eq 0 && "$interrupted_signal" -eq 0 ]] \
   && [[ "$resolve_try" =~ ^[0-9]+$ ]] && (( resolve_try <= ${#resolve_retry_delays[@]} )) \

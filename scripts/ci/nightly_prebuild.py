@@ -533,7 +533,6 @@ def main(argv: list[str] | None = None) -> int:
         emit("source_sha", manifest["source_sha"])
         return 0
     shutil.rmtree(STAGING, ignore_errors=True)  # a cancelled run's leftover would make install's rename fail
-    deadline = time.monotonic() + RUN_WAIT_SECONDS
     verdict, why = take_wait(api_fetch, repo, run_id)
     signer_only = None
     if verdict == "ready":
@@ -541,10 +540,12 @@ def main(argv: list[str] | None = None) -> int:
         if signer_only:
             verdict, why = download_until_verified(run_id, Path(args.workdir))
     if verdict == "ready" and not signer_only:
-        timeout = min(DOWNLOAD_WAIT_SECONDS, deadline - time.monotonic())
+        # A ready archive always gets the whole download budget, even when its prebuild finished at the end of the
+        # wait: RUN_WAIT_SECONDS bounds the wait for the prebuild, not the download, and compiling here costs about
+        # 30 min where the download costs seconds. Run 48510828754 (2026-12-10): the prebuild uploaded its app 24.5 min
+        # into the wait, the download was given the 43 s left of it, timed out, and nightly-next-one compiled for 31 min.
+        timeout = DOWNLOAD_WAIT_SECONDS
         try:
-            if timeout <= 0:
-                raise reuse.reuse.Miss("the handoff wait ended before downloading the archive")
             stage_archive(run_id, Path(args.workdir), timeout)
         except subprocess.TimeoutExpired:
             verdict, why = "compile", f"downloading the archive timed out after {timeout:.0f}s"
