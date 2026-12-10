@@ -3832,29 +3832,7 @@ jobs:
           # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-sign-notarize-nightly-5.md
           SPARKLE_CHANNEL: ${{ needs.decide.outputs.track == 'nightly-next' && (vars.NIGHTLY_NEXT_DEV_RING == 'on' && 'cmux-next-dev' || 'cmux-next') || '' }}
           NIGHTLY_NEXT_DELTAS_AFTER_FEED: ${{ needs.decide.outputs.one_job == 'true' && needs.decide.outputs.track == 'nightly-next' && 'true' || '' }}
-        run: |
-          set -euo pipefail
-          SPARKLE_PRIVATE_KEY="$(./scripts/ci/nightly-sparkle-key.sh)"
-          export SPARKLE_PRIVATE_KEY
-          # The new item carries the bundle's macOS floor (14.0 for cmux-next since 2026-10-13),
-          # so older macOS keeps the previous (legacy) items still in the feed.
-          SPARKLE_MINIMUM_SYSTEM_VERSION="$(python3 scripts/ci/appcast_minimum_system_version.py floor "$CHANNEL_APP_PATH")"
-          export SPARKLE_MINIMUM_SYSTEM_VERSION
-          # nightly-next ships the deltas from its nearest earlier builds with the build itself (hq#13299).
-          # A build tree from before it has no script: that build publishes full-only, as before.
-          if [ "$TRACK" = nightly-next ] && [ -f scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh ]; then
-            bash scripts/ci/nightly-steps/appcast-with-nearest-deltas.sh
-            exit 0
-          fi
-          SPARKLE_DELTA_NAME_PREFIX="${CHANNEL_DMG_PREFIX}-${NIGHTLY_VARIANT}-" \
-            ./scripts/sparkle_generate_appcast.sh "$NIGHTLY_DMG_IMMUTABLE" "$CHANNEL_RELEASE_TAG" "$NIGHTLY_APPCAST"
-          ls -l "$NIGHTLY_DMG_IMMUTABLE" "$NIGHTLY_DMG_RELEASE" "$NIGHTLY_APPCAST"
-          if grep -q 'sparkle:deltas' "$NIGHTLY_APPCAST"; then
-            echo "ERROR: first publication appcasts must contain full archives only" >&2
-            exit 1
-          fi
-
-
+        run: bash scripts/ci/nightly-steps/appcast-generate.sh
       - name: Upload nightly variant artifacts
         id: upload-nightly-variant-artifacts
         continue-on-error: true
@@ -6587,59 +6565,8 @@ jobs:
           R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
           # How often a run waiting on another run's reservation asks whether this source is already in the appcasts.
           ADMIT_PUBLISHED_EVERY_S: "300"
-        # RFD 0021 (What a NEXT nightly waits on, Option 4: bounded queues). The reservation is per source, so the run it
-        # waits on is building this same commit, and once that run publishes, waiting has no purpose. Run 48146752548
-        # (2026-12-08) waited 72 min (19:54 to 21:06Z) on such a reservation, under the 6 h bound, and only then found its
-        # commit already published and skipped. So this checks the appcasts first, and again every ADMIT_PUBLISHED_EVERY_S
-        # while it waits, and stops the wait as soon as they carry this commit. The 6 h bound stays for an owner that
-        # fails, so that a retry still takes the source over. Detector: tests/test_nightly_admission_stops_when_published.py.
-        run: |
-          set -euo pipefail
-          same() { [[ "$FORCE_BUILD" != 'true' ]] && bash scripts/ci/timeout.sh 6 python3 scripts/ci/nightly_next_same_sha.py "$BUILD_SHA"; }
-          published() {
-            echo "published=true" >> "$GITHUB_OUTPUT"
-            python3 scripts/ci/nightly_next_signer_admission.py release || echo "::warning::Could not release the Nightly source reservation"
-          }
-          if same; then
-            echo "::notice title=Nightly source admission::${BUILD_SHA:0:12} is already in the appcasts; no reservation wait"
-            published
-            exit 0
-          fi
-          # A forced build waits its turn; any other run whose source another live run is building is a
-          # duplicate: that run publishes this source, so this one ends now instead of holding a runner and
-          # the feed alarm until it can find the source published. published=true skips the build and retry.
-          # A plain string, not an array: bash 3.2 (a macOS runner's /bin/bash) treats an empty array as unbound under set -u.
-          duplicate=''
-          [[ "$FORCE_BUILD" == 'true' ]] || duplicate='--exit-if-building'
-          # The script's copy comes from cmux-infra by pin bump; until that copy has the flag, wait as before.
-          grep -q -- '--exit-if-building' scripts/ci/nightly_next_signer_admission.py || duplicate=''
-          python3 scripts/ci/nightly_next_signer_admission.py acquire --wait-seconds 21600 --public-owner-status ${duplicate:+"$duplicate"} &
-          acquire=$!
-          every=${ADMIT_PUBLISHED_EVERY_S:-300}
-          while kill -0 "$acquire" 2>/dev/null; do
-            for ((i = 0; i < every; i++)); do kill -0 "$acquire" 2>/dev/null || break; sleep 1; done
-            if kill -0 "$acquire" 2>/dev/null && same; then
-              kill "$acquire" 2>/dev/null || true
-              wait "$acquire" 2>/dev/null || true
-              echo "::notice title=Nightly source admission::${BUILD_SHA:0:12} was published by the run that held its reservation; stopped waiting"
-              published
-              exit 0
-            fi
-          done
-          rc=0
-          wait "$acquire" || rc=$?
-          if [[ "$rc" == 4 ]]; then
-            echo "::notice::Another live run is building source $BUILD_SHA and publishes it; this run ends as a duplicate"
-            echo "published=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          [[ "$rc" == 0 ]] || exit "$rc"
-          if same; then
-            published
-          else
-            echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
-          fi
-
+        # Body: scripts/ci/nightly_next_admit_source.sh (RFD 0021, bounded queues; why and detector in its header).
+        run: bash scripts/ci/nightly_next_admit_source.sh
   # The signer Mac for this run's nightly-next-one, one build per Mac. Why: docs/ci/nightly-workflow-notes.md#note-33
   pick-nightly-next-signer:
     needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source]

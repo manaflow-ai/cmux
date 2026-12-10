@@ -23,6 +23,7 @@ import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/nightly.yml"
+SCRIPT = ROOT / "scripts/ci/nightly_next_admit_source.sh"  # the step runs it; its body lives there, not in the workflow
 
 
 def admit_step() -> dict:
@@ -64,7 +65,7 @@ class AdmissionStopsWhenPublished(unittest.TestCase):
                 "LOG": str(self.log), "COUNT": str(self.tmp / "count"), "PUBLISHED_ON": str(published_on),
                 "ADMIT_PUBLISHED_EVERY_S": "1", **env}
         began = time.monotonic()
-        out = subprocess.run(["bash", "-c", step["run"]], cwd=self.tmp, env=full, capture_output=True, text=True, timeout=60)
+        out = subprocess.run(["bash", "-c", SCRIPT.read_text(encoding="utf-8")], cwd=self.tmp, env=full, capture_output=True, text=True, timeout=60)
         return out, time.monotonic() - began
 
     def test_the_wait_stops_once_the_holder_publishes_this_commit(self) -> None:
@@ -91,8 +92,9 @@ class AdmissionStopsWhenPublished(unittest.TestCase):
         self.assertEqual(self.out.read_text().strip(), "attempt=1")
 
     def test_the_step_cites_rfd_0021_and_keeps_the_6_h_bound(self) -> None:
-        self.assertIn("acquire --wait-seconds 21600 --public-owner-status", admit_step()["run"])
-        self.assertIn("RFD 0021", WORKFLOW.read_text(encoding="utf-8"))
+        self.assertIn("acquire --wait-seconds 21600 --public-owner-status", SCRIPT.read_text(encoding="utf-8"))
+        self.assertIn("RFD 0021", SCRIPT.read_text(encoding="utf-8"))
+        self.assertEqual(admit_step()["run"], "bash scripts/ci/nightly_next_admit_source.sh")
 
 
 if __name__ == "__main__":
