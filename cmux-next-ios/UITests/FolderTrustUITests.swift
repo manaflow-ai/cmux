@@ -20,7 +20,11 @@ final class FolderTrustUITests: UIStateCaptureCase {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
-                                "-cmux-mobile-mock-trust-pending", "-cmuxMobile.settings.appearance", look.rawValue]
+                                "-cmux-mobile-mock-trust-pending", "-cmuxMobile.settings.appearance", look.rawValue,
+                                // Every Mac's folders allowed up front (onboarding's "Access all folders on your
+                                // Macs"), so the first-use "Can See Folders" note isn't the alert these tests read
+                                // (MacFolderAccessUITests covers the note).
+                                "-cmuxMobile.settings.macFolderAccess.allMacs", "YES"]
         if home { app.launchArguments.append("-cmux-mobile-mock-trust-home") }
         app.launch()
         _ = app.wait(for: .runningForeground, timeout: 20)
