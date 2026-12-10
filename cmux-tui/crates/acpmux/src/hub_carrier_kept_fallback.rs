@@ -2,12 +2,10 @@
 //!
 //! A dial tries the nearest placed relay first, then the platform's (`hub_carrier_circuit.rs`).
 //! While the far machine's registration on the first is down (it dropped and is registering
-//! again, 2026-12-10: datapacket-1's on the placed GCP relay), a kept circuit opens on the next,
-//! the platform's Durable Object relay, and stays there as long as it lives: kept circuits are
-//! never closed while they work. From cmux22, cmux23 and cmux33 to datapacket-1 that was about
-//! 300 ms a round trip against 17 to 23 ms on the placed relay, for hours, until the circuits
-//! happened to reopen (`acpmux machine echo`, 04:55 to 06:41Z). Now a kept circuit that fell
-//! back is tried again on the dial order after [`REHOME_FIRST`]: a fresh circuit that lands on
+//! again), a kept circuit opens on the next, the platform's relay, and stays there as long as
+//! it lives: kept circuits are never closed while they work. Measured with the echo harness,
+//! that was several times the placed relay's round trip, for hours, until the circuits happened
+//! to reopen. Now a kept circuit that fell back is tried again on the dial order after [`REHOME_FIRST`]: a fresh circuit that lands on
 //! the first relay takes its slot and the old one is retired (closed once its streams end, none
 //! cut); one that falls back again is closed and the next try waits twice as long, up to
 //! [`REHOME_MOST`].
