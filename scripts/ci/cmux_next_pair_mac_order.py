@@ -212,7 +212,7 @@ def mac_order(daemon, ids, groups, local):
 
 def axe_on_path():
     """Puts AXe on PATH (scripts/install-axe-ci.sh: the pinned, checksummed archive, signed ad hoc), the way the
-    scanner capture's runner jobs do. A fleet host need not have it installed: aws-m4pro-8 had none (step
+    scanner capture's runner jobs do. A fleet host need not have it installed: one cloud Mac had none (step
     fd96cfc7, 2026-12-04), and every `axe` call then raised FileNotFoundError before the first check."""
     if shutil.which("axe"):
         return
