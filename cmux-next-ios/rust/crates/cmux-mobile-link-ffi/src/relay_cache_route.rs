@@ -1,6 +1,5 @@
-//! Which server the phone reads its sealed session cache from (RFD 0142 R2): the cmux service
-//! (Cloudflare, `mobile-api.cmux.dev`), or one of our own hosts that runs the same cache
-//! (cmux-platform `src/session-cache`) nearer the person.
+//! Which server the phone reads its sealed session cache from (RFD 0142 R2): the managed relay
+//! service, or one of our own hosts that runs the same cache nearer the person.
 //!
 //! Swift times a few unauthenticated pings to each (`GET /v1/relay-cache/ping` on our host,
 //! `GET /v1/health` on the service) and asks [`relay_cache_route`] which to use. Our host wins
@@ -18,7 +17,7 @@ pub const MARGIN_MS: f64 = 5.0;
 /// Where the cache is read from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum RelayCacheRoute {
-    /// The cmux service (Cloudflare).
+    /// The managed relay service.
     Service,
     /// The override host.
     Own,
@@ -56,7 +55,7 @@ mod tests {
 
     #[test]
     fn a_nearer_host_wins_by_its_median() {
-        // Leo's Mac, 2026-11-30: ovh-1 about 35 ms, the service 79 ms or more (BOS).
+        // A nearby relay host, 2026-11-30: about 35 ms, the service 79 ms or more.
         assert_eq!(relay_cache_route(vec![34.0, 36.0, 120.0], vec![79.0, 90.0, 349.0]), RelayCacheRoute::Own);
     }
 
