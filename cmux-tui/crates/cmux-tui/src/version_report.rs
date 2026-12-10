@@ -112,6 +112,20 @@ pub(crate) fn version_json(facts: &BuildFacts<'_>, executable: Option<&Path>) ->
     })
 }
 
+/// `cmux --version`'s line.
+pub(crate) fn version_string() -> String {
+    // Packaged builds stamp both source identities so artifact validation can
+    // reject a cmux binary built against a different Ghostty checkout before
+    // it enters an app bundle. Local builds report the crate version alone.
+    // The version is the npm/PyPI release (above), not the crate's.
+    let stamp = crate::build_stamp();
+    version_text(
+        release_version(distribution_version(), env!("CARGO_PKG_VERSION")),
+        stamp.build_commit(),
+        stamp.ghostty_commit(),
+    )
+}
+
 #[cfg(test)]
 #[path = "version_report_tests.rs"]
 mod tests;
