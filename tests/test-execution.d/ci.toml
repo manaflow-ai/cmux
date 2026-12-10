@@ -526,6 +526,10 @@ path = "tests/test_ci_hourly_full_tier.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_infra_overlay_steps.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_ios_base_bisect.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_ios_base_bisect.py"
