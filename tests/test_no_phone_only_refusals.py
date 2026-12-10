@@ -264,13 +264,6 @@ EXCEPTIONS: tuple[Exempt, ...] = (
     Exempt("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveAgentChats.swift", ("web-reason-codes",),
                "handles acpmux's refusal from a Mac before T45, or for a phone whose Full access is off",
                "remote.adopt_refused"),
-    # The person's Full access switch on the Mac (SECURITY.md "The person's own choices on the Mac"): with it off,
-    # acpmux holds the phone's daemon lane to its Web rules, and the phone says what happened with copy it has.
-    Exempt("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/StartOnSendAgentSource.swift", ("web-reason-codes",),
-               "reads acpmux's refused folder trust answer for a phone whose Full access is off as Not Now: the "
-               "Web's own refusal (acpmux remote_guard.rs ACP_TRUST_SET held -> trust.remote; Web test "
-               "local_app_trust_gate.rs a_web_prompt_waits_for_the_folders_trust_and_the_web_cannot_answer)",
-               '"trust.remote"'),
     Exempt("cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift", ("web-reason-codes",),
                "reads acpmux's start refused outside the Web roots, for a phone whose Full access is off, as the "
                "Mac's words for a folder a chat can't start in: the Web's own refusal (acpmux remote_guard.rs "
