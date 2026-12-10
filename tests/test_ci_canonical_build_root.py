@@ -141,6 +141,28 @@ class CanonicalFingerprintTests(unittest.TestCase):
             "/private/tmp/cmux-ci-cloud-mac-9-glaeda-1",
         ])
 
+    def test_scheduler_one_job_runners_key_on_their_workspace_slot(self):
+        # A cv2 runner name is new every job; the asker's reused JOBS/ws-<k> slot is not, so two jobs in one slot
+        # share a root (warm) and two slots never do. Outside a slot the name still keys the root.
+        def root(name, workspace):
+            with tempfile.TemporaryDirectory() as fleet_dir:
+                return subprocess.run(
+                    [str(ROOT_SCRIPT), "--print-root"],
+                    env=git_fixture_env.fixture_env({"PATH": "/usr/bin:/bin", "RUNNER_ENVIRONMENT": "self-hosted",
+                         "RUNNER_NAME": name, "GITHUB_WORKSPACE": workspace,
+                         "CMUX_CI_CANONICAL_ROOT_HELPER": "/nonexistent/glaeda-canonical-root",
+                         "CMUX_CI_FLEET_DIR": fleet_dir}),
+                    text=True, capture_output=True, check=True,
+                ).stdout.strip()
+        ws0 = "/Users/ci/sched-mac-asker/jobs/ws-0/runner/_work/cmux/cmux"
+        ws1 = "/Users/ci/sched-mac-asker/jobs/ws-1/runner/_work/cmux/cmux"
+        a = root("studio-cv2-261210063350-4050", ws0)
+        self.assertEqual(a, "/private/tmp/cmux-ci-studio-cv2-ws-0")
+        self.assertEqual(root("studio-cv2-261210071122-9f0e", ws0), a)
+        self.assertEqual(root("studio-cv2-261210071122-9f0e", ws1), "/private/tmp/cmux-ci-studio-cv2-ws-1")
+        self.assertEqual(root("studio-cv2-261210071122-9f0e", "/Users/ci/sched-mac-asker/jobs/studio-cv2-x/runner/_work/c/c"),
+                         "/private/tmp/cmux-ci-studio-cv2-261210071122-9f0e")
+
     def test_an_ephemeral_self_hosted_runner_keeps_the_shared_default(self):
         # Blacksmith macOS runners report RUNNER_ENVIRONMENT=self-hosted but run
         # one job per VM and are not fleet Macs. A per-runner root there made
