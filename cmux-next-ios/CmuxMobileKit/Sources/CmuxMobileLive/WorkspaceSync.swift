@@ -625,7 +625,9 @@ public final class WorkspaceSync {
         let setupBytes: [Int] = replies.map { (try? $0.get().data.count) ?? -1 }
         // One write, five answers in order: set-client-info, identify, subscribe, list-agents and the
         // list's first page (-1: no answer).
-        Self.listLog.notice("workspaces bind: setup ms=\(setupMs, privacy: .public) bytes=\(setupBytes.map(String.init).joined(separator: ","), privacy: .public) wire=\(await client.replyBytes, privacy: .public) paged=\(prepared.paged, privacy: .public)")
+        let setupWire: UInt64 = await client.replyBytes
+        let setupSizes: String = setupBytes.map(String.init).joined(separator: ",")
+        Self.listLog.notice("workspaces bind: setup ms=\(setupMs, privacy: .public) bytes=\(setupSizes, privacy: .public) wire=\(setupWire, privacy: .public) paged=\(prepared.paged, privacy: .public)")
         if let error = transportError {
             lastError = LinkController.reason(error)
             identity = nil

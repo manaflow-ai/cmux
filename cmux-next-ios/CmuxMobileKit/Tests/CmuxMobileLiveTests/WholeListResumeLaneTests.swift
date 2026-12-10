@@ -294,6 +294,7 @@ import Testing
         var transport: CmuxMobileTransport.TransportKind { inner.transport }
         var states: AsyncStream<LinkState> { inner.states }
         var connectedPath: LinkPathKind? { inner.connectedPath }
+        var hasInputLane: Bool { true }
         func openChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
             throw LinkError(code: "test", message: "the list's channel opens on the input lane")
         }

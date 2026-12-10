@@ -79,7 +79,7 @@ actor WorkspaceListLane {
     /// The list's channel, opened at its first use; nil when the link has none to give.
     private func channel() async -> DaemonClient? {
         if let client { return client }
-        guard !unavailable, let link else { return nil }
+        guard !unavailable, let link, link.hasInputLane else { return nil }
         let began = ContinuousClock.now
         do {
             let channel = try await link.openInputChannel(service: "daemon", args: DeflatedMessage.channelArgs)
