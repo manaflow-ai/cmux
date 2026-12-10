@@ -2226,6 +2226,10 @@ fn run_main() {
     if let Some(exit_code) = provider_authority::try_run(&raw_args) {
         client_log::exit(exit_code);
     }
+    #[cfg(unix)]
+    if let Some(code) = cli::ssh_native::try_dispatch(&mut raw_args) {
+        client_log::exit(code);
+    }
     if let Err(error) = normalize_remote_resource_args(&mut raw_args) {
         // Its one refusal is a word `remote` does not have: a usage error.
         client_log::exit(cli::early_usage_error(&raw_args, &error));

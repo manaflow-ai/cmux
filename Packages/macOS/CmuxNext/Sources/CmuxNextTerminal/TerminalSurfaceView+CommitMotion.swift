@@ -20,6 +20,15 @@ extension TerminalSurfaceView {
         return hostFrame(present: false) != GHOSTTY_HOST_FRAME_PENDING
     }
 
+    /// Whether this terminal shows no frame yet and Ghostty has not drawn its first one: its layer has no contents, its
+    /// window's commit owns its frame, and Ghostty has nothing drawn to present (none, or one it is drawing). A hidden
+    /// terminal draws none and waits for none. One ask of Ghostty, no present.
+    var awaitsFirstFrame: Bool {
+        guard frameOwnership.embedderPresents, presentedFrame == nil else { return false }
+        let state = hostFrame(present: false)
+        return state == GHOSTTY_HOST_FRAME_NONE || state == GHOSTTY_HOST_FRAME_PENDING
+    }
+
     /// `grid` goes to the program (``updateSurfaceSize(forceReport:justShown:drawingAhead:replacingAhead:revealResized:)``).
     /// A grid that changes is noted on the output lane, which says whether the program cleared its primary screen in
     /// answer to the grid before it. When it did, and a zoom moves this terminal's pane now, the terminal keeps its

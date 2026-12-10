@@ -54,7 +54,7 @@ SWITCHES = {
 LITERAL_LEAD = re.compile(r"(?:vars\.CI_OVERFLOW_LINUX \|\| (?='cmux-need-gate))?"
                           r"'(cmux-need-(?:secret|gate-control|gate-queue|gate))' }}")
 QUEUE_LABEL = "cmux-need-gate-queue"
-QUEUE_WORKFLOWS = frozenset({"ci-owned-pool-rescue.yml"})
+QUEUE_WORKFLOWS: frozenset[str] = frozenset()
 FORK_HOSTED = ("github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != "
                "github.repository && 'ubuntu-24.04' || ")
 LEAD = re.compile(r"(?:\([^()]*\) && )?vars\.(CI_[A-Z_]+_SKIP_FLEET) != '1' && '(cmux-need-(?:secret|gate|build-l|build-highmem|quiet-m|throwaway-m)[a-z-]*)' \|\| ")
