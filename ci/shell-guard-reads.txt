@@ -397,6 +397,7 @@ scripts/cmux-next/pin-cmux-tui.sh
 scripts/cmux-next/private-bun.sh
 scripts/cmux-next/publish-remote-browser-host.sh
 scripts/cmux-next/recording-shifts-report.py
+scripts/cmux-next/release-resolve-cmux-tui-client.sh
 scripts/cmux-next/remote-browser-host-layout.sh
 scripts/cmux-next/remote-browser-host.pin.json
 scripts/cmux-next/repin-app-ffi.sh
@@ -629,6 +630,7 @@ tests/test_nightly_tag_permission_probe.sh
 tests/test_nightly_universal_build.sh
 tests/test_notarize_nightly_dmg.sh
 tests/test_r2_upload_requests.py
+tests/test_release_resolve_cmux_tui_client.py
 tests/test_reload_app_module_emission.sh
 tests/test_reload_build_only_keeps_tagged_app.sh
 tests/test_reload_dev_sign_identity.sh
@@ -658,6 +660,7 @@ tests/test_testbox_target_prune.sh
 tests/test_upload_sentry_dsyms.sh
 tests/test_web_url_handler_rank.py
 tests/test_workflow_file_size.py
+tests/workflow_jobs.py
 web/app/lib/native-callback.ts
 web/bun.lock
 web/bunfig.toml
