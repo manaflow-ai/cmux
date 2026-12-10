@@ -394,3 +394,132 @@ fn a_relaunch_keeps_a_terminal_agent_with_no_tool_call_bound() {
         "scrollback lost"
     );
 }
+
+/// One connection that declares what a phone that keeps its list does, and asks several commands.
+struct PhoneLine {
+    stream: BufReader<UnixStream>,
+    next: u64,
+}
+
+impl PhoneLine {
+    fn open(fixture: &Fixture) -> Self {
+        let stream = UnixStream::connect(&fixture.socket).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        let mut line = Self { stream: BufReader::new(stream), next: 1 };
+        line.call(json!({"cmd": "set-client-info", "name": "restart-test", "kind": "ios",
+            "device_kind": "iphone", "device_name": "restart-test", "device_id": "restart-test",
+            "capabilities": ["conversation-tabs-v1", "agent-session-tabs-v1", "page-tabs-v1",
+                "list-workspaces-omit-empty-v1", "list-workspaces-slim-v1",
+                "list-workspaces-snapshot-v1", "list-workspaces-digest-v1"]}));
+        line
+    }
+
+    /// The reply's `data` and the bytes of its line.
+    fn call(&mut self, mut request: Value) -> (Value, usize) {
+        self.next += 1;
+        request["id"] = json!(self.next);
+        writeln!(self.stream.get_mut(), "{request}").unwrap();
+        loop {
+            let mut line = String::new();
+            assert_ne!(self.stream.read_line(&mut line).unwrap(), 0, "closed during {request}");
+            let reply: Value = serde_json::from_str(&line).unwrap();
+            if reply["id"] == self.next {
+                assert_eq!(reply["ok"], true, "{request}: {reply}");
+                return (reply["data"].clone(), line.len());
+            }
+        }
+    }
+
+    /// The whole list as one page: its rows by id, each row's digest, the cursor, the bytes.
+    fn list(&mut self) -> (Vec<Value>, Vec<String>, Value, usize) {
+        let (page, bytes) = self.call(json!({"cmd": "list-workspaces", "limit": 100_000}));
+        assert!(page.get("next").is_none(), "one page holds the test's list");
+        let rows = page["workspaces"].as_array().unwrap().clone();
+        let digests = digests_of(&page);
+        assert_eq!(digests.len(), rows.len(), "a digest for each row: {page}");
+        (rows, digests, json!({"epoch": page["epoch"], "seq": page["seq"]}), bytes)
+    }
+}
+
+/// The 6-byte digests of a reply, as 8 base64 characters each.
+fn digests_of(reply: &Value) -> Vec<String> {
+    let text = reply["digests"].as_str().unwrap_or_default();
+    text.as_bytes().chunks(8).map(|chunk| String::from_utf8_lossy(chunk).into_owned()).collect()
+}
+
+/// A phone kept its list; the daemon restarts (a real one: another process, the session read back
+/// from disk); the phone's cursor is from the run before. The daemon says which rows there are
+/// with a digest each, and the phone reads only the rows whose digest it does not hold: the list it
+/// ends with is the daemon's, and it did not read the list again. Prints how many rows a real
+/// restart makes differ (the runtime ids of screens, panes and tabs are given out again).
+#[test]
+fn a_kept_list_is_reconciled_by_digests_across_a_real_restart() {
+    let fixture = Fixture::new("restart-kept-list");
+    let old = pid_of(&fixture.server("ensure", &[]));
+    let count = 24;
+    for index in 0..count {
+        let made =
+            fixture.request(json!({"cmd": "run", "argv": ["/bin/sh"], "new_workspace": true}));
+        if index % 3 == 0 {
+            fixture.request(json!({"cmd": "rename-workspace", "workspace": made["workspace"],
+                "name": format!("kept list {index}")}));
+        }
+    }
+    let (kept, kept_digests, cursor, whole_bytes) = PhoneLine::open(&fixture).list();
+    assert!(kept.len() >= count, "{} rows", kept.len());
+    let id = |row: &Value| row["id"].as_u64().unwrap();
+    let held = kept.iter().map(id).zip(kept_digests).collect::<std::collections::HashMap<_, _>>();
+
+    let restarted = fixture.server("restart", &[]);
+    assert_ne!(pid_of(&restarted), old, "restart kept the old owner: {restarted}");
+    wait_for("the old owner to be gone", || !running(old));
+
+    let mut phone = PhoneLine::open(&fixture);
+    // While away: one rename after the restart.
+    fixture.request(json!({"cmd": "rename-workspace", "workspace": id(&kept[1]), "name": "renamed after the restart"}));
+    let (stale, stale_bytes) = phone
+        .call(json!({"cmd": "list-workspaces", "limit": 100_000, "after": 0, "since": cursor}));
+    assert_eq!(stale["since_stale"], true, "a cursor of the run before: {stale}");
+    assert_ne!(stale["epoch"], cursor["epoch"], "another run, another epoch");
+    let order =
+        stale["order"].as_array().unwrap().iter().filter_map(Value::as_u64).collect::<Vec<_>>();
+    let digests = digests_of(&stale);
+    assert_eq!(digests.len(), order.len(), "{stale}");
+    let differ = order
+        .iter()
+        .zip(&digests)
+        .filter(|(id, digest)| held.get(id) != Some(digest))
+        .map(|(id, _)| *id)
+        .collect::<Vec<_>>();
+    let mut read = std::collections::HashMap::new();
+    let mut rows_bytes = 0;
+    if !differ.is_empty() {
+        let (page, bytes) =
+            phone.call(json!({"cmd": "list-workspaces", "limit": 100_000, "rows": differ}));
+        assert!(page.get("next").is_none(), "{page}");
+        rows_bytes = bytes;
+        for row in page["workspaces"].as_array().unwrap() {
+            read.insert(id(row), row.clone());
+        }
+    }
+    let by_id =
+        kept.iter().map(|row| (id(row), row.clone())).collect::<std::collections::HashMap<_, _>>();
+    let rebuilt = order
+        .iter()
+        .map(|id| read.get(id).or_else(|| by_id.get(id)).cloned().unwrap_or(Value::Null))
+        .collect::<Vec<_>>();
+    let (now, _, _, _) = PhoneLine::open(&fixture).list();
+    eprintln!(
+        "LIST-RESTART | workspaces {} | rows that differ after a real restart {} (1 renamed) | digest reply {} bytes | rows reply {} bytes | whole list {} bytes |",
+        now.len(),
+        differ.len(),
+        stale_bytes,
+        rows_bytes,
+        whole_bytes
+    );
+    assert_eq!(
+        rebuilt, now,
+        "the kept rows whose digest matched and the rows read are the daemon's list"
+    );
+    assert!(differ.contains(&id(&kept[1])), "the renamed row is read: {differ:?}");
+}
