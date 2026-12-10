@@ -166,6 +166,14 @@ class StubShape(unittest.TestCase):
         self.assertEqual(len(no_folder), 2)
         self.assertNotIn("folder=", no_folder[1]["text"])
 
+    def test_reply_uses_a_single_line_browser_title(self):
+        import model_stub
+
+        turn = proof_model_stub.script("https://example.com/", "MARK", "proof.txt")
+        template = turn["steps"][-1]["text"]
+        self.assertEqual(model_stub.render(template, "nonce", ["folder123\n", "Example Domain\n"]),
+                         "MARK title=Example Domain folder=folder123")
+
     def test_browser_step_reads_the_title_without_agent_browser(self):
         # Run 48136781935 prod: the machine has Chromium but no agent-browser; the step still prints the page title.
         import subprocess, tempfile
