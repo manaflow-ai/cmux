@@ -75,9 +75,7 @@ export function adoptionPlan(adoption: SessionAdoption): { readsAnchor: boolean;
 
 /// The place an adoption opens at without asking the host: the event's own (none kept: undefined, latest
 /// message). Only when `adoptionPlan` reads no anchor.
-export function carriedAnchor(
-  adoption: SessionAdoption,
-): (ScrollAnchor & { sessionId: string }) | undefined {
+export function carriedAnchor(adoption: SessionAdoption): (ScrollAnchor & { sessionId: string }) | undefined {
   return adoption.scrollAnchor ? { sessionId: adoption.sessionId, ...adoption.scrollAnchor } : undefined;
 }
 

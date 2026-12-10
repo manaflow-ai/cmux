@@ -70,7 +70,12 @@ test("carriedPlace tells a place, none kept and no word apart", () => {
 
 test("a kept place carries its row's record both ways, and an old place without one still opens", async () => {
   const calls = host({ rowId: "user-361", offset: 58.75, seq: 361 });
-  expect(await openingAnchor("s-1", undefined)).toEqual({ sessionId: "s-1", rowId: "user-361", offset: 58.75, seq: 361 });
+  expect(await openingAnchor("s-1", undefined)).toEqual({
+    sessionId: "s-1",
+    rowId: "user-361",
+    offset: 58.75,
+    seq: 361,
+  });
   expect(carriedPlace({ scrollAnchor: { rowId: "user-42", offset: 3, seq: 40 } })).toEqual({
     rowId: "user-42",
     offset: 3,
@@ -78,8 +83,14 @@ test("a kept place carries its row's record both ways, and an old place without 
   });
   // A record number the page cannot use is dropped, not trusted: the place still opens as before.
   for (const seq of [0, -1, 1.5, "40", null])
-    expect(carriedPlace({ scrollAnchor: { rowId: "user-42", offset: 3, seq } })).toEqual({ rowId: "user-42", offset: 3 });
-  postScrollAnchor("s-2", withRecord({ rowId: "user-7", offset: 2 }, { rowSeq: (id) => (id === "user-7" ? 25 : undefined) }));
+    expect(carriedPlace({ scrollAnchor: { rowId: "user-42", offset: 3, seq } })).toEqual({
+      rowId: "user-42",
+      offset: 3,
+    });
+  postScrollAnchor(
+    "s-2",
+    withRecord({ rowId: "user-7", offset: 2 }, { rowSeq: (id) => (id === "user-7" ? 25 : undefined) }),
+  );
   postScrollAnchor("s-3", withRecord({ rowId: "local-1", offset: 0 }, { rowSeq: () => undefined }));
   await Promise.resolve();
   expect(calls.filter((call) => call.method === "chat.scrollAnchor").map((call) => call.params)).toEqual([

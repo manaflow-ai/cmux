@@ -1404,12 +1404,9 @@ export function TanStackTranscript(props: VirtualTranscriptProps & { references:
       // timeout: a read slower than the bound opens the chat at its end; a landed one never waits for it.
       setTimeout(end, OPEN_AT_WAIT_MS);
       // A read that holds the record brings the rows, which place the chat; one that cannot ends the wait.
-      void read(anchor.seq).then(
-        (held) => {
-          if (!held) end();
-        },
-        end,
-      );
+      void read(anchor.seq).then((held) => {
+        if (!held) end();
+      }, end);
       return true;
     };
     if (
