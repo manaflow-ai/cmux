@@ -50,6 +50,9 @@ public struct TerminalDemoRoot: View {
         Group {
             if Self.embedded {
                 TerminalTabPage(host: host, insets: EdgeInsets(top: 62, leading: 0, bottom: 90, trailing: 0), isInteractive: true)
+                    // TabsKit normally supplies full-screen bounds. Keep them here too so
+                    // the UIKit keyboard guide moves the dock without shrinking the shell grid.
+                    .ignoresSafeArea()
             } else {
                 NavigationStack {
                     TerminalScreen(model: model)
