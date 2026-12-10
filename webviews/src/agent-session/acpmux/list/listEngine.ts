@@ -604,8 +604,6 @@ export class ListEngine {
 
   /// Takes the scroller. Returns its release.
   attach(scroller: HTMLElement): () => void {
-    console.error("DEBUG_ATTACH", typeof scroller?.querySelectorAll, scroller?.className);
-    process.stderr.write(`DEBUG_ATTACH ${scroller.className} rows=${scroller.querySelectorAll("[data-row-id]").length}\n`);
     this.detach?.();
     this.scroller = scroller;
     this.trace.watch();
@@ -2471,8 +2469,6 @@ export class ListEngine {
   /// A wheel tick or a key that scrolls up, heard before its scroll: the view stops following now, so
   /// a row that arrives in the same frame does not pull the reader back to the end.
   private heard(event: Event | undefined) {
-    console.error("DEBUG_HEARD", event?.type, (event as KeyboardEvent | undefined)?.key, this.scroller?.className);
-    process.stderr.write(`DEBUG_HEARD ${event?.type ?? "none"} ${((event as KeyboardEvent | undefined)?.key ?? "")} scroller=${this.scroller?.className ?? ""}\n`);
     if (event) this.movedAt = this.clock.now();
     // The scroll this input makes is read in the frame that paints it.
     if (event) this.guardFrames();

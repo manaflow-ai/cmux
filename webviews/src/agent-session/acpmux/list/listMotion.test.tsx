@@ -1,7 +1,7 @@
 // l10n-allow-file: test fixture messages, not shipped UI.
 // Row motion is the same in both lists: each case here mounts a live chat's transcript once as the
 // shipped list (VirtualTranscript's TranscriptView) and once as the anchored list (list/AnchoredList.tsx,
-// behind `#anchoredList=1`), and expects the same rows to enter, fade in or draw in place.
+// behind `#tanstackVirtual=0&anchoredList=1`), and expects the same rows to enter, fade in or draw in place.
 //
 // The cases are the shipped list's own (test/chat-open-breakpoint.test.tsx,
 // test/transcript-load-fade.test.tsx, test/transcript-late-row-send-clock.test.tsx), with the page
@@ -358,15 +358,17 @@ for (const list of LISTS) {
           expect(view.animated()).toEqual([]);
         } finally {
           if (gesture === "drag")
-            scroller?.dispatchEvent(
-              new dom.window.PointerEvent("pointerup", {
-                pointerId: 1,
-                pointerType: "mouse",
-                buttons: 0,
-                bubbles: true,
-                clientY: 24,
-              }),
-            );
+            await act(async () => {
+              scroller?.dispatchEvent(
+                new dom.window.PointerEvent("pointerup", {
+                  pointerId: 1,
+                  pointerType: "mouse",
+                  buttons: 0,
+                  bubbles: true,
+                  clientY: 24,
+                }),
+              );
+            });
           await view.unmount();
         }
       });

@@ -193,7 +193,6 @@ export function attachUserScrollIntent(node: HTMLElement): () => void {
     intent.release();
   };
   const key = (event: KeyboardEvent) => {
-    process.stderr.write(`DEBUG_KEY ${event.key} ${event.composedPath().length}\n`);
     if (!SCROLL_KEYS.has(event.key)) return;
     // A key from the pane's shadow root reaches the document with its target retargeted to the host.
     const path = event.composedPath();
