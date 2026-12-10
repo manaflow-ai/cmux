@@ -70,6 +70,18 @@ function build(key) {
   renameSync(`${out}.tmp`, out);
 }
 
+// A sparse checkout without the crate (gallery-advisory.yml's capture job checks out webviews but no cmux-tui crate) has nothing
+// to hash or build: --best-effort warns and leaves the store as it is, as for a missing cargo.
+if (!existsSync(join(crate, "src"))) {
+  const message = `gen-github-refs-wasm: ${join(crate, "src")} is not in this checkout`;
+  if (!bestEffort) {
+    console.error(message);
+    process.exit(1);
+  }
+  console.warn(`${message}; continuing (--best-effort)`);
+  process.exit(0);
+}
+
 const key = sources();
 const current = existsSync(out) && readFileSync(out, "utf8").split("\n", 2)[1] === `// source ${key}`;
 if (!current) {
