@@ -396,7 +396,7 @@ pub fn exit_warning(view: &serde_json::Value) -> Option<String> {
     if view.get("resultLine") == Some(&serde_json::Value::Bool(true)) {
         return None;
     }
-    crate::bg_exit_masking::check(view.get("command")?.as_str()?)
+    crate::bg_exit_masking::check_end(view.get("command")?.as_str()?)
 }
 
 /// A task's view (`hub/bg_tasks.rs` `bg_view`) as one summary line and a status: `running`,

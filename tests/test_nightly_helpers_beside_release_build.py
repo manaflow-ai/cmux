@@ -61,6 +61,10 @@ WEB_DOWNLOAD = "Download the web bundles built beside the app (cmux-next)"
 WEB_BUILD = "Build the web bundles (cmux-next)"
 RELEASE = "Build nightly app (Release)"
 BUNDLE = "Bundle the OptChat Chief and the iPhone host"
+# "Shadow: compare with the golden Release compile", the one step allowed between RELEASE and BUNDLE.
+GOLDEN_SHADOW = "golden-shadow"
+# "Mint the golden shadow's read token", the one step allowed between PUBLISH_CHECK and RELEASE.
+GOLDEN_SHADOW_TOKEN = "golden-shadow-token"
 NOTICES_DOWNLOAD = "Download the third-party notices generated beside the app (cmux-next)"
 NOTICES = "Generate third-party notices (cmux-next)"
 STOP = "Stop the helper builds still running"
@@ -79,12 +83,10 @@ class WorkflowStructureTests(unittest.TestCase):
     def setUpClass(cls):
         cls.jobs = yaml.safe_load(nightly_text())["jobs"]
         cls.app = cls.jobs["build-nightly-app"]
-        # Order is read without the ci-stable overlay that follows each checkout (workflow_jobs).
-        cls.app_steps = workflow_jobs.without_ci_stable_overlay(cls.app["steps"])
-        cls.names = [step.get("name", "") for step in cls.app_steps]
+        cls.names = [step.get("name", "") for step in cls.app["steps"]]
 
     def step(self, name):
-        return self.app_steps[self.names.index(name)]
+        return self.app["steps"][self.names.index(name)]
 
     def index(self, name):
         self.assertIn(name, self.names)
@@ -103,7 +105,7 @@ class WorkflowStructureTests(unittest.TestCase):
         self.assertIn("'glaeda-nightly-only-m4pro'", runs_on)
         self.assertNotIn("RUNNER_POOLS", runs_on)
         self.assertNotIn("macos-", runs_on)
-        self.assertEqual(workflow_jobs.secret_names(workflow_jobs.job_without_ci_stable_overlay(job)), set())
+        self.assertEqual(workflow_jobs.secret_names(job), set())
         # Each upload has a retry step for the same artifact (tests/test_nightly_artifact_uploads_retry.py).
         uploads = list(dict.fromkeys(step["with"]["name"] for step in job["steps"] if "upload-artifact" in step.get("uses", "")))
         self.assertEqual(uploads, ["cmux-nightly-web-bundles", "cmux-nightly-notices"])
@@ -129,7 +131,12 @@ class WorkflowStructureTests(unittest.TestCase):
         self.assertEqual(self.index(WEB_BUILD) + 1, self.index(CEF_JOIN))
         self.assertEqual(self.index(CEF_JOIN) + 1, self.index(ACPMUX_JOIN))
         self.assertEqual(self.index(ACPMUX_JOIN) + 1, self.index(PUBLISH_CHECK))
-        self.assertEqual(self.index(PUBLISH_CHECK) + 1, self.index(RELEASE))
+        # Only the golden shadow's read-token mint may sit between them (continue-on-error): it is minted before the
+        # Release build so nothing stands between that build and the bundle step.
+        between = self.app["steps"][self.index(PUBLISH_CHECK) + 1:self.index(RELEASE)]
+        self.assertIn([s.get("id") for s in between], ([], [GOLDEN_SHADOW_TOKEN]))
+        for mint in between:
+            self.assertIs(mint.get("continue-on-error"), True)
         run = self.step(WEB_BUILD)["run"]
         self.assertIn("nightly_inputs.py install-web", run)
         self.assertIn("scripts/cmux-next/build-web-bundles.sh --force", run)
@@ -150,7 +157,7 @@ class WorkflowStructureTests(unittest.TestCase):
         join = self.step(CEF_JOIN)
         self.assertEqual(join["if"], fetch["if"])
         self.assertIn('background_build.py join --state "$RUNNER_TEMP/nightly-helper-builds" chromium-engine', join["run"])
-        for i, step in enumerate(self.app_steps):
+        for i, step in enumerate(self.app["steps"]):
             if i != self.index(CEF):
                 self.assertNotIn("CMUX_CEF_R2", yaml.safe_dump(step.get("env", {})), step.get("name"))
         # Every track starts it, so every track's cleanup stops it.
@@ -178,7 +185,7 @@ class WorkflowStructureTests(unittest.TestCase):
                    "HOME": str(work / "home"), "CMUX_CEF_FLEET_CACHE_PARENT": str(work / "no-fleet-cache")}
             (work / "temp").mkdir()
             started = subprocess.run(["bash", "-e", "-c", self.step(CEF)["run"]], cwd=work, env=env,
-                                     capture_output=True, text=True)
+                                     capture_output=True, text=True, stdin=subprocess.DEVNULL)
             self.assertEqual(started.returncode, 0, started.stderr)
             join = subprocess.run(["bash", "-e", "-c", self.step(CEF_JOIN)["run"]], cwd=work, env=env,
                                   capture_output=True, text=True, timeout=60)
@@ -226,12 +233,12 @@ class WorkflowStructureTests(unittest.TestCase):
         self.assertIn('background_build.py join --state "$state" acpmux', script)
 
     def test_helpers_are_joined_and_bundled_right_after_the_release_build(self):
-        # Only the golden shadow compare (#76012) may sit between them: it reads the build, never fails the job.
-        between = self.app_steps[self.index(RELEASE) + 1:self.index(BUNDLE)]
-        for step in between:
-            self.assertTrue(step.get("name", "").startswith("Shadow: "), step.get("name"))
-            self.assertIs(step.get("continue-on-error"), True, step.get("name"))
-        self.assertLessEqual(len(between), 1)
+        # Only the golden shadow may sit between them: a measurement (continue-on-error) that compares the
+        # unbundled app, so it runs before the bundle step.
+        between = self.app["steps"][self.index(RELEASE) + 1:self.index(BUNDLE)]
+        self.assertIn([s.get("id") for s in between], ([], [GOLDEN_SHADOW]))
+        for shadow in between:
+            self.assertIs(shadow.get("continue-on-error"), True)
         run = self.step(BUNDLE)["run"]
         for helper, script, require in (("optchat-chief", "bundle-optchat-chief.sh", "CMUX_NEXT_REQUIRE_OPTCHAT_CHIEF=1"),
                                         ("mobile-host", "bundle-mobile-host.sh", "CMUX_NEXT_REQUIRE_MOBILE_HOST=1"),
@@ -254,7 +261,7 @@ class WorkflowStructureTests(unittest.TestCase):
         self.assertIn("nightly_inputs.py bundle-notices build-universal/Build/Products/Release/cmux.app", run)
 
     def test_a_failed_or_cancelled_job_stops_the_background_builds(self):
-        step = self.app_steps[-1]
+        step = self.app["steps"][-1]
         self.assertEqual(step["name"], STOP)
         self.assertTrue(step["if"].startswith("always()"))
         self.assertIn("background_build.py stop", step["run"])
@@ -398,10 +405,10 @@ class NightlyInputsTests(unittest.TestCase):
 
     def test_no_hand_off_exits_3_so_the_step_builds_here(self):
         result = subprocess.run([sys.executable, str(INPUTS), "install-web", str(self.handoff)],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
         result = subprocess.run([sys.executable, str(INPUTS), "install-notices", str(self.handoff)],
-                                capture_output=True, text=True)
+                                capture_output=True, text=True, stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
 
     def test_notices_are_taken_only_from_this_commit(self):
@@ -445,7 +452,7 @@ class MobileHostFallbackTests(unittest.TestCase):
     def fallback(self, appcast):
         env = {**os.environ, "RUNNER_TEMP": str(self.base),
                "CMUX_MOBILE_HOST_FALLBACK_APPCAST": appcast}
-        return subprocess.run(["bash", str(FALLBACK), "arm64", str(self.out)], env=env, capture_output=True, text=True)
+        return subprocess.run(["bash", str(FALLBACK), "arm64", str(self.out)], env=env, capture_output=True, text=True, stdin=subprocess.DEVNULL)
 
     def test_no_published_dmg_fails(self):
         appcast = self.base / "appcast.xml"
