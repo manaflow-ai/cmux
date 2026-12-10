@@ -104,3 +104,21 @@ test("an in-page switch reads the place only when something can answer it", asyn
   host({ rowId: "user-9", offset: 1, seq: 9 });
   expect(await placeBeforeSwitch("s-1")).toEqual({ sessionId: "s-1", rowId: "user-9", offset: 1, seq: 9 });
 });
+
+test("a drawn-only row's place takes the record of the nearest row with one", () => {
+  const client = { rowSeq: (id: string) => ({ "user-371": 371, "assistant-380": 380 })[id] };
+  const rows = [{ id: "user-371" }, { id: "worked-user-371" }, { id: "assistant-380" }];
+  expect(withRecord({ rowId: "worked-user-371", offset: 13.5 }, client, rows)).toEqual({
+    rowId: "worked-user-371",
+    offset: 13.5,
+    seq: 371,
+  });
+  // Nothing above with a record: the nearest below.
+  expect(withRecord({ rowId: "since", offset: 0 }, client, [{ id: "since" }, { id: "assistant-380" }])).toEqual({
+    rowId: "since",
+    offset: 0,
+    seq: 380,
+  });
+  // A row the rows do not hold, and no record anywhere: the place as it was.
+  expect(withRecord({ rowId: "gone", offset: 2 }, client, rows)).toEqual({ rowId: "gone", offset: 2 });
+});

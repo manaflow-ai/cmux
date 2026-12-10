@@ -11611,7 +11611,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                       : (anchor) =>
                                                                           postScrollAnchor(
                                                                             shownSessionId,
-                                                                            withRecord(anchor, directClient.current),
+                                                                            withRecord(
+                                                                              anchor,
+                                                                              directClient.current,
+                                                                              counted.current.transcriptRows,
+                                                                            ),
                                                                           )
                                                                   }
                                                                   onFollowingAnchor={
@@ -11620,7 +11624,11 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
                                                                       : (anchor) =>
                                                                           postScrollAnchor(
                                                                             shownSessionId,
-                                                                            withRecord(anchor, directClient.current),
+                                                                            withRecord(
+                                                                              anchor,
+                                                                              directClient.current,
+                                                                              counted.current.transcriptRows,
+                                                                            ),
                                                                           )
                                                                   }
                                                                   expanded={folds}

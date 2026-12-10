@@ -3178,7 +3178,7 @@ export function paneSnapshotEffect({
           if (quitting !== true && subagentDraftUnsaved()) return { holdsPageState: true };
           const placed = transcriptAnchor.current?.();
           // With its row's record, so the page built again reads around it (scrollAnchorHost.ts `withRecord`).
-          const anchor = placed ? withRecord(placed, directClient.current) : placed;
+          const anchor = placed ? withRecord(placed, directClient.current, counted.current.transcriptRows) : placed;
           const composer = composerHandle.current?.wakeState();
           const attachments = [...chips, ...(composer?.attachments ?? [])];
           // Subagents' unsent prompts have no acpmux session: the host keeps them with the tab, this

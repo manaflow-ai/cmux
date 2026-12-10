@@ -842,7 +842,15 @@ try {
     if (engine !== browser) releases.push(["restore browser", () => engine.close()]);
     const urlFor = (session: string) => url.replace(`session=${A}`, `session=${session}`);
     type Saved = { rowId: string; offset: number; seq?: number; y: number };
-    type Sample = { t: number; top: number; topId: string; topY: number; anchorY: number | null };
+    /// `rows`: each drawn row in the view, by id, as [y in the view, height].
+    type Sample = {
+      t: number;
+      top: number;
+      topId: string;
+      topY: number;
+      anchorY: number | null;
+      rows: Record<string, [number, number]>;
+    };
     type Measured = { painted: number; samples: Sample[]; error?: string };
     // The host's place store (AgentPaneScrollAnchors), as the page's own actions so `callNative` reaches them:
     // `chat.scrollAnchor` keeps a place, `chat.scrollAnchor.get` answers it. Seeded with a saved place.
@@ -903,12 +911,26 @@ try {
         }, turn);
       let y = await where();
       for (let step = 0; step < 2_000 && (y === null || y < 0 || y > box.height); step++) {
-        await page.mouse.wheel(0, y === null || y < 0 ? -1_200 : Math.min(1_200, y - 60));
+        const delta = y === null || y < 0 ? -1_200 : Math.min(1_200, y - 60);
+        const before = await page.evaluate(() => document.querySelector<HTMLElement>(".acpmux-scroll")!.scrollTop);
+        await page.mouse.wheel(0, delta);
         // fixed-wait: a wheel step's scroll and any older page it asks for land before the next look.
         await page.waitForTimeout(40);
+        // A wheel the engine dropped (WebKit headless now and then): the same step as a scroll, so the walk
+        // still gets there; the reader's last steps below are wheels.
+        await page.evaluate(
+          ({ before, delta }) => {
+            const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
+            if (Math.abs(scroller.scrollTop - before) < 1) scroller.scrollBy(0, delta);
+          },
+          { before, delta },
+        );
         y = await where();
       }
-      if (y === null) throw new Error(`restore: never reached turn ${turn}`);
+      if (y === null)
+        throw new Error(
+          `restore: never reached turn ${turn} (scrollTop ${await page.evaluate(() => document.querySelector<HTMLElement>(".acpmux-scroll")!.scrollTop)})`,
+        );
       // Into the prompt's turn: the view's top 60 px above the prompt, so the anchor is a row with an offset.
       await page.mouse.wheel(0, y - 60);
       // A settled scroll posts its place (pane/scrollAnchorHost.ts): wait until it stops changing.
@@ -974,13 +996,23 @@ try {
                     anchor && anchor.getBoundingClientRect().height > 0
                       ? anchor.getBoundingClientRect().top - view.top
                       : null,
+                  rows: Object.fromEntries(
+                    rows.map(({ id, box }) => [id, [box.top - view.top, box.height] as [number, number]]),
+                  ),
                 };
+                const corrected =
+                  !!prev &&
+                  Object.entries(next.rows).some(([id, [y, h]]) => {
+                    const was = prev!.rows[id];
+                    return !!was && (Math.abs(was[0] - y) > 1 || Math.abs(was[1] - h) > 1);
+                  });
                 if (
                   !prev ||
                   next.top !== prev.top ||
                   next.topId !== prev.topId ||
                   Math.abs(next.topY - prev.topY) > 0.5 ||
-                  next.anchorY !== prev.anchorY
+                  next.anchorY !== prev.anchorY ||
+                  corrected
                 ) {
                   samples.push(next);
                   lastMove = now;
@@ -1024,14 +1056,25 @@ try {
       settled: number;
       exact: boolean;
       painted: number;
+      corrections: number;
     };
     const score = (got: Measured, saved: Saved): Case => {
       let moves = 0;
       let travel = 0;
       let scrollMoves = 0;
+      // Frames after the first painted one in which a row in the view moved or changed height (target 0):
+      // a row drawn at its estimate and then measured is one, even when the anchor holds still.
+      let corrections = 0;
       const s = got.samples;
       for (let i = 1; i < s.length; i++) {
         const [a, b] = [s[i - 1]!, s[i]!];
+        if (
+          Object.entries(b.rows).some(([id, [y, h]]) => {
+            const was = a.rows[id];
+            return !!was && (Math.abs(was[0] - y) > 1 || Math.abs(was[1] - h) > 1);
+          })
+        )
+          corrections += 1;
         if (Math.abs(b.top - a.top) > 1) scrollMoves += 1;
         const dy =
           a.anchorY !== null && b.anchorY !== null
@@ -1055,13 +1098,14 @@ try {
         settled: Math.max(0, settledAt - got.painted),
         exact: firstFrame?.anchorY != null && Math.abs(firstFrame.anchorY - saved.y) <= 1,
         painted: got.painted,
+        corrections,
       };
     };
     console.log(
       `restore (${BROWSER}): ${TURNS}-turn chat, resting at turns ${RESTORE_TURNS.join(", ")}, ${RESTORE_ROUNDS} rounds`,
     );
     console.log(
-      "case | path | visible moves | travel px | scrollTop moves | landed err px | settled ms | first paint ms | first frame exact",
+      "case | path | visible moves | travel px | scrollTop moves | in-view corrections | landed err px | settled ms | first paint ms | first frame exact",
     );
     for (const turn of RESTORE_TURNS) {
       const results = new Map<string, Case[]>();
@@ -1070,7 +1114,7 @@ try {
         const scored = score(got, saved);
         if (process.env.RESTORE_TRACE)
           console.log(
-            `  turn ${turn} ${path} saved ${JSON.stringify(saved)} samples ${JSON.stringify(got.samples.slice(0, 40))}`,
+            `  turn ${turn} ${path} exact=${scored.exact} corrections=${scored.corrections} saved ${JSON.stringify(saved)} samples ${JSON.stringify(got.samples.slice(0, 12).map(({ rows, ...rest }) => ({ ...rest, rows: Object.keys(rows).length })))}`,
           );
         results.set(path, [...(results.get(path) ?? []), scored]);
       };
@@ -1081,8 +1125,17 @@ try {
         try {
           await context.addInitScript(placeStore, {});
           const page = await context.newPage();
-          await page.goto(urlFor(R));
-          saved = await rest(page, turn);
+          // A walk up the engine stalled (WebKit headless, now and then) starts over on a fresh load, at most twice.
+          for (let attempt = 0; ; attempt++) {
+            await page.goto(urlFor(R));
+            try {
+              saved = await rest(page, turn);
+              break;
+            } catch (error) {
+              if (attempt >= 2) throw error;
+              console.log(`  turn ${turn}: ${String(error)}; loading again`);
+            }
+          }
           await page.evaluate((id) => (window as any).cmuxAcpmuxActions["chat.select"]({ sessionId: id }), B);
           await painted(page, SECOND_TEXT);
           // fixed-wait: B is left at rest past the read-ahead delay, as the return arm does.
@@ -1116,6 +1169,7 @@ try {
             of((c) => c.moves),
             of((c) => c.travel).toFixed(0),
             of((c) => c.scrollMoves),
+            of((c) => c.corrections),
             of((c) => c.landed).toFixed(1),
             of((c) => c.settled).toFixed(0),
             of((c) => c.painted).toFixed(0),
@@ -1138,6 +1192,21 @@ try {
           unit: "px",
           target: 0,
           floor: 2,
+        });
+        perfRow({
+          name: `${key}.corrections`,
+          p50: of((c) => c.corrections),
+          p95: Math.max(...cases.map((c) => c.corrections)),
+          unit: "count",
+          target: 0,
+          floor: 0.5,
+        });
+        perfRow({
+          name: `${key}.first_frame_exact`,
+          p50: cases.filter((c) => c.exact).length / cases.length,
+          p95: cases.filter((c) => c.exact).length / cases.length,
+          unit: "ratio",
+          target: 1,
         });
         perfRow({
           name: `${key}.landed_err_px`,

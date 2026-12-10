@@ -65,10 +65,26 @@ holdWebSwap(() => {
 });
 /// `anchor` with the record its row was made by (`seq`), as the shown chat's client knows it: a reopen
 /// reads the page around that record before it draws (direct.ts `openAround`).
+/// A row the client draws itself (a turn's "Worked for" line, a divider) has no record of its own: the
+/// nearest row above it in the drawn `rows` that has one stands in, else the nearest below, so its
+/// turn's page is still the one read.
 export const withRecord = (
   anchor: ScrollAnchor | null,
   client: { rowSeq(id: string): number | undefined } | undefined,
-): ScrollAnchor | null => (anchor ? { ...anchor, ...anchorSeq(client?.rowSeq(anchor.rowId)) } : anchor);
+  rows: readonly { id: string; seq?: number }[] = [],
+): ScrollAnchor | null => {
+  if (!anchor || !client) return anchor;
+  const seqOf = (row: { id: string; seq?: number } | undefined) =>
+    row ? (client.rowSeq(row.id) ?? anchorSeq(row.seq).seq) : undefined;
+  let seq = client.rowSeq(anchor.rowId);
+  if (seq === undefined) {
+    const at = rows.findIndex((row) => row.id === anchor.rowId);
+    // ends: each walk stops at the list's end or at the first row with a record
+    for (let i = at; at >= 0 && i >= 0 && seq === undefined; i -= 1) seq = seqOf(rows[i]);
+    for (let i = at + 1; at >= 0 && i < rows.length && seq === undefined; i += 1) seq = seqOf(rows[i]);
+  }
+  return { ...anchor, ...anchorSeq(seq) };
+};
 
 /// A host that does not answer `chat.scrollAnchor.get` (the gallery, an older app) never holds up the chat.
 const SCROLL_ANCHOR_READ_MS = 250;
