@@ -480,11 +480,7 @@ jobs:
 
       - name: Read the Node pins
         id: node-pins
-        run: |
-          set -euo pipefail
-          echo "node_version=$(tr -d '[:space:]' < .node-version)" >> "$GITHUB_OUTPUT"
-          echo "node_version_22=$(tr -d '[:space:]' < .node-version-22)" >> "$GITHUB_OUTPUT"
-
+        run: bash scripts/ci/nightly-steps/inline-01-read-the-node-pins.sh
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-decide-1.md
       - name: Take a CI pool token over the routing App (decide-spare-token)
         id: decide-spare-token-pool
@@ -702,20 +698,7 @@ jobs:
         id: wipe-credentials
         if: always()
         shell: bash
-        run: |
-          # Last, whatever failed: the next job on this mini finds none of this job's tokens or files. Tokens
-          # live in env and in the runner temp dir (gh_app_token.sh's wrapper state); files in the workspace.
-          case "${RUNNER_NAME:-}" in *-glaeda|*-glaeda-*) ;; *) [ "${RUNNER_OS:-}" = macOS ] && [ -d /Users/Shared/cmux-build-fleet ] || exit 0 ;; esac
-          # The runner's own _-prefixed dirs (the event file, step file commands) stay until it ends the job.
-          tmp="${RUNNER_TEMP:-}"
-          if [ -n "$tmp" ] && [ -d "$tmp" ] && [ "$tmp" != / ] && [ "$tmp" != "$HOME" ]; then
-            find "$tmp" -mindepth 1 -maxdepth 1 ! -name '_*' -exec rm -rf {} +
-          fi
-          ws="${GITHUB_WORKSPACE:-}"
-          if [ -n "$ws" ] && [ -d "$ws" ] && [ "$ws" != / ] && [ "$ws" != "$HOME" ]; then
-            find "$ws" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
-          fi
-
+        run: bash scripts/ci/nightly-steps/inline-02-wipe-this-job-s-credentials-an.sh
   # Why: docs/ci/nightly-workflow-notes/2026-11-26-promote-nightly-next-2.md
   await-release-surface-ack:
     name: nightly-next promotion ${{ needs.promote-nightly-next.outputs.sha }} from ${{ needs.promote-nightly-next.outputs.current || 'none' }}
@@ -968,16 +951,7 @@ jobs:
       - &x2
         name: Install Zig
         if: inputs.nightly_next_unsigned_run == '' && !env.LEFT_SLOT
-        run: |
-          set -euo pipefail
-          # Keep the pinned archives across jobs on this Mac. The installer checks their hashes on every hit.
-          export ZIG_TARBALL_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/cmux/zig-tarballs"
-          # The verified, patched Zig install itself, at its version-pinned path: a warm Mac reuses it with no
-          # download or extraction (install-zig-ci.sh ZIG_KEEP_DIR; 2.6 min cold in run 45562645699).
-          export ZIG_KEEP_DIR="$HOME/Library/Caches/cmux-ci/zig"
-          ./scripts/install-zig-ci.sh
-          GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh
-
+        run: bash scripts/ci/nightly-steps/inline-03-install-zig.sh
       # Restore only, no save: nothing restored the zig-packages entries this step saved (each was evicted
       # unread), and the warm Macs keep ~/.cache/zig themselves.
       - name: Cache Zig packages
@@ -1640,11 +1614,7 @@ jobs:
         shell: bash
         env:
           SHA: ${{ github.sha }}
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          c="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
-          mkdir -p .github/actions/mirror-checkout
-          git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x && echo "ready=true" >> "$GITHUB_OUTPUT"
+        run: bash scripts/ci/nightly-steps/inline-04-bring-the-mirror-checkout-acti.sh
       - *ci-infra-scripts
       - &pub-tooling-from-mirror
         name: Checkout publication tooling at the workflow commit (host git mirror)
@@ -1687,11 +1657,7 @@ jobs:
       - *select-xcode-sdk-unless-resumed
       - name: Verify Xcode 27.2
         if: inputs.verify_xcode_27_2
-        run: |
-          version=$(xcodebuild -version)
-          printf '%s\n' "$version"
-          test "$version" = $'Xcode 27.2\nBuild version 27B52'
-
+        run: bash scripts/ci/nightly-steps/inline-05-verify-xcode-27-2.sh
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-retain-unsigned-resume-provenance-retry-3.md
       - &x11
         name: Clear build outputs a persistent runner kept
@@ -1773,14 +1739,7 @@ jobs:
 
       - name: Install compilation dependencies
         if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true'
-        run: |
-          ./scripts/install-rust-ci.sh
-          # ghostty-next's Zig for an in-tree acpmux build (app-build-in-tree-acpmux.sh), as refresh-compilation-cache,
-          # from the install kept on this Mac (install-zig-ci.sh ZIG_KEEP_DIR).
-          export ZIG_KEEP_DIR="$HOME/Library/Caches/cmux-ci/zig"
-          GHOSTTY_ZIG_SOURCE=ghostty-next ZIG_FORCE_LOCAL_INSTALL=1 ZIG_PUBLISH_ENV=CMUX_VT_ZIG ./scripts/install-zig-ci.sh
-          ./scripts/download-prebuilt-ghosttykit.sh
-
+        run: bash scripts/ci/nightly-steps/inline-06-install-compilation-dependenci.sh
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-4.md
       - name: Restore the acpmux and OptChat Chief dependency builds (cmux-next)
         if: (inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.track == 'nightly-next' || needs.decide.outputs.track == 'rc') && runner.environment != 'self-hosted') && steps.nightly-product.outputs.hit != 'true'
@@ -1810,10 +1769,7 @@ jobs:
       - &x19
         name: Stand in for the acpmux companion while the tree publishes
         if: (inputs.nightly_next_unsigned_run == '' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending == 'true') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
-        run: |
-          f="$RUNNER_TEMP/acpmux-input/acpmux"; mkdir -p "${f%/*}"; rm -f "$f.ref"; echo alias > "$f"
-          echo "CMUX_NEXT_ACPMUX_BIN=$f" >> "$GITHUB_ENV"
-
+        run: bash scripts/ci/nightly-steps/inline-07-stand-in-for-the-acpmux-compan.sh
       - &x20
         name: Prefetch the cmux-tui client while the tree publishes
         if: (inputs.nightly_next_unsigned_run == '' && needs.decide.outputs.track == 'nightly-next' && needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.build_only != 'true') && steps.nightly-product.outputs.hit != 'true' && needs.resolve-nightly-cmux-tui-client.outputs.tree_pending == 'true' && !env.LEFT_SLOT
@@ -1921,14 +1877,7 @@ jobs:
         name: Read the build tree's Node pin (cmux-next web bundles)
         id: web-node-pin
         if: *shared-if-2
-        run: |
-          set -euo pipefail
-          if [ -f .node-version ]; then
-            echo "node_version=$(tr -d '[:space:]' < .node-version)" >> "$GITHUB_OUTPUT"
-          else
-            echo "node_version=24.22.1" >> "$GITHUB_OUTPUT"  # web-bundle-key.py PRE_NODE_VERSION_FILE_NODE
-          fi
-
+        run: bash scripts/ci/nightly-steps/inline-08-read-the-build-tree-s-node-pin.sh
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-build-nightly-app-restore-pinned-node-24-22-1-from-the-ci-ca-2.md
       - &restore-node-web-bundles
         name: Restore pinned Node from the CI cache bucket
@@ -2085,11 +2034,7 @@ jobs:
 
       - name: Prove the password-import readers are compiled out (cx-f58x notary test)
         if: inputs.nightly_next_unsigned_run == '' && (needs.decide.outputs.password_readers_out == 'true')
-        run: |
-          set -euo pipefail
-          app="build-universal/Build/Products/Release/cmux.app"
-          scripts/ci/check-password-import-readers.sh "$app/Contents/MacOS/cmux"
-
+        run: bash scripts/ci/nightly-steps/inline-09-prove-the-password-import-read.sh
       - &x40
         name: Bound Xcode compilation cache size
         if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
@@ -2144,11 +2089,7 @@ jobs:
       - &x45
         name: Strip unsigned nightly app before transfer
         if: (inputs.nightly_next_unsigned_run == '') && steps.nightly-product.outputs.hit != 'true' && !env.LEFT_SLOT
-        run: |
-          set -euo pipefail
-          products="build-universal/Build/Products/Release"
-          ./scripts/strip-release-bundle.sh "$products/cmux.app"
-
+        run: bash scripts/ci/nightly-steps/inline-10-strip-unsigned-nightly-app-bef.sh
       # Why: docs/ci/nightly-workflow-notes/2026-12-09-tree-request-fresh-dispatch-token.md
       - &x46-mint
         name: Mint the tree request's dispatch token
@@ -2427,10 +2368,7 @@ jobs:
         continue-on-error: true
         env:
           SIGSTORE: ${{ github.event.repository.visibility == 'public' && 'public-good' || 'github' }}
-        run: |
-          npm ci --prefix scripts/ci/attest-offline --ignore-scripts --no-audit --no-fund
-          node scripts/ci/attest-offline/sign.mjs "$RUNNER_TEMP/cmuxd-remote.sigstore.json" remote-daemon-assets/cmuxd-remote-*
-
+        run: bash scripts/ci/nightly-steps/inline-11-sign-the-ssh-daemon-provenance.sh
       - name: Keep the SSH daemon provenance bundle
         if: steps.sign_daemon.outcome == 'success'
         uses: *a-upload
@@ -2697,10 +2635,7 @@ jobs:
         # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
-        run: |
-          d="$GITHUB_WORKSPACE"
-          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
-
+        run: bash scripts/ci/nightly-steps/inline-12-drop-the-mirror-borrowing-git.sh
   # Why: docs/ci/nightly-workflow-notes.md#note-39
   check-nightly-webviews:
     name: nightly webview checks
@@ -2785,11 +2720,7 @@ jobs:
       - name: Clear the half-made checkout before the retry
         if: steps.shelf-checkout.outcome == 'failure'
         shell: bash
-        run: |
-          echo "::warning::checkout failed (slow or full work disk); cleaning the workspace and retrying once"
-          df -h "$GITHUB_WORKSPACE" || true
-          sleep 20
-          find "$GITHUB_WORKSPACE" -mindepth 1 -maxdepth 1 -exec rm -rf {} + || true
+        run: bash scripts/ci/nightly-steps/inline-13-clear-the-half-made-checkout-b.sh
       - name: Checkout build ref (retry)
         if: steps.shelf-checkout.outcome == 'failure'
         uses: *a-checkout
@@ -2800,9 +2731,7 @@ jobs:
           clean: false
       - *ci-infra-scripts
       - name: Install Linux build dependencies
-        run: |
-          # Skip apt when the runner image already has these (tests/test_ci_apt_skips_baked_packages.py).
-          if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then echo "clang libclang-dev pkg-config: already installed"; else sudo apt-get update && sudo apt-get install -y clang libclang-dev pkg-config; fi
+        run: bash scripts/ci/nightly-steps/inline-14-install-linux-build-dependenci.sh
       - name: Init the ghostty-next submodule (libghostty-vt for cmux-tui-core)
         run: bash scripts/ci/init-submodule.sh ghostty-next
       - name: Install zig
@@ -2819,23 +2748,7 @@ jobs:
         if: ${{ runner.environment == 'self-hosted' }}
         continue-on-error: true
         shell: bash
-        run: |
-          set -euo pipefail
-          if [[ -d cmux-tui/target/debug/deps && ! -L cmux-tui/target ]]; then
-            echo "shelf: this workspace already holds a build; kept"
-            exit 0
-          fi
-          # shellcheck disable=SC1091
-          source scripts/ci/fleet-rust-cache.sh
-          dir="$(fleet_rust_target_dir app-store-shelf "" "$PWD/cmux-tui")"
-          mkdir -p "$dir/target" "$dir/cargo-home"
-          # An empty target dir left in the workspace would take the link inside it.
-          if [[ -e cmux-tui/target && ! -L cmux-tui/target ]]; then
-            mv cmux-tui/target "$RUNNER_TEMP/shelf-target-empty-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          fi
-          ln -sfn "$dir/target" cmux-tui/target
-          echo "CARGO_HOME=$dir/cargo-home" >> "$GITHUB_ENV"
-          echo "shelf: warm target dir $dir ($(find "$dir/target" -maxdepth 3 -name deps -type d | wc -l) profile dirs)"
+        run: bash scripts/ci/nightly-steps/inline-15-keep-the-shelf-build-in-the-ru.sh
       # The seeded shelf build: 22.4 -> 15.8 min median (2026-12-01).
       - name: Restore the seeded shelf cargo build from R2
         timeout-minutes: 8
@@ -3009,13 +2922,7 @@ jobs:
         name: Initialize cmux-next notices submodule
         if: ${{ ((env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true') && (github.ref_name == 'nightly-next' || startsWith(github.ref_name, 'rc/'))) && !env.LEFT_SLOT }}
         shell: bash
-        run: |
-          if [ "$GITHUB_REF_NAME" != nightly-next ] && ! git config -f .gitmodules --get submodule.ghostty-next.path >/dev/null 2>&1; then
-            echo "no ghostty-next submodule on $GITHUB_REF_NAME; nothing to initialize"; exit 0
-          fi
-          bash scripts/ci/init-submodule.sh ghostty-next
-
-
+        run: bash scripts/ci/nightly-steps/inline-16-initialize-cmux-next-notices-s.sh
       - &put-llvm-lipo-on-path-as-lipo
         name: Put llvm-lipo on PATH as lipo
         if: runner.os == 'Linux' && (env.PREPARE_FALLBACK != 'true' || steps.reuse.outputs.exists != 'true')
@@ -4013,14 +3920,7 @@ jobs:
       - &x73
         name: Restore signed app
         if: ${{ !env.LEFT_SLOT }}
-        run: |
-          set -euo pipefail
-          (cd signed-app-handoff && shasum -a 256 -c cmux-signed-app.tar.gz.sha256)
-          mkdir -p signed
-          tar -C signed -xzf signed-app-handoff/cmux-signed-app.tar.gz
-          test -d "$CHANNEL_APP_PATH"
-          /usr/bin/codesign --verify --deep --strict --verbose=2 "$CHANNEL_APP_PATH"
-
+        run: bash scripts/ci/nightly-steps/inline-17-restore-signed-app.sh
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-verify-signed-nightly-download-signed-app.md
       - &x74
         name: Verify version surfaces
@@ -4993,12 +4893,7 @@ jobs:
           HOST: ${{ matrix.host }}
           LEG: ${{ matrix.leg }}
           MAJOR: ${{ matrix.major }}
-        run: |
-          [ -s "$LEG_DIR/leg.json" ] && exit 0
-          phase="$(cat "$LEG_DIR/phase" 2>/dev/null || echo 'before the gate started')"
-          echo "::error title=nightly-next macOS matrix::macOS $MAJOR on $HOST: hung at $phase"
-          mkdir -p "$LEG_DIR"
-          python3 -I -c 'import json,sys; print(json.dumps({"major": sys.argv[1], "host": sys.argv[2], "leg": sys.argv[3], "verdict": "cannot-run", "reason": "hung at " + sys.argv[4], "seconds": 0, "checked": ""}))' "$MAJOR" "$HOST" "$LEG" "$phase" > "$LEG_DIR/leg.json"
+        run: bash scripts/ci/nightly-steps/inline-18-report-where-the-leg-stood.sh
       - name: Upload macOS matrix evidence
         if: always()
         continue-on-error: true
@@ -5354,11 +5249,7 @@ jobs:
       - &x83
         name: Verify SSH daemon assets survived artifact transfer
         if: steps.recheck.outputs.already_published != 'true' && !env.LEFT_SLOT
-        run: |
-          python3 scripts/verify_remote_daemon_release.py \
-            --manifest "nightly-out/cmuxd-remote-manifest-${NIGHTLY_BUILD}.json" \
-            --assets-dir nightly-out
-
+        run: bash scripts/ci/nightly-steps/inline-19-verify-ssh-daemon-assets-survi.sh
       - &x84
         name: Assemble legacy nightly names
         if: steps.recheck.outputs.already_published != 'true' && !env.LEFT_SLOT
@@ -6208,17 +6099,7 @@ jobs:
       - name: Build the deltas without the key
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          feed="appcast.xml"
-          if [ "$NIGHTLY_VARIANT" != "universal" ]; then
-            feed="appcast-${NIGHTLY_VARIANT}.xml"
-          fi
-          ./.publish-tooling/scripts/ci/generate-nightly-deltas.sh \
-            "$RUNNER_TEMP/nightly-delta/input/${CHANNEL_DMG_PREFIX}-${NIGHTLY_VARIANT}-${NIGHTLY_BUILD}.dmg" \
-            "$RUNNER_TEMP/nightly-delta/input/$feed" nightly-delta/prebuilt
-          rm -f nightly-delta/prebuilt/*.xml
-          ls -l nightly-delta/prebuilt
+        run: bash scripts/ci/nightly-steps/inline-20-build-the-deltas-without-the-k.sh
       - name: Upload the prebuilt deltas
         id: upload-the-prebuilt-deltas
         continue-on-error: true
@@ -6359,17 +6240,7 @@ jobs:
           SHARED_SPARKLE_PRIVATE_KEY: ${{ needs.published-build.outputs.track != 'nightly-next' && secrets.SPARKLE_PRIVATE_KEY || '' }}
           NIGHTLY_SPARKLE_PRIVATE_KEY: ${{ needs.published-build.outputs.track != 'nightly-next' && secrets.NIGHTLY_SPARKLE_PRIVATE_KEY || '' }}
           NEXT_SPARKLE_PRIVATE_KEY: ${{ needs.published-build.outputs.track == 'nightly-next' && secrets.SPARKLE_NEXT_PRIVATE_KEY || '' }}
-        run: |
-          set -euo pipefail
-          feed="appcast.xml"
-          if [ "$NIGHTLY_VARIANT" != "universal" ]; then
-            feed="appcast-${NIGHTLY_VARIANT}.xml"
-          fi
-          ./scripts/ci/generate-nightly-deltas.sh \
-            "nightly-delta/input/${CHANNEL_DMG_PREFIX}-${NIGHTLY_VARIANT}-${NIGHTLY_BUILD}.dmg" \
-            "nightly-delta/input/$feed" nightly-delta/output
-          ls -l nightly-delta/output
-
+        run: bash scripts/ci/nightly-steps/inline-21-generate-deltas-and-revised-ap.sh
       - name: Upload delta result
         id: upload-delta-result
         continue-on-error: true
@@ -6539,10 +6410,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NIGHTLY_NEXT_SUPERSEDE_QUEUED: ${{ vars.NIGHTLY_NEXT_SUPERSEDE_QUEUED || 'on' }}
-        run: |
-          s=scripts/ci/nightly_next_supersede_queued.py
-          if [ -f "$s" ]; then python3 "$s"; else echo "$s arrives with the cmux-infra pin; nothing cancelled"; fi
-
+        run: bash scripts/ci/nightly-steps/inline-22-cancel-older-queued-nightly-ne.sh
   admit-nightly-next-source:
     needs: [decide, resolve-nightly-cmux-tui-client]
     if: >-
@@ -6585,31 +6453,7 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
-        run: |
-          set -euo pipefail
-          # A forced build waits its turn; any other run whose source another live run is building is a
-          # duplicate: that run publishes this source, so this one ends now instead of holding a runner and
-          # the feed alarm until it can find the source published. published=true skips the build and retry.
-          # A plain string, not an array: bash 3.2 (a macOS runner's /bin/bash) treats an empty array as unbound under set -u.
-          duplicate=''
-          [[ "$FORCE_BUILD" == 'true' ]] || duplicate='--exit-if-building'
-          # The script's copy comes from cmux-infra by pin bump; until that copy has the flag, wait as before.
-          grep -q -- '--exit-if-building' scripts/ci/nightly_next_signer_admission.py || duplicate=''
-          rc=0
-          python3 scripts/ci/nightly_next_signer_admission.py acquire --wait-seconds 21600 --public-owner-status ${duplicate:+"$duplicate"} || rc=$?
-          if [[ "$rc" == 4 ]]; then
-            echo "::notice::Another live run is building source $BUILD_SHA and publishes it; this run ends as a duplicate"
-            echo "published=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          [[ "$rc" == 0 ]] || exit "$rc"
-          if [[ "$FORCE_BUILD" != 'true' ]] && bash scripts/ci/timeout.sh 6 python3 scripts/ci/nightly_next_same_sha.py "$BUILD_SHA"; then
-            echo "published=true" >> "$GITHUB_OUTPUT"
-            python3 scripts/ci/nightly_next_signer_admission.py release || echo "::warning::Could not release the Nightly source reservation"
-          else
-            echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
-          fi
-
+        run: bash scripts/ci/nightly-steps/inline-23-reserve-this-nightly-build-sou.sh
   # The signer Mac for this run's nightly-next-one, one build per Mac. Why: docs/ci/nightly-workflow-notes.md#note-33
   pick-nightly-next-signer:
     needs: [decide, resolve-nightly-cmux-tui-client, admit-nightly-next-source]
@@ -6752,11 +6596,7 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
-        run: |
-          s=scripts/ci/nightly-steps/next-pkg.sh
-          [ -f "$s" ] || { echo "next-pkg: the build ref predates $s; no package"; exit 0; }
-          bash "$s" "nightly-pkg/input/${CHANNEL_DMG_PREFIX}-${NIGHTLY_VARIANT}-${NIGHTLY_BUILD}.dmg" nightly-pkg/output
-
+        run: bash scripts/ci/nightly-steps/inline-24-build-sign-notarize-and-upload.sh
       - name: Cleanup keychain
         if: always()
         run: ./scripts/ci/signing-keychain.sh delete \
@@ -6892,12 +6732,7 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           R2_ENDPOINT: https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
-        run: |
-          # Rerunning failed jobs can reuse the successful admission job from an earlier attempt.
-          if [[ "$ADMITTED_ATTEMPT" != "$GITHUB_RUN_ATTEMPT" ]]; then
-            python3 "$PUBLISH_TOOLING/ci/nightly_next_signer_admission.py" acquire --wait-seconds 0
-          fi
-          python3 "$PUBLISH_TOOLING/ci/nightly_next_signer_admission.py" adopt --job-id "$SIGNER_JOB_ID"
+        run: bash scripts/ci/nightly-steps/inline-25-adopt-the-nightly-build-source.sh
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-nightly-next-one-mint-the-release-app-token-for-the-warm-che.md
       - name: Mint the release App token for the warm checkout
         id: warm-fetch-token
@@ -7380,10 +7215,7 @@ jobs:
         if: ${{ !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING }}
         continue-on-error: true
         timeout-minutes: 5
-        run: |
-          # Ran beside the smoke and the delta wait ("Start the bundle size budget"); the deltas join read its
-          # status. A red budget fails this step, after the feed is out.
-          [ "${BUDGET_RESULT:-}" != failed ] || { echo "::error::the bundle size budget failed (its log is in the delta wait step)"; exit 1; }
+        run: bash scripts/ci/nightly-steps/inline-26-bundle-size-budget.sh
       # Not the rolling-name DMG (note-32). Fed: no DMG, R2 has it. Why: docs/ci/nightly-workflow-notes/2026-11-27-variant-from-r2.md
       - name: Upload nightly variant artifacts
         if: ${{ !env.LEFT_SLOT }}
@@ -7443,26 +7275,13 @@ jobs:
         id: deltas-inputs
         if: "!cancelled() && needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.track == 'nightly-next' && steps.recheck.outputs.already_published != 'true' && steps.gate.outputs.refused != 'true' && steps.upload_next_appcasts.outputs.feed_written == 'true' && !env.LEFT_SLOT && !env.NEWER_PUSH_WAITING"
         continue-on-error: true
-        run: |
-          set -euo pipefail
-          floor="$(python3 scripts/ci/appcast_minimum_system_version.py floor "$CHANNEL_APP_PATH")"
-          tested="$(awk -v n="$NIGHTLY_DMG_IMMUTABLE" '$2 == n {print $1; exit}' tested/tested-arm64.sha256 2>/dev/null || true)"
-          {
-            echo "dmg_sha256=$tested"
-            echo "build=$NIGHTLY_BUILD"
-            echo "dmg=$NIGHTLY_DMG_IMMUTABLE"
-            echo "dmg_release=$NIGHTLY_DMG_RELEASE"
-            echo "appcast=$NIGHTLY_APPCAST"
-            echo "min_system=$floor"
-          } | tee -a "$GITHUB_OUTPUT"
+        run: bash scripts/ci/nightly-steps/inline-27-hand-the-deltas-job-its-inputs.sh
       - name: Fail when this build's publication was refused
         if: "always() && !cancelled() && !env.LEFT_SLOT && needs.decide.outputs.should_publish == 'true' && steps.recheck.outputs.already_published != 'true' && (steps.gate.outputs.refusal_reason != '' || steps.upload_next_appcasts.outputs.publication_refused == 'true')"
         env:
           REASON: ${{ steps.gate.outputs.refusal_reason || 'the R2 feed write refused this build' }}
           BUILD_SHA: ${{ steps.source.outputs.build_sha }}
-        run: |
-          echo "::error title=Nothing published::build $NIGHTLY_BUILD ($BUILD_SHA) was not published: $REASON"
-          exit 1
+        run: bash scripts/ci/nightly-steps/inline-28-fail-when-this-build-s-publica.sh
       - name: Release the Nightly build source reservation
         if: always() && steps.adopt-source.outcome == 'success'
         continue-on-error: true
@@ -7896,14 +7715,10 @@ jobs:
         run: ./scripts/select-ci-xcode.sh
       - *select-xcode-sdk
       - name: Point the deltas job at the keyless prebuild
-        run: |
-          echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
-          echo "NIGHTLY_NEXT_PREBUILT=$HOME/.cmux-nightly-next-prebuilt" >> "$GITHUB_ENV"
+        run: bash scripts/ci/nightly-steps/inline-29-point-the-deltas-job-at-the-ke.sh
       - name: Isolate the downloaded artifact
         id: delta-input
-        run: |
-          input="$(mktemp -d "$RUNNER_TEMP/nightly-delta-input.XXXXXX")"
-          echo "path=$input" >> "$GITHUB_OUTPUT"
+        run: bash scripts/ci/nightly-steps/inline-30-isolate-the-downloaded-artifac.sh
       # RFD 0265 (GitHub Zero) cut (b): the published DMG from R2 by its tested digest; the artifact is the fallback.
       - name: Read the build's DMG from R2
         id: r2-dmg
@@ -8280,10 +8095,7 @@ jobs:
           RUN: ${{ steps.source.outputs.run }}
           ATTEMPT: ${{ steps.source.outputs.attempt }}
           SOURCE_RUN_FILE: ${{ runner.temp }}/source-run.json
-        run: |
-          set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATTEMPT" > "$SOURCE_RUN_FILE"
-          python3 scripts/ci/nightly_published_build.py check-source
+        run: bash scripts/ci/nightly-steps/inline-31-check-the-run-that-published.sh
       - name: Download its record
         if: steps.source.outputs.run != ''
         env:
@@ -8359,10 +8171,7 @@ jobs:
         if: steps.readback.outputs.published == 'true'
         env:
           RECORD_FILE: ${{ runner.temp }}/published-build/published-build.json
-        run: |
-          set -euo pipefail
-          mkdir -p "$(dirname "$RECORD_FILE")"
-          python3 scripts/ci/nightly_published_build.py pack > "$RUNNER_TEMP/dispatch-input.json"
+        run: bash scripts/ci/nightly-steps/inline-32-record-the-published-build.sh
       - name: Upload the record
         id: upload-record
         if: steps.readback.outputs.published == 'true'
@@ -8436,11 +8245,7 @@ jobs:
         # Why: docs/ci/nightly-workflow-notes/2026-11-28-published-in-comments.md
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
-          echo "::add-mask::$auth"
-          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-            ./scripts/cmux-next/fetch-release-notes-span.sh origin "$HEAD_SHA" nightly-next "$PUBLISHED_SHA"
+        run: bash scripts/ci/nightly-steps/inline-33-fetch-the-published-span.sh
       - *older-tree-step-scripts-plain
       - name: Mint the comments' App token
         # Why: docs/ci/nightly-workflow-notes/2026-11-30-published-in-bounded.md
@@ -8513,11 +8318,7 @@ jobs:
         env:
           SPAN_SINCE: ${{ steps.span.outputs.since }}
           FETCH_TOKEN: ${{ github.token }}
-        run: |
-          auth="$(printf 'x-access-token:%s' "$FETCH_TOKEN" | base64 | tr -d '\n')"
-          echo "::add-mask::$auth"
-          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-            ./scripts/cmux-next/fetch-release-notes-span.sh origin "$HEAD_SHA" nightly-next ${SPAN_SINCE:+"$SPAN_SINCE"}
+        run: bash scripts/ci/nightly-steps/inline-34-fetch-the-commits-since-the-ne.sh
       # The private-names steps of publish-nightly, without its recheck gate: this job has no recheck step.
       - name: Mint the private-names read token
         id: names-token
@@ -8588,9 +8389,7 @@ jobs:
           AWS_DEFAULT_REGION: auto
           R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           PROVENANCE: ${{ inputs.nightly_next_restore_notes }}
-        run: |
-          printf '%s' "$PROVENANCE" > "$RUNNER_TEMP/restore-provenance.json"
-          python3 .publish-tooling/scripts/ci/nightly-notes-restore.py --provenance "$RUNNER_TEMP/restore-provenance.json"
+        run: bash scripts/ci/nightly-steps/inline-35-restore-and-verify-the-public.sh
       - *release-the-nightly-next-publi
 
   publish-release-notes:
@@ -8774,26 +8573,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.reel-read-token.outputs.token || github.token }}
           GH_BUDGET_WAIT_MAX_SECONDS: "0"
-        run: |
-          # Only skip publication after reading the signed notes and a complete clip listing.
-          # If the quick lookup fails, the existing publisher can retry discovery.
-          set -euo pipefail
-          counts=$(python3 scripts/cmux-next/media/reel.py --build "$NIGHTLY_BUILD" \
-            --notes "notes/$NIGHTLY_BUILD.json" --clip-count)
-          python3 - "$counts" <<'PY'
-          import json
-          import os
-          import sys
-
-          report = json.loads(sys.argv[1])
-          count = report["with_clips"]
-          line = f"{report['pull_requests']} pull requests, {count} with clips"
-          print(line)
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              print(f"found={str(bool(count)).lower()}", file=output)
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
-              print(line, file=summary)
-          PY
+        run: bash scripts/ci/nightly-steps/inline-36-find-the-prs-with-clips.sh
       - name: Install ffmpeg
         if: steps.clips.outputs.found != 'false'
         timeout-minutes: 10
@@ -8814,23 +8594,7 @@ jobs:
               --out "$RUNNER_TEMP/reel" --publish | tee "$RUNNER_TEMP/reel.log"
       - name: Summarize the reel
         if: steps.clips.outputs.found != 'false'
-        run: |
-            # The page the reel lists its clips on: raw.githubusercontent.com shows
-            # index.html as text, so the summary carries the list itself.
-            python3 - "$RUNNER_TEMP/reel/reel.json" "$RUNNER_TEMP/reel.log" >> "$GITHUB_STEP_SUMMARY" <<'PY'
-            import json, sys
-            report = json.load(open(sys.argv[1]))
-            urls = [line.strip() for line in open(sys.argv[2]) if line.startswith("https://")]
-            reel = next((url for url in urls if url.endswith("/reel.mp4")), None)
-            print(f"### cmux NEXT nightly reel, build {report['build']}\n")
-            print(f"[Reel (mp4)]({reel})\n" if reel else "No pull request in this build has a tour clip.\n")
-            print("| PR | Title | Clip |\n| --- | --- | --- |")
-            for pr in report["prs"]:
-                title = str(pr.get("title", "")).replace("|", "\\|").replace("\n", " ")
-                clip = pr.get("clip", "")
-                cell = f"[{pr.get('tour') or 'clip'}]({clip})" if clip.startswith("https://") else "no clip"
-                print(f"| #{pr['pr']} | {title} | {cell} |")
-            PY
+        run: bash scripts/ci/nightly-steps/inline-37-summarize-the-reel.sh
       - *drop-mirror-borrowing-git-store
 
   # Why: docs/ci/nightly-workflow-notes.md#note-24

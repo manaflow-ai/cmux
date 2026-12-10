@@ -664,9 +664,19 @@ class RegistryAttributionBoundTests(unittest.TestCase):
         with environment, clock, timeout:
             result = validator.added_by_each(paths, root, boundary)
         self.assert_not_waited(root)
-        if (root / "pid").exists():
+        pid_path = root / "pid"
+        # The fake producer opens the file before writing its PID.  The validator
+        # can reap it during that small truncation window, so wait for a complete
+        # value before checking that the child is gone.
+        pid = ""
+        deadline = time.monotonic() + 0.2
+        while pid_path.exists() and not pid and time.monotonic() < deadline:
+            pid = pid_path.read_text()
+            if not pid:
+                time.sleep(0.01)
+        if pid:
             with self.assertRaises(ProcessLookupError, msg="history child was not reaped"):
-                os.kill(int((root / "pid").read_text()), 0)
+                os.kill(int(pid), 0)
         return result
 
     def test_resolved_paths_return_without_reading_the_rest_of_history(self):

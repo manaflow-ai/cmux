@@ -14,6 +14,8 @@ The step's shell counts too. On 2026-12-09 cmux#78619 set `defaults.run.shell: p
 under that shell and failed on a fresh workspace (`can't open file .../scripts/ci/overmac-shell.py`, exit 2), which
 held the cmux-next base tier red (fixed by cmux#78675). A `run:` step before the job's last checkout (a step between
 the first and a retry checkout runs only when the tree is missing) must name a shell that is not a repository path.
+A shell anchored at the workspace (`python3 ${{ github.workspace }}/scripts/ci/overmac-shell.py {0}`, needed because a
+relative script resolves against each step's working-directory) is still a repository path and counts the same.
 """
 from __future__ import annotations
 
@@ -30,6 +32,11 @@ REPO_PATH = re.compile(
     r"(?:^|[;&|]\s*|\b(?:bash|sh|zsh|python3?|source|exec)\s+(?:-\S+\s+)*|^\.\s+)"
     r"(?:\./)?(scripts|tests|tools|cmux-tui|webviews|Packages)/[\w./-]+",
     re.MULTILINE,
+)
+# The same path anchored at the workspace, as a job's default shell names it.
+WORKSPACE_PATH = re.compile(
+    r"(?:\$\{\{\s*github\.workspace\s*\}\}|\$\{?GITHUB_WORKSPACE\}?)/"
+    r"(?:\./)?(scripts|tests|tools|cmux-tui|webviews|Packages)/[\w./-]+"
 )
 
 
@@ -59,7 +66,7 @@ def shell_offenders() -> list[str]:
                 if not isinstance(step, dict) or "run" not in step:
                     continue
                 shell = str(step.get("shell") or job_shell or "")
-                if m := REPO_PATH.search(shell):
+                if m := REPO_PATH.search(shell) or WORKSPACE_PATH.search(shell):
                     name = step.get("name") or str(step["run"]).splitlines()[0]
                     found.append(f"{path.name}: job {job_id}: step {name!r} runs under shell {m.group(0).strip()!r} before checkout")
     return found
@@ -95,6 +102,8 @@ class NoRepoScriptBeforeCheckout(unittest.TestCase):
     def test_the_detector_finds_the_2026_12_09_case(self) -> None:
         self.assertTrue(REPO_PATH.search("python3 scripts/ci/overmac-shell.py {0}"))
         self.assertFalse(REPO_PATH.search("bash --noprofile --norc -eo pipefail {0}"))
+        self.assertTrue(WORKSPACE_PATH.search("python3 ${{ github.workspace }}/scripts/ci/overmac-shell.py {0}"))
+        self.assertFalse(WORKSPACE_PATH.search('rm -rf "$GITHUB_WORKSPACE/.git"'))
 
     def test_the_detector_finds_the_2026_11_27_case(self) -> None:
         self.assertTrue(REPO_PATH.search("bash scripts/ci/cmux-next-steps/generated-files-linux.sh fallback"))
