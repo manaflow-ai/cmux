@@ -160,6 +160,7 @@ final class TerminalDemoDriver {
         if selected.contains("kbclaudereal") { await keyboardOverTUI(command: "claude --real") }
         if selected.contains("kbclauderealstream") { await keyboardOverTUI(command: "claude --real --stream") }
         if selected.contains("kbshell") { await keyboardOverShell() }
+        if selected.contains("keyboardbench") { await startKeyboardBench() }
         if selected.contains("findlower") { await findThenLowerKeyboard() }
         if selected.contains("historyfling") { await historyFling() }
         if selected.contains("photos") { await photoLibrary(keyboard: false) }
@@ -416,6 +417,19 @@ final class TerminalDemoDriver {
         }
         await wait(0.5)
         note("done.rz\(before)-\(model.ptyResizesSent)")
+    }
+
+    /// Leave the existing mock alternate screen running while XCTest drives real touches.
+    private func startKeyboardBench() async {
+        let command: String
+        switch UserDefaults.standard.string(forKey: "CmuxMobileTerminalKeyboardBench") {
+        case "agent": command = "claude --real"
+        case "agent-stream": command = "claude --real --stream"
+        default: command = "vim README.md"
+        }
+        model.controller?.surface.sendText(command, pressReturn: true)
+        await wait(2.5)
+        model.demoNote = model.isTUI ? "tui.ready" : "done.notui"
     }
 
     /// `kbshell` (opt-in): the primary screen, then the keyboard key pressed
