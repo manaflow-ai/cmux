@@ -140,17 +140,3 @@ fn rewarm_runs_only_when_a_measurement_asks() {
     assert_eq!(rewarm_idle_ms(Some("10001")), None);
     assert_eq!(rewarm_idle_ms(Some("yes")), None);
 }
-
-#[test]
-fn the_spend_ceiling_never_clamps_a_frames_own_floor() {
-    // No spend ceiling: none.
-    assert_eq!(spend_ceiling_for(None, 30), None);
-    // A motion frame the guard leaves unbound: the spend ceiling as it is.
-    assert_eq!(spend_ceiling_for(Some(14), 0), Some(14));
-    // Ultra's keyframe keeps its QP 30, and a large change the guard floors at 26 its 26.
-    assert_eq!(spend_ceiling_for(Some(14), ULTRA_IDR_MIN_QP), Some(30));
-    assert_eq!(spend_ceiling_for(Some(14), 26), Some(26));
-    // A floor past H.264's range stays in it.
-    assert_eq!(spend_ceiling_for(Some(14), 99), Some(51));
-    assert_eq!(spend_ceiling_for(Some(14), -3), Some(14));
-}

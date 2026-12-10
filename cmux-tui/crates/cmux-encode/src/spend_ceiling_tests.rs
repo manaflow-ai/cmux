@@ -6,17 +6,34 @@ fn frame_bytes(k: f64, own: u8, ceiling: Option<u8>) -> usize {
     (k * 2f64.powf(-f64::from(qp) / 6.0)) as usize
 }
 
+/// A ceiling past a new session's settling frames.
+fn settled() -> SpendCeiling {
+    let mut s = SpendCeiling::default();
+    for _ in 0..SETTLE {
+        assert!(!s.observe(1, 1_000, false), "a new session's first frames are not measured");
+    }
+    s
+}
+
+/// One window; a changed ceiling goes on a new session at once (the encoder waits for
+/// [`SpendCeiling::due`]), which then settles.
 fn window(s: &mut SpendCeiling, bytes: usize, budget: usize, slow: bool) -> bool {
     let mut changed = false;
     for _ in 0..WINDOW {
         changed |= s.observe(bytes, budget, slow);
+    }
+    if changed {
+        s.rebuilt();
+        for _ in 0..SETTLE {
+            s.observe(bytes, budget, slow);
+        }
     }
     changed
 }
 
 #[test]
 fn under_target_it_steps_down_to_its_lowest() {
-    let mut s = SpendCeiling::default();
+    let mut s = settled();
     assert_eq!(s.ceiling(), None, "none until a window has been seen");
     for _ in 0..WINDOW - 1 {
         assert!(!s.observe(40_000, 312_500, false), "no decision before a full window");
@@ -24,6 +41,10 @@ fn under_target_it_steps_down_to_its_lowest() {
     // 20 Mbps against 150 Mbps at 60 fps: far under, so from none to the start.
     assert!(s.observe(40_000, 312_500, false));
     assert_eq!(s.ceiling(), Some(START));
+    s.rebuilt();
+    for _ in 0..SETTLE {
+        s.observe(40_000, 312_500, false);
+    }
     // Far under (under half of UNDER): two steps a window.
     window(&mut s, 40_000, 312_500, false);
     assert_eq!(s.ceiling(), Some(START - 2));
@@ -38,7 +59,7 @@ fn under_target_it_steps_down_to_its_lowest() {
 
 #[test]
 fn over_target_or_slow_it_steps_up_and_then_lifts() {
-    let mut s = SpendCeiling::default();
+    let mut s = settled();
     window(&mut s, 1, 1_000, false);
     for _ in 0..40 {
         window(&mut s, 1, 1_000, false);
@@ -71,23 +92,54 @@ fn at_target_it_settles_and_holds_within_one_step() {
     let own = 34;
     let mut s = SpendCeiling::default();
     let mut seen = Vec::new();
-    for frame in 0..(WINDOW * 200) {
-        s.observe(frame_bytes(k, own, s.ceiling()), budget, false);
-        if frame >= WINDOW * 50 {
-            seen.push(s.ceiling().expect("a ceiling while under its own choice"));
+    let mut sessions = 0;
+    for frame in 0..(MIN_GAP * 60) {
+        if s.due() {
+            s.rebuilt();
+            sessions += 1;
+        }
+        s.observe(frame_bytes(k, own, s.on_session()), budget, false);
+        if frame >= MIN_GAP * 20 {
+            seen.push(s.on_session().expect("a ceiling while under its own choice"));
         }
     }
     let (lo, hi) = (*seen.iter().min().unwrap(), *seen.iter().max().unwrap());
     assert!(hi - lo <= 1, "settled ceilings {lo}-{hi} hunt more than one step");
+    // From none to the target in a handful of new sessions, then none.
+    assert!(sessions <= 12, "{sessions} new sessions");
     let spent = frame_bytes(k, own, Some(hi)) as f64 / budget as f64;
     assert!((UNDER..=OVER).contains(&spent), "settled at {spent} of the budget");
 }
 
 #[test]
 fn reset_forgets_the_ceiling_and_the_window() {
-    let mut s = SpendCeiling::default();
+    let mut s = settled();
     window(&mut s, 1, 1_000, false);
     s.observe(1, 1_000, false);
     s.reset();
     assert_eq!(s, SpendCeiling::default());
+}
+
+#[test]
+fn a_changed_ceiling_waits_for_a_new_session_and_is_not_measured_meanwhile() {
+    // From a fresh session: a change decided, not in effect until the next session.
+    let mut s = settled();
+    for _ in 0..WINDOW {
+        s.observe(40_000, 312_500, false);
+    }
+    assert_eq!((s.ceiling(), s.on_session()), (Some(START), None));
+    assert!(!s.due(), "not before MIN_GAP frames of the session");
+    // Frames under the old ceiling say nothing about the new one: no further step.
+    while !s.due() {
+        assert!(!s.observe(40_000, 312_500, false));
+    }
+    assert_eq!(s.ceiling(), Some(START));
+    s.rebuilt();
+    assert_eq!(s.on_session(), Some(START));
+    assert!(!s.due());
+    // The new session's first frames (several times the steady size) are not measured.
+    for _ in 0..SETTLE {
+        assert!(!s.observe(5_000_000, 312_500, false));
+    }
+    assert_eq!(s.ceiling(), Some(START));
 }
