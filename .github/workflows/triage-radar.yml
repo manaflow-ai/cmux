@@ -22,8 +22,7 @@ jobs:
     uses: ./.github/workflows/ci-infra-overlay.yml
     with:
       name: triage-radar
-    secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      public: true
 
   refresh:
     permissions:
