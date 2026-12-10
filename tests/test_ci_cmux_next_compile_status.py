@@ -1009,7 +1009,7 @@ def outer_bound(prefix: list[str]) -> int | None:
     `perl -e '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)' N curl` (macOS ships perl, not `timeout`)."""
     if len(prefix) >= 2 and re.fullmatch(r"\d+s?", prefix[-1]):
         seconds = int(prefix[-1].rstrip("s"))
-        if prefix[-4:-1] in (["perl", "-e", "alarm shift; exec @ARGV"], ["perl", "-e", '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]): $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)']:
+        if prefix[-4:-1] in (["perl", "-e", "alarm shift; exec @ARGV"], ["perl", "-e", '$t=shift; defined($p=fork) or die qq(fork $!); if(!$p){setpgrp; exec @ARGV or die qq(exec $ARGV[0]: $!)} $SIG{$_}=sub{kill KILL=>-$p,$p; exit 142} for qw(ALRM INT TERM HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)']):
             return seconds
         if "timeout" in prefix:
             k = len(prefix) - 1 - prefix[::-1].index("timeout")
