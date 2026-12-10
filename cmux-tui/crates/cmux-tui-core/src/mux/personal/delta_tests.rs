@@ -33,7 +33,7 @@ fn listed(snapshot: &PersonalSnapshot) -> Value {
     serde_json::to_value(snapshot).unwrap()
 }
 
-fn personal_changes(events: &crate::MuxEventReceiver) -> Vec<(u64, Option<Arc<Value>>)> {
+fn personal_changes(events: &MuxEventReceiver) -> Vec<(u64, Option<Arc<Value>>)> {
     events
         .try_iter()
         .filter_map(|event| match event {
@@ -128,7 +128,7 @@ fn a_delta_applies_only_to_its_base() {
 /// delta applied to the `list-personal` before it gives the one after it.
 #[test]
 fn each_personal_changed_carries_what_list_personal_moved_by() {
-    let mux = Mux::new_for_test("personal-delta", crate::SurfaceOptions::default());
+    let mux = Mux::new_for_test("personal-delta", SurfaceOptions::default());
     // The first event states the base; it carries no rows.
     mux.emit_personal_changed(0);
     let events = mux.subscribe();
@@ -148,7 +148,7 @@ fn each_personal_changed_carries_what_list_personal_moved_by() {
     assert_eq!(delta["profiles"]["insert"][0]["id"], "prof_work");
     assert_eq!(apply(&before, revision, &delta), Some(after_room.clone()));
 
-    let mutation = crate::WorkspaceMutation::daemon("delta-create", "test-client").unwrap();
+    let mutation = WorkspaceMutation::daemon("delta-create", "test-client").unwrap();
     mux.resource_create_empty_workspace(Some("API".into()), None, None, &mutation).unwrap();
     let created = serde_json::to_value(mux.personal_snapshot().unwrap()).unwrap();
     assert_ne!(created["personal_revision"], after_room["personal_revision"], "no personal row");
@@ -172,7 +172,7 @@ fn each_personal_changed_carries_what_list_personal_moved_by() {
 /// both passes `publish_resource_event` and emits for its own revision.
 #[test]
 fn a_second_event_for_the_same_state_is_not_sent() {
-    let mux = Mux::new_for_test("personal-delta-again", crate::SurfaceOptions::default());
+    let mux = Mux::new_for_test("personal-delta-again", SurfaceOptions::default());
     mux.emit_personal_changed(0);
     let events = mux.subscribe();
     mux.emit_personal_changed(0);

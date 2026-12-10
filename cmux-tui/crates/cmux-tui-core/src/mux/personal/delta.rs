@@ -127,6 +127,8 @@ pub(crate) fn step(
 /// `delta` applied to a `list-personal` reply `base`, as a frontend applies
 /// it: each list's splice, then each workspace's `index` from its position.
 /// None when it does not apply (another base, a splice out of range).
+/// The daemon only builds deltas; its tests apply them.
+#[cfg(test)]
 pub(crate) fn apply(base: &Value, revision: u64, delta: &Value) -> Option<Value> {
     if delta.get("base_revision")? != base.get("personal_revision")? {
         return None;
