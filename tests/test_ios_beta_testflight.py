@@ -42,6 +42,23 @@ NOW = dt.datetime(2026, 12, 6, 4, 15, 0, tzinfo=dt.timezone.utc)
 SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
+# #75796 names the ci-routing-agent environment, off pull requests, on every dispatchable job that reads a secret
+# other than the run token (tests/test_supplychain_security.py). That environment holds no secret of its own (none on
+# 2026-12-06); the cmux-bot App key the guard and notes mint their read-only token with is a repository secret.
+ROUTING_ENVIRONMENT = "ci-routing-agent"
+# The one secret a job outside the release environment may read: the key of that read-only App token.
+READ_TOKEN_SECRETS = {"CMUX_BOT_APP_KEY"}
+# Every App Store Connect, signing and release secret these workflows read, each only in the release environment.
+# A new one goes red here until it is listed, and the guard and notes jobs read none of them.
+RELEASE_SECRETS = {
+    "ASC_API_ISSUER_ID",
+    "ASC_API_KEY_ID",
+    "ASC_API_KEY_P8_BASE64",
+    "IOS_DISTRIBUTION_CERTIFICATE_BASE64",
+    "IOS_DISTRIBUTION_CERTIFICATE_PASSWORD",
+}
+
+
 def load(path: Path) -> dict:
     doc = yaml.safe_load(path.read_text())
     doc["on"] = doc.pop(True, doc.get("on"))  # YAML 1.1 reads the bare key `on` as true
@@ -50,6 +67,23 @@ def load(path: Path) -> dict:
 
 def is_mint(step: dict) -> bool:
     return str(step.get("uses", "")).startswith("actions/create-github-app-token@")
+
+
+def environment_names(job: dict) -> set[str]:
+    """The environments a job can run in: its name, or the quoted names of its expression (not the event list)."""
+    env = job.get("environment")
+    if isinstance(env, dict):
+        env = env.get("name")
+    if not env:
+        return set()
+    text = str(env)
+    if "${{" not in text:
+        return {text}
+    return {name for name in re.findall(r"'([^']*)'", text) if name and not name.startswith("[")}
+
+
+def secret_names(job: dict) -> set[str]:
+    return set(re.findall(r"secrets\.([A-Za-z0-9_]+)", str(job)))
 
 
 def steps_text(job: dict) -> str:
@@ -89,7 +123,10 @@ class Workflows(unittest.TestCase):
             env = {k: v for step in guard["steps"] for k, v in (step.get("env") or {}).items()}
             self.assertEqual(env.get("ACTOR"), "${{ github.actor }}", path.name)
             self.assertEqual(env.get("TRIGGERING_ACTOR"), "${{ github.triggering_actor }}", path.name)
-            self.assertNotIn("environment", guard, f"{path.name}: the guard holds no secret")
+            # The guard holds no release secret: at most the secretless ci-routing-agent environment, and only the
+            # cmux-bot App key its read-only token is minted with.
+            self.assertLessEqual(environment_names(guard), {ROUTING_ENVIRONMENT}, f"{path.name}: the guard's environment")
+            self.assertLessEqual(secret_names(guard), READ_TOKEN_SECRETS, f"{path.name}: the guard reads a release secret")
 
     def test_the_build_reaches_only_the_team(self):
         doc = load(BUILD_WORKFLOW)
@@ -118,8 +155,8 @@ class Workflows(unittest.TestCase):
             for name, job in load(path)["jobs"].items():
                 steps = job["steps"]
                 secret_steps = [i for i, step in enumerate(steps) if "secrets." in str(step) and not is_mint(step)]
-                if "environment" not in job:
-                    self.assertFalse(secret_steps, f"{path.name}:{name} reads a secret outside an environment")
+                if environment_names(job) <= {ROUTING_ENVIRONMENT}:
+                    self.assertFalse(secret_steps, f"{path.name}:{name} reads a secret outside the release environment")
                     continue
                 people = [i for i, step in enumerate(steps) if "ios_beta_testflight.py people" in str(step.get("run", ""))]
                 self.assertTrue(people, f"{path.name}:{name} never checks the people")
@@ -129,6 +166,23 @@ class Workflows(unittest.TestCase):
                 env = steps[people[0]]["env"]
                 self.assertEqual(env["TRIGGERING_ACTOR"], "${{ github.triggering_actor }}", f"{path.name}:{name}")
                 self.assertEqual(env["ACTOR"], "${{ github.actor }}", f"{path.name}:{name}")
+
+    def test_release_secrets_are_listed_and_read_only_in_the_release_environment(self):
+        seen: set[str] = set()
+        for path in (BUILD_WORKFLOW, PROMOTE_WORKFLOW):
+            jobs = load(path)["jobs"]
+            for name, job in jobs.items():
+                release = secret_names(job) - READ_TOKEN_SECRETS - {"GITHUB_TOKEN"}
+                seen |= release
+                if release:
+                    self.assertEqual(environment_names(job), {"release"},
+                                     f"{path.name}:{name} reads {sorted(release)} outside the release environment")
+            for name in ("guard", "notes"):
+                if name in jobs:
+                    self.assertFalse(secret_names(jobs[name]) & RELEASE_SECRETS,
+                                     f"{path.name}:{name} reads an App Store Connect or release secret")
+                    self.assertLessEqual(environment_names(jobs[name]), {ROUTING_ENVIRONMENT}, f"{path.name}:{name}")
+        self.assertEqual(seen, RELEASE_SECRETS, "list a new release secret in RELEASE_SECRETS once only release jobs read it")
 
     def test_github_reads_go_on_the_apps_quota_with_the_run_token_as_the_fallback(self):
         # Run 47609659356's guard stopped on the repository's spent GITHUB_TOKEN quota.
