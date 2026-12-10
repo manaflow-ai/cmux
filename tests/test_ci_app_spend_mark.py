@@ -135,6 +135,7 @@ class Workflows(unittest.TestCase):
     MARKED = [
         ("cmux-next-chromium-currency.yml", "start", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
         ("rc-intel-dry-run.yml", "dispatch", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
+        ("rc-intel-dry-run.yml", "build", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
         ("cmux-next-chromium-staleness.yml", "start", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
         ("cloud-vm-image-roll-tick-dispatch.yml", "dispatch", ".gh-budget-tooling/scripts/ci/app_spend_mark.py", "pass"),
         ("ci-cloud-overflow-probe.yml", "watch", "scripts/ci/app_spend_mark.py", "pass"),
