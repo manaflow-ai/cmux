@@ -395,7 +395,7 @@ jobs:
     runs-on: *nightly-control-runner
     timeout-minutes: 50
     outputs:
-      should_build: ${{ steps.decide.outputs.should_build }}
+      should_build: ${{ steps.saved-data.outcome != 'failure' && steps.decide.outputs.should_build || 'false' }}
       head_sha: ${{ steps.decide.outputs.head_sha }}
       short_sha: ${{ steps.decide.outputs.short_sha }}
       published_sha: ${{ steps.decide.outputs.published_sha }}
@@ -468,7 +468,11 @@ jobs:
             /scripts/ci/nightly-publication-marker.py
             /scripts/ci/app_input_digest.py
             /scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh
+            /scripts/ci/nightly-steps/net-retry.sh
             /scripts/ci/nightly-steps/decide.cjs
+            /scripts/ci/git_fetch_retry.py
+            /scripts/ci/nightly_version.py
+            /scripts/cmux-next/safe_storage_keys.py
             /scripts/ci/timeout.sh
             /.node-version
             /.node-version-22
@@ -560,6 +564,17 @@ jobs:
           HEAD_SHA: ${{ steps.decide.outputs.head_sha }}
           PUBLISHED_SHA: ${{ steps.decide.outputs.published_sha }}
         run: bash scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh || true
+
+      # Why: docs/ci/nightly-workflow-notes/2026-12-09-decide-refuse-an-update-that-drops-saved-data.md
+      - name: Refuse an update that could drop saved cookies or passwords
+        id: saved-data
+        if: ${{ !cancelled() && github.ref == 'refs/heads/nightly-next' && steps.decide.outputs.should_build == 'true' }}
+        timeout-minutes: 8
+        env:
+          HEAD_SHA: ${{ steps.decide.outputs.head_sha }}
+          PUBLISHED_SHA: ${{ steps.decide.outputs.published_sha }}
+          FEEDS: ${{ steps.decide.outputs.feeds }}
+        run: python3 scripts/cmux-next/safe_storage_keys.py nightly
 
   # Why: docs/ci/nightly-workflow-notes/2026-11-25-promote-nightly-next.md
   promote-nightly-next:
