@@ -14892,6 +14892,12 @@ export class AcpmuxDirectClient {
   accountSignInCancel(loginId: string, sessionId?: string): Promise<unknown> {
     return this.request("_acpmux/account/sign_in.cancel", { loginId, ...(sessionId ? { sessionId } : {}) });
   }
+  /// Signs account `account` (a listed route id) out on this Mac (`_acpmux/account/sign_out`): the
+  /// CLI's own logout in that account's home, the call Settings > Accounts makes through the host.
+  /// acpmux then marks its chats and moves the family default to another signed-in account.
+  accountSignOut(account: string): Promise<unknown> {
+    return this.request("_acpmux/account/sign_out", { account });
+  }
   async sessionAuth(query: SessionAuthQuery, refresh = false): Promise<unknown> {
     if (!this.features.has("sessionAuth")) return UNKNOWN_AUTH;
     try {
