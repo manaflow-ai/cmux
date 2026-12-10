@@ -29,7 +29,7 @@
 #   stay. Removing only the module caches is not enough: swiftbuild's build
 #   database still lists the deleted dependency scans as done, and the next
 #   build fails with "Failed to query serialized dependencies at
-#   .../ExplicitPrecompiledModules/*.scan" (2026-10-18, aws-m4pro-2 slot-1,
+#   .../ExplicitPrecompiledModules/*.scan" (2026-10-18, a cloud Mac's slot-1,
 #   step ec537be95de8581e393962bd).
 #
 # xcode_binary_module_guard DIR DERIVED_DATA XCODEBUILD_ARGS...
@@ -44,7 +44,7 @@
 #   xcode_binary_module_guard_offline=1 when that sufficed. The glaeda scheme job reused a .pcm of
 #   the old CCmuxAppFFI header after the pin moved, and Swift saw the old
 #   declarations: "cannot find type 'CmuxFocusReply'" on every push from
-#   2026-10-18T06:50Z (cmux17, cmux18, cmux24, cmux-austin-mini-1), which the
+#   2026-10-18T06:50Z (four fleet minis), which the
 #   stale-module retry does not match.
 #
 # swiftpm_purge_build_outputs SCRATCH
@@ -118,9 +118,9 @@ swiftpm_binary_module_digest() {
 
 # A resolve's output (FILE) shows a network fetch failure: git, curl or a release download lost the connection
 # or got a server error (5xx), not the commit's own manifest, pins, a 404 or a checksum mismatch (those are the
-# commit's defects and stay a red). Step 9bc9eadb (cmux14, 2026-10-28): "RPC failed; curl 18 Transferred a
+# commit's defects and stay a red). Step 9bc9eadb (a fleet mini, 2026-10-28): "RPC failed; curl 18 Transferred a
 # partial file". GitHub's 403 and 429 are its refusal of the worker's address (a rate limit or block), not of the
-# commit: step 0787f5e4 (ultra2, 2026-11-26) got 403 on every github.com fetch, public swift-crypto and release
+# commit: step 0787f5e4 (a heavy Mac, 2026-11-26) got 403 on every github.com fetch, public swift-crypto and release
 # zips alike, and its kit suite went red (exit 1) with no test run; it is a fetch failure (75, rerun elsewhere).
 swiftpm__network_fetch_failure() {
   grep -qE 'curl [0-9]+|RPC failed|Transferred a partial file|expected flush after|Could not resolve host|Failed to connect to|Couldn.{1,3}t connect to server|Connection (reset|refused|timed out)|Operation timed out|SSL_ERROR|gnutls_handshake|unexpected disconnect|early EOF|remote end hung up unexpectedly|Empty reply from server|The requested URL returned error: (5[0-9][0-9]|403|429)|badResponseStatusCode[(](5[0-9][0-9]|403|429)|The network connection was lost|The request timed out' "$1"
@@ -134,7 +134,7 @@ swiftpm__network_fetch_failure() {
 # checksum (scripts/ci/swiftpm_prefetch_binary_artifacts.py), so the resolve after it downloads nothing.
 # On the fleet workers SwiftPM's own NSURLSession download of a binary artifact traps (exit 133): macOS's
 # single sign-on check (AppSSO) calls xpc_connection_set_target_uid, an API misuse in the worker's process
-# context (2026-11-20, cmux-austin-mini-0; every CmuxNext swift test on a new FFI pin until the worker had it
+# context (2026-11-20, a remote mini; every CmuxNext swift test on a new FFI pin until the worker had it
 # cached). Runs on macOS, and on Linux when CMUX_SWIFTPM_ARTIFACT_STORE names a store. Never fails the step:
 # what it does not seed, SwiftPM fetches as before. CMUX_SWIFTPM_ARTIFACT_CACHE overrides the cache (tests).
 swiftpm_seed_binary_artifacts() {
