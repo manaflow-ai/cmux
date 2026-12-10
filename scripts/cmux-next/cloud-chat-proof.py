@@ -892,39 +892,45 @@ def event_text(event: dict) -> str:
 def browser_event_proof(events: list[dict]) -> dict:
     call_text: dict[str, str] = {}
     browser_call_ids = set()
-    browser_result_seen = False
-    # What the browser call said, kept when it read no page: runs 48498004674 (staging) and its prod leg navigated
-    # and read nothing, and the evidence held no word of why.
-    browser_said = ""
+    call_status: dict[str, str] = {}
+    call_output: dict[str, list[str]] = {}
+    terminal_output: dict[str, list[str]] = {}
     for event in events:
         update = event_update(event)
         kind = update.get("sessionUpdate") or event.get("kind")
-        text = event_text(event)
-        lower = text.lower()
         call_id = update.get("toolCallId") or event.get("toolCallId")
-        if isinstance(call_id, str) and call_id:
-            call_text[call_id] = f"{call_text.get(call_id, '')} {text}"
-        accumulated = call_text.get(call_id, "") if isinstance(call_id, str) else ""
+        if not isinstance(call_id, str) or not call_id:
+            continue
+        if event.get("t") == "tool_output":
+            if isinstance(event.get("data"), str):
+                terminal_output.setdefault(call_id, []).append(event["data"])
+            continue
+        if kind not in {"tool_call", "tool_call_update"}:
+            continue
+        accumulated = call_text[call_id] = f"{call_text.get(call_id, '')} {event_text(event)}"
         accumulated_lower = accumulated.lower()
         has_browser_tool = "agent-browser" in accumulated_lower or re.search(
             r"\bbrowser(?:[._ -](?:navigate|open|snapshot|page|tab|goto))?\b", accumulated_lower
         )
-        if kind == "tool_call":
-            if has_browser_tool and BROWSER_PROOF_URL in accumulated and isinstance(call_id, str) and call_id:
-                browser_call_ids.add(call_id)
-        elif kind == "tool_call_update":
-            if has_browser_tool and BROWSER_PROOF_URL in accumulated and isinstance(call_id, str) and call_id:
-                browser_call_ids.add(call_id)
-            tied_to_browser = isinstance(call_id, str) and call_id in browser_call_ids
-            status = str(update.get("status", "")).lower()
-            if tied_to_browser:
-                said = next((update.get(k) for k in ("output", "rawOutput", "content") if update.get(k)), None)
-                if said:
-                    browser_said = said if isinstance(said, str) else json.dumps(said, ensure_ascii=False)
-            if tied_to_browser and status in {"completed", "complete", "success", "succeeded"}:
-                # A completed browser update carrying the page text is the readback proof. The
-                # final assistant marker alone is deliberately not accepted as this evidence.
-                browser_result_seen |= "example domain" in accumulated_lower
+        if has_browser_tool and BROWSER_PROOF_URL in accumulated:
+            browser_call_ids.add(call_id)
+        if status := update.get("status"):
+            call_status[call_id] = str(status).lower()
+        said = next((update.get(k) for k in ("output", "rawOutput", "content") if update.get(k)), None)
+        if said:
+            call_output.setdefault(call_id, []).append(
+                said if isinstance(said, str) else json.dumps(said, ensure_ascii=False)
+            )
+
+    browser_result_seen = False
+    browser_said = ""
+    for call_id in sorted(browser_call_ids):
+        # Cloud's terminal deltas can follow the completed tool state. The title must be in this call's output.
+        output = "\n".join([*call_output.get(call_id, []), "".join(terminal_output.get(call_id, []))]).strip()
+        if output:
+            browser_said = output
+        if call_status.get(call_id) in {"completed", "complete", "success", "succeeded"}:
+            browser_result_seen |= "example domain" in output.lower()
     return {
         "raw_event_count": len(events),
         "navigation_observed": bool(browser_call_ids),
@@ -1631,8 +1637,10 @@ if args.model_stub:
         v2_delete_titled(machine, args.tag)
         finish("fail: model stub on the machine")
     stub_port = (re.search(r"stub-ready (\d+)", said) or [None, None])[1]
-    if claude_chat(args.agent) and stub_port:
-        k_code, k_said, k_err = v2_exec(machine, proof_model_stub.keep_command(stub_port, CLAUDE_TOKEN), timeout=120)
+    if stub_port:
+        keep = (proof_model_stub.keep_command(stub_port, CLAUDE_TOKEN) if claude_chat(args.agent)
+                else proof_model_stub.codex_keep_command(stub_port))
+        k_code, k_said, k_err = v2_exec(machine, keep, timeout=120)
         record("model stub kept before the start", 0 if proof_model_stub.kept(k_said) else 1, clean(k_said[-400:]),
                k_err if k_code else "")
 chat_started = time.monotonic()
