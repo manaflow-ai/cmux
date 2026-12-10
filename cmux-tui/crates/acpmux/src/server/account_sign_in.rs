@@ -57,8 +57,19 @@ use crate::hub::Hub;
 use crate::routes::{self, RouteFile};
 use crate::rpc::{RpcError, method};
 
+mod chatgpt_browser;
+mod fallback;
 #[cfg(all(test, acpmux_tests_server))]
 mod tests;
+
+use chatgpt_browser::ChatgptPending;
+#[cfg(test)]
+use chatgpt_browser::is_auto_chatgpt_name;
+#[cfg(test)]
+use fallback::fallback_default_in_config;
+pub(super) use fallback::{
+    fallback_default_after_disable_or_remove, fallback_default_after_sign_out,
+};
 
 /// The methods `handle` answers.
 pub(super) const METHODS: &[&str] = &[
@@ -232,12 +243,6 @@ pub struct Add {
     pub made: bool,
 }
 
-/// A local ChatGPT browser OAuth sign-in started via `hub.chatgpt.begin`.
-struct ChatgptPending {
-    attempt: String,
-    name: Option<String>,
-}
-
 /// A sign-in this family started.
 struct Pending {
     agent: Agent,
@@ -250,17 +255,6 @@ struct Pending {
     chatgpt: Option<ChatgptPending>,
     /// A finish is waiting on it: a cancel only stops the CLI, and that finish cleans up.
     busy: bool,
-}
-
-fn is_auto_chatgpt_name(name: &str) -> bool {
-    let trimmed = name.trim();
-    if trimmed.eq_ignore_ascii_case("chatgpt") {
-        return true;
-    }
-    trimmed
-        .strip_prefix("ChatGPT ")
-        .or_else(|| trimmed.strip_prefix("chatgpt "))
-        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn pending() -> &'static StdMutex<HashMap<String, Pending>> {
@@ -417,7 +411,7 @@ pub(super) async fn handle(
         method::MUX_ACCOUNT_SIGN_IN_FINISH => finish(hub, params).await,
         method::MUX_ACCOUNT_SIGN_IN_CANCEL => {
             let id = need(params, "loginId")?;
-            Ok(json!({"cancelled": cancel_for_hub(hub, id).await}))
+            Ok(json!({"cancelled": chatgpt_browser::cancel_for_hub(hub, id).await}))
         }
         method::MUX_ACCOUNT_SWITCH => switch(hub, need(params, "account")?).await,
         method::MUX_ACCOUNT_REMOVE => remove(hub, need(params, "account")?).await,
@@ -437,7 +431,7 @@ async fn sign_in(hub: &Arc<Hub>, origin: Origin, params: &Value) -> Result<Value
         && origin != Origin::Peer
         && !machine(hub).cloud_image()
     {
-        return sign_in_chatgpt_browser(hub, params).await;
+        return chatgpt_browser::start(hub, params).await;
     }
     let mut reservation: Option<ReservedId> = None;
     let (agent, account, route, home, add) = match (text(params, "account"), text(params, "family"))
@@ -575,159 +569,6 @@ async fn sign_in(hub: &Arc<Hub>, origin: Origin, params: &Value) -> Result<Value
     Ok(reply)
 }
 
-async fn sign_in_chatgpt_browser(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
-    machine(hub).refuse_shared().map_err(error)?;
-    let custom_name = text(params, "name")
-        .map(str::trim)
-        .filter(|n| !n.is_empty() && !is_auto_chatgpt_name(n))
-        .map(|n| n.chars().take(NAME_MAX).collect::<String>());
-    let (dir, home) = routes::places(&*hub.config.read().await);
-    let places = crate::chatgpt::Places { routes: dir, home };
-    let announcer = hub.clone();
-    let finished = move |status: &crate::chatgpt::Status| {
-        if matches!(status, crate::chatgpt::Status::Done(_)) {
-            super::connections::announce_later(&announcer);
-        }
-    };
-    let begun = hub.chatgpt.begin(places, None, finished).await.map_err(|f| {
-        let why = if f.code == "port_busy" { reason::BUSY } else { reason::FAILED };
-        error(LoginError::new(why, f.message))
-    })?;
-    let login_id = format!("chatgpt:{}", begun.attempt);
-    let attempt = begun.attempt.clone();
-    lock_pending().insert(
-        login_id.clone(),
-        Pending {
-            agent: Agent::Codex,
-            account: Some("codex".into()),
-            route: None,
-            add: None,
-            chatgpt: Some(ChatgptPending { attempt, name: custom_name }),
-            busy: false,
-        },
-    );
-    let cleanup_hub = hub.clone();
-    let cleanup_id = login_id.clone();
-    let _expiry = hub.scope.spawn_until_cancelled("account-sign-in-chatgpt-expiry", async move {
-        tokio::time::sleep(login::EXPIRY.saturating_add(std::time::Duration::from_secs(5))).await;
-        let stale = {
-            let mut table = lock_pending();
-            match table.get(&cleanup_id) {
-                Some(p) if !p.busy => table.remove(&cleanup_id),
-                _ => None,
-            }
-        };
-        if let Some(p) = stale
-            && let Some(chatgpt) = p.chatgpt
-        {
-            let _ = cleanup_hub.chatgpt.cancel(&chatgpt.attempt).await;
-        }
-    });
-    let expires_at_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-        .saturating_add(login::EXPIRY.as_millis() as u64);
-    Ok(json!({
-        "account": "codex",
-        "loginId": login_id,
-        "url": begun.url,
-        "autoUrl": begun.url,
-        "callbackPort": begun.port,
-        "pageHosts": ["auth.openai.com"],
-        "needsCode": false,
-        "expiresAtMs": expires_at_ms,
-        "added": true,
-    }))
-}
-
-async fn finish_chatgpt_browser(
-    hub: &Arc<Hub>,
-    login_id: &str,
-    attempt: &str,
-    custom_name: Option<String>,
-) -> Result<Value, RpcError> {
-    let waited = hub.chatgpt.wait(attempt, login::EXPIRY).await;
-    let _ = lock_pending().remove(login_id);
-    match waited {
-        Ok(crate::chatgpt::Status::Done(id)) => {
-            let config = hub.config.read().await.clone();
-            let (dir, state) = routes::places(&config);
-            let route_id = id.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                if let Some(name) = custom_name {
-                    let _ = routes::edit(dir.as_deref(), &route_id, |file| {
-                        file.name = Some(name);
-                        Ok(())
-                    });
-                }
-                if !super::accounts::has_usable_default(dir.as_deref(), &state, "codex")
-                    && let Err(e) =
-                        routes::set_default_binding(&config, "family:codex", Some(&route_id))
-                {
-                    tracing::warn!(
-                        account = %route_id,
-                        error = %e,
-                        "account sign-in: auto-bind default for ChatGPT browser account"
-                    );
-                }
-            })
-            .await;
-            super::connections::announce_later(hub);
-            Ok(json!({"signedIn": true, "account": id}))
-        }
-        Ok(crate::chatgpt::Status::Pending) => {
-            let _ = hub.chatgpt.cancel(attempt).await;
-            Err(error(LoginError::new(reason::EXPIRED, "the sign-in expired: start again")))
-        }
-        Ok(crate::chatgpt::Status::Cancelled) => {
-            Err(error(LoginError::new("cancelled", "the ChatGPT sign-in was cancelled")))
-        }
-        Ok(crate::chatgpt::Status::Failed(code)) => {
-            let (why, msg) = match code.as_str() {
-                "access_denied" => (reason::DENIED, "the ChatGPT sign-in was declined"),
-                "timeout" | "expired_token" => {
-                    (reason::EXPIRED, "the sign-in expired: start again")
-                }
-                "port_busy" => (reason::BUSY, "another ChatGPT sign-in holds the callback port"),
-                "already_signed_in" => {
-                    ("already_signed_in", "this ChatGPT account is already connected")
-                }
-                "no_chatgpt_account" => {
-                    ("no_chatgpt_account", "this OpenAI account has no ChatGPT plan")
-                }
-                _ => (reason::FAILED, "ChatGPT sign-in did not finish"),
-            };
-            Err(error(LoginError::new(why, msg)))
-        }
-        Ok(crate::chatgpt::Status::WrongAccount { .. }) => {
-            Err(error(LoginError::new(reason::FAILED, "ChatGPT approved a different account")))
-        }
-        Err(f) => Err(error(LoginError::new(reason::UNKNOWN_LOGIN, f.message))),
-    }
-}
-
-async fn cancel_for_hub(hub: &Arc<Hub>, login_id: &str) -> bool {
-    let chatgpt_attempt = {
-        let mut table = lock_pending();
-        match table.get(login_id) {
-            Some(p) if p.chatgpt.is_some() => {
-                let attempt = p.chatgpt.as_ref().map(|c| c.attempt.clone());
-                if !p.busy {
-                    table.remove(login_id);
-                }
-                attempt
-            }
-            _ => None,
-        }
-    };
-    if let Some(attempt) = chatgpt_attempt {
-        let _ = hub.chatgpt.cancel(&attempt).await;
-        return true;
-    }
-    cancel(login_id)
-}
-
 /// Stops sign-in `login_id` and drops what its add made. Whether one was running.
 pub fn cancel(login_id: &str) -> bool {
     let taken = {
@@ -764,7 +605,7 @@ async fn finish(hub: &Arc<Hub>, params: &Value) -> Result<Value, RpcError> {
         p.chatgpt.as_ref().map(|c| (c.attempt.clone(), c.name.clone()))
     };
     if let Some((attempt, custom_name)) = chatgpt {
-        return finish_chatgpt_browser(hub, &login_id, &attempt, custom_name).await;
+        return chatgpt_browser::finish(hub, &login_id, &attempt, custom_name).await;
     }
     let code = params.get("code").and_then(Value::as_str);
     let done = login::finish(&login_id, code, None).await;
@@ -1002,177 +843,6 @@ async fn sign_out(hub: &Arc<Hub>, id: &str) -> Result<Value, RpcError> {
         }
     }
     Ok(json!({"account": id, "signedIn": false}))
-}
-
-/// When the family's default account signs out and another enabled, signed-in, usable account
-/// for that family exists, promote that account to the family default so new chats stay usable.
-pub(super) async fn fallback_default_after_sign_out(
-    hub: &Arc<Hub>,
-    family: &str,
-    signed_out_id: &str,
-) {
-    let config = hub.config.read().await.clone();
-    let family = family.to_owned();
-    let signed_out_id = signed_out_id.to_owned();
-    let _ = tokio::task::spawn_blocking(move || {
-        fallback_default_in_config(&config, &family, &signed_out_id, false);
-    })
-    .await;
-}
-
-/// Promote the next eligible account for `family` after disabling or removing an account that
-/// was previously the family's default (its binding has already been cleared by disable/remove).
-pub(super) async fn fallback_default_after_disable_or_remove(
-    hub: &Arc<Hub>,
-    family: &str,
-    removed_id: &str,
-) {
-    let config = hub.config.read().await.clone();
-    let family = family.to_owned();
-    let removed_id = removed_id.to_owned();
-    let _ = tokio::task::spawn_blocking(move || {
-        fallback_default_in_config(&config, &family, &removed_id, true);
-    })
-    .await;
-}
-
-fn fallback_default_in_config(
-    config: &crate::config::Config,
-    family: &str,
-    excluded_id: &str,
-    force_was_default: bool,
-) {
-    let (dir, state) = routes::places(config);
-    let bindings = routes::bindings(&state);
-    let builtin_excluded = excluded_id == super::accounts::CLAUDE_LOGIN_ID
-        || excluded_id == routes::CODEX_LOGIN_ROUTE_ID;
-    let was_global_default = bindings.global.as_deref() == Some(excluded_id);
-    if !force_was_default {
-        let builtin_active = if excluded_id == super::accounts::CLAUDE_LOGIN_ID {
-            super::accounts::claude_login_enabled(&bindings)
-        } else if excluded_id == routes::CODEX_LOGIN_ROUTE_ID {
-            routes::find(dir.as_deref(), excluded_id).is_ok_and(|r| !r.file.disabled)
-        } else {
-            false
-        };
-        let was_default =
-            super::accounts::is_default(&bindings, family, excluded_id, builtin_active);
-        if !was_default {
-            if was_global_default {
-                let _ = routes::set_default_binding(config, "global", None);
-            }
-            return;
-        }
-    }
-    let now_secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    let order = |id: &str| {
-        bindings.connection_order.iter().position(|entry| entry == id).unwrap_or(usize::MAX)
-    };
-    // Sort key: (explicit connection_order position, tier [0 = subscription, 1 = API key], id).
-    let mut candidates: Vec<(usize, u8, String, Option<String>)> = Vec::new();
-    for route in routes::load(dir.as_deref()).0 {
-        if route.id == excluded_id
-            || route.id == routes::CODEX_LOGIN_ROUTE_ID
-            || route.id == super::accounts::CLAUDE_LOGIN_ID
-            || route.file.disabled
-            || !route.serves(family)
-        {
-            continue;
-        }
-        let usable = match route.file.kind {
-            routes::RouteKind::DirectSubscription => {
-                let folder = route.file.account_home.as_deref().map(PathBuf::from);
-                match family {
-                    "codex" => folder.as_deref().is_some_and(|p| {
-                        login::signed_in_at(Agent::Codex, p)
-                            || super::accounts::codex_login(p).signed_in
-                    }),
-                    "claude" => {
-                        folder.as_deref().is_some_and(|p| login::signed_in_at(Agent::Claude, p))
-                            || super::accounts::claude_login(folder.as_deref()).signed_in
-                    }
-                    _ => false,
-                }
-            }
-            routes::RouteKind::ClaudeToken => {
-                route.file.secret.is_some()
-                    && !route.file.claude_token_expires_at.is_some_and(|exp| now_secs >= exp)
-            }
-            routes::RouteKind::ChatgptPlan => {
-                crate::chatgpt::store::metadata(&state, &route.id).is_some_and(|r| r.signed_in())
-                    && matches!(crate::chatgpt::store::available(&state, &route.id), Ok(true))
-            }
-            routes::RouteKind::DirectApiKey => route.file.secret.is_some(),
-            routes::RouteKind::GrokPlan
-            | routes::RouteKind::CopilotPlan
-            | routes::RouteKind::KimiPlan => {
-                crate::subscriptions::Provider::for_kind(route.file.kind).is_some_and(|provider| {
-                    provider.signed_in(&state, &route.id)
-                        && matches!(provider.available(&state, &route.id), Ok(true))
-                })
-            }
-            _ => false,
-        };
-        if !usable {
-            continue;
-        }
-        let tier = if route.file.kind == routes::RouteKind::DirectApiKey { 1 } else { 0 };
-        candidates.push((order(&route.id), tier, route.id.clone(), Some(route.id.clone())));
-    }
-    if family == "codex"
-        && excluded_id != routes::CODEX_LOGIN_ROUTE_ID
-        && let Ok(builtin) = routes::find(dir.as_deref(), routes::CODEX_LOGIN_ROUTE_ID)
-        && !builtin.file.disabled
-    {
-        let folder = builtin
-            .file
-            .account_home
-            .as_deref()
-            .map(PathBuf::from)
-            .or_else(crate::route_shadow::codex_base);
-        if folder.as_deref().is_some_and(|p| super::accounts::codex_login(p).signed_in) {
-            candidates.push((
-                order(routes::CODEX_LOGIN_ROUTE_ID),
-                0,
-                routes::CODEX_LOGIN_ROUTE_ID.to_owned(),
-                None,
-            ));
-        }
-    }
-    if family == "claude"
-        && excluded_id != super::accounts::CLAUDE_LOGIN_ID
-        && super::accounts::claude_login_enabled(&bindings)
-        && super::accounts::claude_login(None).signed_in
-    {
-        candidates.push((
-            order(super::accounts::CLAUDE_LOGIN_ID),
-            0,
-            super::accounts::CLAUDE_LOGIN_ID.to_owned(),
-            None,
-        ));
-    }
-    candidates
-        .sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)).then_with(|| a.2.cmp(&b.2)));
-    let scope = format!("family:{family}");
-    let mut promoted = false;
-    for (_, _, _, next_bound) in candidates {
-        if routes::set_default_binding(config, &scope, next_bound.as_deref()).is_ok() {
-            promoted = true;
-            break;
-        }
-    }
-    if was_global_default {
-        let _ = routes::set_default_binding(config, "global", None);
-    }
-    if !promoted
-        && !builtin_excluded
-        && bindings.families.get(family).map(String::as_str) == Some(excluded_id)
-    {
-        let _ = routes::set_default_binding(config, &scope, None);
-    }
 }
 
 /// GitHub's rows of `_acpmux/accounts`: gh's github.com accounts, read in at most
