@@ -445,22 +445,51 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
     page.addInitScript(() => {
       const w = window as unknown as {
         cmuxFlowCls: number;
+        cmuxFlowClsBy: { value: number; line: string }[];
         cmuxFlowClsLive: boolean;
       };
       w.cmuxFlowCls = 0;
+      w.cmuxFlowClsBy = [];
       w.cmuxFlowClsLive = false;
       try {
         new PerformanceObserver((list) => {
           for (const entry of list.getEntries() as unknown as {
             value: number;
             hadRecentInput: boolean;
-          }[])
-            if (!entry.hadRecentInput) w.cmuxFlowCls += entry.value;
+            sources?: { node?: Node | null; previousRect: DOMRectReadOnly; currentRect: DOMRectReadOnly }[];
+          }[]) {
+            if (entry.hadRecentInput) continue;
+            w.cmuxFlowCls += entry.value;
+            // What moved: each source's box, from where to where (a row by its id).
+            for (const source of entry.sources ?? []) {
+              const node = source.node instanceof Element ? source.node : source.node?.parentElement;
+              const id = node?.closest("[data-row-id]")?.getAttribute("data-row-id");
+              const name = node
+                ? `${node.tagName.toLowerCase()}.${[...node.classList].slice(0, 2).join(".")}${id ? `[${id}]` : ""}`
+                : "?";
+              const { previousRect: from, currentRect: to } = source;
+              w.cmuxFlowClsBy.push({
+                value: entry.value,
+                line: `${name} y${Math.round(from.y)}->${Math.round(to.y)} h${Math.round(from.height)}->${Math.round(to.height)} (${entry.value.toFixed(4)})`,
+              });
+            }
+          }
         }).observe({ type: "layout-shift", buffered: true });
         w.cmuxFlowClsLive = true;
       } catch {
         // WebKit: no layout-shift entries.
       }
+    });
+  /** The layout-shift sources since the last read, largest first (empty in WebKit). */
+  const takeClsBy = (page: Page) =>
+    page.evaluate(() => {
+      const w = window as unknown as { cmuxFlowClsBy?: { value: number; line: string }[] };
+      const by = (w.cmuxFlowClsBy ?? [])
+        .sort((a, b) => b.value - a.value)
+        .slice(0, 4)
+        .map(({ line }) => line);
+      w.cmuxFlowClsBy = [];
+      return by;
     });
   const takeCls = (page: Page) =>
     page.evaluate(() => {
@@ -535,6 +564,7 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
   const measure = async (page: Page, step: string, play: () => Promise<void>, seeded: boolean) => {
     const composerBefore = await composerBottom(page);
     await takeCls(page);
+    await takeClsBy(page);
     await page.evaluate(() => window.cmuxBoxTracker!.start());
     if (seeded) await page.evaluate(SEED, seedArgs);
     await play();
@@ -552,6 +582,7 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
         frame,
       })),
       composer: Math.round(Math.abs((await composerBottom(page)) - composerBefore) * 10) / 10,
+      clsBy: await takeClsBy(page),
       cls: await takeCls(page),
     } satisfies StepReport;
   };
@@ -672,7 +703,7 @@ await requireBrowserLane("chat-flow-shift-budget-browser.test.ts", async () => {
           `flow-shift ${engine} ${flow}${seeded ? " (seeded)" : ""} ${entry.step}: stray ${entry.stray}px composer ${entry.composer}px cls ${entry.cls} ${entry.strays
             .slice(0, 2)
             .map((stray) => `${stray.label} ${stray.dy}px`)
-            .join("; ")}`.slice(0, 380),
+            .join("; ")}${entry.cls ? ` cls by ${entry.clsBy?.join("; ")}` : ""}`.slice(0, 700),
         );
       reports[`${engine} ${flow}${seeded ? " seeded" : ""}`] = report;
       return report;
