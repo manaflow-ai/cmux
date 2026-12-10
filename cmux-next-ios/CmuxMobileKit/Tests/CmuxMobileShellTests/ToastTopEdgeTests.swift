@@ -20,7 +20,7 @@ import Testing
 
     @Test func aBannerUnderTheBarPushesTheToastBelowIt() {
         let banner = CGRect(x: 120, y: 124, width: 160, height: 36)
-        #expect(ToastTopEdge.inset(top: top, bars: [bar], banners: [banner]) == 160 - 62)
+        #expect(ToastTopEdge.inset(top: top, bars: [bar], banners: [banner]) == 98) // the banner's bottom, 160, less the top
     }
 
     @Test func aBannerFarDownThePageDoesNotMoveIt() {
@@ -43,7 +43,7 @@ import Testing
     @Test func stackedBannersAreFollowedInOrder() {
         let second = CGRect(x: 100, y: 168, width: 200, height: 36)
         let first = CGRect(x: 120, y: 124, width: 160, height: 36)
-        #expect(ToastTopEdge.inset(top: top, bars: [bar], banners: [second, first]) == 204 - 62)
+        #expect(ToastTopEdge.inset(top: top, bars: [bar], banners: [second, first]) == 142) // the second banner's bottom, 204, less the top
     }
 }
 #endif
