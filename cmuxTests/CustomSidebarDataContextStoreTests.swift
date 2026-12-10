@@ -165,7 +165,7 @@ struct CustomSidebarDataContextStoreTests {
         CustomSidebarDataContextStore(
             tabManager: manager,
             sidebarUnread: unread ?? SidebarUnreadModel(),
-            coalescingNanoseconds: 1_000_000
+            coalescingNanoseconds: 0
         )
     }
 
@@ -207,15 +207,14 @@ struct CustomSidebarDataContextStoreTests {
         sourceLocation: SourceLocation = #_sourceLocation,
         _ condition: @MainActor () -> Bool
     ) async throws {
-        let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(3))
-        while !condition() {
-            try #require(
-                clock.now < deadline, "Timed out waiting for custom sidebar context",
-                sourceLocation: sourceLocation
-            )
-            try await clock.sleep(for: .milliseconds(10))
+        for _ in 0..<10_000 {
+            if condition() { return }
+            await Task.yield()
         }
+        try #require(
+            condition(), "Timed out waiting for custom sidebar context",
+            sourceLocation: sourceLocation
+        )
     }
 }
 
