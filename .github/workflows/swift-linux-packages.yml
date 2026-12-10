@@ -158,6 +158,7 @@ jobs:
         /cmux-next-ios/**/Package.swift
         /cmux-next-ios/**/Package.resolved
         /scripts/ci/apt-retry.sh
+        /scripts/ci/ensure-swift.sh
         /scripts/ci/timeout.sh
         /scripts/ci/swift-linux-packages.txt
         /scripts/ci/swift-test-debug-info.sh
