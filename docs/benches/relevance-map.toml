@@ -6068,6 +6068,10 @@ name = "scripts:models"
 paths = ["scripts/models/**"]
 
 [[unit]]
+name = "scripts:nightly-sim"
+paths = ["scripts/nightly-sim/**"]
+
+[[unit]]
 name = "scripts:perf"
 paths = ["scripts/perf/**"]
 

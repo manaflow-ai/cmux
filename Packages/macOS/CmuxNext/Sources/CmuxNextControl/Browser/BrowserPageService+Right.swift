@@ -123,7 +123,10 @@ extension BrowserPageService {
             // No URL and no tab to run the verb on: a new tab would be a blank New Tab page nobody asked
             // for, left at the strip's end (Leo 2026-12-10: "randomly, a white new tab in our built in
             // browwser sometimes opens"). The agent opens its own with a URL instead.
-            guard let url else { throw Self.noRightTab() }
+            guard let url else {
+                throw ControlError(code: "no_tab", message: ControlStrings.text("control.error.rightNoTab",
+                    "No tab of yours to run this on: open one with `cmux browser right navigate <url>`"))
+            }
             let own = await leases.ownTab(of: agent, among: candidates.map(\.id))
             let opened = try await Self.openRightTab(Self.openPlace(column: column, topology: topology, own: own), url: url, call: call, router: router)
             if let holder = await leases.acquire(opened, for: agent, opened: true) { throw held(holder, opened) }
@@ -144,13 +147,6 @@ extension BrowserPageService {
             throw ControlError(code: "not_found", message: ControlStrings.text("control.error.rightNoHome", "No Home workspace"))
         }
         return column
-    }
-
-    /// `no_tab`: a verb with no URL found no tab to run on. Opening one would leave a blank New Tab page.
-    static func noRightTab() -> ControlError {
-        ControlError(code: "no_tab",
-                     message: ControlStrings.text("control.error.rightNoTab",
-                                                  "No tab of yours to run this on: open one with `cmux browser right navigate <url>`"))
     }
 
     /// Where a new agent tab opens. Leo 2026-11-23: "you should be able to simply open it to the left
