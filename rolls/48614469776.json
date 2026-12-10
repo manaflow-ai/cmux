@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48614469776",
+  "recorded_at": "2026-12-10T18:35:23Z",
+  "reason": "cmux-tui 462f76453ca5 changes the image's cmux-tui (pinned c7f5dc41375f)",
+  "dry_run": false,
+  "cmux_tui": "462f76453ca5d0e5ce6491b9ab89bf842394d109",
+  "fixes": [
+    {
+      "sha": "84150d3b1caf3a2ddcf1bb74dab59eb17ee6dde4",
+      "mergedAt": "2026-12-10T16:43:00Z",
+      "subject": "export: gzip the folder diff before base64 (#75585)"
+    },
+    {
+      "sha": "840a1b6e1d18dd3228cf67dc75c6bc7191a09b32",
+      "mergedAt": "2026-12-10T08:34:24-08:00",
+      "subject": "acpmux: follow a phone's last 4096 replaced credentials, looked up by index (T45, #77642 gap) (#78959)"
+    },
+    {
+      "sha": "5f7ad835722364f6b14f23277e8d83c378c5a4d0",
+      "mergedAt": "2026-12-10T08:30:57-08:00",
+      "subject": "acpmux: a Codex capacity error never moves a chat one version back (#79626)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T18:35:23Z",
+    "snapshot_id": "sh-396a44718ad34862b1b704078404c273",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48614469776): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "f5f209f9693fc7727d68ef3f0f1c98a7f6bc3ef0",
+    "image": "cloud-native-auto-462f7645-48614469776-1",
+    "revision": "ci-48614469776-1",
+    "at": "2026-12-10T18:35:23Z"
+  },
+  "rolled_back": false
+}
