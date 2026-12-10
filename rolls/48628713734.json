@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48628713734",
+  "recorded_at": "2026-12-10T20:13:51Z",
+  "reason": "cmux-tui 0874a5e4ab46 changes the image's cmux-tui (pinned df60beba7dd7)",
+  "dry_run": false,
+  "cmux_tui": "0874a5e4ab46d3a698654e5c437e19738df8d73d",
+  "fixes": [
+    {
+      "sha": "98f5d2fe717c6656625400e3d94e5665b0544972",
+      "mergedAt": "2026-12-10T09:37:03-08:00",
+      "subject": "Stress test projected folders: worktrees, many .git, agent files, remotes, attachments, abuse, big (#72008)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T20:13:51Z",
+    "snapshot_id": "sh-52cfe35bcde14379916758b273aecd0a",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48628713734): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "6022900e2958cca0c6c062dae1b4d2fbe65a21cf",
+    "image": "cloud-native-auto-0874a5e4-48628713734-1",
+    "revision": "ci-48628713734-1",
+    "at": "2026-12-10T20:13:51Z"
+  },
+  "rolled_back": false
+}
