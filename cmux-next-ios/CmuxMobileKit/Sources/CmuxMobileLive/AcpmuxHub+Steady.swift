@@ -41,13 +41,16 @@ extension AcpmuxHub {
     /// Reads that change nothing on the Mac: safe to ask again on a fresh channel.
     nonisolated static let steadyMethods: Set<String> = [
         "_acpmux/sessions", "_acpmux/watch", "_acpmux/harnesses", "_acpmux/info",
-        "_acpmux/events", "_acpmux/models", "_acpmux/attachment",
+        "_acpmux/events", "_acpmux/models", "_acpmux/attachment", "_acpmux/status",
     ]
 
-    /// Failures of the channel or link itself (not the Mac's answer): worth a fresh channel.
+    /// Failures of the channel or link itself (not the Mac's answer): worth a fresh channel. A
+    /// daemon take-over (``AcpmuxConnection/restartingCode``) is one: the next daemon answers the
+    /// read again on the next channel (RFD 0082 path 5).
     nonisolated static func isChannelFailure(_ error: any Error) -> Bool {
         guard let error = error as? LinkError else { return false }
-        return ["timeout", "closed", "offline", "reply_timeout", "write_timeout", "eof"].contains(error.code)
+        return ["timeout", "closed", "offline", "reply_timeout", "write_timeout", "eof", AcpmuxConnection.restartingCode]
+            .contains(error.code)
     }
 
     /// The current channel, or the next one if it is coming back (bounded by ``readyGrace``).

@@ -124,11 +124,11 @@ mod who_else;
 mod worktree;
 #[path = "acpmux_mcp_wrap_up.rs"]
 mod wrap_up;
+/// The most facts a wrap-up offers, and the longest one (`memory_inbox.rs`).
+pub(crate) use crate::memory_inbox::{WRAP_UP_MAX_FACT, WRAP_UP_MAX_LEARNED};
 /// The box a wrap-up call draws, built from the call's own input (`code_mode.rs` records it as a
 /// folded call's `shown`; the call's answer echoes none of it).
 pub use wrap_up::box_of as wrap_up_box;
-/// The most facts a wrap-up offers, and the longest one (`memory_inbox.rs`).
-pub(crate) use wrap_up::{MAX_FACT as WRAP_UP_MAX_FACT, MAX_LEARNED as WRAP_UP_MAX_LEARNED};
 
 pub(crate) fn tools() -> Value {
     let mut all = base_tools();
