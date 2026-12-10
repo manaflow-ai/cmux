@@ -256,9 +256,8 @@ impl ClientConnection {
         let mut chain_pending = false;
         let mut sourced_out = source.is_none();
         let mut next_at = Some(tokio::time::Instant::now() + stagger);
-        let quiet = || {
-            quiet_since.lock().unwrap_or_else(std::sync::PoisonError::into_inner).elapsed()
-        };
+        let quiet =
+            || quiet_since.lock().unwrap_or_else(std::sync::PoisonError::into_inner).elapsed();
         let woke = || {
             *quiet_since.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =
                 tokio::time::Instant::now();

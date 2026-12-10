@@ -966,26 +966,55 @@ async fn run_client(
                 lost.reason()
             );
             let relink = link_life::relink_options(&options, lost.session());
-            let relinking = lost.relink().await;
-            if !backoff.is_zero() {
-                // A bounded, intentional wait (a daemon that keeps losing new sessions), not
-                // synchronization: the owner's stop ends it at once.
-                let stopped = tokio::select! {
-                    () = tokio::time::sleep(backoff) => false,
-                    () = wait_for_shutdown(&mut shutdown) => true,
-                };
-                if stopped {
-                    break Ok(());
+            let lost_connection = lost.session().connection.clone();
+            let (relinking, closing) = lost.relink();
+            let dial = async {
+                if !backoff.is_zero() {
+                    // A bounded, intentional wait (a daemon that keeps losing new sessions), not
+                    // synchronization: the owner's stop ends it at once.
+                    let stopped = tokio::select! {
+                        () = tokio::time::sleep(backoff) => false,
+                        () = wait_for_shutdown(&mut shutdown.clone()) => true,
+                    };
+                    if stopped {
+                        return None;
+                    }
                 }
-            }
-            match dial_first_connection(
-                &relink,
-                shutdown.clone(),
-                sidecars.cell(),
-                sidecars.network(),
-            )
-            .await
-            {
+                Some(
+                    dial_first_connection(
+                        &relink,
+                        shutdown.clone(),
+                        sidecars.cell(),
+                        sidecars.network(),
+                    )
+                    .await,
+                )
+            };
+            // The lost session closes beside the dial (polled first, so its close has begun
+            // before the dial runs), not before it.
+            let dialed = {
+                tokio::pin!(closing);
+                tokio::pin!(dial);
+                let mut closed = false;
+                let dialed = loop {
+                    tokio::select! {
+                        biased;
+                        () = &mut closing, if !closed => closed = true,
+                        dialed = &mut dial => break dialed,
+                    }
+                };
+                // A close that has not begun yet (its connection's state is not Closed) is
+                // finished here; one under way goes on in the connection's own cleanup task.
+                if !closed
+                    && *lost_connection.subscribe_state().borrow()
+                        != cmux_remote::observability::ConnectionState::Closed
+                {
+                    closing.await;
+                }
+                dialed
+            };
+            let Some(dialed) = dialed else { break Ok(()) };
+            match dialed {
                 Ok((connection, route)) => {
                     // The record names the route the link is on now: a relink may land on
                     // another route of the list, or on one that is not SSH (no record then).

@@ -114,16 +114,18 @@ impl Link<Lost> {
         &self.state.reason
     }
 
-    /// Start a new session for the lost one. The lost session's connection is closed (nothing
-    /// redials it any more), beside the new session's dial: its close says goodbye to a daemon
-    /// that no longer has it and ends its carrier, and the relink does not wait on either.
-    pub(super) async fn relink(self) -> Link<Relinking> {
+    /// Start a new session for the lost one. The returned future closes the lost session's
+    /// connection (nothing redials it any more): the caller drives it beside the new session's
+    /// dial, not before it. The close says goodbye to a daemon that no longer has the session
+    /// and ends its carrier; the relink does not wait on either. Once its first poll has run,
+    /// the close goes on in the connection's own cleanup task if the future is dropped.
+    pub(super) fn relink(self) -> (Link<Relinking>, impl Future<Output = ()>) {
         let Lost { session, published, .. } = self.state;
         let connection = session.connection.clone();
-        tokio::spawn(async move {
+        let closing = async move {
             let _ = connection.close().await;
-        });
-        Link { state: Relinking { published } }
+        };
+        (Link { state: Relinking { published } }, closing)
     }
 }
 
