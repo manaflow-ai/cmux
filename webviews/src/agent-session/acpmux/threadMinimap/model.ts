@@ -969,8 +969,9 @@ function notePage<T extends object>(list: readonly T[], front: number, kept: rea
 }
 function pageOf<T extends object>(list: readonly T[]): Page<T> | undefined {
   const hint = pages.get(list);
-  const kept = hint?.kept.deref();
-  return kept ? { kept, front: hint.front, from: hint.from } : undefined;
+  if (!hint) return undefined;
+  const kept = hint.kept.deref();
+  return kept ? { kept: kept as readonly T[], front: hint.front, from: hint.from } : undefined;
 }
 
 /// The ticks of a page's turns (`turns`) put in front of `previous` from `first` on, as ticksOf
