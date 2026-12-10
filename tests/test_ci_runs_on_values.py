@@ -55,6 +55,25 @@ class Expressions(unittest.TestCase):
         # A bracket key is read whole: names allow no hyphen, so 'X-FALLBACK' reads no variable, not X.
         self.assertEqual(self.bad("vars['CI_IOS_INTERNAL_RUNNER-FALLBACK'] || 'macos-26'"), [])
 
+    def test_a_read_in_any_case_meets_the_value_in_any_case(self) -> None:
+        # Lowercase and mixed-case reads, and a value passed under a lowercase key, are the same variable.
+        for read in ("vars['ci_ios_internal_runner']", "vars.Ci_Ios_Internal_Runner"):
+            with self.subTest(read=read):
+                self.assertEqual(self.bad(f"{read} || 'macos-26'"), ["CI_IOS_INTERNAL_RUNNER"])
+        with self.subTest(key="ci_ios_internal_runner"):
+            self.assertEqual(check.unguarded("vars.CI_IOS_INTERNAL_RUNNER || 'x'", {"ci_ios_internal_runner": ONE}),
+                             ["CI_IOS_INTERNAL_RUNNER"])
+
+    def test_read_variables_names_a_variable_in_one_case(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "w.yml").write_text("jobs:\n  a:\n    runs-on: ${{ vars['new_one'] || 'x' }}\n"
+                                          "  b:\n    runs-on: ${{ vars.New_One || vars.ci_ios_internal_runner }}\n",
+                                          encoding="utf-8")
+            self.assertEqual(check.read_variables([("b", Path(tmp))]), {"NEW_ONE", "CI_IOS_INTERNAL_RUNNER"})
+            found = check.problems([("b", Path(tmp))], values(NEW_ONE=""))
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("b:w.yml b: runs-on reads vars.CI_IOS_INTERNAL_RUNNER=", found[0])
+
     def test_a_vars_property_of_another_value_reads_no_variable(self) -> None:
         # Only the vars context names a repository variable; `.vars` after another value is that value's property.
         nested = "fromJSON('{\"vars\":{\"CI_IOS_INTERNAL_RUNNER\":\"ubuntu-latest\"}}')"
