@@ -291,6 +291,67 @@ test("in the app the limit is the app's own dialog: the page's words, and the bu
   expect(ran).toEqual(["buy-credits"]);
 });
 
+test("only one native limit dialog opens at a time, and the other can be opened explicitly", async () => {
+  setCloudPlanForTest(PLUS);
+  const asks: NativeLimitAsk[] = [];
+  let finish!: (answer: NativeLimitAnswer) => void;
+  const native: NativeLimit = async (ask) => {
+    asks.push(ask);
+    return new Promise((resolve) => {
+      finish = resolve;
+    });
+  };
+  const first = cloudLimit("cloud_inference_limit", {
+    limit: { kind: "inference_zdr", plan: "next_plus", used: 1, limit: 1, window_hours: 5 },
+  })!;
+  const second = cloudLimit("cloud_hours_exhausted", {
+    limit: { kind: "machine_minutes", plan: "next_plus", used: 60, limit: 60 },
+  })!;
+  const host = installDom();
+  root = createRoot(host);
+  await act(async () =>
+    root!.render(
+      <>
+        <CloudLimitActions limit={first} native={native} />
+        <CloudLimitActions limit={second} native={native} />
+      </>,
+    ),
+  );
+  await settleReact();
+  expect(asks).toHaveLength(1);
+  expect(dom!.window.document.querySelector(".acpmux-cloud-limit-sheet")).toBeNull();
+
+  await act(async () => finish({ answer: "later" }));
+  await settleReact();
+  const options = host.querySelectorAll<HTMLButtonElement>('[data-cloud-limit-line] [data-action="options"]');
+  expect(options).toHaveLength(2);
+  await act(async () => options[1]!.click());
+  await settleReact();
+  expect(asks).toHaveLength(2);
+});
+
+test("only one page fallback sheet opens at a time", async () => {
+  setCloudPlanForTest(PLUS);
+  const first = cloudLimit("cloud_inference_limit", {
+    limit: { kind: "inference_zdr", plan: "next_plus", used: 1, limit: 1, window_hours: 5 },
+  })!;
+  const second = cloudLimit("cloud_hours_exhausted", {
+    limit: { kind: "machine_minutes", plan: "next_plus", used: 60, limit: 60 },
+  })!;
+  const host = installDom();
+  root = createRoot(host);
+  await act(async () =>
+    root!.render(
+      <>
+        <CloudLimitActions limit={first} native={null} />
+        <CloudLimitActions limit={second} native={null} />
+      </>,
+    ),
+  );
+  await settleReact();
+  expect(dom!.window.document.querySelectorAll(".acpmux-cloud-limit-sheet")).toHaveLength(1);
+});
+
 test("an app that cannot ask (an older app, a pane not on screen): the page draws its own card", async () => {
   setCloudPlanForTest(PLUS);
   const limit = cloudLimit("cloud_hours_exhausted", {
