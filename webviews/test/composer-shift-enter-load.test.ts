@@ -44,6 +44,10 @@ const BURN_MS = 10;
 const BURN_PERIOD_MS = 20;
 const PRESSES = 6;
 const PRESS_GAP_MS = 300;
+/// A window of the same load with no key, read before the first key in every run: the frames the host
+/// drops on its own. The budget reads the growth's drops over that rate (`excess`), so a host that stalls
+/// (another job, a GC in the browser) moves both and not the verdict.
+const CONTROL_MS = 1200;
 /// Runs per case: the budget reads their median.
 const RUNS = Math.max(1, Number(process.env.SHIFT_ENTER_RUNS) || 5);
 /// The growth's budget under load, the median over `RUNS`: the frames the page skips while the card
@@ -322,6 +326,9 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
       }
       await page.evaluate(startBurn, { burn: BURN_MS, period: BURN_PERIOD_MS });
       await page.evaluate(() => (window as any).__sel.start());
+      const controlFrom = (await page.evaluate(() => performance.now())) as number;
+      // fixed-wait: the control window, the load running with no key.
+      await page.waitForTimeout(CONTROL_MS);
       const pressedAt: number[] = [];
       for (let press = 0; press < PRESSES; press++) {
         pressedAt.push(await page.evaluate(() => performance.now()));
@@ -387,7 +394,7 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
         if (recorded) await Bun.write(named, Bun.file(recorded));
         console.log(`SHIFT-ENTER-VIDEO ${named}`);
       }
-      return { frames, pressedAt, renders, marks };
+      return { frames, pressedAt, renders, marks, controlFrom };
     } finally {
       await browser.close();
     }
@@ -401,13 +408,25 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
       pressedAt: number[];
       renders: Record<string, number>;
       marks: Record<string, number>;
+      controlFrom: number;
     },
   ) => {
-    const { frames, pressedAt, renders, marks } = run;
+    const { frames, pressedAt, renders, marks, controlFrom } = run;
     let dropped = 0;
     let motionFrames = 0;
     let worstGap = 0;
     let firstFrameShare = 0;
+    let motionSpanMs = 0;
+    // The control: frames the host dropped with the load and no key, as a rate per ms.
+    const control = frames.filter((frame) => frame.t >= controlFrom && frame.t < (pressedAt[0] ?? Infinity));
+    let controlDropped = 0;
+    let controlWorstGap = 0;
+    for (let index = 1; index < control.length; index++) {
+      const gap = control[index]!.t - control[index - 1]!.t;
+      controlWorstGap = Math.max(controlWorstGap, gap);
+      controlDropped += Math.max(0, Math.round(gap / REFRESH_MS) - 1);
+    }
+    const controlSpanMs = control.length > 1 ? control.at(-1)!.t - control[0]!.t : 0;
     for (let press = 0; press < pressedAt.length; press++) {
       const from = pressedAt[press]!;
       const until = pressedAt[press + 1] ?? Infinity;
@@ -423,6 +442,7 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
       const moving = window.slice(0, last + 1);
       motionFrames += moving.length;
       let prior = frames.filter((frame) => frame.t < from).at(-1)?.t ?? from;
+      if (moving.length) motionSpanMs += moving.at(-1)!.t - prior;
       for (const frame of moving) {
         const gap = frame.t - prior;
         worstGap = Math.max(worstGap, gap);
@@ -454,6 +474,12 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
       grew: Math.round((frames.at(-1)!.card - frames[0]!.card) * 100) / 100,
       motionFrames,
       dropped,
+      // The growth's drops over what the control's rate gives the same span: the growth's own cost.
+      excess: Math.max(0, Math.round((dropped - (controlSpanMs ? (controlDropped / controlSpanMs) * motionSpanMs : 0)) * 10) / 10),
+      motionSpanMs: Math.round(motionSpanMs),
+      controlDropped,
+      controlSpanMs: Math.round(controlSpanMs),
+      controlWorstGapMs: Math.round(controlWorstGap * 10) / 10,
       worstGapMs: Math.round(worstGap * 10) / 10,
       firstFrameShare: Math.round(firstFrameShare * 100) / 100,
       transcriptRenders: renders.transcript ?? 0,
@@ -502,7 +528,7 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
           if (!run) return;
           results.push(report(`${name} ${draft}`, run));
         }
-        const at = (key: "dropped" | "worstGapMs", share: number) => {
+        const at = (key: "dropped" | "worstGapMs" | "excess", share: number) => {
           const sorted = results.map((one) => one[key]).sort((a, b) => a - b);
           return sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * share) - 1)]!;
         };
@@ -510,9 +536,13 @@ await requireBrowserLane("composer-shift-enter-load.test.ts", async () => {
           runs: results.length,
           droppedMedian: at("dropped", 0.5),
           droppedP90: at("dropped", 0.9),
+          excessMedian: at("excess", 0.5),
+          excessP90: at("excess", 0.9),
           worstGapMedianMs: at("worstGapMs", 0.5),
           worstGapP90Ms: at("worstGapMs", 0.9),
           dropped: results.map((one) => one.dropped),
+          excess: results.map((one) => one.excess),
+          control: results.map((one) => one.controlDropped),
         };
         console.log(`SHIFT-ENTER-STATS ${name} ${draft} ${JSON.stringify(stats)}`);
         expect(stats.droppedMedian, "frames dropped while the card grows, median of the runs").toBeLessThanOrEqual(
