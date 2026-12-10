@@ -38,7 +38,7 @@ EXCLUDED: dict[str, str] = {
     "nightly.yml": NIGHTLY,
 }
 PENDING = """
-billing-nightly ci-cla-quota-rerun ci-cloud-overflow-probe ci-hosted-backlog-rescue ci-hosted-light-rescue
+base-red-fix-approve billing-nightly ci-cla-quota-rerun ci-cloud-overflow-probe ci-hosted-backlog-rescue ci-hosted-light-rescue
 ci-main-full-suite ci-queue-janitor-watchdog ci-repo-variables ci-stale-run-janitor ci-token-budget-sampler
 cloud-chat-proof-nightly-dispatch cloud-journey-prod cloud-vm-image-full-bake
 cloud-vm-image-roll-tick-dispatch cmux-next-chromium-currency
