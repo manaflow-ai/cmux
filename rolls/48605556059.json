@@ -1,0 +1,42 @@
+{
+  "schema": 1,
+  "run": "https://github.com/manaflow-ai/cmux/actions/runs/48605556059",
+  "recorded_at": "2026-12-10T18:00:58Z",
+  "reason": "cmux-tui c7f5dc41375f changes the image's cmux-tui (pinned a7746ed66b19)",
+  "dry_run": false,
+  "cmux_tui": "c7f5dc41375f5e6aac6c850f1f6a4d5748740a6b",
+  "fixes": [
+    {
+      "sha": "c7f5dc41375f5e6aac6c850f1f6a4d5748740a6b",
+      "mergedAt": "2026-12-10T08:30:16-08:00",
+      "subject": "ios: Workspaces list load metrics, Perf panel and per-capability switches (#78799)"
+    },
+    {
+      "sha": "6fefeaa5e4f53158f10a6175c6e8a69806def10c",
+      "mergedAt": "2026-12-10T08:10:26-08:00",
+      "subject": "fix(acpmux): expose sub-session effort through MCP (#79401)"
+    },
+    {
+      "sha": "3df9e7306c152263d9d5adb218ea0755dc9d086b",
+      "mergedAt": "2026-12-10T16:05:00Z",
+      "subject": "acpmux: a watch on a long chat starts its first read at the newest turn (#79507)"
+    }
+  ],
+  "fixes_truncated": false,
+  "gate": {
+    "result": "passed",
+    "bake_job": "success",
+    "done_at": "2026-12-10T18:00:58Z",
+    "snapshot_id": "sh-bda4e3adfcb74bdb90c664342e3d39da",
+    "detail": "smoke.ts --clones 5 --agent-probe --resize-probe (CI run 48605556059): 34 checks passed"
+  },
+  "promotion": {
+    "result": "pushed",
+    "job": "success",
+    "commit": "34587cbe579a4b26862272f63e731c319f3752cd",
+    "image": "cloud-native-auto-c7f5dc41-48605556059-1",
+    "revision": "ci-48605556059-1",
+    "at": "2026-12-10T18:00:58Z"
+  },
+  "rolled_back": false
+}
