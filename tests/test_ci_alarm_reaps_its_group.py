@@ -32,6 +32,14 @@ class AlarmReapsItsGroup(unittest.TestCase):
         for line in uses:
             self.assertIn(GROUP_BOUND, line)
 
+    def test_no_plain_run_scalar_holds_the_bound(self):
+        # The bound has " : " in it, which ends a plain YAML scalar: `run: perl -e '...'` on one line made nightly.yml
+        # unreadable. A step that uses the bound writes `run: |` and the command on the next line.
+        hits = [f"{p.relative_to(ROOT)}:{n}" for p in sorted(WORKFLOWS.glob("*.y*ml"))
+                for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1)
+                if re.match(r"\s*(-\s+)?run:\s+perl -e '\$t=shift", line)]
+        self.assertEqual(hits, [], "use `run: |` for a step that runs the bound")
+
     def test_the_bound_kills_a_grandchild_and_keeps_exit_codes(self):
         with tempfile.TemporaryDirectory() as d:
             pidfile = pathlib.Path(d) / "gc.pid"
