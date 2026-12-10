@@ -8117,3 +8117,41 @@
   padding: 0;
   border-radius: 999px;
 }
+
+/* The app's provider rail has no focus ring: a focused tab shows the same
+   soft fill as hover instead of the browser's blue outline. */
+.cmux-demo .mp-rail-btn:focus {
+  outline: none;
+}
+.cmux-demo .mp-rail-btn:focus-visible:not(.on) {
+  background: rgba(var(--mp-fg-rgb), 0.06);
+}
+
+/* The typeable shell (fake-shell.tsx): scrolls like a terminal, keeps the
+   real input invisible under the drawn prompt. */
+.cmux-demo .cm-term-shell {
+  display: block;
+  overflow-y: auto;
+  scrollbar-width: none;
+  cursor: text;
+}
+.cmux-demo .cm-term-shell::-webkit-scrollbar {
+  display: none;
+}
+.cmux-demo .cm-term-shell .cm-term-cmd-row {
+  position: relative;
+}
+.cmux-demo .cm-term-shell-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: transparent;
+  caret-color: transparent;
+  font: inherit;
+  outline: none;
+  cursor: text;
+}

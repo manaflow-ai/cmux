@@ -295,7 +295,7 @@ export default function NextLandingPage() {
         </h1>
         <HeroSubtitle
           subtitle={t("landing.subtitle")}
-          className="text-base leading-normal text-muted text-balance lg:-mr-32 xl:-mr-48"
+          className="text-base leading-normal text-muted text-pretty"
         />
 
         <div style={{ marginTop: 21, marginBottom: 10 }}>{downloads("next-hero")}</div>
@@ -308,7 +308,7 @@ export default function NextLandingPage() {
         </p>
 
         {/* The interactive cmux NEXT tour (#78178), on the plain page. */}
-        <div className="next-hero-stage relative left-1/2 mt-6 w-screen -translate-x-1/2">
+        <div className="next-hero-stage relative left-1/2 mt-6 w-[min(72rem,100vw_-_3rem)] -translate-x-1/2 overflow-hidden rounded-[14px]">
           <div className="next-hero-window-wrap">
             <LiveDemo label={withNextEditionName(t("landing.heroAlt"))} />
             <noscript>
