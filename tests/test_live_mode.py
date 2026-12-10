@@ -387,6 +387,53 @@ class LiveModeTests(unittest.TestCase):
                                     [str(sources[1].relative_to(states[1]["tree"]))],
                                     Path(states[1]["folder"]))])
 
+    def test_a_watcher_waits_for_adoptions_matching_source_baseline(self):
+        from unittest.mock import patch
+
+        tree = Path(self.dir) / "tree"
+        source = tree / live_mode.SOURCES / "CmuxNextApp/A.swift"
+        source.parent.mkdir(parents=True)
+        source.write_text("A")
+        root = live_mode.cache_root("mine")
+        root.mkdir(parents=True)
+        old = live_mode.swift_sources(tree)
+        live_mode.save_sources(root / "watch-baseline.json", old)
+        source.write_text("B")
+        built = live_mode.swift_sources(tree)
+        source.write_text("A")  # reverted after the replacement build compiled B
+        app = self.bundle("live.app")
+        entry = root / "new"
+        entry.mkdir()
+        live_mode.save_sources(entry / "sources.json", built)
+        state = {"mode": "live", "kind": "dev", "app": str(app), "binary": live_mode.binary_id(app),
+                 "tree": str(tree), "entry": str(entry), "folder": str(entry / "live-code")}
+        adoption = live_mode.SwapLock(root)
+        adoption.__enter__()
+        live_mode.write_state(root, state)  # adopt is paused before publishing its baseline
+        released = []
+
+        def finish_adoption(_):
+            live_mode.save_sources(root / "watch-baseline.json", built)
+            adoption.__exit__()
+            released.append(True)
+
+        class Events:
+            def wait(self, timeout, settle=0.0):
+                live_mode.write_state(root, {**state, "mode": "off"})
+                return None, set()
+
+        args = type("Args", (), {"tag": "mine", "tree": tree})()
+        try:
+            with patch.object(live_mode.time, "sleep", side_effect=finish_adoption), \
+                    patch.object(live_mode, "file_events", return_value=Events()), \
+                    patch.object(live_mode, "apply_edits", return_value={"exit": 0, "seconds": 0.1, "output": ""}) as apply:
+                self.assertEqual(live_mode.watch(args), 0)
+            self.assertEqual(released, [True])
+            apply.assert_called_once_with(tree, entry, [str(source.relative_to(tree))], entry / "live-code")
+        finally:
+            if not released:
+                adoption.__exit__()
+
     def test_a_save_s_phases_join_the_app_s_applied_line(self):
         log = Path(self.dir) / "live-code.log"
         log.write_text("old line\n")
