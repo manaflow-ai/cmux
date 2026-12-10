@@ -95,12 +95,14 @@ def fat_mount_for(target: str) -> dict:
 
 
 class FatWarmWiring(unittest.TestCase):
-    def test_every_shipped_target_mounts_its_own_fat_disk_on_next_pushes(self) -> None:
+    def test_every_shipped_target_mounts_its_own_fat_disk_for_supported_triggers(self) -> None:
         keys = {}
         for target in SHIPPED:
             mount = fat_mount_for(target)
             cond = str(mount["if"])
-            self.assertIn(NEXT_PUSH, cond, f"{target}: only feat-cmux-next pushes write the disk")
+            # Darwin also builds dispatched source trees; Linux sticky disks remain push-only.
+            trigger = NEXT_TREE if target.endswith("-apple-darwin") else NEXT_PUSH
+            self.assertIn(trigger, cond, f"{target}: only supported feat-cmux-next triggers write the disk")
             self.assertIn("startsWith(runner.name, 'blacksmith')", cond)
             self.assertIn("runner.os == 'Linux'", cond)
             self.assertTrue(mount.get("continue-on-error"), f"{target}: a failed mount is a cold build")
