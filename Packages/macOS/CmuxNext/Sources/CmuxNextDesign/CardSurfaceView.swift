@@ -26,6 +26,8 @@ public final class CardSurfaceView: NSView {
     public var takesThemeTint = false {
         didSet { if takesThemeTint != oldValue { needsDisplay = true } }
     }
+    /// Reads the web glass and border preferences when hosting a former web surface.
+    public var usesWebAppearance = false
 
     public init(cornerRadius: CGFloat = Metrics.surfaceCornerRadius, reduceTransparency: ReduceTransparency = .shared) {
         self.reduceTransparency = reduceTransparency
@@ -61,15 +63,16 @@ public final class CardSurfaceView: NSView {
     public static let lightEdgeShare: CGFloat = 0.14
 
     public override func updateLayer() {
-        let opaque = reduceTransparency.isEnabled
+        let opaque = reduceTransparency.isEnabled || (usesWebAppearance && !DesignSettings.shared.liquidGlass)
+        let showsBorder = !usesWebAppearance || DesignSettings.shared.borders != .none
         let isDark = themeTokens.isDark
         let look = Self.style.look(isDark: isDark)
         updateRim(opaque ? nil : look)
-        let edge = updateEdge(shown: !opaque && !isDark)
+        let edge = updateEdge(shown: showsBorder && !opaque && !isDark)
         performWithTheme {
             layer?.backgroundColor = (opaque ? Palette.elevatedBackground : veil(look)).cgColor
-            layer?.borderColor = opaque ? Palette.separator.cgColor : nil
-            layer?.borderWidth = opaque ? Metrics.lineWidth(1) : 0
+            layer?.borderColor = opaque && showsBorder ? Palette.separator.cgColor : nil
+            layer?.borderWidth = opaque && showsBorder ? Metrics.lineWidth(1) : 0
             edge?.borderColor = Palette.textPrimary.withAlphaComponent(Self.lightEdgeShare).cgColor
             edge?.borderWidth = Metrics.lineWidth(Self.hairline(scale: window?.backingScaleFactor))
         }

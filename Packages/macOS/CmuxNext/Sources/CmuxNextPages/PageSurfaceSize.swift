@@ -2,14 +2,17 @@ public import CmuxNextSettings
 public import CoreGraphics
 
 /// One `cmux.changelog.surface.size` report as the page sent it (CSS px): `{height, width?, overlay?, preview?,
-/// title?, settled?}`. `settled`: the Updated card's words are final (its notes answered), so the host stops
+/// title?, settled?, nativeCardSurface?}`. `settled`: the Updated card's words are final (its notes answered), so the host stops
 /// holding the height it remembered from the last showing (u51892); false when the page does not say.
 public nonisolated struct PageSurfaceReport: Equatable, Sendable {
     public var height: CGFloat, width: CGFloat = 0, overlay: CGFloat = 0, preview: CGFloat = 0, title: CGFloat = 0
     public var settled = false
+    public var nativeCardSurface = false
 
-    public init(height: CGFloat, width: CGFloat = 0, overlay: CGFloat = 0, preview: CGFloat = 0, title: CGFloat = 0, settled: Bool = false) {
+    public init(height: CGFloat, width: CGFloat = 0, overlay: CGFloat = 0, preview: CGFloat = 0, title: CGFloat = 0, settled: Bool = false,
+                nativeCardSurface: Bool = false) {
         (self.height, self.width, self.overlay, self.preview, self.title, self.settled) = (height, width, overlay, preview, title, settled)
+        self.nativeCardSurface = nativeCardSurface
     }
 
     /// The report in `params`; nil without a height.
@@ -17,7 +20,8 @@ public nonisolated struct PageSurfaceReport: Equatable, Sendable {
         guard let height = params["height"]?.doubleValue else { return nil }
         let number = { (key: String) in CGFloat(params[key]?.doubleValue ?? 0) }
         self.init(height: CGFloat(height), width: number("width"), overlay: number("overlay"), preview: number("preview"),
-                  title: number("title"), settled: params["settled"]?.boolValue ?? false)
+                  title: number("title"), settled: params["settled"]?.boolValue ?? false,
+                  nativeCardSurface: params["nativeCardSurface"]?.boolValue ?? false)
     }
 }
 
@@ -38,6 +42,7 @@ public nonisolated struct PageSurfaceSize: Equatable, Sendable {
     public private(set) var title: CGFloat = 0
     /// The page's words were final at its last report (``PageSurfaceReport/settled``).
     public private(set) var settled = false
+    public private(set) var nativeCardSurface = false
     /// A report has arrived: the first one counts as a change even when it is all 0 (a page with
     /// nothing to show).
     public private(set) var reported = false
@@ -49,11 +54,12 @@ public nonisolated struct PageSurfaceSize: Equatable, Sendable {
     /// Takes one report; true when the host must lay the surface out again (its sizes, title line or
     /// settled state changed).
     public mutating func take(_ report: PageSurfaceReport, zoom: CGFloat) -> Bool {
-        let settledChanged = report.settled != settled
+        let stateChanged = report.settled != settled || report.nativeCardSurface != nativeCardSurface
         settled = report.settled
+        nativeCardSurface = report.nativeCardSurface
         let moved = take(height: report.height, width: report.width, overlay: report.overlay, preview: report.preview,
                          title: report.title, zoom: zoom)
-        return moved || settledChanged
+        return moved || stateChanged
     }
 
     /// Takes one report's sizes; true when the host must lay the surface out again.

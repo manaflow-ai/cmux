@@ -45,11 +45,12 @@ struct SidebarUpdatedCardPicture {
     }
 
     /// The kept picture for `key`; nil when none was kept for it.
-    func load(_ key: Key) -> CGImage? {
+    func load(_ key: Key) -> (image: CGImage, needsSurface: Bool)? {
         guard let kept = defaults.dictionary(forKey: Self.defaultsKey), kept["key"] as? String == key.text,
               let png = kept["png"] as? Data,
-              let source = CGImageSourceCreateWithData(png as CFData, nil) else { return nil }
-        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+              let source = CGImageSourceCreateWithData(png as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        return (image, kept["needsSurface"] as? Bool ?? false)
     }
 
     /// Keeps `image` as the picture of `key`, encoded on the calling thread (tests; the card encodes off the main
@@ -60,7 +61,7 @@ struct SidebarUpdatedCardPicture {
     }
 
     /// Keeps `png` (the card's picture, encoded with `CGImage.pngDataOffMain()`) as the picture of `key`.
-    func save(png: Data, for key: Key) {
-        defaults.set(["key": key.text, "png": png], forKey: Self.defaultsKey)
+    func save(png: Data, for key: Key, needsSurface: Bool = false) {
+        defaults.set(["key": key.text, "png": png, "needsSurface": needsSurface], forKey: Self.defaultsKey)
     }
 }

@@ -1,6 +1,7 @@
 import AppKit
 import CmuxNextActions
 import CmuxNextCompat
+import CmuxNextDesign
 import CmuxNextPages
 import CmuxNextSettings
 import CmuxNextSidebar
@@ -30,6 +31,7 @@ final class UpdateSurfaceIsland: SidebarSurfaceIsland {
     var previewHeight: CGFloat { size.preview }
     var titleLineMid: CGFloat { size.title }
     var contentSettled: Bool { size.settled }
+    var nativeCardSurface: Bool { size.nativeCardSurface }
     var onHeightChange: (() -> Void)?
     var onAction: (() -> Void)?
     var onDismiss: (() -> Void)?
@@ -140,7 +142,9 @@ extension PageFactory {
         let routes = [PageRoute(prefix: "cmux.changelog.surface.", provider: provider), PageRoute(prefix: provider.card.prefix, provider: provider.card), PageRoute(prefix: "cmux.changelog.", provider: notes), PageRoute(prefix: "cmux.app.", provider: native)]
         // The island floats over the window's backdrop: a Chromium page cannot be transparent.
         // Window chrome: a first click on See What's New acts while a Chromium page's window has the key.
-        let page = PageWebView(descriptor: .changelog, routes: routes, route: "#/surface/\(kind.rawValue)", options: PageEngineOptions(requiresWebKit: .transparentOverlay, acceptsFirstMouse: true, keepsLoadedWeb: true), overlayProcess: services.overlayProcess)
+        let compact = kind == .updated && UpdatedCardPreviewMode.tunable.value == .shipped && !ThemeDecorations.updateDoodle.value
+        let route = compact ? "#/surface/updated/native-card" : "#/surface/\(kind.rawValue)"
+        let page = PageWebView(descriptor: .changelog, routes: routes, route: route, options: PageEngineOptions(requiresWebKit: .transparentOverlay, acceptsFirstMouse: true, keepsLoadedWeb: true), overlayProcess: services.overlayProcess)
         native.anchor = { [weak page] in page }
         notes.anchor = { [weak page] in page }
         return page
