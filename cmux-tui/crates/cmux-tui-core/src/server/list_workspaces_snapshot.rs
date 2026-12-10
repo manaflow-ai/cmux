@@ -190,7 +190,10 @@ impl ListSnapshot {
 
     /// The ids of this snapshot's rows, in the order its pages have.
     fn ids_in_order(&self) -> Vec<WorkspaceId> {
-        self.order.iter().map(|index| self.state.workspaces[*index].id).collect()
+        self.order
+            .iter()
+            .filter_map(|index| self.state.workspaces.get(*index).map(|workspace| workspace.id))
+            .collect()
     }
 
     /// The page of this snapshot from `after`: at most `limit` rows and
@@ -309,7 +312,10 @@ pub(in crate::server) fn catch_up_order(
     let order = SidebarOrder::read(mux)?;
     let ids = mux.with_state(|state| {
         let (indices, _) = order.page(state, 0, usize::MAX, None);
-        indices.into_iter().map(|index| state.workspaces[index].id).collect::<Vec<_>>()
+        indices
+            .into_iter()
+            .filter_map(|index| state.workspaces.get(index).map(|workspace| workspace.id))
+            .collect::<Vec<_>>()
     });
     let as_paged = snapshots
         .pages_order
