@@ -1,20 +1,26 @@
 name: Kache store bucket
 
 # The kache compile cache store: R2 bucket cmux-kache in the cmux account, private; objects under kache/v1/ expire
-# after 30 days. One trusted writer host pushes compiled crates; build Macs read with a read-only key. The push
+# after one day (cmux-infra#3914). One trusted writer host pushes compiled crates; build Macs read with a read-only key. The push
 # trigger (this file or its script) checks only. A dispatch from feat-cmux-next with seal_pubkey creates the bucket if
 # missing, keeps it private, sets the expiry rule, mints two bucket-scoped tokens (writer write, reader read) and
 # uploads their S3 credentials sealed to that key (artifact kache-credentials.sealed); the dispatching host unseals
-# them. Credentials are never printed. Same pattern as repo-archive-store.yml, whose script this reuses.
+# them. A dispatch with mode=rules only applies the bucket's settings (the expiry rule, r2.dev off) to the existing
+# bucket and mints nothing, so it needs no seal_pubkey. Credentials are never printed. Same pattern as repo-archive-store.yml, whose script this reuses.
 on:
   push:
     branches: [feat-cmux-next]
     paths: [.github/workflows/kache-store.yml, scripts/ci/kache-store-bucket.py, scripts/ci/repo-archive-store-bucket.py]
   workflow_dispatch:
     inputs:
+      mode:
+        description: "create (make the bucket, mint and seal credentials) or rules (apply the expiry rule only, mint nothing)"
+        type: choice
+        options: [create, rules]
+        default: create
       seal_pubkey:
-        description: "Base64 DER RSA public key (4096-bit) the credentials are sealed to; its private key stays on the dispatching host"
-        required: true
+        description: "Base64 DER RSA public key (4096-bit) the credentials are sealed to; its private key stays on the dispatching host (create only)"
+        required: false
 
 permissions:
   contents: read
@@ -64,14 +70,17 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: 0c1675e0def6de1ab3a50a4e17dc5656
           SEAL_PUBKEY: ${{ inputs.seal_pubkey }}
           EVENT: ${{ github.event_name }}
+          MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
-          if [ "$EVENT" = workflow_dispatch ]; then
+          if [ "$EVENT" = workflow_dispatch ] && [ "$MODE" = rules ]; then
+            python3 scripts/ci/kache-store-bucket.py rules
+          elif [ "$EVENT" = workflow_dispatch ]; then
             python3 scripts/ci/kache-store-bucket.py create "$RUNNER_TEMP/sealed"
           else
             python3 scripts/ci/kache-store-bucket.py check
           fi
-      - if: github.event_name == 'workflow_dispatch'
+      - if: github.event_name == 'workflow_dispatch' && inputs.mode != 'rules'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: kache-credentials.sealed
