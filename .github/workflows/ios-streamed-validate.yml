@@ -126,6 +126,9 @@ jobs:
           fi
           [ -n "$IDB_PY" ] || { { brew_own && brew install python@3.15; } || true; IDB_PY="$(brew --prefix python@3.15 2>/dev/null)/bin/python3.15"; }
           [ -x "$IDB_PY" ] || IDB_PY="python3"
+          # Its real file, links resolved: a venv made through a linked python looks for the standard library beside
+          # the link and dies with "No module named 'encodings'".
+          IDB_PY="$("$IDB_PY" -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$(command -v "$IDB_PY")")"
           echo "using python for fb-idb: $IDB_PY ($($IDB_PY --version 2>&1))"
           "$IDB_PY" -m venv /tmp/idbvenv
           /tmp/idbvenv/bin/pip install --quiet --upgrade pip
