@@ -255,7 +255,6 @@ scripts/ci/nightly_version.py
 scripts/ci/notarize-nightly-dmg.sh
 scripts/ci/one_linux_label.py
 scripts/ci/oops/isolate.py
-scripts/ci/owned_pool_rescue.py
 scripts/ci/png_opaque.py
 scripts/ci/poll-notary-submission.py
 scripts/ci/poll-outer-notarizations.sh
@@ -373,6 +372,7 @@ scripts/cmux-next/lib/nightly-swift-defines.sh
 scripts/cmux-next/lib/origin-net.sh
 scripts/cmux-next/lib/rbh-source.sh
 scripts/cmux-next/lib/swift-size-opt.sh
+scripts/cmux-next/lib/webviews-install.sh
 scripts/cmux-next/lib/workspace-resolved.sh
 scripts/cmux-next/link-folded-hosts.sh
 scripts/cmux-next/link-order.py
