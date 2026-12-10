@@ -82,6 +82,19 @@ import Testing
         #expect(ChiefNotice.make(link: false, noMac: false, unavailable: nil, retrying: false, canRetry: true) == nil)
     }
 
+    // MARK: The header on the bar's row
+
+    @Test func theHeaderSitsOnTheNavigationBarsRow() {
+        // iPhone 17 Pro: the status bar ends at 62, the bar at 116. Nothing taken off yet: a bar's worth.
+        #expect(ChiefConversationContainer.barLift(current: 0, shownTop: 116, windowTop: 62) == -54)
+        // Taken off already: it stays.
+        #expect(ChiefConversationContainer.barLift(current: -54, shownTop: 62, windowTop: 62) == -54)
+        // The bar went (hidden): given back.
+        #expect(ChiefConversationContainer.barLift(current: -54, shownTop: 8, windowTop: 62) == 0)
+        // No bar: nothing.
+        #expect(ChiefConversationContainer.barLift(current: 0, shownTop: 62, windowTop: 62) == 0)
+    }
+
     // MARK: The message box over the tab bar
 
     @Test func theRootsMessageBoxRestsAboveTheTabBar() {

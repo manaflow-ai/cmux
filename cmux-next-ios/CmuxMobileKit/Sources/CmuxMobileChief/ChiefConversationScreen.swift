@@ -157,8 +157,10 @@ extension ChiefConversationScreen {
         }
         .sharedBackgroundVisibility(.hidden)
         ToolbarItem(placement: .topBarTrailing) {
+            // The bar puts a custom item on glass 4 pt wider on each side than the item: 36 pt makes
+            // that glass a 44 pt circle, as Teams' (44 pt drew an oval, 52 by 44).
             ChiefBarTrailing(link: link)
-                .frame(width: 44, height: 44)
+                .frame(width: ChiefBarTrailing.width, height: 44)
         }
     }
 }
@@ -169,6 +171,9 @@ extension ChiefConversationScreen {
 /// in as soon as both are in a window.
 struct ChiefBarTrailing: UIViewRepresentable {
     let link: ChiefScreenLink
+
+    /// The item's width: the bar's glass around it is this plus 4 pt a side, a 44 pt circle.
+    static let width: CGFloat = 36
 
     func makeUIView(context: Context) -> Host {
         let host = Host()
@@ -862,13 +867,23 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
 
     /// The navigation bar shows over the header's top row (``ConversationHeaderPresentation/systemBar``):
     /// its height comes off the conversation's top safe area, so the header and the transcript lay
-    /// out from the status bar as they did with the bar hidden. The conversation's own
-    /// (`additionalSafeAreaInsets` of the child): SwiftUI owns the safe area of the view it hosts.
+    /// out from the status bar as they did with the bar hidden: the avatar on the bar's row, between
+    /// its Teams (or Back) and "…". The conversation's own (`additionalSafeAreaInsets` of the child):
+    /// SwiftUI owns the safe area of the view it hosts.
     private func liftOverBar() {
         guard conversation.isViewLoaded, let window = view.window else { return }
-        let base = view.safeAreaInsets.top
-        let lift = -max(0, base - window.safeAreaInsets.top)
+        let lift = Self.barLift(current: conversation.additionalSafeAreaInsets.top,
+                                shownTop: conversation.view.safeAreaInsets.top, windowTop: window.safeAreaInsets.top)
         if abs(conversation.additionalSafeAreaInsets.top - lift) > 0.5 { conversation.additionalSafeAreaInsets.top = lift }
+    }
+
+    /// The conversation's extra top safe area that puts its top at the window's (the status bar's
+    /// bottom), from what its view shows now (`shownTop`, `current` included). Measured on the
+    /// conversation itself: this container's own top safe area is SwiftUI's (`ignoresSafeArea`), the
+    /// window's, so measuring the bar there found nothing to take off and the header sat a bar
+    /// lower, under Teams and "…" (2026-12-10). Never more than nothing: a hidden bar gives it back.
+    static func barLift(current: CGFloat, shownTop: CGFloat, windowTop: CGFloat) -> CGFloat {
+        min(0, current - (shownTop - windowTop))
     }
 
     public override func viewDidLayoutSubviews() {
@@ -914,7 +929,8 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         tabBarClearanceProbe.accessibilityValue = "inset=\(Int(inset)) barTop=\(barFrame.map { "\(Int($0.minY))" } ?? "-") "
             + "safeBottom=\(Int(base)) height=\(Int(content.bounds.height)) width=\(Int(content.bounds.width)) "
             + "bar=\(barFrame.map { "\(Int($0.minX)),\(Int($0.minY)),\(Int($0.width))x\(Int($0.height))" } ?? "-") "
-            + "safe=\(Int(safe.top)),\(Int(safe.left)),\(Int(safe.bottom)),\(Int(safe.right))"
+            + "safe=\(Int(safe.top)),\(Int(safe.left)),\(Int(safe.bottom)),\(Int(safe.right)) "
+            + "top=\(Int(view.window?.safeAreaInsets.top ?? -1)),\(Int(view.safeAreaInsets.top)),\(Int(conversation.additionalSafeAreaInsets.top))"
         #endif
     }
 
