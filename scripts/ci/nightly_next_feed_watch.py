@@ -55,6 +55,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 
 # Every way a read can fail in transit. `urllib` raises OSError for a refused
 # connection, a timeout or an HTTP status, but a truncated response arrives as
@@ -864,7 +865,49 @@ def starvation_dispatch(gh: GitHub, now: dt.datetime, *, feed: dt.datetime | Non
     return f"dispatched {workflow} for {tip}"
 
 
+def feed_source_commit(feed_xml: str) -> str:
+    """Source of the highest Sparkle build, matching the publisher's build ordering.
+
+    A missing or conflicting source on the highest build is unknown, never
+    evidence that an older item is current. Read namespaced elements/attributes
+    rather than depending on XML prefixes or the order of items.
+    """
+    sparkle = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
+    source_tag = "{https://cmux.com/xml-namespaces/cmux}sourceCommit"
+    try:
+        root = ET.fromstring(feed_xml)
+    except ET.ParseError:
+        return ""
+    highest = -1
+    sources: set[str] = set()
+    for item in root.iter("item"):
+        versions = [element.text or "" for element in item.iter(sparkle + "version")]
+        versions.extend(element.get(sparkle + "version", "") for element in item.iter()
+                        if sparkle + "version" in element.attrib)
+        if not versions:
+            continue
+        if any(not re.fullmatch(r"[0-9]{1,20}", value.strip()) for value in versions):
+            return ""
+        build = max(int(value.strip()) for value in versions)
+        if build < highest:
+            continue
+        if build > highest:
+            highest, sources = build, set()
+        commits = [(element.text or "").strip().lower() for element in item.findall(source_tag)]
+        sources.add(commits[0] if len(commits) == 1 and re.fullmatch(r"[0-9a-f]{40}", commits[0]) else "")
+    return next(iter(sources)) if len(sources) == 1 else ""
+
+
 def published_commit(gh: GitHub) -> str:
+    # Publication to the CDN can precede the advisory GitHub release mirror.
+    # Use the appcast clients actually poll for freshness and recovery decisions.
+    try:
+        source = feed_source_commit(fetch_feed(BARE_FEED_URL))
+    except TRANSPORT:
+        source = ""
+    if source:
+        return source
+    print("::warning::nightly feed source unavailable; falling back to GitHub release marker")
     try:
         body = gh.call("GET", "/releases/tags/nightly-next").get("body") or ""
     except TRANSPORT:
@@ -1077,7 +1120,7 @@ def main(argv: list[str]) -> int:
     gh = GitHub(args.repo, token, args.dry_run)
     now = dt.datetime.now(dt.timezone.utc)
 
-    # Read the NEXT release marker once, inside whichever boundary asks for it
+    # Resolve the NEXT published source once, inside whichever boundary asks for it
     # first. Reading them up here instead is what made the 2026-10-26 stall
     # invisible: one 403 on a release lookup raised before any guard ran, and
     # the run still reported success.
