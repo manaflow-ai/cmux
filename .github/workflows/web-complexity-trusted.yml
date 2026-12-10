@@ -74,14 +74,23 @@ jobs:
           # Main pushes compare github.event.before..github.sha and still need
           # enough history to reach an arbitrarily large pushed commit range.
           fetch-depth: ${{ github.event_name != 'push' && 1 || 0 }}
+          # The full history a main push needs is fetched without file contents (git fetches the
+          # blobs the checker reads on demand): a full clone with every blob never finished inside
+          # the job's 10 minutes, so main had no Web complexity verdict (5 push runs cancelled in
+          # this checkout, 2026-12-09 23:10Z to 2026-12-10 07:07Z).
+          filter: ${{ github.event_name == 'push' && 'blob:none' || '' }}
           persist-credentials: false
 
       - name: Require an ephemeral runner
-        # Blacksmith and our one-job PR-control JIT VMs report self-hosted; their
-        # runner names identify them. A persistent pool runner (cmux-runner-pool-*)
-        # still fails here. Our owned one-job runners (<box>-oc-<n> containers,
-        # <box>-el-<n> elastic runners, as in cla.yml since #74392) take one job and
-        # are gone after it; a persistent owned host (glaeda) still fails.
+        # Blacksmith, our one-job PR-control JIT VMs and our owned one-job runners
+        # report self-hosted; their runner names identify them. Owned one-job
+        # runners take one job and are gone after it: <box>-oc-<n> containers and
+        # the elastic runners, which serve cmux-gcp-pr-control-jit-x64 under two
+        # names, both one ephemeral registration per job: owned slots
+        # <box>-el-w<n> and the lane-gh broker's pool mints <vm>-el-<hex8>
+        # (job 146158816590, 2026-12-06, refused one). Same admission as cla.yml.
+        # A persistent pool runner (cmux-runner-pool-*) and a persistent owned
+        # host (glaeda) still fail here.
         if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-') && !startsWith(runner.name, 'cmux-gha-runner-pc-') && !contains(runner.name, '-oc-') && !contains(runner.name, '-el-')) || contains(runner.name, 'glaeda')
         run: |
           set -euo pipefail
