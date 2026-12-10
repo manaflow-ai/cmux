@@ -10,7 +10,8 @@ public import Foundation
 /// gone (`SidebarMapping` never lists a home workspace now). The ops are the Rust planner's
 /// (`stray_home_item_ops`); they go out as one band edit, not an undo step.
 @MainActor
-public enum SidebarStrayHome {
+public struct SidebarStrayHome {
+    public init() {}
     public static let doneKey = "cmux.next.sidebar.strayHomeCleaned"
 
     /// Cleans `document` once `machines` list a home workspace; a no-op after it ran on this Mac. `active`: the
