@@ -105,9 +105,9 @@ HOSTED_RESTORE_JOBS = {
 HOSTED_DISPATCH_JOBS = {
     "wake-nightly-next-tick": "asks main's nightly-next tick; a refused dispatch moves to another App's hour",
     "dispatch-published-in": "asks for the post-publication run; a refused dispatch moves to another App's hour",
-    # #78082: cancels older queued nightly-next runs this commit contains; no secret, an actions: write github.token.
-    "supersede-queued-nightly-next": "cancels older queued runs the commit contains (actions: write); holds no mini",
 }
+# supersede-queued-nightly-next (#78082) left the JIT label for the nightly-only Mac pool: no secret, an actions:
+# write github.token, and it sat 7 min in that label's queue (tests/test_nightly_light_jobs_not_xl.py).
 HOSTED_DISPATCH_SECRETS = {"CMUX_BOT_APP_KEY", "CMUX_CI_POOL_KEYS"}
 # Leo's override (2026-11-08, "no. if this is still a good idea, we can still do it."): loop-run jobs on an ephemeral
 # VM (GitHub-hosted Ubuntu then, JIT_LABEL now). job -> why. Its whole-Mac hold on a fleet host (289-406 s a build, after 79-412 s queued behind keep-published-dsyms:
