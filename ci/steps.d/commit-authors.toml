@@ -1,0 +1,35 @@
+# Every commit of a pull request is authored by someone who can sign the CLA (scripts/check-commit-authors.py): no GitHub
+# App bot but the generated-change ones, no <noreply@anthropic.com>, no fixture address. The local commit-msg hook
+# refuses the same authors, but `git commit-tree`, the Git Data API and CLA_AUTHOR_CHECK=0 skip it (cmux#79612 and
+# cmux#79713, 2026-12-10, both authored as a bot). The commits come from the API, so every commit counts; with no token
+# or no answer, the head commit the depth-2 checkout holds (HEAD^1..HEAD^2). Merge commits pass (the lander's
+# update-branch). Every path is an input: any change may carry such a commit. Not on the push tier: a landed commit's
+# author is the squash's.
+[step.commit-authors]
+job = "linux"
+pr_scope = false
+timeout = 60
+title = "Every commit's author can sign the CLA"
+about = "scripts/check-commit-authors.py over the pull request's commits (the API, else HEAD^1..HEAD^2), and its tests"
+inputs = [
+  "**",
+]
+run = '''
+status=0
+if [ "${GITHUB_EVENT_NAME:-}" = pull_request ] && [ -f "${GITHUB_EVENT_PATH:-}" ]; then
+  number="$(python3 -I -c 'import json, os; print(json.load(open(os.environ["GITHUB_EVENT_PATH"]))["pull_request"]["number"])')"
+  commits="$(mktemp)"
+  if [ -n "${GH_TOKEN:-}" ] && command -v gh >/dev/null \
+    && gh api "repos/$GITHUB_REPOSITORY/pulls/$number/commits?per_page=100" --paginate > "$commits"; then
+    python3 -I scripts/check-commit-authors.py --api "$commits" || status=1
+  else
+    echo "::notice title=commit authors::the pull request's commits could not be listed; checking the head commit only"
+    if git rev-parse -q --verify HEAD^2 >/dev/null; then
+      python3 -I scripts/check-commit-authors.py --commits HEAD^1..HEAD^2 || status=1
+    fi
+  fi
+  rm -f "$commits"
+fi
+python3 tests/test_commit_authors.py || status=1
+exit "$status"
+'''
