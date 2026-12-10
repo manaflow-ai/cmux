@@ -468,7 +468,7 @@ export function fieldGrowth(external: () => boolean): Plugin {
         run(field, motion, animation);
         if (afterLayout) holdFirstFrame(field, `${from / scale}px`);
         observer?.observe(view.dom);
-        // The transcript takes the end height into its room now and moves its rows on this curve.
+        // The transcript records the event here and takes the end height into its room in the following frame.
         let claimed = !outside;
         if (outside) motion.ridden = true;
         const detail: FieldGrowthDetail = {
