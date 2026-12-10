@@ -48,7 +48,7 @@ fn runs_the_check_corpus_with_the_host_deciding_the_click() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases/check.json");
     let cases: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let cases = cases.as_array().unwrap();
-    assert_eq!(cases.len(), 80);
+    assert_eq!(cases.len(), 84);
     let mut click_cases = 0;
     for case in cases {
         let name = case["name"].as_str().unwrap();
