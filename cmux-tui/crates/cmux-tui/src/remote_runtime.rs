@@ -968,13 +968,14 @@ async fn run_client(
             let relink = link_life::relink_options(&options, lost.session());
             let lost_connection = lost.session().connection.clone();
             let (relinking, closing) = lost.relink();
+            let mut backoff_shutdown = shutdown.clone();
             let dial = async {
                 if !backoff.is_zero() {
                     // A bounded, intentional wait (a daemon that keeps losing new sessions), not
                     // synchronization: the owner's stop ends it at once.
                     let stopped = tokio::select! {
                         () = tokio::time::sleep(backoff) => false,
-                        () = wait_for_shutdown(&mut shutdown.clone()) => true,
+                        () = wait_for_shutdown(&mut backoff_shutdown) => true,
                     };
                     if stopped {
                         return None;
