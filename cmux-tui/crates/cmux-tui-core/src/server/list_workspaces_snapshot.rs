@@ -60,6 +60,8 @@ pub(crate) const HELD_SNAPSHOTS: usize = 4;
 /// The state one read's pages are cut from.
 struct ListSnapshot {
     id: String,
+    /// The mux it was copied from (its address): a process holds one, a test binary many.
+    mux: usize,
     state: State,
     decorations: TreeDecorations,
     /// The indices in `state.workspaces` of every workspace, in sidebar order.
@@ -97,12 +99,12 @@ fn release(id: &str) -> Option<Arc<ListSnapshot>> {
     Some(held.snapshots.remove(at))
 }
 
-/// The held snapshot named `id`, used now; `None` when there is none, or it is past
+/// `mux`'s held snapshot named `id`, used now; `None` when there is none, or it is past
 /// [`SNAPSHOT_IDLE`] (it is dropped then).
-fn held(id: &str, now: Instant) -> Option<Arc<ListSnapshot>> {
+fn held(mux: usize, id: &str, now: Instant) -> Option<Arc<ListSnapshot>> {
     let found = {
         let held = HELD.lock().recover_poison();
-        held.snapshots.iter().find(|snapshot| snapshot.id == id).cloned()
+        held.snapshots.iter().find(|snapshot| snapshot.id == id && snapshot.mux == mux).cloned()
     }?;
     if found.idle(now) {
         drop(release(id));
@@ -112,15 +114,29 @@ fn held(id: &str, now: Instant) -> Option<Arc<ListSnapshot>> {
     Some(found)
 }
 
-/// Holds `snapshot`; the oldest go when more than [`HELD_SNAPSHOTS`] are held. Starts the
+/// Holds `snapshot`; the oldest of its mux go when more than [`HELD_SNAPSHOTS`] are held. Starts the
 /// expiry sweep when it is not running: a thread that wakes every quarter of [`SNAPSHOT_IDLE`]
 /// while any snapshot is held, drops those past it, and ends when none is left.
 fn hold(snapshot: Arc<ListSnapshot>) {
     let (dropped, start) = {
         let mut held = HELD.lock().recover_poison();
+        let mux = snapshot.mux;
         held.snapshots.push(snapshot);
-        let over = held.snapshots.len().saturating_sub(HELD_SNAPSHOTS);
-        let dropped = held.snapshots.drain(..over).collect::<Vec<_>>();
+        let mut over = held
+            .snapshots
+            .iter()
+            .filter(|held| held.mux == mux)
+            .count()
+            .saturating_sub(HELD_SNAPSHOTS);
+        let mut dropped = Vec::new();
+        held.snapshots.retain(|held| {
+            let goes = over > 0 && held.mux == mux;
+            if goes {
+                over -= 1;
+                dropped.push(Arc::clone(held));
+            }
+            !goes
+        });
         (dropped, !std::mem::replace(&mut held.sweeping, true))
     };
     drop(dropped);
@@ -209,6 +225,7 @@ impl ListSnapshot {
         let (registry_id, generation) = mux.registry_identity();
         Ok(Self {
             id: crate::workspace_delta::random_epoch(),
+            mux: std::ptr::from_ref(mux) as usize,
             state,
             decorations,
             order,
@@ -285,7 +302,9 @@ pub(in crate::server) fn list_workspaces_snapshot_page(
             (taken, true)
         }
         SnapshotParam::Id(id) => {
-            let Some(current) = held(id, now) else { return Ok((expired_reply(), false)) };
+            let Some(current) = held(std::ptr::from_ref(mux) as usize, id, now) else {
+                return Ok((expired_reply(), false));
+            };
             (current, false)
         }
     };
