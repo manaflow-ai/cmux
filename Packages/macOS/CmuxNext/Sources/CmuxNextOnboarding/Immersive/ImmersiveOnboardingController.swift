@@ -1,4 +1,5 @@
 public import AppKit
+import CmuxNextActions
 import CmuxNextCompat
 import CmuxNextDesign
 import CmuxNextPages
@@ -2380,16 +2381,21 @@ public final class ImmersiveOnboardingController {
 
         let choices = state.appLanguageChoices
         let activeCode = state.appLanguageCode
-        let handler = LanguageMenuHandler { [weak self] code in
-            self?.state.setAppLanguage(code)
-        }
+        // The rows are actions of the menu's own registry: `makeMenuItem` builds them and the registry runs them,
+        // with no selector of their own (check-menu-actions.py). Not the app's registry: there they would join the
+        // palette as bare language names. A fresh one per open; its rows' target holds it weakly, the popUp keeps it.
+        let registry = ActionRegistry()
 
         let menu = NSMenu(title: "Language")
         menu.autoenablesItems = false
         for (idx, choice) in choices.enumerated() {
-            let item = NSMenuItem(title: choice.name, action: #selector(LanguageMenuHandler.pick(_:)), keyEquivalent: "")
-            item.target = handler
-            item.representedObject = choice.id
+            let code = choice.id
+            let id = ActionID(rawValue: "onboarding.language.\(code)")
+            registry.register(Action(id: id, title: choice.name) { [weak self] in
+                self?.state.setAppLanguage(code)
+            })
+            guard let item = registry.makeMenuItem(for: id) else { continue }
+            item.title = choice.name
             item.state = (choice.id == activeCode) ? .on : .off
             menu.addItem(item)
             if idx == 0, choice.id == "system", choices.count > 1 {
@@ -2409,7 +2415,7 @@ public final class ImmersiveOnboardingController {
 
         isLanguageMenuOpen = true
         defer { isLanguageMenuOpen = false }
-        withExtendedLifetime(handler) {
+        withExtendedLifetime(registry) {
             _ = menu.popUp(positioning: nil, at: anchor, in: page)
         }
     }
@@ -2425,21 +2431,6 @@ public final class ImmersiveOnboardingController {
         overlayPage?.languageOverride = override
         tourTopPage?.languageOverride = override
         tourBottomPage?.languageOverride = override
-    }
-}
-
-@MainActor
-private final class LanguageMenuHandler: NSObject {
-    private let onSelect: @MainActor (String) -> Void
-
-    init(onSelect: @escaping @MainActor (String) -> Void) {
-        self.onSelect = onSelect
-    }
-
-    @objc func pick(_ sender: NSMenuItem) {
-        if let code = sender.representedObject as? String {
-            onSelect(code)
-        }
     }
 }
 
