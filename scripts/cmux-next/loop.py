@@ -1103,6 +1103,22 @@ def rust_changed(p, state, sha: str) -> bool:
     return any(f.endswith((".rs", "Cargo.toml", "Cargo.lock", "build.rs")) for f in files)
 
 
+def pinned_commit(p, want: str) -> str | None:
+    """The full SHA of commit `want` in the slot's checkout, fetched from origin by name when it is a full SHA the
+    branch fetch did not bring; None when origin does not serve it."""
+    def resolve() -> str | None:
+        res = run(["git", "-C", str(p["checkout"]), "rev-parse", "--verify", "--quiet", f"{want}^{{commit}}"],
+                  check=False)
+        return res.stdout.strip() if res.returncode == 0 and res.stdout.strip() else None
+    if found := resolve():
+        return found
+    if re.fullmatch(r"[0-9a-f]{40}", want):
+        run(["git", "-C", str(p["checkout"]), "fetch", "--no-recurse-submodules", "origin", want],
+            check=False, timeout=600)
+        return resolve()
+    return None
+
+
 def cargo_build(p, state, force: bool = False) -> float | None:
     """Incremental cargo build of the daemons; None when nothing Rust changed since the last one (skipped)."""
     sha = git(p, "rev-parse", "HEAD")
@@ -1123,6 +1139,8 @@ def cargo_build(p, state, force: bool = False) -> float | None:
 
 
 UNIT_HASH = re.compile(r"-([0-9a-f]{16})(?=[./]|$)")
+# touch_live_units' time, in the profile: budget_profile never drops an entry written at or after it.
+LIVE_STAMP = ".loop-live-units"
 
 
 def touch_live_units(prof: Path, stdout: str) -> int:
@@ -1158,7 +1176,25 @@ def touch_live_units(prof: Path, stdout: str) -> int:
                     touched += 1
                 except OSError:
                     pass
+    try:
+        (prof / LIVE_STAMP).write_text(f"{now}\n")
+    except OSError:
+        pass
     return touched
+
+
+def live_since(prof: Path) -> float | None:
+    """When touch_live_units last marked the profile's live units; None before the first marked build."""
+    try:
+        return float((prof / LIVE_STAMP).read_text().strip())
+    except (OSError, ValueError):
+        return None
+
+
+CAS_REMARK = re.compile(r"\bcache (hit|miss)\b", re.IGNORECASE)
+# reload.sh names its log when it starts; "==> log: PATH" comes only from reload_finalize, which a --build-only
+# run may never print, and then the CAS counts were never read.
+RELOAD_LOG = re.compile(r"^==> reload starting \(.*\blog: (.+)\)\s*$")
 
 
 def cas_counts(log: Path) -> dict:
@@ -1167,10 +1203,13 @@ def cas_counts(log: Path) -> dict:
     try:
         with log.open(errors="replace") as fh:
             for line in fh:
-                # Xcode 27.2: "note: local cache hit for key: llvmcas://..." / "... cache miss for key: ...".
-                if "cache hit for key" in line:
+                # Xcode 27.2 writes "note: Replay cache hit (in target ...)", "note: replay cache hit" and a bare
+                # "Cache hit"; older remarks read "local cache hit for key: llvmcas://...". Only "cache hit for key"
+                # was counted, so every Debug build reported 0/0.
+                m = CAS_REMARK.search(line)
+                if m and m.group(1).lower() == "hit":
                     hits += 1
-                elif "cache miss for key" in line:
+                elif m:
                     misses += 1
     except OSError:
         pass
@@ -1207,9 +1246,10 @@ def debug_build(p, state) -> str:
         app = str(keep)
     if not app or not Path(app).is_dir():
         raise RuntimeError("Debug build failed:\n" + "\n".join(l for l in lines if "error" in l.lower())[-3000:])
-    log_line = next((l for l in lines if l.startswith("==> log: ")), "")
-    if log_line:
-        state["cas"] = cas_counts(Path(log_line[len("==> log: "):].strip()))
+    log = next((l[len("==> log: "):].strip() for l in lines if l.startswith("==> log: ")), "") or next(
+        (m.group(1).strip() for l in lines if (m := RELOAD_LOG.match(l))), "")
+    if log:
+        state["cas"] = cas_counts(Path(log))
     return app
 
 
@@ -1739,7 +1779,13 @@ def remote_apply(args) -> int:
                      f"+{args.fetch}:refs/remotes/origin/{args.fetch}"], timeout=600)
                 sha = git(p, "rev-parse", f"refs/remotes/origin/{args.fetch}")
                 if args.want_sha and not sha.startswith(args.want_sha):
-                    raise RuntimeError(f"origin/{args.fetch} is at {sha[:12]}, not {args.want_sha[:12]}")
+                    # The branch moved past the commit the push named: build that commit, never fail. It failed
+                    # after the holder's wait instead. An ancestor of the new tip is already here; any other full
+                    # SHA is fetched by name.
+                    sha = pinned_commit(p, args.want_sha)
+                    if not sha:
+                        raise RuntimeError(f"origin/{args.fetch} moved past {args.want_sha[:12]}, which origin no "
+                                           f"longer serves")
             else:
                 sha = args.sha
             if PULL_REF.match(str(args.branch or "")):
@@ -2021,7 +2067,9 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
     failed with ENOSPC. Over LOOP_PROFILE_CAP_GB, entries of deps/, incremental/, build/, .fingerprint/
     and examples/ go oldest first until the profile is at 80% of the budget, moved aside as one folder and dropped;
     cargo remakes any a later build needs. The profile's own binaries (cmux-tui, acpmux: what a running slot
-    app execs) are never touched. Returns the bytes freed."""
+    app execs) are never touched, nor any unit the last build used (touch_live_units' LIVE_STAMP): one build's live
+    set can exceed the budget, so oldest-first still reached it and a keep-warm trim or push dropped live dependency
+    units; the next push recompiled the whole tree. Over budget on live units alone, it logs and keeps them. Returns the bytes freed."""
     cap = (PROFILE_CAP_GB if cap_gb is None else cap_gb) * GIB
     prof = cargo_out(p)
     if cap <= 0 or not prof.is_dir():
@@ -2043,13 +2091,16 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
     if total <= cap:
         return 0
     goal = cap * 0.8
+    live = live_since(prof)
     aside = prof.with_name(f".{prof.name}-budget-{os.getpid()}")
     freed = moved = 0
     try:
         aside.mkdir(exist_ok=True)
-        for _, path, size in sorted(sized, key=lambda r: r[0]):
+        for mtime, path, size in sorted(sized, key=lambda r: r[0]):
             if total - freed <= goal:
                 break
+            if live is not None and mtime >= live - 1:
+                continue
             try:
                 os.rename(path, aside / f"{path.parent.name}--{path.name}")
             except OSError:
@@ -2063,6 +2114,9 @@ def budget_profile(p, report: list, cap_gb: float | None = None) -> int:
         drop(aside, f"cargo {prof.name} over {cap / GIB:g} GiB: {moved} least recently written entries", report)
     else:
         aside.rmdir()
+    if total - freed > cap:
+        log(f"cargo {prof.name}: {(total - freed) / GIB:.1f} GiB after the trim, over {cap / GIB:g} GiB on the last "
+            f"build's own units; kept (LOOP_PROFILE_CAP_GB raises the budget)")
     return freed
 
 

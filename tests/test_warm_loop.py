@@ -318,7 +318,7 @@ class ProfileBudget(unittest.TestCase):
         calls = []
         orig = (loop.budget_profile, loop.run, loop.git, loop.build_env, loop.jobs)
         loop.budget_profile = lambda p, report: calls.append("budget")
-        loop.run = lambda *a, **k: calls.append("cargo")
+        loop.run = lambda *a, **k: calls.append("cargo") or mock.Mock(returncode=0, stdout="", stderr="")
         loop.git = lambda *a, **k: "sha"
         loop.build_env = lambda p, s: {}
         loop.jobs = lambda s: 1
@@ -327,6 +327,34 @@ class ProfileBudget(unittest.TestCase):
         finally:
             loop.budget_profile, loop.run, loop.git, loop.build_env, loop.jobs = orig
         self.assertEqual(calls, ["budget", "cargo"])
+
+    def test_last_builds_units_are_never_dropped(self):
+        # One build's live set over the budget: oldest-first reached the live dependency units and the next
+        # push recompiled the whole tree.
+        stale = self.put("deps/libstale-aaaaaaaaaaaaaaaa.rlib", 4, 30)
+        dep = self.put("deps/libserde-bbbbbbbbbbbbbbbb.rlib", 4, 20)
+        own = self.put("deps/cmux_tui-cccccccccccccccc", 4, 0.1)
+        stdout = '{"reason":"compiler-artifact","filenames":["%s","%s"]}' % (dep, own)
+        self.assertEqual(loop.touch_live_units(self.prof, stdout), 2)
+        report = []
+        loop.budget_profile(self.p, report, cap_gb=4 / 1024)  # 4 MiB budget, 8 MiB live
+        self.assertFalse(stale.exists())
+        self.assertTrue(dep.exists())
+        self.assertTrue(own.exists())
+
+
+class CasCounts(unittest.TestCase):
+    def test_xcode_27_2_remarks_count(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = loop.Path(d) / "warm-b.log"
+            log.write_text("note: Replay cache hit (in target 'CmuxNextDevices' from project 'CmuxNext')\n"
+                           "note: replay cache hit\nCache hit\nnote: local cache miss for key: llvmcas://x\n"
+                           "CompileSwift normal arm64 A.swift\n")
+            self.assertEqual(loop.cas_counts(log), {"hits": 3, "misses": 1})
+
+    def test_reload_start_names_the_log(self):
+        m = loop.RELOAD_LOG.match("==> reload starting (tag: warm-b, log: /var/folders/T/cmux-reload-logs-501/warm-b.log)")
+        self.assertEqual(m.group(1), "/var/folders/T/cmux-reload-logs-501/warm-b.log")
 
 
 if __name__ == "__main__":
