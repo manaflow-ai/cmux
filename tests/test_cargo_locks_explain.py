@@ -513,16 +513,18 @@ class WorkflowSiteTests(unittest.TestCase):
         self.assertRegex(loop, r"cargo-locks\.py explain [^\n]*; then\n\s*exit \"\$status\"")
 
     def run_daemon_test_loop(self, transcripts: list[tuple[int, str]]) -> tuple[int, int]:
-        """Run the workflow's real cargo-test step with a fake cargo that plays one (exit, output)
-        transcript per call (the last repeats). Returns (step exit status, cargo calls)."""
-        run = next(step["run"] for _, step in steps(ROOT / ".github/workflows/cmux-tui-artifacts.yml")
-                   if "retrying Cargo registry" in (step.get("run") or ""))
+        """Run the gate's real script (scripts/ci/cmux-next-daemon-tests.sh, which the workflow step runs since
+        #51800) in a scratch repository with a fake cargo that plays one (exit, output) transcript per call (the
+        last repeats). Returns (script exit status, cargo calls)."""
+        script = (ROOT / "scripts/ci/cmux-next-daemon-tests.sh").read_text(encoding="utf-8")
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
+            git_fixture_env.init_repo(base, env=clean_env())
             (base / "cmux-tui").mkdir()
             (base / "bin").mkdir()
             (base / "scripts/ci").mkdir(parents=True)
             (base / "scripts/cmux-next").mkdir(parents=True)
+            (base / "scripts/ci/cmux-next-daemon-tests.sh").write_text(script)
             (base / "scripts/ci/cmux-next-daemon-test-packages.sh").write_text("#!/bin/sh\necho -p fake\n")
             (base / "scripts/cmux-next/cargo-locks.py").write_text("import sys\nsys.exit(1)\n")
             for index, (code, text) in enumerate(transcripts, 1):
@@ -533,10 +535,15 @@ class WorkflowSiteTests(unittest.TestCase):
                 f"i=$(( n > {len(transcripts)} ? {len(transcripts)} : n ))\n"
                 "cat \"$B/t$i.txt\"; exit \"$(cat \"$B/t$i.rc\")\"\n")
             (base / "bin/sleep").write_text("#!/bin/sh\nexit 0\n")
-            for tool in (base / "bin").iterdir():
+            for tool in [*(base / "bin").iterdir(), *(base / "scripts/ci").iterdir()]:
                 tool.chmod(0o755)
-            env = {**os.environ, "B": str(base), "RUNNER_TEMP": str(base), "PATH": f"{base / 'bin'}:{os.environ['PATH']}"}
-            done = subprocess.run(["bash", "-c", run], cwd=base / "cmux-tui", env=env, capture_output=True, text=True)
+            # The memory, disk and shard probes stand aside: one job, no giant lock, no clean, a given shard.
+            env = {**os.environ, "B": str(base), "RUNNER_TEMP": str(base),
+                   "PATH": f"{base / 'bin'}:{os.environ['PATH']}", "CARGO_BUILD_JOBS": "1",
+                   "CARGO_GROUPS_NO_GIANT_LOCK": "1", "CMUX_NEXT_TESTS_MIN_FREE_GIB": "0",
+                   "CMUX_DAEMON_TESTS_SLIM_BELOW_GIB": "0", "ACPMUX_TEST_SHARD": "fake"}
+            done = subprocess.run(["bash", "../scripts/ci/cmux-next-daemon-tests.sh"], cwd=base / "cmux-tui",
+                                  env=env, capture_output=True, text=True)
             calls = int((base / "n").read_text()) if (base / "n").exists() else 0
             return done.returncode, calls
 
