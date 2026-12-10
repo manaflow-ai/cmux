@@ -51,7 +51,7 @@ jobs:
     with:
       name: cmux-next-base-linux
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
   # One base-linux run per 30-minute feat-cmux-next window (base-coalesce.yml): the first push checks every
   # landing since the last recorded green tip, while later pushes report skipped without taking a runner. A red
   # window is retried by base-coalesce on a later push; vars.CMUX_NEXT_BASE_LINUX_COALESCE = '0' restores one run
