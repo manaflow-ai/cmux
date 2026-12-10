@@ -148,21 +148,23 @@ class Cli:
 
     def wait_for_idle_pause(self, machine: str) -> tuple[dict, str]:
         """Read the moved chat's machine without waking it or changing its policy."""
+        # Cloud places a chat's machine in its creator's personal team, even when the chat uses another team.
         # Keep the side copy's credential out of command arguments and artifacts.
-        code, auth, _ = self(["--json", "auth", "token"], 35)
+        code, auth, _ = self(["--json", "auth", "token", "--machine-routes"], 35)
         origin = auth.get("api_origin")
         token = auth.get("access_token")
+        team = auth.get("team")
         cloud_url = self.env.get("CMUX_CLOUD_V2_URL", self.cloud_url)
         if (code != 0 or not isinstance(token, str) or not token or not isinstance(origin, str)
+                or not isinstance(team, str) or not team
                 or f"{origin.rstrip('/')}/v1/cloud/v2" != cloud_url.rstrip("/")):
-            return {}, "the side copy could not mint a token for the move's Cloud backend"
+            return {}, "the side copy could not mint a machine-routes token for the move's Cloud backend"
 
         request = Request(f"{origin.rstrip('/')}/v1/read",
                           json.dumps({"op": "cloud.machine.get", "params": {"machine": machine}}).encode(),
                           headers={"Content-Type": "application/json"})
         request.add_unredirected_header("Authorization", f"Bearer {token}")
-        if isinstance(auth.get("team"), str) and auth["team"]:
-            request.add_unredirected_header("X-Cmux-Team", auth["team"])
+        request.add_unredirected_header("X-Cmux-Team", team)
 
         deadline = time.monotonic() + IDLE_PAUSE_S
         observed: dict = {}
@@ -173,6 +175,16 @@ class Cli:
                     value = parsed(response.read().decode()).get("value")
             except HTTPError as error:
                 read_error = f"cloud.machine.get answered HTTP {error.code}"
+                # Record only known codes, since the server's message can contain request data.
+                try:
+                    payload = json.loads(error.read(4096))
+                    error_code = payload.get("code") if isinstance(payload, dict) else None
+                    if error_code in ("cloud.machine.not_found", "validation.invalid", "auth.forbidden"):
+                        read_error += f" ({error_code})"
+                except (OSError, ValueError):
+                    pass
+                finally:
+                    error.close()
                 if error.code not in (408, 429) and error.code < 500:
                     return observed, read_error
             except (OSError, ValueError):
@@ -256,12 +268,13 @@ def cloud_sign_in(cli: Cli, out: Path, backend: str | None) -> dict:
         time.sleep(1)
 
     # No tag here: the CLI answer contains a credential. Only the result below goes into the receipt.
-    code, answer, _ = cli(["--json", "auth", "token"], 35)
+    code, answer, text = cli(["--json", "auth", "token"], 35)
     minted = code == 0 and bool(answer.get("access_token"))
-    failure = answer.get("error")
-    refusal = failure.get("code") if isinstance(failure, dict) else None
+    # JSON errors go to stderr, which Cli includes only in the combined text.
+    refusal = error_of(text).get("code") if code else None
     if refusal not in ("not_signed_in", "no_team", "method_not_found", "app.transport",
-                       "app.unreachable", "credential.mint_failed"):
+                       "app.unreachable", "app.not_found", "app.invalid_response", "socket.unreachable",
+                       "socket.wrong_kind", "socket.no_app", "credential.mint_failed"):
         refusal = None
     origin = answer.get("api_origin")
     evidence = {

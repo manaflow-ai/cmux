@@ -124,7 +124,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        gate: [lid-close, move, phone]
+        # A pull request (or a dispatch without the matrix) skips the move gate: leave the leg out rather than start
+        # it to skip, or its job key's disk rows read a skip (1.6-4.7 GiB) and the nightly's build gets a slot image
+        # sized for one: ENOSPC on nightlies 48159884662, 48270611310, 48514494397 (tests/test_rfd0135_gates_workflow.py).
+        gate: ${{ fromJSON((github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.move_matrix)) && '["lid-close", "phone"]' || '["lid-close", "move", "phone"]') }}
     steps:
       # JOB_END_EPOCH (scripts/ci/job_deadline.py): the job's timeout-minutes from its start, before a slow
       # checkout, so the gate stops its tests and reports instead of being cancelled with no verdict.
@@ -190,6 +193,8 @@ jobs:
           LID_SECS: ${{ github.event_name == 'pull_request' && '60' || inputs.lid_secs || '1800' }}
           CARGO_NET_RETRY: "10"
           CARGO_HTTP_TIMEOUT: "120"
+          # A one-shot build never reuses the incremental folder; it only takes slot disk.
+          CARGO_INCREMENTAL: "0"
           GHOSTTY_ZIG_SOURCE: ghostty-next
           CMUX_GHOSTTY_SRC: ""
         run: |
