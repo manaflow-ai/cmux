@@ -12,8 +12,11 @@
 //! on the compactor its first call took until `end`, so a pick never moves a
 //! node between harnesses in the middle of its size loop.
 //!
-//! Image descriptions, the reaction classifier and the nightly memory review
-//! stay on the host's Claude route: their default models are Claude models.
+//! Image descriptions, the reaction classifier, and the nightly memory review
+//! also follow the turns' harness through [`FollowingCompactor`]: a Claude
+//! route keeps its Claude defaults (Haiku for compaction/reactions, Opus for
+//! the nightly review), while Codex and other harnesses run on their own
+//! model/default with no Claude-only models or env.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -90,16 +93,19 @@ pub fn route(choice: &EngineChoice, inputs: &RouteInputs) -> Route {
     });
     let family = inputs.family(&harness);
     let claude = family == Family::Claude;
-    let model = inputs
-        .set_model
-        .clone()
+    let sanitize = |m: Option<String>| crate::compactor::sanitize_model_for_family(family, m);
+    let model = sanitize(inputs.set_model.clone())
         .or_else(|| {
             (set.is_some() || claude)
-                .then(|| choice.compactor_model.clone())
+                .then(|| sanitize(choice.compactor_model.clone()))
                 .flatten()
         })
         .or_else(|| crate::compactor::compactor_model_for(family))
-        .or_else(|| (harness == turn).then(|| choice.model.clone()).flatten());
+        .or_else(|| {
+            (harness == turn)
+                .then(|| sanitize(choice.model.clone()))
+                .flatten()
+        });
     Route {
         harness,
         family,
@@ -107,16 +113,31 @@ pub fn route(choice: &EngineChoice, inputs: &RouteInputs) -> Route {
     }
 }
 
-pub type Pick = Box<dyn Fn() -> Route + Send + Sync>;
-pub type Build = Box<dyn Fn(&Route) -> Arc<dyn CompactModel> + Send + Sync>;
+/// One route's compactor backend: compacts memory nodes, describes turn
+/// images, and runs one-shot classifier/review prompts on its deny-all
+/// sessions.
+pub trait RouteCompactor:
+    CompactModel + crate::brain::images::Describe + crate::brain::ReactionJudge
+{
+}
 
-/// The compactor that follows the turns' harness: each node runs on the
+impl<T> RouteCompactor for T where
+    T: CompactModel + crate::brain::images::Describe + crate::brain::ReactionJudge
+{
+}
+
+pub type Pick = Box<dyn Fn() -> Route + Send + Sync>;
+pub type Build = Box<dyn Fn(&Route) -> Arc<dyn RouteCompactor> + Send + Sync>;
+
+/// The compactor that follows the turns' harness: each node, image
+/// description, reaction classification, and nightly memory review runs on the
 /// compactor of the route `pick` gives at its first call.
 pub struct FollowingCompactor {
     pick: Pick,
     build: Build,
-    built: Mutex<Vec<(Route, Arc<dyn CompactModel>)>>,
-    nodes: Mutex<HashMap<NodeId, Arc<dyn CompactModel>>>,
+    inputs: Option<RouteInputs>,
+    built: Mutex<Vec<(Route, Arc<dyn RouteCompactor>)>>,
+    nodes: Mutex<HashMap<NodeId, Arc<dyn RouteCompactor>>>,
     last: Mutex<Option<Route>>,
     log: crate::compactor::Log,
 }
@@ -126,6 +147,7 @@ impl FollowingCompactor {
         FollowingCompactor {
             pick,
             build,
+            inputs: None,
             built: Mutex::new(Vec::new()),
             nodes: Mutex::new(HashMap::new()),
             last: Mutex::new(None),
@@ -133,51 +155,55 @@ impl FollowingCompactor {
         }
     }
 
-    /// `pick` reading engine.json at `engine` for each node.
+    /// `pick` reading engine.json at `engine` for each call.
     pub fn from_engine(
         engine: PathBuf,
         inputs: RouteInputs,
         build: Build,
         log: crate::compactor::Log,
     ) -> FollowingCompactor {
+        let saved_inputs = inputs.clone();
         let pick: Pick = Box::new(move || route(&crate::engine::load(&engine), &inputs));
-        FollowingCompactor::new(pick, build, log)
+        let mut following = FollowingCompactor::new(pick, build, log);
+        following.inputs = Some(saved_inputs);
+        following
     }
 
-    /// Takes `compactor` as the one `route` builds with (the host's own,
-    /// which also describes images and judges reactions).
-    pub fn with_built(self, route: Route, compactor: Arc<dyn CompactModel>) -> FollowingCompactor {
+    /// Takes `compactor` as the one `route` builds with (the host's own).
+    pub fn with_built(
+        self,
+        route: Route,
+        compactor: Arc<dyn RouteCompactor>,
+    ) -> FollowingCompactor {
         lock(&self.built).push((route.clone(), compactor));
         *lock(&self.last) = Some(route);
         self
     }
 
-    /// The route the next node runs on.
+    /// The route the next call runs on.
     pub fn route(&self) -> Route {
         (self.pick)()
     }
 
-    /// The compactor `node` runs on: the one it took, else the current
-    /// route's (built the first time, and logged when the route changes).
-    fn for_node(&self, node: NodeId) -> Arc<dyn CompactModel> {
-        if let Some(model) = lock(&self.nodes).get(&node) {
-            return model.clone();
-        }
-        let route = self.route();
-        let model = {
-            let mut built = lock(&self.built);
-            match built.iter().find(|(r, _)| *r == route) {
-                Some((_, model)) => model.clone(),
-                None => {
-                    let model = (self.build)(&route);
-                    built.push((route.clone(), model.clone()));
-                    model
-                }
+    /// The cached or newly built compactor for `route`.
+    fn for_route(&self, route: &Route) -> Arc<dyn RouteCompactor> {
+        let mut built = lock(&self.built);
+        match built.iter().find(|(r, _)| r == route) {
+            Some((_, model)) => model.clone(),
+            None => {
+                let model = (self.build)(route);
+                built.push((route.clone(), model.clone()));
+                model
             }
-        };
+        }
+    }
+
+    /// The compactor for `route`, logging once when the active route changes.
+    fn for_route_logged(&self, route: &Route) -> Arc<dyn RouteCompactor> {
+        let model = self.for_route(route);
         {
             let mut last = lock(&self.last);
-            if last.as_ref() != Some(&route) {
+            if last.as_ref() != Some(route) {
                 (self.log)(&format!(
                     "compactor: follows the turns to {} ({})",
                     route.harness,
@@ -186,11 +212,80 @@ impl FollowingCompactor {
                         .as_deref()
                         .unwrap_or("the harness's default model")
                 ));
-                *last = Some(route);
+                *last = Some(route.clone());
             }
         }
+        model
+    }
+
+    /// The current active route and its compactor, logging once on route switch.
+    fn current(&self) -> (Route, Arc<dyn RouteCompactor>) {
+        let route = self.route();
+        let model = self.for_route_logged(&route);
+        (route, model)
+    }
+
+    /// The compactor `node` runs on: the one it took, else the current
+    /// route's (built the first time, and logged when the route changes).
+    fn for_node(&self, node: NodeId) -> Arc<dyn RouteCompactor> {
+        if let Some(model) = lock(&self.nodes).get(&node) {
+            return model.clone();
+        }
+        let (_, model) = self.current();
         lock(&self.nodes).insert(node, model.clone());
         model
+    }
+}
+
+impl crate::brain::images::Describe for FollowingCompactor {
+    fn describe(&self, blocks: Vec<serde_json::Value>) -> Result<String, String> {
+        let (_, model) = self.current();
+        model.describe(blocks)
+    }
+}
+
+impl crate::brain::ReactionJudge for FollowingCompactor {
+    fn judge(&self, ask: &crate::brain::reaction_wake::JudgeAsk) -> Result<String, String> {
+        self.judge_priced(ask).map(|(t, _)| t)
+    }
+
+    fn judge_priced(
+        &self,
+        ask: &crate::brain::reaction_wake::JudgeAsk,
+    ) -> Result<(String, Option<f64>), String> {
+        let (route, model) = match ask.harness.as_deref() {
+            Some(h) => {
+                let current = self.route();
+                if h == current.harness {
+                    let backend = self.for_route_logged(&current);
+                    (current, backend)
+                } else if let Some(inputs) = &self.inputs {
+                    let Some(&family) = inputs.followable.get(h) else {
+                        return Err(format!(
+                            "harness {h} cannot run deny-all classifier/review sessions; pick a followable harness or leave it unset"
+                        ));
+                    };
+                    let explicit = Route {
+                        harness: h.to_owned(),
+                        family,
+                        model: crate::compactor::compactor_model_for(family),
+                    };
+                    let backend = self.for_route(&explicit);
+                    (explicit, backend)
+                } else {
+                    let backend = self.for_route_logged(&current);
+                    (current, backend)
+                }
+            }
+            None => self.current(),
+        };
+        let sanitized = crate::brain::reaction_wake::JudgeAsk {
+            harness: ask.harness.clone(),
+            model: crate::compactor::sanitize_model_for_family(route.family, ask.model.clone()),
+            effort: ask.effort.clone(),
+            prompt: ask.prompt.clone(),
+        };
+        model.judge_priced(&sanitized)
     }
 }
 
@@ -214,6 +309,45 @@ impl CompactModel for FollowingCompactor {
         if let Some(model) = taken {
             model.end(request);
         }
+    }
+}
+
+/// Guards a Claude-only refusal fallback model so it only runs when the
+/// follower's active route is `Family::Claude` (never invoking Claude for a
+/// refused Codex/Antigravity node).
+pub struct ClaudeOnlyFallback {
+    follower: Arc<FollowingCompactor>,
+    inner: Arc<dyn CompactModel>,
+}
+
+impl ClaudeOnlyFallback {
+    pub fn new(follower: Arc<FollowingCompactor>, inner: Arc<dyn CompactModel>) -> Self {
+        Self { follower, inner }
+    }
+}
+
+impl CompactModel for ClaudeOnlyFallback {
+    fn call(&self, request: &CompactRequest, followups: &[Followup]) -> Result<Reply, ModelError> {
+        if self.follower.route().family != Family::Claude {
+            return Err(ModelError::refusal("refusal fallback is Claude-only"));
+        }
+        self.inner.call(request, followups)
+    }
+
+    fn call_started(
+        &self,
+        request: &CompactRequest,
+        followups: &[Followup],
+        started: &dyn Fn(),
+    ) -> Result<Reply, ModelError> {
+        if self.follower.route().family != Family::Claude {
+            return Err(ModelError::refusal("refusal fallback is Claude-only"));
+        }
+        self.inner.call_started(request, followups, started)
+    }
+
+    fn end(&self, request: &CompactRequest) {
+        self.inner.end(request);
     }
 }
 
@@ -362,6 +496,24 @@ mod tests {
         }
     }
 
+    impl crate::brain::images::Describe for Fake {
+        fn describe(&self, _blocks: Vec<serde_json::Value>) -> Result<String, String> {
+            lock(&self.seen).push(format!("{} describe", self.name));
+            Ok(format!("described by {}", self.name))
+        }
+    }
+
+    impl crate::brain::ReactionJudge for Fake {
+        fn judge(&self, ask: &crate::brain::reaction_wake::JudgeAsk) -> Result<String, String> {
+            lock(&self.seen).push(format!(
+                "{} judge model={:?}",
+                self.name,
+                ask.model.as_deref()
+            ));
+            Ok(format!("SKIP: {}", self.name))
+        }
+    }
+
     fn request(node: NodeId) -> CompactRequest {
         CompactRequest {
             node,
@@ -391,7 +543,7 @@ mod tests {
                     Arc::new(Fake {
                         name: r.harness.clone(),
                         seen: seen.clone(),
-                    }) as Arc<dyn CompactModel>
+                    }) as Arc<dyn RouteCompactor>
                 }),
                 Arc::new(move |line: &str| lock(&logs).push(line.to_owned())),
             )
@@ -444,7 +596,7 @@ mod tests {
         let host = Arc::new(Fake {
             name: "host".to_owned(),
             seen: seen.clone(),
-        }) as Arc<dyn CompactModel>;
+        }) as Arc<dyn RouteCompactor>;
         let start = route(&choice(None, None), &inputs());
         let follower = FollowingCompactor::new(
             Box::new(move || route(&choice(None, None), &inputs())),
@@ -458,6 +610,94 @@ mod tests {
                 .unwrap()
                 .text,
             "host"
+        );
+    }
+
+    #[test]
+    fn describe_and_reaction_judge_follow_active_harness_and_strip_claude_models() {
+        use crate::brain::ReactionJudge;
+        use crate::brain::images::Describe;
+        use crate::brain::reaction_wake::JudgeAsk;
+
+        let pick = Arc::new(Mutex::new(choice(Some("antigravity"), None)));
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let follower = {
+            let pick = pick.clone();
+            let seen = seen.clone();
+            let mut f = FollowingCompactor::new(
+                Box::new(move || route(&lock(&pick), &inputs())),
+                Box::new(move |r: &Route| {
+                    Arc::new(Fake {
+                        name: r.harness.clone(),
+                        seen: seen.clone(),
+                    }) as Arc<dyn RouteCompactor>
+                }),
+                Arc::new(|_: &str| {}),
+            );
+            f.inputs = Some(inputs());
+            f
+        };
+
+        assert_eq!(
+            follower.describe(vec![]).unwrap(),
+            "described by antigravity"
+        );
+        // Even if a caller passes a Claude-only model, FollowingCompactor strips it on non-Claude.
+        let ans = follower
+            .judge_priced(&JudgeAsk {
+                harness: None,
+                model: Some("claude-haiku-5-5".to_owned()),
+                effort: None,
+                prompt: "p".to_owned(),
+            })
+            .unwrap();
+        assert_eq!(ans.0, "SKIP: antigravity");
+
+        // Switch active harness to Codex with a Codex model: describe & judge move to Codex.
+        *lock(&pick) = choice(Some("codex"), Some("gpt-6.1-sol"));
+        assert_eq!(follower.describe(vec![]).unwrap(), "described by codex");
+        let ans = follower
+            .judge_priced(&JudgeAsk {
+                harness: None,
+                model: Some("gpt-5.5-mini".to_owned()),
+                effort: Some("low".to_owned()),
+                prompt: "p".to_owned(),
+            })
+            .unwrap();
+        assert_eq!(ans.0, "SKIP: codex");
+
+        // Explicit cross-family harness routes to that harness's backend.
+        let ans = follower
+            .judge_priced(&JudgeAsk {
+                harness: Some("claude-sr".to_owned()),
+                model: Some("claude-haiku-5-5".to_owned()),
+                effort: None,
+                prompt: "p".to_owned(),
+            })
+            .unwrap();
+        assert_eq!(ans.0, "SKIP: claude-sr");
+
+        // Unfollowable open-source brain (e.g. openclaw) is refused rather than
+        // hijacking antigravity's Family::Other compactor slot preset.
+        let refused = follower
+            .judge_priced(&JudgeAsk {
+                harness: Some("openclaw".to_owned()),
+                model: None,
+                effort: None,
+                prompt: "p".to_owned(),
+            })
+            .expect_err("openclaw must not run on deny-all compactor slots");
+        assert!(refused.contains("openclaw"), "{refused}");
+
+        assert_eq!(
+            *lock(&seen),
+            vec![
+                "antigravity describe".to_owned(),
+                "antigravity judge model=None".to_owned(),
+                "codex describe".to_owned(),
+                "codex judge model=Some(\"gpt-5.5-mini\")".to_owned(),
+                "claude-sr judge model=Some(\"claude-haiku-5-5\")".to_owned(),
+            ]
         );
     }
 }
@@ -502,5 +742,15 @@ mod slot_range_tests {
                 .iter()
                 .all(|p| p.harness == "antigravity" && p.args.is_empty())
         );
+        for preset in &other {
+            assert_eq!(preset.env.get("ACPMUX_AGENT_TOOLS").map(String::as_str), Some("0"));
+            assert!(
+                !preset.env.contains_key("CLAUDE_CODE_DISABLE_AUTO_MEMORY")
+                    && !preset.env.contains_key("SUBROUTER_SESSION_KEY")
+                    && !preset.env.contains_key(crate::session_dir::AUTO_MODE_SERVER_ENV),
+                "Family::Other compactor preset must not carry Claude-only env vars: {:?}",
+                preset.env
+            );
+        }
     }
 }

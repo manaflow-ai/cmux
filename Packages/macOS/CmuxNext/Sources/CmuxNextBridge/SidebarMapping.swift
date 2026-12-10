@@ -119,7 +119,6 @@ public struct SidebarMapping {
     /// Cloud machine (`homeNamesAccount`).
     public func sections(_ daemonSections: [DaemonSidebarSection], machine: SidebarMachine,
                                 collapsedGroups: Set<String> = [],
-                                hidesHomeWorkspace: Bool = true,
                                 showsUnread: Bool = true,
                                 muted: Set<String> = [],
                                 isMuted: ((String) -> Bool)? = nil,
@@ -143,16 +142,17 @@ public struct SidebarMapping {
             newTabTitle: newTabTitle, pageFace: pageFace,
             tabTitle: tabTitle, notificationText: notificationText, iconAsset: iconAsset, harnessIcons: harnessIcons,
             homeShellTitle: Self.homeNamesAccount(machine.kind) ? terminalTitle : nil, faces: faces)
-        let keeps = rowSource == nil ? nil : faces?.kept?.begin(machine.id, mapping: self, options: options, listsHome: !hidesHomeWorkspace, asksListings: listing != nil)
+        let keeps = rowSource == nil ? nil : faces?.kept?.begin(machine.id, mapping: self, options: options, asksListings: listing != nil)
         let batch = keeps?.batch ?? FaceRowBatch(mapping: self, options: options)
         batch.request = { workspace in
             FaceRowRequest(workspace: workspace, status: statusLine(workspace.id), muted: isMuted?(workspace.id) ?? muted.contains(workspace.id),
                            newTabPages: isNewTabPage.map { workspace.newTabPages($0) } ?? newTabPages)
         }
         let held = daemonSections.map { keeps?.rows(of: $0) }
-        // The home workspace (`kind` "home") and a window's own Home (cmux#27880) are what
-        // the Home item in the top section shows; neither is also a workspace row (nxdog28)
-        // while that item is in the layout (`hidesHomeWorkspace`).
+        // The home workspace (`kind` "home") and a window's own Home (cmux#27880) are the Chief's: the Chief item in
+        // the top section shows them, and neither is ever a workspace row (nxdog28). With the Chief taken off the
+        // sidebar it used to list as an unremovable "home" row (Leo 2026-12-10: "choosing "remove from sidebar" for
+        // chief makes it turn into an unremovable "home" workspace"); Show Chief brings the item back.
         // In a section whose members changed, a member the last pass listed stands as the feed holds its row
         // (`SidebarKeptSections.Machine.standing`): no listing is asked of it and it is not named. `stood` holds, for
         // each listed workspace of those sections in order, its standing row, or nil for one the pass names.
@@ -171,7 +171,7 @@ public struct SidebarMapping {
                     stood.append(row)
                     continue
                 }
-                let lists = { (!hidesHomeWorkspace || !workspace.isAnyHome) && workspaceFilter(workspace) }
+                let lists = { !workspace.isAnyHome && workspaceFilter(workspace) }
                 guard listing?(workspace, lists) ?? lists() else { continue }
                 members.append(workspace)
                 stood.append(nil)

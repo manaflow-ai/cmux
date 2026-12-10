@@ -110,13 +110,13 @@ final class SidebarKeptSections {
         for machine in machines.values { machine.asked = false }
     }
 
-    /// The machine `id` for this pass, with the pass's `options` in its batch. `listsHome` and `asksListings` are what
-    /// the listing takes by value here (`SidebarMapping.sections`' `hidesHomeWorkspace` and whether it has a `listing`).
-    func begin(_ id: MachineID, mapping: SidebarMapping, options: SidebarMapping.FaceOptions, listsHome: Bool, asksListings: Bool) -> Machine {
+    /// The machine `id` for this pass, with the pass's `options` in its batch. `asksListings` is what the listing takes
+    /// by value here (whether `SidebarMapping.sections` has a `listing`).
+    func begin(_ id: MachineID, mapping: SidebarMapping, options: SidebarMapping.FaceOptions, asksListings: Bool) -> Machine {
         let machine = machines[id].flatMap { $0.home == mapping.home ? $0 : nil } ?? Machine(feed: feed, mapping: mapping, options: options)
         machines[id] = machine
         let rowInputs = options.faces?.rowInputs ?? AnyHashable(false)
-        machine.begin(options: options, values: [AnyHashable(listsHome), AnyHashable(asksListings), rowInputs], asksListings: asksListings)
+        machine.begin(options: options, values: [AnyHashable(asksListings), rowInputs], asksListings: asksListings)
         return machine
     }
 }
