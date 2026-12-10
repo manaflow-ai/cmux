@@ -25,8 +25,24 @@ pub(in super::super) fn closing(session: &Session) -> bool {
     session.closing.load(Ordering::SeqCst) || session.status() == SessionStatus::Closed
 }
 
+/// What a closed or closing `session` answers a message: where it went when a move closed it
+/// (or is moving it), so the sender's outbox and the mesh relay follow it (`outbox::next`'s
+/// `Moved`/`Moving`) instead of reading a plain refusal and dropping the message. A stopped
+/// chat is closed before its move starts, and the old copy closes at commit: the super-highway
+/// ring lost ~70% of its messages as sends to the previous holder answered "closing", which
+/// carries no `movedTo` (2026-11-30).
+pub(in super::super) fn closed_error(session: &Session) -> RpcError {
+    let moved = session.read_meta(|m| m.moved_to.is_some());
+    let moving = session.moving().is_some_and(|mark| mark != super::super::AUTO_AWAY);
+    if moved || moving { super::moving_error(session) } else { closing_error() }
+}
+
 /// The refusal of a lane's report to a session whose close has begun.
-pub(in super::super) fn closing_error() -> RpcError {
+fn closing_error() -> RpcError {
     RpcError::invalid_params("the session is closing or closed: it takes no prompt")
         .with_data(json!({"reason": "session.closing", "closing": true}))
 }
+
+#[cfg(all(test, acpmux_tests_hub))]
+#[path = "queue_closing_tests.rs"]
+mod tests;

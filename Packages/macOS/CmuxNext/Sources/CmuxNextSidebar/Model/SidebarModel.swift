@@ -46,6 +46,7 @@ public final class SidebarModel {
     @ObservationIgnored private var storedSections: [SidebarSection] { didSet { contentRevision &+= 1 } }
     /// The settled chats of `contentRevision` (`settledChats()`): one Rust call per change of the rows, not per layout.
     @ObservationIgnored var settleCache: (revision: UInt64, settled: Set<WorkspaceID>)?
+    @ObservationIgnored var parentTitlesCache: (revision: UInt64, parents: [WorkspaceID: WorkspaceID], titles: [WorkspaceID: String])? // `parentTitles(_:)`
     /// Each row's base content, and Rust's fold and machine-mark replies, across layout passes (``RowContentCache``,
     /// ``RustReplyCache``): a relayout for one row remakes only that row and asks Rust only for its list.
     let rowContents = RowContentCache()
@@ -113,11 +114,12 @@ public final class SidebarModel {
     func groupSection(_ id: GroupID) -> SidebarSection? {
         groupPaths[id].map { storedSections[$0.section] }
     }
-    /// `sectionsRevision` at the user's last keyboard move (never a drop): the next structural set may scroll to the moved
-    /// active row; nil, none waits. Changes from others never move the view (DESIGN.md scroll reveal, cx-ml98q).
+    /// `sectionsRevision` at the user's last keyboard move (never a drop): the next structural set may scroll to the
+    /// moved active row; nil, none waits. Others' changes never move the view (DESIGN.md scroll reveal, cx-ml98q).
     @ObservationIgnored public private(set) var userMoveRevision: UInt64?
-    /// Members a collapsed group keeps drawing after the selection left them, until it folds or opens (a click moves no row).
+    /// Rows the selection left that keep drawing: a collapsed group's members, shown agent sessions (``keptStartedRows``).
     @ObservationIgnored var revealedMembers: [GroupID: Set<WorkspaceID>] = [:]
+    @ObservationIgnored var lookedStarted: Set<WorkspaceID> = []
     /// The user moved rows: the structural set that shows the move may reveal the active row.
     public func noteUserMove() {
         userMoveRevision = sectionsRevision
@@ -137,6 +139,8 @@ public final class SidebarModel {
     /// Where each workspace sits in `sections`; rebuilt on the first patch after a set.
     @ObservationIgnored var rowIndex: SidebarRowIndex?
     /// `workspaceOrder` and the `sectionsRevision` it was built at.
+    /// `allWorkspaces` and `selectableWorkspaces` and the `contentRevision` they were made at (`SidebarModel+RowLists`).
+    @ObservationIgnored var rowListCache: (revision: UInt64, all: [SidebarWorkspace], selectable: [SidebarWorkspace])?
     @ObservationIgnored private var workspaceOrderCache: (revision: UInt64, order: SidebarWorkspaceOrder)?
     /// The order this window lists its workspaces in, with each one's position and neighbours in O(1)
     /// (``SidebarWorkspaceOrder``). Built once per structural change of the rows (a move, a group change, a create
@@ -168,9 +172,8 @@ public final class SidebarModel {
     @ObservationIgnored public var drawnSelectionOrder: () -> [WorkspaceID] = { [] }
     /// Multi-selection (Cmd/Shift-click). Always contains `activeWorkspaceID` when that is set.
     public var selection: Set<WorkspaceID> = []
-    /// Where a Shift range starts: the row last clicked, Cmd-clicked in or
-    /// moved to without Shift. Shift+Arrow and Shift-click select from it to
-    /// the new row, so going back shrinks the range.
+    /// Where a Shift range starts: the row last clicked, Cmd-clicked in or moved to without Shift. Shift+Arrow and
+    /// Shift-click select from it to the new row, so going back shrinks the range.
     @ObservationIgnored var selectionAnchor: WorkspaceID?
     /// The moving end of a Shift range (the row last Shift-clicked or
     /// Shift-arrowed to): the next Shift+Arrow steps from it, as in Finder.
@@ -439,13 +442,6 @@ public final class SidebarModel {
     /// Posted when favicons arrived: every list draws its link rows again.
     public static let itemFaviconsChanged = Notification.Name("cmux.sidebar.itemFaviconsChanged")
 
-    /// Every workspace in visual order.
-    public var allWorkspaces: [SidebarWorkspace] { sections.flatMap(\.workspaces) }
-    /// The rows a position-based pick (Cmd+1…9, next/previous sidebar tab,
-    /// select first/last, arrow keys) may land on: every row but
-    /// placeholders, which are no workspace yet.
-    public var selectableWorkspaces: [SidebarWorkspace] { allWorkspaces.filter { !$0.rowState.isPending } }
-
     /// Workspace `id`'s row, its first listing in visual order: O(1) through `rowIndex` (built once per structural set),
     /// never a walk of every row. A drag reads it each move for the dragged rows and their parents, hover cards and row
     /// menus once per show (`SidebarWorkspaceLookupCostTests`).
@@ -466,8 +462,10 @@ public final class SidebarModel {
 
     /// Selected ids in visual order.
     /// A pinned workspace drawn only as a tile is no section node: such ones come first, in drawn order (#27701).
+    /// The listed ones sort by their place in `workspaceOrder` (O(k log k) for k selected), not by a walk of every row.
     public var orderedSelection: [WorkspaceID] {
-        let listed = SidebarEdits.treeOrder(selection, in: sections)
+        let order = workspaceOrder
+        let listed = selection.compactMap { id in order.position(of: id).map { ($0, id) } }.sorted { $0.0 < $1.0 }.map(\.1)
         // Every selected row listed: no drawn-order read and no Rust call (the rule's own first answer).
         guard listed.count < selection.count else { return listed }
         return RustSidebarModel.orderedSelection(selection, listed: listed, drawn: drawnSelectionOrder()) ?? listed

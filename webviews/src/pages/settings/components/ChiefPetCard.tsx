@@ -11,7 +11,7 @@
 // Look rows (`home.chiefPetEnabled`, `home.chiefPetMascot`, `home.chiefBubbleStyle`, the four
 // `home.bubbleColors.*` and `home.feedInChief`), so SectionView leaves them out of the group list; search, the palette and
 // `cmux settings` still reach them.
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { useRowState, useStore, type RowState } from "../context";
 import { Icon } from "../icons";
 import { t } from "../strings";
@@ -116,8 +116,6 @@ export function ChiefPetCard({
   // A search result (`?focus=`) lands on its control (Show/Hide, or the selected choice) once per
   // focus, after the values arrive (as SettingRow): a later click that moves the selection keeps focus.
   const revealedFor = useRef<string | null>(null);
-  // The character under the pointer or keyboard focus: the preview shows it until it leaves.
-  const [previewed, setPreviewed] = useState<string | null>(null);
   const target = shown.connected && shown.readable && character.readable ? focus : null;
   const reveal = (control: HTMLElement | null) => {
     if (!control || revealedFor.current === target) return;
@@ -132,9 +130,6 @@ export function ChiefPetCard({
   const enabled = shown.value === true;
   const value = character.value;
   const mascot = chiefPetMascot(value);
-  // A locked grid previews nothing: a disabled card may never get its mouseleave or blur.
-  const live = gridLocked ? null : previewed;
-  const preview = CHIEF_PET_MASCOTS.find((entry) => entry.id === live) ?? mascot;
   const bubbles = rowsByKey.get(CHIEF_BUBBLE_STYLE);
   const showPetToggle = visibleRows === null || visibleRows.has(CHIEF_PET_ENABLED);
   const showMascot = visibleRows === null || visibleRows.has(CHIEF_PET_MASCOT);
@@ -175,12 +170,8 @@ export function ChiefPetCard({
       )}
       {showMascot && (
         <>
-          <div
-            className="chief-pet-preview"
-            data-enabled={enabled || live ? "true" : "false"}
-            data-previewing={live ? "true" : "false"}
-          >
-            <img className="chief-pet-art" src={preview.art} alt={t(`settings.choice.chiefPetMascot.${preview.id}`)} />
+          <div className="chief-pet-preview" data-enabled={enabled ? "true" : "false"} data-previewing="false">
+            <img className="chief-pet-art" src={mascot.art} alt={t(`settings.choice.chiefPetMascot.${mascot.id}`)} />
             <Rail />
           </div>
           <h3 className="group-title">{t("settingsPage.chiefPet.pets")}</h3>
@@ -196,10 +187,6 @@ export function ChiefPetCard({
                 disabled={gridLocked}
                 ref={target === CHIEF_PET_MASCOT && mascot.id === entry.id ? reveal : undefined}
                 onClick={() => void store.set(CHIEF_PET_MASCOT, entry.id)}
-                onMouseEnter={() => setPreviewed(entry.id)}
-                onMouseLeave={() => setPreviewed((id) => (id === entry.id ? null : id))}
-                onFocus={() => setPreviewed(entry.id)}
-                onBlur={() => setPreviewed((id) => (id === entry.id ? null : id))}
               >
                 <span className="chief-pet-choice-art">
                   <img src={entry.art} alt="" />

@@ -60,12 +60,21 @@ fn main() -> std::process::ExitCode {
     // The library reads the build identity at run time: cmux-build-identity's
     // build script reruns on every source edit, so only this crate and the
     // link rebuild, not the library (cmux-tui-lib src/build_identity.rs).
-    cmux_tui::build_identity::install(
-        cmux_build_identity::BUILD_IDENTITY,
-        cmux_build_identity::BUILD_TIME,
-    );
+    cmux_tui::build_identity::install(build_identity(), cmux_build_identity::BUILD_TIME);
     cmux_tui_core::server::install_identify(identify::identify);
     cmux_tui::main()
+}
+
+/// `cmux live start --rust` hands each build a fresh identity here, read by
+/// this crate (which every live build recompiles anyway), not by
+/// cmux-build-identity's build script, so that crate stays built
+/// (cmux-build-identity build.rs, `CMUX_TUI_BUILD_IDENTITY_LIVE_HEAD`).
+#[cfg(not(all(windows, feature = "windows-thin-exe")))]
+fn build_identity() -> &'static str {
+    match option_env!("CMUX_TUI_BUILD_IDENTITY_LIVE") {
+        Some(live) if !live.is_empty() => live,
+        _ => cmux_build_identity::BUILD_IDENTITY,
+    }
 }
 
 #[cfg(all(windows, feature = "windows-thin-exe"))]

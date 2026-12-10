@@ -207,6 +207,7 @@
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFIFFILinux/**",
     "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLinkFFILinuxTests/**",
     ".github/workflows/ios-link-ffi-linux.yml",
+    "scripts/ci/ios_link_ffi_inputs_key.py",
     "cmux-tui/crates/cmux-agent-pane-policy/**",
     "cmux-tui/crates/cmux-auto-session/**",
     "cmux-tui/crates/cmux-braid-carrier/**",
@@ -768,6 +769,23 @@
    ],
    "affects_why": "The relay's at-scale bench (relay::forward_bench::at_scale_budgets) builds cmux-relay alone; nothing else changes its per-frame cost.",
    "skip_docs_only": true
+  },
+  "cloud-ops-served-by-platform.yml": {
+   "types": [
+    "opened",
+    "synchronize",
+    "reopened",
+    "ready_for_review"
+   ],
+   "affects": [
+    "backend/catalog/cloud-operations.json",
+    "first-party-apps/cloud/cmux-app.v2.json",
+    "cmux-tui/crates/**/*.rs",
+    "scripts/ci/cloud_ops_served_by_platform.py",
+    "tests/test_cloud_ops_served_by_platform.py",
+    ".github/workflows/cloud-ops-served-by-platform.yml"
+   ],
+   "affects_why": "cloud_ops_served_by_platform.py reads the client's Cloud ops from the catalog, the cmux/cloud app manifest and hand-written op constants in cmux-tui Rust, and compares them with cmux-platform main; a change touching none of those inputs names no new op."
   }
  }
 }

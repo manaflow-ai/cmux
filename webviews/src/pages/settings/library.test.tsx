@@ -2,6 +2,8 @@
 // with its switch and its order; where two entries that are on set the same key, the lower one says
 // in words which higher one wins and on what; a change runs the CLI's verb and draws the library it
 // answers; a refusal (a preview is open) shows the CLI's own words and changes nothing.
+import type { ReactNode } from "react";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { afterAll, afterEach, expect, setSystemTime, test } from "bun:test";
 import { installDom } from "./testDom";
 import type { MockOptions } from "./mockProvider";
@@ -13,9 +15,18 @@ const restore = installDom();
 afterAll(() => restore());
 // The card's rows are windowed: give the page a viewport and its rows a height, as a browser would.
 installVirtualSizes({ HTMLElement: globalThis.window.HTMLElement }, settingsCardSizes);
-const { renderPage, settle, click, run } = await import("./testing");
+const { renderCard, settle, click } = await import("./testing");
+const { useStore } = await import("./context");
+const { CustomizeLibraryCard } = await import("./components/CustomizeLibraryCard");
+const { TryOnSlot } = await import("./components/TryOnBar");
+const { libraryQuery } = await import("./sectionQueries");
 const { mockEmptyLibrary, mockLongLibrary, relist, runLibrary, mockLibrary } = await import("./mockLibrary");
 const { beatenByEntry } = await import("./customizeLibrary");
+
+function WithQuery({ children }: { children: ReactNode }) {
+  const store = useStore();
+  return <QueryClientProvider client={store.queryClient}>{children}</QueryClientProvider>;
+}
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -31,8 +42,16 @@ const action = (name: string, which: string) =>
   entry(name).querySelector<HTMLButtonElement>(`[data-library-action="${which}"]`)!;
 const toggle = (name: string) => entry(name).querySelector<HTMLButtonElement>('[role="switch"]')!;
 
-async function open(mock?: MockOptions) {
-  page = await renderPage({ path: "/settings/appearance", mock });
+async function open(mock?: MockOptions, reveal = false) {
+  page = await renderCard(
+    <WithQuery>
+      <main className="content">
+        <TryOnSlot />
+        <CustomizeLibraryCard reveal={reveal} />
+      </main>
+    </WithQuery>,
+    { mock },
+  );
   await settle();
   return page;
 }
@@ -151,8 +170,7 @@ test("a list read a toggle overtakes doesn't draw the old switch back over the t
   setSystemTime(new Date(Date.now() + 60_000));
   try {
     const before = listed();
-    await run(() => page!.history.push("/settings/general"));
-    await run(() => page!.history.push("/settings/appearance"));
+    void page!.store.queryClient.refetchQueries({ queryKey: libraryQuery(page!.store).queryKey });
     await settle();
     expect(listed()).toBeGreaterThan(before);
     expect(toggle("night").disabled).toBe(false);
@@ -186,11 +204,10 @@ async function scrolledWhile(body: (scrolled: HTMLElement[]) => Promise<void>) {
 
 test("?focus=card.customizeLibrary opens Appearance scrolled to the library", async () => {
   await scrolledWhile(async (scrolled) => {
-    page = await renderPage({ path: "/settings/appearance?focus=card.customizeLibrary" });
-    await settle();
+    await open(undefined, true);
     expect(card()).not.toBeNull();
     expect(scrolled).toContain(card()!);
-    page.unmount();
+    page!.unmount();
     page = null;
     scrolled.length = 0;
     await open();

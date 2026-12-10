@@ -191,8 +191,8 @@ async fn pump(
         if unit(&mut rng) * 100.0 < profile.loss_percent {
             delay += rto;
         }
-        if rate > 0 {
-            free = free.max(now) + Duration::from_micros(n as u64 * 8 * 1000 / rate);
+        if let Some(micros) = (n as u64 * 8 * 1000).checked_div(rate) {
+            free = free.max(now) + Duration::from_micros(micros);
             delay += free - now;
         }
         // TCP delivers in order: nothing overtakes the chunk before it.

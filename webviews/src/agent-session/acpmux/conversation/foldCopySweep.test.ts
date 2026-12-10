@@ -5,8 +5,16 @@
 // (`sweepFoldCopies`), and a settled turn-end fold never draws a copy again (`settleTurnEnd`).
 import { expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { ghostOf, placeCopy, sweepFoldCopies } from "./turnFold";
-import { settleTurnEnd, type TurnEndFold } from "./turnEndFold";
+import {
+  endTurnFold,
+  ghostOf,
+  placeCopy,
+  settleTurnFold,
+  sweepFoldCopies,
+  TURN_FOLD_ATTR,
+  type TurnFold,
+} from "./turnFold";
+import { settleTurnEnd, TURN_END_ATTR, type TurnEndFold } from "./turnEndFold";
 
 function thread() {
   const { document } = new JSDOM("<!doctype html><body></body>").window;
@@ -73,4 +81,82 @@ test("a settled turn-end fold is done and its copies are gone", () => {
   // What the transcript's sweep asks of it after: a settled fold owns no copy, so one put back is swept.
   placeCopy(host, copy, null);
   expect(sweepFoldCopies(host, (node) => fold.done !== true && fold.copies.has(node))).toBe(1);
+});
+
+test("settleTurnEnd still removes copies, clears attribute, and invokes ended when animation.finish() throws", () => {
+  const { host, row } = thread();
+  const copy = ghostOf(row("progress-4", "Pushing fix/cloud-carry-github-login now."));
+  placeCopy(host, copy, null);
+  host.setAttribute(TURN_END_ATTR, "fade");
+  let cancelled = 0;
+  let released = 0;
+  let ended = 0;
+  const broken = {
+    finish() {
+      throw new DOMException("InvalidStateError", "InvalidStateError");
+    },
+    cancel() {
+      cancelled += 1;
+    },
+  } as unknown as Animation;
+  const fold: TurnEndFold = {
+    animations: new Set([broken]),
+    copies: new Set([copy]),
+    release: () => (released += 1),
+    ended: () => (ended += 1),
+  };
+
+  settleTurnEnd(host, fold);
+  expect(fold.done).toBe(true);
+  expect(copy.isConnected).toBe(false);
+  expect(fold.copies.size).toBe(0);
+  expect(host.hasAttribute(TURN_END_ATTR)).toBe(false);
+  expect(cancelled).toBe(1);
+  expect(released).toBe(1);
+  expect(ended).toBe(1);
+});
+
+test("settleTurnFold and endTurnFold remove copies even when animation.finish() throws", () => {
+  const { host, row } = thread();
+  const copy = ghostOf(row("progress-5", "Amending commit."));
+  placeCopy(host, copy, null);
+  host.setAttribute(TURN_FOLD_ATTR, "close");
+  let cancelled = 0;
+  const broken = {
+    finish() {
+      throw new DOMException("InvalidStateError", "InvalidStateError");
+    },
+    cancel() {
+      cancelled += 1;
+    },
+  } as unknown as Animation;
+  const ghosts = new Set<HTMLElement>([copy]);
+  const fold: TurnFold = {
+    id: "worked-1",
+    at: 0,
+    opening: false,
+    sessionId: "cloud-1",
+    ms: 140,
+    lead: 40,
+    start: 0,
+    until: 500,
+    startRows: { count: 0, idAt: () => undefined, tops: [] },
+    startAt: 0,
+    moving: new Map(),
+    copies: new Map([["progress-5", copy]]),
+    animations: new Set([broken]),
+  };
+
+  settleTurnFold(host, fold, ghosts);
+  expect(copy.isConnected).toBe(false);
+  expect(ghosts.size).toBe(0);
+  expect(fold.copies.size).toBe(0);
+  expect(cancelled).toBe(1);
+
+  const leftover = ghostOf(row("progress-6", "Rebased cleanly."));
+  placeCopy(host, leftover, null);
+  fold.copies.set("progress-6", leftover);
+  endTurnFold(host, fold);
+  expect(leftover.isConnected).toBe(false);
+  expect(fold.copies.size).toBe(0);
 });

@@ -1,6 +1,7 @@
 //! Client detach, relay sub-views, agent reports and browser pointer/capability wire shapes.
 
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayTestExt;
 
 #[test]
 fn self_detach_responds_before_closing_and_releases_the_size_lease() {

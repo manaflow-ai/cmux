@@ -735,7 +735,7 @@ impl Hub {
         // Nor does any parent take one once a shutdown began: no agent may start from then on
         // (`shutdown.rs`), and the shutdown sets that before it ends the lane turns it cuts.
         let refused = if super::queue::refuses_closing_run(session, run.provenance.as_ref()) {
-            Some(super::queue::closing_error())
+            Some(super::queue::closed_error(session))
         } else if super::queue::is_lane_report(run.provenance.as_ref()) && self.shutting_down() {
             Some(super::shutdown::shutting_down_error())
         } else {

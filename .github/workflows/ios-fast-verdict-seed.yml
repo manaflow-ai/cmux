@@ -34,11 +34,12 @@ jobs:
     if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: Is an iOS fast verdict seed due
     runs-on: cmux-linux
-    timeout-minutes: 5
+    # 35, not 5: on a push that changes the FFI inputs it waits for this push's FFI (the step below).
+    timeout-minutes: 35
     permissions:
       contents: read
     outputs:
-      due: ${{ steps.due.outputs.due }}
+      due: ${{ steps.ffi.outputs.ready == 'false' && 'false' || steps.due.outputs.due }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -46,6 +47,7 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             scripts/ci/ios_fast_dd_key.py
+            scripts/ci/ios_link_ffi_key.py
             .gitmodules
           sparse-checkout-cone-mode: false
 
@@ -57,6 +59,40 @@ jobs:
           newest="$(curl -fsS --max-time 30 "$CI_CACHE_R2_PUBLIC_URL/v1/macOS-ARM64/latest/ios-fast-verdict-" 2>/dev/null | head -c 512 | tr -d '[:space:]')" || newest=""
           echo "newest seed: ${newest:-none}"
           python3 -I scripts/ci/ios_fast_dd_key.py due --newest "$newest" --minutes "$SEED_INTERVAL_MINUTES" | tee -a "$GITHUB_OUTPUT"
+
+      # The seed requires this commit's fleet-built FFI ("Require the verdict's CmuxMobileLinkFFI.xcframework"), and
+      # on a push that changes the FFI inputs ios-link-ffi-cache-seed.yml builds it in parallel with this run: seed run
+      # 46551785871 found no copy at 01:17:32Z and the FFI seed put it in R2 at 01:18:29Z, so the seed went red on
+      # feat-cmux-next and saved nothing. This Linux job waits for the copy (the public URL the seed's Blacksmith Mac
+      # reads, no credential) before a Mac is held; a copy that is not there in FFI_WAIT_MINUTES seeds nothing now and
+      # leaves the seed due for the next push. A key that cannot be read waits for nothing, as before.
+      - name: Wait for this commit's CmuxMobileLinkFFI.xcframework in R2
+        id: ffi
+        if: ${{ steps.due.outputs.due == 'true' }}
+        env:
+          FFI_WAIT_MINUTES: ${{ vars.IOS_FAST_SEED_FFI_WAIT_MINUTES || '25' }}
+        run: |
+          set -uo pipefail
+          inputs="$(python3 scripts/ci/ios_link_ffi_key.py)" || { echo "FFI key unreadable; the seed's own restore decides"; exit 0; }
+          key="cmux-next-ios-link-ffi-xcf-fleet-v1-${inputs}"
+          wait="$FFI_WAIT_MINUTES"
+          [[ "$wait" =~ ^[0-9]+$ ]] || wait=25
+          deadline=$(( $(date -u +%s) + wait * 60 ))
+          while :; do
+            for ext in tar.zst tar.gz; do
+              if curl --fail --silent --head --max-time 20 -o /dev/null "${CI_CACHE_R2_PUBLIC_URL%/}/v1/any/objects/${key}.${ext}"; then
+                echo "R2 has ${key}.${ext}"
+                echo "ready=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            done
+            if (( $(date -u +%s) >= deadline )); then
+              echo "::notice title=iOS fast verdict seed::no ${key} in R2 after ${wait} min; no seed this push, the next due push seeds"
+              echo "ready=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            sleep 20
+          done
 
   seed:
     needs: due

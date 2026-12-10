@@ -21,6 +21,7 @@
 //! The member's display name is its own app's claim (`set-client-info` `person_name`), shown
 //! next to the signed id: the id is the record of who asked, the name only labels it.
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use crate::server::{ClientTransport, remote_relay};
 use cmux_link::token::VmKind;
 
@@ -70,12 +71,20 @@ pub(in crate::server) fn admits(peer: &cmux_link::stamp::LinkPeer, line: &str) -
 const FALLBACK_NAME: &str = "Teammate";
 const MAX_NAME_CHARS: usize = 64;
 
-impl Mux {
+/// A trait, not `impl Mux`, so it can leave `Mux`'s crate (RFD 0174 step 5c).
+pub(crate) trait MuxAgentSessionMemberExt {
     /// A remote stream whose Native link token CloudDO signed `team` for this machine, still
     /// admitted now (revocation, host policy), for a Cloud account id. Signed connection metadata
     /// only: no frame can make a connection a member, and a member is never the owner.
     #[cfg(unix)]
-    pub(in crate::server) fn is_native_team_member(&self, client: u64) -> bool {
+    fn is_native_team_member(&self, client: u64) -> bool;
+    #[cfg(not(unix))]
+    fn is_native_team_member(&self, _client: u64) -> bool;
+}
+
+impl MuxAgentSessionMemberExt for Mux {
+    #[cfg(unix)]
+    fn is_native_team_member(&self, client: u64) -> bool {
         let signed_team = self.control_clients().state.lock().ok().is_some_and(|state| {
             state.clients.get(&client).is_some_and(|record| {
                 matches!(record.transport, ClientTransport::Remote)
@@ -86,7 +95,7 @@ impl Mux {
     }
 
     #[cfg(not(unix))]
-    pub(in crate::server) fn is_native_team_member(&self, _client: u64) -> bool {
+    fn is_native_team_member(&self, _client: u64) -> bool {
         false
     }
 }

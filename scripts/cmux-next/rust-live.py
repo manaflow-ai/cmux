@@ -494,6 +494,83 @@ def cargo_args(daemons: list[str], target: str | None) -> list[str]:
     return argv
 
 
+# A new executable's first exec on macOS waits for its malware scan, about 5 ms per MB: 2.7-2.9 s of a
+# 4.6-4.8 s swap of the 527 MB debug cmux-tui on macOS 27 fleet Macs (dev-loop-ceiling daemon_restart,
+# DLC-FIRST-EXEC copy_first_ms; a second exec takes 11-14 ms). The scan needs only the finished file, so it
+# starts the moment cargo puts the linked binary in place (a new inode at target/<profile>/<bin>) with a
+# `--version` run, and goes on while rustc and cargo finish, the build is fetched and the owner is found;
+# the swap then waits for what is left of it. CMUX_RUST_LIVE_PREWARM=0 leaves the first exec to the swap.
+PREWARM = sys.platform == "darwin" and os.environ.get("CMUX_RUST_LIVE_PREWARM", "1") != "0"
+
+
+class Prewarm:
+    """Each just-built daemon's first exec, started as soon as cargo writes it, keyed by (device, inode):
+    rust-live hard-links the build into its generation folder, so the file the swap runs is the same one."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.runs: dict[tuple[int, int], tuple[subprocess.Popen, float]] = {}
+
+    @staticmethod
+    def key(path: Path) -> tuple[int, int] | None:
+        try:
+            st = path.stat()
+        except OSError:
+            return None
+        return st.st_dev, st.st_ino
+
+    def watch(self, paths: list[Path], done: threading.Event) -> None:
+        """Until `done`: each path that becomes a new file gets its first exec now. cargo places its output
+        with a hard link of the finished file, so a new inode there is a whole binary."""
+        before = {path: self.key(path) for path in paths}
+        pending = set(paths)
+        while pending and not done.wait(0.02):
+            for path in list(pending):
+                key = self.key(path)
+                if key and key != before[path]:
+                    pending.discard(path)
+                    self.start(path, key)
+
+    def start(self, path: Path, key: tuple[int, int]) -> None:
+        try:
+            proc = subprocess.Popen([str(path), "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            return
+        with self.lock:
+            # Runs no swap took (a build the loop dropped) are reaped here.
+            for k, (old, _) in list(self.runs.items()):
+                if old.poll() is not None:
+                    del self.runs[k]
+            self.runs[key] = (proc, time.monotonic())
+
+    def take(self, path: Path) -> tuple[subprocess.Popen, float] | None:
+        key = self.key(path)
+        with self.lock:
+            return self.runs.pop(key, None) if key else None
+
+    def first_exec(self, path: Path, timeout: float = 120) -> str:
+        """Waits for `path`'s first exec: the run started at build time, or one now. Returns which."""
+        run_ = self.take(path)
+        if run_ is not None:
+            proc, _ = run_
+            try:
+                proc.wait(timeout=timeout)
+                return "prewarmed"
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        try:
+            subprocess.run([str(path), "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, timeout=timeout)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return "at swap"
+
+
+PREWARMED = Prewarm()
+
+
 class Builder:
     """Builds here, or on --build-host in a tree kept for this checkout."""
 
@@ -614,7 +691,7 @@ class Builder:
                 if archive.wait() != 0 or untar.returncode != 0:
                     raise RuntimeError(f"send {', '.join(known)} from HEAD to {self.host}: {untar.stderr.strip()}")
 
-    def live_identity(self) -> str:
+    def live_identity(self, head: str) -> str:
         """A fresh dirty build identity for this build (CMUX_TUI_BUILD_IDENTITY_LIVE).
 
         cmux-build-identity's build script otherwise walks the whole cmux-tui
@@ -622,24 +699,39 @@ class Builder:
         hands Cargo ~18k paths to stat: 1.5-4 s before the first rustc of each
         daemon rebuild. Every live build is a new source state, so a new
         HEAD-dirty.<40 hex> identity is as distinct as the hashed one."""
-        head = run(["git", "-C", str(self.tree), "rev-parse", "HEAD"]).stdout.strip() or "0" * 40
         stamp = hashlib.sha1(f"{self.tree}:{time.time_ns()}:{os.getpid()}".encode()).hexdigest()
         return f"{head}-dirty.{stamp}"
 
+    def live_head(self) -> str:
+        """HEAD (CMUX_TUI_BUILD_IDENTITY_LIVE_HEAD): with it set, the per-build identity reaches only the
+        cmux-tui binary crate, so cmux-build-identity's build script and crate stay built until HEAD moves
+        (0.3 s before the binary's rustc on every edit, dev-loop-ceiling daemon_restart)."""
+        return run(["git", "-C", str(self.tree), "rev-parse", "HEAD"]).stdout.strip() or "0" * 40
+
     def build(self, daemons: list[str]) -> tuple[bool, str]:
         cargo = shlex.join(cargo_args(daemons, self.target))
-        identity = self.live_identity()
+        head = self.live_head()
+        identity = self.live_identity(head)
         if self.host:
             script = (f"cd {self.remote}/cmux-tui && export CARGO_TARGET_DIR=$HOME/{self.remote}/target; "
                       f"export CMUX_TUI_BUILD_IDENTITY_LIVE={shlex.quote(identity)}; "
+                      f"export CMUX_TUI_BUILD_IDENTITY_LIVE_HEAD={shlex.quote(head)}; "
                       "[ -z \"$RUSTC_WRAPPER\" ] && command -v sccache >/dev/null && export RUSTC_WRAPPER=sccache; "
                       f"exec {cargo}")
             result = self.run_build(["ssh", *ssh_options(self.state), self.host, f"bash -lc {shlex.quote(script)}"])
         else:
-            env = dict(os.environ, CMUX_TUI_BUILD_IDENTITY_LIVE=identity)
+            env = dict(os.environ, CMUX_TUI_BUILD_IDENTITY_LIVE=identity, CMUX_TUI_BUILD_IDENTITY_LIVE_HEAD=head)
             if not env.get("RUSTC_WRAPPER") and shutil.which("sccache"):
                 env["RUSTC_WRAPPER"] = "sccache"
-            result = self.run_build(cargo_args(daemons, self.target), cwd=self.tree / "cmux-tui", env=env)
+            done = threading.Event()
+            if PREWARM:
+                target = self.tree / "cmux-tui" / (os.environ.get("CARGO_TARGET_DIR") or "target") / self.out_dir()
+                threading.Thread(target=PREWARMED.watch, args=([target / DAEMONS[d][0] for d in daemons], done),
+                                 daemon=True, name="rust-live-prewarm").start()
+            try:
+                result = self.run_build(cargo_args(daemons, self.target), cwd=self.tree / "cmux-tui", env=env)
+            finally:
+                done.set()
         output = (result.stderr or "") + (result.stdout or "")
         return result.returncode == 0, output
 
@@ -941,6 +1033,10 @@ class Swapper:
             owner = self.owner(self.previous if self.previous and self.previous.is_file() else new)
             target = self.app_file(owner[1]) if owner else None
             self.marks["owner_found"] = time.monotonic()
+            if PREWARM:
+                # The new build's first exec (its macOS scan), apart from the restart: started when cargo wrote it.
+                steps["first_exec"] = PREWARMED.first_exec(new)
+                self.marks["first_exec"] = time.monotonic()
             if self.previous is None:
                 self.previous = owner[1] if owner else None
             if owner and target:

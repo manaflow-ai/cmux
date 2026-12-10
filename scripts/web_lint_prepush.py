@@ -275,6 +275,14 @@ def git(repo: Path, *args: str, check: bool = True, lazy: bool = True) -> str:
     """LAZY=False for a read of refs and commits only: see no_lazy_fetch()."""
     result = subprocess.run(["git", "-C", str(repo), *args], text=True, capture_output=True,
                             env=None if lazy else no_lazy_fetch())
+    if check and result.returncode in (-9, -15, 137, 143):
+        # The host killed git (a lane VM's memory cap, `git worktree add` of a 49,000-file lint tree): no verdict.
+        # Exit 137 so the fast gates runner names it a kill, never a finding (2026-12-01: web lint "failed (exit 1)"
+        # 17 s in, right after this worktree add, on a push whose every other red was a kill).
+        print(f"::error title=web lint (infra)::web-lint: git {' '.join(args)[:160]} was killed "
+              f"(exit {result.returncode}): an infra error, likely out of memory, not a finding of this change; free "
+              "memory or rerun the gate", flush=True)
+        raise SystemExit(137)
     if check and result.returncode != 0:
         raise SystemExit(f"web-lint: git {' '.join(args)} failed: {result.stderr.strip()}")
     return result.stdout

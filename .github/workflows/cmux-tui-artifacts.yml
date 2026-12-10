@@ -206,6 +206,16 @@ jobs:
   # vars.NEXT_TUI_ARTIFACTS_COALESCE = '0' builds every push again; vars.NEXT_TUI_ARTIFACTS_HOLD_MINUTES
   # sets the window (default 60: about 48 pushes fit the marker search's 40 commits
   # and the probe fallback's 50 only up to an hour; about 24 builds a day).
+  # BUILD_QUEUE_DEPTH_ONE (2026-12-01): the window is now a queue of depth one (base-coalesce.yml until_done). One
+  # build is in flight; every push that lands meanwhile builds nothing; the first push after it ends (coalesce-ended
+  # below, whatever the result) builds the tip. HOLD is only how long a run that died without its end marker holds the
+  # queue. With the wall-clock window the first push of each hour built and every later one waited for the next hour
+  # whether or not anything was building: a 10:09Z merge (da98c7f0663a) was in no tryable build at 10:58Z and neither
+  # were the next four, the channel was 100 commits behind, and the 08:00Z and 09:00Z builds overlapped on the same
+  # builders (123 and 91 min a run against 66-72 alone). Leo, 2026-12-01: "if the nightlies are slow or builds are
+  # slow that's a problem we should be able to incrementally keep going and have all the stuff be acached".
+  # Worst case from merge to a build that starts on it or a later tip: what is left of the build in flight (at most
+  # HOLD) plus the gap to the next push. vars.NEXT_TUI_ARTIFACTS_UNTIL_DONE = '0' restores the wall-clock window.
   coalesce:
     # actions: read: base-coalesce lists this workflow's runs to re-run a window whose run failed.
     permissions:
@@ -215,6 +225,7 @@ jobs:
       key: cmux-tui-artifacts
       hold_minutes: ${{ fromJSON(vars.NEXT_TUI_ARTIFACTS_HOLD_MINUTES || '60') }}
       no_coalesce: ${{ format('{0}', vars.NEXT_TUI_ARTIFACTS_COALESCE) == '0' }}
+      until_done: ${{ format('{0}', vars.NEXT_TUI_ARTIFACTS_UNTIL_DONE) != '0' }}
       # Failed runs a window retries (RFD 0200 tier 3; default 3, as before). 11-27 21:49Z..11-28 05:37Z the
       # feat-cmux-next pushes built 22 first-attempt trees in about 8 windows, nearly every one red on the same
       # darwin/musl link failure, each about 100 runner-min: a retry of an unchanged red is a rebuild, not a fix.
@@ -252,6 +263,22 @@ jobs:
       window: ${{ needs.coalesce.outputs.window }}
       round: ${{ needs.coalesce.outputs.round }}
       retries: ${{ fromJSON(vars.NEXT_TUI_ARTIFACTS_RETRIES || '3') }}
+
+  # BUILD_QUEUE_DEPTH_ONE: the run that claimed the build queue frees it once its builds and its tree publication are
+  # over, green, red, skipped or cancelled (always()), so the next push builds the tip. Not after the daemon tests or
+  # the channel points, which take no builder: the next build starts while they finish. A run whose tree was already
+  # published builds nothing and frees the queue within a minute of its preflight.
+  coalesce-ended:
+    needs: [coalesce, tree-preflight, build-linux, build, publish-tree]
+    if: ${{ always() && needs.coalesce.outputs.flight != '' }}
+    permissions:
+      actions: read
+    uses: ./.github/workflows/base-coalesce.yml
+    with:
+      key: cmux-tui-artifacts
+      mark_ended: true
+      flight: ${{ needs.coalesce.outputs.flight }}
+      runner: ${{ github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || '' }}
 
   # A superseded lane-branch push stops here, before it takes a preflight-sized runner.
   # On 2026-11-18 at 06:35Z 418 runs of this workflow sat queued, the oldest since
@@ -640,7 +667,7 @@ jobs:
         env:
           CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
           CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
-          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
           CI_POOL_PERMISSIONS: '{"actions":"read","contents":"read"}'
         run: python3 scripts/ci/ci_pool_tokens.py
 
@@ -673,6 +700,9 @@ jobs:
           RUN_ATTEMPT: ${{ github.run_attempt }}
           # Set (a sha or 'unknown') only when this push is its coalescing window's one build.
           COALESCE_BASE: ${{ needs.coalesce.outputs.base }}
+          # The window's one build skips when a feat-cmux-next dispatch (nightly-next backfill) started within this
+          # many minutes and has not failed: 3 of 7 window builds rebuilt it 3-27 min later (2026-11-30). '0': off.
+          CMUX_TUI_WINDOW_DISPATCH_GAP_MIN: ${{ vars.CMUX_TUI_WINDOW_DISPATCH_GAP_MIN || '40' }}
         # --trunk-tip-only: a feat-cmux-next push that is no longer the tip skips its builds on its first attempt;
         # the newer push builds the tip, and cmux-tui-tree-request.yml's re-run builds this commit on demand.
         # Not a coalescing window's one build (--coalesce-base): the window's later pushes build nothing.
@@ -1901,6 +1931,10 @@ jobs:
       # takes too (MUSL_BUILT_ONCE). scripts/cmux-next/cmux-tui-build-profiles.json shipped (a tree-key input).
       target_set: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.linux_target_set }}
       lto: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.lto }}
+      # main and rc/** keep cmux-tui/Cargo.toml's release profile; every other ref (feat-cmux-next, nightly-next,
+      # lanes) builds `nightly` (scripts/ci/cmux-tui-release-profile.sh: 16 codegen units for the four giant
+      # crates): the acpmux lib is otherwise one rustc thread for 12 of its build's 13 minutes.
+      release_profile: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/')) && fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile_main || fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile }}
       # cmux-rd for the files.cmux.com channel, on the Linux legs (the join line installs it).
       build_cmux_rd: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.build_cmux_rd }}
       darwin_builder: ${{ needs.tree-preflight.outputs.darwin_builder }}
@@ -1918,6 +1952,144 @@ jobs:
   # targets is built and pointed by cmux-machine-channel.yml on every feat-cmux-next push that changes the
   # tree, not here, where a coalesced push built nothing (cmux#54889 waited 75 of 97 min).
 
+
+  # FAST_COMPILE_BESIDE_THE_LEGS (Leo, 2026-12-01: "could we have fail-fast harder on some of these?" and "why
+  # dont we run fast compile checks in PARALLEL to compiles?"): the fleet's warm Linux compile of this commit starts
+  # with the build legs, never before them, from its own warm target (scripts/ci/head-compile.sh; never a leg's
+  # target directory). Green: nothing waited for it. Red (a compile error, exit 1 only): the job below enters
+  # build-linux's concurrency group with cancel-in-progress and so cancels the Linux legs, which build the same
+  # source for 8 to 25 more minutes to reach the same error; the error is named in seconds. No verdict (a busy
+  # fleet, a lost runner) cancels nothing. 2026-12-01 feat-cmux-next's tip did not compile twice (a let-else and an
+  # array length two merges made together) and each tree run spent its legs finding it. The macOS legs are not
+  # cancelled: on feat-cmux-next their group is shared with other pushes. Undo: delete these two jobs.
+  compile-check:
+    name: warm compile check beside the build legs
+    if: >-
+      ${{ !cancelled() && needs.tree-preflight.result == 'success' && needs.tree-owner-wait.result != 'failure' &&
+          needs.tree-preflight.outputs.reuse_hit != 'true' && needs.tree-preflight.outputs.red_known != 'true' &&
+          needs.tree-preflight.outputs.run_macos == 'true' &&
+          (needs.tree-owner-wait.outputs.takeover == 'true' || needs.tree-preflight.outputs.owns_key == 'true') &&
+          github.repository == 'manaflow-ai/cmux' && vars.CI_COMPILE_CHECK_GATEWAY != '' &&
+          (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') }}
+    needs: [tree-preflight, tree-owner-wait]
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_COMPILE_CHECK_GATEWAY (#54437)
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    outputs:
+      red: ${{ steps.check.outputs.red }}
+    steps:
+      - name: Checkout the commit
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          submodules: false
+          fetch-depth: 2
+
+      - name: Compile the commit on the fleet's warm target
+        id: check
+        shell: bash
+        run: bash scripts/ci/cmux-tui-compile-beside.sh "$GITHUB_SHA" "$(git rev-parse HEAD^1)"
+
+  stop-linux-legs-on-compile-red:
+    name: "stop the Linux legs: the commit does not compile"
+    if: ${{ !cancelled() && needs.compile-check.outputs.red == 'true' }}
+    needs: [tree-preflight, compile-check]
+    # build-linux's group on these branches (key and run id), so entering it cancels this run's Linux legs only.
+    # The group is that one only when the check is red: a skipped job must never sit in the legs' group.
+    concurrency:
+      group: ${{ needs.compile-check.outputs.red == 'true' && format('cmux-tui-build-linux-{0}-{1}', needs.tree-preflight.outputs.key, github.run_id) || format('cmux-tui-compile-not-red-{0}', github.run_id) }}
+      cancel-in-progress: true
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || 'cmux-linux' }}
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Say why the Linux legs stopped
+        shell: bash
+        run: |
+          echo "::error title=cmux-tui does not compile::the warm compile check found a compile error (its annotation names it); this run's Linux build legs were cancelled, and no re-run of this commit publishes a tree"
+          exit 1
+
+  # LOST_LINUX_LEG_RETRIED_IN_RUN: a Linux leg whose runner was lost, or that failed in a step before its
+  # compile, is built again in this run, at once, on the retry runner label. Run 46654549430 (2026-12-01) lost
+  # its aarch64 musl runner 11 minutes in ("lost communication with the server"); cmux_tui_artifacts_retry.py
+  # can only re-run a run that has ended, which was 51 minutes later when the Mac leg finished, and the nightly
+  # waiting on that tree gave up after 30. A leg that failed in its compile or a verify step is a verdict and is
+  # not retried (scripts/ci/cmux_tui_linux_retry_plan.py). Attempt 1 only: a re-run already moves the Linux legs
+  # to the retry label. Undo: delete these two jobs and build-linux-retry from publish's if: and needs:.
+  linux-retry-plan:
+    name: plan the Linux leg retry
+    if: ${{ !cancelled() && needs.build-linux.result == 'failure' && github.run_attempt == 1 }}
+    needs: [tree-preflight, build-linux]
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || 'cmux-linux' }}
+    timeout-minutes: 5
+    permissions:
+      actions: read # this attempt's jobs and their steps
+      contents: read
+    outputs:
+      target_set: ${{ steps.plan.outputs.target_set }}
+    steps:
+      - name: Checkout the retry plan script
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+          sparse-checkout-cone-mode: true
+
+      - name: Plan the Linux legs to build again
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A jobs read that fails retries nothing: the run ends as it would have, and the after-run retry decides.
+          if ! jobs="$(gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" --jq '.jobs[] | select(.name | startswith("build-linux / build ")) | {name, conclusion, runner_name, steps: [.steps[]? | {name, conclusion}]}')"; then
+            echo "::warning title=Linux leg retry not planned::this attempt's jobs could not be read (see the gh error above)"
+            echo "target_set=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          out="$(python3 -I scripts/ci/cmux_tui_linux_retry_plan.py <<<"$jobs")"
+          sed -n 's/^note=//p' <<<"$out"
+          target_set="$(sed -n 's/^target_set=//p' <<<"$out" | head -n 1)"
+          echo "target_set=$target_set" >> "$GITHUB_OUTPUT"
+          if [[ -n "$target_set" ]]; then
+            echo "::notice title=Linux leg retried in this run::building $target_set again on the retry runner; publish takes its result"
+          else
+            echo "::notice title=Linux leg not retried::a Linux leg failed in its build or a verify step, or none was lost"
+          fi
+
+  build-linux-retry:
+    if: ${{ !cancelled() && needs.linux-retry-plan.outputs.target_set != '' }}
+    needs: [tree-preflight, linux-retry-plan]
+    concurrency:
+      group: cmux-tui-build-linux-retry-${{ github.run_id }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/cmux-tui-build-package.yml
+    secrets:
+      CI_CACHE_R2_ACCESS_KEY_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCESS_KEY_ID || '' }}
+      CI_CACHE_R2_SECRET_ACCESS_KEY: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_SECRET_ACCESS_KEY || '' }}
+      CI_CACHE_R2_ACCOUNT_ID: ${{ github.ref == 'refs/heads/feat-cmux-next' && secrets.CI_CACHE_R2_ACCOUNT_ID || '' }}
+    with:
+      nightly_runner: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next' }}
+      version: 0.0.0-r2.sha-${{ github.sha }}
+      package_npm: false
+      package_pypi: false
+      include_windows: false
+      target_set: ${{ needs.linux-retry-plan.outputs.target_set }}
+      lto: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.lto }}
+      build_cmux_rd: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.build_cmux_rd }}
+      darwin_builder: ${{ needs.tree-preflight.outputs.darwin_builder }}
+      linux_runner: cmux-linux
+      linux_retry_runner: ${{ github.repository_owner == 'manaflow-ai' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || '' }}
+      linux_retry_now: true
 
   build:
     if: >-
@@ -2000,6 +2172,10 @@ jobs:
       # scripts/cmux-next/cmux-tui-build-profiles.json shipped (a tree-key input).
       target_set: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/')) && github.event_name != 'pull_request' && fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.target_set_main || fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.target_set }}
       lto: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.lto }}
+      # main and rc/** keep cmux-tui/Cargo.toml's release profile; every other ref (feat-cmux-next, nightly-next,
+      # lanes) builds `nightly` (scripts/ci/cmux-tui-release-profile.sh: 16 codegen units for the four giant
+      # crates): the acpmux lib is otherwise one rustc thread for 12 of its build's 13 minutes.
+      release_profile: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/')) && fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile_main || fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile }}
       # cmux-rd for the files.cmux.com channel, on the Linux legs (the join line installs it).
       build_cmux_rd: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.build_cmux_rd }}
       # These labels apply when the committed Darwin builder is mac.
@@ -2230,7 +2406,7 @@ jobs:
         env:
           CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
           CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
-          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
           CI_POOL_PERMISSIONS: '{"actions":"read","contents":"read"}'
         run: python3 scripts/ci/ci_pool_tokens.py
 
@@ -2455,6 +2631,10 @@ jobs:
       include_windows: false
       target_set: ${{ needs.darwin-fallback-plan.outputs.target_set }}
       lto: ${{ fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.lto }}
+      # main and rc/** keep cmux-tui/Cargo.toml's release profile; every other ref (feat-cmux-next, nightly-next,
+      # lanes) builds `nightly` (scripts/ci/cmux-tui-release-profile.sh: 16 codegen units for the four giant
+      # crates): the acpmux lib is otherwise one rustc thread for 12 of its build's 13 minutes.
+      release_profile: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/rc/')) && fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile_main || fromJSON(needs.tree-preflight.outputs.build_profiles).shipped.release_profile }}
       # mac, or linux for a leg that never reached its link (FALLBACK_RETRIES_LOST_LEGS_ON_LINUX).
       darwin_builder: ${{ needs.darwin-fallback-plan.outputs.builder }}
       macos_stubs_ref: ${{ needs.darwin-fallback-plan.outputs.stubs_ref }}
@@ -2851,9 +3031,11 @@ jobs:
         timeout-minutes: 3
         run: |
           home="$RUNNER_TEMP/acpmux-home"
-          [[ -d "$home" ]] || exit 0
-          acpmux="$(PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin" command -v acpmux || true)"
-          [[ -z "$acpmux" ]] || env -u ACPMUX_SOCKET ACPMUX_HOME="$home" "$acpmux" daemon shutdown --end-agents || true
+          # The delete runs on every path: the job-home guard credits only a delete bash surely runs.
+          if [[ -d "$home" ]]; then
+            acpmux="$(PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin" command -v acpmux || true)"
+            [[ -z "$acpmux" ]] || env -u ACPMUX_SOCKET ACPMUX_HOME="$home" "$acpmux" daemon shutdown --end-agents || true
+          fi
           rm -rf "$home"
 
       # A feat-cmux-next push only, after a red test too (the compile is still good), before
@@ -3003,11 +3185,12 @@ jobs:
     # PR runs of this workflow only validate the build. Only the refs the
     # artifacts environment admits publish; a dispatch from any other branch
     # is a green build-only run (publish-ref-notice says how to publish).
-    if: ${{ !cancelled() && needs.build-linux.result == 'success' && (needs.build.result == 'success' || needs.build-darwin-fallback.result == 'success' || needs.darwin-fallback-plan.outputs.recovered == 'true') && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-'))) }}
-    needs: [build-linux, build, darwin-fallback-plan, build-darwin-fallback]
+    if: ${{ !cancelled() && (needs.build-linux.result == 'success' || needs.build-linux-retry.result == 'success') && (needs.build.result == 'success' || needs.build-darwin-fallback.result == 'success' || needs.darwin-fallback-plan.outputs.recovered == 'true') && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-'))) }}
+    needs: [build-linux, linux-retry-plan, build-linux-retry, build, darwin-fallback-plan, build-darwin-fallback]
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    # 15 minutes of work, plus the 50 minutes the attestation retry may wait for the API budget.
-    timeout-minutes: 75
+    # 15 minutes of work, plus the 50 minutes the attestation retry may wait for the API budget, plus the
+    # downloads' stall bounds and retries (DOWNLOAD_STALL_RETRY).
+    timeout-minutes: 90
     permissions:
       # actions: write dispatches the Cloud VM image roll (the last step).
       actions: write
@@ -3038,7 +3221,20 @@ jobs:
             fi
           fi
 
+      # DOWNLOAD_STALL_RETRY (cmux#51086, publish-tree below): a stall bound and one retry.
       - name: Download cmux-tui binaries
+        id: dl-cmux-tui
+        timeout-minutes: 10
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: cmux-tui-*
+          path: assets/cmux-tui
+          merge-multiple: true
+
+      - name: Download cmux-tui binaries (try 2)
+        if: steps.dl-cmux-tui.outcome == 'failure'
+        timeout-minutes: 15
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: cmux-tui-*
@@ -3092,6 +3288,18 @@ jobs:
           ls assets/cmux-tui assets/cmux-tui-windows
 
       - name: Download cmux-relay binaries
+        id: dl-cmux-relay
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: cmux-relay-*
+          path: assets/cmux-relay
+          merge-multiple: true
+
+      - name: Download cmux-relay binaries (try 2)
+        if: steps.dl-cmux-relay.outcome == 'failure'
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: cmux-relay-*
@@ -3099,6 +3307,18 @@ jobs:
           merge-multiple: true
 
       - name: Download chatmux-relay binaries
+        id: dl-chatmux-relay
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: chatmux-relay-*
+          path: assets/chatmux-relay
+          merge-multiple: true
+
+      - name: Download chatmux-relay binaries (try 2)
+        if: steps.dl-chatmux-relay.outcome == 'failure'
+        timeout-minutes: 10
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: chatmux-relay-*
@@ -4641,9 +4861,10 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'push' && needs.tree-preflight.result == 'success' &&
       (needs.publish-tree.result == 'success' || needs.adopt-commit-manifest.outputs.state == 'adopted') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 5
+    # The hand-off waits out a quota refusal that resets within 20 minutes (HANDOFF_WAIT_MAX_S).
+    timeout-minutes: 30
     env:
-      GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
+      GH_HTTP_DEADLINE_S: "1740"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
     # Secrets only: no deployment on the PR. The spare token (below) is the cmux-bot App's.
     environment:
       name: ci-routing-agent
@@ -4830,8 +5051,8 @@ jobs:
     if: ${{ !cancelled() && needs.publish.result == 'success' && needs.build-windows.outputs.windows_built == 'true' }}
     needs: [publish, build-windows]
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    # As publish: the shared steps' attestation retry may wait up to 50 minutes.
-    timeout-minutes: 75
+    # As publish: the shared steps' attestation retry may wait up to 50 minutes, and their downloads retry.
+    timeout-minutes: 90
     permissions:
       contents: read
       id-token: write
@@ -5089,8 +5310,9 @@ jobs:
     # (tests/test_cmux_tui_feat_publish_order.py).
     needs: [tree-preflight, publish]
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    # A slow companion fetch may take its retries (fetch below).
-    timeout-minutes: 30
+    # A slow companion fetch may take its retries (fetch below), and each
+    # required download its stall bound and one retry (DOWNLOAD_STALL_RETRY).
+    timeout-minutes: 45
     # Ownership is elected before expensive work; publication stays per run
     # and the write-once uploader makes a rare election race safe.
     concurrency:
@@ -5124,7 +5346,26 @@ jobs:
             fi
           fi
 
+      # DOWNLOAD_STALL_RETRY (cmux#51086): on 2026-11-22 run 45060021944's
+      # "Download the Linux arm64 cmux-tui" hung (its first two downloads took
+      # 10 and 15 minutes on that runner, about 20 s each normally) until the
+      # 30-minute job limit cancelled the publish, and the PR that deferred its
+      # same-tree status to the run waited for hours. Each required download
+      # now stops at a stall bound and tries once more; a second stall fails
+      # the job, so notify-unpublished-tree reports the miss at once.
+      # tests/test_cmux_tui_tree_handoff.py checks the shape.
       - name: Download the macOS arm64 cmux-tui
+        id: dl-macos-arm64
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-tui-aarch64-apple-darwin
+          path: assets/tree
+
+      - name: Download the macOS arm64 cmux-tui (try 2)
+        if: steps.dl-macos-arm64.outcome == 'failure'
+        timeout-minutes: 8
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: cmux-tui-aarch64-apple-darwin
@@ -5133,12 +5374,34 @@ jobs:
       # Linux daemon mode fetches the musl daemon and app host by tree key
       # (scripts/cmux-next/pin-cmux-tui.sh fetch picks the host's target).
       - name: Download the Linux x86_64 cmux-tui
+        id: dl-linux-x86_64
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-tui-x86_64-unknown-linux-musl
+          path: assets/tree
+
+      - name: Download the Linux x86_64 cmux-tui (try 2)
+        if: steps.dl-linux-x86_64.outcome == 'failure'
+        timeout-minutes: 8
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: cmux-tui-x86_64-unknown-linux-musl
           path: assets/tree
 
       - name: Download the Linux arm64 cmux-tui
+        id: dl-linux-arm64
+        timeout-minutes: 5
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: cmux-tui-aarch64-unknown-linux-musl
+          path: assets/tree
+
+      - name: Download the Linux arm64 cmux-tui (try 2)
+        if: steps.dl-linux-arm64.outcome == 'failure'
+        timeout-minutes: 8
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: cmux-tui-aarch64-unknown-linux-musl
@@ -5149,6 +5412,7 @@ jobs:
       # without it, that step reads the published acpmux as before.
       - name: Download the macOS x86_64 cmux-tui
         continue-on-error: true
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: cmux-tui-x86_64-apple-darwin
@@ -5174,6 +5438,7 @@ jobs:
       - name: Download the Windows x86_64 cmux-tui
         if: env.CMUX_TUI_PUBLISH_PASS == 'windows'
         continue-on-error: true
+        timeout-minutes: 5
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: cmux-tui-x86_64-pc-windows-gnu
@@ -5678,8 +5943,8 @@ jobs:
     if: ${{ !cancelled() && needs.publish-tree.result == 'success' && needs.publish-windows.result == 'success' }}
     needs: [tree-preflight, publish-tree, publish-windows]
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    # As publish-tree, whose steps it runs: a slow companion fetch may take its retries.
-    timeout-minutes: 30
+    # As publish-tree, whose steps it runs: a slow companion fetch and the downloads may take their retries.
+    timeout-minutes: 45
     concurrency:
       group: cmux-tui-tree-windows-${{ needs.tree-preflight.outputs.key }}-${{ github.sha }}
       cancel-in-progress: false
@@ -6117,7 +6382,9 @@ jobs:
           R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
         # --tip-branch: the script fetches the tip (the public repository needs
         # no credentials) after listing this commit's window.
-        run: scripts/cmux-next/tree-commit-marker.sh write --window 40 --tip-branch feat-cmux-next
+        # --unpromoted-from: also every commit nightly-next does not hold yet, so a commit whose tree was
+        # published late (more than 40 commits behind the tip by then) is marked by the next run.
+        run: scripts/cmux-next/tree-commit-marker.sh write --window 40 --tip-branch feat-cmux-next --unpromoted-from nightly-next
 
       # Commits that share a published tree and built nothing (their run adopted an earlier commit's tree)
       # get a signed cmux-tui/<sha>/release.json: an alias of tree/<key>/release.json, which the run that
@@ -6496,6 +6763,15 @@ jobs:
           pattern: cmux-tui-*-unknown-linux-musl
           path: ${{ runner.temp }}/linux-release-artifacts
 
+      # Shipped Mac apps vs this build, before the channel moves (cmuxterm-hq RFD 0247 Building row 1): every
+      # NIGHTLY and stable Mac app still served talks to the Cloud machine's agent pane relay, so this commit is
+      # judged as the server against each of them, with the channel's current commit as the base. The job summary
+      # names each refused build and the method or key; the point below reads this verdict and holds the channel
+      # on a refusal (it stays where it is). Its own step, so every run shows the check ran.
+      - name: Judge this commit against the shipped Mac apps
+        timeout-minutes: 12  # the check is bounded at 10 (scripts/ci/timeout.sh 600)
+        run: scripts/ci/cmux-machine-channel-skew.sh "$GITHUB_SHA" "$RUNNER_TEMP/machine-channel-skew.txt"
+
       - name: Sign and upload the channel
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
@@ -6516,6 +6792,9 @@ jobs:
           CLOUD_MACHINE_FIRST_PCT: ${{ vars.CLOUD_MACHINE_FIRST_PCT }}
           CLOUD_MACHINE_INTERNAL_FIRST_PCT: ${{ vars.CLOUD_MACHINE_INTERNAL_FIRST_PCT }}
           CLOUD_MACHINE_INVENTORY_URL: ${{ vars.CLOUD_MACHINE_INVENTORY_URL }}
+          # The skew step's verdict (above), and the reason to move past a refusal anyway (a fix forward, a rollback).
+          CLOUD_CHANNEL_SKEW_RESULT: ${{ runner.temp }}/machine-channel-skew.txt
+          CLOUD_CHANNEL_SKEW_OVERRIDE: ${{ vars.CLOUD_CHANNEL_SKEW_OVERRIDE }}
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/machine-channel"
@@ -6916,9 +7195,10 @@ jobs:
     needs: [tree-preflight, tree-owner-wait, build-linux, build, build-windows, cmux-next-daemon-tests, publish, publish-windows, publish-tree, publish-tree-windows, macos-cross-shadow, macos-cross-runtime-x86_64]
     if: ${{ !cancelled() && needs.tree-preflight.result == 'success' && ((needs.tree-preflight.outputs.tree_ready != 'true' && needs.tree-preflight.outputs.run_macos == 'true' && (needs.tree-owner-wait.outputs.takeover == 'true' || needs.tree-preflight.outputs.owns_key == 'true') && needs.publish-tree.result != 'success') || (needs.tree-preflight.outputs.tree_ready == 'true' && needs.tree-preflight.outputs.daemon_tested == 'false' && needs.tree-owner-wait.outputs.unmarked == 'true')) && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/feat-cmux-next' || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-'))) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 5
+    # The hand-off waits out a quota refusal that resets within 20 minutes (HANDOFF_WAIT_MAX_S).
+    timeout-minutes: 30
     env:
-      GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
+      GH_HTTP_DEADLINE_S: "1740"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
     # Secrets only: no deployment on the PR. The hand-off's spare token (below) is the cmux-bot App's.
     environment:
       name: ci-routing-agent
@@ -6961,17 +7241,44 @@ jobs:
 
       # A run whose daemon tests found it superseded publishes no tree on
       # purpose: no failure to report. It still hands the key on (below).
+      - name: Mint the hand-off's spare token
+        id: cmux-bot-token
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/main') && vars.CMUX_BOT_APP_ID != ''
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
+        with:
+          app-id: ${{ vars.CMUX_BOT_APP_ID }}
+          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          permission-actions: write
+
       - name: Report the unpublished tree to the cmux-next runs that wait for it
         if: needs.tree-preflight.outputs.tree_ready != 'true' && needs.cmux-next-daemon-tests.outputs.superseded != 'true'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
-          GH_TOKEN_SPARE: ${{ env.CI_POOL_GH_TOKEN && github.token || '' }}
+          GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token || env.CI_POOL_GH_TOKEN && github.token || '' }}
           KEY: ${{ needs.tree-preflight.outputs.key }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           python3 scripts/ci/cmux_next_tree_notify.py --repo "$GITHUB_REPOSITORY" --key "$KEY" --state failed \
+            --pending-file "$RUNNER_TEMP/tree-notify-pending/pending.json" \
             --reason "the cmux-tui artifacts run $RUN_URL ended without publishing tree $KEY (build or publish failed); re-run it, and its publish starts the tree jobs"
+
+      # DEFERRED_TREE_HAS_A_FILLER (cmux#51086): run 45060021944's failed notify was refused (HTTP 403 on the
+      # spent quota), only warned, and cmux#50471's same-tree status never posted. A refused one is recorded
+      # (NOTIFY_NEVER_LOST's pending record, state failed); the sweeps re-run this run once or report it red.
+      - name: Record a refused failed notify for the sweep
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cmux-next-tree-notify-pending
+          path: ${{ runner.temp }}/tree-notify-pending/pending.json
+          if-no-files-found: ignore
+          retention-days: 3
+          overwrite: true
+
 
       # Runs of this key that deferred to this one (tree-owner-wait) left a
       # cmux-tui-tree-deferred-<key> artifact and ended. Re-run one, a
@@ -6988,17 +7295,6 @@ jobs:
       # run built the tree. The hand-off now moves to the cmux-bot App's
       # token when the workflow token is rate limited, and a hand-off that
       # could not run fails this job in red.
-      - name: Mint the hand-off's spare token
-        id: cmux-bot-token
-        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/main') && vars.CMUX_BOT_APP_ID != ''
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          permission-actions: write
-
       # A dispatch owner hands off as a push owner does: the claim elects a feat-cmux-next or main dispatch
       # (a manual or nightly-requested tree build) like any run, and the runs that deferred to it are re-run
       # only from here. 2026-11-25: owner 45636236995 (a feat-cmux-next dispatch) failed its musl
@@ -7011,7 +7307,8 @@ jobs:
           GH_TOKEN_SPARE: ${{ steps.cmux-bot-token.outputs.token || env.CI_POOL_GH_TOKEN && github.token || '' }}
           KEY: ${{ needs.tree-preflight.outputs.key }}
           RUN_ID: ${{ github.run_id }}
-        run: python3 scripts/ci/cmux_tui_tree_handoff.py --repo "$GITHUB_REPOSITORY" --run-id "$RUN_ID" --key "$KEY"
+          FAULT_RESULT: ${{ needs.publish-tree.result }}
+        run: python3 scripts/ci/cmux_tui_tree_handoff.py --repo "$GITHUB_REPOSITORY" --run-id "$RUN_ID" --key "$KEY" --fault-result "$FAULT_RESULT"
 
       # RED_TREE_MARK: the hand-off found a compile red on this key; a later push of the same key skips its builds.
       - name: Mark the tree key as a compile red
@@ -7042,7 +7339,7 @@ jobs:
   # 300 an hour, must not spend the 1,000-an-hour budget every workflow shares.
   drop-build-artifacts:
     name: drop this run's build artifacts
-    needs: [reject-untrusted-pin-ref, push-gate, coalesce, coalesce-failed, supersede-feat-runs, tree-preflight, tree-owner-wait, build-linux, build, build-windows, darwin-fallback-plan, build-darwin-fallback, cmux-next-daemon-tests, record-input-pass, publish-ref-notice, sentry-dsyms, publish, verify-publish, adopt-commit-manifest, rerun-deferred-commits, verify-cdn-publication, publish-windows, macos-cross-shadow, macos-cross-runtime-x86_64, publish-tree, publish-tree-windows, publish-tree-tested, keep-feat-channel, point-feat-channel, point-windows-channel, mark-tree-commits, sweep-commit-manifests, sweep-pending-tree-notify, point-machine-channel, point-mac-live-channel, request-image-roll, request-nightly-next, request-team-signed-tree, sign-nightly-linux-release, notify-unpublished-tree]
+    needs: [reject-untrusted-pin-ref, push-gate, coalesce, coalesce-failed, supersede-feat-runs, tree-preflight, tree-owner-wait, build-linux, build, build-windows, darwin-fallback-plan, build-darwin-fallback, cmux-next-daemon-tests, record-input-pass, publish-ref-notice, sentry-dsyms, publish, verify-publish, adopt-commit-manifest, rerun-deferred-commits, verify-cdn-publication, publish-windows, macos-cross-shadow, macos-cross-runtime-x86_64, publish-tree, publish-tree-windows, publish-tree-tested, keep-feat-channel, point-feat-channel, point-windows-channel, mark-tree-commits, sweep-commit-manifests, sweep-pending-tree-notify, point-machine-channel, point-mac-live-channel, request-image-roll, request-nightly-next, request-team-signed-tree, sign-nightly-linux-release, notify-unpublished-tree, fixit-handoff]
     # Not after notify-unpublished-tree ran: it must stay the run's last job so the
     # deferred run it re-runs finds this owner ended (cx-urd.26). Those runs keep
     # their artifacts to the 1-day retention.

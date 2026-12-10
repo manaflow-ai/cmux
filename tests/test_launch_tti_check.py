@@ -340,6 +340,16 @@ class KeptMarksTests(unittest.TestCase):
         dropped = [v for k, v in marks.items() if k.startswith("cef.step.") and k not in kept]
         self.assertTrue(all(v >= latest_kept for v in dropped))
 
+    def test_the_chat_path_marks_survive_a_full_line(self):
+        marks = {f"cef.step.s{i:03d}": float(i) for i in range(tti.KEPT_MARKS_MAX + 30)}
+        late = {name: 1600.0 + i for i, name in enumerate(tti.CHAT_PATH_MARKS)}
+        marks.update(late)
+        marks.update({"main_start": 50.0, "agent_pane.painted": 1550.0})
+        kept = tti.kept_marks(marks)
+        self.assertEqual(tti.KEPT_MARKS_MAX, len(kept))
+        for name, value in late.items():
+            self.assertEqual(value, kept[name])
+
     def test_load_reads_a_number_or_nothing(self):
         value = tti.load_1m()
         self.assertTrue(value is None or value >= 0)

@@ -175,8 +175,27 @@ if [[ "$mode" == "check" && "$scope" == "store" ]]; then
 fi
 if [[ "$mode" == "check" ]]; then
   # store/ is build output: whatever a build left there is not compared with git's copies.
-  if ! same "$stage" "$dest" store; then
-    echo "sync-app-runtime: CmuxNextApps resources are stale; run scripts/cmux-next/sync-app-runtime.sh" >&2
+  if ! same "$stage" "$dest" store 2>/dev/null; then
+    # Name each copy by the source a person edits: a change made only in the copy (cmux#69333's
+    # cloud.machine.place) is overwritten by the next sync, and base autofix runs that sync on its own.
+    echo "sync-app-runtime: a committed copy in CmuxNextApps/Resources/AppPlatform differs from its source:" >&2
+    rel_dest="${dest#"$root"/}"
+    { diff -rq -x STORE.sig -x store "$stage" "$dest" 2>/dev/null || true; } | while IFS= read -r line; do
+      case "$line" in
+        "Files $stage/"*) rel="${line#"Files $stage/"}"; rel="${rel%% and *}" ;;
+        "Only in $stage"*) rel="${line#"Only in $stage"}"; rel="${rel#/}"; rel="${rel/: //}"; rel="${rel#/}" ;;
+        "Only in $dest"*) rel="${line#"Only in $dest"}"; rel="${rel#/}"; rel="${rel/: //}"; rel="${rel#/}"
+          echo "  $rel_dest/$rel has no source (a copy only; remove it, or add it under its source)" >&2; continue ;;
+        *) echo "  $line" >&2; continue ;;
+      esac
+      case "$rel" in
+        first-party/*) src="first-party-apps/${rel#first-party/}" ;;
+        samples/*) src="samples/apps/${rel#samples/}" ;;
+        *) src="$rel" ;;
+      esac
+      echo "  $rel_dest/$rel: edit the source $src, never the copy" >&2
+    done
+    echo "sync-app-runtime: then run scripts/cmux-next/sync-app-runtime.sh to rewrite the copies" >&2
     exit 1
   fi
   echo "sync-app-runtime: up to date"

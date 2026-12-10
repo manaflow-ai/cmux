@@ -41,7 +41,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -236,6 +236,10 @@ struct Inner {
     /// The worker's agent sessions (its `activity` lines), and where a
     /// change goes (the mux's `computer-use-activity`).
     activity: Mutex<activity::ActivityTable>,
+    activity_expiry: Condvar,
+    activity_expiry_started: AtomicBool,
+    /// Override for `activity::FORGET_AFTER_MS` in tests (0 uses the default).
+    activity_forget_after_ms: AtomicI64,
     on_activity: Mutex<Option<ActivitySink>>,
 }
 
@@ -504,6 +508,8 @@ impl ComputerUseHost {
             }
             previous = json!({"pid": pid, "exited": exited, "killed": killed});
         }
+        // `link` was already taken above so `gone()` returns early: clear stale rows here.
+        Inner::clear_activity(&self.inner);
         self.inner.set_phase(Phase::Idle);
         let mut answer = self.endpoint(wait);
         if let Some(fields) = answer.as_object_mut() {
@@ -688,18 +694,6 @@ impl Inner {
         Self::gone(&inner, link, was_ready, said_unavailable);
     }
 
-    /// One `activity` line of the running worker.
-    fn activity_line(this: &Arc<Self>, message: &Value) {
-        let rows = {
-            let mut table = lock(&this.activity);
-            if !table.take(message, now_ms()) {
-                return;
-            }
-            table.rows()
-        };
-        Self::send_activity(this, rows);
-    }
-
     fn send_activity(this: &Arc<Self>, sessions: Value) {
         let sink = lock(&this.on_activity).clone();
         if let Some(sink) = sink {
@@ -736,9 +730,7 @@ impl Inner {
         }
         lock(&this.asks).retain(|_, ask| ask.generation != link.generation);
         // No worker, no agent acts: the menu bar's rows go.
-        if lock(&this.activity).clear() {
-            Self::send_activity(this, json!([]));
-        }
+        Self::clear_activity(this);
         if let Some(reason) = said_unavailable {
             this.set_phase(Phase::Unavailable(reason));
             return;
@@ -798,6 +790,7 @@ impl Inner {
             link.close();
         }
         lock(&this.asks).clear();
+        Self::clear_activity(this);
         this.set_phase(Phase::Idle);
     }
 }

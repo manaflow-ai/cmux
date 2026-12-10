@@ -195,7 +195,7 @@ struct CloudStartSession {
         let sizing = original.sizing(cli: cloud.move.cli); defer { sizing?.cancel() } // the folder's size check (a CLI spawn) runs beside the setup checks
         do {
             request = try await original.preflight(setup: cloud.setup, scheme: services.linkScheme, refreshNamed: {
-                try await original.requireFreshNamedList(isFresh: { cloud.hasCurrentList(within: Self.listFresh) }, refresh: { _ = await cloud.refresh() }, check: { try still(original.destinationName) }, failure: { cloud.unavailableReason ?? cloud.lastError })
+                try await original.requireFreshNamedList(isFresh: { cloud.hasCurrentList(within: Self.listFresh) }, refresh: { _ = await cloud.refresh() }, check: { try still(original.destinationName) }, failure: { cloud.unavailableReason ?? cloud.lastError ?? CloudStrings.apiTimedOut }, reread: .standard)
             }, heldRefusal: { cloud.computerControl.heldRefusal(invocation, machine: $0) })
         } catch let refusal as Request.Refusal { throw ActionFailure(message: refusal.message) }
         try still(request.name ?? request.machineID ?? "")
@@ -232,7 +232,7 @@ struct CloudStartSession {
                 steps.done("connect")
                 try still(name)
             },
-            prepare: { [services] _ in async let carry: Void = { _ = await services.cloud.machineAPI.carryGitHubLogin(id, if: CloudNewWorkspaceSetting.useMyGitHubLogin(services.settings)) }(); let ready = await services.cloud.restartWithApprovalsIfIdle(session, made ? .daemonSaidSafe : .checkStatus, proceed: { account == services.cloud.account }); await carry; return ready } // read once: the early answer stands; GitHub login carries beside approvals
+            prepare: { [services] _ in async let carry: Void = { _ = await services.cloud.machineAPI.carryGitHubLogin(id, if: CloudNewWorkspaceSetting.useMyGitHubLogin(services.settings), policyOff: CloudNewWorkspaceSetting.useMyGitHubLoginPolicyOff(services.settings)) }(); let ready = await services.cloud.restartWithApprovalsIfIdle(session, made ? .daemonSaidSafe : .checkStatus, proceed: { account == services.cloud.account }); await carry; return ready } // read once: the early answer stands; GitHub login carries beside approvals
         ) { () async throws -> ((chat: String, trusted: Bool)?, OpenedChat?, CloudSetup.Choice, String?) in
             let (choice, refusal) = await request.launchReadiness(setup: setup, machine: id, ahead: ahead)
             if choice == .localOnly { throw ActionFailure(message: AgentPaneCloudStart.localOnlyMessage) }
@@ -329,8 +329,8 @@ struct CloudStartSession {
     /// It runs beside the keyed restart of the machine's acpmux (``started(on:made:_:_:_:account:byPerson:revealing:steps:gateway:)``): it touches cmux-tui alone.
     private func openChat(on session: CloudMachineSession, _ request: Request, account: [String?], byPerson: Bool, cwd: String?, chatKey: String) async throws -> OpenedChat {
         let name = session.machine.title, id = session.machineID, agent = request.agent, daemon = session.daemon
-        do {
-            let made = try await CloudWait.relinkedOnce(epoch: { session.daemon.store.connectionEpoch }, held: session.linkHeld, relink: { guard (try? await connected(session, request, account: account, byPerson: byPerson)) != nil else { return false }; return await CloudMachineWorkspace.live(session.daemon.store, within: Self.connectWait) }) { [services] in
+        do { // dropped: opt-in (CloudWait.startOpenDropped), the keyed acpmux restart beside this open ending its request first
+            let made = try await CloudWait.relinkedOnce(epoch: { session.daemon.store.connectionEpoch }, held: session.linkHeld, dropped: CloudWait.startOpenDropped(), relink: { guard (try? await connected(session, request, account: account, byPerson: byPerson)) != nil else { return false }; return await CloudMachineWorkspace.live(session.daemon.store, within: Self.connectWait) }) { [services] in
                 try Self.check(account, now: services.cloud.account, request.asked(machine: name)); let open = { (workspace: WorkspaceHandle) in try await services.agentTabs.openFirstPage(workspace: workspace, cwd: cwd, on: daemon, source: AgentPaneSeedSource(AgentPaneSeed(cwd: cwd)), mutationID: chatKey) }
                 return try await CloudMachineWorkspace.chatTab(tabKey: chatKey, in: daemon.store, notConnected: ActionFailure(message: CloudStartSessionStrings.notConnected(name, id: id, agent: agent)), anchor: { await CloudHandlers.mirroredAnchor(id: $0, on: session) }, open: open) { key in
                     _ = try await services.machines.local.connection?.pinWorkspaceBeforeCreate(session: daemon.store.registryID, key: key, to: services.machines.local.store.profile(services.windows.active?.state.profileID ?? .defaultProfile)?.id) // listed in the active window's profile
@@ -414,7 +414,7 @@ struct CloudStartSession {
         } catch let ended {
             guard made, CloudMoveCLI.StartChatPlan.strands(ended), account == services.cloud.account else { throw ended }
             let failure = ActionFailure.of(ended, adding: await facts(), text: CloudStrings.errorText) // before the delete, which runs whatever facts() answered
-            do { try await delete() } catch { throw failure.with(message: failure.message + " " + CloudStartSessionStrings.newMachineKept(name, id: id)) }
+            do { try await CloudStartRelease.standard.run(delete) } catch { throw failure.with(message: failure.message + " " + CloudStartSessionStrings.newMachineKept(name, id: id)) }
             guard ended is ActionFailure else { throw ended } // another error keeps its own type
             throw failure.with(message: CloudStartSessionStrings.newMachineDeleted(name, id: id, after: failure.message) ?? failure.message)
         }
@@ -500,6 +500,6 @@ struct CloudStartSession {
         guard up else { throw failure() }
     }
 
-    /// How long a machine has to come up (Move to Cloud's own wait).
-    static let connectWait: Duration = .seconds(180)
+    /// How long a machine has to come up (Move to Cloud's own wait). 300 s, not 180: a create through our API took p95 125 s and one 198 s (production 2026-12-01), then a boot; 180 s gave up on machines that were still coming.
+    static let connectWait: Duration = .seconds(300)
 }

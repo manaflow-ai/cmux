@@ -44,10 +44,16 @@ extension CloudDaemon {
     /// Carries this Mac's own gh login to machine `id` (Leo, 2026-11-25: "Convienient beats all. Just make good
     /// ui for it so people flow."). Bounded by `deadline`: a start never waits on it longer.
     /// nil, with nothing sent, when `on` is false (`cloud.useMyGitHubLogin` off).
-    /// `CMUX_GITHUB_LOGIN_SYNC=1` (RFD 0241): the bundled cmux decides (`sync-github-login`), `on` false too.
-    public func carryGitHubLogin(_ id: String, if on: Bool, deadline: Duration = .seconds(25)) async -> GitHubLoginCarry? {
+    /// `CMUX_GITHUB_LOGIN_SYNC=1` (RFD 0241): the bundled cmux decides (`sync-github-login`), `on` false too;
+    /// `policyOff` (an administrator's policy, not the person, turned it off) goes as `policy_off`.
+    public func carryGitHubLogin(_ id: String, if on: Bool, policyOff: Bool = false, deadline: Duration = .seconds(25)) async -> GitHubLoginCarry? {
         let sync = ProcessInfo.processInfo.environment["CMUX_GITHUB_LOGIN_SYNC"] == "1"
-        return on || sync ? await carryGitHubLogin(id, fields: sync ? ["op": "sync-github-login", "setting": on ? "on" : "off"] : ["op": "use-github-login"], deadline: deadline) : nil
+        return on || sync ? await carryGitHubLogin(id, fields: sync ? ["op": "sync-github-login", "setting": Self.gitHubLoginSetting(on: on, policyOff: policyOff)] : ["op": "use-github-login"], deadline: deadline) : nil
+    }
+
+    /// The `setting` field of `sync-github-login`: `on`, `off` (the person's), or `policy_off`.
+    static func gitHubLoginSetting(on: Bool, policyOff: Bool) -> String {
+        on ? "on" : policyOff ? "policy_off" : "off"
     }
 
     private func carryGitHubLogin(_ id: String, fields: [String: any Sendable], deadline: Duration) async -> GitHubLoginCarry? {

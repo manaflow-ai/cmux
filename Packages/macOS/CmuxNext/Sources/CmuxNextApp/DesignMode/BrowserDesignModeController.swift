@@ -104,7 +104,7 @@ final class BrowserDesignModeController {
             let shot = home == nil ? await page.designModeSnapshot() : nil
             // A pick sent as a thread meanwhile (Command-Return right after the snapshot) gets no chip.
             for card in rest where self?.threads.threads[card.id] == nil {
-                let png = shot.flatMap { card.crop(from: $0) }
+                let png: Data? = if let shot { await Task.detached(priority: .userInitiated) { card.crop(from: shot) }.value } else { nil }
                 if let home {
                     // One file per pick: Home draws each file as its own chip, and two per pick
                     // (the text and the crop) was the clutter David Beyer pointed at.

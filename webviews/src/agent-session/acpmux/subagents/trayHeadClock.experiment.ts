@@ -30,5 +30,3 @@ export const trayHeadClockLook = defineExperiment({
   // What a bare time means is never in doubt when there is none: each line names its own.
   defaultArm: "none",
 });
-
-export type TrayHeadClock = keyof typeof trayHeadClockLook.arms;
