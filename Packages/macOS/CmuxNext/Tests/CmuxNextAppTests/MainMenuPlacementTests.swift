@@ -82,8 +82,9 @@ import Testing
         // New Terminal Tab (`newSurface`, Leo #60727). Screen Sharing's File item is hidden: it is palette-only (Lawrence 2026-12-07).
         #expect(counts[.file] == 16)
         #expect(counts[.edit] == 7)
-        // The right sidebar and Feed rows left with #41025; Split Right and Split Down (Leo #60854).
-        #expect(counts[.view] == 12)
+        // The right sidebar and Feed rows left with #41025; Split Right and Split Down (Leo #60854);
+        // Toggle Right Dock (⌥⌘B) directly beneath Toggle Left Sidebar (#74660).
+        #expect(counts[.view] == 13)
         #expect(counts[.server] == 2)
         // Merge All Windows (Leo 2026-10-29); New / Previous / Next Space (2026-11-15); Go to Longest-Waiting Agent and
         // Allow and Go to Next Waiting Agent (`agent.triage.next`, `agent.triage.answer`, Leo #63099).
