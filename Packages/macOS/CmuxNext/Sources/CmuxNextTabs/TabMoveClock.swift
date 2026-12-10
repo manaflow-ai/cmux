@@ -38,6 +38,8 @@ final class TabMoveClock {
     private static let isOn = ProcessInfo.processInfo.environment["CMUX_NEXT_TAB_MOVE_CLOCK"] != "0"
     /// This turn's moves until the commit that shows them, and whether the observer of that commit is set.
     private var turn: Turn?, armed = false
+    /// The strip's last new tab's open, and whether new tabs come in a run (held Cmd-T): `TabOpenBurst`.
+    var openBurst = TabOpenBurst()
 
     /// `move` is in flight in `strip`, this clock's, from now (`TabStripView.applyFrames`, inside its transaction).
     func began(_ move: TabStripMove, in strip: TabStripView) {
