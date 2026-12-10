@@ -56,7 +56,7 @@ mod tests {
 
     #[test]
     fn a_nearer_host_wins_by_its_median() {
-        // Leo's Mac, 2026-11-30: ovh-1 about 35 ms, the service 79 ms or more (BOS).
+        // A nearby fleet host can beat the service by a material margin.
         assert_eq!(relay_cache_route(vec![34.0, 36.0, 120.0], vec![79.0, 90.0, 349.0]), RelayCacheRoute::Own);
     }
 
