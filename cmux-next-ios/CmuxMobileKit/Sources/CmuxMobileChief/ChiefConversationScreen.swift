@@ -320,7 +320,6 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         conversation.didMove(toParent: self)
         takeOverHeader()
         installQuestionBar()
-        installLiveBubble()
         // The header redraws only when the title changes; a new avatar from
         // the Mac (chief-profile-changed) redraws it in place.
         headerAvatar = chiefInitials
@@ -604,105 +603,6 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         return bar.height > 0 && !questionBar.view.isHidden ? bar.maxY : 0
     }
 
-    // MARK: Chief's streaming reply
-
-    /// The streaming reply bubble and status line (``ChiefLiveBubble``),
-    /// over the end of the transcript. Only the status line and its details
-    /// take touches (``ChiefLiveHitArea``); everywhere else the transcript
-    /// under it scrolls and takes long-presses as usual. The transcript keeps
-    /// the overlay's height clear at its end (``liveBubbleHeightChanged(_:)``),
-    /// so the newest messages sit above it, not under it.
-    private let liveHitArea = ChiefLiveHitArea()
-    private lazy var liveBubble: UIHostingController<ChiefLiveBubble> = {
-        let host = UIHostingController(rootView: ChiefLiveBubble(session: session, hitArea: liveHitArea))
-        host.view.backgroundColor = .clear
-        host.sizingOptions = .intrinsicContentSize
-        host.view.translatesAutoresizingMaskIntoConstraints = false
-        return host
-    }()
-    private lazy var liveBubbleContainer: ChiefLivePassthroughView = {
-        let container = ChiefLivePassthroughView(hitArea: liveHitArea)
-        container.translatesAutoresizingMaskIntoConstraints = false
-        container.onHeight = { [weak self] height in self?.liveBubbleHeightChanged(height) }
-        return container
-    }()
-
-    /// How far the overlay's bottom sits above the composer's field (``anchorLiveBubble()``).
-    private static let liveBubbleGap: CGFloat = 18
-    /// The transcript's last row rests this far above the field with no overlay
-    /// (`ConversationViewController.updateInsets`).
-    private static let transcriptRestGap: CGFloat = 16.71
-    /// The space between the last row and the overlay's top.
-    private static let liveBubbleClearance: CGFloat = 6
-
-    /// The overlay grew, shrank, showed or left: the transcript ends that much higher, so its
-    /// last row rests just above the overlay. At most 45% of the screen's height (the run's
-    /// expanded details can be taller); past that the overlay covers rows, as a sheet would.
-    private func liveBubbleHeightChanged(_ height: CGFloat) {
-        conversation.footerAccessoryRoom = Self.liveRoom(overlayHeight: height, showsLive: session.shownLive != nil,
-                                                         viewHeight: view.bounds.height)
-    }
-
-    /// The room the transcript keeps clear above the composer for an overlay `overlayHeight`
-    /// tall in a view `viewHeight` tall. None while the overlay draws nothing, whatever its view
-    /// measures: a screen built as its tab is first shown measured the empty overlay's view at a
-    /// passing height before its real one (0), after the transcript had come to rest, so the rows
-    /// rested too high and then slid down to the message field as the room went away (the Chief
-    /// bench's open phases: 87 to 138 pt of travel in the first frames).
-    static func liveRoom(overlayHeight: CGFloat, showsLive: Bool, viewHeight: CGFloat) -> CGFloat {
-        guard showsLive, overlayHeight > 0.5 else { return 0 }
-        let room = overlayHeight + liveBubbleGap - transcriptRestGap + liveBubbleClearance
-        return min(max(0, room), viewHeight * 0.45)
-    }
-    /// The bubble's bottom: on the composer once it is found, else the safe area.
-    private var liveBubbleBottom: NSLayoutConstraint?
-    private var liveBubbleOnComposer = false
-
-    private func installLiveBubble() {
-        view.addSubview(liveBubbleContainer)
-        addChild(liveBubble)
-        liveBubbleContainer.addSubview(liveBubble.view)
-        liveBubble.didMove(toParent: self)
-        NSLayoutConstraint.activate([
-            liveBubbleContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            liveBubbleContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            liveBubble.view.leadingAnchor.constraint(equalTo: liveBubbleContainer.leadingAnchor),
-            liveBubble.view.trailingAnchor.constraint(equalTo: liveBubbleContainer.trailingAnchor),
-            liveBubble.view.topAnchor.constraint(equalTo: liveBubbleContainer.topAnchor),
-            liveBubble.view.bottomAnchor.constraint(equalTo: liveBubbleContainer.bottomAnchor),
-        ])
-        anchorLiveBubble()
-    }
-
-    /// Pins the bubble just above the package's composer (found by its
-    /// accessibility marker), so it rides the keyboard with it. A package
-    /// that renames the marker leaves it above the bottom safe area.
-    private func anchorLiveBubble() {
-        guard !liveBubbleOnComposer, liveBubble.parent === self else { return }
-        let field = conversation.view.firstSubview { $0.accessibilityIdentifier == "conversation.composer.text" }
-        let bottom: NSLayoutConstraint
-        if let field {
-            bottom = liveBubbleContainer.bottomAnchor.constraint(equalTo: field.topAnchor, constant: -18)
-            liveBubbleOnComposer = true
-        } else if liveBubbleBottom == nil {
-            bottom = liveBubbleContainer.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -72)
-        } else {
-            return
-        }
-        liveBubbleBottom?.isActive = false
-        bottom.isActive = true
-        liveBubbleBottom = bottom
-    }
-
-    #if DEBUG
-    /// The streaming reply bubble as drawn, in this view (nil while none shows): the bench
-    /// watches it against the transcript's rows.
-    var benchLiveFrame: CGRect? {
-        guard session.shownLive != nil, liveBubble.parent === self else { return nil }
-        return liveBubbleContainer.layer.presentation()?.frame ?? liveBubbleContainer.frame
-    }
-    #endif
-
     private var headerAvatar: String?
     /// The chat whose colours the conversation draws (``applyChatColors()``).
     var appliedChatColorsKey: String?
@@ -870,7 +770,6 @@ public final class ChiefConversationContainer: UIViewController, UIGestureRecogn
         if view.window != nil, !isCovered { enableEdgePop() }
         layoutQuestionBar()
         placeRootToast()
-        anchorLiveBubble()
         // The keyboard moved the field: the list follows it.
         if !slashSuggestions.isHidden { updateSlashSuggestions() }
     }

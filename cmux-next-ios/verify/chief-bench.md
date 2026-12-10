@@ -46,27 +46,27 @@ To drive it by hand, launch a DEBUG build with `CMUX_MOBILE_CHIEF_BENCH=history=
 ### By hand on a phone: pressure
 
 Nothing outside the app can drive the bench on a real phone (the command file is a path on the
-simulator's host). `pressure=` makes the bench Chief drive itself instead: replies stream one after
-another and bursts of messages arrive on a timer, from launch until the app ends, while you scroll,
-type and open the keyboard yourself.
+simulator's host). `pressure=` makes the bench Chief drive itself instead: replies come one after
+another (typing dots, then the message) and more messages arrive on a timer, from launch until the
+app ends, while you scroll, type and open the keyboard yourself.
 
 ```sh
 xcrun devicectl device process launch --device UDID --terminate-existing \
-  --environment-variables '{"CMUX_MOBILE_CHIEF_BENCH":"history=20000,pressure=2"}' BUNDLE_ID
+  --environment-variables '{"CMUX_MOBILE_CHIEF_BENCH":"history=20000,pressure=1"}' BUNDLE_ID
 ```
 
-| Level | Replies at once | Each reply | Burst |
-| --- | --- | --- | --- |
-| `pressure=1` | 1 | 120 words at 60 words/s | 3 messages every 8 s |
-| `pressure=2` | 4 | 200 words at 200 words/s | 40 messages every 5 s |
-| `pressure=3` | 12 | 300 words at 400 words/s | 500 messages every 6 s |
+| Level | Replies in flight | Each reply | Next reply after | Other messages |
+| --- | --- | --- | --- | --- |
+| `pressure=1` (a lively chat) | 1 | about 60 words, 2 s of typing dots | 4 s | 1 every 9 s |
+| `pressure=2` (busy) | 1 | about 120 words, 2 s | 1 s | 5 every 5 s |
+| `pressure=3` (the bench's bulk case) | 4 | about 200 words, 1 s | 0.4 s | 40 every 5 s |
 
-`streams=`, `words=`, `wps=`, `burst=` and `burstEveryMs=` change one number of a level
-(`pressure=2,burst=0`: streaming only). For that launch the bench Chief is the Chief tab's
-conversation, on a signed-in phone too: the Mac's Chief and the Cloud Chief do not replace it, and
-it keeps its own history on the phone (never the real Chief's). Open the app again the usual way
-and the real Chief is back. Leave `fresh=1` out on a phone you use: it removes every kept Chief
-history at launch. A DEBUG build only.
+Reply lengths vary from 40% to 160% of the level's. `streams=`, `words=`, `wps=`, `restMs=`, `burst=`
+and `burstEveryMs=` change one number of a level (`pressure=1,burst=0`: replies only). For that launch
+the bench Chief is the Chief tab's conversation, on a signed-in phone too: the Mac's Chief and the
+Cloud Chief do not replace it, it posts no alerts, and it keeps its own history on the phone (never
+the real Chief's). Open the app again the usual way and the real Chief is back. Leave `fresh=1` out
+on a phone you use: it removes every kept Chief history at launch. A DEBUG build only.
 
 Chief's conversation is the Chief tab's root. The bench waits on Workspaces (the UI test launches with
 `-cmux-mobile-tab workspaces`, so the app has not built the conversation yet), `open` shows the Chief
@@ -83,12 +83,22 @@ and `open-again` a screen built anew.
 | `testStreaming` | `stream-one` (400 words at 200 words/s), `stream-bulk` (12 replies at once at 600 words/s), `burst-follow` (20 bursts of 50 messages, 10 a second), `after-rest` |
 | `testReading` | The reader is in history: `burst-reading`, `stream-reading` (holding still), `stream-flinging` (flinging while 8 replies stream and messages burst) |
 | `testKeyboard` | `keyboard-open`, `composer-grow` (four lines typed), `keyboard-stream`, `keyboard-close` |
-| `testStates` | Screenshots only: empty, short, long, streaming, many at once, keyboard up, in history; light and dark |
+| `testStates` | Screenshots only: empty, short, long, a reply on its way, many at once, keyboard up, in history; light and dark |
+
+A reply on its way shows as the conversation's typing dots and then as its message. Chief's live
+frames (the reply's text as it is written, the run's steps) still arrive and the bench Chief sends
+them every display frame, but nothing draws them: the streaming reply bubble and its status line
+were removed (2026-12-09), so the `stream` phases measure what those frames cost with nothing on
+screen for them, and the reply landing.
 
 `ChiefConversationBoundUITests` is the short form that runs as the flow `chief-conversation-window-bounded`
 (FlowSuite): 44 pages up a 6,000 message conversation until the newest side leaves memory, bursts and
 streams under the still reader, back down through the phone's history, the jump to the newest message, and
 the tab left from far up and shown again (the reader is where they were).
+
+`ChiefBenchPressureUITests` launches with `pressure=3` and sends no stream or burst command: the Chief
+drives itself, as it does by hand on a phone (above). Its phases are `pressure-follow` (a reader on the
+newest message) and `pressure-reading` (a reader holding still in history, judged like `burst-reading`).
 
 ## What is measured
 
@@ -102,8 +112,8 @@ Per phase:
 - **Software drawing** (`softwareDrawMsPerSecond`): main-thread time per second spent drawing SwiftUI
   content in the app instead of handing layers to the render server, from the stack samples below. Text
   that changes inside an animation is cross-faded this way, every frame of the fade. It should stay near 0:
-  the live reply's text cost 41 ms/s of it while a reader flung through history under streaming replies,
-  until its words replaced each other at once.
+  the live reply's text (drawn until 2026-12-09) cost 41 ms/s of it while a reader flung through
+  history under streaming replies, until its words replaced each other at once.
 - **Layout shift**, in points:
   - `readerShiftMax`: the largest distance one transcript update moved a bubble for a reader who was not
     following the bottom. Read from the layout before and after the update, so it is exact.
@@ -117,8 +127,6 @@ Per phase:
   - `followJumps`: updates that moved a following reader's rows without an animation.
     `screenLandings` are counted apart: arrivals taller than the screen, which land with the newest
     message at rest and no motion by design (`ConversationArrivalMotion`).
-- **Streaming reply**: `liveCoverMax`, `liveCoverFrames` of `liveFrames`: how far, and for how many
-  frames, the streaming reply (drawn over the end of the transcript) covered the newest row on screen.
 - **History edge**: `edgeFrames` (frames that showed the loading row: the reader out-ran the window) and
   how long each page took to land.
   `deep-older` holds its reader on that edge for 200 pages, and 11 of them move rows (`readerShifts`, up

@@ -4,8 +4,7 @@ import Foundation
 import Testing
 @testable import CmuxMobileChief
 
-/// The bench Chief under pressure (`CMUX_MOBILE_CHIEF_BENCH=...,pressure=2`): it streams and bursts
-/// by itself, so the conversation can be tried by hand on a phone, where nothing outside the app
+/// The bench Chief under pressure (`CMUX_MOBILE_CHIEF_BENCH=...,pressure=1`): it sends by itself, so the conversation can be tried by hand on a phone, where nothing outside the app
 /// can drive the bench. It has to stay the Chief the tab shows for the whole launch: a signed-in
 /// phone's Mac link and Cloud Chief would otherwise replace it within a second.
 @Suite @MainActor struct ChiefBenchPressureTests {
@@ -13,19 +12,32 @@ import Testing
         let plain = try #require(ChiefBenchConfig("history=20000"))
         #expect(!plain.hasPressure)
 
-        let bulk = try #require(ChiefBenchConfig("history=20000,pressure=2"))
-        #expect(bulk.hasPressure)
-        #expect(bulk.history == 20_000)
+        // The level a person tries by hand: one reply at a time, with a rest between replies.
+        let lively = try #require(ChiefBenchConfig("history=20000,pressure=1"))
+        #expect(lively.hasPressure)
+        #expect(lively.history == 20_000)
+        #expect(lively.pressureStreams == 1)
+        #expect(lively.pressureRestMs == 4_000)
+        #expect(lively.pressureBurst == 1)
+
+        let bulk = try #require(ChiefBenchConfig("pressure=3"))
         #expect(bulk.pressureStreams == 4)
         #expect(bulk.pressureBurst == 40)
 
         // A number changes the level wherever it stands.
-        let own = try #require(ChiefBenchConfig("streams=2,pressure=3,burst=0,wps=90"))
+        let own = try #require(ChiefBenchConfig("streams=2,pressure=3,burst=0,wps=90,restMs=250"))
         #expect(own.pressureStreams == 2)
         #expect(own.pressureBurst == 0)
         #expect(own.pressureWordsPerSecond == 90)
-        #expect(own.pressureWords == 300)
+        #expect(own.pressureRestMs == 250)
+        #expect(own.pressureWords == 200)
         #expect(own.hasPressure)
+
+        // Replies vary in length around the level's, the same way every launch.
+        let lengths = (0..<40).map { lively.pressureWords(turn: $0) }
+        #expect(lengths.min() ?? 0 >= 24)
+        #expect(lengths.max() ?? 0 <= 96)
+        #expect(Set(lengths).count > 10)
 
         #expect(try #require(ChiefBenchConfig("pressure=0")).hasPressure == false)
         // Bursts alone are pressure too.
@@ -72,7 +84,7 @@ import Testing
     }
 
     @Test func pressureStreamsRepliesAndBurstsUntilTheConnectionCloses() async throws {
-        let config = try #require(ChiefBenchConfig("history=40,streams=1,words=6,wps=4000,burst=3,burstEveryMs=50"))
+        let config = try #require(ChiefBenchConfig("history=40,streams=1,words=6,wps=4000,restMs=20,burst=3,burstEveryMs=50"))
         let backend = ChiefBenchBackend(config: config)
         let events = backend.events()
 

@@ -59,17 +59,6 @@ public final class ConversationViewController: UIViewController {
             view.setNeedsLayout()
         }
     }
-    /// Room a host keeps above the composer for what it draws there over the end of the
-    /// transcript (Chief's streaming reply and status line): the transcript ends this much
-    /// higher, so the newest messages are never under it. A reader following the newest
-    /// message stays on it as the room changes; a reader in history is not moved, as when a
-    /// row below the screen grows.
-    public var footerAccessoryRoom: CGFloat = 0 {
-        didSet {
-            guard abs(oldValue - footerAccessoryRoom) > 0.01, isViewLoaded else { return }
-            footerAccessoryRoomChanged(by: footerAccessoryRoom - oldValue)
-        }
-    }
     /// How far the message field rests below the bottom safe-area edge with no keyboard
     /// (``ConversationKeyboardPinGeometry/restingFieldDrop``): a host whose bottom safe area ends
     /// at its own bar adds it, and a gap, to keep the field off the bar.
@@ -691,17 +680,14 @@ public final class ConversationViewController: UIViewController {
         // The last body rests 16.71 pt above the field (ChatKit's send
         // lands it there on iOS 26 and 27): the field sits 4 pt into the
         // container and the content ends 6 pt below the last row.
-        // The composer band is the bottom scroll edge; a host's room above it (its streaming
-        // reply) is transcript, only kept clear of rows.
-        let composerBottom = max(0, view.bounds.maxY - composerContainer.frame.minY) + 16.71 - 4 - 6 + translationIndicatorReserve
-        let bottom = composerBottom + footerAccessoryRoom
+        let bottom = max(0, view.bounds.maxY - composerContainer.frame.minY) + 16.71 - 4 - 6 + translationIndicatorReserve
         // The scroll indicator runs from the header's bottom edge to the field's top edge
         // (`ScrollIndicatorEdges`, T28): the spacing under the header and the 16.71 pt the last
         // body rests above the field are the content's own. Every pass, before the content's
         // guard: the field moves with the keyboard and its own growth.
         collectionView.runVerticalIndicator(chromeBottom: indicatorChromeBottom, composerTop: indicatorComposerTop)
         let old = collectionView.contentInset
-        guard old.top != top || abs(old.bottom - bottom) > 0.01 else { return }
+        guard old.top != top || old.bottom != bottom else { return }
         // Resting on the newest message counts as following it, whatever the
         // flag says (an interactive keyboard dismissal drags the content away
         // from the bottom mid-gesture, then settles back onto it).
@@ -714,7 +700,7 @@ public final class ConversationViewController: UIViewController {
         // (`ChatBottomPin`): pinned to the bottom it stays there, scrolled up
         // the content moves with the composer's top edge.
         collectionView.contentInset = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
-        collectionView.edgeBottomInset = composerBottom
+        collectionView.edgeBottomInset = bottom
         if old.top != top { layout.invalidateLayout() }
         let offsetBefore = collectionView.contentOffset.y
         defer { decelerationFill.contentShifted(by: collectionView.contentOffset.y - offsetBefore) }
@@ -742,35 +728,6 @@ public final class ConversationViewController: UIViewController {
             }
         }
         lastBottomInset = bottom
-    }
-
-    /// The host's room above the composer changed by `delta` (``footerAccessoryRoom``). Unlike
-    /// the keyboard or the composer growing, which carry the content with the composer's top
-    /// edge, this is the end of the transcript growing or shrinking: a reader following the
-    /// newest message stays on it, and nobody else moves.
-    private func footerAccessoryRoomChanged(by delta: CGFloat) {
-        guard hasPositionedInitially else { return view.setNeedsLayout() }
-        let follows = store.isAtNewest && !collectionView.isTracking && (isPinnedToBottom || isNearBottom(tolerance: 2))
-        let before = collectionView.contentInset
-        let inset = UIEdgeInsets(top: before.top, left: before.left, bottom: max(0, before.bottom + delta), right: before.right)
-        let offsetBefore = collectionView.contentOffset.y
-        let place = {
-            self.collectionView.contentInset = inset
-            // A reader resting inside room that went away comes to rest on the new end.
-            if follows || self.collectionView.contentOffset.y > self.bottomOffset.y {
-                self.collectionView.contentOffset = self.bottomOffset
-            }
-        }
-        if follows, delta < 0, isOnScreen, UIView.inheritedAnimationDuration == 0 {
-            // The reply landed as a row and its streaming bubble left: the rows settle with
-            // the row's own arrival (the transcript's update spring), not in one step. Only on
-            // screen: a conversation still on its way in has nothing to settle from.
-            UIView.animateUnlessReduceMotion(springDuration: 0.3, bounce: 0, options: [.allowUserInteraction, .beginFromCurrentState], animations: place)
-        } else {
-            place()
-        }
-        lastBottomInset = inset.bottom
-        decelerationFill.contentShifted(by: collectionView.contentOffset.y - offsetBefore)
     }
 
     /// The transcript took a new size (its first real one, when it was built off screen at a

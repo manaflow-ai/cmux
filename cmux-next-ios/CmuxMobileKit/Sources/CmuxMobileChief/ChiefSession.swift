@@ -283,6 +283,8 @@ public final class ChiefSession {
         live = nil
         if hasLiveRun { hasLiveRun = false }
         answeredLiveStep = nil
+        // The old store goes with its typing dots.
+        holdsLiveTyping = false
         self.backend = backend
         // A recording Chief names on a line of its own plays as a video bubble, read from this Mac (ChiefLocalVideo).
         if let daemon = backend as? ChiefDaemonBackend, let files = fileSource as? LinkFileArtifactSource {
@@ -454,8 +456,9 @@ public final class ChiefSession {
     /// goes away with the message, before the run's end frame.
     private var answeredLiveStep: String?
 
-    /// The live run the transcript draws (the streaming reply bubble and the
-    /// status line): ``live``, without the reply text once its message arrived.
+    /// The live run as the screen may show it: ``live``, without the reply text once its
+    /// message arrived. Nothing draws the reply text or the run's steps now; the transcript
+    /// shows the run as typing dots (``showLiveRunAsTyping()``).
     public var shownLive: ChiefLive? {
         guard let live else { return nil }
         if let step = live.step, answeredLiveStep == "\(live.key)\u{0}\(step)" {
@@ -498,6 +501,46 @@ public final class ChiefSession {
         }
         self.live = live
         if hasLiveRun != (live != nil) { hasLiveRun = live != nil }
+        showLiveRunAsTyping()
+    }
+
+    /// A live run whose reply has not arrived shows in the transcript as the conversation's own
+    /// typing dots, and as nothing else: the streaming reply bubble and its status line are
+    /// gone (Aziz, 2026-12-09: "redundant information that is presented in an invasive way.
+    /// Let's keep the UI simple for now"). The reply shows when its message arrives.
+    private func showLiveRunAsTyping() {
+        let chief = identity.chiefID
+        if live != nil, !liveReplyArrived {
+            // Also after Chief's message replaced the dots while the run goes on.
+            guard !holdsLiveTyping || !store.typingParticipantIDs.contains(chief) else { return }
+            holdsLiveTyping = true
+            store.holdTyping(chief, true)
+        } else if holdsLiveTyping {
+            holdsLiveTyping = false
+            store.holdTyping(chief, false)
+        }
+    }
+
+    /// The same, from the store's own change callback: the store is told on the next turn, not
+    /// inside its notification.
+    private func showLiveRunAsTypingSoon() {
+        let waits = live != nil && !liveReplyArrived
+        let shows = holdsLiveTyping && store.typingParticipantIDs.contains(identity.chiefID)
+        guard waits != shows, waits || holdsLiveTyping else { return }
+        let store = store
+        Task { @MainActor [weak self] in
+            guard let self, self.store === store else { return }
+            self.showLiveRunAsTyping()
+        }
+    }
+
+    /// The transcript's typing dots are held for the live run (``showLiveRunAsTyping()``).
+    private var holdsLiveTyping = false
+
+    /// The live step's reply is already in the transcript.
+    private var liveReplyArrived: Bool {
+        guard let live, let step = live.step else { return false }
+        return answeredLiveStep == "\(live.key)\u{0}\(step)"
     }
 
     /// A run is live (``live`` is set). Kept apart from ``live``, whose text changes with every
@@ -857,6 +900,7 @@ public final class ChiefSession {
             }
             newestMessage = newest
         }
+        showLiveRunAsTypingSoon()
         // A failed turn is offered for Try Again only while it is the newest message.
         let failure = newest.flatMap { message in
             message.senderID == identity.chiefID

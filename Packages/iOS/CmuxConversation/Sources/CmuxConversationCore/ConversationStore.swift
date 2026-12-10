@@ -874,6 +874,23 @@ public final class ConversationStore {
 
     // MARK: Typing
 
+    /// Participants the host shows as typing until it says otherwise (``holdTyping(_:_:)``).
+    private var heldTyping: Set<String> = []
+
+    /// The host shows `participantID` typing, or stops: for work the host watches itself (a
+    /// Chief's run), which has no typing signal of its own to renew. Unlike a service's signal it
+    /// does not fade after 15 s, and the service's own "stopped typing" does not end it. A
+    /// message from the participant still replaces the indicator; the host holds again if the
+    /// work goes on.
+    public func holdTyping(_ participantID: String, _ isTyping: Bool) {
+        if isTyping {
+            heldTyping.insert(participantID)
+            setTyping(participantID, true)
+        } else if heldTyping.remove(participantID) != nil {
+            setTyping(participantID, false)
+        }
+    }
+
     private func setTyping(_ participantID: String, _ isTyping: Bool) {
         guard participantID != meID else { return }
         if isTyping {
@@ -882,6 +899,8 @@ public final class ConversationStore {
                 notify(.typing)
             }
             typingExpiry[participantID]?.cancel()
+            typingExpiry[participantID] = nil
+            guard !heldTyping.contains(participantID) else { return }
             let clock = clock
             typingExpiry[participantID] = Task { [weak self] in
                 // A typing signal that is never cleared (dropped socket) fades out.
@@ -889,6 +908,8 @@ public final class ConversationStore {
                 guard !Task.isCancelled else { return }
                 self?.clearTyping(participantID)
             }
+        } else if heldTyping.contains(participantID) {
+            // The host holds it: the service's signal ending does not.
         } else if typingParticipantIDs.contains(participantID) {
             // Services clear typing just before delivering the message. Holding
             // the indicator briefly lets the message replace it in one update

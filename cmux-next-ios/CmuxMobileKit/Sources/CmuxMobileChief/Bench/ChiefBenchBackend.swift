@@ -4,7 +4,7 @@ import Foundation
 // The bench Chief is DEBUG and Demo only: never compiled into Production.
 #if DEBUG
 /// What the bench Chief serves, from `CMUX_MOBILE_CHIEF_BENCH` (`history=20000,seed=7,pageDelayMs=0`;
-/// a bare `1` keeps the defaults; `pressure=2` makes it stream and burst by itself). See
+/// a bare `1` keeps the defaults; `pressure=1` makes it send by itself). See
 /// `cmux-next-ios/verify/chief-bench.md`.
 public struct ChiefBenchConfig: Sendable, Equatable {
     public static let environmentKey = "CMUX_MOBILE_CHIEF_BENCH"
@@ -17,15 +17,18 @@ public struct ChiefBenchConfig: Sendable, Equatable {
     public var pageDelayMs = 0
     /// The phone's kept history is removed at launch, so the open is a first open.
     public var fresh = false
-    /// Pressure: the Chief streams and bursts by itself from launch until the app ends, for trying
-    /// the conversation by hand (`pressure=1|2|3`; verify/chief-bench.md). Replies that stream at
-    /// once, each `pressureWords` long at `pressureWordsPerSecond`, one after another.
+    /// Pressure: the Chief sends by itself from launch until the app ends, for trying the
+    /// conversation by hand (`pressure=1|2|3`; verify/chief-bench.md). Replies in flight at
+    /// once: each shows as typing dots for its `pressureWords` at `pressureWordsPerSecond`, lands
+    /// as a message, and the next starts `pressureRestMs` later (lengths vary around
+    /// `pressureWords`).
     public var pressureStreams = 0
-    public var pressureWords = 160
-    public var pressureWordsPerSecond = 120
+    public var pressureWords = 60
+    public var pressureWordsPerSecond = 30
+    public var pressureRestMs = 4_000
     /// Messages that arrive in one turn every `pressureBurstEveryMs`.
     public var pressureBurst = 0
-    public var pressureBurstEveryMs = 6_000
+    public var pressureBurstEveryMs = 9_000
 
     /// The Chief drives itself: it stays this launch's Chief (``ChiefSession/holdsBenchPressure``).
     public var hasPressure: Bool { pressureStreams > 0 || pressureBurst > 0 }
@@ -38,8 +41,8 @@ public struct ChiefBenchConfig: Sendable, Equatable {
             let parts = pair.split(separator: "=", maxSplits: 1).map(String.init)
             return parts.count == 2 ? (parts[0], parts[1]) : nil
         }
-        // The level first, so `streams=`, `words=`, `wps=`, `burst=` and `burstEveryMs=` change it
-        // wherever they stand.
+        // The level first, so `streams=`, `words=`, `wps=`, `restMs=`, `burst=` and `burstEveryMs=`
+        // change it wherever they stand.
         if let level = pairs.last(where: { $0.0 == "pressure" }).flatMap({ Int($0.1) }) { usePressure(level) }
         for (name, value) in pairs {
             switch name {
@@ -52,21 +55,36 @@ public struct ChiefBenchConfig: Sendable, Equatable {
             case "wps": pressureWordsPerSecond = max(1, Int(value) ?? pressureWordsPerSecond)
             case "burst": pressureBurst = max(0, Int(value) ?? pressureBurst)
             case "burstEveryMs": pressureBurstEveryMs = max(50, Int(value) ?? pressureBurstEveryMs)
+            case "restMs": pressureRestMs = max(0, Int(value) ?? pressureRestMs)
             default: break
             }
         }
     }
 
-    /// 1: one reply at reading speed and a few messages now and then. 2: the bench's bulk case,
-    /// four replies at once and 40 messages every 5 s. 3: its worst case, twelve replies at once
-    /// and 500 messages every 6 s.
+    /// 1: a lively chat, a reply every six seconds or so and one more message now and then.
+    /// 2: busy, a reply every three seconds and five messages every 5 s. 3: the bench's bulk
+    /// case, four replies in flight at once and 40 messages every 5 s.
     private mutating func usePressure(_ level: Int) {
         switch level {
         case ...0: break
-        case 1: (pressureStreams, pressureWords, pressureWordsPerSecond, pressureBurst, pressureBurstEveryMs) = (1, 120, 60, 3, 8_000)
-        case 2: (pressureStreams, pressureWords, pressureWordsPerSecond, pressureBurst, pressureBurstEveryMs) = (4, 200, 200, 40, 5_000)
-        default: (pressureStreams, pressureWords, pressureWordsPerSecond, pressureBurst, pressureBurstEveryMs) = (12, 300, 400, 500, 6_000)
+        case 1: set(streams: 1, words: 60, wordsPerSecond: 30, restMs: 4_000, burst: 1, burstEveryMs: 9_000)
+        case 2: set(streams: 1, words: 120, wordsPerSecond: 60, restMs: 1_000, burst: 5, burstEveryMs: 5_000)
+        default: set(streams: 4, words: 200, wordsPerSecond: 200, restMs: 400, burst: 40, burstEveryMs: 5_000)
         }
+    }
+
+    private mutating func set(streams: Int, words: Int, wordsPerSecond: Int, restMs: Int, burst: Int, burstEveryMs: Int) {
+        pressureStreams = streams
+        pressureWords = words
+        pressureWordsPerSecond = wordsPerSecond
+        pressureRestMs = restMs
+        pressureBurst = burst
+        pressureBurstEveryMs = burstEveryMs
+    }
+
+    /// The `turn`th reply's length: 40% to 160% of `pressureWords`, the same every launch.
+    func pressureWords(turn: Int) -> Int {
+        max(4, pressureWords * (40 + (turn &* 37) % 121) / 100)
     }
 
     public static let fromEnvironment = ChiefBenchConfig(ProcessInfo.processInfo.environment[environmentKey])
@@ -98,7 +116,7 @@ public final class ChiefBenchBackend: ConversationBackend, ChiefLiveSource, @unc
         return stream
     }
 
-    /// Pressure (``ChiefBenchConfig/hasPressure``): replies stream one after another in each slot
+    /// Pressure (``ChiefBenchConfig/hasPressure``): replies come one after another in each slot
     /// and bursts arrive on a timer, until this connection closes or another replaces it.
     private func press(_ connection: Int) {
         let config = config
@@ -106,9 +124,11 @@ public final class ChiefBenchBackend: ConversationBackend, ChiefLiveSource, @unc
             Task { [engine] in
                 // After the screen's first page, each slot a little out of step with the others.
                 try? await Task.sleep(for: .milliseconds(1_500 + slot * 170))
+                var turn = slot
                 while await engine.isOpen(connection) {
-                    await engine.stream(run: slot, words: config.pressureWords, wordsPerSecond: config.pressureWordsPerSecond)
-                    try? await Task.sleep(for: .milliseconds(400))
+                    await engine.stream(run: slot, words: config.pressureWords(turn: turn), wordsPerSecond: config.pressureWordsPerSecond)
+                    turn += config.pressureStreams
+                    try? await Task.sleep(for: .milliseconds(config.pressureRestMs))
                 }
             }
         }
