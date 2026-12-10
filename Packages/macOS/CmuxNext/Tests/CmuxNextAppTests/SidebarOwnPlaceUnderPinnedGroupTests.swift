@@ -95,10 +95,14 @@ struct SidebarOwnPlaceUnderPinnedGroupTests {
             window = NSWindow(contentRect: NSRect(x: 120, y: 120, width: 260, height: 600), styleMask: [.borderless],
                               backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
-            let root = NSView(frame: NSRect(x: 0, y: 0, width: 260, height: 600))
-            window.contentView = root
-            list.frame = root.bounds
-            root.addSubview(list)
+            // The list is a scroll view's document, as the sidebar hosts it: bare in a root view it sizes itself to its
+            // rows, and the lift's shorter rows moved its top in the window, so the first move read 30 pt off the pointer.
+            let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 260, height: 600))
+            scroll.drawsBackground = false
+            window.contentView = scroll
+            scroll.tile()
+            list.frame = NSRect(origin: .zero, size: scroll.contentSize)
+            scroll.documentView = list
             // The drop half records what it is sent (set after `self` is whole).
             model.docDrag?.drop = { [unowned self] items, target in drops.append((items, target)) }
             list.leftButtonIsDown = { false }
