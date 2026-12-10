@@ -1,5 +1,6 @@
 public import AppKit
 public import CmuxNextActions
+import Observation
 
 /// The key chords of extensions' commands (`shortcuts` in `apps-list`, `apps/shortcuts.rs`), as
 /// actions in the app's registry: each command with a chord is the action `app:<app id>#<op>`
