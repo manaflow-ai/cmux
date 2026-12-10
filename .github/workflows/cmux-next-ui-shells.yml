@@ -57,7 +57,7 @@ jobs:
     with:
       name: cmux-next-ui-shells
     secrets:
-      CI_INFRA_READ_TOKEN: ${{ secrets.CI_INFRA_READ_TOKEN }}
+      CI_INFRA_DEPLOY_KEY: ${{ secrets.CI_INFRA_DEPLOY_KEY }}
 
   scenes:
     name: ui shells scenes match the tables
@@ -216,7 +216,7 @@ jobs:
         with:
           controller: ${{ vars.CMUX_FLEET_CONTROLLER }}
 
-      - name: Shoot every gallery state on a display Mac
+      - name: Shoot every gallery state on a fleet Mac
         id: shoot
         env:
           REF: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -232,7 +232,13 @@ jobs:
             exit 0
           fi
           status=0
-          "$client" run --class light --display --script scripts/ci/ui-shell-shoot.sh --ref "$REF" --arg=--gallery \
+          # No --display: a UI shell draws each state with cacheDisplay (UiShellShootKit), which needs no GUI session
+          # and no Screen Recording grant. 2026-12-10 on a fleet Mac over plain ssh: 102 of 102 gallery states, 154
+          # PNGs, and a scene's shots byte-identical to the same host's in a console GUI lease. --display sent this step
+          # to the ~20 gui-session-v1 workers (cmux#79294's waited 1 h 12 min) instead of any light ci-steps Mac.
+          # Leo, 2026-12-10: "we have ample macs ... we have ways to jump to screenshots. so simply... get this shit
+          # properly going."
+          "$client" run --class light --script scripts/ci/ui-shell-shoot.sh --ref "$REF" --arg=--gallery \
             --artifact Prototypes/UiLayerHost/.build/ui-shell-shoot.tar \
             --no-supersede --timeout 1800 --queue-timeout 1200 > "$RUNNER_TEMP/ui-gallery.log" 2>&1 || status=$?
           step_re='^cmux-ci: step ([0-9a-f]{6,64}) '
