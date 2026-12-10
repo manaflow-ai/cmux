@@ -23,7 +23,6 @@
     "cmux-next-crash-notice.yml:notice": {"class": "mac-build", "warm": [], "exempt": "crashes the installed NIGHTLY and reads its restart notice; compiles no app or package"},
     "cmux-next-fast-tier-batch.yml:swift-fleet": {"class": "fleet-dispatch", "warm": ["deriveddata-reuse"]},
     "cmux-next-frame-pacing.yml:desktop-input-key": {"class": "linux-rust", "warm": [], "exempt": "cold: builds only cmux-shotdiff to compute the frame-pacing input key"},
-    "cmux-next-ios-try-ahead.yml:build-ahead": {"class": "fleet-dispatch", "warm": ["deriveddata-reuse"]},
     "cmux-next-perf-budgets.yml:measure": {"class": "fleet-dispatch", "warm": [], "exempt": "dispatches the budget measurement to its fleet host and collects its result; no local compile"},
     "cmux-next-scale-fixture.yml:measure-fleet": {"class": "fleet-dispatch", "warm": ["deriveddata-reuse"]},
     "cmux-next-split-table.yml:measure-fleet": {"class": "fleet-dispatch", "warm": ["deriveddata-reuse"]},
