@@ -47,6 +47,43 @@ public nonisolated struct CmuxFeatureFlag: Sendable, Hashable {
         reviewBy: "2027-03-07",
         defaultBool: false
     )
+
+    // FLAG(key: cloud-environments-release, owner: austinywang, reviewBy: 2027-03-09, defaultWhenUnavailable: false)
+    /// Shows cmux Cloud and Environments anywhere in the app: Cloud actions, the composer's Cloud and Sandboxed
+    /// run modes, Cloud machines, saved Environments, and the Cloud and Projects Settings pages.
+    public static let cloudEnvironments = CmuxFeatureFlag(
+        key: "cloud-environments-release",
+        owner: "austinywang",
+        reviewBy: "2027-03-09",
+        defaultBool: false
+    )
+
+    // FLAG(key: particle-inference-release, owner: austinywang, reviewBy: 2027-03-09, defaultWhenUnavailable: false)
+    /// Shows Particle, cmux's free hosted non-ZDR inference: the composer's included models, the inference consent
+    /// sheet, the cmux models endpoint preset, and the AI models usage meter.
+    public static let particleInference = CmuxFeatureFlag(
+        key: "particle-inference-release",
+        owner: "austinywang",
+        reviewBy: "2027-03-09",
+        defaultBool: false
+    )
+
+    // FLAG(key: pricing-release, owner: austinywang, reviewBy: 2027-03-09, defaultWhenUnavailable: false)
+    /// Shows pricing anywhere in the app: Upgrade to cmux Pro, Billing, plan sheets and every Upgrade pill.
+    public static let pricing = CmuxFeatureFlag(
+        key: "pricing-release",
+        owner: "austinywang",
+        reviewBy: "2027-03-09",
+        defaultBool: false
+    )
+
+    /// The release gates: what every page receives as `experiments.<pageKey>` (webviews/src/experiments/releaseFlags.ts),
+    /// always as an explicit `true` or `false`.
+    public static let releaseGates: [(flag: CmuxFeatureFlag, pageKey: String)] = [
+        (cloudEnvironments, "cloudRelease"),
+        (particleInference, "particleInferenceRelease"),
+        (pricing, "pricingRelease"),
+    ]
 }
 
 /// One evaluated flag returned by `POST /v1/flags/evaluate`.
@@ -147,6 +184,8 @@ nonisolated enum CmuxFeatureFlagsWire {
     struct EvalPayload: Encodable, Sendable {
         let distinctId: String
         let installId: String
+        let crashInstallId: String?
+        let commit: String?
         let channel: String
         let platform: String
         let appVersion: String
@@ -165,9 +204,12 @@ nonisolated enum CmuxFeatureFlagsWire {
     struct ExposureBatch: Encodable, Sendable {
         let distinctId: String
         let installId: String
+        let crashInstallId: String?
+        let commit: String?
         let channel: String
         let platform: String
         let appVersion: String
+        let flags: [String: CmuxEvaluatedFlag.Value]
         let exposures: [ExposureEntry]
     }
 
@@ -212,6 +254,7 @@ nonisolated enum CmuxFeatureFlagsWire {
 
     static func sendExposure(
         base: URL,
+        token: String?,
         batch: ExposureBatch,
         transport: CmuxFeatureFlagsTransport
     ) async {
@@ -220,6 +263,9 @@ nonisolated enum CmuxFeatureFlagsWire {
         request.httpMethod = "POST"
         request.timeoutInterval = 5
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token, !token.isEmpty {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
         request.httpBody = body
         _ = try? await transport.send(request)
     }

@@ -56,6 +56,8 @@ export function includedOffers(
   retention: InferenceRetention | null,
   first: string,
   firstKept: boolean,
+  /** The free tier: a model shared-data mode serves is offered as that, even where a (paid) zero data retention route serves it too. */
+  sharedFirst = false,
 ): Exclude<InferenceStatus, { state: "unavailable" }>["offer"] {
   const shared = new Set(retention?.available ? retention.models.map((m) => m.id) : []);
   const listed = new Map(included.models.map((m) => [m.id, m]));
@@ -63,7 +65,8 @@ export function includedOffers(
   for (const m of included.models) {
     // Only what one named provider serves (`via`: Particle's models) is listed beside the default.
     if (m.id === first || !m.via) continue;
-    if (m.zdr === true) rows.push({ model: m.id, tier: "zdr" });
+    if (sharedFirst && shared.has(m.id)) rows.push({ model: m.id, tier: "retained" });
+    else if (m.zdr === true) rows.push({ model: m.id, tier: "zdr" });
     else if (shared.has(m.id)) rows.push({ model: m.id, tier: "retained" });
   }
   return rows.map(({ model, tier }, rank) => ({
@@ -1182,7 +1185,11 @@ export function modelRoute(): ModelRouteFeature {
           // The retention read lists every model shared-data mode serves, and a provider can serve one model both
           // ways. The router names a default only where a zero data retention route serves it, so that model needs
           // no agreement: a person on zero data retention is never asked to agree before their first chat.
-          const zdrServed = model === included.default_model;
+          // On the free tier (`plan: "free"`, everyone signed in with no plan that includes models: cmux issue
+          // https://github.com/manaflow-ai/cmux/issues/74496) zero data retention is paid, so a model shared-data mode
+          // serves runs there by default: free once the person agrees.
+          const free = included.plan === "free" || retention?.free === true;
+          const zdrServed = !free && model === included.default_model;
           const kept = !zdrServed && !!retention?.available && retention.models.some((m) => m.id === model);
           return json({
             state: included.state,
@@ -1191,7 +1198,7 @@ export function modelRoute(): ModelRouteFeature {
             // The default model first, then every other model the plan includes, each with its own tier: zero data
             // retention only where the router says a zero data retention route serves it; a model only shared-data
             // mode serves is offered as that (the person agrees first); one neither serves is not offered.
-            offer: included.state === "included" ? includedOffers(included, retention, model, kept) : [],
+            offer: included.state === "included" ? includedOffers(included, retention, model, kept, free) : [],
             included,
             retention,
           } satisfies InferenceStatus);

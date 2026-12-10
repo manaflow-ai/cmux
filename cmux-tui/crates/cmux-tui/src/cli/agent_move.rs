@@ -202,6 +202,10 @@ pub(super) fn run_if_requested(args: &[String]) -> Option<i32> {
         timings: request.options.iter().any(|option| option == "--timings"),
         yes: request.options.iter().any(|option| option == "--yes"),
     };
+    // Cloud v2 first: the app verbs agent_move_cloud routes `--to cloud|here` through went with Cloud v1 (#76577).
+    if let Some(code) = super::agent_move_v2::run_if_routed(&global, &ask) {
+        return Some(code);
+    }
     if let Some(code) = super::agent_move_cloud::run_if_routed(&global, &ask) {
         return Some(code);
     }

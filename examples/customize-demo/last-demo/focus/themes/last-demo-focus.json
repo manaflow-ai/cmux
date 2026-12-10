@@ -25,7 +25,7 @@
   "appearance.backgroundOpacity": 0.86,
   "appearance.backgroundBlur": "frosted",
 
-  "appearance.chromeStyle": "bare",
+  "appearance.chromeStyle": "flat",
   "appearance.borders": "none",
   "appearance.titleAreaTone": "oneColor",
 

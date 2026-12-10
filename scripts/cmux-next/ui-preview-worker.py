@@ -272,7 +272,17 @@ def drop_stale_build_trees(pkg: Path) -> list[Path]:
 # The warm .build/out's ceiling. One debug-info-free build of the shell and its packages sits well under it; swiftbuild
 # never prunes out/, so only many commits' leftovers reach it. Past it the tree goes and the next look builds cold, so a
 # preview Mac holds at most one capped tree per package.
-BUILD_OUT_CAP_BYTES = 8 * 1024**3
+# 4 GiB, under the host sweeps' 5 GiB cap on the same tree (state_caps ui_preview), so the worker prunes itself before a
+# sweep has to (swiftbuild never prunes out/, and a preview Mac regrew it quickly under the old 8 GiB ceiling).
+# UI_PREVIEW_BUILD_CAP_GIB overrides it per host.
+def _cap_bytes() -> int:
+    try:
+        return int(float(os.environ.get("UI_PREVIEW_BUILD_CAP_GIB", "4")) * 1024**3)
+    except ValueError:
+        return 4 * 1024**3
+
+
+BUILD_OUT_CAP_BYTES = _cap_bytes()
 
 
 def tree_bytes(path: Path) -> int:

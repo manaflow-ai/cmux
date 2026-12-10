@@ -305,6 +305,21 @@ pub(crate) async fn scoped_output(
     scoped_output_with_budget(args, json_out, client, via, now, None, None).await
 }
 
+/// [`scoped_output`] with the same total bound as the command path. The bounded path uses the
+/// cheap counts status read before opening the v2 list, so compact text output keeps its live-only
+/// view instead of falling back to the legacy full-session pages.
+#[cfg(test)]
+pub(crate) async fn scoped_output_with_test_budget(
+    args: LsArgs,
+    client: &Arc<Client>,
+    via: Via,
+    now: u64,
+    far: crate::cli::ls_far::FarRead,
+) -> Result<(String, Option<String>)> {
+    let budget = ListBudget::new(None);
+    scoped_output_with_budget(args, false, client, via, now, Some(&budget), Some(far)).await
+}
+
 /// [`scoped_output`] with the far reads given (a stub relay in the tests).
 #[cfg(test)]
 pub(crate) async fn scoped_output_with_far(
@@ -379,10 +394,24 @@ async fn scoped_output_with_budget(
         || named
         || cursor.is_some()
         || archived;
-    // The text view says which peers are down; read alongside the list.
-    let mut peers = (budget.is_none() && !json_out && fields.is_none()).then(|| {
+    // The compact view: closed rows are hidden and counted, so only the live view is read and
+    // the count comes from `_acpmux/status`.
+    let compact = !json_out && fields.is_none() && !filtered && !all;
+    // The text view says which peers are down; read alongside the list. A bounded compact listing
+    // only needs the cheap counts form, which supplies `closedListed` before opening the v2 list.
+    let mut peers = (!json_out && fields.is_none() && (budget.is_none() || compact)).then(|| {
         let client = client.clone();
-        tokio::spawn(async move { client.request(method::MUX_STATUS, json!({})).await })
+        let budget = budget.cloned();
+        tokio::spawn(async move {
+            match budget {
+                Some(budget) => {
+                    let mut counts = json!({});
+                    counts.set(crate::rpc::LIST_COUNTS, json!(true));
+                    request_bounded(&client, method::MUX_STATUS, counts, Some(&budget)).await
+                }
+                None => client.request(method::MUX_STATUS, json!({})).await,
+            }
+        })
     });
     // The daemon drops what it can before it pages (`hub/session_pages.rs`): closed rows for
     // `--live`, other statuses for `--status`, peers' rows for `--host` this machine. One too
@@ -471,9 +500,6 @@ async fn scoped_output_with_budget(
     };
     let cursor = cursor.filter(|c| !c.is_empty());
     let one_page = cursor.is_some();
-    // The compact view: closed rows are hidden and counted, so only the live view is read and
-    // the count comes from `_acpmux/status`.
-    let compact = !json_out && fields.is_none() && !filtered && !all;
     let live_status = status.as_deref().is_some_and(|s| s != "closed");
     // The v1 list a `--limit` read's `nextCursor` speaks of holds closed rows unless a daemon
     // filter drops them: such a read walks the whole view to know.

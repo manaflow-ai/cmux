@@ -1,4 +1,5 @@
 import AppKit
+import CmuxNextDesign
 import UniformTypeIdentifiers
 
 /// One row of the Chief composer's + menu. The agent chat's + menu (webviews acpmux
@@ -60,7 +61,7 @@ enum HomePlusMenu {
     /// Opens `menu` with its bottom-left corner just above `anchor` (AppKit moves it below when
     /// there is no room above).
     static func popUp(_ menu: NSMenu, above anchor: NSView) {
-        let gap: CGFloat = 4
+        let gap = PopupPlacement.defaultGap
         let bounds = anchor.bounds
         let height = menu.size.height
         let y = anchor.isFlipped ? bounds.minY - gap - height : bounds.maxY + gap + height

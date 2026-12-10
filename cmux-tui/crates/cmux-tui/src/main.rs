@@ -1942,7 +1942,6 @@ pub fn main() -> std::process::ExitCode {
     cmux_tui_core::server::install_build_stamp(build_stamp());
     cmux_tui_core::server::hooks::install_hooks();
     cmux_tui_core::release::install_distribution_version(version_report::DISTRIBUTION_STAMP);
-    acpmux::hub::install_build(acpmux_build_id::build());
     // acpmux is headless; its interactive commands open the terminal UI this binary links.
     acpmux_tui::install();
     #[cfg(unix)]
@@ -2226,6 +2225,10 @@ fn run_main() {
     #[cfg(target_os = "linux")]
     if let Some(exit_code) = provider_authority::try_run(&raw_args) {
         client_log::exit(exit_code);
+    }
+    #[cfg(unix)]
+    if let Some(code) = cli::ssh_native::try_dispatch(&mut raw_args) {
+        client_log::exit(code);
     }
     if let Err(error) = normalize_remote_resource_args(&mut raw_args) {
         // Its one refusal is a word `remote` does not have: a usage error.

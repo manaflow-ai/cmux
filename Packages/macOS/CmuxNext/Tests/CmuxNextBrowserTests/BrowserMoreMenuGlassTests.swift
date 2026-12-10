@@ -93,6 +93,8 @@ import Testing
         let button = fixture.window.convertToScreen(more.convert(more.bounds, to: nil))
         let card = glass.host.cardFrame
         #expect(card.maxY <= button.minY, "the menu is not under More")
+        #expect(abs((button.minY - card.maxY) - PopupPlacement.defaultGap) <= 0.5,
+                "the menu did not keep the default gap under More")
         #expect(abs(card.maxX - button.maxX) <= 1, "the menu's trailing edge is not More's")
         fixture.buttons.openGlass(fixture.menu, from: .overflow)
         #expect(!glass.isShown, "a second press on More left its menu open")

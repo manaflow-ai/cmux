@@ -5,7 +5,41 @@
 //! overflowing a default Tokio worker. `request_stack` exercises that path on a 2 MiB stack.
 
 use super::*;
-use crate::server::remote_guard::session_new_peer;
+use crate::peer::Peer;
+use crate::server::{peer_forward, remote_guard::session_new_peer, trust_gate};
+
+/// Wait for an imminent reconnect and pin a gated start to the link that negotiated Trust.
+pub(super) async fn prepare_peer_link(
+    peer: &Peer,
+    conn: &Conn,
+    params: &Value,
+) -> Result<Option<u64>, RpcError> {
+    // A start asks the link to retry within a second (`peer_wanted.rs`). A peer past
+    // its reconnect window, or whose login was refused, skips this wait.
+    if !peer.ready() && peer.reconnects_soon() {
+        tokio::select! {
+            _ = peer_forward::await_link(peer, peer_forward::PROMPT_LINK_WAIT) => {}
+            () = conn.closed() => {
+                return Err(RpcError::internal("the client closed the connection"));
+            }
+        }
+    }
+    if !trust_gate::gated(conn.origin, params) {
+        return Ok(None);
+    }
+    let link = peer.link_epoch();
+    if !peer.ready() {
+        return Err(peer.unreachable_error());
+    }
+    let supports_trust = peer.supports_trust_gate();
+    if !peer.ready() || peer.link_epoch() != link {
+        return Err(peer.unreachable_error());
+    }
+    if !supports_trust {
+        return Err(trust_gate::peer_unsupported(&peer.name));
+    }
+    Ok(Some(link))
+}
 
 pub(super) async fn create(
     hub: &Arc<Hub>,
@@ -170,13 +204,18 @@ pub(super) async fn create(
     // The session this one takes over from: its harness is kept (`requests/successor.rs`).
     let succ = successor::find(hub, conn, &params, lineage.as_ref(), adopting).await?;
     let copy = succ.as_ref().and_then(|s| s.copy.clone()).unwrap_or_default();
-    // A fleet hold lets only its allowlist start, unless the person asks (`hub/session_hold.rs`),
-    // here or on their phone.
-    if !adopting
-        && let Some(refusal) =
-            hub.fleet_hold_refuses_new(pick("name").as_deref(), person_asks(conn) || app)
-    {
-        return Err(refusal);
+    // A fleet hold lets only its allowlist start, by name or by harness family (`harness:codex`),
+    // unless the person asks (`hub/session_hold.rs`), here or on their phone.
+    if !adopting {
+        let harness = succ.as_ref().and_then(|s| s.copy.as_ref()).and_then(|c| c.harness.clone());
+        let family = hub.admission_family(harness.or_else(|| pick("harness")).as_deref()).await;
+        if let Some(refusal) = hub.fleet_hold_refuses_new(
+            pick("name").as_deref(),
+            Some(&family),
+            person_asks(conn) || app,
+        ) {
+            return Err(refusal);
+        }
     }
     // No room here and a peer has some: it starts there (`hub/admission_redirect.rs`).
     // A fixed id, an adopt or a successor is this daemon's own; a start that fails
