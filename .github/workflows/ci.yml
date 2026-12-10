@@ -347,6 +347,23 @@ jobs:
               out.write(f"red_line={'true' if red else 'false'}\n")
           PY
 
+      # The tier step's previous-head reads (the combined status and up to 5 check-run pages per ready-to-land label,
+      # plus runs and compares) went out on the job token, the repository's one shared GITHUB_TOKEN hour: 2026-12-10
+      # 11:03Z..11:21Z one `changes` job spent 8 of its calls and 117 such jobs ran, about 940 of the 5,000 that ran
+      # dry at 11:21Z, 42 minutes before the reset, and the nightly's "Take the prebuilt app" waited 1,503 s on it.
+      # pr-router.yml's route step already reads on a pool token first (head_tier.READ_FIRST_VAR); this does the
+      # same here. Leo, 2026-12-10: "we need that to be useing all our apps". No token over POOL_FLOOR (or a fork)
+      # leaves it empty and the reads go on the job token as before (tests/test_ci_head_tier_reads_off_job_token.py).
+      - name: Take a CI pool token for the tier reads
+        id: tier-read-token
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }} ${{ secrets.CI_READ_POOL_TOKEN_1 }}
+          POOL_FLOOR: "1000"
+        run: bash scripts/ci/pool-token-pick.sh
+
       # A draft head runs the cheap tier: the Linux guards and checks, no macOS, web app, Swift package or
       # Release jobs (scripts/ci/head_tier.py; vars.CI_DRAFT_CHEAP_TIER=0 turns it off). The `changes`
       # outputs read it; marking the pull request ready runs the full tier on the same head.
@@ -383,6 +400,10 @@ jobs:
           CI_LAND_TIER_AT_ASK: ${{ vars.CI_LAND_TIER_AT_ASK || '1' }}
           # The previous head's Actions runs (actions: read), for that rule.
           GH_TOKEN: ${{ github.token }}
+          # Read on a CI pool App's own hour first, off the repository's shared GITHUB_TOKEN hour; a spent job token
+          # then asks the pool tokens (head_tier.read_with_spares).
+          CI_ROUTER_READ_FIRST: ${{ steps.tier-read-token.outputs.token }}
+          CI_ROUTER_READ_TOKENS: ${{ secrets.CI_POOL_TOKEN_3 }} ${{ secrets.CI_POOL_TOKEN_4 }} ${{ secrets.CI_POOL_TOKEN_5 }}
         run: if [ -f scripts/ci/head_tier.py ]; then python3 -I scripts/ci/head_tier.py; fi
 
       # Owned Linux runners reuse their workspaces between jobs. Clear any

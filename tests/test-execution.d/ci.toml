@@ -482,6 +482,10 @@ path = "tests/test_ci_head_fail_fast.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_head_tier_reads_off_job_token.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_health_report.py"
 lane = "linux-guard"
 
@@ -1368,10 +1372,6 @@ path = "tests/test_ci_rust_workspaces_test_stall.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_cmux_next_safe_storage_keys.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_ci_same_head_compile_wait.py"
 lane = "linux-guard"
 
@@ -1774,6 +1774,10 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_ci_xcodebuild_noninteractive_helper.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_next_safe_storage_keys.py"
 lane = "linux-guard"
 
 [[test]]
