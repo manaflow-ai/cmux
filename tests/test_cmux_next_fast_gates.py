@@ -3258,6 +3258,20 @@ class MergedTreeCompile(unittest.TestCase):
         self.assertEqual(route(["webviews/src/a.ts", "docs/x.md"]),
                          {"swift": "false", "rust": "false", "locks": "false", "ts_workspaces": ""})
 
+    def test_shared_package_compile_inputs_route_like_macos_packages(self):
+        # CmuxNext links local Shared packages; their native sources and package
+        # metadata must reach the compile gate, while documentation must not.
+        inputs = ("Sources/Theme.swift", "Package.swift", "Package.resolved",
+                  "Sources/C/a.m", "Sources/C/a.mm", "Sources/C/a.c",
+                  "Sources/C/a.cc", "Sources/C/a.cpp", "Sources/C/a.h",
+                  "Sources/C/a.hpp", "Sources/C/module.modulemap")
+        for tree in ("macOS", "Shared"):
+            for relative in inputs + ("README.md",):
+                path = f"Packages/{tree}/Example/{relative}"
+                with self.subTest(path=path):
+                    expected = "false" if relative == "README.md" else "true"
+                    self.assertEqual(self.module.compile_route([path])["swift"], expected)
+
     def test_no_file_list_runs_both_compiles(self):
         self.assertEqual(self.module.compile_route(None),
                          {"swift": "true", "rust": "true", "locks": "true",
