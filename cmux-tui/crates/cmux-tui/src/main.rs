@@ -1196,7 +1196,7 @@ pub(crate) fn version_string() -> String {
     let stamp = build_stamp();
     version_report::version_text(
         version_report::release_version(
-            version_report::DISTRIBUTION_VERSION,
+            version_report::distribution_version(),
             env!("CARGO_PKG_VERSION"),
         ),
         stamp.build_commit(),
@@ -1941,7 +1941,7 @@ pub fn main() -> std::process::ExitCode {
     // Before any mode can serve `identify` or `ping`, or run acpmux.
     cmux_tui_core::server::install_build_stamp(build_stamp());
     cmux_tui_core::server::hooks::install_hooks();
-    cmux_tui_core::release::install_distribution_version(version_report::DISTRIBUTION_STAMP);
+    cmux_tui_core::release::install_distribution_version(version_report::distribution_stamp());
     // acpmux is headless; its interactive commands open the terminal UI this binary links.
     acpmux_tui::install();
     #[cfg(unix)]

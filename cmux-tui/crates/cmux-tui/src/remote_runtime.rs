@@ -1456,8 +1456,8 @@ async fn bootstrap_initial_ssh_route(
     let mut config = SshBootstrapConfig::defaults(
         destination,
         crate::build_identity::identity(),
-        crate::distribution::DISTRIBUTION_VERSION,
-        crate::distribution::NPM_BOOTSTRAP_VERSION,
+        crate::distribution::distribution_version(),
+        crate::distribution::npm_bootstrap_version(),
     );
     config.ssh_binary = ssh.ssh_binary.clone();
     config.port = port;
