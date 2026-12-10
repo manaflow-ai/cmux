@@ -406,7 +406,7 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_attachment_caps_guard.py
 
-      # Nothing calls the Auto store cmux#76577 removed (/v1/auto-sessions, AUTO_SESSION_DO).
+      # Nothing calls the Auto store cmux#76577 removed (the auto-sessions route, its Durable Object binding).
       - name: No caller of the retired Auto store
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_retired_auto_store_callers.py
